@@ -248,3 +248,24 @@
     animation: none;
   }
 }
+
+.app-main:not(:has(.installed-status))
+  .chat-view:has(> .chat-persona):not(
+    :has(> :is(.runtime-error, .connection-hint, .goal-chat-link, .chat-plugin-slot:not(:empty)))
+  ) {
+  --chat-persona-scroll-space: 124px;
+}
+@media (max-height: 620px) {
+  .app-main:not(:has(.installed-status))
+    .chat-view:has(> .chat-persona):not(
+      :has(> :is(.runtime-error, .connection-hint, .goal-chat-link, .chat-plugin-slot:not(:empty)))
+    ) {
+    --chat-persona-scroll-space: 92px;
+  }
+}
+.chat-view > .chat-messages-layout {
+  margin-top: calc(-1 * var(--chat-persona-scroll-space, 0px));
+}
+.chat-view .chat-messages-viewport > .messages {
+  padding-top: calc(12px + var(--chat-persona-scroll-space, 0px));
+}
