@@ -1,8 +1,11 @@
 import {
   appendDraftText,
+  applyPrefill,
+  hasVisibleDraft,
   ConversationDrafts,
   emptyComposerDraft,
   type ComposerDraft,
+  type DraftPrefill,
 } from './composer-draft.js';
 import './chat-run-attachments.css';
 import { ScrollLoader } from './scroll-loader.js';
@@ -765,12 +768,9 @@ export type AttentionNavigation = Pick<
   'kind' | 'conversationId' | 'messageId' | 'runId' | 'approvalId'
 >;
 
-// A request belongs to the main-chat caller; conversation drafts contain only editor content.
-export type MainDraftRequest = {
-  text: string;
+// Only the initiating view owns the automatic send. Model context follows the text it describes.
+export type MainDraftRequest = DraftPrefill & {
   submitId?: string | undefined;
-  contextText?: string | undefined;
-  replace?: boolean;
   expectedDraft?: ComposerDraft | undefined;
   conversationId?: string | undefined;
 };
@@ -930,7 +930,7 @@ export function ChatView({
     if (!draftKey || pending === emptyComposerDraft) return;
     const saved = drafts.get(draftKey);
     drafts.set(draftKey, {
-      text: appendDraftText(saved.text, pending.text),
+      ...applyPrefill(saved, pending),
       attachments: [...saved.attachments, ...pending.attachments],
       references: [...saved.references, ...pending.references],
     });
@@ -948,8 +948,8 @@ export function ChatView({
   function invalidatePendingSubmit() {
     pendingInput.current = undefined;
     const request = requestRef.current;
-    if (request?.submitId)
-      changeRequest({ ...request, submitId: undefined, expectedDraft: undefined });
+    if (request?.submitId && (!request.conversationId || request.conversationId === draftKey))
+      changeRequest(request.conversationId ? undefined : { ...request, submitId: undefined });
   }
   function setDraft(text: string) {
     invalidatePendingSubmit();
@@ -1287,36 +1287,30 @@ export function ChatView({
     const request = requestRef.current;
     if (!request || request.conversationId) return;
     const current = readDraft();
-    const text = request.replace ? request.text : appendDraftText(current.text, request.text);
-    const auto =
-      current === emptyComposerDraft && !quote && !attachmentBusy && !sessionRefs.preparing;
+    const auto = !hasVisibleDraft(current) && !quote && !attachmentBusy && !sessionRefs.preparing;
     if (request.replace) {
       sessionRefs.clear();
       setQuote(undefined);
     }
-    const applied = { ...readDraft(), text };
+    const applied = applyPrefill(current, request);
     drafts.set(key, applied);
-    sessionRefs.changed(text, text.length);
+    sessionRefs.closePicker();
     changeRequest(
-      request.contextText || (auto && request.submitId)
-        ? {
-            text: '',
-            contextText: request.contextText,
-            conversationId: draftKey,
-            expectedDraft: auto && request.submitId ? applied : undefined,
-            submitId: auto ? request.submitId : undefined,
-          }
+      auto && request.submitId && draftKey
+        ? { text: '', submitId: request.submitId, conversationId: draftKey, expectedDraft: applied }
         : undefined,
     );
     requestAnimationFrame(() => composerInput.current?.focus());
   }
   useEffect(() => {
-    if (draftKey && !composingText) applyIncoming();
+    if (!draftKey) return;
+    if (initialDraft?.conversationId && initialDraft.conversationId !== draftKey) changeRequest();
+    else if (!composingText) applyIncoming();
   }, [initialDraft, draftKey, composingText]);
   function appendText(text: string) {
     const next = appendDraftText(readDraft().text, text);
     setDraft(next);
-    sessionRefs.changed(next, next.length);
+    sessionRefs.closePicker();
     return next;
   }
   useEffect(() => {
@@ -1791,9 +1785,7 @@ export function ChatView({
     clientMessageId?: string,
     contextText = text === queuedShortcut.current?.text
       ? queuedShortcut.current.guide
-      : initialDraft?.conversationId === chat?.conversationId
-        ? initialDraft?.contextText
-        : undefined,
+      : composer.contextText,
   ) {
     if (stopRequested.current) return;
     if (text !== queuedShortcut.current?.text) queuedShortcut.current = undefined;

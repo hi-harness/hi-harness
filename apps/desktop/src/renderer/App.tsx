@@ -870,8 +870,10 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       if (message?.trim()) {
         const submitId = submit ? crypto.randomUUID() : undefined;
         setMainDraft((previous) => {
-          if (previous && !previous.conversationId && !previous.replace)
+          if (previous && !previous.conversationId)
             return {
+              ...previous,
+              submitId: undefined,
               text: appendDraftText(previous.text, message),
               contextText: appendDraftText(previous.contextText ?? '', contextText ?? ''),
             };

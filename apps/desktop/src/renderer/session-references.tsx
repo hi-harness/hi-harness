@@ -556,6 +556,7 @@ export function useSessionReferences(
       setLibrary(undefined);
       setError('');
     },
+    closePicker: () => setMenu(undefined),
     openPicker: () => {
       if (menu) {
         input.current?.focus();

@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { appendDraftText, ConversationDrafts, emptyComposerDraft } from './composer-draft.js';
+import {
+  appendDraftText,
+  applyPrefill,
+  ConversationDrafts,
+  emptyComposerDraft,
+} from './composer-draft.js';
 
 test('switching conversations preserves independent drafts and sending one clears only that draft', () => {
   const drafts = new ConversationDrafts();
@@ -26,4 +31,15 @@ test('switching conversations preserves independent drafts and sending one clear
 test('appending to an empty or whitespace-only draft preserves the formatting of meaningful text', () => {
   assert.equal(appendDraftText(' \t\n　', '  section'), '  section');
   assert.equal(appendDraftText('  note  ', 'section'), '  note  \n\nsection');
+});
+
+test('prefills keep the context of retained text and drop the context of cleared or replaced text', () => {
+  const first = applyPrefill(emptyComposerDraft, { text: 'first', contextText: 'context A' });
+  const second = { text: 'second', contextText: 'context B' };
+  const combined = applyPrefill(first, second);
+  assert.equal(combined.text, 'first\n\nsecond');
+  assert.equal(combined.contextText, 'context A\n\ncontext B');
+  assert.equal(applyPrefill(first, { text: 'next' }).contextText, 'context A');
+  assert.equal(applyPrefill({ ...first, text: '' }, second).contextText, 'context B');
+  assert.equal(applyPrefill(first, { ...second, replace: true }).contextText, 'context B');
 });

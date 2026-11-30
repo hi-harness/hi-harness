@@ -199,6 +199,12 @@ export function ReferenceComposer({
     }
     pendingCaret.current = undefined;
   }, [value, references]);
+  function finishComposition() {
+    if (!composing.current) return;
+    composing.current = false;
+    onCompositionChange(false);
+    changed();
+  }
   function removeRange(start: number, end: number) {
     pendingCaret.current = start;
     onChange(value.slice(0, start) + value.slice(end), start);
@@ -252,17 +258,16 @@ export function ReferenceComposer({
         composing.current = true;
         onCompositionChange(true);
       }}
-      onCompositionEnd={() => {
-        composing.current = false;
-        onCompositionChange(false);
-        changed();
-      }}
+      onCompositionEnd={finishComposition}
       onFocus={(event) => {
         if (event.target !== event.currentTarget) return;
         setSelectionRange(selection.current.start, selection.current.end);
         onFocus();
       }}
-      onBlur={rememberSelection}
+      onBlur={() => {
+        rememberSelection();
+        finishComposition();
+      }}
       onKeyUp={rememberSelection}
       onMouseUp={rememberSelection}
       onKeyDown={(event) => {
