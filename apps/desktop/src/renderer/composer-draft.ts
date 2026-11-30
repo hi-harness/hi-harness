@@ -2,7 +2,16 @@ import type { PreparedSessionReference } from '@hh/contracts';
 import type { Attachment } from './attachments.js';
 
 export type Prefill = { text: string; contextText?: string; submitId?: string };
-export const emptyPrefill: Prefill = { text: '' };
+export const emptyPrefills: readonly Prefill[] = [];
+type PendingPrefill = Prefill & { goalId: string | null };
+
+export function updatePendingPrefills(
+  pending: PendingPrefill[],
+  action: PendingPrefill | { consumed: readonly Prefill[] },
+): PendingPrefill[] {
+  if ('consumed' in action) return pending.filter((item) => !action.consumed.includes(item));
+  return action.text ? [...pending, action] : pending;
+}
 
 export type ComposerDraft = {
   text: string;

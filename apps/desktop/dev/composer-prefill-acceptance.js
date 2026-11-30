@@ -41,9 +41,9 @@ async function exercise(order) {
   let changeKey;
   let consumed = 0;
   function Host() {
-    const [incoming, setIncoming] = useState({ text: '' });
+    const [incoming, setIncoming] = useState([]);
     const [key, setKey] = useState(0);
-    setPrefill = () => setIncoming(task);
+    setPrefill = () => setIncoming([task]);
     changeKey = () => setKey((n) => n + 1);
     return React.createElement(ChatView, {
       key,
@@ -52,10 +52,10 @@ async function exercise(order) {
       composerDrafts: drafts,
       harnessRevision: 0,
       modelSettingsRevision: 0,
-      initialDraft: incoming,
-      onDraftConsumed() {
+      prefills: incoming,
+      onPrefillsConsumed() {
         consumed++;
-        setIncoming({ text: '' });
+        setIncoming([]);
       },
       onOpenSettings() {},
     });
@@ -63,6 +63,63 @@ async function exercise(order) {
   const root = createRoot(document.querySelector('#root'));
   try {
     await act(async () => root.render(React.createElement(Host)));
+    if (order === '发送准备期间继续编辑' || order === '发送准备期间导入引用') {
+      const edit = (text) => {
+        editor().textContent = text;
+        editor().dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText' }));
+      };
+      await act(async () => catalog.resolve([snapshot.model]));
+      await act(async () => edit('A'));
+      if (order === '发送准备期间导入引用') {
+        const origin = 'https://example.test';
+        const reference = {
+          id: 'a'.repeat(64),
+          sourceId: 'fixture',
+          sourceLabel: 'Fixture',
+          title: 'Reference',
+          contextText: 'REFERENCE_CONTEXT',
+        };
+        client.referenceSources = async () => [
+          { id: 'fixture', label: 'Fixture', urlOrigins: [origin] },
+        ];
+        client.referenceSessions = async () => ({ items: [] });
+        const imported = Promise.withResolvers();
+        let preparing = false;
+        client.prepareReference = () => {
+          preparing = true;
+          return imported.promise;
+        };
+        await act(async () => editor().focus());
+        const clipboardData = new DataTransfer();
+        clipboardData.setData('text/plain', origin + '/reference');
+        await act(async () => {
+          editor().closest('form').requestSubmit();
+          editor().dispatchEvent(
+            new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }),
+          );
+        });
+        check(preparing && !sends.length, '引用尚未准备好就发送了原草稿');
+        await act(async () => imported.resolve(reference));
+        await act(async () => editor().closest('form').requestSubmit());
+        check(
+          sends.length === 1 &&
+            sends[0][4]?.[0]?.id === reference.id &&
+            sends[0][1].includes(reference.contextText),
+          '最终消息缺少引用或重复发送',
+        );
+        return;
+      }
+      // Submit snapshots the composer, then yields before dispatching the request.
+      await act(async () => {
+        editor().closest('form').requestSubmit();
+        edit('AB');
+      });
+      check(sends.length === 0 && editor().textContent === 'AB', '发送了旧正文或丢失编辑');
+      await act(async () => editor().closest('form').requestSubmit());
+      check(sends.length === 1 && sends[0][1] === 'AB', '再次确认未发送最新正文');
+      check(!drafts.has(snapshot.conversationId), '发送后草稿未清空');
+      return;
+    }
     const composing = order !== '自动发送';
     if (order !== '先组词') await act(async () => setPrefill());
     if (composing)
@@ -105,7 +162,13 @@ button.onclick = async () => {
   result.textContent = '';
   button.disabled = true;
   try {
-    for (const order of ['自动发送', '先组词', '先预填']) {
+    for (const order of [
+      '自动发送',
+      '先组词',
+      '先预填',
+      '发送准备期间继续编辑',
+      '发送准备期间导入引用',
+    ]) {
       await exercise(order);
       result.textContent += '通过 ' + order + '\n';
     }

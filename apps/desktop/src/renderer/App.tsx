@@ -28,7 +28,7 @@ import {
 import { desktopAgentName, desktopLanguage, t } from './locale.js';
 import { BuildInfo } from './build-info.js';
 import { DesktopUpdateButton, DesktopUpdateProvider } from './desktop-update.js';
-import type { ComposerDraft, Prefill } from './composer-draft.js';
+import { updatePendingPrefills, type ComposerDraft, type Prefill } from './composer-draft.js';
 import { ChatView, type AttentionNavigation } from './chat.js';
 import { SchedulesPanel } from './schedules.js';
 import type { IdeaView } from '@hh/contracts';
@@ -51,7 +51,7 @@ import type {
   AccountSessionView,
   ChatSnapshot,
 } from '@hh/contracts';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Drawer, Icon, SettingsDetailContext } from './components.js';
 import { IngestionPanel } from './ingestion.js';
 import {
@@ -729,9 +729,8 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     (idea) => idea.placements.includes('create') && idea.form === 'goal',
   );
   const [endingGoalId, setEndingGoalId] = useState('');
-  const [mainDraft, setMainDraft] = useState<Prefill>({ text: '' });
+  const [pendingPrefills, dispatchPrefill] = useReducer(updatePendingPrefills, []);
   const [mainDraftAdditions, setMainDraftAdditions] = useState<{ text: string }[]>([]);
-  const [goalDraft, setGoalDraft] = useState({ text: '' });
   const mainMessageListeners = useRef(new Set<() => void>());
   const [runtimeTraceOpen, setRuntimeTraceOpen] = useState(false);
   useEffect(() => {
@@ -847,6 +846,12 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     setChatsOpen(next === 'chat' && chatsPinned && !compactChats);
     setSelectedId('');
   }
+  function enqueuePrefill(prefill: Prefill, goalId: string | null = null) {
+    dispatchPrefill({ ...prefill, goalId });
+  }
+  function consumePrefills(applied: readonly Prefill[]) {
+    dispatchPrefill({ consumed: applied });
+  }
   function navigate(next: Page, message?: string, submit = true, contextText?: string) {
     if (!/^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?$/.test(next)) return;
     next = normalizeAppPage(next);
@@ -869,7 +874,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     }
     if (next === 'chat') {
       if (message?.trim())
-        setMainDraft({
+        enqueuePrefill({
           text: message,
           ...(submit ? { submitId: crypto.randomUUID() } : {}),
           ...(contextText ? { contextText } : {}),
@@ -990,7 +995,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
   }
   function openGoalChat(goal: Pick<GoalSummary, 'goalId' | 'title'>, request = '') {
     setChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
-    setGoalDraft({ text: request });
+    enqueuePrefill({ text: request }, goal.goalId);
     show('chat');
   }
   async function updateGoalState(goal: GoalSummary, state: 'active' | 'paused' | 'cancelled') {
@@ -1189,14 +1194,12 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       modelSettingsRevision={modelSettingsRevision}
       hidden={page !== 'chat' || chatTarget.kind !== 'main'}
       onLatestAssistantMessageChange={showChatSessions ? setMainReplyPreview : undefined}
-      initialDraft={mainDraft}
+      prefills={pendingPrefills.filter((item) => item.goalId === null)}
       draftAddition={mainDraftAdditions[0]}
       onDraftAdditionConsumed={(addition) =>
         setMainDraftAdditions((pending) => pending.filter((item) => item !== addition))
       }
-      onDraftConsumed={() =>
-        setMainDraft((pending) => (pending === mainDraft ? { text: '' } : pending))
-      }
+      onPrefillsConsumed={consumePrefills}
       onMessageSubmitted={() => {
         for (const listener of mainMessageListeners.current) listener();
       }}
@@ -1248,7 +1251,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
                 item={item}
                 session={{ account, agent }}
                 navigate={navigate}
-                onCompose={(text) => setMainDraft({ text })}
+                onCompose={(text) => enqueuePrefill({ text })}
                 onMessageSubmitted={(listener) => {
                   mainMessageListeners.current.add(listener);
                   return () => {
@@ -1279,10 +1282,8 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
             goalStatusLabel: goalStatus[chatGoal.state],
             onOpenGoal: () => setSelectedId(chatGoal.goalId),
           })}
-          initialDraft={goalDraft}
-          onDraftConsumed={() =>
-            setGoalDraft((pending) => (pending === goalDraft ? { text: '' } : pending))
-          }
+          prefills={pendingPrefills.filter((item) => item.goalId === chatTarget.goalId)}
+          onPrefillsConsumed={consumePrefills}
         />
       )}
       {page === 'chat' && chatTarget.kind === 'history' && (

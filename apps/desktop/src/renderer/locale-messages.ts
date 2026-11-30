@@ -2083,6 +2083,8 @@ export const zhCN = {
   'desktop.chat.deliveryUnconfirmed': '消息交付未确认，请先核对会话',
   'desktop.chat.sideChatCreationUnconfirmed': '新建旁聊结果未确认，请先刷新 Codex 旁聊列表核对。',
   'desktop.chat.sideChatNotConfirmed': '暂时无法确认旁聊项目或打开会话，消息尚未发送。',
+  'desktop.chat.prepareSendFailed': '发送准备失败，请重试。',
+  'desktop.chat.draftChangedBeforeSend': '草稿已修改，请确认内容后再次发送。',
   'desktop.chat.deliveryUnconfirmedNoRetry': '消息交付未确认，请先查看当前会话状态，避免重复执行。',
   'desktop.chat.approvalUnconfirmed': '授权结果未确认，请核对当前执行状态。',
   'desktop.chat.toolCalls': '{count} 次工具调用',
@@ -4811,6 +4813,8 @@ export const en = {
     'Side chat creation is unconfirmed. Refresh the Codex side chat list to check.',
   'desktop.chat.sideChatNotConfirmed':
     'Could not verify the side chat project or open the conversation. The message has not been sent.',
+  'desktop.chat.prepareSendFailed': 'Could not prepare the message. Try again.',
+  'desktop.chat.draftChangedBeforeSend': 'Draft changed. Review it and send again.',
   'desktop.chat.deliveryUnconfirmedNoRetry':
     'Message delivery is unconfirmed. Check the conversation before retrying to avoid duplicate actions.',
   'desktop.chat.approvalUnconfirmed': 'Approval is unconfirmed. Check the run status.',

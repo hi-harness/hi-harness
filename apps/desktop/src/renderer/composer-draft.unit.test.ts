@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyPrefill, emptyComposerDraft, type ComposerDraft } from './composer-draft.js';
+import {
+  applyPrefill,
+  emptyComposerDraft,
+  updatePendingPrefills,
+  type ComposerDraft,
+} from './composer-draft.js';
 
 const prefill = { text: 'Task', submitId: 'submit-1', contextText: 'Task details' };
 const image = { kind: 'image' as const, name: 'draft.png', path: '/draft.png' };
@@ -57,4 +62,24 @@ test('a second prefill keeps both texts and contexts pending manual submission',
   assert.equal(next.autoSubmitId, undefined);
   assert.equal(next.text, 'Task\n\nNext');
   assert.equal(next.contextText, 'Task details\n\nMore');
+});
+
+test('pending prefills survive reopening a goal and only the applied requests are consumed', () => {
+  const main = { ...prefill, goalId: null };
+  const first = { text: 'Task', goalId: 'A' };
+  const second = { ...first };
+  let pending = updatePendingPrefills(updatePendingPrefills([], main), first);
+  pending = updatePendingPrefills(pending, { text: '', goalId: 'A' });
+  pending = updatePendingPrefills(pending, second);
+  pending = updatePendingPrefills(pending, { text: 'Other', goalId: 'B' });
+  assert.deepEqual(
+    pending.map((item) => item.goalId),
+    [null, 'A', 'A', 'B'],
+  );
+  const remaining = updatePendingPrefills(pending, { consumed: [first, main] });
+  assert.deepEqual(
+    remaining.map((item) => item.goalId),
+    ['A', 'B'],
+  );
+  assert.equal(remaining[0], second);
 });

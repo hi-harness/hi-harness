@@ -48,6 +48,7 @@ export function useSessionReferences(
   prefix: string,
   disabled: boolean,
   onChooseFiles: () => void,
+  onPrepare: () => void,
 ) {
   const [sources, setSources] = useState<SessionReferenceSource[]>([]);
   const [preview, setPreview] = useState<MessageReference>();
@@ -215,6 +216,7 @@ export function useSessionReferences(
       setError(t('desktop.sessionReferences.limit'));
       return false;
     }
+    onPrepare();
     const session = sessionVersion.current;
     const version = ++preparation.current;
     const current = () => isCurrentSession(session) && version === preparation.current;
