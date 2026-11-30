@@ -31,7 +31,6 @@ function syncTrailingLine(root: HTMLDivElement, value: string) {
 
 export interface ReferenceComposerHandle {
   focus(): void;
-  focusEnd(): void;
   readonly selectionStart: number;
   readonly selectionEnd: number;
   setSelectionRange(start: number, end: number): void;
@@ -142,10 +141,6 @@ export function ReferenceComposer({
   }
   useImperativeHandle(ref, () => ({
     focus: () => editor.current?.focus(),
-    focusEnd() {
-      editor.current?.focus();
-      setSelectionRange(value.length, value.length);
-    },
     get selectionStart() {
       return rememberSelection().start;
     },

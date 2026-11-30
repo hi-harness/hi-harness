@@ -1,4 +1,3 @@
-import assert from 'node:assert/strict';
 import { createHarnessRuntime, runHarnessInference } from '@hh/execution';
 import { readFile, writeFile, mkdir, unlink, mkdtemp, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -9,9 +8,7 @@ import { createRuntimeHost } from '../apps/runtime-service/dist/harnesses.js';
 import { createRuntimeConversationService } from '../packages/conversations/dist/index.js';
 import { openSqliteStorage } from '../packages/storage/dist/index.js';
 import { createSubagentResults } from '../apps/runtime-service/dist/bootstrap/subagent-results.js';
-async function probe(t, mode) {
-  const active = mode !== 'idle';
-  const background = mode === 'background';
+async function probe(t, active) {
   const root = await mkdtemp(join(tmpdir(), 'hh-native-child-')),
     home = join(root, 'home'),
     cwd = join(root, 'workspace');
@@ -31,9 +28,6 @@ async function probe(t, mode) {
     join(home, 'config.toml'),
     'model="gpt-6.1-sol"\n[features]\nplugins=false\napps=false\n',
   );
-  const childRelease = join(cwd, 'release-child');
-  let parentWaiting = false;
-  const parentRelease = Promise.withResolvers();
   const marker = 'CHILD_RESULT_' + randomUUID();
   await writeFile(join(cwd, 'read-only-evidence.txt'), marker);
   const context = {
@@ -73,16 +67,6 @@ async function probe(t, mode) {
     ],
     tools: {
       list: async () => [
-        ...(active
-          ? [
-              {
-                name: 'hold_parent',
-                description:
-                  'Wait for the host to observe the child result while this turn remains running.',
-                inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-              },
-            ]
-          : []),
         {
           name: 'speak',
           description: 'Deliver a concise result to the user. Local acceptance capture only.',
@@ -95,14 +79,6 @@ async function probe(t, mode) {
         },
       ],
       invoke: async (_, call) => {
-        if (call.name === 'hold_parent') {
-          parentWaiting = true;
-          await parentRelease.promise;
-          return {
-            callId: call.callId,
-            output: { status: background ? 'receipt_accepted' : 'receipt_queued' },
-          };
-        }
         spoken.push({ at: Date.now(), ...call });
         return { callId: call.callId, output: { status: 'delivered' } };
       },
@@ -133,59 +109,20 @@ async function probe(t, mode) {
     await bundle.conversations.send(context, {
       conversationId: main.conversationId,
       clientMessageId: randomUUID(),
-      text: `Spawn one native subagent named delayed_probe. Tell it to wait until ${childRelease} exists using a read-only shell loop, then read ${join(cwd, 'read-only-evidence.txt')} and return its exact content as its final answer. Only the test host creates the release file; neither parent nor child may create it. Do not give it the marker yourself. You must immediately finish this turn with STARTED after spawning; do not wait or poll and do not call speak now. The host will wake you when it finishes.`,
+      text: `Spawn one native subagent named delayed_probe. Tell it to run /bin/sleep 10, then read ${join(cwd, 'read-only-evidence.txt')} and return its exact content as its final answer. Do not give it the marker yourself. You must immediately finish this turn with STARTED after spawning; do not wait or poll and do not call speak now. The host will wake you when it finishes.`,
     });
-    await t.waitFor(
-      async () => {
-        const snapshot = await bundle.conversations.snapshot(context);
-        assert.equal(snapshot.turns[0]?.state, 'succeeded');
-      },
-      { timeout: 60000, interval: 200 },
-    );
     if (active) {
-      const input = {
+      const firstDeadline = Date.now() + 60000;
+      while (Date.now() < firstDeadline) {
+        const s = await bundle.conversations.snapshot(context);
+        if (s.turns[0]?.state === 'succeeded') break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      await bundle.conversations.send(context, {
         conversationId: main.conversationId,
         clientMessageId: randomUUID(),
-        text: 'Call hold_parent now. If it returns receipt_accepted, read the child-result receipt in this turn and call speak exactly once. If it returns receipt_queued, just finish with ACK; do not read or deliver the child result yet. Do not start another child.',
-      };
-      if (background)
-        await bundle.conversations.deliver(context, {
-          ...input,
-          wake: 'now',
-          trigger: { kind: 'platform', sourceId: 'busy-fixture', summary: 'Background acceptance' },
-        });
-      else await bundle.conversations.send(context, input);
-      await t.waitFor(() => assert.ok(parentWaiting, 'parent must enter hold_parent'), {
-        timeout: 60000,
-        interval: 200,
+        text: 'Run /bin/sleep 15 and then say ACK. If the host sends a child-result receipt meanwhile, read and deliver that result using speak in this same turn. Do not start another child.',
       });
-    }
-    // Release the child only after the parent is demonstrably idle or blocked in its second turn.
-    assert.equal(spoken.length, 0, 'the child result must not be delivered before release');
-    await writeFile(childRelease, 'ready');
-    if (active) {
-      await t.waitFor(
-        async () => {
-          const snapshot = await bundle.conversations.snapshot(context);
-          const receipt = snapshot.messages.find((m) => m.sourceRef?.startsWith('subagent:'));
-          assert.ok(receipt, 'the child receipt must arrive while the parent is held');
-          assert.equal(snapshot.turns[1]?.state, 'running');
-          assert.equal(spoken.length, 0, 'delivery must wait for the held parent');
-          if (background) {
-            assert.equal(receipt.steering?.receipt.status, 'accepted');
-            assert.equal(receipt.steering.runId, snapshot.turns[1].runId);
-          } else {
-            assert.equal(
-              receipt.steering,
-              undefined,
-              'background results must not steer human work',
-            );
-            assert.equal(snapshot.turns[2]?.state, 'queued');
-          }
-        },
-        { timeout: 60000, interval: 200 },
-      );
-      parentRelease.resolve();
     }
     const until = Date.now() + 150000;
     let snap;
@@ -203,18 +140,14 @@ async function probe(t, mode) {
     await writeFile(join(root, 'result.json'), JSON.stringify(evidence, null, 2));
     if (spoken.length !== 1 || !JSON.stringify(spoken[0]).includes(marker))
       throw Error('Expected exactly one delivered marker');
-    if (
-      snap.turns.length !== (mode === 'human' ? 3 : 2) ||
-      snap.turns.some((t) => t.state !== 'succeeded')
-    )
-      throw Error('Unexpected parent turns: ' + JSON.stringify(snap.turns));
+    if (snap.turns.length !== 2 || snap.turns.some((t) => t.state !== 'succeeded'))
+      throw Error('Expected parent initial turn and automatic followup');
     if (errors.length) throw Error(errors.join('; '));
-    const receipt = snap.messages.find((m) => m.sourceRef?.startsWith('subagent:'));
-    if (background && receipt?.steering?.receipt.status !== 'accepted')
+    const receipt = snap.messages.find((m) => m.origin === 'platform');
+    if (active && receipt?.steering?.receipt.status !== 'accepted')
       throw Error('Expected in-flight steering');
-    if (!background && receipt?.steering) throw Error('Expected queued wake, not steering');
+    if (!active && receipt?.steering) throw Error('Expected idle wake, not steering');
   } finally {
-    parentRelease.resolve();
     await bridge.close();
     await bundle.close();
     await host.close();
@@ -222,13 +155,9 @@ async function probe(t, mode) {
     await unlink(join(home, 'auth.json'));
   }
 }
-for (const [mode, behavior] of [
-  ['idle', 'wakes idle parent'],
-  ['human', 'queues behind busy human parent'],
-  ['background', 'steers busy background parent'],
-])
+for (const active of [false, true])
   test(
-    `real Codex child completion ${behavior} and delivers once`,
+    `real Codex child completion ${active ? 'steers busy parent' : 'wakes idle parent'} and delivers once`,
     { skip: process.env.HH_LIVE_SUBAGENTS !== '1', timeout: 180000 },
-    async (t) => probe(t, mode),
+    async (t) => probe(t, active),
   );

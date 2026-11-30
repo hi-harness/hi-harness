@@ -193,14 +193,11 @@ enum DesktopAttachmentFile {
         guard data.count <= limit else { throw BridgeError(code: "attachment_too_large") }
         let safeName = URL(fileURLWithPath: name).lastPathComponent
         guard !safeName.isEmpty, safeName != ".", safeName != "..", !safeName.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { throw BridgeError(code: "invalid_request") }
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        // Resolve the existing root before appending paths that may not exist yet.
-        let workspace = root.resolvingSymlinksInPath()
-        let parent = workspace.appendingPathComponent(".hh-attachments")
-        guard parent.resolvingSymlinksInPath().path.hasPrefix(workspace.path + "/") else { throw BridgeError(code: "attachment_outside_workspace") }
+        let parent = root.appendingPathComponent(".hh-attachments")
+        guard parent.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path + "/") else { throw BridgeError(code: "attachment_outside_workspace") }
         let directory = parent.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        guard directory.resolvingSymlinksInPath().path.hasPrefix(workspace.path + "/") else { throw BridgeError(code: "attachment_outside_workspace") }
+        guard directory.resolvingSymlinksInPath().path.hasPrefix(root.resolvingSymlinksInPath().path + "/") else { throw BridgeError(code: "attachment_outside_workspace") }
         let target = directory.appendingPathComponent(safeName)
         try data.write(to: target, options: .atomic)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: target.path)

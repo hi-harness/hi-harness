@@ -163,21 +163,22 @@ test(
       await verifyNativeFailures(h, session.id, fault);
       await h.closeSession(session.id);
       await h.dispose();
-      // timeoutMs bounds acceptance, not a turn already acknowledged by the native runtime.
+      // Leave time for the native receipt; expire while the model stream is pending.
       delay = 1000;
       h = make(400);
       await h.resumeSession(session, sessionOptions);
-      const started = performance.now();
-      const delayed = await h.run(session.id, 'Recall the previous result again.');
-      assert.ok(
-        performance.now() - started >= delay,
-        'the model response exceeds acceptance timeout',
-      );
-      assert.equal(delayed.status, 'completed');
-      assert.ok(delayed.nativeId, 'acknowledged turn identity retained after deadline');
-      assert.equal(delayed.text, nonce);
-      assert.equal(h.getSession(session.id).outcomeUnknown, false);
-      assert.equal(executed, 1, 'waiting for completion never repeats the business tool');
+      const uncertain = await h.run(session.id, 'Recall the previous result again.');
+      assert.equal(uncertain.status, 'unknown');
+      assert.ok(uncertain.nativeId, 'acknowledged turn identity retained after deadline');
+      let recovered;
+      for (let n = 0; n < 30; n++) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        recovered = await h.reconcileRun(session.id);
+        if (recovered.status !== 'unknown') break;
+      }
+      assert.equal(recovered.status, 'completed');
+      assert.equal(recovered.text, nonce);
+      assert.equal(executed, 1, 'reconciliation never repeats the business tool');
       await h.closeSession(session.id);
       h.unmount('probe');
       assert.ok(requests.length >= 3);
@@ -185,7 +186,7 @@ test(
       await h?.dispose();
       server.closeAllConnections();
       await new Promise((r) => server.close(r));
-      await rm(cwd, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      await rm(cwd, { recursive: true, force: true });
     }
   },
 );

@@ -13,18 +13,6 @@ struct BridgeError: Error { let code: String }
         try manager.createDirectory(at: outside, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: root); try? manager.removeItem(at: outside) }
         let gif = Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")!
-        // A fresh attachment directory beneath a symlinked workspace must resolve
-        // against the same canonical root, including macOS /private/var aliases.
-        let linkedRoot = root.appendingPathExtension("link")
-        try manager.createSymbolicLink(at: linkedRoot, withDestinationURL: root)
-        defer { try? manager.removeItem(at: linkedRoot) }
-        let first = try DesktopAttachmentFile.save(gif, name: "first.gif", root: linkedRoot)
-        let firstData = try DesktopAttachmentFile.read(URL(fileURLWithPath: first["path"]!), root: root)
-        precondition(firstData == gif)
-        let freshRoot = root.appendingPathComponent("new-workspace")
-        let fresh = try DesktopAttachmentFile.save(gif, name: "fresh.gif", root: freshRoot)
-        let freshData = try DesktopAttachmentFile.read(URL(fileURLWithPath: fresh["path"]!), root: freshRoot)
-        precondition(freshData == gif)
         let saved = try DesktopAttachmentFile.save(gif, name: "动画 [1] #?.gif", root: root)
         precondition(saved["kind"] == "image")
         let stored = try DesktopAttachmentFile.read(URL(fileURLWithPath: saved["path"]!), root: root)

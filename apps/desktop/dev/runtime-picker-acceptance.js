@@ -1,7 +1,6 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatView } from '../src/renderer/chat';
-import { HarnessSettingsPanel } from '../src/renderer/harness-settings';
 import { client } from '../src/renderer/chat-client';
 import '../src/renderer/styles.css';
 window.IS_REACT_ACT_ENVIRONMENT = true;
@@ -22,20 +21,13 @@ const ready = [
   { profileId: 'pi', kind: 'pi', availability: 'ready' },
 ];
 let root, catalog, mode, requests, pending, selections;
-let mountId = 0;
-client.profiles = (kind) => {
+client.profiles = () => {
   requests++;
   return mode === 'defer'
-    ? new Promise((resolve, reject) =>
-        pending.push({
-          resolve: (items) =>
-            resolve(kind ? items.filter((profile) => profile.kind === kind) : items),
-          reject,
-        }),
-      )
+    ? new Promise((resolve, reject) => pending.push({ resolve, reject }))
     : mode === 'fail'
       ? Promise.reject(Error('fixture'))
-      : Promise.resolve(kind ? catalog.filter((profile) => profile.kind === kind) : catalog);
+      : Promise.resolve(catalog);
 };
 client.models = async () => [];
 client.watch = () => ({ close() {}, refresh() {} });
@@ -54,29 +46,19 @@ window.pickerTest = {
     requests = 0;
     pending = [];
     selections = [];
-    const composerDrafts = new Map();
-    const scope = { tenantId: 'fixture', accountId: 'picker-' + ++mountId, agentId: 'fixture' };
     root = createRoot(document.querySelector('#root'));
     await act(async () =>
       root.render(
         React.createElement(ChatView, {
           agentName: 'Fixture',
-          composerDrafts,
           harnessRevision: 0,
           modelSettingsRevision: 0,
+          initialDraft: { text: '' },
+          onDraftConsumed() {},
           onOpenSettings() {},
           initialChat: base,
           hidden: true,
           runtimeSettingsContainer: document.querySelector('#picker'),
-          renderRuntimeSettings: (selection) =>
-            React.createElement(HarnessSettingsPanel, {
-              scope,
-              selection,
-              initiallyExpandCodex: false,
-              modelSettingsRevision: 0,
-              onConfigureModel() {},
-              onModelsChanged() {},
-            }),
         }),
       ),
     );

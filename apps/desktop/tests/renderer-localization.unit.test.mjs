@@ -19,7 +19,7 @@ const nonInterfaceText = new Map([
       '页面启动埋点上报失败',
     ]),
   ],
-  ['onboarding.tsx', new Set(['我最近主要在忙： 接下来最重要的是： 希望 hi harness 帮我：'])],
+  ['onboarding.tsx', new Set(['我最近主要在忙： 接下来最重要的是： 希望 HH 帮我：'])],
   [
     'items-page.tsx',
     new Set([

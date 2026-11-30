@@ -105,7 +105,7 @@ test(
       } finally {
         server.closeAllConnections();
         await new Promise((resolve) => server.close(resolve));
-        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await rm(root, { recursive: true, force: true });
       }
     });
 
@@ -310,7 +310,7 @@ test(
       } finally {
         server.closeAllConnections();
         await new Promise((resolve) => server.close(resolve));
-        await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        await rm(root, { recursive: true, force: true });
       }
     });
     const extension = {

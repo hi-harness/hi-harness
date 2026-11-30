@@ -1635,8 +1635,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           nativeTime = message.createdAt;
         const createdAt =
           (codexSidechat ? nativeTime : message.createdAt) ?? conversation.createdAt;
-        // The native echo contains the compiled prompt. Keep the saved body and reference metadata.
-        if (matched?.quote || matched?.references?.length) return { ...matched, createdAt };
+        // The native echo contains the compiled prompt. Keep the saved body and quote.
+        if (matched?.quote) return { ...matched, createdAt };
         return {
           id: 'native:' + message.id,
           role: message.role,

@@ -9,10 +9,8 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
-  type Dispatch,
   type KeyboardEvent,
   type RefObject,
-  type SetStateAction,
 } from 'react';
 import type {
   MessageReference,
@@ -41,9 +39,11 @@ const referenceLimit = 4;
 export function useSessionReferences(
   conversationId: string | undefined,
   draft: string,
-  setDraft: Dispatch<SetStateAction<string>>,
+  setDraft: (text: string) => void,
   storedReferences: PreparedSessionReference[],
-  setReferences: Dispatch<SetStateAction<PreparedSessionReference[]>>,
+  setReferences: (
+    update: (previous: PreparedSessionReference[]) => PreparedSessionReference[],
+  ) => void,
   input: RefObject<ReferenceComposerHandle | null>,
   prefix: string,
   disabled: boolean,
@@ -551,7 +551,7 @@ export function useSessionReferences(
       pendingCaret.current = undefined;
       preparation.current++;
       setPreparing(false);
-      setReferences([]);
+      setReferences(() => []);
       setMenu(undefined);
       setLibrary(undefined);
       setError('');
