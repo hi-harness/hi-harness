@@ -839,6 +839,7 @@ async function startWithProvider(
           scheduler: () => processing?.scheduler,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
+          desktopDefaultCodex: dependencies.desktopDefaultCodex === true,
           ...(dependencies.createConversationIntegration
             ? { createConversationIntegration: dependencies.createConversationIntegration }
             : {}),

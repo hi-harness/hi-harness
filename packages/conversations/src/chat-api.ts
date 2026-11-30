@@ -67,7 +67,12 @@ export interface ChatService {
       permission?: import('@hh/contracts').RuntimePermission | null;
     },
   ): Promise<ChatSnapshot>;
-  profiles(context: RequestContext, kind?: RuntimeKind): Promise<readonly ChatProfile[]>;
+  profiles(
+    context: RequestContext,
+    kind?: RuntimeKind,
+    desktopMain?: boolean,
+    profileId?: string,
+  ): Promise<readonly ChatProfile[]>;
   /** 读取或创建主聊元数据，保留已选 Runtime，不打开底层 Session。 */
   mainConversation(context: RequestContext): Promise<ConversationView>;
   /** 调用方确认 Goal 归属后读取或创建元数据，保留已选或实际使用过的 Runtime。 */

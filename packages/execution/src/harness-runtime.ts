@@ -181,10 +181,12 @@ export async function createHarnessRuntime(
           toolNames,
         };
         const plan =
-          input.nativeSessionId && input.nativeHistoryRootId && profile.kind === 'codex'
+          input.nativeSessionId && input.purpose === 'sidechat' && profile.kind === 'codex'
             ? await sdk.planContinuation(input.nativeSessionId, {
-                sourceNativeSessionId: input.nativeHistoryRootId,
-                ...(configuration?.model?.id ? { model: { id: configuration.model.id } } : {}),
+                ...(input.nativeHistoryRootId
+                  ? { sourceNativeSessionId: input.nativeHistoryRootId }
+                  : {}),
+                ...(sessionOptions.model ? { model: sessionOptions.model } : {}),
               })
             : undefined;
         const continuation = {

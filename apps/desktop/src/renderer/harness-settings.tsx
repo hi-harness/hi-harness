@@ -121,87 +121,12 @@ window.addEventListener('hh-identity-changed', () => {
   settingsCache = undefined;
 });
 
-export function useRuntimeSettingsPrewarm(scope: DataScope, ready: boolean) {
-  const { tenantId, accountId, agentId } = scope;
-  useEffect(() => {
-    if (!ready) return;
-    const cache = runtimeSettingsCache(scope);
-    const bridge = window.webkit?.messageHandlers?.hh;
-    // Each read starts in a separate idle turn, after the main chat's initial reads settle.
-    const reads: (() => Promise<unknown>)[] = runtimeKinds.map((kind) => () => {
-      const entry = (cache.profiles[kind] ??= {});
-      return entry.value !== undefined || entry.failed
-        ? Promise.resolve()
-        : refreshSettingsRead(entry, () => client.profiles(kind));
-    });
-    if (bridge) {
-      reads.push(
-        () =>
-          cache.installed.value !== undefined || cache.installed.failed
-            ? Promise.resolve()
-            : refreshSettingsRead(cache.installed, () =>
-                bridge.postMessage({ method: 'installedStatus', identity: cache.identity }),
-              ),
-        () =>
-          cache.local.value !== undefined || cache.local.failed
-            ? Promise.resolve()
-            : refreshSettingsRead(
-                cache.local,
-                () =>
-                  bridge.postMessage({
-                    method: 'detectHarnesses',
-                    identity: cache.identity,
-                  }) as Promise<Record<LocalHarness, boolean>>,
-              ),
-        () =>
-          cache.codex.value !== undefined || cache.codex.failed
-            ? Promise.resolve()
-            : refreshSettingsRead(
-                cache.codex,
-                () =>
-                  bridge.postMessage({
-                    method: 'codexCliStatus',
-                    identity: cache.identity,
-                  }) as Promise<CodexCliStatus>,
-              ),
-      );
-    }
-    let active = true;
-    let idle: number | undefined;
-    let frame: number | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const next = () => {
-      if (!active || !reads.length) return;
-      if (typeof window.requestIdleCallback === 'function') {
-        idle = window.requestIdleCallback(run);
-      } else {
-        frame = requestAnimationFrame(() => {
-          timer = setTimeout(run, 0);
-        });
-      }
-    };
-    const run = () => {
-      if (!active) return;
-      // The cache records failed reads; entering settings can retry them normally.
-      void reads.shift()!()
-        .catch(() => {})
-        .finally(next);
-    };
-    next();
-    return () => {
-      active = false;
-      if (idle !== undefined) window.cancelIdleCallback(idle);
-      if (frame !== undefined) cancelAnimationFrame(frame);
-      clearTimeout(timer);
-    };
-  }, [ready, tenantId, accountId, agentId]);
-}
-
 export type RuntimeSelection = {
   currentProfileId: string;
   currentModel: RuntimeModelSelection | undefined;
   pendingProfile: ChatProfile | null;
   selectionLocked: boolean;
+  desktopMain?: boolean;
   onSelectProfile(profile: ChatProfile, checkReady: () => Promise<boolean>): void;
 };
 
@@ -216,6 +141,8 @@ export function HarnessSettingsPanel({
   modelSettingsRevision,
   selection,
   countSlot,
+  defaultConnectionRevision = 0,
+  onDefaultConnectionChanged,
 }: {
   scope: DataScope;
   codexWarning: string | undefined;
@@ -227,6 +154,8 @@ export function HarnessSettingsPanel({
   modelSettingsRevision: number;
   selection: RuntimeSelection;
   countSlot: HTMLSpanElement | null;
+  defaultConnectionRevision?: number;
+  onDefaultConnectionChanged?(): void;
 }) {
   const bridge = window.webkit?.messageHandlers?.hh;
   const [cache] = useState(() => runtimeSettingsCache(scope));
@@ -276,6 +205,7 @@ export function HarnessSettingsPanel({
   const [readingCodex, setReadingCodex] = useState(false);
   const [updatingCodex, setUpdatingCodex] = useState(false);
   const [codexUpdateError, setCodexUpdateError] = useState('');
+  const [retryingDefault, setRetryingDefault] = useState(false);
   const { tenantId, accountId, agentId } = scope;
   const codexBusy =
     updatingCodex ||
@@ -292,14 +222,18 @@ export function HarnessSettingsPanel({
     const timers = new Map<RuntimeKind, ReturnType<typeof setTimeout>>();
     const load = (kind: RuntimeKind) => {
       if (!active) return;
-      void refreshSettingsRead((cache.profiles[kind] ??= {}), () => client.profiles(kind)).then(
+      const request =
+        selection.desktopMain && kind === 'codex'
+          ? client.profiles(kind, true)
+          : refreshSettingsRead((cache.profiles[kind] ??= {}), () => client.profiles(kind));
+      void request.then(
         (items) => {
           if (!active) return;
           startTransition(() => {
             setProfiles((current) => ({ ...current, [kind]: items }));
             setProfileErrors((current) => ({ ...current, [kind]: false }));
           });
-          if (items.some((item) => item.recovering))
+          if (items.some((item) => item.recovering || item.desktopDefaultConnection))
             timers.set(
               kind,
               setTimeout(() => load(kind), 3000),
@@ -309,6 +243,11 @@ export function HarnessSettingsPanel({
           if (!active) return;
           setProfiles((current) => ({ ...current, [kind]: current[kind] ?? null }));
           setProfileErrors((current) => ({ ...current, [kind]: true }));
+          if (selection.desktopMain && kind === 'codex')
+            timers.set(
+              kind,
+              setTimeout(() => load(kind), 3000),
+            );
         },
       );
     };
@@ -317,7 +256,15 @@ export function HarnessSettingsPanel({
       active = false;
       for (const timer of timers.values()) clearTimeout(timer);
     };
-  }, [revision, modelSettingsRevision, tenantId, accountId, agentId]);
+  }, [
+    revision,
+    modelSettingsRevision,
+    defaultConnectionRevision,
+    selection.desktopMain,
+    tenantId,
+    accountId,
+    agentId,
+  ]);
 
   useEffect(() => {
     if (!bridge) return;
@@ -483,6 +430,20 @@ export function HarnessSettingsPanel({
 
   function selectProfile(profile: ChatProfile) {
     selection.onSelectProfile(profile, async () => {
+      if (selection.desktopMain && profile.desktopDefaultConnection) {
+        if (profile.availability === 'ready') return true;
+        const identity = desktopIdentity();
+        const status = await client.startDesktopDefault(false);
+        if (identity !== desktopIdentity()) return false;
+        setProfiles((current) => ({
+          ...current,
+          codex: current.codex?.map((item) =>
+            item.profileId === status.profileId ? status : item,
+          ) ?? [status],
+        }));
+        return status.availability === 'ready';
+      }
+      if (selection.desktopMain && profile.kind === 'pi') return profile.availability === 'ready';
       const kind = profile.kind;
       const items = await refreshSettingsRead((cache.profiles[kind] ??= {}), () =>
         client.profiles(kind),
@@ -496,6 +457,27 @@ export function HarnessSettingsPanel({
         (item) => item.profileId === profile.profileId && item.availability === 'ready',
       );
     });
+  }
+
+  async function retryDefaultConnection() {
+    const identity = desktopIdentity();
+    setRetryingDefault(true);
+    try {
+      const status = await client.startDesktopDefault(true);
+      if (identity !== desktopIdentity()) return;
+      setProfiles((current) => ({
+        ...current,
+        codex: current.codex?.map((profile) =>
+          profile.profileId === status.profileId ? status : profile,
+        ) ?? [status],
+      }));
+      onDefaultConnectionChanged?.();
+    } catch {
+      if (identity === desktopIdentity())
+        setProfileErrors((current) => ({ ...current, codex: true }));
+    } finally {
+      if (identity === desktopIdentity()) setRetryingDefault(false);
+    }
   }
 
   function openLocalConfiguration() {
@@ -568,6 +550,15 @@ export function HarnessSettingsPanel({
           const readyProfiles = configured.filter((profile) => profile.availability === 'ready');
           const ready = readyProfiles.length > 0;
           const recovering = configured.some((profile) => profile.recovering);
+          const pendingDefault = selection.desktopMain
+            ? configured.find(
+                (profile) => profile.desktopDefaultConnection && profile.availability !== 'ready',
+              )
+            : undefined;
+          const startableDefault =
+            pendingDefault && !pendingDefault.recovering && !pendingDefault.connectionFailure
+              ? pendingDefault
+              : undefined;
           const local = kind === 'openclaw' || kind === 'opencode';
           const activity = local ? feedback[kind] : undefined;
           const connecting = activity?.state === 'connecting';
@@ -619,19 +610,23 @@ export function HarnessSettingsPanel({
             readyProfiles.some((profile) => profile.profileId === selection.currentProfileId);
           const chooseLabel = t('settings.harnessSettings.setRuntime');
           const currentLabel = t('settings.harnessSettings.currentRuntime');
-          const selectAction = selectable && !current && (
-            <button
-              className="channel-connect"
-              disabled={selection.selectionLocked}
-              onClick={() =>
-                readyProfiles.length === 1
-                  ? selectProfile(readyProfiles[0]!)
-                  : setSelectedKind(kind)
-              }
-            >
-              {chooseLabel}
-            </button>
-          );
+          const selectAction = (selectable ||
+            (startableDefault && !needsAttention && !installCodex)) &&
+            !current && (
+              <button
+                className="channel-connect"
+                disabled={selection.selectionLocked}
+                onClick={() =>
+                  startableDefault
+                    ? selectProfile(startableDefault)
+                    : readyProfiles.length === 1
+                      ? selectProfile(readyProfiles[0]!)
+                      : setSelectedKind(kind)
+                }
+              >
+                {chooseLabel}
+              </button>
+            );
           return (
             <Fragment key={kind}>
               <SettingsListRow
@@ -657,6 +652,19 @@ export function HarnessSettingsPanel({
                     <span className="runtime-switch-pending" role="status">
                       <LoadingLabel>{t('settings.harnessSettings.switchingRuntime')}</LoadingLabel>
                     </span>
+                  )) ||
+                  (pendingDefault && !startableDefault && (
+                    <button
+                      className="channel-connect"
+                      disabled={retryingDefault || recovering}
+                      onClick={() => void retryDefaultConnection()}
+                    >
+                      {t(
+                        retryingDefault || recovering
+                          ? 'settings.harnessSettings.preparing'
+                          : 'settings.connections.retryConnection',
+                      )}
+                    </button>
                   )) ||
                   selectAction ||
                   connectAction ||

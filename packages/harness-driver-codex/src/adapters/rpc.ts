@@ -5,6 +5,7 @@ import {
 } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { UserInputDeniedError } from '@hh/harness-adapter/driver';
+import type { CodexStartupEvent } from '@hh/harness-driver-codex/contract';
 type Message = {
   id?: number | string;
   method?: string;
@@ -18,6 +19,11 @@ export class NativeRpcError extends Error {
     readonly reason?: 'active_writer',
   ) {
     super('Native RPC rejected request');
+  }
+}
+export class NativeRpcDeadlineError extends Error {
+  constructor() {
+    super('Native RPC deadline; outcome may be unknown');
   }
 }
 export class Rpc {
@@ -36,17 +42,30 @@ export class Rpc {
   private readonly exits = new Set<() => void>();
   private sequence = 0;
   private stopped = false;
+  private disposing?: Promise<void>;
+  private stdoutBytes = 0;
+  private stderrBytes = 0;
   constructor(
     command: string,
     args: string[],
     options: SpawnOptionsWithoutStdio,
     private readonly incoming: (message: Message) => Promise<unknown>,
+    private readonly onStartup?: (event: CodexStartupEvent) => void,
   ) {
     this.child = spawn(command, args, { ...options, stdio: 'pipe' });
     // Native stderr may contain credentials or prompts; drain, do not expose it.
-    this.child.stderr.resume();
+    if (onStartup) {
+      this.child.stdout.on('data', (chunk: Buffer) => {
+        this.stdoutBytes += chunk.length;
+      });
+      this.child.stderr.on('data', (chunk: Buffer) => {
+        this.stderrBytes += chunk.length;
+      });
+      this.child.once('spawn', () => this.startup('process_spawned'));
+    } else this.child.stderr.resume();
     const lines = createInterface({ input: this.child.stdout });
     lines.on('line', (line) => {
+      if (this.stopped) return;
       let message: Message;
       try {
         const parsed: unknown = JSON.parse(line);
@@ -54,7 +73,7 @@ export class Rpc {
           throw new Error('Invalid RPC frame');
         message = parsed as Message;
       } catch {
-        this.fail('原生进程返回了非法 RPC 数据');
+        this.fail('原生进程返回了非法 RPC 数据', 'invalid_frame');
         this.child.kill('SIGTERM');
         return;
       }
@@ -99,18 +118,30 @@ export class Rpc {
       } else for (const listener of this.listeners) listener(message);
     });
     this.child.on('error', (error: NodeJS.ErrnoException) =>
-      this.fail(`原生进程错误；code=${error.code ?? '未提供'}`),
+      this.fail(`原生进程错误；code=${error.code ?? '未提供'}`, 'spawn_error'),
     );
     this.child.on('exit', (code, signal) => {
+      this.startup('process_exited', { exitCode: code, signal });
       lines.close();
-      this.fail(`原生进程退出；exitCode=${code ?? '无'}; signal=${signal ?? '无'}`);
+      this.fail(`原生进程退出；exitCode=${code ?? '无'}; signal=${signal ?? '无'}`, 'process_exit');
     });
     this.child.stdin.on('error', (error: NodeJS.ErrnoException) =>
-      this.fail(`原生进程输入管道错误；code=${error.code ?? '未提供'}`),
+      this.fail(`原生进程输入管道错误；code=${error.code ?? '未提供'}`, 'stdin_error'),
     );
   }
-  private fail(reason: string): void {
+  startup(phase: CodexStartupEvent['phase'], fields?: Omit<CodexStartupEvent, 'phase'>): void {
+    this.onStartup?.({
+      phase,
+      ...(this.child.pid !== undefined ? { pid: this.child.pid } : {}),
+      stdoutBytes: this.stdoutBytes,
+      stderrBytes: this.stderrBytes,
+      ...fields,
+    });
+  }
+  private fail(reason: string, outcome: NonNullable<CodexStartupEvent['outcome']>): void {
+    if (this.stopped) return;
     this.stopped = true;
+    this.startup('transport_closed', { outcome });
     for (const request of this.pending.values()) {
       clearTimeout(request.timer);
       // 只附带协议定位和生命周期信息，不暴露命令参数、RPC 正文或原生 stderr。
@@ -126,7 +157,12 @@ export class Rpc {
   }
   private send(message: Message): void {
     if (this.stopped) throw new Error('Native RPC disconnected');
-    this.child.stdin.write(JSON.stringify({ ...message, jsonrpc: '2.0' }) + '\n');
+    const frame = JSON.stringify({ ...message, jsonrpc: '2.0' }) + '\n';
+    if (this.onStartup && message.method === 'initialize') {
+      this.child.stdin.write(frame, (error) => {
+        if (!error) this.startup('initialize_written');
+      });
+    } else this.child.stdin.write(frame);
   }
   notify(method: string): void {
     this.send({ method });
@@ -137,7 +173,7 @@ export class Rpc {
       const id = ++this.sequence;
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new Error('Native RPC deadline; outcome may be unknown'));
+        reject(new NativeRpcDeadlineError());
       }, timeoutMs);
       this.pending.set(id, {
         resolve: (value) => resolve(value as T),
@@ -167,9 +203,15 @@ export class Rpc {
       this.exits.delete(listener);
     };
   }
-  async dispose(): Promise<void> {
+  get closed(): boolean {
+    return this.stopped;
+  }
+  dispose(): Promise<void> {
+    return (this.disposing ??= this.disposeChild());
+  }
+  private async disposeChild(): Promise<void> {
     if (!this.child.pid || this.child.exitCode !== null || this.child.signalCode) return;
-    this.fail('宿主主动释放连接');
+    this.fail('宿主主动释放连接', 'host_close');
     this.child.kill('SIGTERM');
     await new Promise<void>((resolve) => {
       const force = setTimeout(() => {

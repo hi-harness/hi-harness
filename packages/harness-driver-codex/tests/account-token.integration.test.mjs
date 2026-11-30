@@ -22,7 +22,7 @@ for await (const frame of createInterface({ input: process.stdin })) {
   switch (request.method) {
     case 'initialize':
       assert.equal(request.params.capabilities.experimentalApi, true);
-      reply({}); break;
+      reply({ userAgent: 'codex/0.171.0-private-user-agent-suffix' }); break;
     case 'account/login/start':
       assert.deepEqual(request.params, {
         type: 'chatgptAuthTokens', accessToken: 'first', chatgptAccountId: 'fixture',
@@ -45,11 +45,13 @@ for await (const frame of createInterface({ input: process.stdin })) {
 `,
   );
   let login = { accessToken: 'first', chatgptAccountId: 'fixture' };
+  const startup = [];
   const driver = new CodexDriver({
     cwd,
     command: process.execPath,
     commandArgs: [script],
     readChatgptLogin: async () => login,
+    onStartup: (event) => startup.push(event),
   });
   t.after(async () => {
     await driver.dispose();
@@ -57,6 +59,21 @@ for await (const frame of createInterface({ input: process.stdin })) {
   });
   // Wait for the initialization request to consume the original login.
   assert.equal((await driver.describe()).availability, 'ready');
+  assert.deepEqual(
+    startup.slice(-7).map(({ phase }) => phase),
+    [
+      'initialize_reply',
+      'initialized_sent',
+      'login_read_started',
+      'login_read_finished',
+      'login_attach_started',
+      'login_attach_finished',
+      'driver_ready',
+    ],
+  );
+  assert.equal(startup.at(-2).outcome, 'accepted');
+  assert.equal(startup.at(-1).version, '0.171.0');
+  assert.doesNotMatch(JSON.stringify(startup), /first|fixture|private-user-agent-suffix/);
   login = { accessToken: 'second', chatgptAccountId: 'fixture' };
   assert.deepEqual(await driver.listModels(), []);
   login = { accessToken: 'other-token', chatgptAccountId: 'different-account' };

@@ -1050,6 +1050,8 @@ export class Harness {
     let dispatched = false;
     const calls = new Map<string, { name: string; input: string; result: Promise<Json> }>();
     try {
+      options.signal?.throwIfAborted();
+      if (this.driver.prepareRun) await this.driver.prepareRun(binding.session.nativeId);
       const capability = (
         await this.describeCapabilities({ nativeSessionId: binding.session.nativeId })
       ).capabilities['turn.start'];
@@ -1063,10 +1065,13 @@ export class Harness {
         ]);
       options.signal?.throwIfAborted();
       await this.hook(binding.extensions, 'run.before', id);
+      // A before-hook may outlive the transport used for the capability check.
+      if (this.driver.prepareRun) await this.driver.prepareRun(binding.session.nativeId);
       this.emit('run', 'started', id);
       const tools = new Map(
         binding.extensions.flatMap((e) => e.tools ?? []).map((t) => [t.name, t]),
       );
+      options.signal?.throwIfAborted();
       dispatched = true;
       if (execution) execution.dispatched = true;
       const result = await this.observer.async(
