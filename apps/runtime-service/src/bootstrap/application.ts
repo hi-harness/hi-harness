@@ -309,8 +309,11 @@ async function startWithProvider(
   });
   let storageUpgradePending = !storage.eventQueueIndexesReady;
   const deferredAgents = new Map<string, RequestContext>();
+  let resumingStorageUpgrade: Promise<void> | undefined;
   const storageUpgrade = {
     eventQueueIndexesReady: () => storage.eventQueueIndexesReady,
+    storageResumePending: () =>
+      storageUpgradePending || resumingStorageUpgrade !== undefined || deferredAgents.size > 0,
     ensureEventQueueIndexes: (
       onProgress?: (
         progress: import('@hh/contracts').ConversationStorageProgress,
@@ -319,17 +322,24 @@ async function startWithProvider(
       storage.ensureEventQueueIndexes((completed, total) =>
         onProgress?.({ phase: 'indexes', kind: 'events', completed, total }),
       ),
-    async resumeAfterStorageUpgrade() {
+    resumeAfterStorageUpgrade() {
+      if (resumingStorageUpgrade) return resumingStorageUpgrade;
       storageUpgradePending = false;
-      for (const [key, context] of deferredAgents) {
-        deferredAgents.delete(key);
-        try {
-          await resumeAgent(context);
-        } catch (error) {
-          deferredAgents.set(key, context);
-          throw error;
+      resumingStorageUpgrade = (async () => {
+        const failures: unknown[] = [];
+        for (const [key, context] of deferredAgents) {
+          try {
+            await resumeAgent(context, true);
+            deferredAgents.delete(key);
+          } catch (error) {
+            failures.push(error);
+          }
         }
-      }
+        if (failures.length) throw new AggregateError(failures, 'storage_upgrade_resume_failed');
+      })().finally(() => {
+        resumingStorageUpgrade = undefined;
+      });
+      return resumingStorageUpgrade;
     },
   };
   const goalTasks = createGoalTaskService(storage);
@@ -1029,7 +1039,7 @@ async function startWithProvider(
       throw error;
     }
   }
-  async function resumeAgent(context: RequestContext) {
+  async function resumeAgent(context: RequestContext, afterStorageUpgrade = false) {
     // Storage interceptors must be initialized before the upgrade reads conversation data.
     await plugins.initialize(context);
     const blocked = (await plugins.list(context)).some(
@@ -1038,8 +1048,10 @@ async function startWithProvider(
         plugin.state === 'error' &&
         plugin.manifest.capabilities?.includes('storage:intercept'),
     );
-    if (!blocked && storageUpgradePending) {
-      deferredAgents.set(JSON.stringify(context.scope), context);
+    const key = dataScopeKey(context.scope);
+    // A deferred scope resumes through the shared upgrade attempt, including on desktop retry.
+    if (!blocked && !afterStorageUpgrade && (storageUpgradePending || deferredAgents.has(key))) {
+      deferredAgents.set(key, context);
       return;
     }
     if (!blocked) {

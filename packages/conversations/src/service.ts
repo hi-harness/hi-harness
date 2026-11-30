@@ -1325,6 +1325,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         ...(deps.eventQueueIndexesReady
           ? { eventQueueIndexesReady: deps.eventQueueIndexesReady() }
           : {}),
+        ...(deps.storageResumePending ? { storageResumePending: deps.storageResumePending() } : {}),
       };
     },
     async setStorageVersion(context, requested, onProgress) {

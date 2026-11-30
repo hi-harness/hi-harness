@@ -136,6 +136,7 @@ export interface ConversationContextPort {
 }
 export interface ConversationDependencies {
   eventQueueIndexesReady?(): boolean;
+  storageResumePending?(): boolean;
   ensureEventQueueIndexes?(
     onProgress?: (
       progress: import('@hh/contracts').ConversationStorageProgress,

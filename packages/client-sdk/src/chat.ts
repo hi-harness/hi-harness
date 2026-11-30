@@ -218,9 +218,11 @@ export function createChatClient(transport: ChatTransport) {
       for (const subscription of subscriptions) subscription.close();
     },
     getStorageVersion: () =>
-      request<{ version: 'old' | 'new'; eventQueueIndexesReady?: boolean }>(
-        '/v1/conversations/storage-version',
-      ),
+      request<{
+        version: 'old' | 'new';
+        eventQueueIndexesReady?: boolean;
+        storageResumePending?: boolean;
+      }>('/v1/conversations/storage-version'),
     setStorageVersion: (version: 'old' | 'new' | 'auto') =>
       request<{ version: 'old' | 'new' }>('/v1/conversations/storage-version', 'POST', { version }),
     outputReviewModels: () =>

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
+import { readConfig, startRuntimeService } from '../apps/runtime-service/dist/index.js';
 import { openSqliteStorage } from '../packages/storage/dist/index.js';
 
 const context = {
@@ -93,3 +94,136 @@ test('DDL failure rolls back only its index and preserves event records and comm
   await storage.ensureEventQueueIndexes();
   assert.equal(storage.eventQueueIndexesReady, true);
 });
+
+test(
+  'desktop upgrade shares in-flight recovery and retries only deferred scopes that failed',
+  { timeout: 15000 },
+  async (t) => {
+    const dataRoot = await mkdtemp(join(tmpdir(), 'hh-event-index-runtime-'));
+    const options = { dataRoot, deferEventQueueIndexes: true };
+    const resumeStarted = Promise.withResolvers();
+    const releaseResume = Promise.withResolvers();
+    let runtime;
+    t.after(async () => {
+      releaseResume.resolve();
+      try {
+        await runtime?.stop();
+      } finally {
+        await rm(dataRoot, { recursive: true, force: true });
+      }
+    });
+    const storage = await openSqliteStorage(options);
+    await storage.close();
+    const runtimeConfigPath = join(dataRoot, 'runtime-profiles.json');
+    await writeFile(runtimeConfigPath, JSON.stringify({ profiles: [] }));
+    const alice = { tenantId: 'local', accountId: 'alice', token: 'event-index-upgrade-alice' };
+    const bob = { tenantId: 'local', accountId: 'bob', token: 'event-index-upgrade-bob' };
+    const attempted = [];
+    const resumed = [];
+    let failAlice = true;
+    runtime = await startRuntimeService(
+      readConfig(
+        {},
+        {
+          version: 1,
+          logLevel: 'silent',
+          gateway: { port: 0 },
+          storage: { dataRoot },
+          accounts: [alice, bob],
+          agent: { config: { workspaceRoot: join(dataRoot, 'agents') } },
+          runtimeConfigPath,
+        },
+      ),
+      {
+        deferEventQueueIndexes: true,
+        desktopDefaultCodex: true,
+        createConversationIntegration: () => ({
+          snapshotData: async () => ({}),
+          tools: { list: () => [], invoke: () => assert.fail('No tools should be invoked') },
+          sidechatToolNames: [],
+          excludedTools: () => [],
+          async resume(owner) {
+            const { accountId } = owner.scope;
+            attempted.push(accountId);
+            if (accountId === alice.accountId && failAlice) {
+              resumeStarted.resolve();
+              await releaseResume.promise;
+              throw new Error('simulated resume failure');
+            }
+            resumed.push(accountId);
+          },
+          isIdle: () => true,
+          close: async () => {},
+        }),
+      },
+    );
+    const url = runtime.url + '/v1/conversations/storage-version';
+    const authorization = 'Bearer ' + alice.token;
+    async function version() {
+      const response = await fetch(url, { headers: { authorization } });
+      assert.equal(response.status, 200);
+      return response.json();
+    }
+    async function upgrade() {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          authorization,
+          'content-type': 'application/json',
+          accept: 'application/x-ndjson',
+        },
+        body: JSON.stringify({ version: 'auto' }),
+      });
+      assert.equal(response.status, 200);
+      return response;
+    }
+    async function frames(response) {
+      return (await response.text()).trim().split('\n').map(JSON.parse);
+    }
+    assert.deepEqual(await version(), {
+      version: 'new',
+      eventQueueIndexesReady: false,
+      storageResumePending: true,
+    });
+    assert.deepEqual(attempted, []);
+
+    const first = await upgrade();
+    await resumeStarted.promise;
+    const overlapping = await upgrade();
+    const pending = { version: 'new', eventQueueIndexesReady: true, storageResumePending: true };
+    assert.deepEqual(await version(), pending);
+    releaseResume.resolve();
+
+    const [firstFrames, overlappingFrames] = await Promise.all([
+      frames(first),
+      frames(overlapping),
+    ]);
+    assert.ok(
+      firstFrames.some(
+        (frame) => frame.kind === 'events' && frame.completed === 3 && frame.total === 3,
+      ),
+    );
+    assert.deepEqual(firstFrames.at(-1), { phase: 'failed' });
+    assert.deepEqual(overlappingFrames.at(-1), { phase: 'failed' });
+    assert.deepEqual(await version(), pending);
+    assert.deepEqual(attempted, ['alice', 'bob']);
+    assert.deepEqual(resumed, ['bob']);
+
+    failAlice = false;
+    assert.deepEqual((await frames(await upgrade())).at(-1), {
+      phase: 'committed',
+      version: 'new',
+    });
+    assert.deepEqual(attempted, ['alice', 'bob', 'alice']);
+    assert.deepEqual(resumed, ['bob', 'alice']);
+    assert.deepEqual(await version(), { ...pending, storageResumePending: false });
+
+    await runtime.stop();
+    const reopened = await openSqliteStorage(options);
+    try {
+      assert.equal(reopened.eventQueueIndexesReady, true);
+    } finally {
+      await reopened.close();
+    }
+  },
+);

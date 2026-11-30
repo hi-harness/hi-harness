@@ -1289,6 +1289,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     ...(options.eventQueueIndexesReady
       ? { eventQueueIndexesReady: options.eventQueueIndexesReady }
       : {}),
+    ...(options.storageResumePending ? { storageResumePending: options.storageResumePending } : {}),
     ...(options.resumeAfterStorageUpgrade
       ? { resumeAfterStorageUpgrade: options.resumeAfterStorageUpgrade }
       : {}),
