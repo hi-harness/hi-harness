@@ -2231,6 +2231,17 @@ export function ChatView({
       composerInput.current?.setSelectionRange(next.length, next.length);
     });
   }
+  const personaName = useRef<HTMLElement>(null);
+  const [personaNameClipped, setPersonaNameClipped] = useState(false);
+  useEffect(() => {
+    const name = personaName.current;
+    if (!name) return;
+    const measure = () => setPersonaNameClipped(name.scrollWidth > name.clientWidth);
+    const observer = new ResizeObserver(measure);
+    observer.observe(name);
+    measure();
+    return () => observer.disconnect();
+  }, [agentName, historyKind, profileSidebar]);
   const personaControl = (
     <div
       className={'chat-persona' + (profileSidebar ? ' in-panel' : '')}
@@ -2244,10 +2255,6 @@ export function ChatView({
         className="persona"
         aria-label={t('desktop.chat.agentPanelFor', {
           name: String(agentName),
-          action: t(runsOpen ? 'desktop.chat.collapse' : 'desktop.chat.view'),
-        })}
-        title={t('desktop.chat.agentPanelFor', {
-          name: String(connectionLabel),
           action: t(runsOpen ? 'desktop.chat.collapse' : 'desktop.chat.view'),
         })}
         aria-describedby={controlPrefix + 'chat-connection-state'}
@@ -2266,9 +2273,15 @@ export function ChatView({
             greeting={petGreeting}
             onReadyChange={setAvatarReady}
           />
-          <span className="persona-status" data-state={connectionState} aria-hidden="true" />
         </span>
-        <strong>{agentName}</strong>
+        <span className="persona-name">
+          <strong ref={personaName}>{agentName}</strong>
+          {personaNameClipped && (
+            <span className="persona-name-preview" aria-hidden="true">
+              {agentName}
+            </span>
+          )}
+        </span>
       </button>
       <span className="visually-hidden" id={controlPrefix + 'chat-connection-state'} role="status">
         {connectionHint}

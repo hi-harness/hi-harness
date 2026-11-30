@@ -588,9 +588,7 @@ button .hh-loading {
 .persona:hover {
   background: transparent;
 }
-.persona:hover .persona-avatar {
-  box-shadow: 0 8px 28px var(--shadow-deep);
-}
+
 .chat-persona {
   position: absolute;
   top: 11px;
@@ -604,6 +602,44 @@ button .hh-loading {
 .chat-persona .persona {
   position: static;
   transform: none;
+  background: transparent;
+  box-shadow: none;
+}
+.chat-persona .persona-name {
+  position: relative;
+  z-index: 2;
+  margin-top: -3px;
+}
+.chat-persona .persona-name strong {
+  display: block;
+  box-sizing: content-box;
+  min-width: 2em;
+  max-width: min(219px, calc(100vw - 42px));
+  margin: 0;
+  padding: 3px 7px;
+  font-size: 12px;
+  line-height: 1.25;
+  box-shadow: 0 2px 8px #00000014;
+}
+.persona-name-preview {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: min(50%, calc(100% - 12px));
+  width: max-content;
+  max-width: min(220px, 38vw);
+  padding: 4px 7px;
+  border-radius: 5px;
+  background: var(--line);
+  color: var(--ink);
+  font-size: 12px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  visibility: hidden;
+  pointer-events: none;
+}
+.persona-name:hover .persona-name-preview,
+.chat-persona .persona:focus-visible .persona-name-preview {
+  visibility: visible;
 }
 .persona-avatar {
   position: relative;
@@ -613,9 +649,6 @@ button .hh-loading {
   height: 68px;
   border-radius: 50%;
   background: var(--white);
-  box-shadow:
-    0 3px 12px var(--shadow-soft),
-    0 12px 28px var(--shadow-soft);
   z-index: 1;
   transition:
     width 360ms ease,
@@ -623,8 +656,8 @@ button .hh-loading {
     box-shadow 240ms ease;
 }
 .persona-avatar .avatar {
-  width: 60px;
-  height: 60px;
+  width: 54px;
+  height: 54px;
   object-fit: contain;
   border-radius: 50%;
   transition:
@@ -633,22 +666,6 @@ button .hh-loading {
 }
 .chat-persona .persona strong {
   transition: font-size 360ms ease;
-}
-.persona-status {
-  position: absolute;
-  right: 3px;
-  bottom: 5px;
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--white);
-  border-radius: 50%;
-  background: #9198a1;
-}
-.persona-status[data-state='online'] {
-  background: #30a56a;
-}
-.persona-status[data-state='connecting'] {
-  background: #d99a2b;
 }
 .persona-connection {
   position: absolute;
@@ -1266,8 +1283,8 @@ button .hh-loading {
   height: 88px;
 }
 .chat-persona.in-welcome .avatar {
-  width: 80px;
-  height: 80px;
+  width: 72px;
+  height: 72px;
   margin: 0;
 }
 .empty-chat h1 {
@@ -2457,11 +2474,8 @@ button .hh-loading {
   height: 80px;
 }
 .chat-persona.in-panel .avatar {
-  width: 72px;
-  height: 72px;
-}
-.chat-persona.in-panel .persona strong {
-  font-size: 15px;
+  width: 65px;
+  height: 65px;
 }
 @keyframes runs-enter {
   from {
