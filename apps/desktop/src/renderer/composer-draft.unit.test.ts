@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  appendUserDraftText,
   applyPrefill,
   emptyComposerDraft,
   updatePendingPrefills,
@@ -82,4 +83,18 @@ test('pending prefills survive reopening a goal and only the applied requests ar
     ['A', 'B'],
   );
   assert.equal(remaining[0], second);
+});
+
+test('manual additions replace whitespace-only draft text without altering the addition', () => {
+  const addition = '  档案第一行\n  第二行  ';
+  for (const previous of ['', '   ', '\t\r\n', '\u00a0\u3000']) {
+    assert.equal(appendUserDraftText(previous, addition), addition);
+  }
+});
+
+test('successive manual additions preserve indentation, trailing whitespace and reference tokens', () => {
+  const draft = '  正文\ufffc引用\ufffc  \n';
+  const archive = appendUserDraftText(draft, 'AGENT.md');
+  assert.equal(archive, draft + '\n\nAGENT.md');
+  assert.equal(appendUserDraftText(archive, 'USER.md'), draft + '\n\nAGENT.md\n\nUSER.md');
 });

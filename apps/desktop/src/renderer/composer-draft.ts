@@ -30,6 +30,10 @@ export function appendDraftText(current: string | undefined, addition: string | 
   return [current, addition].filter(Boolean).join('\n\n');
 }
 
+export function appendUserDraftText(current: string, addition: string) {
+  return current.trim() ? current + '\n\n' + addition : addition;
+}
+
 // Only a prefill that owns the entire composer can request an automatic send.
 export function applyPrefill(
   draft: ComposerDraft,

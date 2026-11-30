@@ -1,5 +1,6 @@
 import {
   appendDraftText,
+  appendUserDraftText,
   applyPrefill,
   emptyComposerDraft,
   emptyPrefills,
@@ -1305,9 +1306,7 @@ export function ChatView({
     if (!draftAddition || !draftKey || composingText || appliedAddition.current === draftAddition)
       return;
     appliedAddition.current = draftAddition;
-    setDraft((current) =>
-      current.trim() ? current + '\n\n' + draftAddition.text : draftAddition.text,
-    );
+    setDraft((current) => appendUserDraftText(current, draftAddition.text));
     onDraftAdditionConsumed?.(draftAddition);
     requestAnimationFrame(() => composerInput.current?.focus());
   }, [draftAddition, draftKey, composingText]);
@@ -2322,7 +2321,7 @@ export function ChatView({
   function discussArchive(text: string) {
     consumePrefills();
     pendingInput.current = undefined;
-    setDraft((previous) => appendDraftText(previous, text));
+    setDraft((previous) => appendUserDraftText(previous, text));
     setRunsOpen(false);
     setQueryTarget(undefined);
     requestAnimationFrame(() => {

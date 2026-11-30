@@ -2,6 +2,8 @@ import React, { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatView } from '../src/renderer/chat';
 import { client } from '../src/renderer/chat-client';
+import { t } from '../src/renderer/locale';
+import { PartnerArchive } from '../src/renderer/partner-archive';
 
 window.IS_REACT_ACT_ENVIRONMENT = true;
 const snapshot = {
@@ -26,6 +28,15 @@ async function exercise(order) {
   const catalog = Promise.withResolvers();
   const drafts = new Map();
   const sends = [];
+  const discussArchive = order === '纯空白草稿中讨论档案';
+  if (discussArchive) {
+    client.memory = async () => ({ text: '测试档案' });
+    drafts.set(snapshot.conversationId, {
+      text: '  \t\n　',
+      attachments: [{ kind: 'file', name: 'note.txt', path: '/fixture/note.txt' }],
+      references: [],
+    });
+  }
   client.profiles = async () => [
     { profileId: snapshot.profileId, kind: 'codex', availability: 'ready' },
   ];
@@ -53,6 +64,15 @@ async function exercise(order) {
       harnessRevision: 0,
       modelSettingsRevision: 0,
       prefills: incoming,
+      renderArchive: discussArchive
+        ? (initiallyManage, onDiscuss, onClose) =>
+            React.createElement(PartnerArchive, {
+              agent: { agentId: 'fixture', name: 'HH' },
+              initiallyManage,
+              onDiscuss,
+              onClose,
+            })
+        : undefined,
       onPrefillsConsumed() {
         consumed++;
         setIncoming([]);
@@ -63,6 +83,20 @@ async function exercise(order) {
   const root = createRoot(document.querySelector('#root'));
   try {
     await act(async () => root.render(React.createElement(Host)));
+    if (discussArchive) {
+      await act(async () => document.querySelector('#root button.persona').click());
+      await act(async () => document.querySelector('[role="tab"][id$="-tab-archive"]').click());
+      await act(async () => document.querySelector('.archive-document-toggle').click());
+      const discuss = [...document.querySelectorAll('.archive-document-actions button')].find(
+        (button) => button.textContent === t('desktop.chat.discussArchiveSection'),
+      );
+      await act(async () => discuss.click());
+      const expected = t('desktop.chat.archiveDiscussionDraft', { file: 'AGENT.md' });
+      const draft = drafts.get(snapshot.conversationId);
+      check(draft.text === expected && editor().textContent === expected, '档案文案前有多余空白');
+      check(draft.attachments[0]?.name === 'note.txt' && sends.length === 0, '附件丢失或意外发送');
+      return;
+    }
     if (order === '发送准备期间继续编辑' || order === '发送准备期间导入引用') {
       const edit = (text) => {
         editor().textContent = text;
@@ -166,6 +200,7 @@ button.onclick = async () => {
       '自动发送',
       '先组词',
       '先预填',
+      '纯空白草稿中讨论档案',
       '发送准备期间继续编辑',
       '发送准备期间导入引用',
     ]) {
