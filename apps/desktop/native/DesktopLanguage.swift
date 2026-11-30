@@ -83,8 +83,8 @@ enum DesktopLanguage: String {
             app.setActivationPolicy(.regular)
             app.activate(ignoringOtherApps: true)
             let alert = NSAlert()
-            alert.messageText = DesktopLanguage.text("无法重新打开 HH", "Could not reopen HH")
-            alert.informativeText = DesktopLanguage.text("重新打开 HH 即可应用已保存的语言。", "Open HH again to apply the saved language.")
+            alert.messageText = DesktopLanguage.text("无法重新打开 hi harness", "Could not reopen hi harness")
+            alert.informativeText = DesktopLanguage.text("重新打开 hi harness 即可应用已保存的语言。", "Open hi harness again to apply the saved language.")
             alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
             alert.runModal()
             return 1

@@ -94,12 +94,13 @@ header {
 .mark {
   display: grid;
   place-items: center;
-  width: 42px;
+  padding: 0 10px;
   height: 42px;
+  white-space: nowrap;
   border-radius: 9px;
   background: #203e2e;
   color: #fff;
-  font: bold 23px monospace;
+  font: bold 14px monospace;
 }
 .brand strong {
   font-size: 18px;

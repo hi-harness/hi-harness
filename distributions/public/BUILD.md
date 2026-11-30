@@ -1,4 +1,4 @@
-# HH 公版构建
+# hi harness 公版构建
 
 本工程从根目录的 `distribution.json` 选择发行。桌面和 Runtime 共用 `distributions/public/plugin-packages.json`。搭建开发环境需要 Node 22.19 或更新版本和 pnpm 10.32.1。
 
