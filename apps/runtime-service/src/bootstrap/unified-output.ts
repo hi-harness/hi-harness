@@ -18,7 +18,7 @@ import type { ConfiguredRuntimeHost } from '@hh/runtime';
 import type { SchedulerService } from '@hh/scheduler';
 import { artifactItems } from './artifacts.js';
 
-const reviewPromptVersion = '1.3.0';
+const reviewPromptVersion = '1.3.1';
 const verdict = z.object({
   decision: z.enum(['inapp', 'digest', 'now', 'suppress']),
   reason: z.string().min(1).max(240),

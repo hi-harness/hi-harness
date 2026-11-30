@@ -400,7 +400,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             panel.displayIfNeeded()
         }
         if onLaunch, let duration = CollectorApp.startupElapsedTime() {
-            NSLog("HH startup Pet displayed: %d ms", duration)
+            NSLog("hi harness startup Pet displayed: %d ms", duration)
         }
     }
     private func updateStartupCodexProgress(_ progress: CodexCliProgress?) {
@@ -722,7 +722,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     }
     private func prepareToQuit() async throws {
         NSApp.hide(nil)
-        NSLog("HH quit: windows hidden before disconnect")
+        NSLog("hi harness quit: windows hidden before disconnect")
         updates.stop()
         dismissStartupPanel()
         desktop?.closeSync()

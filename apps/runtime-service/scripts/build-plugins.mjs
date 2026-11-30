@@ -144,7 +144,7 @@ for (const kind of ['codex', 'openclaw', 'opencode'].filter((kind) =>
       JSON.stringify(
         {
           id: 'hh-tools',
-          name: 'HH tools',
+          name: 'hi harness tools',
           contracts: { tools: tools.map((tool) => tool.name) },
           configSchema: { type: 'object', properties: {}, additionalProperties: false },
         },
@@ -154,4 +154,4 @@ for (const kind of ['codex', 'openclaw', 'opencode'].filter((kind) =>
     );
   }
 }
-console.log('Built HH plugins: ' + output);
+console.log('Built hi harness plugins: ' + output);

@@ -67,7 +67,7 @@ if (
   !previewVersion &&
   (!releaseConfig.manifestURL || new URL(releaseConfig.manifestURL).protocol !== 'https:')
 )
-  throw new Error('Configure the HTTPS manifestURL before packaging HH');
+  throw new Error('Configure the HTTPS manifestURL before packaging hi harness');
 const appName = testVersion ? 'hi harness sit' : 'hi harness';
 const displayVersion = testVersion ?? previewVersion ?? version;
 const parsedVersion =

@@ -57,7 +57,8 @@ test('legacy and empty preferences use Chinese, while a saved English choice sur
     initializeLanguage();
     assert.equal(documentElement.lang, 'en');
     assert.equal(t('settings.nav.general'), 'General');
-    assert.equal(desktopAgentName({ name: 'HH', usesDefaultName: true }), 'hi');
+    assert.equal(t('settings.accountForm.signInToHh'), 'Sign in to hi bot');
+    assert.equal(desktopAgentName({ name: 'HH', usesDefaultName: true }), 'hi bot');
     assert.equal(desktopAgentName({ name: '小嗨' }), '小嗨');
     assert.equal(desktopAgentName({ name: 'HH' }), 'HH');
   } finally {

@@ -256,7 +256,7 @@ export type GoalToolName = keyof typeof goalToolInputs;
 export type GoalToolInput<Name extends GoalToolName> = z.output<(typeof goalToolInputs)[Name]>;
 
 const goalConversationIds =
-  '返回的 homeConversationId、goalSessionId 是 HH 业务会话标识，不是 原生执行器的 sessionKey；不得传给 sessions_history 或 sessions_send。原生会话键只取自原生会话发现工具或可信原生运行时。HH 跨会话协作使用 goals_advance / goals_notify。';
+  '返回的 homeConversationId、goalSessionId 是 hi harness 业务会话标识，不是 原生执行器的 sessionKey；不得传给 sessions_history 或 sessions_send。原生会话键只取自原生会话发现工具或可信原生运行时。hi harness 跨会话协作使用 goals_advance / goals_notify。';
 
 const descriptions: Record<GoalToolName, string> = {
   goals_create:

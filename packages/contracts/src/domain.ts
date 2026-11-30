@@ -122,7 +122,7 @@ export interface ContextPack {
   promptRef: { id: string; version: string };
   /** Full input for a fresh native session: session context, memory and stored history. */
   instruction: string;
-  /** Host-transformed input for a native sidechat; excludes HH persona and managed history. */
+  /** Host-transformed input for a native sidechat; excludes hi harness persona and managed history. */
   nativeInstruction?: string;
   /** Updated scoped USER.md body, also consumable by managed native sidechats. */
   userProfileUpdate?: string;
@@ -143,7 +143,7 @@ export interface ContextPack {
   initialMemoryContext?: readonly string[];
   /** Budget feedback state for this frozen input; only a confirmed handoff advances the active Run baseline. */
   backgroundBudgetStage?: BackgroundBudgetReminderStage;
-  /** UTF-16 lengths of the memory prefix in the two HH instruction variants, for local inspection. */
+  /** UTF-16 lengths of the memory prefix in the two hi harness instruction variants, for local inspection. */
   promptMemoryPrefix?: { initial: number; continuation: number };
   /** Frozen followup introductions; the host appends unseen drafts after selecting the native session. */
   followupDrafts?: readonly { draftId: string; text: string }[];
