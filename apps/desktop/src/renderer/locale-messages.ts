@@ -92,14 +92,15 @@ export const zhCN = {
   'desktop.developerTools.promptViewField': '查看 {field}',
   'desktop.developerTools.outboundRequestScope':
     '本机发出的请求字段，保留消息、工具和回执顺序。单个 Run 可能包含多次请求。模型服务端添加的上下文不可见。',
-  'desktop.developerTools.modelRequestFromHHPromptFields': 'HH 发出的模型请求 · Prompt 字段',
-  'desktop.developerTools.hhDispatchInput': 'HH 派发输入',
-  'desktop.developerTools.followUpSubmittedByHHToHarness': 'HH 提交给 Harness 的追加输入',
+  'desktop.developerTools.modelRequestFromHHPromptFields':
+    'hi harness 发出的模型请求 · Prompt 字段',
+  'desktop.developerTools.hhDispatchInput': 'hi harness 派发输入',
+  'desktop.developerTools.followUpSubmittedByHHToHarness': 'hi harness 提交给 Harness 的追加输入',
   'desktop.developerTools.otherSubmittedInstruction': '其余提交指令',
   'desktop.developerTools.recalledMemory': '召回记忆',
   'desktop.developerTools.responseFormatAndDecisionQuestions': '响应约束与判断问题',
-  'desktop.developerTools.hhSystemInstruction': 'HH 配置的系统指令',
-  'desktop.developerTools.hhToolNames': 'HH 配置的工具名称',
+  'desktop.developerTools.hhSystemInstruction': 'hi harness 配置的系统指令',
+  'desktop.developerTools.hhToolNames': 'hi harness 配置的工具名称',
   'desktop.developerTools.messages': '消息',
   'desktop.developerTools.systemInstruction': '系统指令',
   'desktop.developerTools.toolDefinitions': '工具定义',
@@ -116,7 +117,7 @@ export const zhCN = {
     '这条记录没有本地 Prompt。留存仅覆盖开启后采集到的请求。',
   'desktop.developerTools.sizesAreUTF8BytesOfThe': '大小按实际采集字段的 UTF-8 字节统计。',
   'desktop.developerTools.includesHHInputAndVisibleSettingsThe':
-    '仅含 HH 提交的内容和可见配置。Harness 内部历史、工具结果和压缩后的上下文由执行器维护。',
+    '仅含 hi harness 提交的内容和可见配置。Harness 内部历史、工具结果和压缩后的上下文由执行器维护。',
   'desktop.developerTools.readingCapture': '读取留存…',
   'desktop.developerTools.couldNotLoadUsage': '无法读取用量。',
   'desktop.developerTools.couldNotLoadCaptureSettings': '无法读取留存设置。',
@@ -186,12 +187,12 @@ export const zhCN = {
   'settings.codexAccount.failed': '操作未完成，请重新检测登录状态。',
   'settings.codexAccount.localInNote': '已使用本机 Codex 账号。',
   'settings.codexAccount.browserInNote': '已通过浏览器登录 Codex。',
-  'settings.codexAccount.useLocalQuestion': '允许 hh 使用本机的 Codex 账号？',
+  'settings.codexAccount.useLocalQuestion': '允许 hi harness 使用本机的 Codex 账号？',
   'settings.codexAccount.useLocalNote':
     '确认后即可在聊天中使用该账号的模型。要使用其他账号，可以通过浏览器登录。',
   'settings.codexAccount.useLocal': '使用本机账号',
   'settings.codexAccount.browserSignIn': '通过浏览器登录',
-  'settings.codexAccount.waitNote': '在浏览器中完成授权后，hh 会自动更新登录状态。',
+  'settings.codexAccount.waitNote': '在浏览器中完成授权后，hi harness 会自动更新登录状态。',
   'settings.codexAccount.signedIn': '已登录',
   'settings.codexAccount.signedOut': '未登录',
   'settings.codexAccount.signOut': '退出登录',
@@ -199,7 +200,7 @@ export const zhCN = {
   'settings.codexAccount.signIn': '登录 Codex',
   'settings.codexAccount.unknownNote': '暂时无法确认本机登录状态。',
   'settings.codexAccount.outNote': '登录将打开浏览器，完成后即可使用 Codex 模型。',
-  'settings.codexAccount.exitQuestion': '退出 hh 中的 Codex 账号？',
+  'settings.codexAccount.exitQuestion': '退出 hi harness 中的 Codex 账号？',
   'settings.codexAccount.exitNote': '退出后，本机 Codex CLI 的登录状态不变。',
   'settings.codexAccount.cancel': '取消',
   'settings.codexAccount.waitBrowser': '等待浏览器授权',
@@ -230,7 +231,7 @@ export const zhCN = {
   'settings.output.minutes': '{minutes} 分钟',
   'settings.output.cooldownHint': '控制两条普通主动提醒之间的最短时间，所有会话共用。',
   'settings.output.hint': '此时段内，普通主动提醒会延后。直接回复和待确认事项仍可送达。',
-  'settings.output.zone': '使用 HH 服务所在设备的本地时间。',
+  'settings.output.zone': '使用 hi harness 服务所在设备的本地时间。',
   'settings.output.nextDay': '次日',
   'settings.output.hour': '{field}（小时）',
   'settings.output.minute': '{field}（分钟）',
@@ -255,12 +256,12 @@ export const zhCN = {
   'settings.nav.activity': '活动记录',
   'settings.nav.connectorAttention': '连接器需要设置',
   'settings.language.label': '语言',
-  'settings.language.restart': '语言已保存，重启 HH 后生效。',
+  'settings.language.restart': '语言已保存，重启 hi harness 后生效。',
   'settings.language.saveFailed': '无法保存语言设置，请重试。',
   'settings.language.restartNow': '立即重启',
   'settings.language.restarting': '正在重启…',
   'settings.language.reloadNow': '立即刷新',
-  'settings.language.restartFailed': '无法重启 HH，请重试或手动重新打开。',
+  'settings.language.restartFailed': '无法重启 hi harness，请重试或手动重新打开。',
   'settings.general.account': '账号与 PA',
   'settings.general.feedback': '问题反馈',
   'settings.appearance.chatCard': '主聊卡片配色',
@@ -323,7 +324,7 @@ export const zhCN = {
   'settings.version.downloadNow': '立即下载',
   'settings.version.downloadInstall': '下载并安装',
   'settings.version.openInstaller': '打开安装包',
-  'settings.version.progress': 'HH 更新下载进度',
+  'settings.version.progress': 'hi harness 更新下载进度',
   'settings.version.verify': '正在校验安装包…',
   'settings.version.restart': '正在安装并重启…',
   'settings.version.downloading': '正在下载更新…',
@@ -548,18 +549,18 @@ export const zhCN = {
   'settings.connections.noSuccessfulFetchYet': '尚未成功抓取',
   'settings.connections.latestEvent': '最新事件时间',
   'settings.connections.noEventsYet': '暂无事件',
-  'settings.connections.whatHhCanDo': 'hh 可以',
+  'settings.connections.whatHhCanDo': 'hi harness 可以',
   'settings.connections.requiredPermissions': '所需权限',
   'settings.connections.manageLocalNotificationPermissionsIn':
-    '请在 hh 桌面应用中管理本机通知权限。',
+    '请在 hi harness 桌面应用中管理本机通知权限。',
   'settings.connections.thisSystemUsesAnUnsupported': '当前系统的通知格式暂不支持。',
   'settings.connections.notificationCollectionIsInactiveReopen':
-    '通知采集尚未运行，请重新打开 hh 桌面应用。',
+    '通知采集尚未运行，请重新打开 hi harness 桌面应用。',
   'settings.connections.couldNotReadSystemNotifications':
-    '无法读取系统通知。请检查 hh 的完全磁盘访问权限，然后重新打开 hh。',
-  'settings.connections.theLatestSyncDidNot': '最近一次同步未完成，hh 会继续尝试。',
+    '无法读取系统通知。请检查 hi harness 的完全磁盘访问权限，然后重新打开 hi harness。',
+  'settings.connections.theLatestSyncDidNot': '最近一次同步未完成，hi harness 会继续尝试。',
   'settings.connections.disconnectingStopsHhFromReceiving':
-    '断开后，hh 将停止接收和访问此来源的信息。',
+    '断开后，hi harness 将停止接收和访问此来源的信息。',
   'settings.connections.cancel': '取消',
   'settings.connections.retry': '重试',
   'settings.connections.cancelConnection': '取消连接',
@@ -570,7 +571,8 @@ export const zhCN = {
   'settings.connections.revokeAffectsAccount':
     '这会清除本机保存的账号凭证，影响所有共用授权的 Agent。平台端可在应用授权管理中撤权。',
   'settings.connections.disconnect': '断开连接',
-  'settings.harnessSettings.hhIncludesThisRuntimeSelect': 'HH 内置执行器，选择模型后即可使用。',
+  'settings.harnessSettings.hhIncludesThisRuntimeSelect':
+    'hi harness 内置执行器，选择模型后即可使用。',
   'settings.codex.cliAvailable': '本机 CLI 可用',
   'settings.codex.cliUnavailable': '本机 CLI 不可用',
   'settings.codex.cliUnknown': '本机 CLI 状态未知',
@@ -624,7 +626,7 @@ export const zhCN = {
   'settings.harnessSettings.couldNotConnectTo': '暂时无法接入',
   'settings.harnessSettings.reopenRuntimeSettingsAndTry': '，请重新打开 Runtime 设置核对后再试。',
   'settings.harnessSettings.runtimeConnections': 'Runtime 连接',
-  'settings.harnessSettings.useTheHhMacosApp': '请在 HH macOS 客户端使用一键接入。',
+  'settings.harnessSettings.useTheHhMacosApp': '请在 hi harness macOS 客户端使用一键接入。',
   'settings.harnessSettings.connecting': '正在连接',
   'settings.harnessSettings.unavailable': '暂不可用',
   'settings.harnessSettings.unknown': '状态未知',
@@ -653,7 +655,7 @@ export const zhCN = {
   'settings.harnessSettings.technicalDetails': '技术详情',
   'settings.harnessSettings.componentsThatFailedToStart': '无法启动的组件：',
   'settings.harnessSettings.hhWillSwitchCodexVersions': 'Runtime 空闲后自动切换 Codex。',
-  'settings.harnessSettings.hhWillSwitchCodexVersions2': '下次启动 HH 时切换 Codex。',
+  'settings.harnessSettings.hhWillSwitchCodexVersions2': '下次启动 hi harness 时切换 Codex。',
   'settings.harnessSettings.codexCliDownloadProgress': 'Codex CLI 下载进度',
   'settings.harnessSettings.lookingForAvailableCliTools': '正在检测可用的 CLI…',
   'settings.harnessSettings.couldNotDetectCliTools': '暂时无法检测 CLI。',
@@ -748,21 +750,21 @@ export const zhCN = {
   'settings.decisionSettings.testingSendsASyntheticExample':
     '测试连接会发送一条合成样例，并产生少量 API 用量。',
   'settings.codexIsolation.isolationSettingsWereSavedReopen':
-    '隔离设置已保存，执行服务未能重新启动。请重新打开 HH。',
+    '隔离设置已保存，执行服务未能重新启动。请重新打开 hi harness。',
   'settings.codexIsolation.theChangeIsUnconfirmedReopen':
-    '暂时无法确认切换是否完成，请重新打开 HH 后查看。',
+    '暂时无法确认切换是否完成，请重新打开 hi harness 后查看。',
   'settings.codexIsolation.archivedAnotherRemainUnconfirmedCheck':
     '已归档 {archived} 条，另有 {unconfirmed} 条未确认，请重新检查。',
   'settings.codexIsolation.archivedCodexMayStillShow':
     '已归档 {archived} 条。Codex 的「最近」可能仍显示旧条目，点开后会核对归档状态。',
-  'settings.codexIsolation.noOldHhSessionsAre': '未找到可以归档的旧 HH 会话。',
+  'settings.codexIsolation.noOldHhSessionsAre': '未找到可以归档的旧 hi harness 会话。',
   'settings.codexIsolation.theResultIsUnconfirmedCheck':
     '未能确认旧会话的处理结果，请重新查看归档数量。',
   'settings.codexIsolation.codexDirectoryIsolation': 'Codex 目录隔离',
   'settings.codexIsolation.newHhSessionsUseA':
-    '开启后，HH 的新会话保存在独立目录。切换时会重启 HH 执行服务。',
+    '开启后，hi harness 的新会话保存在独立目录。切换时会重启 hi harness 执行服务。',
   'settings.codexIsolation.working': '正在处理…',
-  'settings.codexIsolation.hideOldHhSessionsIn': '隐藏 Codex 里的旧 HH 会话',
+  'settings.codexIsolation.hideOldHhSessionsIn': '隐藏 Codex 里的旧 hi harness 会话',
   'settings.codexIsolation.confirmArchive': '确认归档',
   'settings.codexIsolation.cancel': '取消',
   'settings.codexIsolation.switchingSessionDirectory': '正在切换会话目录…',
@@ -786,7 +788,8 @@ export const zhCN = {
   'settings.egoLiteInstall.egoLiteBrowser': 'ego lite 浏览器',
   'settings.egoLiteInstall.installationProgress': '安装进度',
   'settings.egoLiteInstall.downloadProgress': '下载进度',
-  'settings.egoLiteInstall.letHhBrowseFindInformation': '让 HH 浏览网页、查找信息并操作页面。',
+  'settings.egoLiteInstall.letHhBrowseFindInformation':
+    '让 hi harness 浏览网页、查找信息并操作页面。',
   'settings.egoLiteInstall.downloading': '正在下载…',
   'settings.egoLiteInstall.checkAgain': '重新检查',
   'settings.notificationSubscriptions.couldNotLoadAppsReopen': '无法读取应用列表，请重新打开详情。',
@@ -795,7 +798,8 @@ export const zhCN = {
   'settings.notificationSubscriptions.enabled': '个已开启',
   'settings.notificationSubscriptions.loadingApps': '正在读取应用列表',
   'settings.notificationSubscriptions.subscribeToNotificationsFrom': '订阅 {name} 通知',
-  'settings.notificationSubscriptions.addAppsThatHhShould': '添加应用，选择你希望 hh 接收的通知。',
+  'settings.notificationSubscriptions.addAppsThatHhShould':
+    '添加应用，选择你希望 hi harness 接收的通知。',
   'settings.notificationSubscriptions.addNotificationApp': '添加通知应用',
   'settings.notificationSubscriptions.addApp': '添加应用',
   'settings.notificationSubscriptions.removeSelectedApps': '移除所选应用',
@@ -1131,7 +1135,7 @@ export const zhCN = {
   'settings.storageSpace.cleanUp3': '清理{label}？',
   'settings.storageSpace.cancel': '取消',
   'settings.storageSpace.confirmCleanup': '确认清理',
-  'settings.ingestion.openHhOnYourDesktop': '请在 hh 桌面应用中操作。',
+  'settings.ingestion.openHhOnYourDesktop': '请在 hi harness 桌面应用中操作。',
   'settings.ingestion.startTheLocalServiceTo': '本地服务未运行，请启动服务。',
   'settings.ingestion.desktopConnectionAuthenticationFailedCheck':
     '桌面连接认证失败，请检查本地服务的连接配置。',
@@ -1170,7 +1174,8 @@ export const zhCN = {
   'settings.ingestion.noActiveGoalsCreateOne': '暂无进行中的目标，请先在主聊创建目标。',
   'settings.ingestion.additionalNotesOptional': '补充说明（选填）',
   'settings.ingestion.whatInformationShouldTheGoal': '希望关注哪些信息？',
-  'settings.ingestion.hhUsesTheFullDecision': 'HH 会结合这次判断的完整上下文，调整目标的关注范围。',
+  'settings.ingestion.hhUsesTheFullDecision':
+    'hi harness 会结合这次判断的完整上下文，调整目标的关注范围。',
   'settings.ingestion.sending': '正在发送…',
   'settings.ingestion.retrySending': '重试发送',
   'settings.ingestion.confirmFollow': '确认关注',
@@ -1214,7 +1219,8 @@ export const zhCN = {
   'settings.accountForm.theCurrentPasswordIsIncorrect': '当前密码不正确，或没有权限执行此操作。',
   'settings.accountForm.tooManyAttemptsTryAgain': '尝试次数过多，请稍后再试。',
   'settings.accountForm.theAccountChangedInAnother': '账号已在其他页面切换，请刷新后重试。',
-  'settings.accountForm.couldNotSaveSignIn': '无法保存登录信息，请允许 HH 访问系统钥匙串后重试。',
+  'settings.accountForm.couldNotSaveSignIn':
+    '无法保存登录信息，请允许 hi harness 访问系统钥匙串后重试。',
   'settings.accountForm.signInTimedOutSign': '登录等待已超时，请重新登录。',
   'settings.accountForm.couldNotOpenSignIn': '无法打开登录页，请允许浏览器打开新窗口后重试。',
   'settings.accountForm.couldNotCompleteTheAction': '暂时无法完成操作，请确认本地服务正在运行。',
@@ -1273,7 +1279,8 @@ export const zhCN = {
     '密码至少 10 位。保存后当前窗口自动重新登录，其他登录会话将失效。',
   'settings.accounts.saving': '正在保存…',
   'settings.accounts.updatePassword': '更新密码',
-  'settings.accounts.thisAccountUsesAnExternal': '此账号通过外部登录认证，没有 HH 登录密码。',
+  'settings.accounts.thisAccountUsesAnExternal':
+    '此账号通过外部登录认证，没有 hi harness 登录密码。',
   'settings.accounts.thisLocalAccountSignsIn': '此本地账号使用连接配置认证，没有登录密码。',
   'settings.accounts.personalAgents': '个人 Agent',
   'settings.accounts.currentPa': '当前 PA',
@@ -1334,7 +1341,7 @@ export const zhCN = {
   'settings.diagnostics.theUploadIsUnconfirmedShare':
     '上传结果尚未确认，请将反馈编号交给排查人员核对。',
   'settings.diagnostics.feedbackDidNotCompleteTry': '反馈未完成，请稍后重试。',
-  'settings.installedSetup.openTheHhDesktopApp': '请从 HH 桌面应用打开首次设置。',
+  'settings.installedSetup.openTheHhDesktopApp': '请从 hi harness 桌面应用打开首次设置。',
   'settings.installedSetup.yourPersonalAssistant': '你的个人助手',
   'settings.installedSetup.anExtraCompanion': '多一位搭档，',
   'settings.installedSetup.oneLessThingToWorry': '少一点操心。',
@@ -1359,28 +1366,28 @@ export const zhCN = {
   'settings.installedSetup.codexWasNotFound': '还没有找到 Codex',
   'settings.installedSetup.hhSelectsAModelAutomatically': '模型将自动选择，可随时在对话框中切换',
   'settings.installedSetup.waitingForBrowserSignIn': '等待浏览器登录…',
-  'settings.installedSetup.signInToChatgptSeparately': '为 HH 单独登录 ChatGPT',
+  'settings.installedSetup.signInToChatgptSeparately': '为 hi harness 单独登录 ChatGPT',
   'settings.installedSetup.signInToChatgpt': '登录 ChatGPT',
   'settings.installedSetup.installingCodex': '正在安装完整的 Codex…',
   'settings.installedSetup.repairOrReinstallCodex': '修复 / 重装 Codex',
   'settings.installedSetup.installCodex': '安装 Codex',
   'settings.installedSetup.selectAnExistingCodexInstallation': '选择已安装的 Codex',
   'settings.installedSetup.installationInstructions': '安装说明 ↗',
-  'settings.installedSetup.youCanEnterHhAnd': '可以稍后安装或登录，不影响进入 HH。',
+  'settings.installedSetup.youCanEnterHhAnd': '可以稍后安装或登录，不影响进入 hi harness。',
   'settings.installedSetup.showCodexPath': '查看 Codex 路径',
   'settings.installedSetup.change': '更换',
   'settings.installedSetup.connectSourcesAsNeeded': '按需连接消息来源',
   'settings.installedSetup.openConnectionsInHhTo':
-    '进入 HH 后，在「连接」页查看本版本支持的来源并完成授权。',
+    '进入 hi harness 后，在「连接」页查看本版本支持的来源并完成授权。',
   'settings.installedSetup.saving': '正在保存…',
   'settings.installedSetup.saveSettings': '保存设置',
   'settings.installedSetup.runtimeLogs': '运行日志',
   'settings.onboarding.couldNotVerifyAgentStatus':
-    '暂时无法确认 Agent 状态。可以重新检测，或先进入 HH，稍后在设置中接入。',
+    '暂时无法确认 Agent 状态。可以重新检测，或先进入 hi harness，稍后在设置中接入。',
   'settings.onboarding.setupIsUnconfirmedCheckThe':
     '接入结果尚未确认，请先重新检测。不会自动重复接入。',
   'settings.onboarding.couldNotOpenConfigurationEnter':
-    '暂时无法打开配置。可以先进入 HH，再从设置中配置。',
+    '暂时无法打开配置。可以先进入 hi harness，再从设置中配置。',
   'settings.onboarding.theMainChatAgentSelection':
     '尚未确认主聊 Agent 的选择结果，请重新检测后再试。',
   'settings.onboarding.yourPersonalAssistant': '你的个人助手',
@@ -1395,26 +1402,32 @@ export const zhCN = {
   'settings.onboarding.checkingAvailableAgents': '正在检测可用的 Agent…',
   'settings.onboarding.foundReadyAgentsChooseOne':
     '找到了 {length} 个已就绪的 Agent，选择一个用于主聊。',
-  'settings.onboarding.noAgentIsReadyYet': '还没有已就绪的 Agent。可以先进入 HH，稍后再接入。',
+  'settings.onboarding.noAgentIsReadyYet':
+    '还没有已就绪的 Agent。可以先进入 hi harness，稍后再接入。',
   'settings.onboarding.mainChatAgent': '主聊使用的 Agent',
+  'settings.onboarding.codexCliVersion': 'CLI 版本',
+  'settings.onboarding.chooseCodexCliFile': '选择 Codex CLI 文件',
+  'settings.onboarding.invalidCodexCli':
+    '无法启用所选 Codex CLI，请确认选择的是可运行的 codex 文件。',
   'settings.onboarding.ready': '已就绪',
   'settings.onboarding.checking': '检测中',
   'settings.onboarding.unverified': '待核实',
   'settings.onboarding.needsConfiguration': '需配置',
   'settings.onboarding.notInstalled': '未安装',
   'settings.onboarding.disconnected': '未接入',
+  'settings.onboarding.activatingCodex': '正在启用 Codex…',
+  'settings.onboarding.codexSignInFailed': 'ChatGPT 登录未完成，请重试。',
   'settings.onboarding.configure': '配置',
   'settings.onboarding.connecting': '接入中…',
   'settings.onboarding.connect': '接入',
-  'settings.onboarding.setUpLater': '稍后配置',
   'settings.onboarding.otherConnectedAgentsStayAvailable':
     '其他已接入的 Agent 会保留。以后可以在「设置 → Runtime」中更换主聊 Agent。',
   'settings.onboarding.someLocalAgentsCouldNot':
     '部分本机 Agent 状态暂时无法确认，可重新检测；不影响选择其他已就绪的 Agent。',
   'settings.onboarding.savingSelection': '正在保存选择…',
-  'settings.onboarding.openHh': '进入 HH',
+  'settings.onboarding.openHh': '进入 hi harness',
   'settings.onboarding.checkAgain': '重新检测',
-  'settings.onboarding.openHhAndSetUp': '稍后设置，先进入 HH',
+  'settings.onboarding.openHhAndSetUp': '稍后设置，先进入 hi harness',
   'settings.onboarding.couldNotReadConnectionStatus': '连接状态暂时无法读取，可在连接器中查看。',
   'settings.onboarding.getStarted': '开始使用',
   'settings.onboarding.hiIM': '你好，我是',
@@ -1478,7 +1491,7 @@ export const zhCN = {
   'settings.schedules.loadingSchedules': '正在读取定时任务…',
   'settings.schedules.noPendingSchedulesForThis': '此 Goal 暂无待执行计划',
   'settings.schedules.noPendingSchedules': '暂无待执行计划',
-  'settings.schedules.tellHhWhatToDo': '告诉 hh 你想在什么时候做什么。',
+  'settings.schedules.tellHhWhatToDo': '告诉 hi harness 你想在什么时候做什么。',
   'settings.schedules.history': '历史记录',
   'settings.pluginUi.pluginUiIsUnavailableReconnecting': '插件界面暂不可用，正在重新连接。',
   'settings.pluginUi.couldNotLoadThePlugin': '插件界面加载失败，请检查插件状态。',
@@ -1522,7 +1535,7 @@ export const zhCN = {
   'settings.App.storageIsAvailableInThe': '存储空间仅在本机安装版中可用。',
   'settings.App.codexDirectoryIsolation': 'Codex 目录隔离',
   'settings.App.thisLaunchModeDoesNot':
-    '此启动方式未提供目录隔离控制。请在 hh 客户端或由 pnpm dev 启动的本地环境中设置。',
+    '此启动方式未提供目录隔离控制。请在 hi harness 客户端或由 pnpm dev 启动的本地环境中设置。',
   'settings.App.runtimeModel': 'Runtime 模型',
   'settings.App.mainModelSummary': '用于主聊，并作为新建目标的默认模型',
   'settings.App.goalModelTitle': '目标模型 · {title}',
@@ -1577,7 +1590,7 @@ export const zhCN = {
   'settings.memorySettings.modelExample': 'model-id',
   'agent.defaultName': '小嗨',
   'settings.connections.connectedCount': '{count} 个已连接',
-  'settings.codexIsolation.foundSessions': '找到 {count} 条旧 HH 会话。归档会保留记录。',
+  'settings.codexIsolation.foundSessions': '找到 {count} 条旧 hi harness 会话。归档会保留记录。',
   'settings.storageSpace.cleanupSize': '将删除约 {size} 的文件。',
   'settings.ingestion.batchCount': '本批消息（{count}）',
   'settings.skills.confirmNamedDeletion': '确认删除「{name}」？',
@@ -1601,7 +1614,7 @@ export const zhCN = {
   'desktop.goal.browseIdeas': '看看点子',
   'desktop.goal.create': '创建目标',
   'desktop.goal.outcome': '你想达成什么？',
-  'desktop.goal.assistance': '希望 HH 怎样帮你',
+  'desktop.goal.assistance': '希望 hi harness 怎样帮你',
   'desktop.goal.ruleDeleted': '规则已删除',
   'desktop.goal.ruleSaved': '规则已保存',
   'desktop.goal.ruleChanged': '规则已发生变化。请保留草稿，取消编辑后核对最新内容，再重新编辑。',
@@ -1638,8 +1651,8 @@ export const zhCN = {
   'desktop.task.name': '标题',
   'desktop.task.assignee': '由谁完成',
   'desktop.task.chooseAssignee': '请选择执行者',
-  'desktop.task.assigneeHuman': '我来完成，HH 整理和提醒',
-  'desktop.task.assigneeAgent': 'HH 来完成',
+  'desktop.task.assigneeHuman': '我来完成，hi harness 整理和提醒',
+  'desktop.task.assigneeAgent': 'hi harness 来完成',
   'desktop.task.reminderOptional': '警戒线（可不填）',
   'desktop.task.dueOptional': '死线（可不填）',
   'desktop.task.criteriaOptional': '完成条件（每行一条，可不填）',
@@ -1673,10 +1686,10 @@ export const zhCN = {
   'desktop.items.standalone': '独立任务',
   'desktop.task.linkedGoal': '关联目标',
   'desktop.items.select': '选择任务：',
-  'desktop.task.assistant': 'HH 负责',
+  'desktop.task.assistant': 'hi harness 负责',
   'desktop.task.mine': '我负责',
-  'desktop.items.handoffLabel': '交给 HH：',
-  'desktop.items.handoff': '交给 HH',
+  'desktop.items.handoffLabel': '交给 hi harness：',
+  'desktop.items.handoff': '交给 hi harness',
   'desktop.items.quickFilters': '快速筛选任务',
   'desktop.items.updating': '正在更新…',
   'desktop.items.selected': '已选 {count} 项',
@@ -1686,7 +1699,7 @@ export const zhCN = {
   'desktop.items.details': '任务详情',
   'desktop.items.due': '截止',
   'desktop.items.reminder': '提醒',
-  'desktop.items.assistantDelivery': 'HH 负责交付',
+  'desktop.items.assistantDelivery': 'hi harness 负责交付',
   'desktop.items.belongsTo': '归属',
   'desktop.items.waitingDependencies': '等待前置任务完成',
   'desktop.items.closeTask': '关闭任务',
@@ -1695,11 +1708,11 @@ export const zhCN = {
   'desktop.task.awaiting': '待确认',
   'desktop.task.needsMe': '需我处理',
   'desktop.task.all': '全部',
-  'desktop.task.replySaved': '答复已保存，HH 已接到原任务的接续请求。',
-  'desktop.task.replyQueued': '答复已保存，接续请求待交付；HH 将自动核对，无需重复提交。',
+  'desktop.task.replySaved': '答复已保存，hi harness 已接到原任务的接续请求。',
+  'desktop.task.replyQueued': '答复已保存，接续请求待交付；hi harness 将自动核对，无需重复提交。',
   'desktop.task.replyUnconfirmed':
     '未确认提交结果。可重试同一答复；若方案已变化，请刷新后重新核对。',
-  'desktop.task.awaitingDelivery': '待确认 · HH 继续负责交付',
+  'desktop.task.awaitingDelivery': '待确认 · hi harness 继续负责交付',
   'desktop.task.proposal': '建议',
   'desktop.task.afterConfirm': '确认后',
   'desktop.task.required': '{field}（必填）',
@@ -2494,7 +2507,7 @@ export const zhCN = {
   'desktop.questionPreview.localOnly': '本地预览，未发送给模型。',
   'desktop.questionPreview.retry': '再试一次',
   'desktop.questionPreview.openQuestion': '有一个问题待你回答',
-  'desktop.questionPreview.composer': '发消息给 HH',
+  'desktop.questionPreview.composer': '发消息给 hi harness',
   'desktop.questionPreview.send': '发送消息',
   'desktop.questionPreview.title': '提问交互预览 · 本地示例',
   'desktop.questionPreview.switchChat': '切换预览会话',
@@ -2601,15 +2614,17 @@ export const en = {
   'desktop.developerTools.promptViewField': 'View {field}',
   'desktop.developerTools.outboundRequestScope':
     'Locally sent request fields in their original order, including messages, tools and tool results. One run may contain multiple requests. Server-added context is unavailable.',
-  'desktop.developerTools.modelRequestFromHHPromptFields': 'Model request from HH · prompt fields',
-  'desktop.developerTools.hhDispatchInput': 'HH dispatch input',
-  'desktop.developerTools.followUpSubmittedByHHToHarness': 'Follow-up submitted by HH to Harness',
+  'desktop.developerTools.modelRequestFromHHPromptFields':
+    'Model request from hi harness · prompt fields',
+  'desktop.developerTools.hhDispatchInput': 'hi harness dispatch input',
+  'desktop.developerTools.followUpSubmittedByHHToHarness':
+    'Follow-up submitted by hi harness to Harness',
   'desktop.developerTools.otherSubmittedInstruction': 'Other submitted instruction',
   'desktop.developerTools.recalledMemory': 'Recalled memory',
   'desktop.developerTools.responseFormatAndDecisionQuestions':
     'Response format and decision questions',
-  'desktop.developerTools.hhSystemInstruction': 'HH system instruction',
-  'desktop.developerTools.hhToolNames': 'HH tool names',
+  'desktop.developerTools.hhSystemInstruction': 'hi harness system instruction',
+  'desktop.developerTools.hhToolNames': 'hi harness tool names',
   'desktop.developerTools.messages': 'Messages',
   'desktop.developerTools.systemInstruction': 'System instruction',
   'desktop.developerTools.toolDefinitions': 'Tool definitions',
@@ -2626,7 +2641,7 @@ export const en = {
     'There is no local prompt for this operation. Retention covers supported requests made after it was enabled.',
   'desktop.developerTools.sizesAreUTF8BytesOfThe': 'Sizes are UTF-8 bytes of the captured fields.',
   'desktop.developerTools.includesHHInputAndVisibleSettingsThe':
-    'Includes HH input and visible settings. The harness owns its internal history, tool results, and compacted context.',
+    'Includes hi harness input and visible settings. The harness owns its internal history, tool results, and compacted context.',
   'desktop.developerTools.readingCapture': 'Reading capture…',
   'desktop.developerTools.couldNotLoadUsage': 'Could not load usage.',
   'desktop.developerTools.couldNotLoadCaptureSettings': 'Could not load capture settings.',
@@ -2698,13 +2713,14 @@ export const en = {
   'settings.codexAccount.failed': 'The change did not finish. Check sign-in status again.',
   'settings.codexAccount.localInNote': 'Using the local Codex account.',
   'settings.codexAccount.browserInNote': 'Signed in to Codex through the browser.',
-  'settings.codexAccount.useLocalQuestion': 'Allow hh to use the Codex account on this device?',
+  'settings.codexAccount.useLocalQuestion':
+    'Allow hi harness to use the Codex account on this device?',
   'settings.codexAccount.useLocalNote':
     'Confirm to use this account’s models in chat. To use another account, sign in through your browser.',
   'settings.codexAccount.useLocal': 'Use local account',
   'settings.codexAccount.browserSignIn': 'Sign in through browser',
   'settings.codexAccount.waitNote':
-    'Complete authorization in your browser. Your sign-in status in hh will update automatically.',
+    'Complete authorization in your browser. Your sign-in status in hi harness will update automatically.',
   'settings.codexAccount.signedIn': 'Signed in',
   'settings.codexAccount.signedOut': 'Signed out',
   'settings.codexAccount.signOut': 'Sign out',
@@ -2712,7 +2728,7 @@ export const en = {
   'settings.codexAccount.signIn': 'Sign in to Codex',
   'settings.codexAccount.unknownNote': 'Local sign-in could not be verified.',
   'settings.codexAccount.outNote': 'Sign in through the browser to use Codex models.',
-  'settings.codexAccount.exitQuestion': 'Sign out of the Codex account in hh?',
+  'settings.codexAccount.exitQuestion': 'Sign out of the Codex account in hi harness?',
   'settings.codexAccount.exitNote':
     'Signing out here leaves your local Codex CLI sign-in unchanged.',
   'settings.codexAccount.cancel': 'Cancel',
@@ -2747,7 +2763,7 @@ export const en = {
     'Minimum time between routine proactive reminders across all conversations.',
   'settings.output.hint':
     'Routine proactive reminders are deferred during these hours. Direct replies and requests for confirmation can still come through.',
-  'settings.output.zone': 'Times are local to the device running the HH service.',
+  'settings.output.zone': 'Times are local to the device running the hi harness service.',
   'settings.output.nextDay': 'Next day',
   'settings.output.hour': '{field} (hour)',
   'settings.output.minute': '{field} (minute)',
@@ -2772,12 +2788,13 @@ export const en = {
   'settings.nav.activity': 'Activity',
   'settings.nav.connectorAttention': 'Connector needs setup',
   'settings.language.label': 'Language',
-  'settings.language.restart': 'Language saved. Restart HH to apply it.',
+  'settings.language.restart': 'Language saved. Restart hi harness to apply it.',
   'settings.language.saveFailed': 'Could not save the language. Try again.',
   'settings.language.restartNow': 'Restart now',
   'settings.language.restarting': 'Restarting…',
   'settings.language.reloadNow': 'Reload now',
-  'settings.language.restartFailed': 'Could not restart HH. Try again or reopen it manually.',
+  'settings.language.restartFailed':
+    'Could not restart hi harness. Try again or reopen it manually.',
   'settings.general.account': 'Account and PA',
   'settings.general.feedback': 'Send feedback',
   'settings.appearance.chatCard': 'Chat card color',
@@ -2829,7 +2846,7 @@ export const en = {
   'settings.version.downloaded': 'Version {version} downloaded',
   'settings.version.available': 'Version {version} is available',
   'settings.version.checkFailed': 'Could not check for updates. Try again later.',
-  'settings.version.upToDate': 'HH is up to date',
+  'settings.version.upToDate': 'hi harness is up to date',
   'settings.version.noRelease': 'No release is available',
   'settings.version.separateInstaller': 'Use the separately distributed installer to update.',
   'settings.version.unchecked': 'Updates have not been checked',
@@ -2844,7 +2861,7 @@ export const en = {
   'settings.version.downloadNow': 'Download now',
   'settings.version.downloadInstall': 'Download and install',
   'settings.version.openInstaller': 'Open installer',
-  'settings.version.progress': 'HH update download progress',
+  'settings.version.progress': 'hi harness update download progress',
   'settings.version.verify': 'Verifying the installer…',
   'settings.version.restart': 'Installing and restarting…',
   'settings.version.downloading': 'Downloading update…',
@@ -3059,7 +3076,7 @@ export const en = {
     'Browser authorization timed out. Connect again and complete authorization in your browser.',
   'settings.dingtalk.statusTimeout': 'Checking your DingTalk sign-in timed out. Try again.',
   'settings.dingtalk.description':
-    'Connect your DingTalk account. HH installs the CLI if needed, then opens your browser for authorization.',
+    'Connect your DingTalk account. hi harness installs the CLI if needed, then opens your browser for authorization.',
   'settings.dingtalk.installFailed':
     'Could not install the DingTalk CLI. Check your network and try again.',
   'settings.dingtalk.statusFailed':
@@ -3100,20 +3117,20 @@ export const en = {
   'settings.connections.noSuccessfulFetchYet': 'No successful fetch yet',
   'settings.connections.latestEvent': 'Latest event',
   'settings.connections.noEventsYet': 'No events yet',
-  'settings.connections.whatHhCanDo': 'What HH can do',
+  'settings.connections.whatHhCanDo': 'What hi harness can do',
   'settings.connections.requiredPermissions': 'Required permissions',
   'settings.connections.manageLocalNotificationPermissionsIn':
     'Manage local notification permissions in the desktop app.',
   'settings.connections.thisSystemUsesAnUnsupported':
     'This system uses an unsupported notification format.',
   'settings.connections.notificationCollectionIsInactiveReopen':
-    'Notification collection is inactive. Reopen HH to start it.',
+    'Notification collection is inactive. Reopen hi harness to start it.',
   'settings.connections.couldNotReadSystemNotifications':
-    'Could not read system notifications. Check Full Disk Access for HH, then reopen it.',
+    'Could not read system notifications. Check Full Disk Access for hi harness, then reopen it.',
   'settings.connections.theLatestSyncDidNot':
-    'The latest sync did not complete. HH will keep trying.',
+    'The latest sync did not complete. hi harness will keep trying.',
   'settings.connections.disconnectingStopsHhFromReceiving':
-    'Disconnecting stops HH from receiving and accessing information from this source.',
+    'Disconnecting stops hi harness from receiving and accessing information from this source.',
   'settings.connections.cancel': 'Cancel',
   'settings.connections.retry': 'Retry',
   'settings.connections.cancelConnection': 'Cancel connection',
@@ -3125,7 +3142,7 @@ export const en = {
     'This clears the credentials on this device for every agent sharing the grant. You can also revoke access in the provider’s app settings.',
   'settings.connections.disconnect': 'Disconnect',
   'settings.harnessSettings.hhIncludesThisRuntimeSelect':
-    'HH includes this runtime. Select a model to get started.',
+    'hi harness includes this runtime. Select a model to get started.',
   'settings.codex.cliAvailable': 'Local CLI available',
   'settings.codex.cliUnavailable': 'Local CLI unavailable',
   'settings.codex.cliUnknown': 'Local CLI status unknown',
@@ -3186,7 +3203,7 @@ export const en = {
   'settings.harnessSettings.reopenRuntimeSettingsAndTry':
     '. Reopen Runtime settings and try again.',
   'settings.harnessSettings.runtimeConnections': 'Runtime connections',
-  'settings.harnessSettings.useTheHhMacosApp': 'Use the HH macOS app to connect.',
+  'settings.harnessSettings.useTheHhMacosApp': 'Use the hi harness macOS app to connect.',
   'settings.harnessSettings.connecting': 'Connecting',
   'settings.harnessSettings.unavailable': 'Unavailable',
   'settings.harnessSettings.unknown': 'Unknown',
@@ -3216,9 +3233,9 @@ export const en = {
   'settings.harnessSettings.technicalDetails': 'Technical details',
   'settings.harnessSettings.componentsThatFailedToStart': 'Components that failed to start:',
   'settings.harnessSettings.hhWillSwitchCodexVersions':
-    'HH will switch Codex versions when the runtime is idle.',
+    'hi harness will switch Codex versions when the runtime is idle.',
   'settings.harnessSettings.hhWillSwitchCodexVersions2':
-    'HH will switch Codex versions the next time it starts.',
+    'hi harness will switch Codex versions the next time it starts.',
   'settings.harnessSettings.codexCliDownloadProgress': 'Codex CLI download progress',
   'settings.harnessSettings.lookingForAvailableCliTools': 'Looking for available CLI tools…',
   'settings.harnessSettings.couldNotDetectCliTools': 'Could not detect CLI tools.',
@@ -3324,21 +3341,22 @@ export const en = {
   'settings.decisionSettings.testingSendsASyntheticExample':
     'Testing sends a synthetic example and uses a small amount of API quota.',
   'settings.codexIsolation.isolationSettingsWereSavedReopen':
-    'Isolation settings were saved. Reopen HH to restart its execution service.',
+    'Isolation settings were saved. Reopen hi harness to restart its execution service.',
   'settings.codexIsolation.theChangeIsUnconfirmedReopen':
-    'The change is unconfirmed. Reopen HH to check.',
+    'The change is unconfirmed. Reopen hi harness to check.',
   'settings.codexIsolation.archivedAnotherRemainUnconfirmedCheck':
     'Archived {archived}. Another {unconfirmed} remain unconfirmed. Check again.',
   'settings.codexIsolation.archivedCodexMayStillShow':
     'Archived {archived}. Codex may still show older entries in Recents. Opening one checks its archive status.',
-  'settings.codexIsolation.noOldHhSessionsAre': 'No old HH sessions are available to archive.',
+  'settings.codexIsolation.noOldHhSessionsAre':
+    'No old hi harness sessions are available to archive.',
   'settings.codexIsolation.theResultIsUnconfirmedCheck':
     'The result is unconfirmed. Check the number of archived sessions again.',
   'settings.codexIsolation.codexDirectoryIsolation': 'Codex directory isolation',
   'settings.codexIsolation.newHhSessionsUseA':
-    'New HH sessions use a separate directory when enabled. Changing this setting restarts the execution service.',
+    'New hi harness sessions use a separate directory when enabled. Changing this setting restarts the execution service.',
   'settings.codexIsolation.working': 'Working…',
-  'settings.codexIsolation.hideOldHhSessionsIn': 'Hide old HH sessions in Codex',
+  'settings.codexIsolation.hideOldHhSessionsIn': 'Hide old hi harness sessions in Codex',
   'settings.codexIsolation.confirmArchive': 'Confirm archive',
   'settings.codexIsolation.cancel': 'Cancel',
   'settings.codexIsolation.switchingSessionDirectory': 'Switching session directory…',
@@ -3366,7 +3384,7 @@ export const en = {
   'settings.egoLiteInstall.installationProgress': 'Installation progress',
   'settings.egoLiteInstall.downloadProgress': 'Download progress',
   'settings.egoLiteInstall.letHhBrowseFindInformation':
-    'Let HH browse, find information, and interact with pages.',
+    'Let hi harness browse, find information, and interact with pages.',
   'settings.egoLiteInstall.downloading': 'Downloading…',
   'settings.egoLiteInstall.checkAgain': 'Check again',
   'settings.notificationSubscriptions.couldNotLoadAppsReopen':
@@ -3379,7 +3397,7 @@ export const en = {
   'settings.notificationSubscriptions.subscribeToNotificationsFrom':
     'Subscribe to notifications from {name}',
   'settings.notificationSubscriptions.addAppsThatHhShould':
-    'Add apps that HH should receive notifications from.',
+    'Add apps that hi harness should receive notifications from.',
   'settings.notificationSubscriptions.addNotificationApp': 'Add notification app',
   'settings.notificationSubscriptions.addApp': 'Add app',
   'settings.notificationSubscriptions.removeSelectedApps': 'Remove selected apps',
@@ -3491,7 +3509,7 @@ export const en = {
   'settings.memorySettings.personalContext': 'Personal context',
   'settings.memorySettings.memory': 'Memory',
   'settings.memorySettings.chooseHowHhGeneratesMemories':
-    'Choose how HH generates memories from conversations and events and whether it builds and retrieves a relationship graph.',
+    'Choose how hi harness generates memories from conversations and events and whether it builds and retrieves a relationship graph.',
   'settings.memorySettings.memoryGeneration': 'Memory generation',
   'settings.memorySettings.memoryGenerationModel': 'Memory generation model',
   'settings.memorySettings.protocol': 'Protocol',
@@ -3745,7 +3763,7 @@ export const en = {
   'settings.storageSpace.cleanUp3': 'Clean up {label}?',
   'settings.storageSpace.cancel': 'Cancel',
   'settings.storageSpace.confirmCleanup': 'Confirm cleanup',
-  'settings.ingestion.openHhOnYourDesktop': 'Open HH on your desktop to continue.',
+  'settings.ingestion.openHhOnYourDesktop': 'Open hi harness on your desktop to continue.',
   'settings.ingestion.startTheLocalServiceTo': 'Start the local service to continue.',
   'settings.ingestion.desktopConnectionAuthenticationFailedCheck':
     'Desktop connection authentication failed. Check the local service configuration.',
@@ -3792,7 +3810,7 @@ export const en = {
   'settings.ingestion.additionalNotesOptional': 'Additional notes (optional)',
   'settings.ingestion.whatInformationShouldTheGoal': 'What information should the goal follow?',
   'settings.ingestion.hhUsesTheFullDecision':
-    'HH uses the full decision context to refine what the goal follows.',
+    'hi harness uses the full decision context to refine what the goal follows.',
   'settings.ingestion.sending': 'Sending…',
   'settings.ingestion.retrySending': 'Retry sending',
   'settings.ingestion.confirmFollow': 'Confirm follow',
@@ -3845,7 +3863,7 @@ export const en = {
   'settings.accountForm.theAccountChangedInAnother':
     'The account changed in another window. Refresh and try again.',
   'settings.accountForm.couldNotSaveSignIn':
-    'Could not save sign-in information. Allow HH to access the system keychain and try again.',
+    'Could not save sign-in information. Allow hi harness to access the system keychain and try again.',
   'settings.accountForm.signInTimedOutSign': 'Sign-in timed out. Sign in again.',
   'settings.accountForm.couldNotOpenSignIn':
     'Could not open sign-in. Allow pop-ups in the browser and try again.',
@@ -3967,7 +3985,7 @@ export const en = {
   'settings.diagnostics.uploading': 'Uploading {value}%',
   'settings.diagnostics.feedbackUploadProgress': 'Feedback upload progress',
   'settings.diagnostics.theTaskContinuesIfYou':
-    'The task continues if you close this panel. Keep HH running.',
+    'The task continues if you close this panel. Keep hi harness running.',
   'settings.diagnostics.feedbackUploaded': 'Feedback uploaded',
   'settings.diagnostics.feedbackId': 'Feedback ID',
   'settings.diagnostics.refreshStatus': 'Refresh status',
@@ -3981,7 +3999,8 @@ export const en = {
   'settings.diagnostics.theUploadIsUnconfirmedShare':
     'The upload is unconfirmed. Share the feedback ID with the person investigating.',
   'settings.diagnostics.feedbackDidNotCompleteTry': 'Feedback did not complete. Try again later.',
-  'settings.installedSetup.openTheHhDesktopApp': 'Open the HH desktop app to complete setup.',
+  'settings.installedSetup.openTheHhDesktopApp':
+    'Open the hi harness desktop app to complete setup.',
   'settings.installedSetup.yourPersonalAssistant': 'Your personal assistant',
   'settings.installedSetup.anExtraCompanion': 'An extra companion,',
   'settings.installedSetup.oneLessThingToWorry': 'one less thing to worry about.',
@@ -4008,9 +4027,10 @@ export const en = {
   'settings.installedSetup.codexNeedsRepair': 'Codex needs repair',
   'settings.installedSetup.codexWasNotFound': 'Codex was not found',
   'settings.installedSetup.hhSelectsAModelAutomatically':
-    'HH selects a model automatically. You can switch in the chat composer.',
+    'hi harness selects a model automatically. You can switch in the chat composer.',
   'settings.installedSetup.waitingForBrowserSignIn': 'Waiting for browser sign-in…',
-  'settings.installedSetup.signInToChatgptSeparately': 'Sign in to ChatGPT separately for HH',
+  'settings.installedSetup.signInToChatgptSeparately':
+    'Sign in to ChatGPT separately for hi harness',
   'settings.installedSetup.signInToChatgpt': 'Sign in to ChatGPT',
   'settings.installedSetup.installingCodex': 'Installing Codex…',
   'settings.installedSetup.repairOrReinstallCodex': 'Repair or reinstall Codex',
@@ -4018,21 +4038,22 @@ export const en = {
   'settings.installedSetup.selectAnExistingCodexInstallation':
     'Select an existing Codex installation',
   'settings.installedSetup.installationInstructions': 'Installation instructions ↗',
-  'settings.installedSetup.youCanEnterHhAnd': 'You can enter HH and install or sign in later.',
+  'settings.installedSetup.youCanEnterHhAnd':
+    'You can enter hi harness and install or sign in later.',
   'settings.installedSetup.showCodexPath': 'Show Codex path',
   'settings.installedSetup.change': 'Change',
   'settings.installedSetup.connectSourcesAsNeeded': 'Connect sources as needed',
   'settings.installedSetup.openConnectionsInHhTo':
-    'Open Connections in HH to see supported sources and authorize them.',
+    'Open Connections in hi harness to see supported sources and authorize them.',
   'settings.installedSetup.saving': 'Saving…',
   'settings.installedSetup.saveSettings': 'Save settings',
   'settings.installedSetup.runtimeLogs': 'Runtime logs',
   'settings.onboarding.couldNotVerifyAgentStatus':
-    'Could not verify agent status. Check again or enter HH and connect from Settings later.',
+    'Could not verify agent status. Check again or enter hi harness and connect from Settings later.',
   'settings.onboarding.setupIsUnconfirmedCheckThe':
     'Setup is unconfirmed. Check the current status before trying again.',
   'settings.onboarding.couldNotOpenConfigurationEnter':
-    'Could not open configuration. Enter HH and configure it in Settings.',
+    'Could not open configuration. Enter hi harness and configure it in Settings.',
   'settings.onboarding.theMainChatAgentSelection':
     'The Main Chat agent selection is unconfirmed. Check again before retrying.',
   'settings.onboarding.yourPersonalAssistant': 'Your personal assistant',
@@ -4049,26 +4070,31 @@ export const en = {
   'settings.onboarding.foundReadyAgentsChooseOne':
     'Found {length} ready agents. Choose one for Main Chat.',
   'settings.onboarding.noAgentIsReadyYet':
-    'No agent is ready yet. Enter HH and connect an agent later.',
+    'No agent is ready yet. Enter hi harness and connect an agent later.',
   'settings.onboarding.mainChatAgent': 'Main Chat agent',
+  'settings.onboarding.codexCliVersion': 'CLI version',
+  'settings.onboarding.chooseCodexCliFile': 'Choose Codex CLI file',
+  'settings.onboarding.invalidCodexCli':
+    'Could not enable the selected Codex CLI. Choose a working codex executable.',
   'settings.onboarding.ready': 'Ready',
   'settings.onboarding.checking': 'Checking',
   'settings.onboarding.unverified': 'Unverified',
   'settings.onboarding.needsConfiguration': 'Needs configuration',
   'settings.onboarding.notInstalled': 'Not installed',
   'settings.onboarding.disconnected': 'Disconnected',
+  'settings.onboarding.activatingCodex': 'Enabling Codex…',
+  'settings.onboarding.codexSignInFailed': 'Could not sign in to ChatGPT. Try again.',
   'settings.onboarding.configure': 'Configure',
   'settings.onboarding.connecting': 'Connecting…',
   'settings.onboarding.connect': 'Connect',
-  'settings.onboarding.setUpLater': 'Set up later',
   'settings.onboarding.otherConnectedAgentsStayAvailable':
     'Other connected agents stay available. You can change the Main Chat agent in Settings → Runtime.',
   'settings.onboarding.someLocalAgentsCouldNot':
     'Some local agents could not be verified. Check again or select an agent that’s ready.',
   'settings.onboarding.savingSelection': 'Saving selection…',
-  'settings.onboarding.openHh': 'Open HH',
+  'settings.onboarding.openHh': 'Open hi harness',
   'settings.onboarding.checkAgain': 'Check again',
-  'settings.onboarding.openHhAndSetUp': 'Open HH and set up later',
+  'settings.onboarding.openHhAndSetUp': 'Open hi harness and set up later',
   'settings.onboarding.couldNotReadConnectionStatus':
     'Could not read connection status. Check Connections.',
   'settings.onboarding.getStarted': 'Get started',
@@ -4136,7 +4162,7 @@ export const en = {
   'settings.schedules.loadingSchedules': 'Loading schedules…',
   'settings.schedules.noPendingSchedulesForThis': 'No pending schedules for this goal',
   'settings.schedules.noPendingSchedules': 'No pending schedules',
-  'settings.schedules.tellHhWhatToDo': 'Tell HH what to do and when.',
+  'settings.schedules.tellHhWhatToDo': 'Tell hi harness what to do and when.',
   'settings.schedules.history': 'History',
   'settings.pluginUi.pluginUiIsUnavailableReconnecting': 'Plugin UI is unavailable. Reconnecting…',
   'settings.pluginUi.couldNotLoadThePlugin':
@@ -4188,7 +4214,7 @@ export const en = {
   'settings.App.storageIsAvailableInThe': 'Storage is available in the installed desktop app.',
   'settings.App.codexDirectoryIsolation': 'Codex directory isolation',
   'settings.App.thisLaunchModeDoesNot':
-    'This launch mode does not expose directory isolation. Open the HH desktop app or start it with pnpm dev.',
+    'This launch mode does not expose directory isolation. Open the hi harness desktop app or start it with pnpm dev.',
   'settings.App.runtimeModel': 'Runtime model',
   'settings.App.mainModelSummary': 'Used for the main chat and as the default model for new goals',
   'settings.App.goalModelTitle': 'Goal model · {title}',
@@ -4254,7 +4280,7 @@ export const en = {
   'agent.defaultName': 'hi',
   'settings.connections.connectedCount': '{count} connected',
   'settings.codexIsolation.foundSessions':
-    'Found {count} old HH sessions. Archiving keeps their records.',
+    'Found {count} old hi harness sessions. Archiving keeps their records.',
   'settings.storageSpace.cleanupSize': 'This removes about {size} of files.',
   'settings.ingestion.batchCount': 'Messages in this batch ({count})',
   'settings.skills.confirmNamedDeletion': 'Delete “{name}”?',
@@ -4278,7 +4304,7 @@ export const en = {
   'desktop.goal.browseIdeas': 'Browse ideas',
   'desktop.goal.create': 'Create goal',
   'desktop.goal.outcome': 'What would you like to achieve?',
-  'desktop.goal.assistance': 'How would you like HH to help?',
+  'desktop.goal.assistance': 'How would you like hi harness to help?',
   'desktop.goal.ruleDeleted': 'Rule deleted',
   'desktop.goal.ruleSaved': 'Rule saved',
   'desktop.goal.ruleChanged':
@@ -4319,8 +4345,8 @@ export const en = {
   'desktop.task.name': 'Title',
   'desktop.task.assignee': 'Assignee',
   'desktop.task.chooseAssignee': 'Select an assignee',
-  'desktop.task.assigneeHuman': 'I’ll do it. HH will organize and remind me.',
-  'desktop.task.assigneeAgent': 'HH will do it',
+  'desktop.task.assigneeHuman': 'I’ll do it. hi harness will organize and remind me.',
+  'desktop.task.assigneeAgent': 'hi harness will do it',
   'desktop.task.reminderOptional': 'Reminder (optional)',
   'desktop.task.dueOptional': 'Deadline (optional)',
   'desktop.task.criteriaOptional': 'Completion criteria (one per line, optional)',
@@ -4357,10 +4383,10 @@ export const en = {
   'desktop.items.standalone': 'Standalone task',
   'desktop.task.linkedGoal': 'Linked goal',
   'desktop.items.select': 'Select task:',
-  'desktop.task.assistant': 'Assigned to HH',
+  'desktop.task.assistant': 'Assigned to hi harness',
   'desktop.task.mine': 'Assigned to me',
-  'desktop.items.handoffLabel': 'Hand off to HH:',
-  'desktop.items.handoff': 'Hand off to HH',
+  'desktop.items.handoffLabel': 'Hand off to hi harness:',
+  'desktop.items.handoff': 'Hand off to hi harness',
   'desktop.items.quickFilters': 'Quick task filters',
   'desktop.items.updating': 'Updating…',
   'desktop.items.selected': '{count} selected',
@@ -4370,7 +4396,7 @@ export const en = {
   'desktop.items.details': 'Task details',
   'desktop.items.due': 'Due',
   'desktop.items.reminder': 'Reminder',
-  'desktop.items.assistantDelivery': 'HH delivers',
+  'desktop.items.assistantDelivery': 'hi harness delivers',
   'desktop.items.belongsTo': 'Belongs to',
   'desktop.items.waitingDependencies': 'Waiting for prerequisites',
   'desktop.items.closeTask': 'Close task',
@@ -4379,12 +4405,13 @@ export const en = {
   'desktop.task.awaiting': 'Awaiting confirmation',
   'desktop.task.needsMe': 'Needs my attention',
   'desktop.task.all': 'All',
-  'desktop.task.replySaved': 'Reply saved. HH received the request to continue the original task.',
+  'desktop.task.replySaved':
+    'Reply saved. hi harness received the request to continue the original task.',
   'desktop.task.replyQueued':
-    'Reply saved. HH will check delivery of the request to continue. No need to submit again.',
+    'Reply saved. hi harness will check delivery of the request to continue. No need to submit again.',
   'desktop.task.replyUnconfirmed':
     'Submission is unconfirmed. You can retry the same reply. If the proposal has changed, refresh and review it.',
-  'desktop.task.awaitingDelivery': 'Awaiting confirmation · HH still owns delivery',
+  'desktop.task.awaitingDelivery': 'Awaiting confirmation · hi harness still owns delivery',
   'desktop.task.proposal': 'Proposal',
   'desktop.task.afterConfirm': 'After confirmation',
   'desktop.task.required': '{field} (required)',

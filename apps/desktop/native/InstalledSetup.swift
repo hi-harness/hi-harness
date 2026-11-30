@@ -143,7 +143,7 @@ private struct InstalledSetupSave: Decodable {
                           "version": version, "reused": reuseLocalLogin]
                 status["loginStatus"] = reuseLocalLogin ? "localChatgpt" : loginStatus
                 if reuseLocalLogin {
-                    status["detail"] = DesktopLanguage.text("HH 的会话保存在独立目录。", "HH stores its sessions in a separate directory.")
+                    status["detail"] = DesktopLanguage.text("hi harness 的会话保存在独立目录。", "hi harness stores its sessions in a separate directory.")
                 } else if !inspectLogin {
                     status["detail"] = DesktopLanguage.codexReadyForModels
                 }
@@ -258,8 +258,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         alert.messageText = restore.remaining == 0 ? DesktopLanguage.text("已恢复 Codex 会话", "Codex sessions restored") : DesktopLanguage.text("隔离已关闭，部分旧会话尚未确认恢复", "Isolation is off. Some session restores are unconfirmed.")
         if let restored = restore.restored, let remaining = restore.remaining {
             alert.informativeText = remaining == 0
-                ? DesktopLanguage.text("已恢复 \(restored) 条由 HH 归档的会话。显示时间取决于 Codex 客户端的侧栏同步。", "HH restored \(restored) sessions it had archived. They appear when Codex refreshes its sidebar.")
-                : DesktopLanguage.text("已恢复 \(restored) 条，还有 \(remaining) 条待核对，可在 Codex 的归档列表查看。", "HH restored \(restored) sessions. Check \(remaining) remaining sessions in Codex’s archive.")
+                ? DesktopLanguage.text("已恢复 \(restored) 条由 hi harness 归档的会话。显示时间取决于 Codex 客户端的侧栏同步。", "hi harness restored \(restored) sessions it had archived. They appear when Codex refreshes its sidebar.")
+                : DesktopLanguage.text("已恢复 \(restored) 条，还有 \(remaining) 条待核对，可在 Codex 的归档列表查看。", "hi harness restored \(restored) sessions. Check \(remaining) remaining sessions in Codex’s archive.")
         } else {
             alert.informativeText = DesktopLanguage.text("可在 Codex 的归档列表查看旧会话。", "View older sessions in the Codex archive.")
         }
@@ -419,7 +419,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             switch progress.phase {
             case .checking, .downloading: updateStartupStatus(DesktopLanguage.codexStartupChecking, progress: .indeterminate)
             case .verifying: updateStartupStatus(DesktopLanguage.codexStartupVerifying, progress: .indeterminate)
-            case .installing: updateStartupStatus(DesktopLanguage.codexStartupInstalling, progress: .indeterminate)
+            case .installing, .activating: updateStartupStatus(DesktopLanguage.codexStartupInstalling, progress: .indeterminate)
             }
         }
     }
@@ -496,7 +496,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     private func startupFailed(_ error: Error) {
         dismissStartupPanel()
         let alert = NSAlert()
-        alert.messageText = DesktopLanguage.text("HH 启动失败", "HH could not start")
+        alert.messageText = DesktopLanguage.text("hi harness 启动失败", "hi harness could not start")
         alert.informativeText = installedRuntimeMessage(error)
         alert.addButton(withTitle: DesktopLanguage.text("重试", "Try again"))
         alert.addButton(withTitle: DesktopLanguage.text("退出", "Quit"))
@@ -595,11 +595,37 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             try await runtime.changeCodexAccount(mode, key: key, stillCurrent: current)
         }
         window.onCancelCodexLogin = { [runtime] in runtime.cancelLogin() }
-        window.onChooseCodexCli = { [runtime] path in try await runtime.chooseCodex(path) }
+        window.onChooseCodexCli = { [runtime] path, waitForActivation in
+            try await runtime.chooseCodex(path, waitForActivation: waitForActivation)
+        }
         window.onCodexCliStatus = { [runtime] in try await runtime.codexCliStatus() }
         window.onConnectorCliStatus = { [runtime] tenant, account, refresh in try await runtime.connectorCliStatus(tenant: tenant, account: account, refresh: refresh) }
         window.checkCodexConnection = runtime.usesManagedCodex
         window.onCheckCodexHealth = { [runtime] in try await runtime.runningCodexHealth() }
+        window.onOnboardingCodexStatus = { [runtime] in
+            let settings = try runtime.readSettings()
+            let path = runtime.activeCodexPath.isEmpty ? settings.codexPath : runtime.activeCodexPath
+            let (issue, version) = await runtime.inspectCodex(path, settings: settings)
+            let state: String
+            switch issue {
+            case nil: state = "ready"
+            case .missing?: state = "missing"
+            case .loginRequired?: state = "login"
+            default: state = "failed"
+            }
+            #if arch(arm64)
+            let canInstall = true
+            #else
+            let canInstall = false
+            #endif
+            var status: [String: Any] = ["state": state, "detail": issue?.localizedDescription ?? "", "canInstall": canInstall]
+            if let version {
+                status["path"] = path
+                status["version"] = version
+                if !runtime.usesManagedCodex { status["signedIn"] = issue == nil }
+            }
+            return status
+        }
         window.onCheckCodexReady = { [runtime, weak window] in
             let settings = try runtime.readSettings()
             let issue = await runtime.codexIssue(runtime.activeCodexPath, settings: settings)
@@ -614,9 +640,9 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             window?.codexWarning = warning
             window?.publishCodexCliApplied()
         }
-        window.onUpdateCodexCli = { [weak self] version in
+        window.onUpdateCodexCli = { [weak self] version, waitForActivation in
             guard let self, !self.quitting, self.codexUpdate == nil else { throw BridgeError(code: "conflict") }
-            let update = Task { _ = try await self.runtime.installCodexCli(version: version) }
+            let update = Task { _ = try await self.runtime.installCodexCli(version: version, waitForActivation: waitForActivation) }
             self.codexUpdate = update
             defer { self.codexUpdate = nil }
             try await update.value
@@ -662,10 +688,10 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         updates.windowOpened()
         runtime.onUnexpectedExit = { [weak self] in
             guard let self, !self.quitting else { return }
-            self.present(InstalledError.message(DesktopLanguage.text("Runtime Service 已退出。请从「HH → 模型与连接设置」检查配置与日志后重新启动。", "The runtime service exited. Check settings and logs in HH → Models and Connections before restarting.")))
+            self.present(InstalledError.message(DesktopLanguage.text("Runtime Service 已退出。请从「hi harness → 模型与连接设置」检查配置与日志后重新启动。", "The runtime service exited. Check settings and logs in hi harness → Models and Connections before restarting.")))
         }
     }
-    private func present(_ error: Error) { let alert = NSAlert(); alert.messageText = "HH"; alert.informativeText = installedRuntimeMessage(error); alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close")); alert.runModal() }
+    private func present(_ error: Error) { let alert = NSAlert(); alert.messageText = "hi harness"; alert.informativeText = installedRuntimeMessage(error); alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close")); alert.runModal() }
     func applicationDidBecomeActive(_ notification: Notification) {
         if !quitting, let startupPanel {
             startupYieldedFocus = false
