@@ -1,4 +1,5 @@
 import { hasSetup } from './desktop-presentation.js';
+import { desktopBridge } from './desktop-bridge.js';
 import { desktopAgentName, t } from './locale.js';
 import { FirstLogin, FirstRunFrame } from './desktop-presentation.js';
 import { LanguageSettings } from './language-settings.js';
@@ -51,7 +52,7 @@ interface SetupState {
   };
 }
 async function call<T = SetupState>(action: string, input?: unknown): Promise<T> {
-  const bridge = window.webkit?.messageHandlers?.hh;
+  const bridge = desktopBridge();
   if (!bridge) throw new Error(t('settings.installedSetup.openTheHhDesktopApp'));
   return bridge.postMessage({
     method: 'installedSetup',

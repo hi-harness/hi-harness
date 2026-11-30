@@ -851,6 +851,9 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     },
     async request(context, id, method, path, input) {
       if (!registrations.has(id) || !permitted(context, id)) throw new ChannelError('unauthorized');
+      const management = deps.channels.find((entry) => entry.connectionId === id)?.managementHttp;
+      if (method === 'POST' && management?.path === path)
+        return management.handle({ ...input, context });
       const entry = active.get(key(context, id));
       if (method === 'GET' && entry?.adapter.queryHttp) {
         requireActive(context, id);

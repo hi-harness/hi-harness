@@ -2891,15 +2891,22 @@ button .hh-loading {
     transition: none;
   }
 }
-.run-icon {
+.run-icon,
+.run-handoff-icon {
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--subtle);
   color: var(--muted);
+}
+.run-icon {
+  border-radius: 50%;
+  background: var(--subtle);
+}
+.run-handoff-icon svg {
+  width: 18px;
+  height: 18px;
 }
 .run-icon svg,
 .step-mark svg {
@@ -4357,6 +4364,62 @@ button .hh-loading {
 .channel-drawer .plugin-tabs {
   flex-wrap: wrap;
 }
+.dingtalk-account-picker {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin-block: 8px 16px;
+}
+.dingtalk-account-control {
+  position: relative;
+  min-width: 0;
+}
+.dingtalk-account-trigger,
+.dingtalk-account-menu > button {
+  width: 100%;
+  border-radius: 8px;
+  padding: 8px 12px;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.dingtalk-account-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--subtle);
+  border: 1px solid var(--border);
+}
+.dingtalk-account-trigger::after {
+  content: '';
+  flex: 0 0 6px;
+  height: 6px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.dingtalk-account-menu {
+  position: absolute;
+  z-index: 2;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 4px;
+  background: var(--surface, white);
+  box-shadow: 0 8px 24px #18233b20;
+}
+.dingtalk-account-menu > button:hover,
+.dingtalk-account-menu > button:focus-visible {
+  background: var(--subtle);
+}
+.dingtalk-account-menu > button[aria-pressed='true'] {
+  color: var(--blue);
+  font-weight: 600;
+}
 .dingtalk-options {
   border: 0;
   padding: 0;
@@ -5166,6 +5229,7 @@ button .hh-loading {
 .desktop-build-info dl > div {
   display: grid;
   grid-template-columns: 56px minmax(0, 1fr);
+  align-items: baseline;
   gap: 8px;
 }
 .desktop-build-info dt {
@@ -5173,11 +5237,17 @@ button .hh-loading {
 }
 .desktop-build-info dd {
   display: flex;
+  align-items: baseline;
   gap: 12px;
   min-width: 0;
   margin: 0;
   user-select: text;
   white-space: nowrap;
+}
+.desktop-build-info dd > code {
+  flex-shrink: 0;
+  font-size: inherit;
+  line-height: inherit;
 }
 .desktop-build-info dd > :is(span, time) {
   overflow: hidden;

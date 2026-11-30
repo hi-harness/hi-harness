@@ -1,7 +1,8 @@
 import type { DesktopPresentation, DesktopSetupHost } from '../setup-api.js';
 import { desktopLanguage } from './locale.js';
 import { client } from './chat-client.js';
-import { EgoLiteInstall } from './ego-lite-install.js';
+import { installedWindows, windowsHost } from './desktop-bridge.js';
+import { WindowsEgoLiteNotice, EgoLiteInstall } from './ego-lite-install.js';
 import { PetAvatar } from './pet-avatar.js';
 import { Icon } from './components.js';
 import { LoadingLabel } from './loading.js';
@@ -17,9 +18,10 @@ import { presentation } from './default-presentation.js';
 export function setupHost(): DesktopSetupHost {
   return {
     nativeDesktop,
+    windowsHost: Boolean(windowsHost()),
     desktopLanguage,
     connections: () => client.connections(),
-    EgoLiteInstall,
+    EgoLiteInstall: windowsHost() && !installedWindows() ? WindowsEgoLiteNotice : EgoLiteInstall,
     PetAvatar,
     Icon,
     LoadingLabel,

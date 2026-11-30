@@ -43,11 +43,13 @@ const git = (...args: string[]) =>
     cwd: checkout,
     encoding: 'utf8',
   }).trim();
+const assembledSource = resolve(checkout, 'build-source.json');
 const buildInfo = {
   version: process.env.HH_PACKAGED_DESKTOP_VERSION ?? desktopVersion,
   branch: hasGitMetadata ? git('rev-parse', '--abbrev-ref', 'HEAD') : 'unknown',
   revision: hasGitMetadata ? git('rev-parse', 'HEAD') : 'unknown',
   dirty: hasGitMetadata && Boolean(git('status', '--porcelain')),
+  ...(existsSync(assembledSource) ? JSON.parse(readFileSync(assembledSource, 'utf8')) : {}),
   builtAt: new Date().toISOString(),
 };
 export default defineConfig({
@@ -97,7 +99,7 @@ export default defineConfig({
             configureServer(server) {
               server.watcher.add(file!);
               const restart = (changed: string) => {
-                if (changed === file) {
+                if (resolve(changed) === file) {
                   // Retire the old scope immediately, even if the replacement file is invalid.
                   accounts!.deactivate();
                   syncProxy?.closeBundle();
@@ -123,6 +125,8 @@ export default defineConfig({
         '.env.*',
         '*.{crt,pem}',
         '**/.git/**',
+        '**/desktop-connection.json',
+        ...(file ? [file.replaceAll('\\', '/')] : []),
         '**/hh.json',
         '**/hh.local.json',
         '**/.runtime/**',

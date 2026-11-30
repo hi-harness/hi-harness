@@ -11,6 +11,7 @@ export interface CliState {
 }
 export interface DesktopSetupHost {
   nativeDesktop: boolean;
+  windowsHost?: boolean;
   desktopLanguage(): 'zh-CN' | 'en';
   connections(): Promise<ChannelConnectionView[]>;
   EgoLiteInstall: ComponentType;

@@ -21,6 +21,12 @@ export const settingsPlugin: PluginDefinition = {
     capabilities: ['channels:manage', 'http:register'],
   },
   async create(api) {
+    api.http.register({
+      method: 'POST',
+      path: '/accounts',
+      handle: ({ body }) =>
+        api.channels.request('dingtalk', 'POST', '/accounts', { query: {}, body }),
+    });
     for (const section of ['subscriptions', 'permissions']) {
       const path = '/' + section;
       for (const method of ['GET', 'POST'] as const)

@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { ChannelError } from '@hh/contracts';
 import { prepareAgentWorkspace } from '@hh/fs';
@@ -10,16 +11,28 @@ export interface FeishuIdentity {
   name: string;
 }
 
+export class FeishuAppSecretMissing extends ChannelError {
+  constructor() {
+    super('unauthorized');
+  }
+}
+
 function failure(output: string) {
   // The CLI can prefix its structured error with human-oriented progress. Never surface either.
   const start = output.lastIndexOf('{\n  "ok": false');
-  let problem: { type?: string; subtype?: string; code?: number } | undefined;
+  let problem: { type?: string; subtype?: string; code?: number; message?: string } | undefined;
   try {
     problem = JSON.parse(output.slice(start < 0 ? 0 : start)).error;
   } catch {
     return new ChannelError('unavailable');
   }
   if (problem?.subtype === 'refresh_server_error') return new ChannelError('unavailable');
+  if (
+    problem?.type === 'authentication' &&
+    typeof problem.message === 'string' &&
+    problem.message.includes('The request is missing a required parameter: client_secret')
+  )
+    return new FeishuAppSecretMissing();
   if (
     problem?.subtype === 'not_configured' ||
     problem?.type === 'authentication' ||
@@ -61,6 +74,15 @@ export async function runCli(
   const env: NodeJS.ProcessEnv = {};
   for (const key of ['PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'])
     if (process.env[key]) env[key] = process.env[key];
+  if (process.platform === 'win32') {
+    if (process.env.SystemRoot) env.SystemRoot = process.env.SystemRoot;
+    env.USERPROFILE = directory;
+    env.APPDATA = join(directory, 'AppData/Roaming');
+    env.LOCALAPPDATA = join(directory, 'AppData/Local');
+    env.TEMP = env.TMP = join(directory, 'Temp');
+    await prepareAgentWorkspace(env.TEMP);
+  }
+  signal.throwIfAborted();
   const child = spawn(binary, args, {
     env: {
       ...env,

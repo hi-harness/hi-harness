@@ -5,7 +5,7 @@ import { breadcrumbBatchSchema } from './breadcrumbs.js';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { createFileSecretStore, readLocalCodexLogin } from '@hh/credentials';
+import { createRuntimeSecretStore, readLocalCodexLogin } from '@hh/credentials';
 import { isLocalExecutableFile, readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import { configureLogging, createLogger } from '@hh/observability';
 import {
@@ -35,6 +35,8 @@ import { findHarnessTool } from './harness-tools.js';
 import {
   codexCliStatus,
   codexHelperFailures,
+  findWindowsCodex,
+  isUsableCodex,
   codexLoginStatus,
   prepareDistributedCodex,
   resolveBundledCodex,
@@ -101,11 +103,22 @@ async function main(
     );
     return;
   }
-  const secrets = createFileSecretStore(join(directory, 'auth/model-tokens.json'));
+  const secrets = createRuntimeSecretStore(join(directory, 'auth/model-tokens.json'));
   if (command === 'prepare') {
     process.stdout.write(JSON.stringify(await prepareDesktop(directory, resources)) + '\n');
   } else if (command === 'configure-codex' || command === 'select-codex-cli') {
-    await saveDetectedCodex(directory, resources, await input(), command === 'select-codex-cli');
+    const path = await input();
+    const selected = command === 'select-codex-cli';
+    if (
+      selected &&
+      process.platform === 'win32' &&
+      (typeof path !== 'string' ||
+        !path.toLowerCase().endsWith('.exe') ||
+        !(await isLocalExecutableFile(path)) ||
+        !(await isUsableCodex(path)))
+    )
+      throw new Error('desktop_codex_unusable');
+    await saveDetectedCodex(directory, resources, path, selected);
     process.stdout.write('{}\n');
   } else if (command === 'configure' || command === 'set-codex-isolation') {
     const value = await input();
@@ -202,13 +215,28 @@ async function main(
           .strictObject({ setup: z.boolean(), localCandidates: z.array(z.string().max(4096)) })
           .parse(value)
       : undefined;
-    const path = await updateCodexCli(
-      directory,
-      resources,
-      repair ? null : z.string().max(29).parse(value),
-      (progress) => process.stdout.write(JSON.stringify(progress) + '\n'),
-      options,
-    );
+    const report = (progress: unknown) => {
+      process.stdout.write(JSON.stringify(progress) + '\n');
+    };
+    // The Windows settings button also serves as the first install for download-mode bundles.
+    const firstInstall =
+      process.platform === 'win32' &&
+      enableCodexDistribution &&
+      options &&
+      !options.setup &&
+      !(await readDesktopSettings(directory)).codexPath;
+    const distributed = firstInstall
+      ? await prepareDistributedCodex(directory, resources, options.localCandidates, report)
+      : null;
+    const path =
+      distributed ??
+      (await updateCodexCli(
+        directory,
+        resources,
+        repair ? null : z.string().max(29).parse(value),
+        report,
+        options,
+      ));
     process.stdout.write(JSON.stringify({ path }) + '\n');
   } else if (command === 'bundle') {
     await writeDesktopBundle(directory, resources, distributableHeaders);
@@ -227,7 +255,9 @@ async function main(
       directory,
       resources,
       setup,
-      bundledPath ?? process.env['HH_DESKTOP_DETECTED_CODEX'],
+      bundledPath ??
+        process.env['HH_DESKTOP_DETECTED_CODEX'] ??
+        (process.platform === 'win32' ? findWindowsCodex : undefined),
     );
     // The embedded ChatGPT CLI can hang on background memory requests while the
     // standalone CLI remains healthy. Keep the selected runtime path unchanged;
@@ -270,7 +300,7 @@ async function main(
       selected.decision = { enabled: false };
     }
     let stopping = false;
-    let applyingCodex = false;
+    let applyingSettings = false;
     let activatingLocalEmbedding = false;
     let service: Awaited<ReturnType<typeof startRuntimeService>> | undefined;
     const embedding = await desktopMemoryConfiguration(
@@ -284,6 +314,13 @@ async function main(
       cwd: directory,
       memoryEnvironment: selectedMemoryEnvironment(selected.memory, process.env),
     });
+    if (process.platform === 'win32') {
+      const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions();
+      await writePrivateTextFile(
+        join(config.agent.baseDirectory, '.runtime/desktop-environment.json'),
+        JSON.stringify({ systemLanguage: locale, timeZone, operatingSystem: 'Windows' }),
+      ).catch(() => log.warn('desktop.device_environment_unavailable'));
+    }
     const harnesses = createDesktopHarnesses(directory, resources);
     for (const reason of warnings) log.warn('desktop.feature_unavailable', { reason });
     const finishShutdown = async (running: NonNullable<typeof service>, exitCode = 0) => {
@@ -300,7 +337,7 @@ async function main(
         new Promise<void>((resolve) => process.stdout.write('', () => resolve())),
         new Promise<void>((resolve) => process.stderr.write('', () => resolve())),
       ]);
-      if (process.execve) {
+      if (process.platform === 'darwin' && process.execve) {
         // Replacing the process image avoids C++ addon finalizers aborting during exit().
         // Services and SQLite are already stopped, and the supervisor still receives the exact exit code.
         process.execve(
@@ -318,7 +355,7 @@ async function main(
       void (async () => {
         while (!stopping && embedding.localActivationStatus() !== 'superseded') {
           if (
-            !applyingCodex &&
+            !applyingSettings &&
             embedding.localActivationStatus() === 'ready' &&
             (await (running.tryPauseForRestart?.() ?? true))
           ) {
@@ -389,37 +426,41 @@ async function main(
       const connection = JSON.parse(
         (await readLocalConfigText(join(config.storage.dataRoot, 'desktop-connection.json')))!,
       );
-      const source = ingestion['macos'] as { connectionId: string; deviceId: string };
+      const source = ingestion['macos'] as Record<string, unknown> | undefined;
       const collector = join(directory, 'collector');
       const commands = createInterface({ input: process.stdin });
-      const applyCodex = async (repair: boolean) => {
+      const restartWhenIdle = async (exitCode: number) => {
         const running = service;
-        if (!running?.tryPauseForRestart || applyingCodex) return;
-        applyingCodex = true;
+        if (!running?.tryPauseForRestart || applyingSettings) return;
+        applyingSettings = true;
         try {
-          if (!repair && (await readDesktopSettings(directory)).codexPath === codexPath) return;
           while (!stopping) {
             if (await running.tryPauseForRestart()) {
               if (!stopping) {
                 stopping = true;
                 monitoring?.close();
-                await finishShutdown(running, codexRestartExitCode);
+                await finishShutdown(running, exitCode);
               }
               return;
             }
             await delay(1000);
           }
         } finally {
-          applyingCodex = false;
+          applyingSettings = false;
         }
       };
       commands.on('line', (line) => {
         if (stopping || line.length > 8192) return;
         void (async () => {
           const value: unknown = JSON.parse(line);
+          if (line === '{"kind":"apply_embedding_settings"}') {
+            await restartWhenIdle(embeddingRestartExitCode);
+            return;
+          }
           const apply = applyCodexCommand.safeParse(value);
           if (apply.success) {
-            await applyCodex(apply.data.repair === true);
+            if (apply.data.repair || (await readDesktopSettings(directory)).codexPath !== codexPath)
+              await restartWhenIdle(codexRestartExitCode);
             return;
           }
           const breadcrumbs = breadcrumbBatchSchema.safeParse(value);
@@ -474,10 +515,14 @@ async function main(
           warnings,
           config: {
             ...connection,
-            ...source,
-            queuePath: join(collector, 'queue.sqlite'),
-            statusPath: join(collector, 'status.json'),
-            controlPath: join(collector, 'control'),
+            ...(process.platform !== 'win32'
+              ? {
+                  ...source,
+                  queuePath: join(collector, 'queue.sqlite'),
+                  statusPath: join(collector, 'status.json'),
+                  controlPath: join(collector, 'control'),
+                }
+              : {}),
           },
         }),
       );

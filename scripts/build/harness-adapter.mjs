@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import { cp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { distributionRoot } from '../dev/distribution.mjs';
 import { root, findWorkspaces } from '../dev/workspaces.mjs';
@@ -119,7 +119,10 @@ async function writeContracts() {
     else {
       // Raw Driver workspace tests and the assembled SDK share the same module instance.
       await rm(target, { force: true });
-      await symlink(runtime, target, 'file');
+      if (process.platform === 'win32') {
+        const specifier = relative(directory, runtime).split(sep).join('/');
+        await writeFile(target, `export * from ${JSON.stringify(specifier)};\n`);
+      } else await symlink(runtime, target, 'file');
     }
   }
   for (const file of ['build-configuration', 'native-plugin-configuration'])

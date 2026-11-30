@@ -1,3 +1,4 @@
+import { desktopBridge, windowsHost, windowsRequest } from './desktop-bridge.js';
 import type { AccountSessionView } from '@hh/contracts';
 import type { AccountLoginProvider } from './account-form.js';
 
@@ -12,7 +13,10 @@ export const desktopIdentity = () => revision;
 export function rememberIdentity(status: DesktopAccountStatus) {
   const changed = revision !== status.revision;
   revision = status.revision;
-  if (changed) window.dispatchEvent(new Event('hh-identity-changed'));
+  if (changed) {
+    if (windowsHost()) void windowsRequest('petIdentity', revision ?? undefined).catch(() => {});
+    window.dispatchEvent(new Event('hh-identity-changed'));
+  }
 }
 export function accountRequest(action: 'session'): Promise<DesktopAccountStatus>;
 export function accountRequest(action: 'providers'): Promise<{ items: AccountLoginProvider[] }>;
@@ -39,7 +43,7 @@ export async function accountRequest(
 ): Promise<
   DesktopAccountStatus | AccountSessionView | { ok: true } | { items: AccountLoginProvider[] }
 > {
-  const native = window.webkit?.messageHandlers?.hh;
+  const native = desktopBridge();
   if (native)
     return native.postMessage({
       method: 'account',
@@ -49,12 +53,14 @@ export async function accountRequest(
     }) as Promise<DesktopAccountStatus>;
   if (action === 'externalLogin') {
     // Open during the click gesture. The proxy retains the login proof in an HttpOnly cookie.
-    const popup = window.open('about:blank', '_blank');
-    if (!popup) throw new Error('browser_unavailable');
-    popup.opener = null;
+    const windows = windowsHost();
+    const popup = windows ? null : window.open('about:blank', '_blank');
+    if (!windows && !popup) throw new Error('browser_unavailable');
+    if (popup) popup.opener = null;
     try {
       const flow = await browserAccountRequest('externalStart', input);
-      popup.location.href = flow.authorizationUrl;
+      if (popup) popup.location.href = flow.authorizationUrl;
+      else await windowsRequest('openAccountAuthorization', flow.authorizationUrl);
       for (let i = 0; i < 150; i++) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         const result = await browserAccountRequest('externalComplete', {});
@@ -62,7 +68,7 @@ export async function accountRequest(
       }
       throw new Error('login_expired');
     } finally {
-      popup.close();
+      popup?.close();
     }
   }
   return browserAccountRequest(action, input);
@@ -86,9 +92,7 @@ async function browserAccountRequest(action: string, input?: unknown) {
 
 // A cookie-backed identity is shared by browser tabs. Retire every old page on changes.
 const changes =
-  typeof window !== 'undefined' &&
-  !window.webkit?.messageHandlers?.hh &&
-  typeof BroadcastChannel === 'function'
+  typeof window !== 'undefined' && !desktopBridge() && typeof BroadcastChannel === 'function'
     ? new BroadcastChannel('hh-desktop-identity')
     : undefined;
 changes?.addEventListener('message', () => location.reload());

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import {
   createRestartLoop,
   dependencyDirectories,
@@ -40,10 +40,14 @@ async function watchedPackages() {
   );
 }
 const runtimeSource = (file) =>
-  /\/(?:src\/.*\.(?:ts|tsx|js|json)|(?:templates|ui)\/.*|(?:package|tsconfig)\.json)$/.test(file);
+  /\/(?:src\/.*\.(?:ts|tsx|js|json)|(?:templates|ui)\/.*|(?:package|tsconfig)\.json)$/.test(
+    file.split(sep).join('/'),
+  );
 const loop = createRestartLoop({
   log,
-  onExit: (result) => process.send?.({ event: 'runtime.dev.exited', ...result }),
+  onExit: (result) => {
+    if (process.connected) process.send?.({ event: 'runtime.dev.exited', ...result });
+  },
   async build() {
     // Re-read .env/hh.json on every cycle, including changes to referenced paths.
     // Keep the previous watch set if the configuration is temporarily invalid.
@@ -72,12 +76,13 @@ const loop = createRestartLoop({
     return true;
   },
   start() {
-    process.send?.({ event: 'runtime.dev.starting' });
+    if (process.connected) process.send?.({ event: 'runtime.dev.starting' });
     log('启动 Runtime Service；修改源码、Prompt 或配置后自动重启。');
-    return startProcess(process.execPath, [
-      '--enable-source-maps',
-      join(distribution.directory, 'dist/runtime.js'),
-    ]);
+    return startProcess(
+      process.execPath,
+      ['--enable-source-maps', join(distribution.directory, 'dist/runtime.js')],
+      process.platform === 'win32' ? { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] } : {},
+    );
   },
 });
 // Install baseline watches even if the first configuration is malformed.

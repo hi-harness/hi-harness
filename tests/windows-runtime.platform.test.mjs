@@ -1,0 +1,227 @@
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { copyFile, mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { setTimeout as delay } from 'node:timers/promises';
+import test from 'node:test';
+import { pathToFileURL } from 'node:url';
+
+const gate = resolve('apps/desktop/dev/windows-worker-gate.mjs');
+test(
+  'installed Windows pipe stays available after a Codex worker restart',
+  {
+    skip: process.platform !== 'win32',
+    timeout: 20_000,
+  },
+  async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), 'hh-windows-codex-restart-'));
+    const resources = join(directory, 'resources');
+    const dist = join(resources, 'app', 'dist');
+    await mkdir(dist, { recursive: true });
+    await writeFile(
+      join(dist, 'desktop.js'),
+      `
+    const { createServer } = require('node:http');
+    const { writeFileSync } = require('node:fs');
+    const { join } = require('node:path');
+    const { createInterface } = require('node:readline');
+    const [, , , data, , nonce] = process.argv;
+    const server = createServer((_, response) => response.end('{}'));
+    server.listen(0, '127.0.0.1', () => {
+      writeFileSync(join(data, 'desktop-ready.json'), JSON.stringify({
+        nonce, workerPid: process.pid, config: { url: 'http://127.0.0.1:' + server.address().port, token: 'persistent' }
+      }));
+    });
+    const commands = createInterface({ input: process.stdin });
+    commands.on('line', (line) => {
+      if (JSON.parse(line).kind === 'apply_codex_cli') process.exit(76);
+      if (JSON.parse(line).kind === 'apply_embedding_settings') process.exit(77);
+    });
+    commands.once('close', () => server.close());
+  `,
+    );
+    const entry = resolve('apps/desktop/native-windows/installed-entry.mjs');
+    const child = spawn(
+      process.execPath,
+      [
+        '--import',
+        pathToFileURL(gate).href,
+        entry,
+        directory,
+        resources,
+        'hh-' + randomBytes(16).toString('hex'),
+      ],
+      {
+        env: { ...process.env, HH_WINDOWS_PIPE_KEY: randomBytes(32).toString('hex') },
+        stdio: ['pipe', 'pipe', 'inherit'],
+      },
+    );
+    const closed = once(child, 'close');
+    t.after(async () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await closed;
+      await rm(directory, { recursive: true, force: true });
+    });
+    const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    child.stdin.write(Buffer.from([1]));
+    const first = (await lines.next()).value;
+    assert.match(first, /^ready [a-f0-9]{64}$/);
+    child.stdin.write('{"kind":"apply_codex_cli","repair":true}\n');
+    assert.equal((await lines.next()).value, 'codex-ready ' + first.slice(6));
+    child.stdin.write('{"kind":"apply_embedding_settings"}\n');
+    assert.equal((await lines.next()).value, 'embedding-ready ' + first.slice(6));
+    child.stdin.end();
+    assert.deepEqual(await closed, [0, null]);
+  },
+);
+
+test(
+  'Windows host prepares a fresh private workspace and reopens it',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const scope = randomBytes(32).toString('hex');
+    const expected = join(process.env.LOCALAPPDATA, 'HH-Development', 'workspaces', scope);
+    t.after(() => rmdir(expected));
+    const host = resolve(
+      'apps/desktop/native-windows/HH.Desktop.Windows/bin/Release/net10.0-windows10.0.19041.0/win-x64/HH.Desktop.Windows.exe',
+    );
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.equal(
+        execFileSync(host, ['--prepare-workspace', scope], { encoding: 'utf8' }).trimEnd(),
+        expected,
+      );
+    }
+  },
+);
+
+test('worker bootstrap only enters the application after assignment', async () => {
+  for (const [input, expected] of [
+    [[], false],
+    [[0], false],
+    [[1], true],
+  ]) {
+    const child = spawn(process.execPath, [
+      '--import',
+      pathToFileURL(gate).href,
+      '-e',
+      [
+        "const { Worker } = require('node:worker_threads');",
+        'const worker = new Worker(' +
+          JSON.stringify("require('node:worker_threads').parentPort.postMessage('started')") +
+          ', { eval: true });',
+        'worker.once("message", (value) => process.stdout.write(value));',
+      ].join('\n'),
+    ]);
+    const closed = once(child, 'close');
+    let stdout = '';
+    child.stdout.on('data', (chunk) => {
+      stdout += chunk;
+    });
+    child.stderr.resume();
+    child.stdin.end(Buffer.from(input));
+    const [code] = await closed;
+    assert.equal(code === 0, expected);
+    assert.equal(stdout, expected ? 'started' : '');
+  }
+});
+
+test(
+  'Windows Job reaps a descendant after worker exit and preserves its exit code',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const dir = await mkdtemp(join(tmpdir(), 'hh-job-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const entry = join(dir, 'worker.mjs');
+    await writeFile(
+      entry,
+      `
+    import { execFileSync, spawn } from 'node:child_process';
+    import { writeFileSync } from 'node:fs';
+    import { join } from 'node:path';
+    const descendant = spawn(process.execPath, ['-e','setInterval(() => {}, 1000)'], {stdio:'ignore'});
+    descendant.unref();
+    writeFileSync(join(process.argv[3], 'descendant'), String(descendant.pid));
+    process.stdin.resume();
+    process.stdin.once('end', () => process.exit(76));
+  `,
+    );
+    const project = resolve('apps/desktop/native-windows/HH.Desktop.Windows');
+    const child = spawn(
+      join(project, 'bin/Release/net10.0-windows10.0.19041.0/win-x64/HH.Desktop.Windows.exe'),
+      ['--dev-worker', process.execPath, gate, entry, dir, dir, 'test'],
+      { stdio: ['pipe', 'ignore', 'inherit'] },
+    );
+    const closed = once(child, 'close');
+    try {
+      let pid;
+      for (let i = 0; i < 150 && child.exitCode === null; i++) {
+        const value = await readFile(join(dir, 'descendant'), 'utf8').catch((error) => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (value) {
+          pid = Number(value);
+          break;
+        }
+        await delay(100);
+      }
+      assert.ok(pid, 'worker did not create its descendant');
+      child.stdin.end();
+      assert.equal((await closed)[0], 76);
+      for (let i = 0; i < 50; i++) {
+        try {
+          process.kill(pid, 0);
+        } catch (error) {
+          if (error.code === 'ESRCH') return;
+          throw error;
+        }
+        await delay(100);
+      }
+      assert.fail('owned descendant is still running');
+    } finally {
+      child.stdin.end();
+      if (child.exitCode === null) child.kill();
+    }
+  },
+);
+
+test(
+  'managed model secrets use DPAPI, remain scoped and detect unreadable ciphertext',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const { createRuntimeSecretStore } = await import('../packages/credentials/dist/index.js');
+    const dir = await mkdtemp(join(tmpdir(), 'hh-dpapi-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const project = resolve('apps/desktop/native-windows/HH.Desktop.Windows');
+    const prior = process.env.HH_WINDOWS_SECRET_HELPER;
+    process.env.HH_WINDOWS_SECRET_HELPER = join(
+      project,
+      'bin/Release/net10.0-windows10.0.19041.0/win-x64/HH.Desktop.Windows.exe',
+    );
+    t.after(() => {
+      if (prior === undefined) delete process.env.HH_WINDOWS_SECRET_HELPER;
+      else process.env.HH_WINDOWS_SECRET_HELPER = prior;
+    });
+    const file = join(dir, 'secrets.json');
+    const store = createRuntimeSecretStore(file);
+    await writeFile(file, JSON.stringify({ legacy: 'prior-value' }));
+    assert.equal(await store.read('legacy'), 'prior-value');
+    await store.write('legacy', '新密钥-fixture');
+    const raw = await readFile(file, 'utf8');
+    assert.ok(!raw.includes('新密钥-fixture'));
+    assert.equal(await createRuntimeSecretStore(file).read('legacy'), '新密钥-fixture');
+    await writeFile(file, JSON.stringify({ another: JSON.parse(raw).legacy }));
+    await assert.rejects(store.read('another'), /windows_credential_unavailable/);
+    await store.delete('another');
+    assert.equal(await store.read('another'), null);
+  },
+);

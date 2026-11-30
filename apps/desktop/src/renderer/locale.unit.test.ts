@@ -65,3 +65,33 @@ test('legacy and empty preferences use Chinese, while a saved English choice sur
     Reflect.deleteProperty(globalThis, 'document');
   }
 });
+
+test('installed Windows loads the host language and saves changes through WebView2', async (context) => {
+  const host = Object.assign(new EventTarget(), {
+    postMessage(input: { id: string; action: string; value: string }) {
+      assert.equal(input.action, 'setDesktopLanguage');
+      assert.equal(input.value, 'zh-CN');
+      host.dispatchEvent(new MessageEvent('message', { data: { id: input.id, value: null } }));
+    },
+  });
+  const page = Object.assign(new EventTarget(), {
+    __hhWindowsHost: true,
+    __hhInstalledWindows: true,
+    chrome: { webview: host },
+  });
+  const documentElement = { lang: 'en' };
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: page });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: { documentElement } });
+  context.after(() => {
+    Reflect.deleteProperty(globalThis, 'window');
+    Reflect.deleteProperty(globalThis, 'document');
+  });
+  initializeLanguage();
+  assert.equal(t('settings.nav.general'), 'General');
+  await saveDesktopLanguage('zh-CN');
+  assert.equal(preferredDesktopLanguage(), 'zh-CN');
+  assert.equal(desktopLanguage(), 'en');
+  documentElement.lang = 'zh-CN';
+  initializeLanguage();
+  assert.equal(t('settings.nav.general'), '通用');
+});

@@ -1,10 +1,11 @@
+import { desktopBridge } from './desktop-bridge.js';
 import { desktopIdentity } from './account-client.js';
 
 // Called only for an uncaught React root error; recoverable errors stay local.
 const reported = new Map<string, number>();
 let previousView = '';
 export function recordMonitoringView(page: string, targetId?: string): void {
-  const bridge = window.webkit?.messageHandlers?.hh;
+  const bridge = desktopBridge();
   const identity = desktopIdentity();
   if (!bridge || !identity) return;
   const next = JSON.stringify([identity, page, targetId]);
@@ -15,7 +16,7 @@ export function recordMonitoringView(page: string, targetId?: string): void {
     .catch(() => {});
 }
 export function reportRendererError(error: unknown): void {
-  const bridge = window.webkit?.messageHandlers?.hh;
+  const bridge = desktopBridge();
   if (!bridge) return;
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 1000);
   const stack = (error instanceof Error ? (error.stack ?? '') : '').slice(0, 4000);

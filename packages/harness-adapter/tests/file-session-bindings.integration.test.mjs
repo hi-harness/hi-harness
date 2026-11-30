@@ -1,7 +1,8 @@
+import { assertPrivatePermissions } from '../../../tests/support/private-permissions.mjs';
+import { testDirectory } from '../../../tests/support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, rm, readFile, readdir, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { readFile, readdir } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { FileSessionBindings, NativeExtensionHost } from '@hh/harness-adapter';
 
@@ -18,10 +19,8 @@ const extension = (version = '1', execute = async () => 'synthetic') => ({
     },
   ],
 });
-async function temporary(t) {
-  const directory = await mkdtemp(tmpdir() + '/hh-binding-');
-  t.after(() => rm(directory, { recursive: true, force: true }));
-  return directory;
+function temporary() {
+  return testDirectory('hh-binding-');
 }
 test('file bindings are private metadata and survive host restart without exposing native identity or instructions', async (t) => {
   const directory = await temporary(t);
@@ -37,7 +36,7 @@ test('file bindings are private metadata and survive host restart without exposi
   assert.match(files[0], /^[a-f0-9]{64}\.json$/);
   const body = await readFile(directory + '/' + files[0], 'utf8');
   assert.doesNotMatch(body, /PRIVATE_|guarded|synthetic/);
-  assert.equal((await stat(directory + '/' + files[0])).mode & 0o777, 0o600);
+  await assertPrivatePermissions(directory + '/' + files[0], 0o600);
   const same = new NativeExtensionHost(extension(), undefined, {
     harness: 'test',
     store: new FileSessionBindings(directory),

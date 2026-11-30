@@ -24,8 +24,9 @@ test('artifact preview refuses outside files, including a symlink through the au
   await mkdir(root);
   const outside = join(directory, 'private.md');
   await writeFile(outside, 'private content');
-  const link = join(root, 'linked.md');
-  await symlink(outside, link);
+  const folder = join(root, 'linked');
+  await symlink(directory, folder, process.platform === 'win32' ? 'junction' : 'dir');
+  const link = join(folder, 'private.md');
   for (const path of [link, outside]) {
     const result = await previewArtifactFile(root, path);
     assert.equal(result.kind, 'unavailable');

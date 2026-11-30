@@ -1,3 +1,4 @@
+import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { useEffect, useState } from 'react';
 import type { DiagnosticUploadStatus } from '@hh/contracts';
@@ -104,7 +105,7 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
       clearTimeout(timer);
     };
   }, [refresh]);
-  async function exportArchive() {
+  async function exportArchive(saveLocally = false) {
     const start = new Date(from).getTime(),
       stop = new Date(to).getTime();
     setError('');
@@ -117,13 +118,13 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
     setBusy(true);
     try {
       const input = { from: localIso(start), to: localIso(stop) };
-      if (status?.available) {
+      if (status?.available && !saveLocally) {
         const current = await client.uploadDiagnostics(input);
         setStatus({ available: true, upload: current });
         setRefresh((value) => value + 1);
         return;
       }
-      const native = window.webkit?.messageHandlers?.hh;
+      const native = desktopBridge();
       if (native) {
         const result = (await native.postMessage({
           method: 'exportDiagnostics',
@@ -133,6 +134,21 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
         if (!result.cancelled) {
           setSaved(result.filename ?? 'HH-diagnostics.zip');
           setWarnings(result.warnings ?? []);
+        }
+      } else if (installedWindows()) {
+        const response = await windowsRequest(
+          'exportDiagnostics',
+          JSON.stringify({ identity: desktopIdentity(), ...input }),
+        );
+        if (response === null) throw new Error('invalid_response');
+        const saved = JSON.parse(response) as {
+          cancelled: boolean;
+          filename?: string;
+          warnings?: string[];
+        };
+        if (!saved.cancelled) {
+          setSaved(saved.filename ?? 'HH-diagnostics.zip');
+          setWarnings(saved.warnings ?? []);
         }
       } else {
         const result = await client.exportDiagnostics(input);
@@ -217,6 +233,31 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
                 ? t('settings.diagnostics.uploadFeedback')
                 : t('settings.diagnostics.exportArchive')}
         </button>
+        {installedWindows() && (
+          <>
+            {status?.available && (
+              <button
+                className="pill"
+                type="button"
+                disabled={busy}
+                onClick={() => void exportArchive(true)}
+              >
+                {t('settings.diagnostics.exportArchive')}
+              </button>
+            )}
+            <button
+              className="pill"
+              type="button"
+              onClick={() =>
+                void windowsRequest('openDiagnosticLogs', desktopIdentity() ?? undefined).catch(
+                  () => setError(t('settings.diagnostics.couldNotOpenLogs')),
+                )
+              }
+            >
+              {t('settings.diagnostics.openLogs')}
+            </button>
+          </>
+        )}
         {running && (
           <div className="diagnostics-progress" role="status">
             <span>

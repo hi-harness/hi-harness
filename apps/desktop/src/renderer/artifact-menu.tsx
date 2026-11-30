@@ -1,4 +1,5 @@
 import { OverlayPresence } from './overlay-presence.js';
+import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
@@ -9,6 +10,7 @@ import { FileMenuItems } from './file-menu-items.js';
 
 export function ArtifactMenu({
   artifact,
+  conversationId,
   children,
   onPreview,
   onQuote,
@@ -16,6 +18,7 @@ export function ArtifactMenu({
   onError,
 }: {
   artifact: ConversationArtifact;
+  conversationId?: string | undefined;
   children: ReactNode;
   onPreview(): void;
   onQuote?: (() => void) | undefined;
@@ -112,8 +115,7 @@ export function ArtifactMenu({
   };
   async function copy() {
     try {
-      if (window.webkit?.messageHandlers?.hh)
-        await attachmentRequest('copyText', { text: reference });
+      if (desktopBridge()) await attachmentRequest('copyText', { text: reference });
       else await navigator.clipboard.writeText(reference!);
     } catch {
       onError(t('desktop.artifacts.copyFailed'));
@@ -207,6 +209,7 @@ export function ArtifactMenu({
                 {artifact.path && (
                   <FileMenuItems
                     path={artifact.path}
+                    conversationId={conversationId}
                     onAddFile={onAddFile}
                     onDismiss={dismiss}
                     onError={onError}

@@ -6,6 +6,8 @@
 
 原生实现遵循 [DriverPort 接入协议](../harness-adapter/driver-api.html)。本包的 HH 依赖只有 `@hh/harness-adapter`。
 
+Windows 宿主释放 stdio 会话时先关闭输入管道，让 Codex 完成退出清理。超过两秒仍在运行时终止子进程。
+
 原生配置与插件契约由本包的 `./contract` 定义。构建 Adapter 时选择本实现。应用通过 [Adapter 领域 API](../harness-adapter/api.html) 创建和释放实例。`describeCapabilities` 声明原子支持、约束与配置作用域；接口存在或原生连通不证明所有能力可用。具体差异见 [原生适配说明](../harness-adapter/adapters/README.md)。
 
 安装版桌面可在创建时启用原地重连。重连保留 Adapter 绑定，由 Driver 回收旧传输，在下一轮原生派发前恢复同一个已持久化的线程。重连后仍用原生回执核对结果未知的运行。

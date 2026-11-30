@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { testDirectory } from './support/test-directory.mjs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
@@ -13,14 +12,13 @@ const context = {
   traceId: 'test',
 };
 const names = ['records_inbox_target_time', 'records_inbox_event', 'records_delivery_target'];
-async function fixture(t) {
-  const dataRoot = await mkdtemp(join(tmpdir(), 'hh-event-index-'));
-  t.after(() => rm(dataRoot, { recursive: true, force: true }));
+async function fixture() {
+  const dataRoot = await testDirectory('hh-event-index-');
   return { dataRoot, deferEventQueueIndexes: true };
 }
 
 test('deferred indexes survive interruption and retry missing indexes even at current schema version', async (t) => {
-  const options = await fixture(t);
+  const options = await fixture();
   let storage = await openSqliteStorage(options);
   t.after(() => storage.close());
   assert.equal(storage.schemaVersion, 34);
@@ -57,7 +55,7 @@ test('deferred indexes survive interruption and retry missing indexes even at cu
 });
 
 test('DDL failure rolls back only its index and preserves event records and committed indexes', async (t) => {
-  const storage = await openSqliteStorage(await fixture(t));
+  const storage = await openSqliteStorage(await fixture());
   t.after(() => storage.close());
   const event = {
     target: { type: 'goal_session', id: 'goal-1' },

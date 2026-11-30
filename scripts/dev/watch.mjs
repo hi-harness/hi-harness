@@ -13,6 +13,15 @@ export function startProcess(command, args, options = {}) {
     child.once('exit', (code, signal) => resolve({ code, signal }));
   });
   void exited.catch(() => {});
+  if (process.platform === 'win32' && child.channel) {
+    return {
+      child,
+      exited,
+      stop: () => {
+        if (child.connected) child.disconnect();
+      },
+    };
+  }
   return { child, exited };
 }
 
@@ -242,4 +251,11 @@ export function handleShutdown(close) {
   // the coordinator before it can close its children (including the macOS app).
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+  if (process.platform === 'win32' && process.send) {
+    if (!process.connected) stop();
+    else {
+      process.once('disconnect', stop);
+      process.channel?.unref();
+    }
+  }
 }

@@ -1,5 +1,6 @@
 # @hh/client-sdk
 
+`createIngestionClient` 支持本机 Gateway 连接参数，也可使用桌面宿主已有的请求通道，在当前账号和 PA 范围内查询活动记录及投递状态。
 `backgroundBudget()` 与 `saveBackgroundBudget({limit?, timezone?})` 读取/修改当前账号后台预算；快照包含全部助理的本周期来源用量，与 `modelUsage` 历史查询独立。
 
 `createChatClient().send` 的可选 displayText 用于简短消息展示，text 保留完整模型输入。

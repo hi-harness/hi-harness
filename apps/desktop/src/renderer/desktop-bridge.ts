@@ -1,0 +1,157 @@
+type NativeBridge = { postMessage(input: unknown): Promise<unknown> };
+type WindowsAction =
+  | 'applyEmbeddingSettings'
+  | 'windowsFile'
+  | 'chooseProjectDirectory'
+  | 'openAccountAuthorization'
+  | 'openFeishuAuthorization'
+  | 'openGmailAuthorization'
+  | 'setDesktopLanguage'
+  | 'configureNotificationSources'
+  | 'windowsNotificationStatus'
+  | 'restoreMainDraft'
+  | 'companionContext'
+  | 'petLinkReady'
+  | 'launchContentReady'
+  | 'takePetLink'
+  | 'openLocalPetLink'
+  | 'windowsUpdateStatus'
+  | 'windowsCheckUpdates'
+  | 'windowsOpenUpdate'
+  | 'windowsCodex'
+  | 'egoLiteStatus'
+  | 'egoLiteInstall'
+  | 'egoLiteOpen'
+  | 'storageSpace'
+  | 'cleanStorageSpace'
+  | 'exportDiagnostics'
+  | 'openDiagnosticLogs'
+  | 'petAction'
+  | 'petVisibility'
+  | 'petIdentity'
+  | 'setPetVisibility';
+
+declare global {
+  interface Window {
+    webkit?: { messageHandlers?: { hh?: NativeBridge } };
+    __hhWindowsHost?: true;
+    __hhInstalledWindows?: true;
+    __hhWindowsCodex?: true;
+    __hhHasMainDraft?: boolean;
+    __hhWindowsChatDraft?: () => { revision: string; text: string } | null;
+    chrome?: {
+      webview?: EventTarget & { postMessage(value: unknown): void };
+    };
+  }
+}
+
+export function desktopBridge() {
+  return typeof window === 'undefined' ? undefined : window.webkit?.messageHandlers?.hh;
+}
+
+// The host injects its marker only into the trusted top-level document.
+export function windowsHost() {
+  return typeof window !== 'undefined' && window.__hhWindowsHost === true
+    ? window.chrome?.webview
+    : undefined;
+}
+
+export async function windowsRequest(
+  action: WindowsAction,
+  value?: string,
+): Promise<string | null> {
+  const host = windowsHost();
+  if (!host) throw new Error('unavailable');
+  const id = crypto.randomUUID();
+  return new Promise((resolve, reject) => {
+    function cleanup() {
+      host!.removeEventListener('message', receive);
+      window.removeEventListener('pagehide', cancel);
+      window.removeEventListener('hh-identity-changed', cancel);
+    }
+    function cancel() {
+      cleanup();
+      reject(new Error('identity_changed'));
+    }
+    function receive(event: Event) {
+      const result = (event as MessageEvent).data;
+      if (result?.id !== id) return;
+      cleanup();
+      if (typeof result.error === 'string') reject(new Error(result.error));
+      else if (result.value === null || typeof result.value === 'string') resolve(result.value);
+      else reject(new Error('invalid_response'));
+    }
+    host.addEventListener('message', receive);
+    window.addEventListener('pagehide', cancel);
+    window.addEventListener('hh-identity-changed', cancel);
+    try {
+      host.postMessage({ action, id, value });
+    } catch (error) {
+      cleanup();
+      reject(error);
+    }
+  });
+}
+
+export function companionContextBridge() {
+  return (
+    desktopBridge() ??
+    (windowsHost()
+      ? { postMessage: (data: unknown) => windowsRequest('companionContext', JSON.stringify(data)) }
+      : undefined)
+  );
+}
+
+export function installedWindows() {
+  return typeof window !== 'undefined' && window.__hhInstalledWindows === true;
+}
+
+// Only a plain draft at the live edge of the main conversation can be reconstructed.
+export function snapshotWindowsChat(page: Document, revision: string | null, text: string) {
+  const log = page.querySelector('[data-hh-releasable="true"] .chat-view [role="log"]');
+  if (!revision || !log || text.length > 262144 || page.querySelector('[data-hh-retain="true"]'))
+    return null;
+  const overlays = page.querySelectorAll('[role="dialog"], dialog[open], [role="menu"]');
+  if (
+    Array.from(overlays).some((element) => element.getClientRects().length) ||
+    log.scrollHeight - log.scrollTop - log.clientHeight > 2
+  )
+    return null;
+  return { revision, text };
+}
+
+export function installedWindowsSync() {
+  const host = windowsHost();
+  if (!host || !window.__hhInstalledWindows) return undefined;
+  return {
+    async postMessage(input: unknown) {
+      host.postMessage(input);
+    },
+  };
+}
+
+if (typeof window !== 'undefined') {
+  windowsHost()?.addEventListener('message', (event) => {
+    const message = (event as MessageEvent).data;
+    if (typeof message?.petVisible === 'boolean')
+      window.dispatchEvent(
+        new CustomEvent('hh-pet-visibility-changed', { detail: message.petVisible }),
+      );
+    if (typeof message?.petChanged === 'string')
+      window.dispatchEvent(
+        new CustomEvent('hh-pet-changed', { detail: { identity: message.petChanged } }),
+      );
+    if (message && Object.hasOwn(message, 'codexProgress'))
+      window.dispatchEvent(
+        new CustomEvent('hh-windows-codex-progress', { detail: message.codexProgress }),
+      );
+    if (message?.codexReady === true) window.dispatchEvent(new Event('hh-codex-cli-applied'));
+    if (message?.petOpen === true) window.dispatchEvent(new Event('hh-open-pets'));
+    if (message?.petOpenMain === true) window.dispatchEvent(new Event('hh-pet-open-main'));
+    if (message?.petAttention)
+      window.dispatchEvent(new CustomEvent('hh-open-attention', { detail: message.petAttention }));
+    const detail = message?.sync;
+    if (window.__hhInstalledWindows && detail)
+      window.dispatchEvent(new CustomEvent('hh-chat-sync', { detail }));
+  });
+}

@@ -141,6 +141,9 @@
     },
     {
       "path": "./packages/harness-driver-pi"
+    },
+    {
+      "path": "./plugins/channels/windows-notifications"
     }
   ]
 }

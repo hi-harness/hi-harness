@@ -9,7 +9,13 @@ import {
 } from '@hh/contracts';
 import { createAccountSecretStore, createFileSecretStore } from '@hh/credentials';
 import type { ChannelAuthorization } from '@hh/plugin-sdk';
-import { noticeKey, readArguments, runCli, type FeishuIdentity } from './cli.js';
+import {
+  FeishuAppSecretMissing,
+  noticeKey,
+  readArguments,
+  runCli,
+  type FeishuIdentity,
+} from './cli.js';
 
 const imScopes = [
   'im:chat:read',
@@ -145,24 +151,36 @@ export function createFeishuAccess(binary: string, baseDirectory: string) {
           if (!(error instanceof ChannelError) || error.code !== 'unauthorized') throw error;
           create = true;
         }
-        const args = create
-          ? ['config', 'init', '--new', '--brand', 'feishu', '--name', 'hh']
-          : ['--profile', 'hh', 'auth', 'login', '--scope', scope];
         let shown = false;
         // Both commands print the user-facing URL, then poll in the same process. No device code crosses the process boundary.
-        await invoke(key, args, signal, {
-          diagnosticLine(line) {
-            if (shown) return;
-            const authorizationUrl = verificationLink(line, create);
-            if (!authorizationUrl) return;
-            shown = true;
-            show({
-              flowId: id,
-              authorizationUrl,
-              expiresAt: new Date(Date.now() + maxWait).toISOString(),
-            });
-          },
-        });
+        const authorize = (creating: boolean) =>
+          invoke(
+            key,
+            creating
+              ? ['config', 'init', '--new', '--brand', 'feishu', '--name', 'hh']
+              : ['--profile', 'hh', 'auth', 'login', '--scope', scope],
+            signal,
+            {
+              diagnosticLine(line) {
+                if (shown) return;
+                const authorizationUrl = verificationLink(line, creating);
+                if (!authorizationUrl) return;
+                shown = true;
+                show({
+                  flowId: id,
+                  authorizationUrl,
+                  expiresAt: new Date(Date.now() + maxWait).toISOString(),
+                });
+              },
+            },
+          );
+        try {
+          await authorize(create);
+        } catch (error) {
+          if (create || shown || !(error instanceof FeishuAppSecretMissing)) throw error;
+          create = true;
+          await authorize(create);
+        }
         if (!shown) throw new ChannelError('unavailable');
         signal.throwIfAborted();
         if (create) {

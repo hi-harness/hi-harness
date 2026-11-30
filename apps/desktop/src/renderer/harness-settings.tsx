@@ -1,9 +1,10 @@
 import { OverlayPresence } from './overlay-presence.js';
+import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-import { Fragment, startTransition, useEffect, useState } from 'react';
+import { Fragment, startTransition, useEffect, useRef, useState } from 'react';
 import {
   dataScopeKey,
   runtimeKinds,
@@ -20,6 +21,13 @@ import { RuntimeModelList } from './runtime-models.js';
 import { SettingsListRow } from './settings-list-row.js';
 import type { CodexCliAvailability, CodexLoginStatus } from '../host/codex-cli.js';
 import { codexReleaseLabel, codexStatusSummary } from './codex-status.js';
+
+const windowsCodexBridge = {
+  async postMessage(input: unknown) {
+    const result = await windowsRequest('windowsCodex', JSON.stringify(input));
+    return result === null ? null : JSON.parse(result);
+  },
+};
 
 export const harnessLabels = {
   pi: 'Pi',
@@ -50,6 +58,7 @@ export type CodexCliStatus = {
   accountChangePending?: boolean;
   browserLoginPending?: boolean;
   runningPath?: string;
+  pendingPath?: string;
   cliAvailability?: CodexCliAvailability;
   loginStatus?: CodexLoginStatus;
   currentVersion?: string | null;
@@ -134,7 +143,7 @@ export function HarnessSettingsPanel({
   scope,
   codexWarning,
   initiallyExpandCodex,
-  codexProgress,
+  codexProgress: hostProgress,
   onProfilesChanged,
   onConfigureModel,
   onModelsChanged,
@@ -157,7 +166,32 @@ export function HarnessSettingsPanel({
   defaultConnectionRevision?: number;
   onDefaultConnectionChanged?(): void;
 }) {
-  const bridge = window.webkit?.messageHandlers?.hh;
+  const bridge = desktopBridge();
+  const windows = Boolean(windowsHost());
+  const hasWindowsCodex = windows && (installedWindows() || window.__hhWindowsCodex === true);
+  const codexBridge = bridge ?? (hasWindowsCodex ? windowsCodexBridge : undefined);
+  const platformName = windows
+    ? 'Windows'
+    : (
+        [
+          ['Android', 'Android'],
+          ['iPhone', 'iOS'],
+          ['iPad', 'iPadOS'],
+          ['Windows', 'Windows'],
+          ['Macintosh', 'macOS'],
+          ['Linux', 'Linux'],
+        ] as const
+      ).find(([marker]) => navigator.userAgent.includes(marker))?.[1];
+  const [windowsProgress, setWindowsProgress] = useState<CodexCliProgress | null>(null);
+  const [loggingIn, setLoggingIn] = useState(false);
+  const cancelledWindowsLogin = useRef(false);
+  const codexProgress = hostProgress ?? windowsProgress;
+  useEffect(() => {
+    const receive = (event: Event) =>
+      setWindowsProgress((event as CustomEvent<CodexCliProgress>).detail);
+    window.addEventListener('hh-windows-codex-progress', receive);
+    return () => window.removeEventListener('hh-windows-codex-progress', receive);
+  }, []);
   const [cache] = useState(() => runtimeSettingsCache(scope));
   const [profiles, setProfiles] = useState<Partial<Record<RuntimeKind, ChatProfile[] | null>>>(() =>
     Object.fromEntries(
@@ -211,8 +245,8 @@ export function HarnessSettingsPanel({
     updatingCodex ||
     Boolean(codexProgress || codex?.accountChangePending || codex?.browserLoginPending);
   const lastKnownVersion = codex === null ? cache.codex.value?.currentVersion : undefined;
-  const codexDescription = !bridge
-    ? t('settings.codex.desktopStatus')
+  const codexDescription = !codexBridge
+    ? t(windows ? 'settings.codex.windowsDevStatus' : 'settings.codex.desktopStatus')
     : codex === undefined
       ? t('settings.codex.checkingStatus')
       : codexStatusSummary(codex);
@@ -338,13 +372,13 @@ export function HarnessSettingsPanel({
   }, [bridge, settingsAvailable, inspectCodex, codexCheck, revision, tenantId, accountId, agentId]);
 
   useEffect(() => {
-    if (!bridge) return;
+    if (!codexBridge) return;
     let active = true;
     setReadingCodex(true);
     void refreshSettingsRead(
       cache.codex,
       () =>
-        bridge.postMessage({
+        codexBridge.postMessage({
           method: 'codexCliStatus',
           identity: desktopIdentity(),
         }) as Promise<CodexCliStatus>,
@@ -363,7 +397,7 @@ export function HarnessSettingsPanel({
     return () => {
       active = false;
     };
-  }, [bridge, codexCheck, revision, tenantId, accountId, agentId]);
+  }, [codexBridge, codexCheck, revision, tenantId, accountId, agentId]);
 
   useEffect(() => {
     const refresh = () => {
@@ -380,13 +414,13 @@ export function HarnessSettingsPanel({
   }, []);
 
   async function updateCodex() {
-    if (!bridge || !codex || codexBusy) return;
+    if (!codexBridge || !codex || codexBusy) return;
     const repair = codex.canRepair;
     if (!repair && (!codex.canUpdate || !codex.recommendedVersion)) return;
     setUpdatingCodex(true);
     setCodexUpdateError('');
     try {
-      await bridge.postMessage({
+      await codexBridge.postMessage({
         method: repair ? 'repairCodexCli' : 'updateCodexCli',
         ...(repair ? {} : { version: codex.recommendedVersion }),
         identity: desktopIdentity(),
@@ -425,6 +459,7 @@ export function HarnessSettingsPanel({
         );
     } finally {
       setUpdatingCodex(false);
+      setWindowsProgress(null);
     }
   }
 
@@ -531,7 +566,16 @@ export function HarnessSettingsPanel({
       className="harness-settings"
       aria-label={t('settings.harnessSettings.runtimeConnections')}
     >
-      {!bridge && <p className="run-muted">{t('settings.harnessSettings.useTheHhMacosApp')}</p>}
+      {!codexBridge && (
+        <p className="run-muted">
+          {t(
+            platformName
+              ? 'settings.harnessSettings.platformSetupUnavailable'
+              : 'settings.harnessSettings.externalSetupUnavailable',
+            { platform: platformName ?? '' },
+          )}
+        </p>
+      )}
       {countSlot &&
         runtimeKinds.every((kind) => profiles[kind] != null && !profileErrors[kind]) &&
         createPortal(
@@ -632,7 +676,11 @@ export function HarnessSettingsPanel({
               <SettingsListRow
                 name={harnessLabels[kind]}
                 logo={runtimeIcons[kind]}
-                description={description}
+                description={
+                  kind === 'codex' && hasWindowsCodex
+                    ? t('settings.codex.statusAndUpdates', { status: description })
+                    : description
+                }
                 ready={!current && ready && !needsAttention && !profileErrors[kind]}
                 current={current}
                 status={
@@ -716,11 +764,13 @@ export function HarnessSettingsPanel({
                           >
                             {kind === 'codex' && codex
                               ? t(
-                                  codex.cliAvailability === 'available'
-                                    ? 'settings.codexAccount.ready'
-                                    : codex.currentVersion === null
-                                      ? 'settings.codexAccount.absent'
-                                      : 'settings.codexAccount.broken',
+                                  codex.pendingPath
+                                    ? 'settings.codexAccount.pendingRestart'
+                                    : codex.cliAvailability === 'available'
+                                      ? 'settings.codexAccount.ready'
+                                      : codex.currentVersion === null
+                                        ? 'settings.codexAccount.absent'
+                                        : 'settings.codexAccount.broken',
                                 )
                               : statusText}
                           </span>
@@ -761,14 +811,15 @@ export function HarnessSettingsPanel({
                           ))}
                         </ul>
                       )}
-                      {kind === 'codex' && bridge && (
+                      {kind === 'codex' && codexBridge && (
                         <>
                           {codex?.accountManageable && (
                             <CodexAccount
-                              bridge={bridge}
+                              bridge={codexBridge}
                               status={codex}
                               busy={codexBusy || selection.selectionLocked}
                               refresh={() => setCodexCheck((v) => v + 1)}
+                              manualRestart={hasWindowsCodex && !codex.canApplyCodex}
                             />
                           )}
                           {ready && !profileErrors[kind] && (
@@ -787,6 +838,50 @@ export function HarnessSettingsPanel({
                               ))}
                             </details>
                           )}
+                          {hasWindowsCodex && !codex?.accountManageable && loggingIn && (
+                            <button
+                              onClick={() => {
+                                cancelledWindowsLogin.current = true;
+                                void windowsCodexBridge
+                                  .postMessage({
+                                    method: 'cancelCodexLogin',
+                                    identity: desktopIdentity(),
+                                  })
+                                  .catch(() =>
+                                    setCodexUpdateError(t('settings.codex.windowsLoginFailed')),
+                                  );
+                              }}
+                            >
+                              {t('settings.codexAccount.cancel')}
+                            </button>
+                          )}
+                          {hasWindowsCodex &&
+                            !codex?.accountManageable &&
+                            !loggingIn &&
+                            codex?.cliAvailability === 'available' && (
+                              <button
+                                disabled={loggingIn || codexBusy}
+                                onClick={async () => {
+                                  setLoggingIn(true);
+                                  cancelledWindowsLogin.current = false;
+                                  setCodexUpdateError('');
+                                  try {
+                                    await windowsCodexBridge.postMessage({
+                                      method: 'loginCodex',
+                                      identity: desktopIdentity(),
+                                    });
+                                  } catch {
+                                    if (!cancelledWindowsLogin.current)
+                                      setCodexUpdateError(t('settings.codex.windowsLoginFailed'));
+                                  } finally {
+                                    setLoggingIn(false);
+                                    setCodexCheck((v) => v + 1);
+                                  }
+                                }}
+                              >
+                                {t('settings.codex.windowsLogin')}
+                              </button>
+                            )}
                           <section className="cr-section cr-release">
                             <div className="cr-row">
                               <h3>{t('settings.codexAccount.cli')}</h3>
@@ -817,7 +912,11 @@ export function HarnessSettingsPanel({
                               {lastKnownVersion ??
                                 codex?.currentVersion ??
                                 (codex?.currentVersion === null ? (
-                                  t('settings.harnessSettings.notInstalled')
+                                  t(
+                                    codex.pendingPath
+                                      ? 'settings.codexAccount.pendingRestart'
+                                      : 'settings.harnessSettings.notInstalled',
+                                  )
                                 ) : codex === undefined ? (
                                   <LoadingLabel>
                                     {t('settings.harnessSettings.loading2')}
@@ -916,26 +1015,36 @@ export function HarnessSettingsPanel({
                             <summary>{t('settings.codexAccount.advanced')}</summary>
                             <p>{t('settings.codexAccount.cliPath')}</p>
                             <code>{codex?.runningPath || '—'}</code>
-                            {settingsAvailable && (
+                            {codex?.pendingPath && (
+                              <>
+                                <p>{t('settings.codexAccount.nextCliPath')}</p>
+                                <code>{codex.pendingPath}</code>
+                              </>
+                            )}
+                            {codexBridge && (settingsAvailable || hasWindowsCodex) && (
                               <button
                                 className="cr-link"
                                 disabled={
                                   codexBusy ||
                                   readingCodex ||
-                                  codex?.restartRequired ||
+                                  (codex?.restartRequired && !hasWindowsCodex) ||
                                   codex?.accountChangePending
                                 }
                                 onClick={async () => {
                                   setCodexUpdateError('');
                                   try {
-                                    await bridge.postMessage({
+                                    await codexBridge.postMessage({
                                       method: 'chooseCodexCli',
                                       identity: desktopIdentity(),
                                     });
                                     setCodexCheck((v) => v + 1);
                                   } catch {
                                     setCodexUpdateError(
-                                      t('settings.harnessSettings.couldNotOpenLocalConfiguration'),
+                                      t(
+                                        hasWindowsCodex
+                                          ? 'settings.codexAccount.chooseFailed'
+                                          : 'settings.harnessSettings.couldNotOpenLocalConfiguration',
+                                      ),
                                     );
                                   }
                                 }}
@@ -990,6 +1099,7 @@ export function HarnessSettingsPanel({
                                 current={current}
                                 selected={current ? selection.currentModel : undefined}
                                 showUnlistedSelection={kind !== 'codex'}
+                                showSavedConfigurations={kind === 'pi'}
                               />
                             );
                           })}

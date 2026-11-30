@@ -1,3 +1,4 @@
+import { desktopBridge, windowsRequest } from './desktop-bridge.js';
 import type { AgentView } from '@hh/contracts';
 import { en, zhCN, type MessageKey } from './locale-messages.js';
 
@@ -25,7 +26,8 @@ export function isDesktopLanguage(value: unknown): value is DesktopLanguage {
 export function initializeLanguage() {
   initialized = true;
   let value: unknown = window.__hhDesktopLanguage;
-  if (!window.webkit?.messageHandlers?.hh) {
+  if (window.__hhInstalledWindows) value = document.documentElement.lang;
+  else if (!desktopBridge()) {
     try {
       value = window.localStorage.getItem(preferenceKey);
     } catch (error) {
@@ -48,9 +50,11 @@ export function preferredDesktopLanguage(): DesktopLanguage {
 }
 
 export async function saveDesktopLanguage(language: DesktopLanguage) {
-  const native = window.webkit?.messageHandlers?.hh;
+  const native = desktopBridge();
   if (native) {
     await native.postMessage({ method: 'setDesktopLanguage', locale: language });
+  } else if (window.__hhInstalledWindows) {
+    await windowsRequest('setDesktopLanguage', language);
   } else {
     window.localStorage.setItem(preferenceKey, language);
   }

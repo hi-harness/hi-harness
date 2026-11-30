@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { basename, delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { readLocalCodexLogin } from '@hh/credentials';
@@ -23,9 +23,17 @@ import { z } from 'zod';
 import { prepareDesktop, readDesktopSettings, saveDetectedCodex } from './settings.js';
 
 const exec = promisify(execFile);
-const artifact = 'codex-package-aarch64-apple-darwin.tar.gz';
+const windows = process.platform === 'win32';
+const executableName = (name: string) => (windows ? name + '.exe' : name);
+const binaryName = executableName('codex');
+const packageTarget = windows ? 'x86_64-pc-windows-msvc' : 'aarch64-apple-darwin';
+const artifact = 'codex-package-' + packageTarget + '.tar.gz';
+const systemTool = (name: 'curl' | 'tar') =>
+  windows ? join(process.env.SystemRoot!, 'System32', name + '.exe') : '/usr/bin/' + name;
 const helpers = ['codex-code-mode-host', 'codex-exec-server'];
-const supported = process.platform === 'darwin' && process.arch === 'arm64';
+const supported =
+  (process.platform === 'darwin' && process.arch === 'arm64') ||
+  (windows && process.arch === 'x64');
 const probeTimeout = 5_000;
 const installProbeTimeout = 30_000;
 const versionPattern = /^(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?$/;
@@ -94,6 +102,7 @@ export async function codexLoginStatus(
       path,
       [...commandArgs, 'login', 'status'],
       {
+        windowsHide: true,
         env: { ...process.env, ...(home ? { CODEX_HOME: home } : {}) },
         timeout: probeTimeout,
         maxBuffer: 32_768,
@@ -240,10 +249,11 @@ export async function codexHelperFailures(command: string, timeout = probeTimeou
         const binary =
           packaged && name === 'codex-code-mode-host' && (await isLocalRegularFile(resource))
             ? resource
-            : join(packaged ? packageBin : sibling, name);
+            : join(packaged ? packageBin : sibling, executableName(name));
         if (!(await isLocalExecutableFile(binary))) return name;
         try {
           await exec(binary, ['--help'], {
+            windowsHide: true,
             env: { ...process.env, CODEX_HOME: home },
             timeout,
             maxBuffer: 65_536,
@@ -263,6 +273,7 @@ async function codexVersion(path: string, timeout = probeTimeout) {
   if (!isAbsolute(path)) throw new Error('desktop_codex_version_invalid');
   const result = await withPrivateTempDirectory((home) =>
     exec(path, ['--version'], {
+      windowsHide: true,
       env: { ...process.env, CODEX_HOME: home },
       timeout,
       maxBuffer: 32_768,
@@ -285,6 +296,7 @@ async function canStartAppServer(
 ) {
   return withPrivateTempDirectory((home) =>
     exec(command, [...commandArgs, 'app-server', '--help'], {
+      windowsHide: true,
       env: { ...process.env, CODEX_HOME: home },
       timeout,
       maxBuffer: 65_536,
@@ -319,7 +331,51 @@ async function versionForStatus(path: string, timeout = probeTimeout) {
   }
 }
 
-async function isUsableCodex(path: string, expectedVersion?: string, timeout = probeTimeout) {
+/** Discover a CLI independently of the helper checks reported in Settings. */
+export async function findWindowsCodex(configured: string, searchPath?: string) {
+  const candidates = (searchPath ?? process.env.PATH ?? '')
+    .split(';')
+    .map((part) => part.trim().replace(/^"(.*)"$/, '$1'))
+    .filter((dir) => /^[a-z]:[\\/]/i.test(dir))
+    .map((dir) => join(dir, 'codex.exe'));
+  for (const path of new Set([configured, ...candidates])) {
+    if (!isAbsolute(path) || !path.toLowerCase().endsWith('.exe')) continue;
+    if ((await isLocalExecutableFile(path)) && typeof (await versionForStatus(path)) === 'string')
+      return path;
+  }
+  // Explicit search paths also serve callers that validate a single selected executable.
+  if (!windows || searchPath !== undefined) return '';
+  let locations: string;
+  try {
+    const { stdout } = await exec(
+      join(process.env.SystemRoot!, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        '(Get-AppxPackage -Name OpenAI.Codex -ErrorAction Stop).InstallLocation',
+      ],
+      { timeout: probeTimeout, windowsHide: true },
+    );
+    locations = stdout;
+  } catch {
+    // AppX package discovery is optional on Windows systems without a working AppX provider.
+    return '';
+  }
+  for (const directory of locations.split(/\r?\n/).map((line) => line.trim())) {
+    if (!isAbsolute(directory)) continue;
+    const path = join(directory, 'app', 'resources', 'codex.exe');
+    if ((await isLocalExecutableFile(path)) && typeof (await versionForStatus(path)) === 'string')
+      return path;
+  }
+  return '';
+}
+
+export async function isUsableCodex(
+  path: string,
+  expectedVersion?: string,
+  timeout = probeTimeout,
+) {
   const version = await versionForStatus(path, timeout);
   return (
     typeof version === 'string' &&
@@ -338,7 +394,9 @@ async function localCodexForRepair(
   const versions = (await listDirectories(join(directory, 'codex-cli')))
     .filter((version) => stableVersion.test(version))
     .sort((left, right) => right.localeCompare(left, 'en', { numeric: true }));
-  const managed = versions.map((version) => join(codexDirectory(directory, version), 'bin/codex'));
+  const managed = versions.map((version) =>
+    join(codexDirectory(directory, version), 'bin', binaryName),
+  );
   for (const path of new Set([codexPath, ...managed, ...candidates])) {
     if (isAbsolute(path) && (await isUsableCodex(path, undefined, timeout))) return path;
   }
@@ -356,7 +414,7 @@ const distributionSchema = z.strictObject({
   distribution: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   mode: z.enum(['bundled', 'download']),
   version: z.string().regex(stableVersion).optional(),
-  target: z.literal('aarch64-apple-darwin'),
+  target: z.literal(packageTarget),
   downloadURL: distributionURL.optional(),
   fallbackURLs: z.array(distributionURL).optional(),
   shaURL: distributionURL.optional(),
@@ -367,14 +425,19 @@ const distributionSchema = z.strictObject({
 });
 
 const helperCodexRoot = (directory: string) => join(directory, 'HH Helper', 'codex-cli');
+function insideCodexRoot(root: string, command: string): boolean {
+  if (!command) return false;
+  const child = relative(root, command);
+  return child !== '' && !isAbsolute(child) && child.split(sep)[0] !== '..';
+}
 const codexPackageSchema = z.object({
   version: z.string().regex(stableVersion),
-  target: z.literal('aarch64-apple-darwin'),
+  target: z.literal(packageTarget),
 });
 
 async function packagedCodexVersion(root: string) {
   for (const binary of ['codex', ...helpers]) {
-    if (!(await isLocalExecutableFile(join(root, 'bin', binary)))) return undefined;
+    if (!(await isLocalExecutableFile(join(root, 'bin', executableName(binary))))) return undefined;
   }
   const manifest = await readLocalConfigText(join(root, 'codex-package.json'), {
     optional: true,
@@ -417,14 +480,14 @@ export async function resolveBundledCodex(
   if (!bundled && !versions.length) return undefined;
   const settings = await prepareDesktop(directory, resources);
   const managedPath = [source, helperRoot, join(directory, 'codex-cli')].some((root) =>
-    settings.codexPath.startsWith(root + '/'),
+    insideCodexRoot(root, settings.codexPath),
   );
   if (settings.codexPath && !managedPath && settings.chosenCodexPath === settings.codexPath)
     return settings.codexPath;
   if (
     !bundled &&
     settings.codexPath &&
-    !settings.codexPath.startsWith(helperRoot + '/') &&
+    !insideCodexRoot(helperRoot, settings.codexPath) &&
     (await isLocalExecutableFile(settings.codexPath))
   )
     return settings.codexPath;
@@ -432,17 +495,19 @@ export async function resolveBundledCodex(
   versions.sort((left, right) =>
     right.version.localeCompare(left.version, 'en', { numeric: true }),
   );
-  const selected = versions.find(({ root }) => join(root, 'bin/codex') === settings.codexPath);
+  const selected = versions.find(
+    ({ root }) => relative(join(root, 'bin', binaryName), settings.codexPath) === '',
+  );
   let current: (typeof versions)[number] | undefined;
   for (const candidate of new Set(selected ? [selected, ...versions] : versions)) {
-    if (settings.codexPath.startsWith(source + '/') && !candidate.root.startsWith(helperRoot + '/'))
+    if (insideCodexRoot(source, settings.codexPath) && !insideCodexRoot(helperRoot, candidate.root))
       continue;
     if ((await packagedCodexVersion(candidate.root)) !== candidate.version) continue;
     current = candidate;
     break;
   }
 
-  let command = current && join(current.root, 'bin/codex');
+  let command = current && join(current.root, 'bin', binaryName);
   if (
     bundled &&
     (!current || !distribution.version || needsUpdate(current.version, distribution.version))
@@ -459,11 +524,11 @@ export async function resolveBundledCodex(
           if (
             (await packagedCodexVersion(stage)) !== version ||
             (current &&
-              !(await isUsableCodex(join(stage, 'bin/codex'), version, installProbeTimeout)))
+              !(await isUsableCodex(join(stage, 'bin', binaryName), version, installProbeTimeout)))
           )
             throw new Error('desktop_codex_repair_required');
         });
-        command = join(target, 'bin/codex');
+        command = join(target, 'bin', binaryName);
       }
     } catch (error) {
       if (!command) throw error;
@@ -551,13 +616,14 @@ export async function prepareDistributedCodex(
           const manifest = z
             .object({
               version: z.string().regex(stableVersion),
-              target: z.literal('aarch64-apple-darwin'),
+              target: z.literal(packageTarget),
             })
             .parse(
               JSON.parse(
                 (
-                  await exec('/usr/bin/tar', ['-xOf', archive, 'codex-package.json'], {
+                  await exec(systemTool('tar'), ['-xOf', archive, 'codex-package.json'], {
                     timeout: 30_000,
+                    windowsHide: true,
                   })
                 ).stdout,
               ),
@@ -623,12 +689,13 @@ async function readDevConfig(profileFile: string, managedRoot?: string) {
 }
 
 async function resolveDevCodexCommand(profileFile: string, command: string) {
-  const candidates = command.includes('/')
-    ? [resolve(dirname(profileFile), command)]
-    : (process.env.PATH ?? '')
-        .split(delimiter)
-        .filter(isAbsolute)
-        .map((dir) => join(dir, command));
+  const candidates =
+    isAbsolute(command) || command.includes('/') || (windows && command.includes('\\'))
+      ? [resolve(dirname(profileFile), command)]
+      : (process.env.PATH ?? '')
+          .split(delimiter)
+          .filter(isAbsolute)
+          .map((dir) => join(dir, windows && command === 'codex' ? binaryName : command));
   for (const candidate of candidates) {
     if (await isLocalExecutableFile(candidate)) return candidate;
   }
@@ -703,8 +770,12 @@ export async function codexCliStatus(directory: string, runningPath: string) {
         : { release: null, recommendedVersion: null, latestVersionIsCached: false },
       codexHelperFailures(runningPath),
     ]);
+  const nextPath =
+    windows && !(settings.codexPath === runningPath && typeof currentVersion === 'string')
+      ? await findWindowsCodex(settings.codexPath)
+      : settings.codexPath;
   const restartRequired =
-    settings.codexPath !== runningPath && (await isUsableCodex(settings.codexPath));
+    Boolean(nextPath) && nextPath !== runningPath && (windows || (await isUsableCodex(nextPath)));
   const healthy =
     typeof currentVersion === 'string' &&
     helperFailures.length === 0 &&
@@ -728,6 +799,7 @@ export async function codexCliStatus(directory: string, runningPath: string) {
     cliAvailability,
     loginStatus,
     runningPath,
+    pendingPath: windows && restartRequired ? nextPath : undefined,
     accountManageable: settings.isolatedCodexHome === true,
     localAccountKey: local?.accountKey,
     accountChangePending: Boolean(
@@ -898,7 +970,7 @@ async function transferArchive(
   reportDownload(0);
   let downloading = true;
   const download = exec(
-    '/usr/bin/curl',
+    systemTool('curl'),
     [
       '--disable',
       '--fail',
@@ -919,7 +991,7 @@ async function transferArchive(
       archive,
       url,
     ],
-    { timeout: 605_000 },
+    { timeout: 605_000, windowsHide: true },
   ).finally(() => {
     downloading = false;
   });
@@ -952,14 +1024,13 @@ async function installRelease(
   verifiedArchive?: string,
 ) {
   const target = codexDirectory(directory, release.version);
-  const command = join(target, 'bin', 'codex');
+  const command = join(target, 'bin', binaryName);
   if (!(await isUsableCodex(command, release.version))) {
     const url = archiveURL ?? releaseUrl(release.source, release.version);
     const totalBytes = await downloadSize(release, url);
     await installPrivateDirectory(target, async (stage, scratch) => {
-      const archive = join(scratch, 'codex.tar.gz');
-      if (verifiedArchive) await exec('/bin/cp', [verifiedArchive, archive]);
-      else await transferArchive(url, archive, totalBytes, onProgress);
+      const archive = verifiedArchive ?? join(scratch, 'codex.tar.gz');
+      if (!verifiedArchive) await transferArchive(url, archive, totalBytes, onProgress);
       if ((await localFileSize(archive)) !== totalBytes)
         throw new CodexReleaseInstallError('desktop_codex_update_integrity');
       onProgress?.({ phase: 'downloading', receivedBytes: totalBytes, totalBytes });
@@ -967,8 +1038,11 @@ async function installRelease(
       if ((await hashLocalFile(archive, 'sha256', 'hex')) !== release.sha256)
         throw new CodexReleaseInstallError('desktop_codex_update_integrity');
       onProgress?.({ phase: 'installing' });
-      await exec('/usr/bin/tar', ['-xzf', archive, '-C', stage], { timeout: 30_000 });
-      const staged = join(stage, 'bin', 'codex');
+      await exec(systemTool('tar'), ['-xzf', archive, '-C', stage], {
+        timeout: windows ? 120_000 : 30_000,
+        windowsHide: true,
+      });
+      const staged = join(stage, 'bin', binaryName);
       if ((await versionForStatus(staged, installProbeTimeout)) !== release.version)
         throw new CodexReleaseInstallError('desktop_codex_update_version_mismatch');
       const [appServerReady, failedHelpers] = await Promise.all([

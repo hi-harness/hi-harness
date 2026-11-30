@@ -8,7 +8,8 @@ import { useEffect, useRef, useState } from 'react';
 import { petZipMaxBytes, type PetCatalogItem } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { desktopIdentity } from './account-client.js';
-import type { PetState } from './pet-client.js';
+import { petBridge, type PetState } from './pet-client.js';
+import { desktopBridge, installedWindows } from './desktop-bridge.js';
 import { Drawer, Icon } from './components.js';
 import { PetPreview } from './pet-preview.js';
 import {
@@ -90,7 +91,7 @@ export function usePetLibraryTools({
   const [uncertain, setUncertain] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
   const percent = new Intl.NumberFormat(desktopLanguage(), { style: 'percent' });
-  const native = window.webkit?.messageHandlers?.hh;
+  const native = installedWindows() ? petBridge() : desktopBridge();
   const blocked = disabled || busy || uncertain;
   async function inspect(
     load: () => Promise<Uint8Array<ArrayBuffer>>,

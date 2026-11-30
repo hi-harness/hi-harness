@@ -91,8 +91,8 @@ export function ModelSettingsPanel({
           onImported={async (count) => {
             setImporting(false);
             setNotice(t('settings.modelSettings.importedGptCount', { count }));
-            await refresh();
             onChanged();
+            await refresh();
           }}
         />
       )}
