@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { EventRecord, RequestContext } from '@hh/contracts';
+import { backgroundPauseFor, type EventRecord, type RequestContext } from '@hh/contracts';
 import type { EventInboxMetadata, StoredRecord } from '@hh/storage';
 import type { EventDelivery } from './api.js';
 import type { EventDependencies } from './ports.js';
@@ -14,7 +14,7 @@ export async function flushInboxes(
   context: RequestContext,
   cursor?: string,
 ): Promise<string | undefined> {
-  if (deps.canStartBackground && !(await deps.canStartBackground(context))) return cursor;
+  if (backgroundPauseFor(await deps.canStartBackground?.(context))) return cursor;
   const windowMs = (await deps.mergeWindowMs?.(context)) ?? 5_000;
   const page = await deps.storage.transaction(context, (tx) =>
     tx.eventInboxTargets({ limit: 100, ...(cursor ? { cursor } : {}) }),

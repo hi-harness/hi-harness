@@ -148,7 +148,7 @@ export async function assembleRuntime(
     goalTasks?: GoalTaskService;
     deviceEnvironmentFile?: string;
     modelUsage?: import('@hh/model-usage').ModelUsageService;
-    canStartBackground?(context: RequestContext): Promise<boolean>;
+    canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
     eventQueueIndexesReady?: RuntimeConversationOptions['eventQueueIndexesReady'];
     storageResumePending?: RuntimeConversationOptions['storageResumePending'];
     ensureEventQueueIndexes?: RuntimeConversationOptions['ensureEventQueueIndexes'];

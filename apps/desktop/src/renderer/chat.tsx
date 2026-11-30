@@ -2018,6 +2018,7 @@ export function ChatView({
   }[connectionState];
   const connectionHint =
     syncError || (syncState === 'reconnecting' ? t('desktop.chat.reconnecting') : connectionLabel);
+  const backgroundPauseReason = chat?.backgroundPause?.reason ?? chat?.backgroundPauseReason;
   const loadingLabel = active(chat)
     ? chat.userInputRequests?.length
       ? t('desktop.chat.waitingForAnswer')
@@ -2857,7 +2858,7 @@ export function ChatView({
             }}
           />
         )}
-        {chat && loadingLabel && !(chat.status === 'queued' && chat.backgroundPauseReason) && (
+        {chat && loadingLabel && !(chat.status === 'queued' && backgroundPauseReason) && (
           <div className="message-group assistant processing-message" role="status">
             <div className="bubble assistant processing-bubble">
               <LoadingSpinner />
@@ -2870,7 +2871,7 @@ export function ChatView({
             {t('desktop.chat.stopped')}
           </div>
         )}
-        {chat?.backgroundPauseReason && <BackgroundBudgetNotice />}
+        {backgroundPauseReason && <BackgroundBudgetNotice reason={backgroundPauseReason} />}
         {chat?.writerBlocked && (
           <div className="runtime-progress" role="status" id={writerStatusId}>
             <strong>{t('desktop.chat.codexInputLocked')}</strong>

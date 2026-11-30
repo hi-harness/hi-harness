@@ -129,9 +129,21 @@ test('concurrent patches do not lose another field and invalid settings cannot n
 test('pause notification requires a denied admission and is claimed once per account cycle across restart and Agents', async (t) => {
   const f = await fixture(t);
   await f.record(100_000_000);
-  const cycle = (await f.budget.snapshot(context)).cycleStart;
+  const observed = await f.budget.snapshot(context);
+  const cycle = observed.cycleStart;
   assert.equal(await f.budget.claimPauseNotification(context, cycle), false);
-  assert.equal(await f.budget.canStart(context), false);
+  assert.deepEqual(await f.budget.checkAdmission(context), {
+    allowed: false,
+    reason: 'background_budget_exhausted',
+    budget: {
+      cycleStart: cycle,
+      cycleEnd: observed.cycleEnd,
+      limit: 100_000_000,
+      usedTokens: 100_000_000,
+      observedAt: observed.observedAt,
+      timezone: 'Asia/Shanghai',
+    },
+  });
   const otherAgent = { ...context, scope: { ...context.scope, agentId: 'other' } };
   const claims = await Promise.all(
     Array.from({ length: 8 }, (_, i) =>

@@ -188,11 +188,11 @@ Goal 的平台补答轮保留原用户问题的最终正文兜底；需要新的
 
 模型用量按 Run.trigger 归因（human/session 用户，event/platform 后台），使用 startedAt；上下文编译及追加消息的记忆操作继承当前输入来源。
 
-后台预算准入在新 event/platform Run 编译前检查，耗尽时保留 queued 并标记 background_budget_exhausted；human/session 可越过尚未派发的后台队首，已派发 Run 继续完成。**版本行为变更**：event/platform 不再追加到运行中的 human/session Run（不限量同样适用）；后台之间仍可追加，但新追加也受预算准入控制。预算查询故障阻止新后台执行，不阻止用户输入或读取已知交付回执。
+后台准入在新 event/platform Run 编译前检查，拒绝时保留 queued 并记录存储升级等待、预算耗尽或预算读取失败。human/session 可越过尚未派发的后台队首，已派发 Run 继续完成。**版本行为变更**：event/platform 不再追加到运行中的 human/session Run（不限量同样适用）；后台之间仍可追加，但新追加也受预算准入控制。预算查询故障阻止新后台执行，不阻止用户输入或读取已知交付回执。
 
 Event receiver 使用 eventDeliveryAdmission 只读判断目标是否空闲或当前后台 Run 可追加；同目标最多允许一个未完成运行，已有排队输入时不再接收新批次。eventAdmission.runId 在 deliver 事务内再次核对，竞态返回 event_target_busy 且不写新输入。已持久化的同身份 deliveryId 返回已接收，预算变化不影响旧回执；用户 Run、不可追加 Run 和准备中的 Run 保持延期。
 
-聊天投影从所有 queued Turn 中提取后台预算暂停原因；即使后来用户请求已完成，仍保留后台等待说明，且不限制用户发送。
+聊天投影从 queued Turn 中提取 `backgroundPause`。实际耗尽时包含当次判定快照。用户请求完成后仍可看到等待说明，也可继续发送。
 
 `wake: next` 的 held 状态通知不会自动启动 Run，也不能追加到运行中的用户 Run；后续请求仍可读取已保存状态作为历史上下文。真正需要执行的后台事件使用 `wake: now`，独立调度并接受后台预算检查。
 

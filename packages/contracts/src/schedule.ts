@@ -59,7 +59,9 @@ export interface Schedule extends ScheduleFields {
   state: z.infer<typeof ScheduleStateSchema>;
   nextFireAt: string | null;
   lastFiredAt: string | null;
-  /** Automatic dispatch waits for the shared background budget; schedule remains active. */
+  /** An automatic occurrence is waiting for admission; the schedule remains active. */
+  backgroundPause?: import('./background-budget.js').BackgroundPause;
+  /** Compatibility with clients that only display a budget-exhausted banner. */
   pauseReason?: 'background_budget_exhausted';
   createdAt: string;
   updatedAt: string;

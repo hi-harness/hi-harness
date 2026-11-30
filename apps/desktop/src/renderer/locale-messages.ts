@@ -971,6 +971,7 @@ export const zhCN = {
   'budget.open': '查看后台预算',
   'budget.paused': '后台预算已用尽，自动任务等待额度恢复；你仍可发送消息。',
   'budget.unavailable': '暂时无法读取后台预算，自动任务稍后重试。',
+  'budget.storagePending': '自动任务正在等待存储升级。',
   'budget.scope': '本机同一账号的所有助理共享。',
   'budget.used': '后台已用 Token',
   'budget.remaining': '后台剩余 Token',
@@ -3572,6 +3573,7 @@ export const en = {
   'budget.paused':
     'Background budget exhausted. Automatic work waits for renewal; you can still send messages.',
   'budget.unavailable': 'Background budget is unavailable. Automatic work will retry.',
+  'budget.storagePending': 'Automatic work is waiting for the storage upgrade.',
   'budget.scope': 'Shared by all assistants on this account and device.',
   'budget.used': 'Background tokens used',
   'budget.remaining': 'Background tokens remaining',

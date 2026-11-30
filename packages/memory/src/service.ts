@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto';
 import {
   ApplicationError,
   assertDataScope,
+  backgroundPauseFor,
+  type BackgroundPause,
   type JsonValue,
   type MemoryDocument,
   type MemoryMaintenanceStatus,
@@ -51,7 +53,7 @@ const graphSettingsSchema = z.strictObject({ enabled: z.boolean() });
 
 export interface CreateMemoryServiceOptions {
   storage: MemoryStore;
-  canStartBackground?(context: RequestContext): Promise<boolean>;
+  canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
   config: MemoryConfiguration;
   embedding?: EmbeddingProvider;
   graph?: GraphExtractor;
@@ -296,16 +298,15 @@ export async function createMemoryService(
         );
         if (!job || stopped) break;
         if (options.canStartBackground) {
-          let allowed = false;
-          let reason = 'background_budget_exhausted';
+          let pause: BackgroundPause | undefined;
           try {
-            allowed = await options.canStartBackground(job.context);
+            pause = backgroundPauseFor(await options.canStartBackground(job.context));
           } catch (error) {
-            reason = 'background_budget_unavailable';
+            pause = { reason: 'background_budget_unavailable' };
             options.onError?.(error);
           }
-          if (!allowed) {
-            await storage.deferJob(job, reason);
+          if (pause) {
+            await storage.deferJob(job, pause.reason);
             excludedAccounts.push({
               tenantId: job.context.scope.tenantId,
               accountId: job.context.scope.accountId,

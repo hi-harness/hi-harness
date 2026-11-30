@@ -73,6 +73,7 @@ export interface TurnView {
   state: RunState;
   runId?: string;
   reason?: string;
+  backgroundPause?: import('./background-budget.js').BackgroundPause;
   /** The request may have taken effect even though the chat turn was closed. */
   outcomeUnconfirmed?: true;
   updatedAt: string;

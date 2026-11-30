@@ -1,9 +1,25 @@
 import { useEffect, useRef, useState } from 'react';
-import { backgroundBudgetLimits, type BackgroundBudgetSnapshot } from '@hh/contracts';
+import {
+  backgroundBudgetLimits,
+  type BackgroundBudgetSnapshot,
+  type BackgroundPauseReason,
+} from '@hh/contracts';
 import { client } from './chat-client.js';
 import { desktopLanguage, t } from './locale.js';
 
-export function BackgroundBudgetNotice({ onOpen }: { onOpen?: () => void }) {
+export function BackgroundBudgetNotice({
+  onOpen,
+  reason = 'background_budget_exhausted',
+}: {
+  onOpen?: () => void;
+  reason?: BackgroundPauseReason;
+}) {
+  if (reason !== 'background_budget_exhausted')
+    return (
+      <p className="background-budget-notice" role="status">
+        {t(reason === 'storage_upgrade_pending' ? 'budget.storagePending' : 'budget.unavailable')}
+      </p>
+    );
   return (
     <p className="background-budget-notice" role="status">
       {t('budget.paused')}{' '}

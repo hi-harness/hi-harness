@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { platform } from 'node:os';
 import {
   ApplicationError,
+  backgroundPauseChanged,
+  backgroundPauseFor,
   type Event,
   type EventTarget,
   type RequestContext,
@@ -55,7 +57,7 @@ export function createSchedulerService(deps: {
   resolveSourceTarget?(context: RequestContext, source: ScheduleSource): Promise<EventTarget>;
   validateTarget?(context: RequestContext, target: EventTarget): Promise<void>;
   hasEventRequest?(context: RequestContext, requestId: string): Promise<boolean>;
-  canStartBackground?(context: RequestContext): Promise<boolean>;
+  canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
   now?: () => number;
 }): SchedulerService {
   const now = deps.now ?? Date.now;
@@ -390,6 +392,7 @@ export function createSchedulerService(deps: {
       const value = { ...row.value };
       delete value.pending;
       delete value.pauseReason;
+      delete value.backgroundPause;
       if (cancelled && !value.deleted && value.state !== 'completed') {
         value.state = 'cancelled';
         value.nextFireAt = null;
@@ -523,20 +526,27 @@ export function createSchedulerService(deps: {
       const identity = pending.delivery.requestId;
       // An uncertain attempted handoff must be reconciled with its frozen identity, not
       // stopped as a new task. Budget deferral preserves an unattempted occurrence.
-      if (
-        !pending.attempted &&
-        deps.canStartBackground &&
-        !(await deps.canStartBackground(context))
-      ) {
+      const pause = pending.attempted
+        ? undefined
+        : backgroundPauseFor(await deps.canStartBackground?.(context));
+      if (pause) {
         const record = await deps.storage.transaction(context, async (tx) => {
           const current = await tx.get<Record>(collection, id);
-          if (!current?.value.pending || current.value.pending.delivery.requestId !== identity)
+          const delivery = current?.value.pending;
+          if (
+            !current ||
+            !delivery ||
+            delivery.attempted ||
+            delivery.delivery.requestId !== identity
+          )
             return;
           const value: Record = {
             ...current.value,
-            pauseReason: 'background_budget_exhausted',
-            pending: { ...current.value.pending, parked: false, retryAt: now() + 60_000 },
+            pending: { ...delivery, parked: false, retryAt: now() + 60_000 },
           };
+          if (backgroundPauseChanged(value.backgroundPause, pause)) value.backgroundPause = pause;
+          if (pause.reason === 'background_budget_exhausted') value.pauseReason = pause.reason;
+          else delete value.pauseReason;
           await tx.put(collection, { id, expectedRevision: current.revision, value });
           return value;
         });
@@ -552,6 +562,7 @@ export function createSchedulerService(deps: {
           pending: { ...delivery, attempted: true, parked: false },
         };
         delete value.pauseReason;
+        delete value.backgroundPause;
         await tx.put(collection, { id, expectedRevision: current.revision, value });
         return value.pending;
       });

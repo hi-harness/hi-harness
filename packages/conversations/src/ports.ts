@@ -160,7 +160,7 @@ export interface ConversationDependencies {
     input: { conversation: ConversationView; message: MessageView; trigger?: RunTrigger },
   ): void | Promise<void>;
   /** Soft admission for new automatic work only; already submitted Runs continue. */
-  canStartBackground?(context: RequestContext): Promise<boolean>;
+  canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
   storage: StorageService;
   execution?: ConversationExecutionPort;
   context?: ConversationContextPort;

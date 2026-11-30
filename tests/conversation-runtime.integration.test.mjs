@@ -261,3 +261,67 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
   await new Promise((resolve) => setTimeout(resolve, 800));
   assert.equal(desktopGets, idleGets, 'idle desktop does not poll HTTP');
 });
+
+test('automatic turns preserve pause reasons and user turns can still run', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  let admission = { allowed: false, reason: 'storage_upgrade_pending' };
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    canStartBackground: async () => admission,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.chat.main(owner, 'codex');
+  const original = await bundle.conversations.deliver(owner, {
+    conversationId,
+    clientMessageId: 'background',
+    text: 'automatic task',
+    wake: 'now',
+    trigger: { kind: 'platform', sourceId: 'fixture', summary: 'scheduled' },
+  });
+  assert.equal(original.status, 'queued');
+  const read = () => bundle.chat.get(owner, conversationId);
+  assert.deepEqual((await read()).backgroundPause, { reason: 'storage_upgrade_pending' });
+  assert.equal((await read()).backgroundPauseReason, undefined);
+
+  const budget = {
+    cycleStart: '2026-11-30T00:00:00.000Z',
+    cycleEnd: '2026-12-01T00:00:00.000Z',
+    observedAt: '2026-11-30T04:00:00.000Z',
+    timezone: 'Asia/Shanghai',
+    limit: 10_000_000,
+    usedTokens: 10_000_500,
+  };
+  admission = { allowed: false, reason: 'background_budget_exhausted', budget };
+  const paused = await eventually(async () => {
+    const chat = await read();
+    return chat.backgroundPauseReason === 'background_budget_exhausted' && chat;
+  });
+  assert.deepEqual(paused.backgroundPause, { reason: admission.reason, budget });
+
+  admission = { allowed: false, reason: 'background_budget_unavailable' };
+  await eventually(async () => (await read()).backgroundPause?.reason === admission.reason);
+  const human = await bundle.conversations.send(owner, {
+    conversationId,
+    clientMessageId: 'human',
+    text: 'user task',
+  });
+  const turns = () => bundle.conversations.snapshot(owner, conversationId).then((s) => s.turns);
+  await eventually(
+    async () => (await turns()).find((t) => t.turnId === human.turn.turnId)?.state === 'succeeded',
+  );
+  assert.equal(runtimes.calls.length, 1);
+  admission = { allowed: true };
+  await eventually(
+    async () =>
+      (await turns()).find((t) => t.turnId === original.turn.turnId)?.state === 'succeeded',
+  );
+  assert.equal((await read()).backgroundPause, undefined);
+  assert.equal(runtimes.calls.length, 2);
+});

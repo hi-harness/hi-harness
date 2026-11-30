@@ -104,6 +104,7 @@ import {
   ApplicationError,
   dataScopeKey,
   hostTimezone,
+  type BackgroundAdmission,
   type DataScope,
   type RequestContext,
   type AccountRequestContext,
@@ -540,8 +541,14 @@ async function startWithProvider(
     storage,
     usage: attachModelUsageSqlite(storage),
   });
-  const canStartBackground = async (context: RequestContext) =>
-    !storageUpgradePending && backgroundBudget.canStart(context);
+  const canStartBackground = async (context: RequestContext): Promise<BackgroundAdmission> => {
+    if (storageUpgradePending) return { allowed: false, reason: 'storage_upgrade_pending' };
+    try {
+      return await backgroundBudget.checkAdmission(context);
+    } catch {
+      return { allowed: false, reason: 'background_budget_unavailable' };
+    }
+  };
   let execution: ConversationExecutionPort | undefined;
   const defaultInference = createLocalCodexInference(
     {

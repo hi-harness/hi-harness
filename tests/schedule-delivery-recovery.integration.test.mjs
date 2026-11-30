@@ -159,3 +159,42 @@ test('deferred Goal parks without reads and only matching wake resumes it; expir
   await f.scheduler.processDue(context);
   assert.equal(calls, 2);
 });
+
+test('storage wait and budget read failures retain the original scheduled delivery', async (t) => {
+  let admission = { allowed: false, reason: 'storage_upgrade_pending' };
+  const f = await fixture(t, { canStartBackground: async () => admission });
+  const schedule = await f.scheduler.create(context, {
+    ...fields,
+    operationId: 'blocked',
+    rule: { kind: 'once', at: new Date(f.now() + 1000).toISOString() },
+  });
+  const pending = () =>
+    f.storage.transaction(
+      context,
+      async (tx) => (await tx.get('schedules', schedule.scheduleId)).value.pending,
+    );
+
+  f.advance(1000);
+  await f.scheduler.processDue(context);
+  const first = await pending();
+  assert.equal(first.attempted, false);
+  let view = await f.scheduler.get(context, schedule.scheduleId);
+  assert.deepEqual(view.backgroundPause, { reason: 'storage_upgrade_pending' });
+  assert.equal(view.pauseReason, undefined);
+
+  admission = { allowed: false, reason: 'background_budget_unavailable' };
+  f.advance(60_000);
+  await f.scheduler.processDue(context);
+  view = await f.scheduler.get(context, schedule.scheduleId);
+  assert.deepEqual(view.backgroundPause, { reason: 'background_budget_unavailable' });
+  assert.equal(view.pauseReason, undefined);
+  assert.deepEqual((await pending()).delivery, first.delivery);
+
+  admission = { allowed: true };
+  f.advance(60_000);
+  await f.scheduler.processDue(context);
+  assert.deepEqual(f.deliveries, [first.delivery]);
+  view = await f.scheduler.get(context, schedule.scheduleId);
+  assert.equal(view.state, 'completed');
+  assert.equal(view.backgroundPause, undefined);
+});

@@ -9,6 +9,10 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createPromptService } from '@hh/prompts';
 import {
   ApplicationError,
+  backgroundPauseChanged,
+  backgroundPauseFor,
+  isBackgroundPauseReason,
+  type BackgroundPause,
   modelUsageSourceForTrigger,
   MessageEventReferenceSchema,
   MessageReferencesSchema,
@@ -79,6 +83,7 @@ function dispatchWork(work: Work | undefined) {
     view: {
       turnId: work.view.turnId,
       messageId: work.view.messageId,
+      reason: work.view.reason,
       ...(work.view.runId ? { runId: work.view.runId } : {}),
     },
     origin: work.origin,
@@ -220,7 +225,18 @@ export function createConversationService(deps: ConversationDependencies): Conve
   }
   async function update(state: State, work: Work, patch: Partial<TurnView>) {
     work.view = { ...work.view, ...patch, updatedAt: now() };
+    if (work.view.state !== 'queued' || work.view.backgroundPause?.reason !== work.view.reason)
+      delete work.view.backgroundPause;
     await change(state, { type: 'turn.updated', turn: { ...work.view } });
+  }
+  async function checkBackgroundPause(context: RequestContext, conversationId: string) {
+    try {
+      return backgroundPauseFor(await deps.canStartBackground?.(context));
+    } catch (error) {
+      // A budget read failure may prevent new work, never erase a known receipt.
+      deps.onError?.(error, context, conversationId, 'conversation.budget', deps.runtimeProfileId);
+      return { reason: 'background_budget_unavailable' } as const;
+    }
   }
   async function settleUnconfirmed(
     state: State,
@@ -276,12 +292,14 @@ export function createConversationService(deps: ConversationDependencies): Conve
     },
     message: MessageView,
     background?: BackgroundRunPolicy,
+    pause?: BackgroundPause,
   ) {
     const view: TurnView = {
       turnId: randomUUID(),
       conversationId: input.conversationId,
       messageId: message.messageId,
       state: 'queued',
+      ...(pause ? { reason: pause.reason, backgroundPause: pause } : {}),
       updatedAt: now(),
     };
     await state.insert('conversation-work', view.turnId, {
@@ -705,13 +723,22 @@ export function createConversationService(deps: ConversationDependencies): Conve
         ),
       );
       if (user) next = user;
-      else if (!(await deps.canStartBackground(next.origin))) {
-        await transaction(context, async (state) => {
-          const current = await state.get('conversation-work', next!.view.turnId);
-          if (current?.phase === 'queued' && current.view.reason !== backgroundBudgetExhausted)
-            await update(state, current, { reason: backgroundBudgetExhausted });
-        });
-        return;
+      else {
+        const pause = await checkBackgroundPause(next.origin, conversationId);
+        if (pause || isBackgroundPauseReason(next.view.reason)) {
+          const turnId = next.view.turnId;
+          await transaction(context, async (state) => {
+            const current = await state.get('conversation-work', turnId);
+            if (current?.phase !== 'queued') return;
+            if (pause) {
+              if (backgroundPauseChanged(current.view.backgroundPause, pause))
+                await update(state, current, { reason: pause.reason, backgroundPause: pause });
+            } else if (isBackgroundPauseReason(current.view.reason)) {
+              await update(state, current, { reason: '' });
+            }
+          });
+        }
+        if (pause) return;
       }
     }
     if (
@@ -2066,22 +2093,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
         ...(input.references === undefined ? [] : [input.references]),
         ...(input.eventReference === undefined ? [] : [input.eventReference]),
       ]);
-      let backgroundAllowed = true;
-      if (backgroundTrigger(input.trigger) && deps.canStartBackground) {
-        try {
-          backgroundAllowed = await deps.canStartBackground(context);
-        } catch (error) {
-          // A budget read failure may prevent a new append, never erase a known receipt.
-          backgroundAllowed = false;
-          deps.onError?.(
-            error,
-            context,
-            input.conversationId,
-            'conversation.budget',
-            deps.runtimeProfileId,
-          );
-        }
-      }
+      const pause = backgroundTrigger(input.trigger)
+        ? await checkBackgroundPause(context, input.conversationId)
+        : undefined;
+      const backgroundAllowed = pause === undefined;
       const admitted = await transaction(context, async (state) => {
         await requireConversation(state, input.conversationId);
         if (input.cardResponse) {
@@ -2227,7 +2242,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           messageId: message.messageId,
           status,
         });
-        if (status === 'queued') await enqueue(state, context, input, message);
+        if (status === 'queued') await enqueue(state, context, input, message, undefined, pause);
         if (runId)
           await state.insert('conversation-steering', requestKey, {
             messageId: message.messageId,

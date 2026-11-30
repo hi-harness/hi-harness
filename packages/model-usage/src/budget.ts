@@ -4,6 +4,7 @@ import {
   assertDataScope,
   backgroundBudgetLimits,
   hostTimezone,
+  type BackgroundAdmission,
   type BackgroundBudgetMergeLevel,
   type BackgroundBudgetService,
   type BackgroundBudgetSnapshot,
@@ -126,7 +127,9 @@ export function createBackgroundBudgetService(options: {
   usage: Pick<ModelUsageStore, 'accountTotals'>;
   now?: () => number;
   defaultTimezone?: string;
-}): BackgroundBudgetService {
+}): BackgroundBudgetService & {
+  checkAdmission(context: RequestContext): Promise<BackgroundAdmission>;
+} {
   const now = options.now ?? Date.now;
   const defaultTimezone = timezone.parse(options.defaultTimezone ?? hostTimezone());
 
@@ -230,31 +233,42 @@ export function createBackgroundBudgetService(options: {
       if (result) return result;
     }
   }
+  async function checkAdmission(context: RequestContext): Promise<BackgroundAdmission> {
+    for (;;) {
+      const { allowed, cycleStart, cycleEnd, limit, usedTokens, timezone, observedAt } =
+        await snapshot(context);
+      if (allowed || limit === null || usedTokens === null) return { allowed: true };
+      const recorded = await options.storage.accountTransaction(context, async (tx) => {
+        const row = await tx.get<State>(collection, id);
+        if (
+          !row ||
+          row.value.start !== Date.parse(cycleStart) ||
+          row.value.end !== Date.parse(cycleEnd) ||
+          row.value.limit !== limit ||
+          now() >= row.value.end
+        )
+          return false;
+        if (!row.value.paused)
+          await tx.put(collection, {
+            id,
+            expectedRevision: row.revision,
+            value: { ...row.value, paused: true },
+          });
+        return true;
+      });
+      if (recorded)
+        return {
+          allowed: false,
+          reason: 'background_budget_exhausted',
+          budget: { cycleStart, cycleEnd, limit, usedTokens, timezone, observedAt },
+        };
+    }
+  }
   return {
     snapshot,
+    checkAdmission,
     async canStart(context) {
-      for (;;) {
-        const observed = await snapshot(context);
-        if (observed.allowed) return true;
-        const recorded = await options.storage.accountTransaction(context, async (tx) => {
-          const row = await tx.get<State>(collection, id);
-          if (
-            !row ||
-            row.value.start !== Date.parse(observed.cycleStart) ||
-            row.value.limit !== observed.limit ||
-            now() >= row.value.end
-          )
-            return false;
-          if (!row.value.paused)
-            await tx.put(collection, {
-              id,
-              expectedRevision: row.revision,
-              value: { ...row.value, paused: true },
-            });
-          return true;
-        });
-        if (recorded) return false;
-      }
+      return (await checkAdmission(context)).allowed;
     },
     async claimPauseNotification(context, cycleStart) {
       const observed = await snapshot(context);

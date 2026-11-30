@@ -11,7 +11,7 @@ export interface EventDependencies {
   /** Omit both to persist incoming events without evaluating them. */
   decision?: EventDecisionService;
   /** Budget admission is separate from the configured decision capability. */
-  canStartBackground?(context: RequestContext): Promise<boolean>;
+  canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
   mergeWindowMs?(context: RequestContext): Promise<number>;
   /** Isolated target/admission failures retain queued work and do not block other targets. */
   onDeliveryError?(context: RequestContext, error: unknown): void;
