@@ -6,6 +6,8 @@ export interface ChatProfile {
   modelProtocols?: readonly import('./model.js').RuntimeModelProtocol[];
   kind: RuntimeKind;
   availability: 'ready' | 'unavailable';
+  /** This desktop directory entry supports a targeted connection retry. */
+  desktopDefaultConnection?: true;
   unavailableReason?: string;
   /** 执行器正在自动恢复，客户端可以重新读取状态。 */
   recovering?: true;

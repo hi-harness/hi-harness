@@ -444,7 +444,9 @@ export class CodexDriver implements DriverPort {
       },
     );
     this.rpc.onExit(() => {
+      if (this.disposed) return;
       this.disposed = true;
+      options.onConnectionLost?.();
     });
     this.ready = this.rpc
       .request<{ userAgent?: string }>('initialize', {
@@ -716,7 +718,7 @@ export class CodexDriver implements DriverPort {
     };
   }
   async describe(): Promise<HarnessInfo> {
-    let available = !this.disposed;
+    let available = true;
     try {
       await this.ready;
     } catch {
@@ -725,7 +727,7 @@ export class CodexDriver implements DriverPort {
     return {
       name: this.name,
       version: this.version,
-      availability: available ? 'ready' : 'unavailable',
+      availability: available && !this.disposed ? 'ready' : 'unavailable',
       capabilities: {
         ...this.capabilities,
         interrupt: true,

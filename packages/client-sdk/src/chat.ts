@@ -300,8 +300,14 @@ export function createChatClient(transport: ChatTransport) {
       request<{ profileId: string; kind: import('@hh/contracts').RuntimeKind }[]>(
         '/v1/chat/history-sources',
       ),
-    profiles: (kind?: RuntimeKind) =>
-      request<ChatProfile[]>('/v1/runtime-profiles' + (kind ? '?kind=' + kind : '')),
+    profiles: (kind?: RuntimeKind, desktopMain?: boolean) => {
+      const query = new URLSearchParams();
+      if (kind) query.set('kind', kind);
+      if (desktopMain) query.set('view', 'main');
+      return request<ChatProfile[]>('/v1/runtime-profiles' + (query.size ? '?' + query : ''));
+    },
+    startDesktopDefault: (retry: boolean) =>
+      request<ChatProfile>('/v1/runtime-profiles/codex/default-connection', 'POST', { retry }),
     sidechatPermission: (profileId: string) =>
       request<{ permission?: import('@hh/contracts').RuntimePermission }>(
         '/v1/runtime-profiles/' + encodeURIComponent(profileId) + '/sidechat-permission',

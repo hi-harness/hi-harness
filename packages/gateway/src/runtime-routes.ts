@@ -876,7 +876,21 @@ export async function routeRuntime(
     const [kind] = kinds;
     if (kinds.length && (kinds.length !== 1 || !kind || !isRuntimeKind(kind)))
       throw new ChannelError('invalid_input');
-    send(await conversations.profiles(context, kind));
+    const view = url.searchParams.getAll('view');
+    if (view.length && (view.length !== 1 || view[0] !== 'main'))
+      throw new ChannelError('invalid_input');
+    send(await conversations.profiles(context, kind, view.length !== 0));
+    return true;
+  }
+  if (
+    url.pathname === '/v1/runtime-profiles/codex/default-connection' &&
+    request.method === 'POST' &&
+    services.runtimes?.startDesktopDefault
+  ) {
+    const value = await input();
+    if (Object.keys(value).length !== 1 || typeof value.retry !== 'boolean')
+      throw new ChannelError('invalid_input');
+    send(await services.runtimes.startDesktopDefault(context, 'codex', value.retry));
     return true;
   }
   if (url.pathname === '/v1/conversations/main' && request.method === 'GET') {

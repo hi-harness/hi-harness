@@ -111,7 +111,12 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
               .list(context)
               .find((p) => p.profileId === input.runtimeProfileId);
             if (!profile) throw new Error('runtime_profile_forbidden');
-            job.adapter = await options.runtimes.acquire(context, profile);
+            job.adapter =
+              options.runtimes.boundSessionAdapter?.(
+                context,
+                profile.profileId,
+                input.runtimeSessionId,
+              ) ?? (await options.runtimes.acquire(context, profile));
             dispatchStarted = true;
             job.handle = await job.adapter.send({
               runId: id,

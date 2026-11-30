@@ -18,7 +18,15 @@ type BuiltDriver<K extends string> = K extends keyof HarnessOptions
 
 /** Trusted distribution settings; raw vendor options never enter Runtime Host. */
 export interface RuntimeProfileConfiguration
-  extends Omit<HostProfile, 'create' | 'nativeInference' | 'resourceEndpoint' | 'artifactRoot'> {
+  extends Omit<
+    HostProfile,
+    | 'create'
+    | 'nativeInference'
+    | 'resourceEndpoint'
+    | 'artifactRoot'
+    | 'desktopDefaultConnection'
+    | 'boundToolOrigin'
+  > {
   driver:
     | {
         /** Adapter supplied by trusted application composition. */

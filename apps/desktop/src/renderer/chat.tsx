@@ -792,6 +792,8 @@ export function ChatView({
   onStartupReadyChange,
   onLaunchContentReadyChange,
   deferModelCatalog = false,
+  desktopMain = false,
+  defaultConnectionRevision = 0,
 }: {
   agentName: string;
   archiveRequest?: { id: number; manage: boolean } | undefined;
@@ -831,6 +833,8 @@ export function ChatView({
   onStartupReadyChange?(ready: boolean): void;
   onLaunchContentReadyChange?(ready: boolean): void;
   deferModelCatalog?: boolean;
+  desktopMain?: boolean;
+  defaultConnectionRevision?: number;
 }) {
   const controlPrefix = goal ? goal.goalId + '-' : '';
   const [avatarReady, setAvatarReady] = useState(false);
@@ -892,6 +896,7 @@ export function ChatView({
   const viewVersion = useRef(0);
   const refreshVersion = useRef(0);
   const previousHarnessRevision = useRef(harnessRevision);
+  const previousDefaultConnectionRevision = useRef(defaultConnectionRevision);
   const profilesRequest = useRef<Promise<ChatProfile[]> | null>(null);
   const mounted = useRef(false);
   const subscription = useRef<ChatSubscription | undefined>(undefined);
@@ -1001,10 +1006,13 @@ export function ChatView({
     }
   }
   const waitingForStartupChat = deferModelCatalog && (!chat || Boolean(chat.model));
+  const selectedProfileReady =
+    !desktopMain ||
+    profiles.some((profile) => profile.profileId === profileId && profile.availability === 'ready');
   useEffect(() => {
     let cancelled = false;
     if (waitingForStartupChat) return;
-    if (!profileId || (hidden && !modelSettingsContainer)) return;
+    if (!selectedProfileReady || !profileId || (hidden && !modelSettingsContainer)) return;
     const identity = desktopIdentity();
     void client
       .models(profileId)
@@ -1025,6 +1033,7 @@ export function ChatView({
     };
   }, [
     profileId,
+    selectedProfileReady,
     waitingForStartupChat,
     catalogRevision,
     hidden,
@@ -1046,7 +1055,7 @@ export function ChatView({
   // 初始加载和打开列表可复用同一请求；重连后必须读取新目录。
   function loadProfiles() {
     if (profilesRequest.current) return profilesRequest.current;
-    const request = client.profiles().finally(() => {
+    const request = client.profiles(undefined, desktopMain).finally(() => {
       if (profilesRequest.current === request) profilesRequest.current = null;
     });
     profilesRequest.current = request;
@@ -1159,12 +1168,16 @@ export function ChatView({
           : undefined;
       if (selectedId && !profileId && !defaultCodex) setProfileId(selectedId);
       const selected =
-        defaultCodex ??
+        (defaultCodex?.desktopDefaultConnection && defaultCodex.availability !== 'ready'
+          ? undefined
+          : defaultCodex) ??
         (selectedId
           ? savedProfile?.availability === 'ready'
             ? savedProfile
             : undefined
-          : items.find((profile) => profile.availability === 'ready'));
+          : defaultCodex
+            ? undefined
+            : items.find((profile) => profile.availability === 'ready'));
       if (!selectedId && !selected) setError(t('desktop.chat.noAssistant'));
       if (
         selected &&
@@ -1212,6 +1225,12 @@ export function ChatView({
     profilesRequest.current = null;
     void refresh();
   }, [harnessRevision]);
+  useEffect(() => {
+    if (previousDefaultConnectionRevision.current === defaultConnectionRevision) return;
+    previousDefaultConnectionRevision.current = defaultConnectionRevision;
+    profilesRequest.current = null;
+    void refresh();
+  }, [defaultConnectionRevision]);
   useEffect(() => {
     // A repeated mount effect must not erase a draft added during initialization.
     if (appliedInitialDraft.current === initialDraft) return;
@@ -2585,6 +2604,7 @@ export function ChatView({
               currentModel: chat?.profileId === profileId ? chat.model : undefined,
               pendingProfile: pendingRuntime,
               selectionLocked: selectionLocked || refreshing,
+              desktopMain,
               onSelectProfile: (target, checkReady) =>
                 void open(target.profileId, undefined, undefined, { target, checkReady }),
             })}

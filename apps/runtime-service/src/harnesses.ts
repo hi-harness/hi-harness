@@ -66,6 +66,8 @@ function configureRuntimeProfile(
   return {
     ...base,
     modelProtocols: protocols,
+    desktopDefaultConnection: configured.kind === 'codex' && profile.profileId === 'codex',
+    boundToolOrigin: configured.kind === 'codex' || configured.kind === 'pi',
     ...(configured.kind === 'codex'
       ? { nativeSessionScope: 'thread' as const }
       : configured.kind === 'pi'
@@ -106,7 +108,7 @@ function configureRuntimeProfile(
       : configured.kind === 'opencode'
         ? { artifactRoot: configured.options.directory }
         : {}),
-    async create({ context, nativeSession, extension, model, bridge }) {
+    async create({ context, nativeSession, extension, model, bridge, onConnectionLost }) {
       const trusted = structuredClone(context);
       let connectionProfile = profile;
       if (model) {
@@ -179,6 +181,7 @@ function configureRuntimeProfile(
           const native = nativeSession ? nativeCodexOptions(config) : config.options;
           harness = createHarness('codex', {
             ...native,
+            ...(onConnectionLost ? { onConnectionLost } : {}),
             ...(nativeSession && model
               ? { customModels: [model], modelProvider: model.provider }
               : {}),

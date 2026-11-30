@@ -4,6 +4,8 @@ import { ApplicationError, assertDataScope, dataScopeKey, isRuntimeKind } from '
 import { type Harness, ExtensionBridge, type HookName } from '@hh/harness-adapter';
 import type {
   RequestContext,
+  ChatProfile,
+  RuntimeCapabilities,
   SessionReferenceProjectsInput,
   RuntimeAdapter,
   RuntimeRunHandle,
@@ -14,6 +16,7 @@ import type {
   RuntimeHostOptions,
   RuntimeProfile,
   RuntimeProfileConfiguration,
+  RuntimeBinding,
 } from './api.js';
 import { createToolExtension } from './tool-extension.js';
 import { managedModelProviderPrefix } from './model-settings.js';
@@ -28,6 +31,20 @@ interface RuntimeConnection {
   closing?: Promise<void>;
   cacheKey: string;
   close(): Promise<void>;
+}
+
+interface DesktopDefaultAttempt {
+  ready: Promise<RuntimeConnection>;
+  capabilities?: RuntimeCapabilities;
+  cleanup?: Promise<void>;
+  failure?: unknown;
+  retire(error: unknown): Promise<void>;
+}
+
+interface DesktopDefaultStartup {
+  signal: AbortSignal;
+  ownResource(close: () => Promise<void>): void;
+  onConnectionLost(): void;
 }
 
 function productHistorySession({
@@ -72,6 +89,7 @@ export function createRuntimeHost(
   }
   const referenceReaders = new Map<string, Harness>();
   const connections = new Map<string, Promise<RuntimeConnection>>();
+  const desktopDefaults = new Map<string, DesktopDefaultAttempt>();
   const sessionAdapters = new Map<string, RuntimeAdapter>();
   const facades = new WeakMap<RuntimeAdapter, RuntimeAdapter>();
   const runAdapters = new Map<string, RuntimeAdapter>();
@@ -96,6 +114,8 @@ export function createRuntimeHost(
   });
   const connectionKey = (context: RequestContext, id: string) =>
     JSON.stringify([dataScopeKey(context.scope), context.principalId, id]);
+  const defaultKey = (context: RequestContext, profileId: string) =>
+    connectionKey(context, profileId) + '\n' + 'native';
   const authorized = (context: RequestContext, id: string): RuntimeProfileConfiguration => {
     assertDataScope(context.scope);
     const profile = profiles.get(id);
@@ -116,11 +136,15 @@ export function createRuntimeHost(
     if (!names?.length || !['codex', 'pi'].includes(profile.kind)) return [];
     return (await definition(context)).tools.filter((tool) => names.includes(tool.name));
   }
-  const createExtension = async (context: RequestContext) => {
+  const createExtension = async (
+    context: RequestContext,
+    invoke: Parameters<typeof createToolExtension>[1] = (invocation) =>
+      options.tools.invoke(context, invocation),
+  ) => {
     if (!enabled()) return { id: 'hh-tools', version: '3', tools: [], systemPrompt: '' };
     return createToolExtension(
       await definition(context, 'registered'),
-      (invocation) => options.tools.invoke(context, invocation),
+      invoke,
       Object.fromEntries(
         (
           [
@@ -173,23 +197,35 @@ export function createRuntimeHost(
     profile: RuntimeProfileConfiguration,
     selected?: Awaited<ReturnType<import('./api.js').RuntimeModelRegistry['resolve']>>,
     nativeSession = false,
+    startup?: DesktopDefaultStartup,
   ): Promise<RuntimeConnection> => {
     const trusted = structuredClone(context);
+    let binding: RuntimeBinding;
+    const invoke: Parameters<typeof createToolExtension>[1] = (invocation) =>
+      profile.boundToolOrigin && options.invokeBoundTool
+        ? options.invokeBoundTool(trusted, invocation, binding.resolveToolOrigin(invocation.runId))
+        : options.tools.invoke(trusted, invocation);
     const extension = nativeSession
       ? createToolExtension(
           { version: '1', systemPrompt: '', tools: await sidechatTools(trusted, profile) },
-          (invocation) => options.tools.invoke(trusted, invocation),
+          invoke,
         )
-      : await createExtension(trusted);
+      : await createExtension(trusted, invoke);
+    startup?.signal.throwIfAborted();
     const resource = await profile.create({
       context: trusted,
       nativeSession,
       extension,
       ...(selected ? { model: selected.model } : {}),
+      ...(startup ? { onConnectionLost: startup.onConnectionLost } : {}),
       bridge: () => bridgeFor(trusted),
     });
+    let disposal: Promise<void> | undefined;
+    const closeResource = () => (startup ? (disposal ??= resource.close()) : resource.close());
+    startup?.ownResource(closeResource);
+    startup?.signal.throwIfAborted();
     const sdk = resource.harness;
-    const binding = await options
+    binding = await options
       .bindRuntime({
         harness: sdk,
         context: trusted,
@@ -221,7 +257,7 @@ export function createRuntimeHost(
         },
       })
       .catch(async (error) => {
-        await resource.close();
+        if (!startup) await closeResource();
         throw error;
       });
     return {
@@ -235,11 +271,107 @@ export function createRuntimeHost(
         try {
           await binding.close();
         } finally {
-          await resource.close();
+          await closeResource();
         }
       },
     };
   };
+
+  const unavailable = () => new ApplicationError('unavailable', '执行器暂不可用');
+  function desktopDefaultStatus(
+    context: RequestContext,
+    profile: RuntimeProfileConfiguration,
+  ): ChatProfile {
+    const attempt = desktopDefaults.get(defaultKey(context, profile.profileId));
+    return {
+      ...publicProfile(profile),
+      desktopDefaultConnection: true,
+      ...(attempt?.capabilities
+        ? { availability: 'ready', capabilities: attempt.capabilities }
+        : {
+            availability: 'unavailable',
+            ...(attempt && !attempt.cleanup ? { recovering: true } : {}),
+          }),
+    };
+  }
+  function startDesktopDefault(
+    context: RequestContext,
+    profile: RuntimeProfileConfiguration,
+    retry = false,
+  ): Promise<RuntimeConnection> {
+    const key = defaultKey(context, profile.profileId);
+    const previous = desktopDefaults.get(key);
+    if (previous && !previous.cleanup) return previous.ready;
+    if (previous && !retry) return Promise.reject(previous.failure);
+    const priorCleanup = previous?.cleanup;
+    const trusted = structuredClone(context);
+    let resolveReady!: (connection: RuntimeConnection) => void;
+    let rejectReady!: (error: unknown) => void;
+    const ready = new Promise<RuntimeConnection>((resolve, reject) => {
+      resolveReady = resolve;
+      rejectReady = reject;
+    });
+    const controller = new AbortController();
+    let closeResource: (() => Promise<void>) | undefined;
+    let connection: RuntimeConnection | undefined;
+    let disconnected = false;
+    const attempt: DesktopDefaultAttempt = { ready, retire };
+    desktopDefaults.set(key, attempt);
+    const work = (async () => {
+      await priorCleanup;
+      controller.signal.throwIfAborted();
+      connection = await connect(key, trusted, profile, undefined, false, {
+        signal: controller.signal,
+        ownResource(close) {
+          closeResource = close;
+        },
+        onConnectionLost() {
+          disconnected = true;
+          retire(unavailable());
+        },
+      });
+      controller.signal.throwIfAborted();
+      const capabilities = await connection.adapter.capabilities();
+      controller.signal.throwIfAborted();
+      attempt.capabilities = capabilities;
+      connections.set(key, attempt.ready);
+      resolveReady(connection);
+    })();
+    function retire(error: unknown): Promise<void> {
+      if (attempt.cleanup) return attempt.cleanup;
+      const wasReady = attempt.capabilities !== undefined;
+      attempt.failure = error;
+      delete attempt.capabilities;
+      if (connections.get(key) === attempt.ready) connections.delete(key);
+      rejectReady(error);
+      controller.abort(error);
+      // Interrupt the handshake if the resource has arrived. If creation is still in
+      // flight, this attempt owns and closes its late result before a retry can spawn.
+      if (!wasReady) void closeResource?.().catch(() => {});
+      attempt.cleanup = work
+        .catch(() => {})
+        .then(async () => {
+          await priorCleanup;
+          if (connection) {
+            try {
+              await connection.close();
+            } catch (error) {
+              if (!disconnected) throw error;
+              // The adapter may be unable to unsubscribe after a disconnect.
+              // Reopening still requires successful disposal of the native child.
+              await closeResource?.();
+            }
+          } else await closeResource?.();
+        });
+      void attempt.cleanup.catch(() => {});
+      return attempt.cleanup;
+    }
+    void work.catch((error) => {
+      retire(error);
+    });
+    void attempt.ready.catch(() => {});
+    return attempt.ready;
+  }
   const connectionFor = async (
     context: RequestContext,
     requested: RuntimeProfile,
@@ -265,6 +397,8 @@ export function createRuntimeHost(
         : undefined;
     if ((selection?.model?.configurationId || selection?.model?.accountProviderId) && !selected)
       throw new Error('model_registry_unavailable');
+    if (profile.desktopDefaultConnection && !selection?.nativeSession && !selected)
+      return startDesktopDefault(context, profile);
     const key =
       base +
       '\n' +
@@ -656,8 +790,33 @@ export function createRuntimeHost(
       return null;
     },
     acquire,
+    boundSessionAdapter(context, id, runtimeSessionId) {
+      authorized(context, id);
+      const owner = sessionAdapters.get(connectionKey(context, id) + '\n' + runtimeSessionId);
+      return owner && facades.get(owner);
+    },
+    desktopDefaultStatus(context, id) {
+      const profile = authorized(context, id);
+      return profile.desktopDefaultConnection ? desktopDefaultStatus(context, profile) : undefined;
+    },
+    async startDesktopDefault(context, id, retry) {
+      const profile = authorized(context, id);
+      if (!profile.desktopDefaultConnection)
+        throw new ApplicationError('forbidden', 'runtime_profile_forbidden');
+      try {
+        await startDesktopDefault(context, profile, retry);
+      } catch {
+        // Connection outcomes are reported by the same directory representation.
+      }
+      return desktopDefaultStatus(context, profile);
+    },
     async capabilities(context, id) {
       const profile = authorized(context, id);
+      if (profile.desktopDefaultConnection) {
+        const attempt = desktopDefaults.get(defaultKey(context, id));
+        if (!attempt || attempt.cleanup) throw unavailable();
+        return (await attempt.ready).adapter.capabilities();
+      }
       return (await acquire(context, profile)).capabilities();
     },
     async models(context, id) {
@@ -682,7 +841,10 @@ export function createRuntimeHost(
       ];
     },
     async release(context, id) {
-      authorized(context, id);
+      const profile = authorized(context, id);
+      const retiring = profile.desktopDefaultConnection
+        ? desktopDefaults.get(defaultKey(context, id))?.retire(unavailable())
+        : undefined;
       const key = connectionKey(context, id);
       const reader = referenceReaders.get(key);
       referenceReaders.delete(key);
@@ -693,9 +855,13 @@ export function createRuntimeHost(
           await (await connection).close();
           connections.delete(key);
         }
+      await retiring;
     },
     async close() {
       closed = true;
+      const retiring = [...desktopDefaults.values()].map((attempt) =>
+        attempt.retire(unavailable()),
+      );
       const readers = [...referenceReaders.values()];
       referenceReaders.clear();
       await Promise.allSettled(readers.map((reader) => reader.dispose()));
@@ -707,6 +873,8 @@ export function createRuntimeHost(
       const owned = await Promise.allSettled(bridges.values());
       for (const bridge of owned) if (bridge.status === 'fulfilled') await bridge.value.dispose();
       bridges.clear();
+      await Promise.all(retiring);
+      desktopDefaults.clear();
     },
   };
 }

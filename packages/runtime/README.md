@@ -12,6 +12,8 @@
 
 默认连接、每线程 writer 和按会话及模型分配的连接由已注册的 Profile 声明作用域。Codex 新建空线程时保留原连接，首轮发送按线程 ID 找回 writer。历史引用使用单独的只读连接，按引用来源指定的 Home 读取。首次创建旁聊先确认元数据连接就绪，再打开独立 writer。已归档的原始旁聊不会因新的模型分支出现在未归档列表。旁聊保留自己的 writer；账号模型目录和在途 Run 继续使用各自的连接。
 
+主窗口目录只读取内置 Codex 默认连接的状态。桌面会话激活或明确使用该连接时启动。同一授权连接键的重试共用一次启动，旧尝试确认进程退出后才能重开。Codex 和 Pi 的 SDK 工具调用由发起会话所在的连接解析 Run 归属。
+
 [源码入口](src/host.ts) · [应用装配](../../apps/runtime-service/README.md) · [实际依赖图](../../docs/adr/20261125-harness-domain-boundary.md) · [Adapter 使用 API](../harness-adapter/api.html) · [Driver 接入协议](../harness-adapter/driver-api.html)
 
 交互卡片通过 `request_output` 交付，各执行器共用宿主工具目录。Runtime 保留完整工具结果供会话投影。

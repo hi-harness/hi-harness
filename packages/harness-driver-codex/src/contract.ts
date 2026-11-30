@@ -54,6 +54,8 @@ export interface CodexOptions {
     appName: string;
   }) => Promise<boolean>;
   onModelDiscovery?: (timing: { readyMs: number; rpcMs: number; pages: number }) => void;
+  /** Host notification that this connection can no longer be used. */
+  onConnectionLost?: () => void;
   /** Per-process `-c key=value` overrides; values are TOML literals. Leaves config.toml untouched. */
   config?: Readonly<Record<string, string | number | boolean>>;
 }

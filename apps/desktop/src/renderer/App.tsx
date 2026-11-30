@@ -463,6 +463,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       setAccount((current) => (current.avatarDataUrl ? current : { ...current, avatarDataUrl }));
   }, [session.account.avatarDataUrl]);
   const [harnessRevision, setHarnessRevision] = useState(0);
+  const [defaultConnectionRevision, setDefaultConnectionRevision] = useState(0);
   const scope = {
     tenantId: account.tenantId,
     accountId: account.accountId,
@@ -479,6 +480,18 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     agent.agentId,
     desktopIdentity(),
   ]);
+  useEffect(() => {
+    let active = true;
+    void client.startDesktopDefault(false).then(
+      () => {
+        if (active) setDefaultConnectionRevision((value) => value + 1);
+      },
+      () => {},
+    );
+    return () => {
+      active = false;
+    };
+  }, [connectionScope, harnessRevision]);
   const connectionCache = useMemo<ConnectionStatusCache>(() => ({}), [connectionScope]);
   const versions = useGoalVersions(connectionScope);
   const readGoals = useCallback((cursor?: string) => client.goals(cursor, 20), [connectionScope]);
@@ -544,7 +557,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     );
   const startsOnChat = useRef(!isSettingsPage(pageFromHash()) && pageFromHash() === 'chat').current;
   const startupReady = startsOnChat && chatStartupReady && railAvatarReady && startupPluginsReady;
-  useLaunchContent(!startsOnChat || chatContentReady);
+  useLaunchContent(true);
   useEffect(() => {
     const now = Math.round(performance.now());
     const gates = startupGates.current;
@@ -1162,6 +1175,8 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     <ChatView
       pluginChat={{ session, navigate, items: ui.items }}
       key="main"
+      desktopMain
+      defaultConnectionRevision={defaultConnectionRevision}
       onSettingsPrewarmReadyChange={setSettingsPrewarmReady}
       onStartupReadyChange={setChatStartupReady}
       onLaunchContentReadyChange={setChatContentReady}
@@ -1198,6 +1213,8 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
             modelSettingsRevision={modelSettingsRevision}
             onModelsChanged={() => setModelSettingsRevision((v) => v + 1)}
             onProfilesChanged={() => setHarnessRevision((v) => v + 1)}
+            defaultConnectionRevision={defaultConnectionRevision}
+            onDefaultConnectionChanged={() => setDefaultConnectionRevision((v) => v + 1)}
           />
         </SettingsDetailContext.Provider>
       )}
