@@ -371,6 +371,8 @@ export interface DriverPort {
   ): Promise<RunResult>;
   /** Read only. Missing/expired evidence remains unknown; never resubmit input. */
   reconcile?(nativeId: string, runId: string): Promise<RunResult>;
+  /** Prepare a bound native session before the dispatch can have side effects. */
+  prepareRun?(nativeSessionId: string): Promise<void>;
   /** Read a durable native receipt without attaching a session or dispatching a run. */
   reconcilePersisted?(nativeId: string, runId: string): Promise<RunResult>;
   dispose(): Promise<void>;
