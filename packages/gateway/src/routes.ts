@@ -20,6 +20,14 @@ export function createApplicationHandler(services: GatewayServices) {
     );
     if (template) request.routeTemplate = template;
     const send = (status: number, value: unknown) => {
+      if (
+        status >= 400 &&
+        value &&
+        typeof value === 'object' &&
+        'error' in value &&
+        typeof value.error === 'string'
+      )
+        request.httpErrorCode = value.error;
       response.writeHead(status);
       response.end(JSON.stringify(value));
     };

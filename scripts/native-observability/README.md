@@ -42,7 +42,7 @@ python3 -m unittest discover -s scripts/native-observability -p 'test_*.py' -v
 
 已验证：合成 SQLite 分页、指定 thread 隔离、私有推理/凭据字段过滤、数据库字节不变、路径边界、RPC steer 差异、开源 HTML 渲染；真实 HH E2E compiled/native-wire/thread-read 产物及 0.167 paginated SQLite 导出（2 个 thread、13 条原生 item）可解析，base_instructions 头部已恢复展示。界面验证使用 ego-browser；HTTP 成功与页面交互验收分别记录。
 
-## 本机 HH 与分层展示
+## 本机 hi harness 与分层展示
 
 默认自动发现监听中的安装版/开发版 HH，读取进程 cwd/hh.json 的 storage.dataRoot（包括 .data），优先该真实数据目录。选择实例后通过已确认目录的 pa.sqlite 只读投影本地账号/Agent/会话元数据；这不是当前 App 登录身份认证，不读 Keychain，不以默认账号 API 的空结果代表全部账号。数据库锁定时明确显示数量未知，不用 immutable/nolock，不暂停 HH。
 

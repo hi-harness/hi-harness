@@ -1,4 +1,4 @@
-# HH 经典 Pet
+# hi harness 经典 Pet
 
 声明式 Pet 包，只提供 `pet.json` 和 PNG 素材，不运行代码。
 

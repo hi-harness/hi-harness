@@ -1,13 +1,13 @@
 <!doctype html>
 <html lang="zh">
-  <meta charset="utf-8" /><title>HH · Native Context Observer</title
+  <meta charset="utf-8" /><title>hi harness · Native Context Observer</title
   ><link rel="stylesheet" href="/observer.css" />
   <header>
     <h1>上下文观察器</h1>
-    <p id="sourceBadge">本机只读 · HH / Codex</p>
+    <p id="sourceBadge">本机只读 · hi harness / Codex</p>
     <div class="controls">
       <select id="instances">
-        <option>正在发现本机 HH…</option></select
+        <option>正在发现本机 hi harness…</option></select
       ><button id="refreshInstances">刷新服务</button
       ><button id="selectInstance" hidden>查看会话</button>
     </div>
@@ -23,9 +23,9 @@
       <select id="nativeSessions" hidden></select
       ><button id="openNative" hidden>查看该历史线程</button>
     </div>
-    <a id="independentLink" href="/?mode=standalone">独立 Codex 记录（不属于所选 HH）</a>
+    <a id="independentLink" href="/?mode=standalone">独立 Codex 记录（不属于所选 hi harness）</a>
     <details id="independentPanel" hidden open>
-      <summary>独立 Codex 记录 · 不属于 HH 服务</summary>
+      <summary>独立 Codex 记录 · 不属于 hi harness 服务</summary>
       <div class="controls">
         <input
           id="path"
@@ -43,7 +43,7 @@
   </header>
   <main>
     <section id="emptyState">
-      <h2>选择一个 HH 服务</h2>
+      <h2>选择一个 hi harness 服务</h2>
       <p id="emptyReason">选择服务与业务会话之后才读取原生历史。</p>
     </section>
     <div id="workspace" hidden>
@@ -60,7 +60,7 @@
 
       <div class="tabs">
         <button id="timelineButton">原生历史</button><button id="auditButton">实际发送 / RPC</button
-        ><button id="compiledButton">HH 编译候选</button>
+        ><button id="compiledButton">hi harness 编译候选</button>
       </div>
       <div id="timeline" hidden></div>
       <section id="audit" hidden>
@@ -104,14 +104,14 @@
         >（MIT）。统计仅针对当前选定记录；多份快照可能包含重复内容。
       </p>
       <details>
-        <summary>来源与 HH 关联 / 原生头部与工具定义</summary>
+        <summary>来源与 hi harness 关联 / 原生头部与工具定义</summary>
         <pre id="meta"></pre>
       </details>
       <details>
         <summary>记录说明 / 高级查看器</summary>
         <a id="vendorView" target="_blank" rel="noreferrer">打开所选线程的开源完整查看器</a>
         <p>
-          原生时间线仅显示一个线程，按 turn / item ID 合并重复快照。HH 编译候选与 RPC
+          原生时间线仅显示一个线程，按 turn / item ID 合并重复快照。hi harness 编译候选与 RPC
           输入仅在审计面板展示，不代表实际重复注入。
         </p>
       </details>
@@ -153,7 +153,7 @@
       );
       $('status').textContent = '已加载所选会话原生记录；正文仅在本机展示。';
       $('stats').textContent =
-        `${d.nativeThreads?.length || 0} 个原生线程。原生历史、HH 编译候选、RPC 发送记录分开核对；不合计为模型上下文。`;
+        `${d.nativeThreads?.length || 0} 个原生线程。原生历史、hi harness 编译候选、RPC 发送记录分开核对；不合计为模型上下文。`;
       $('meta').textContent = json({
         metadata: d.metadata,
         header: d.header,
@@ -259,7 +259,7 @@
         auditMode === 'compiled'
           ? '编译候选仅供对照，不代表实际发送。'
           : auditMode === 'wire'
-            ? 'HH → Codex 的实际协议记录，与模型请求分开。'
+            ? 'hi harness → Codex 的实际协议记录，与模型请求分开。'
             : '点击左侧事件，右侧直接显示完整内容。模型响应是已记录的 response_id 和用量；完整请求尚未采集。';
       if (!data) return;
       const query = $('filter').value.toLowerCase();
@@ -492,23 +492,23 @@
       }
       if (epoch !== selectionEpoch) return false;
       $('instances').replaceChildren(
-        option('', `选择 HH 服务（${d.items.length} 个）`),
+        option('', `选择 hi harness 服务（${d.items.length} 个）`),
         ...d.items.map((x) =>
           option(
             x.id,
-            `${x.processName.includes('/Applications/') ? '安装版 HH' : '开发版 HH'} · PID ${x.pid} · 端口 ${x.port}`,
+            `${x.processName.includes('/Applications/') ? '安装版 hi harness' : '开发版 hi harness'} · PID ${x.pid} · 端口 ${x.port}`,
           ),
         ),
       );
       if (!d.items.length)
-        $('instances').append(option('', '未发现运行中的 HH：请先启动 HH，再刷新'));
+        $('instances').append(option('', '未发现运行中的 hi harness：请先启动 hi harness，再刷新'));
       $('meta').textContent = json(d);
       $('status').textContent = '已发现本机服务，尚未读取会话正文。';
       if (previous && d.items.some((x) => x.id === previous)) {
         $('instances').value = previous;
         return selectInstance();
       }
-      if (preferred) throw Error('链接对应的 HH 实例已退出或变化，请重新选择当前服务');
+      if (preferred) throw Error('链接对应的 hi harness 实例已退出或变化，请重新选择当前服务');
       return true;
     }
     async function selectInstance(agent, scope) {
@@ -519,7 +519,7 @@
         $('businessSelectors').hidden = true;
         $('workspace').hidden = true;
         $('emptyState').hidden = false;
-        $('status').textContent = '请选择一个 HH 服务';
+        $('status').textContent = '请选择一个 hi harness 服务';
         return false;
       }
       $('openConversation').disabled = true;
@@ -586,7 +586,7 @@
         d.notice,
         ...(d.warnings || []),
         !conversations.length
-          ? '尚未检出不代表 HH 没有聊天记录；请刷新服务，或切换账号/工作区。'
+          ? '尚未检出不代表 hi harness 没有聊天记录；请刷新服务，或切换账号/工作区。'
           : '',
       ]
         .filter(Boolean)
@@ -779,13 +779,13 @@
       $('path').value = initial;
       $('load').click();
     } else if (new URLSearchParams(location.search).get('mode') === 'standalone') {
-      $('sourceBadge').textContent = '独立 Codex 记录 · 不属于所选 HH';
+      $('sourceBadge').textContent = '独立 Codex 记录 · 不属于所选 hi harness';
       $('independentPanel').hidden = false;
-      $('independentLink').textContent = '返回 HH 服务';
+      $('independentLink').textContent = '返回 hi harness 服务';
       $('independentLink').href = '/';
       $('instances').closest('.controls').hidden = true;
       $('emptyState').querySelector('h2').textContent = '选择独立 Codex 记录';
-      $('emptyReason').textContent = '此入口可查看本机其他 Codex 会话，与 HH 服务无关。';
+      $('emptyReason').textContent = '此入口可查看本机其他 Codex 会话，与 hi harness 服务无关。';
     } else if (new URLSearchParams(location.search).has('instance'))
       run(() => openLinkedConversation(new URLSearchParams(location.search)));
     else run(discover);

@@ -150,7 +150,7 @@ export function DesktopUpdateButton() {
   const tooltipId = useId();
   if (!available || !update?.supported) return null;
 
-  const title = `HH ${update.result!.latestVersion}`;
+  const title = `hi harness ${update.result!.latestVersion}`;
   const label = update.downloaded
     ? t(update.canInstall ? 'settings.version.update' : 'settings.version.openInstaller')
     : t(update.canInstall ? 'settings.version.downloadInstall' : 'settings.version.downloadNow');

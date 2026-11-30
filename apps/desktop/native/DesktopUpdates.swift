@@ -403,7 +403,7 @@ struct DesktopReleaseChecker {
                 try FileManager.default.moveItem(at: temp, to: file)
             }
             guard install else { return }
-            guard let onInstallReady else { throw DesktopUpdateError(DesktopLanguage.text("此窗口无法重启 HH。", "HH cannot restart from this window.")) }
+            guard let onInstallReady else { throw DesktopUpdateError(DesktopLanguage.text("此窗口无法重启 hi harness。", "hi harness cannot restart from this window.")) }
             phase = "preparing"; onChange?()
             let target = Bundle.main.bundleURL.resolvingSymlinksInPath()
             pendingInstall = try await Task.detached {
@@ -495,20 +495,20 @@ struct DesktopReleaseChecker {
         let alert = NSAlert()
         switch result.state {
         case "manual_install":
-            alert.messageText = "HH"
+            alert.messageText = "hi harness"
             alert.informativeText = DesktopLanguage.text("请使用单独分发的安装文件更新。", "Use the separately distributed installer to update.")
             alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
             alert.runModal()
         case "production_preview":
-            alert.messageText = DesktopLanguage.text("HH 正式环境验证版本", "HH production verification build"); alert.informativeText = DesktopLanguage.text("当前版本为 \(result.currentVersion)。请使用单独分发的安装文件更新。", "Current version: \(result.currentVersion). Use the separately distributed installer to update.")
+            alert.messageText = DesktopLanguage.text("hi harness 正式环境验证版本", "hi harness production verification build"); alert.informativeText = DesktopLanguage.text("当前版本为 \(result.currentVersion)。请使用单独分发的安装文件更新。", "Current version: \(result.currentVersion). Use the separately distributed installer to update.")
             alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
             alert.runModal()
         case "test_build":
-            alert.messageText = DesktopLanguage.text("HH SIT 测试版本", "HH SIT test build"); alert.informativeText = DesktopLanguage.text("当前版本为 \(result.currentVersion)。测试包请使用单独分发的安装文件更新。", "Current version: \(result.currentVersion). Use the separately distributed test installer to update.")
+            alert.messageText = DesktopLanguage.text("hi harness SIT 测试版本", "hi harness SIT test build"); alert.informativeText = DesktopLanguage.text("当前版本为 \(result.currentVersion)。测试包请使用单独分发的安装文件更新。", "Current version: \(result.currentVersion). Use the separately distributed test installer to update.")
             alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
             alert.runModal()
         case "update_available":
-            alert.messageText = DesktopLanguage.text("HH \(result.latestVersion!) 可更新", "HH \(result.latestVersion!) is available")
+            alert.messageText = DesktopLanguage.text("hi harness \(result.latestVersion!) 可更新", "hi harness \(result.latestVersion!) is available")
             let downloaded = isDownloaded(result)
             alert.informativeText = downloaded ? DesktopLanguage.text("已下载安装包。", "The installer has been downloaded.") : DesktopLanguage.text("当前版本为 \(result.currentVersion)。", "Current version: \(result.currentVersion).")
             if let notes = result.notes, !notes.isEmpty { alert.informativeText += "\n\n" + notes }
@@ -554,7 +554,7 @@ struct DesktopReleaseChecker {
             alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
             alert.runModal()
         default:
-            alert.messageText = DesktopLanguage.text("HH 已是最新版本", "HH is up to date"); alert.informativeText = DesktopLanguage.text("当前版本为 \(result.currentVersion)。", "Current version: \(result.currentVersion).")
+            alert.messageText = DesktopLanguage.text("hi harness 已是最新版本", "hi harness is up to date"); alert.informativeText = DesktopLanguage.text("当前版本为 \(result.currentVersion)。", "Current version: \(result.currentVersion).")
             alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
             alert.runModal()
         }
@@ -694,7 +694,7 @@ enum DesktopUpdateInstaller {
               let signer = team(oldCode), team(nextCode) == signer,
               isDeveloperID(target), isDeveloperID(candidate),
               SecStaticCodeCheckValidity(nextCode, SecCSFlags(rawValue: kSecCSCheckNestedCode), nil) == errSecSuccess else {
-            throw DesktopUpdateError(DesktopLanguage.text("安装包的应用版本或签名与当前 HH 不匹配。", "The installer’s app version or signature does not match the current HH installation."))
+            throw DesktopUpdateError(DesktopLanguage.text("安装包的应用版本或签名与当前 hi harness 不匹配。", "The installer’s app version or signature does not match the current hi harness installation."))
         }
     }
 
@@ -703,15 +703,15 @@ enum DesktopUpdateInstaller {
         let parent = target.deletingLastPathComponent()
         guard fm.isWritableFile(atPath: parent.path), fm.isWritableFile(atPath: target.path),
               !target.path.hasPrefix("/Volumes/") else {
-            throw DesktopUpdateError(DesktopLanguage.text("无法替换此位置的 HH。请打开已下载的安装包，手动更新。", "HH cannot be replaced in this location. Open the downloaded installer to update manually."))
+            throw DesktopUpdateError(DesktopLanguage.text("无法替换此位置的 hi harness。请打开已下载的安装包，手动更新。", "hi harness cannot be replaced in this location. Open the downloaded installer to update manually."))
         }
         guard let code = staticCode(target), let signer = team(code),
               signer.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil else {
-            throw DesktopUpdateError(DesktopLanguage.text("无法确认当前 HH 的签名团队。", "Could not verify the current HH signing team."))
+            throw DesktopUpdateError(DesktopLanguage.text("无法确认当前 hi harness 的签名团队。", "Could not verify the current hi harness signing team."))
         }
         try command("/usr/bin/codesign", ["--verify", "--strict", "-R",
                     "=" + developerID + " and certificate leaf[subject.OU] = \"\(signer)\"", dmg.path],
-                    failure: DesktopLanguage.text("安装镜像的签名与当前 HH 不匹配。", "The disk image signature does not match the current HH installation."))
+                    failure: DesktopLanguage.text("安装镜像的签名与当前 hi harness 不匹配。", "The disk image signature does not match the current hi harness installation."))
         let directory = parent.appendingPathComponent(stagingPrefix + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let mount = directory.appendingPathComponent("image", isDirectory: true)
@@ -724,7 +724,7 @@ enum DesktopUpdateInstaller {
                     .filter { $0.pathExtension == "app" }
                 guard apps.count == 1, let app = apps.first,
                       try app.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
-                    throw DesktopUpdateError(DesktopLanguage.text("安装包内没有唯一的 HH 应用。", "The installer must contain exactly one HH app."))
+                    throw DesktopUpdateError(DesktopLanguage.text("安装包内没有唯一的 hi harness 应用。", "The installer must contain exactly one hi harness app."))
                 }
                 try fm.copyItem(at: app, to: staged)
             } catch {
@@ -761,7 +761,7 @@ enum DesktopUpdateInstaller {
         do {
             let deadline = ContinuousClock.now + .seconds(30)
             while kill(pid, 0) == 0 {
-                guard ContinuousClock.now < deadline else { throw DesktopUpdateError(DesktopLanguage.text("HH 未退出，请重新检查更新。", "HH did not quit. Check for updates again.")) }
+                guard ContinuousClock.now < deadline else { throw DesktopUpdateError(DesktopLanguage.text("hi harness 未退出，请重新检查更新。", "hi harness did not quit. Check for updates again.")) }
                 try await Task.sleep(for: .milliseconds(100))
             }
             try validate(staged, replacing: target)
@@ -778,7 +778,7 @@ enum DesktopUpdateInstaller {
                 catch {
                     NSLog("Desktop update rollback failed: %@", error.localizedDescription)
                     let alert = NSAlert()
-                    alert.messageText = DesktopLanguage.text("无法恢复原来的 HH", "Could not restore the previous HH installation")
+                    alert.messageText = DesktopLanguage.text("无法恢复原来的 hi harness", "Could not restore the previous hi harness installation")
                     alert.informativeText = DesktopLanguage.text("旧版保留在 \(staged.path)。", "The previous version is saved at \(staged.path).")
                     alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
                     alert.runModal()
@@ -798,7 +798,7 @@ enum DesktopUpdateInstaller {
 
     private static func swap(_ target: URL, _ staged: URL) throws {
         guard renameatx_np(AT_FDCWD, target.path, AT_FDCWD, staged.path, UInt32(RENAME_SWAP)) == 0 else {
-            throw DesktopUpdateError(DesktopLanguage.text("无法替换 HH，请打开已下载的安装包手动更新。", "Could not replace HH. Open the downloaded installer to update manually."))
+            throw DesktopUpdateError(DesktopLanguage.text("无法替换 hi harness，请打开已下载的安装包手动更新。", "Could not replace hi harness. Open the downloaded installer to update manually."))
         }
     }
 

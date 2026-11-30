@@ -1959,10 +1959,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const session = (await sessionHistory(context, conversation.conversationId)).at(-1);
       return session ? { ...conversation, runtimeProfileId: session.profileId } : conversation;
     },
-    async profiles(context, kind) {
-      const profiles = options.runtimes.list(context);
+    async profiles(context, kind, desktopMain, profileId) {
+      const profiles = options.runtimes
+        .list(context)
+        .filter(
+          (profile) =>
+            (!kind || profile.kind === kind) && (!profileId || profile.profileId === profileId),
+        );
       return Promise.all(
-        (kind ? profiles.filter((p) => p.kind === kind) : profiles).map(async (p) => {
+        profiles.map(async (p) => {
+          if (desktopMain && p.kind === 'codex') {
+            const status = options.runtimes.desktopDefaultStatus?.(context, p.profileId);
+            if (status) return status;
+          }
           try {
             return {
               ...p,

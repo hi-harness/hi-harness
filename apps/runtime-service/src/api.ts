@@ -113,6 +113,8 @@ export interface RuntimeServiceDependencies {
   ignoreUnknownIngestionChannels?: boolean;
   /** Private installed-desktop tools made available to the built-in Codex profile. */
   localCodexTools?: { bin: string; skillWorkspace: string };
+  /** Installed desktop owns the built-in Codex startup and its passive directory view. */
+  desktopDefaultCodex?: boolean;
   /** Restore owned desktop runtimes before conversations resume. */
   startLocalRuntimes?(control: NonNullable<RuntimeServiceHandle['localRuntimes']>): Promise<void>;
   ingestion?: IngestionServiceOptions;

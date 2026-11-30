@@ -57,6 +57,7 @@ const routes: Record<string, readonly string[]> = {
     '/v1/skills/:name',
   ],
   POST: [
+    '/v1/runtime-profiles/codex/default-connection',
     '/v1/background-budget',
     '/v1/model-usage/operations',
     '/v1/model-usage/prompt-settings',

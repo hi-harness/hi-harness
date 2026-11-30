@@ -33,6 +33,10 @@ export interface RuntimeHost {
 }
 
 export interface RuntimeProfileConfiguration extends RuntimeProfile {
+  /** Set by the built-in desktop Codex assembly for its unqualified connection. */
+  desktopDefaultConnection?: boolean;
+  /** SDK tool calls on the built-in local connections carry their owning binding. */
+  boundToolOrigin?: boolean;
   /** Trusted, stateless inference supplied by the distribution for this Profile. */
   inference?: {
     models?(context: RequestContext): Promise<readonly import('@hh/contracts').RuntimeModel[]>;
@@ -72,13 +76,23 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
       input: Parameters<ConfiguredRuntimeHost['complete']>[2],
     ): Promise<string>;
   };
-  create(input: {
-    context: RequestContext;
-    nativeSession: boolean;
-    extension: import('@hh/harness-adapter').Extension;
-    model?: import('@hh/harness-adapter').CustomModel;
-    bridge(): Promise<import('@hh/harness-adapter').ExtensionBridge>;
-  }): Promise<{ harness: import('@hh/harness-adapter').Harness; close(): Promise<void> }>;
+  create(
+    input: {
+      context: RequestContext;
+      nativeSession: boolean;
+      model?: import('@hh/harness-adapter').CustomModel;
+      onConnectionLost?(): void;
+      onConnectionRestored?(): void;
+      bridge(): Promise<import('@hh/harness-adapter').ExtensionBridge>;
+    } & (
+      | { extension: import('@hh/harness-adapter').Extension; startup?: never }
+      | {
+          /** The trusted default Codex factory opens the child while Host prepares its extension. */
+          extension?: never;
+          startup: { attemptId: string; startedAt: number };
+        }
+    ),
+  ): Promise<{ harness: import('@hh/harness-adapter').Harness; close(): Promise<void> }>;
 }
 export interface RuntimeSubagentActivity {
   profileId: string;
@@ -112,6 +126,11 @@ export interface RuntimeHostOptions {
   ) => void;
   registry?: import('@hh/plugin-sdk').PluginRegistry;
   tools: import('@hh/contracts').ToolService;
+  invokeBoundTool?(
+    context: RequestContext,
+    invocation: import('@hh/contracts').ToolInvocation,
+    origin: import('@hh/contracts').ToolOrigin | null,
+  ): Promise<import('@hh/contracts').ToolResult>;
   systemPrompt: string;
   computerUseAccess?: import('@hh/policy').ComputerUseAccess;
   onHook?: (
@@ -180,6 +199,21 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
   /** Register a trusted host-owned profile without restarting conversations. */
   registerProfile(profile: RuntimeProfileConfiguration): void;
   list(context: RequestContext): RuntimeProfile[];
+  /** Cached desktop status. Undefined means the profile follows ordinary readiness checks. */
+  desktopDefaultStatus?(
+    context: RequestContext,
+    profileId: string,
+  ): import('@hh/contracts').ChatProfile | undefined;
+  startDesktopDefault?(
+    context: RequestContext,
+    profileId: string,
+    retry: boolean,
+  ): Promise<import('@hh/contracts').ChatProfile>;
+  boundSessionAdapter?(
+    context: RequestContext,
+    profileId: string,
+    runtimeSessionId: string,
+  ): RuntimeAdapter | undefined;
   computerUseApps(context: RequestContext): Promise<import('@hh/contracts').ComputerUseAppGrant[]>;
   revokeComputerUseApp(context: RequestContext, id: string): Promise<void>;
   /** Resolve a managed SDK/native session only while its current product Run is executing. */
