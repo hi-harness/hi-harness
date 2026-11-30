@@ -54,6 +54,8 @@ export type CodexStartupEvent = {
   signal?: NodeJS.Signals | null;
   stdoutBytes?: number;
   stderrBytes?: number;
+  transportGeneration?: number;
+  transportElapsedMs?: number;
   version?: string;
 };
 
@@ -91,6 +93,9 @@ export interface CodexOptions {
   onModelDiscovery?: (timing: { readyMs: number; rpcMs: number; pages: number }) => void;
   /** Host notification that this connection can no longer be used. */
   onConnectionLost?: () => void;
+  /** Reopen the transport in place and attach owned durable threads before their next turn. */
+  reconnectOnDisconnect?: boolean;
+  onConnectionRestored?: () => void;
   onStartup?: (event: CodexStartupEvent) => void;
   /** Per-process `-c key=value` overrides; values are TOML literals. Leaves config.toml untouched. */
   config?: Readonly<Record<string, string | number | boolean>>;

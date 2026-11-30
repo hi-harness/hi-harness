@@ -244,8 +244,24 @@ export class CodexDriver implements DriverPort {
     modelSelection: true,
     permission: true,
   };
-  private readonly rpc: Rpc;
-  private readonly ready: Promise<unknown>;
+  private transport: { rpc: Rpc; ready: Promise<void> };
+  private reconnecting: Promise<void> | undefined;
+  private transportGeneration = 0;
+  private readonly attachments = new Map<
+    string,
+    {
+      snapshot: Snapshot;
+      rpc: Rpc;
+      pending?: Promise<void>;
+    }
+  >();
+  private readonly subagents = new Set<Parameters<Rpc['listen']>[0]>();
+  private get rpc() {
+    return this.transport.rpc;
+  }
+  private get ready() {
+    return this.transport.ready;
+  }
   private version: string | null = null;
   private disposed = false;
   private disposing?: Promise<void>;
@@ -253,6 +269,7 @@ export class CodexDriver implements DriverPort {
     string,
     {
       id: string;
+      rpc: Rpc;
       interrupted: boolean;
       changes: Map<string, Json>;
       appApprovals: Map<string, Promise<ApprovalDecision>>;
@@ -268,6 +285,12 @@ export class CodexDriver implements DriverPort {
     this.custom = customModels(options.customModels);
     if (this.custom.some((model) => model.protocol !== 'responses'))
       throw new Error('Codex custom models require the Responses protocol');
+    this.transport = this.openTransport();
+  }
+  private openTransport() {
+    const options = this.options;
+    const transportGeneration = ++this.transportGeneration;
+    const startedAt = performance.now();
     const config: Record<string, string | number | boolean> = {
       'features.default_mode_request_user_input': true,
       ...(!options.preserveNativeSession && options.networkAccess !== false
@@ -303,7 +326,7 @@ export class CodexDriver implements DriverPort {
       }
     }
     let borrowedLogin: ChatgptLogin | undefined;
-    this.rpc = new Rpc(
+    const rpc = new Rpc(
       options.command ?? 'codex',
       [
         ...(options.commandArgs ?? []),
@@ -449,19 +472,25 @@ export class CodexDriver implements DriverPort {
       options.onStartup
         ? (event) => {
             try {
-              options.onStartup!(event);
+              options.onStartup!({
+                ...event,
+                transportGeneration,
+                transportElapsedMs: Math.round(performance.now() - startedAt),
+              });
             } catch {
               // Optional diagnostics must not change native startup or cleanup.
             }
           }
         : undefined,
     );
-    this.rpc.onExit(() => {
+    rpc.onExit(() => {
       if (this.disposed) return;
-      this.disposed = true;
       options.onConnectionLost?.();
     });
-    this.ready = this.rpc
+    rpc.listen((message) => {
+      for (const listener of this.subagents) listener(message);
+    });
+    const ready = rpc
       .request<{ userAgent?: string }>('initialize', {
         clientInfo: {
           name: options.preserveNativeSession ? 'hh-sidechat' : 'harness-adapter',
@@ -470,48 +499,129 @@ export class CodexDriver implements DriverPort {
         capabilities: { experimentalApi: true },
       })
       .then(async (hello) => {
-        this.rpc.startup('initialize_reply');
+        rpc.startup('initialize_reply');
         this.version =
           hello.userAgent?.match(
             /(?:codex[^/]*\/|codex[^0-9]*)([0-9]+\.[0-9]+\.[0-9]+[^ ]*)/i,
           )?.[1] ?? null;
-        this.rpc.notify('initialized');
-        this.rpc.startup('initialized_sent');
-        if (options.readChatgptLogin) this.rpc.startup('login_read_started');
+        rpc.notify('initialized');
+        rpc.startup('initialized_sent');
+        if (options.readChatgptLogin) rpc.startup('login_read_started');
         const login = await options.readChatgptLogin?.();
         if (options.readChatgptLogin)
-          this.rpc.startup('login_read_finished', { outcome: login ? 'available' : 'absent' });
+          rpc.startup('login_read_finished', { outcome: login ? 'available' : 'absent' });
         if (options.modelProvider && options.modelProvider !== 'openai') return;
         if (!login) return;
-        this.rpc.startup('login_attach_started');
+        rpc.startup('login_attach_started');
         try {
           // An isolated home may contain a token snapshot for child CLIs. Always
           // attach the host's current login so refresh requests return to the host.
-          await this.rpc.request(
-            'account/login/start',
-            { type: 'chatgptAuthTokens', ...login },
-            5_000,
-          );
+          await rpc.request('account/login/start', { type: 'chatgptAuthTokens', ...login }, 5_000);
           borrowedLogin = login;
-          this.rpc.startup('login_attach_finished', { outcome: 'accepted' });
+          rpc.startup('login_attach_finished', { outcome: 'accepted' });
         } catch (error) {
           // Older Codex versions may reject external tokens. Keep native sign-in available.
-          this.rpc.startup('login_attach_finished', { outcome: startupFailure(error) });
+          rpc.startup('login_attach_finished', { outcome: startupFailure(error) });
         }
       })
       .then(
         () => {
-          if (this.disposed) return;
+          if (this.disposed || rpc.closed) return;
           const version = this.version?.match(/^\d{1,4}\.\d{1,4}\.\d{1,4}/)?.[0];
-          this.rpc.startup('driver_ready', version ? { version } : {});
+          rpc.startup('driver_ready', version ? { version } : {});
         },
         (error: unknown) => {
-          this.rpc.startup('driver_failed', { outcome: startupFailure(error) });
+          rpc.startup('driver_failed', { outcome: startupFailure(error) });
           throw error;
         },
       );
     // A constructor can be followed by an awaited method without unhandled rejection.
-    void this.ready.catch(() => {});
+    void ready.catch(() => {});
+    return { rpc, ready };
+  }
+  async reconnect(): Promise<HarnessInfo> {
+    if (!this.options.reconnectOnDisconnect || this.disposed)
+      throw new Error('Codex reconnect unavailable');
+    if (this.reconnecting) await this.reconnecting;
+    else if (this.rpc.closed) {
+      const previous = this.rpc;
+      const work = (async () => {
+        await previous.dispose();
+        if (this.disposed) throw new Error('Codex disposed');
+        this.transport = this.openTransport();
+        const { rpc, ready } = this.transport;
+        const timeout = AbortSignal.timeout(40_000);
+        let onTimeout: () => void;
+        try {
+          await Promise.race([
+            ready,
+            new Promise<never>((_, reject) => {
+              onTimeout = () => reject(new NativeRpcDeadlineError());
+              timeout.addEventListener('abort', onTimeout, { once: true });
+            }),
+          ]);
+          if (rpc.closed) throw new Error('Codex transport closed');
+          this.options.onConnectionRestored?.();
+        } catch (error) {
+          if (timeout.aborted) rpc.startup('driver_failed', { outcome: 'deadline' });
+          await rpc.dispose();
+          throw error;
+        } finally {
+          timeout.removeEventListener('abort', onTimeout!);
+        }
+      })();
+      this.reconnecting = work;
+      try {
+        await work;
+      } finally {
+        this.reconnecting = undefined;
+      }
+    }
+    return this.describe();
+  }
+
+  private async connected(): Promise<Rpc> {
+    if (this.disposed) throw new Error('Codex disposed');
+    if (this.options.reconnectOnDisconnect && (this.reconnecting || this.rpc.closed))
+      await this.reconnect();
+    const { rpc, ready } = this.transport;
+    await ready;
+    return rpc;
+  }
+
+  private rememberThread(id: string, snapshot: Snapshot, rpc: Rpc) {
+    if (this.options.reconnectOnDisconnect)
+      this.attachments.set(id, { snapshot: structuredClone(snapshot), rpc });
+  }
+
+  private async attachThread(id: string, rpc: Rpc): Promise<void> {
+    const entry = this.attachments.get(id);
+    if (!entry || entry.rpc === rpc) return;
+    const pending = (entry.pending ??= (async () => {
+      const snapshot = entry.snapshot;
+      const result = await rpc.request<{ thread: { id: string } }>('thread/resume', {
+        ...this.settings(snapshot),
+        ...(await this.shellConfiguration(
+          snapshot.cwd ?? this.options.cwd,
+          undefined,
+          snapshot.env,
+        )),
+        threadId: id,
+      });
+      if (result.thread.id !== id) throw new Error('Native resume identity mismatch');
+      entry.rpc = rpc;
+    })());
+    try {
+      await pending;
+    } finally {
+      if (entry.pending === pending) delete entry.pending;
+    }
+  }
+
+  async prepareRun(id: string): Promise<void> {
+    if (!this.options.reconnectOnDisconnect) return;
+    const rpc = await this.connected();
+    await this.attachThread(id, rpc);
   }
   /** Per-session permission overrides the profile defaults; omission keeps them. */
   private permission(mode: Snapshot['permission']) {
@@ -602,7 +712,7 @@ export class CodexDriver implements DriverPort {
   }
   async listModels(): Promise<readonly HarnessModel[]> {
     const started = performance.now();
-    await this.ready;
+    const rpc = await this.connected();
     const readyMs = performance.now() - started;
     let rpcMs = 0;
     let pages = 0;
@@ -611,7 +721,7 @@ export class CodexDriver implements DriverPort {
     let cursor: string | undefined;
     do {
       const rpcStarted = performance.now();
-      const result = await this.rpc.request<{
+      const result = await rpc.request<{
         data: {
           model: string;
           displayName: string;
@@ -652,7 +762,7 @@ export class CodexDriver implements DriverPort {
     } while (cursor);
     this.options.onModelDiscovery?.({ readyMs, rpcMs, pages });
     if (models.length) {
-      const account = await this.rpc
+      const account = await rpc
         .request<{
           account: unknown;
           requiresOpenaiAuth: boolean;
@@ -759,7 +869,7 @@ export class CodexDriver implements DriverPort {
     return {
       name: this.name,
       version: this.version,
-      availability: available && !this.disposed ? 'ready' : 'unavailable',
+      availability: available && !this.disposed && !this.rpc.closed ? 'ready' : 'unavailable',
       capabilities: {
         ...this.capabilities,
         interrupt: true,
@@ -774,7 +884,7 @@ export class CodexDriver implements DriverPort {
     if (!run || run.id !== nativeRunId) throw new Error('Native run not active');
     if (run.interrupted) return;
     try {
-      await this.rpc.request('turn/interrupt', { threadId: nativeSessionId, turnId: nativeRunId });
+      await run.rpc.request('turn/interrupt', { threadId: nativeSessionId, turnId: nativeRunId });
       run.interrupted = true;
     } catch (error) {
       run.unknown();
@@ -793,7 +903,7 @@ export class CodexDriver implements DriverPort {
         disposition: 'next-turn',
         reason: 'run_not_active',
       };
-    const receipt = await this.rpc.request<{ turnId: string }>('turn/steer', {
+    const receipt = await run.rpc.request<{ turnId: string }>('turn/steer', {
       threadId: nativeSessionId,
       expectedTurnId: nativeRunId,
       input: [{ type: 'text', text: input }],
@@ -820,6 +930,11 @@ export class CodexDriver implements DriverPort {
     const next = model?.id ?? current.defaultModel;
     if (!next) throw new Error('Native default model unavailable');
     current.model = next;
+    const attachment = this.attachments.get(nativeId);
+    if (attachment) {
+      if (model) attachment.snapshot.model = structuredClone(model);
+      else delete attachment.snapshot.model;
+    }
   }
   private historyClient?: ReturnType<typeof codexHistoryProtocol>;
   private nativeHistory() {
@@ -954,8 +1069,8 @@ export class CodexDriver implements DriverPort {
     }
   }
   async create(snapshot: Snapshot): Promise<string> {
-    await this.ready;
-    const result = await this.rpc.request<{ thread: { id: string } } & NativeThreadSettings>(
+    const rpc = await this.connected();
+    const result = await rpc.request<{ thread: { id: string } } & NativeThreadSettings>(
       'thread/start',
       {
         ...this.settings(snapshot),
@@ -976,15 +1091,17 @@ export class CodexDriver implements DriverPort {
       defaultModel: this.options.model ?? (snapshot.model ? undefined : result.model),
       provider: snapshot.model?.provider ?? this.options.modelProvider,
     });
+    this.rememberThread(result.thread.id, snapshot, rpc);
     return result.thread.id;
   }
   async fork(nativeId: string, snapshot: Snapshot): Promise<string> {
-    await this.ready;
+    const rpc = await this.connected();
+    await this.attachThread(nativeId, rpc);
     const settings = this.settings(snapshot);
     delete settings.dynamicTools;
     delete settings.allowProviderModelFallback;
     if (snapshot.cwd === undefined) delete settings.cwd;
-    const result = await this.rpc.request<{ thread: { id: string } } & NativeThreadSettings>(
+    const result = await rpc.request<{ thread: { id: string } } & NativeThreadSettings>(
       'thread/fork',
       {
         ...settings,
@@ -1010,6 +1127,7 @@ export class CodexDriver implements DriverPort {
       defaultModel: this.options.model ?? (snapshot.model ? undefined : result.model),
       provider: snapshot.model?.provider ?? this.options.modelProvider,
     });
+    this.rememberThread(result.thread.id, snapshot, rpc);
     return result.thread.id;
   }
   async readSessionTools(nativeId: string): Promise<Snapshot['tools'] | undefined> {
@@ -1091,18 +1209,18 @@ export class CodexDriver implements DriverPort {
     if (nativeId !== version) throw new Error('Native session identity mismatch');
   }
   async resume(nativeId: string, snapshot: Snapshot): Promise<void> {
-    await this.ready;
+    const rpc = await this.connected();
     const prepared = this.preparedNativeThreads.get(nativeId);
     if (prepared && snapshot.env) {
       // Naming a new sidechat persists its empty history before the host attaches it.
       // Verify persistence before releasing the only writer; resume ignores config
       // on a loaded thread, but an unnamed, unsaved thread cannot be resumed at all.
-      await this.rpc.request('thread/read', { threadId: nativeId, includeTurns: true });
-      await this.rpc.request('thread/unsubscribe', { threadId: nativeId });
+      await rpc.request('thread/read', { threadId: nativeId, includeTurns: true });
+      await rpc.request('thread/unsubscribe', { threadId: nativeId });
     }
     const result =
       (snapshot.env ? undefined : prepared) ??
-      (await this.rpc.request<{ thread: { id: string } } & NativeThreadSettings>('thread/resume', {
+      (await rpc.request<{ thread: { id: string } } & NativeThreadSettings>('thread/resume', {
         ...(!this.options.preserveNativeSession ? this.settings(snapshot) : {}),
         ...(await this.shellConfiguration(
           snapshot.cwd ?? this.options.cwd,
@@ -1129,9 +1247,11 @@ export class CodexDriver implements DriverPort {
             provider: snapshot.model?.provider ?? this.options.modelProvider,
           },
     );
+    this.rememberThread(nativeId, snapshot, rpc);
   }
   async setSystemPrompt(nativeId: string, systemPrompt: string): Promise<void> {
-    await this.ready;
+    const rpc = await this.connected();
+    await this.attachThread(nativeId, rpc);
     const shell = await this.shellConfiguration(
       this.options.cwd,
       nativeId,
@@ -1139,27 +1259,33 @@ export class CodexDriver implements DriverPort {
     );
     // Codex ignores baseInstructions on thread/resume for a thread still loaded in the
     // app-server; unsubscribe first so resume rebuilds from the rollout with the new value.
-    await this.rpc.request('thread/unsubscribe', { threadId: nativeId });
-    const result = await this.rpc.request<{ thread: { id: string } }>('thread/resume', {
+    await rpc.request('thread/unsubscribe', { threadId: nativeId });
+    const result = await rpc.request<{ thread: { id: string } }>('thread/resume', {
       threadId: nativeId,
       baseInstructions: systemPrompt || null,
       ...shell,
     });
     if (result.thread.id !== nativeId) throw new Error('Native prompt update identity mismatch');
+    const attachment = this.attachments.get(nativeId);
+    if (attachment) attachment.snapshot.systemPrompt = systemPrompt;
   }
   async close(nativeId: string): Promise<void> {
-    await this.ready;
-    await this.rpc.request('thread/unsubscribe', { threadId: nativeId });
+    const attachment = this.attachments.get(nativeId);
+    if (!attachment || (attachment.rpc === this.rpc && !this.rpc.closed)) {
+      await this.ready;
+      await this.rpc.request('thread/unsubscribe', { threadId: nativeId });
+    }
+    this.attachments.delete(nativeId);
     this.sessionSettings.delete(nativeId);
   }
   reconcilePersisted(nativeId: string, runId: string): Promise<RunResult> {
     return this.reconcile(nativeId, runId);
   }
   async reconcile(nativeId: string, runId: string): Promise<RunResult> {
-    await this.ready;
     const unknown: RunResult = { nativeId: runId, status: 'unknown', text: '' };
     try {
-      const result = await this.rpc.request<{
+      const rpc = await this.connected();
+      const result = await rpc.request<{
         thread: {
           id: string;
           turns: {
@@ -1202,7 +1328,8 @@ export class CodexDriver implements DriverPort {
     signal?: AbortSignal,
     execution?: DriverExecution,
   ): Promise<RunResult> {
-    await this.ready;
+    const { rpc, ready } = this.transport;
+    await ready;
     signal?.throwIfAborted();
     if (this.tools.has(nativeId)) throw new Error('Native session busy');
     this.tools.set(nativeId, callTool);
@@ -1214,6 +1341,7 @@ export class CodexDriver implements DriverPort {
     let accepted = false;
     const active = {
       id: '',
+      rpc,
       interrupted: false,
       changes: new Map<string, Json>(),
       appApprovals: new Map<string, Promise<ApprovalDecision>>(),
@@ -1248,8 +1376,8 @@ export class CodexDriver implements DriverPort {
     });
     const unknown = (failureReason: RunFailureReason = 'runtime_timeout') =>
       settle({ nativeId: turnId, status: 'unknown', text, failureReason });
-    const stopExit = this.rpc.onExit(() => unknown('runtime_connection_lost'));
-    const stop = this.rpc.listen((message) => {
+    const stopExit = rpc.onExit(() => unknown('runtime_connection_lost'));
+    const stop = rpc.listen((message) => {
       const p = message.params;
       if (p?.threadId !== nativeId) return;
       if (typeof p.turnId === 'string' && active.id && p.turnId !== active.id) return;
@@ -1404,7 +1532,7 @@ export class CodexDriver implements DriverPort {
     timer = setTimeout(unknown, remainingMs);
     try {
       const settings = this.sessionSettings.get(nativeId);
-      const dispatch = this.rpc
+      const dispatch = rpc
         .request<{ turn: { id: string } }>('turn/start', {
           threadId: nativeId,
           input: [{ type: 'text', text: input }],
@@ -1448,7 +1576,7 @@ export class CodexDriver implements DriverPort {
     }
   }
   subscribeSubagents(listener: (activity: SubagentActivity) => void): () => void {
-    return this.rpc.listen((message) => {
+    const receive: Parameters<Rpc['listen']>[0] = (message) => {
       if (message.method !== 'item/completed') return;
       const p = message.params;
       const item = p?.item as Record<string, unknown> | undefined;
@@ -1466,14 +1594,18 @@ export class CodexDriver implements DriverPort {
         activityId: item.id,
         kind: item.kind as SubagentActivity['kind'],
       });
-    });
+    };
+    this.subagents.add(receive);
+    return () => {
+      this.subagents.delete(receive);
+    };
   }
 
   async readSubagentResult(nativeThreadId: string): Promise<RunResult | null> {
-    await this.ready;
+    const rpc = await this.connected();
     // Read persisted history without resuming the child or generating a model turn.
-    await this.rpc.request('thread/read', { threadId: nativeThreadId, includeTurns: false });
-    const page = await this.rpc.request<{
+    await rpc.request('thread/read', { threadId: nativeThreadId, includeTurns: false });
+    const page = await rpc.request<{
       data: { id: string; status: string; items: { type: string; text?: string }[] }[];
     }>('thread/turns/list', {
       threadId: nativeThreadId,

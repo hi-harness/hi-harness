@@ -82,6 +82,7 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
       nativeSession: boolean;
       model?: import('@hh/harness-adapter').CustomModel;
       onConnectionLost?(): void;
+      onConnectionRestored?(): void;
       bridge(): Promise<import('@hh/harness-adapter').ExtensionBridge>;
     } & (
       | { extension: import('@hh/harness-adapter').Extension; startup?: never }

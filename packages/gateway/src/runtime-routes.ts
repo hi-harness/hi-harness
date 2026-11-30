@@ -18,11 +18,12 @@ import {
   type Task,
 } from '@hh/contracts';
 import type { GatewayServices } from './ports.js';
+import type { GatewayRequest } from './nest-context.js';
 export async function routeRuntime(
   services: GatewayServices,
   context: RequestContext,
   url: URL,
-  request: IncomingMessage,
+  request: GatewayRequest,
   response: ServerResponse,
   body: (r: IncomingMessage) => Promise<JsonValue>,
 ): Promise<boolean> {
@@ -890,7 +891,13 @@ export async function routeRuntime(
     const value = await input();
     if (Object.keys(value).length !== 1 || typeof value.retry !== 'boolean')
       throw new ChannelError('invalid_input');
-    send(await services.runtimes.startDesktopDefault(context, 'codex', value.retry));
+    const profile = await services.runtimes.startDesktopDefault(context, 'codex', value.retry);
+    request.runtimeConnection = {
+      trigger: value.retry ? 'retry' : 'activation',
+      outcome: profile.recovering ? 'recovering' : profile.availability,
+      ...(profile.connectionFailure ? { failureCode: profile.connectionFailure } : {}),
+    };
+    send(profile);
     return true;
   }
   if (url.pathname === '/v1/conversations/main' && request.method === 'GET') {

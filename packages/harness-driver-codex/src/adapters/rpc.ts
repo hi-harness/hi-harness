@@ -42,6 +42,7 @@ export class Rpc {
   private readonly exits = new Set<() => void>();
   private sequence = 0;
   private stopped = false;
+  private disposing?: Promise<void>;
   private stdoutBytes = 0;
   private stderrBytes = 0;
   constructor(
@@ -64,6 +65,7 @@ export class Rpc {
     } else this.child.stderr.resume();
     const lines = createInterface({ input: this.child.stdout });
     lines.on('line', (line) => {
+      if (this.stopped) return;
       let message: Message;
       try {
         const parsed: unknown = JSON.parse(line);
@@ -137,8 +139,9 @@ export class Rpc {
     });
   }
   private fail(reason: string, outcome: NonNullable<CodexStartupEvent['outcome']>): void {
-    if (!this.stopped) this.startup('transport_closed', { outcome });
+    if (this.stopped) return;
     this.stopped = true;
+    this.startup('transport_closed', { outcome });
     for (const request of this.pending.values()) {
       clearTimeout(request.timer);
       // 只附带协议定位和生命周期信息，不暴露命令参数、RPC 正文或原生 stderr。
@@ -200,7 +203,13 @@ export class Rpc {
       this.exits.delete(listener);
     };
   }
-  async dispose(): Promise<void> {
+  get closed(): boolean {
+    return this.stopped;
+  }
+  dispose(): Promise<void> {
+    return (this.disposing ??= this.disposeChild());
+  }
+  private async disposeChild(): Promise<void> {
     if (!this.child.pid || this.child.exitCode !== null || this.child.signalCode) return;
     this.fail('宿主主动释放连接', 'host_close');
     this.child.kill('SIGTERM');

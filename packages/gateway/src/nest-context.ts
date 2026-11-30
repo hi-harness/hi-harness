@@ -9,6 +9,12 @@ export interface GatewayRequest extends IncomingMessage {
   requestId: string;
   context: RequestContext;
   httpError?: unknown;
+  httpErrorCode?: string;
+  runtimeConnection?: {
+    trigger: 'activation' | 'retry';
+    outcome: 'ready' | 'recovering' | 'unavailable';
+    failureCode?: import('@hh/contracts').ChatProfile['connectionFailure'];
+  };
 }
 
 /** Authentication supplies identity; correlation is owned by the network entry point. */

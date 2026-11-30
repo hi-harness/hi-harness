@@ -133,10 +133,13 @@ test(
     const runtimeFile = join(root, 'runtimes.json');
     await writeFile(rpcFile, codexAppServer);
     await writeFile(logFile, '');
+    const access = [];
     configureLogging({
       sink(line) {
         if (line.includes('"event":"runtime.codex.default_startup"'))
           appendFileSync(runtimeLog, line + '\n');
+        if (line.includes('"event":"http.request"'))
+          access.push(JSON.parse(line.slice(line.indexOf('[{') + 1, -1)));
       },
     });
     t.after(resetLogging);
@@ -198,6 +201,7 @@ test(
     assembled = await assembleRuntime(storage, owner, runtimeFile, {
       storage,
       sharedProfiles: true,
+      desktopDefaultCodex: true,
       conversationModelUpgrade: {
         id: 'fixture-upgrade',
         matches: (model) => model.id === 'legacy-model',
@@ -340,7 +344,19 @@ test(
       { timeout: 5000, interval: 25 },
     );
 
-    assert.equal((await activation).availability, 'unavailable');
+    const failedActivation = await activation;
+    assert.equal(failedActivation.availability, 'unavailable');
+    assert.equal(failedActivation.connectionFailure, 'driver_unavailable');
+    assert.ok(
+      access.some(
+        (entry) =>
+          entry.route === '/v1/runtime-profiles/codex/default-connection' &&
+          entry.connectionTrigger === 'activation' &&
+          entry.connectionOutcome === 'unavailable' &&
+          entry.connectionFailure === 'driver_unavailable' &&
+          entry.rtMs >= 0,
+      ),
+    );
     assert.equal((await strongCheck)[0].availability, 'unavailable');
     assert.equal((await client.profiles(undefined, true))[0].recovering, undefined);
     const retries = [client.startDesktopDefault(true), client.startDesktopDefault(true)];
@@ -583,15 +599,283 @@ test('the default child starts during catalog preparation and shutdown can aband
   const start = host.startDesktopDefault(owner, 'codex', false);
   await firstSpawn.promise;
   await firstDescribe.promise;
+  const pendingRead = assert.rejects(host.readSubagentResult(owner, 'codex', 'child'));
   assert.equal(host.desktopDefaultStatus(owner, 'codex').recovering, true);
   assert.equal(mounts, 0);
   await host.release(owner, 'codex');
   assert.equal(closed, 1);
   assert.equal((await start).availability, 'unavailable');
+  await pendingRead;
   const retry = host.startDesktopDefault(owner, 'codex', true);
   await secondSpawn.promise;
   catalog.resolve([]);
   assert.equal((await retry).availability, 'ready');
   assert.equal(opened, 2);
   assert.equal(mounts, 1);
+});
+
+test(
+  'old catalog probes on cold start and an existing chat keeps its thread across Codex reconnects',
+  { timeout: 30_000 },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'hh-desktop-reconnect-'));
+    const rpcFile = join(root, 'codex.mjs');
+    const rpcLog = join(root, 'rpc.jsonl');
+    const runtimeFile = join(root, 'runtimes.json');
+    await writeFile(rpcLog, '');
+    await writeFile(
+      rpcFile,
+      String.raw`
+import { appendFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const log = process.argv[2];
+let thread;
+let count = 0;
+const send = (message) => console.log(JSON.stringify(message));
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params } = JSON.parse(line);
+  const reply = (result) => send({ id, result });
+  if (id === undefined) return;
+  const input = params.input?.[0]?.text;
+  const turnLabel = typeof input === 'string' ? [...input.matchAll(/Reply to (first|second|third)/g)].at(-1)?.[1] : undefined;
+  appendFileSync(log, JSON.stringify({ pid: process.pid, method, thread: params.threadId, turnLabel }) + '\n');
+  switch (method) {
+    case 'initialize': return reply({ userAgent: 'codex/0.171.0' });
+    case 'model/list': return reply({ data: [{ model: 'fixture', displayName: 'Fixture', isDefault: true }] });
+    case 'account/read': return reply({ requiresOpenaiAuth: false });
+    case 'config/read': return reply({ config: { model: 'fixture' } });
+    case 'thread/start':
+      thread = 'fixture-thread';
+      return reply({ thread: { id: thread }, model: 'fixture' });
+    case 'thread/resume':
+      thread = params.threadId;
+      return reply({ thread: { id: thread }, model: 'fixture' });
+    case 'thread/read':
+      return reply({ thread: { id: params.threadId, cwd: process.cwd(), status: { type: 'idle' }, turns: [] } });
+    case 'turn/start': {
+      if (thread !== params.threadId) throw new Error('Thread was not attached to this process');
+      const turnId = String(process.pid) + '-' + ++count;
+      reply({ turn: { id: turnId } });
+      send({ method: 'turn/started', params: { threadId: thread, turn: { id: turnId } } });
+      send({ method: 'item/completed', params: { threadId: thread, turnId, item: { type: 'agentMessage', id: turnId, text: 'fixture answer' } } });
+      return send({ method: 'turn/completed', params: { threadId: thread, turn: { id: turnId, status: 'completed' } } });
+    }
+    default: return reply({});
+  }
+});
+`,
+    );
+    await writeFile(
+      runtimeFile,
+      JSON.stringify({
+        profiles: [
+          {
+            profileId: 'codex',
+            kind: 'codex',
+            cwd: root,
+            codexHome: root,
+            command: process.execPath,
+            commandArgs: [rpcFile, rpcLog],
+          },
+        ],
+      }),
+    );
+    const storage = await openSqliteStorage({ dataRoot: root });
+    let assembled;
+    let gateway;
+    const access = [];
+    configureLogging({
+      sink(line) {
+        if (line.includes('"event":"http.request"'))
+          access.push(JSON.parse(line.slice(line.indexOf('[{') + 1, -1)));
+      },
+    });
+    t.after(async () => {
+      resetLogging();
+      await gateway?.close();
+      await assembled?.close();
+      await storage.close();
+      await rm(root, { recursive: true, force: true });
+    });
+    assembled = await assembleRuntime(storage, owner, runtimeFile, {
+      storage,
+      sharedProfiles: true,
+      desktopDefaultCodex: true,
+    });
+    gateway = await startGateway(
+      { host: '127.0.0.1', port: 0 },
+      {
+        conversations: assembled.queue,
+        services: { conversations: assembled.conversations, runtimes: assembled.runtimes },
+        authenticate: async () => owner,
+        status: { protocolVersion: 1, persistence: 'sqlite', execution: 'external' },
+      },
+    );
+    const request = async (path, method = 'GET', body) => {
+      const response = await fetch(gateway.url + path, {
+        method,
+        headers: { authorization: 'Bearer desktop', 'content-type': 'application/json' },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(8_000),
+      });
+      assert.equal(response.status, 200);
+      return response.json();
+    };
+    const client = createChatClient({ request });
+    const events = async () =>
+      (await readFile(rpcLog, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
+    const defaultStatus = async () => (await client.profiles('codex', true))[0];
+    assert.equal((await defaultStatus()).availability, 'unavailable');
+    assert.deepEqual(await events(), []);
+    assert.equal((await client.profiles('codex'))[0].availability, 'ready');
+    const main = await client.main('codex');
+    const send = async (id) => {
+      let last;
+      await client.send(main.conversationId, 'Reply to ' + id, id);
+      return t
+        .waitFor(
+          async () => {
+            const chat = (last = await client.get(main.conversationId));
+            const message = chat.messages.find((message) => message.clientMessageId === id);
+            assert.ok(message?.runId);
+            const run = await client.run(main.conversationId, message.runId);
+            assert.equal(run.status, 'succeeded');
+            return chat;
+          },
+          { timeout: 5000, interval: 25 },
+        )
+        .catch(async (error) => {
+          throw new Error(
+            'Failed turn ' +
+              id +
+              ' (' +
+              last?.status +
+              '): ' +
+              JSON.stringify({
+                events: await events(),
+                messages: last?.messages.map(({ text, clientMessageId, runId }) => ({
+                  text,
+                  clientMessageId,
+                  runId,
+                })),
+              }),
+            { cause: error },
+          );
+        });
+    };
+    const stop = async () => {
+      const starts = (await events()).filter(({ method }) => method === 'initialize');
+      process.kill(starts.at(-1).pid, 'SIGTERM');
+      await t.waitFor(async () =>
+        assert.equal((await defaultStatus()).connectionFailure, 'transport_closed'),
+      );
+    };
+    const first = await send('first');
+    await stop();
+    const retries = await Promise.all([
+      client.startDesktopDefault(true),
+      client.startDesktopDefault(true),
+    ]);
+    assert.deepEqual(
+      retries.map(({ availability }) => availability),
+      ['ready', 'ready'],
+    );
+    const second = await send('second');
+    await stop();
+    const third = await send('third');
+    assert.equal(first.nativeSessionId, second.nativeSessionId);
+    assert.equal(first.nativeSessionId, third.nativeSessionId);
+    const recorded = await events();
+    assert.equal(recorded.filter(({ method }) => method === 'thread/start').length, 1);
+    const sends = recorded.filter(({ method, turnLabel }) => method === 'turn/start' && turnLabel);
+    assert.deepEqual(
+      [...new Set(sends.map(({ turnLabel }) => turnLabel))],
+      ['first', 'second', 'third'],
+    );
+    assert.equal(new Set(sends.map(({ pid }) => pid)).size, 3);
+    for (const { pid, thread } of sends.slice(1)) {
+      const attached = recorded.findIndex(
+        (entry) => entry.pid === pid && entry.method === 'thread/resume',
+      );
+      assert.ok(
+        attached >= 0 &&
+          attached <
+            recorded.findIndex((entry) => entry.pid === pid && entry.method === 'turn/start'),
+      );
+      assert.equal(recorded[attached].thread, thread);
+    }
+    const route = '/v1/runtime-profiles/codex/default-connection';
+    const invalid = await fetch(gateway.url + route, {
+      method: 'POST',
+      headers: { authorization: 'Bearer desktop', 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(invalid.status, 400);
+    const logs = access.filter((entry) => entry.route === route);
+    assert.equal(
+      logs.filter(
+        (entry) => entry.connectionTrigger === 'retry' && entry.connectionOutcome === 'ready',
+      ).length,
+      2,
+    );
+    assert.ok(logs.some((entry) => entry.status === 400 && entry.errorCode === 'invalid_input'));
+    assert.ok(logs.every((entry) => typeof entry.rtMs === 'number' && entry.rtMs >= 0));
+  },
+);
+
+test('a hung tool catalog times out, reaps its child, and lets retry use a fresh catalog', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { createRuntimeHost } = await import('../packages/runtime/dist/index.js');
+  const entered = Promise.withResolvers();
+  const unopenedCatalog = Promise.withResolvers();
+  let reads = 0;
+  let children = 0;
+  let reaped = 0;
+  const host = createRuntimeHost(
+    {
+      systemPrompt: '',
+      tools: { list: async () => (++reads === 1 ? unopenedCatalog.promise : []) },
+      async bindRuntime() {
+        return {
+          adapter: { capabilities: async () => ({ kind: 'codex' }) },
+          close: async () => {},
+        };
+      },
+    },
+    [
+      {
+        profileId: 'codex',
+        hostId: 'local',
+        kind: 'codex',
+        desktopDefaultConnection: true,
+        async create() {
+          assert.equal(children++, reaped);
+          return {
+            harness: {
+              async describe() {
+                entered.resolve();
+                return { availability: 'ready' };
+              },
+              mount() {},
+            },
+            async close() {
+              reaped++;
+            },
+          };
+        },
+      },
+    ],
+  );
+  t.after(async () => {
+    unopenedCatalog.resolve([]);
+    await host.close();
+  });
+  const activation = host.startDesktopDefault(owner, 'codex', false);
+  await entered.promise;
+  assert.equal(host.desktopDefaultStatus(owner, 'codex').recovering, true);
+  t.mock.timers.tick(40_000);
+  assert.equal((await activation).connectionFailure, 'startup_deadline');
+  assert.equal((await host.startDesktopDefault(owner, 'codex', true)).availability, 'ready');
+  assert.equal(children, 2);
+  assert.equal(reaped, 1);
 });

@@ -897,6 +897,7 @@ export function ChatView({
   const refreshVersion = useRef(0);
   const previousHarnessRevision = useRef(harnessRevision);
   const previousDefaultConnectionRevision = useRef(defaultConnectionRevision);
+  const pendingPiDefaultMigration = useRef(false);
   const profilesRequest = useRef<Promise<ChatProfile[]> | null>(null);
   const mounted = useRef(false);
   const subscription = useRef<ChatSubscription | undefined>(undefined);
@@ -1116,6 +1117,9 @@ export function ChatView({
                   setChat(snapshot);
                   setProfileId(snapshot.profileId);
                   restored = true;
+                  pendingPiDefaultMigration.current = Boolean(
+                    piDefaultMigrationKey && !localStorage.getItem(piDefaultMigrationKey),
+                  );
                 }
               }
               return conversation;
@@ -1126,9 +1130,11 @@ export function ChatView({
       if (view !== viewVersion.current) return;
       if (!chatRef.current) setSyncState('connected');
       setProfiles(items);
-      const initial = restored ? chatRef.current : null;
-      if (initial && piDefaultMigrationKey && !localStorage.getItem(piDefaultMigrationKey)) {
+      // Cached Codex readiness can arrive after the stored main chat was restored.
+      const initial = chatRef.current;
+      if (initial && piDefaultMigrationKey && pendingPiDefaultMigration.current) {
         if (!presentation?.isLegacyDefault(initial)) {
+          pendingPiDefaultMigration.current = false;
           localStorage.setItem(piDefaultMigrationKey, 'done');
         } else if (
           initial.status === 'idle' ||
@@ -1153,6 +1159,7 @@ export function ChatView({
             )
               return;
             if (chatRef.current?.profileId === codex.profileId) {
+              pendingPiDefaultMigration.current = false;
               localStorage.setItem(piDefaultMigrationKey, 'done');
               return;
             }

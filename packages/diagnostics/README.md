@@ -18,6 +18,6 @@ ZIP 固定包含 runtime.log、decisions.jsonl、executions.jsonl、manifest.jso
 
 用户主动上传反馈与本地导出使用相同的时间范围和诊断材料。开发者工具单独留存的 Prompt 和模型用量观察记录不进入反馈包或本地诊断包。需要导出已留存的 Prompt 时，使用开发者工具的本地导出入口。
 
-安装版内置 Codex 默认连接的启动记录通过现有 `runtime.log` 入包。按 `runtime.codex.default_startup` 和 `attemptId` 可串联工具目录、子进程启动、`initialize` 写入与响应、宿主登录读取与注入、连接就绪及回收。每个阶段使用同一尝试的单调时钟，附带固定结果类别、PID 和原生管道字节计数。记录不包含 RPC 正文、原生输出原文、命令参数或登录资料。
+安装版内置 Codex 默认连接的启动记录通过现有 `runtime.log` 入包。按 `runtime.codex.default_startup` 和 `attemptId` 可串联工具目录、子进程启动、`initialize` 写入与响应、宿主登录读取与注入、连接就绪及回收。每个阶段使用单调时钟，附带固定结果类别、PID、原生管道字节计数和传输代次。Gateway 对启动及重试请求记录路由、HTTP 状态、业务结果、稳定错误码及请求耗时；首个请求的 ID 可和 Runtime 的启动记录关联。记录不包含 RPC 正文、原生输出原文、命令参数或登录资料。
 
 自动诊断的发行接口为本包导出的 `DesktopDiagnosticReporter`，输入类型 `DesktopDiagnosticReport` 由 `@hh/contracts` 导出。文件 hook 需要按原账号、安装和事故 ID 幂等写入，详细报告可以升级同一文件。可选通知 hook 仅准备发送函数；普通通知的实际发送由 Runtime 在持久记录尝试后调用，本次明确无需通知返回 `null`，身份暂不可用返回 `undefined`。自动诊断与手动反馈分别注册。

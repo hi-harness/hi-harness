@@ -153,6 +153,7 @@ export async function assembleRuntime(
     onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
     onTaskChanged?(context: RequestContext, taskId: string): Promise<void>;
     sharedProfiles?: boolean;
+    desktopDefaultCodex?: boolean;
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
     createConversationIntegration?: import('../api.js').RuntimeServiceDependencies['createConversationIntegration'];
@@ -563,6 +564,7 @@ export async function assembleRuntime(
   let subagentResults: ReturnType<typeof createSubagentResults>;
   const log = createLogger('runtime-host');
   const runtimes = createRuntimeHost({
+    desktopDefaultCodex: integration?.desktopDefaultCodex === true,
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
     get sidechatToolNames() {
@@ -890,7 +892,12 @@ export async function assembleRuntime(
         await upgradeConversationModels(context);
         await bundle.conversations.resume(context);
         await outputs.resume(context);
-        await subagentResults.resume(context);
+        const recoveringSubagents = subagentResults.resume(context);
+        if (integration?.desktopDefaultCodex)
+          void recoveringSubagents.catch(() => {
+            log.warn('runtime.subagent_result_recovery_failed');
+          });
+        else await recoveringSubagents;
         await conversationIntegration?.resume(context);
       },
     },

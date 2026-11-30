@@ -37,8 +37,12 @@ interface RuntimeConnection {
 interface DesktopDefaultAttempt {
   ready: Promise<RuntimeConnection>;
   capabilities?: RuntimeCapabilities;
+  connected?: boolean;
+  connection?: RuntimeConnection;
+  recovery?: Promise<RuntimeConnection>;
   cleanup?: Promise<void>;
   failure?: unknown;
+  failureCode?: ChatProfile['connectionFailure'];
   retire(error: unknown): Promise<void>;
 }
 
@@ -48,6 +52,15 @@ interface DesktopDefaultStartup {
   signal: AbortSignal;
   ownResource(close: () => Promise<void>): void;
   onConnectionLost(): void;
+  onConnectionRestored(): void;
+}
+
+const desktopStartupTimeoutMs = 40_000;
+
+class DesktopStartupError extends Error {
+  constructor(readonly code: NonNullable<ChatProfile['connectionFailure']>) {
+    super(code);
+  }
 }
 
 const startupLog = createLogger('runtime-host');
@@ -218,7 +231,10 @@ export function createRuntimeHost(
             invoke,
           )
         : createExtension(trusted, invoke);
-    const preparing = prepareExtension();
+    const preparing = prepareExtension().catch((error: unknown) => {
+      if (!startup) throw error;
+      throw new DesktopStartupError('tool_catalog_failed');
+    });
     if (startup) {
       // The native child and tools have independent preparation. Own the child before
       // waiting for the catalog, which may outlive this startup attempt.
@@ -242,7 +258,12 @@ export function createRuntimeHost(
         ? { startup: { attemptId: startup.attemptId, startedAt: startup.startedAt } }
         : { extension: await preparing }),
       ...(selected ? { model: selected.model } : {}),
-      ...(startup ? { onConnectionLost: startup.onConnectionLost } : {}),
+      ...(startup
+        ? {
+            onConnectionLost: startup.onConnectionLost,
+            onConnectionRestored: startup.onConnectionRestored,
+          }
+        : {}),
       bridge: () => bridgeFor(trusted),
     });
     let disposal: Promise<void> | undefined;
@@ -259,7 +280,7 @@ export function createRuntimeHost(
         signal.addEventListener('abort', onAbort, { once: true });
       });
       const ready = sdk.describe().then((info) => {
-        if (info.availability !== 'ready') throw unavailable();
+        if (info.availability !== 'ready') throw new DesktopStartupError('driver_unavailable');
       });
       try {
         [extension] = await Promise.race([Promise.all([preparing, ready]), cancelled]);
@@ -330,11 +351,15 @@ export function createRuntimeHost(
     return {
       ...publicProfile(profile),
       desktopDefaultConnection: true,
-      ...(attempt?.capabilities
+      ...(attempt?.connected && attempt.capabilities
         ? { availability: 'ready', capabilities: attempt.capabilities }
         : {
             availability: 'unavailable',
-            ...(attempt && !attempt.cleanup ? { recovering: true } : {}),
+            ...(attempt && !attempt.cleanup && (!attempt.capabilities || attempt.recovery)
+              ? { recovering: true }
+              : attempt?.failureCode
+                ? { connectionFailure: attempt.failureCode }
+                : {}),
           }),
     };
   }
@@ -345,8 +370,30 @@ export function createRuntimeHost(
   ): Promise<RuntimeConnection> {
     const key = defaultKey(context, profile.profileId);
     const previous = desktopDefaults.get(key);
-    if (previous && !previous.cleanup) return previous.ready;
-    if (previous && trigger !== 'retry') return Promise.reject(previous.failure);
+    if (previous && !previous.cleanup) {
+      if (!previous.connection || previous.connected) return previous.ready;
+      if (previous.recovery) return previous.recovery;
+      const current = previous.connection;
+      const recovery = (async () => {
+        try {
+          if ((await current.harness.reconnect()).availability !== 'ready')
+            throw new DesktopStartupError('driver_unavailable');
+          if (previous.cleanup) throw unavailable();
+          previous.connected = true;
+          delete previous.failureCode;
+          return current;
+        } catch (error) {
+          previous.failureCode =
+            error instanceof DesktopStartupError ? error.code : 'driver_unavailable';
+          throw error;
+        } finally {
+          delete previous.recovery;
+        }
+      })();
+      previous.recovery = recovery;
+      return recovery;
+    }
+    if (previous && trigger === 'activation') return Promise.reject(previous.failure);
     const priorCleanup = previous?.cleanup;
     const trusted = structuredClone(context);
     const attemptId = randomUUID();
@@ -357,12 +404,15 @@ export function createRuntimeHost(
     ) =>
       startupLog.info('runtime.codex.default_startup', {
         attemptId,
+        requestId: trusted.requestId,
         phase,
+        ...((phase === 'retired' || phase === 'reap_failed') && attempt.failureCode
+          ? { failureCode: attempt.failureCode }
+          : {}),
         ...(phase === 'attempt_started' ? { trigger } : {}),
         ...(outcome ? { outcome } : {}),
         elapsedMs: Math.round(performance.now() - startedAt),
       });
-    mark('attempt_started');
     let resolveReady!: (connection: RuntimeConnection) => void;
     let rejectReady!: (error: unknown) => void;
     const ready = new Promise<RuntimeConnection>((resolve, reject) => {
@@ -372,9 +422,14 @@ export function createRuntimeHost(
     const controller = new AbortController();
     let closeResource: (() => Promise<void>) | undefined;
     let connection: RuntimeConnection | undefined;
-    let disconnected = false;
     const attempt: DesktopDefaultAttempt = { ready, retire };
+    mark('attempt_started');
     desktopDefaults.set(key, attempt);
+    const timeout = setTimeout(
+      () => retire(new DesktopStartupError('startup_deadline'), 'startup_failed'),
+      desktopStartupTimeoutMs,
+    );
+    timeout.unref();
     const work = (async () => {
       await priorCleanup;
       controller.signal.throwIfAborted();
@@ -387,14 +442,25 @@ export function createRuntimeHost(
           closeResource = close;
         },
         onConnectionLost() {
-          disconnected = true;
-          retire(unavailable(), 'transport_closed');
+          if (attempt.cleanup) return;
+          attempt.connected = false;
+          attempt.failureCode = 'transport_closed';
+          if (!attempt.connection)
+            retire(new DesktopStartupError('transport_closed'), 'transport_closed');
+        },
+        onConnectionRestored() {
+          if (attempt.cleanup || !attempt.connection) return;
+          attempt.connected = true;
+          delete attempt.failureCode;
         },
       });
       controller.signal.throwIfAborted();
       const capabilities = await connection.adapter.capabilities();
       controller.signal.throwIfAborted();
       attempt.capabilities = capabilities;
+      attempt.connection = connection;
+      attempt.connected = true;
+      clearTimeout(timeout);
       connections.set(key, attempt.ready);
       mark('ready');
       resolveReady(connection);
@@ -404,10 +470,14 @@ export function createRuntimeHost(
       outcome: 'host_close' | 'startup_failed' | 'transport_closed' = 'host_close',
     ): Promise<void> {
       if (attempt.cleanup) return attempt.cleanup;
-      const wasReady = attempt.capabilities !== undefined;
+      clearTimeout(timeout);
+      const wasReady = attempt.connection !== undefined;
       attempt.failure = error;
+      attempt.failureCode = error instanceof DesktopStartupError ? error.code : 'startup_failed';
       mark('retired', outcome);
       delete attempt.capabilities;
+      attempt.connected = false;
+      delete attempt.connection;
       if (connections.get(key) === attempt.ready) connections.delete(key);
       rejectReady(error);
       controller.abort(error);
@@ -418,20 +488,13 @@ export function createRuntimeHost(
         .catch(() => {})
         .then(async () => {
           await priorCleanup;
-          if (connection) {
-            try {
-              await connection.close();
-            } catch (error) {
-              if (!disconnected) throw error;
-              // The adapter may be unable to unsubscribe after a disconnect.
-              // Reopening still requires successful disposal of the native child.
-              await closeResource?.();
-            }
-          } else await closeResource?.();
+          if (connection) await connection.close();
+          else await closeResource?.();
         })
         .then(
           () => mark('reaped'),
           (error: unknown) => {
+            attempt.failureCode = 'cleanup_failed';
             mark('reap_failed');
             throw error;
           },
@@ -801,14 +864,7 @@ export function createRuntimeHost(
     registerProfile,
     async readSubagentResult(context, profileId, childThreadId) {
       const profile = authorized(context, profileId);
-      const key = connectionKey(context, profileId) + '\nnative';
-      let connection = connections.get(key);
-      if (!connection) {
-        connection = connect(key, context, profile);
-        connections.set(key, connection);
-        connection.catch(() => connections.delete(key));
-      }
-      return (await connection).harness.readSubagentResult(childThreadId);
+      return (await connectionFor(context, profile)).harness.readSubagentResult(childThreadId);
     },
     list(context) {
       assertDataScope(context.scope);
@@ -885,11 +941,6 @@ export function createRuntimeHost(
     },
     async capabilities(context, id) {
       const profile = authorized(context, id);
-      if (profile.desktopDefaultConnection) {
-        const attempt = desktopDefaults.get(defaultKey(context, id));
-        if (!attempt || attempt.cleanup) throw unavailable();
-        return (await attempt.ready).adapter.capabilities();
-      }
       return (await acquire(context, profile)).capabilities();
     },
     async models(context, id) {
@@ -915,9 +966,11 @@ export function createRuntimeHost(
     },
     async release(context, id) {
       const profile = authorized(context, id);
-      const retiring = profile.desktopDefaultConnection
-        ? desktopDefaults.get(defaultKey(context, id))?.retire(unavailable())
+      const desktopKey = defaultKey(context, id);
+      const attempt = profile.desktopDefaultConnection
+        ? desktopDefaults.get(desktopKey)
         : undefined;
+      const retiring = attempt?.retire(unavailable());
       const key = connectionKey(context, id);
       const reader = referenceReaders.get(key);
       referenceReaders.delete(key);
@@ -929,6 +982,8 @@ export function createRuntimeHost(
           connections.delete(key);
         }
       await retiring;
+      if (attempt && desktopDefaults.get(desktopKey) === attempt)
+        desktopDefaults.delete(desktopKey);
     },
     async close() {
       closed = true;

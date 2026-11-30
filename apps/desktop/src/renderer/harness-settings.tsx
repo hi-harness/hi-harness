@@ -309,7 +309,7 @@ export function HarnessSettingsPanel({
             setProfiles((current) => ({ ...current, [kind]: items }));
             setProfileErrors((current) => ({ ...current, [kind]: false }));
           });
-          if (items.some((item) => item.recovering))
+          if (items.some((item) => item.recovering || item.desktopDefaultConnection))
             timers.set(
               kind,
               setTimeout(() => load(kind), 3000),
@@ -319,6 +319,11 @@ export function HarnessSettingsPanel({
           if (!active) return;
           setProfiles((current) => ({ ...current, [kind]: current[kind] ?? null }));
           setProfileErrors((current) => ({ ...current, [kind]: true }));
+          if (selection.desktopMain && kind === 'codex')
+            timers.set(
+              kind,
+              setTimeout(() => load(kind), 3000),
+            );
         },
       );
     };

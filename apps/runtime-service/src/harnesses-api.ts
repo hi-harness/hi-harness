@@ -46,6 +46,7 @@ export interface RuntimeProfileConfiguration
 }
 export interface RuntimeHarnessOptions extends RuntimeHostOptions {
   profiles: readonly RuntimeProfileConfiguration[];
+  desktopDefaultCodex?: boolean;
   shellEnvironment?: (context: RequestContext) => ShellEnvironment;
   completeInference(
     harness: Harness,
