@@ -870,6 +870,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       if (message?.trim()) {
         const submitId = submit ? crypto.randomUUID() : undefined;
         setMainDraft((previous) => {
+          // Multiple actions compose one draft for the user to review and send.
           if (previous && !previous.conversationId)
             return {
               ...previous,

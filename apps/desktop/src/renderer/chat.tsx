@@ -1741,6 +1741,7 @@ export function ChatView({
     }
   }
   async function pasteFiles(files: File[], clipboard = false) {
+    if (!files.length) return;
     if (attachmentBusy || !chat?.canSend || cardInputLocked || sessionRefs.preparing) return;
     const conversation = chat?.conversationId;
     invalidatePendingSubmit();
