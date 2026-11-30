@@ -4,7 +4,7 @@ import { LoadingLabel } from './loading.js';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { MemoryEntry, MemoryEntryCard, MemoryEntryInput } from '@hh/client-sdk';
 import { client } from './chat-client.js';
-import { IconButton } from './components.js';
+import { Icon, IconButton } from './components.js';
 import { MemoryPanel } from './memory-panel.js';
 import {
   memoryTypeFilterOptions,
@@ -165,6 +165,7 @@ function MemoryEntries({
   const latestRequest = useRef(0);
   const openingDetail = useRef(0);
   const list = useRef<HTMLDivElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [detail, setDetail] = useState<MemoryEntry>();
   const [createTrigger, setCreateTrigger] = useState<HTMLButtonElement | null>(null);
 
@@ -237,42 +238,53 @@ function MemoryEntries({
 
   const totalPages = Math.max(1, Math.ceil(total / pageLimit));
   const showingSimilar = listedSearch.mode === 'similar' && Boolean(listedSearch.text);
+  const allTypeCount =
+    typeCounts && Object.values(typeCounts).reduce((sum, count) => sum + count, 0);
+  const showTypeCounts = !showingSimilar && !!allTypeCount;
+  const emptyReason = listedSearch.text
+    ? 'search'
+    : typeFilter !== 'all' && allTypeCount !== 0
+      ? 'filter'
+      : 'library';
   const navigate = (nextPage: number) =>
     load(nextPage, typeFilter, listedSearch.text, listedSearch.mode);
 
   return (
     <div className="memory-library" hidden={hidden}>
       <div className="memory-toolbar">
-        <form className="memory-entry-search" onSubmit={search}>
-          <UiSelect
-            label={t('desktop.memory.searchMethod')}
-            appearance="compact"
-            value={mode}
-            options={searchModes}
-            disabled={busy}
-            onChange={(value) => switchMode(value as SearchMode)}
-          />
-          <input
-            type="search"
-            value={query}
-            aria-label={t('desktop.memory.search')}
-            placeholder={t('desktop.memory.searchPlaceholder')}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-          <button type="submit" className="memory-toolbar-button" disabled={busy}>
-            {t('desktop.memory.submitSearch')}
-          </button>
+        <form className="memory-entry-search" role="search" onSubmit={search}>
+          <div className="memory-search-field">
+            <Icon name="search" />
+            <input
+              ref={searchInput}
+              type="search"
+              value={query}
+              aria-label={t('desktop.memory.search')}
+              placeholder={t('desktop.memory.searchPlaceholder')}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <button type="submit" className="memory-search-submit" disabled={busy}>
+              {t('desktop.memory.submitSearch')}
+            </button>
+          </div>
         </form>
-        <div className="memory-toolbar-actions">
-          <button
-            type="button"
-            className="memory-toolbar-button"
-            aria-haspopup="dialog"
-            onClick={(event) => setCreateTrigger(event.currentTarget)}
-          >
-            {t('desktop.memory.new')}
-          </button>
-        </div>
+        <UiSelect
+          label={t('desktop.memory.searchMethod')}
+          appearance="compact"
+          value={mode}
+          options={searchModes}
+          disabled={busy}
+          onChange={(value) => switchMode(value as SearchMode)}
+        />
+        <button
+          type="button"
+          className="pill primary memory-create-action"
+          aria-haspopup="dialog"
+          onClick={(event) => setCreateTrigger(event.currentTarget)}
+        >
+          <Icon name="plus" />
+          {t('desktop.memory.new')}
+        </button>
       </div>
       <div className="memory-category-filter" role="group" aria-label={t('desktop.memory.filter')}>
         {memoryTypeFilterOptions.map(({ value, label }) => (
@@ -284,12 +296,10 @@ function MemoryEntries({
             onClick={() => switchType(value as MemoryTypeFilter)}
           >
             {label}
-            {typeCounts && (
+            {showTypeCounts && typeCounts && (
               <span className="memory-category-count">
                 {' '}
-                {value === 'all'
-                  ? Object.values(typeCounts).reduce((sum, count) => sum + count, 0)
-                  : typeCounts[value as MemoryEntry['type']]}
+                {value === 'all' ? allTypeCount : typeCounts[value as MemoryEntry['type']]}
               </span>
             )}
           </button>
@@ -300,6 +310,7 @@ function MemoryEntries({
         ref={list}
         role="region"
         aria-label={t('desktop.memory.entries')}
+        aria-busy={busy}
         tabIndex={0}
       >
         {error && (
@@ -307,12 +318,50 @@ function MemoryEntries({
             {error}
           </p>
         )}
-        {!loaded && !error && (
+        {(!loaded || (busy && !entries.length)) && !error && (
           <p role="status">
             <LoadingLabel>{t('desktop.memory.loading')}</LoadingLabel>
           </p>
         )}
-        {loaded && !entries.length && !error && <p>{t('desktop.memory.empty')}</p>}
+        {loaded && !busy && !entries.length && !error && (
+          <div className="memory-result-empty">
+            <Icon name={emptyReason === 'search' ? 'search' : 'file'} />
+            <strong>
+              {t(
+                emptyReason === 'search'
+                  ? 'desktop.memory.noSearchResults'
+                  : emptyReason === 'filter'
+                    ? 'desktop.memory.noTypeResults'
+                    : 'desktop.memory.empty',
+              )}
+            </strong>
+            {emptyReason === 'library' ? (
+              <p>{t('desktop.memory.emptyHint')}</p>
+            ) : (
+              <button
+                type="button"
+                className="memory-toolbar-button"
+                onClick={() => {
+                  if (emptyReason === 'search') {
+                    setQuery('');
+                    load(0, typeFilter, '');
+                    searchInput.current?.focus();
+                  } else {
+                    setTypeFilter('all');
+                    load(0, 'all', '');
+                    list.current?.focus();
+                  }
+                }}
+              >
+                {t(
+                  emptyReason === 'search'
+                    ? 'desktop.memory.clearSearch'
+                    : 'desktop.memory.showAllTypes',
+                )}
+              </button>
+            )}
+          </div>
+        )}
         {entries.map((entry) => (
           <article key={entry.memoryId} className="memory-entry-card">
             <button
@@ -399,7 +448,7 @@ function MemoryEntries({
           </article>
         ))}
       </div>
-      {loaded && (
+      {loaded && total > 0 && (
         <footer className="memory-library-footer">
           <span>{t('desktop.memory.count', { count: total })}</span>
           {!showingSimilar && totalPages > 1 && (

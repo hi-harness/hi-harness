@@ -861,16 +861,13 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     setChatsOpen(next === 'chat' && chatsPinned && !compactChats);
     setSelectedId('');
   }
-  function openArchive(manage = false) {
-    navigate('chat');
-    setArchiveRequest((last) => ({ id: (last?.id ?? 0) + 1, manage }));
-  }
   function navigate(next: Page, message?: string, submit = true, contextText?: string) {
     if (!/^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?$/.test(next)) return;
     next = normalizeSettingsPage(next);
     setOpenCodexRepair(false);
     if (next === 'memory') {
-      openArchive(true);
+      navigate('chat');
+      setArchiveRequest((last) => ({ id: (last?.id ?? 0) + 1, manage: true }));
       return;
     }
     if (legacyItemsPages.includes(next)) {
@@ -1387,9 +1384,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       {settingsPage === 'about' && (
         <section className="page settings-general">
           <GeneralSettingsActions session={{ account, agent }} onAccountChange={setAccount} />
-          <button className="pill" type="button" onClick={() => openArchive()}>
-            {t('desktop.chat.partnerArchive', { agent: agentName })}
-          </button>
           <MainChatAppearanceSettings
             color={mainChatColor}
             onChange={(color) => {
