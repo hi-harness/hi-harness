@@ -3,11 +3,12 @@
   gap: 8px;
 }
 .harness-pick-row {
+  --row-inset: 14px;
   display: flex;
   align-items: center;
   gap: 12px;
   width: 100%;
-  padding: 12px 14px;
+  padding: 12px var(--row-inset);
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--white);
@@ -44,7 +45,46 @@
   font-size: 12px;
   padding: 5px 12px;
 }
-.harness-pick-row[aria-checked='true'] {
+.harness-pick-row.with-configure {
+  position: relative;
+  padding-inline-end: calc(var(--row-inset) + 16px + 12px);
+}
+.harness-pick-row.with-configure > .pill {
+  position: relative;
+  z-index: 1;
+}
+.harness-pick-choice {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+}
+.harness-pick-choice::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+}
+.harness-pick-choice:hover {
+  background: transparent;
+}
+.harness-pick-choice:focus-visible {
+  outline: none;
+}
+.harness-pick-choice:focus-visible::before {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.harness-pick-row.with-configure .harness-pick-radio {
+  position: absolute;
+  inset-inline-end: var(--row-inset);
+}
+.harness-pick-row[aria-checked='true'],
+[data-selected='true'] > .harness-pick-row,
+.harness-pick-expanded[data-selected='true'] {
   border-color: var(--blue);
   box-shadow: 0 0 0 1px var(--blue);
 }
@@ -55,7 +95,8 @@
   border: 1.5px solid var(--line);
   flex: none;
 }
-.harness-pick-row[aria-checked='true'] .harness-pick-radio {
+[role='radio'][aria-checked='true'] .harness-pick-radio,
+[data-selected='true'] > .harness-pick-row .harness-pick-radio {
   border: 5px solid var(--blue);
 }
 .harness-pick-note {
@@ -133,4 +174,41 @@
   .onboarding-card li .pill {
     margin-left: 30px;
   }
+}
+
+.harness-pick-expanded {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--white);
+}
+.harness-pick-expanded > .harness-pick-row {
+  box-shadow: none;
+  border: 0;
+  background: transparent;
+}
+.harness-pick-drawer {
+  margin: 0 14px;
+  padding: 12px 0 14px;
+  border-top: 1px solid var(--line);
+}
+.harness-pick-drawer p {
+  margin: 0 0 8px;
+}
+.harness-pick-cli-details {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.harness-pick-cli-details dt {
+  color: var(--muted);
+}
+.harness-pick-cli-details dd {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.harness-pick-cli-details dd:last-child {
+  margin-bottom: 0;
 }

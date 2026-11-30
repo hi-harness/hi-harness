@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
     private var storagePreview: (id: String, revision: String, logs: [DesktopStorageFile], packages: [DesktopStorageFile])?
     var onCodexAccountChange: ((String, String?, @escaping () -> Bool) async throws -> Void)?
     var onCancelCodexLogin: (() -> Void)?
-    var onChooseCodexCli: ((String) async throws -> Void)?
+    var onChooseCodexCli: ((String, Bool) async throws -> Void)?
     var onApplyEmbeddingSettings: (() async throws -> Void)?
     var onSetCodexIsolation: ((Bool) async throws -> Void)?
     var codexIsolation: Bool?
@@ -31,8 +31,9 @@ import UniformTypeIdentifiers
     var onConnectorCliStatus: ((String, String, Bool) async throws -> [String: String])?
     var checkCodexConnection = false
     var onCheckCodexHealth: (() async throws -> Bool)?
+    var onOnboardingCodexStatus: (() async throws -> [String: Any])?
     var onCheckCodexReady: (() async throws -> Bool)?
-    var onUpdateCodexCli: ((String?) async throws -> Void)?
+    var onUpdateCodexCli: ((String?, Bool) async throws -> Void)?
     var codexWarning: CodexEnvironmentIssue?
     var onFirstDesktopPaint: (() -> Void)?
     var codexCliProgress: CodexCliProgress? { didSet { publishCodexCliProgress() } }
@@ -113,7 +114,7 @@ import UniformTypeIdentifiers
             return status
         }
         guard let configuration else { return }
-        onUpdateCodexCli = { [weak self] version in
+        onUpdateCodexCli = { [weak self] version, _ in
             guard let self else { throw BridgeError(code: "unavailable") }
             self.codexCliProgress = CodexCliProgress(phase: .checking)
             defer { self.codexCliProgress = nil }
@@ -651,7 +652,7 @@ import UniformTypeIdentifiers
                 throw BridgeError(code: "invalid_request")
             }
             let revision = identity.revision
-            try await onUpdateCodexCli(method == "repairCodexCli" ? nil : version)
+            try await onUpdateCodexCli(method == "repairCodexCli" ? nil : version, input["waitForActivation"] as? Bool == true)
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return NSNull()
         case "changeCodexAccount":
@@ -666,7 +667,8 @@ import UniformTypeIdentifiers
             panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.showsHiddenFiles = true
             guard await panel.beginSheetModal(for: window) == .OK, let path = panel.url?.path else { return NSNull() }
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            try await onChooseCodexCli(path)
+            try await onChooseCodexCli(path, input["waitForActivation"] as? Bool == true)
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return NSNull()
         case "applyEmbeddingSettings":
             guard let onApplyEmbeddingSettings else { throw BridgeError(code: "unavailable") }
@@ -1008,6 +1010,9 @@ import UniformTypeIdentifiers
         case "detectHarnesses":
             guard let onDetectHarnesses else { throw BridgeError(code: "unavailable") }
             return try await onDetectHarnesses()
+        case "onboardingCodexStatus":
+            guard let onOnboardingCodexStatus else { throw BridgeError(code: "unavailable") }
+            return try await onOnboardingCodexStatus()
         case "checkCodexReady":
             guard let onCheckCodexReady else { throw BridgeError(code: "unavailable") }
             return try await onCheckCodexReady()

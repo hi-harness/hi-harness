@@ -72,7 +72,7 @@ export type CodexCliStatus = {
   devCodexRestartPending?: boolean;
 };
 export type CodexCliProgress =
-  | { phase: 'checking' | 'verifying' | 'installing' }
+  | { phase: 'checking' | 'verifying' | 'installing' | 'activating' }
   | { phase: 'downloading'; receivedBytes: number; totalBytes: number };
 
 const codexUpdateLabel = {
@@ -80,6 +80,7 @@ const codexUpdateLabel = {
   downloading: t('settings.harnessSettings.downloadingCodexCli'),
   verifying: t('settings.harnessSettings.verifyingDownload'),
   installing: t('settings.harnessSettings.installingAndCheckingCodexCli'),
+  activating: t('settings.onboarding.activatingCodex'),
 };
 type Feedback = { state: 'connecting' | 'success' | 'error'; message: string };
 

@@ -30,7 +30,7 @@ const packageTarget = windows ? 'x86_64-pc-windows-msvc' : 'aarch64-apple-darwin
 const artifact = 'codex-package-' + packageTarget + '.tar.gz';
 const systemTool = (name: 'curl' | 'tar') =>
   windows ? join(process.env.SystemRoot!, 'System32', name + '.exe') : '/usr/bin/' + name;
-const helpers = ['codex-code-mode-host', 'codex-exec-server'];
+const helpers = ['codex-code-mode-host'];
 const supported =
   (process.platform === 'darwin' && process.arch === 'arm64') ||
   (windows && process.arch === 'x64');

@@ -16,7 +16,7 @@ export async function writeCodexBinaries(
 ) {
   await mkdir(bin, { recursive: true });
   const bytes = await cliFixture(source);
-  for (const name of ['codex', 'codex-code-mode-host', 'codex-exec-server'])
+  for (const name of ['codex', 'codex-code-mode-host'])
     await writeFile(join(bin, cliName(name)), bytes, { mode: 0o700 });
   return join(bin, cliName('codex'));
 }

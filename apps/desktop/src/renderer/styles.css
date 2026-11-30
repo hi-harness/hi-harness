@@ -115,7 +115,8 @@ button:disabled {
 }
 .account-link {
   color: var(--blue);
-  padding: 8px 0;
+  padding: 8px 12px;
+  border-radius: 999px;
   text-align: left;
 }
 .account-actions {
@@ -3949,7 +3950,6 @@ button .hh-loading {
   gap: 12px;
 }
 .setup-footer .account-link {
-  padding: 0;
   font-size: 12px;
   color: var(--auth-muted);
 }
