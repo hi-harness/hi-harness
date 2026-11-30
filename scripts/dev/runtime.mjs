@@ -1,11 +1,13 @@
 import { readFile } from 'node:fs/promises';
-import { join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import {
+  buildRuntime,
   createRestartLoop,
   dependencyDirectories,
   devSettings,
   handleShutdown,
   runCommand,
+  runtimeSource,
   startProcess,
   watchFiles,
   watchSources,
@@ -39,10 +41,6 @@ async function watchedPackages() {
     ...drivers.map((kind) => '@hh/harness-driver-' + kind),
   );
 }
-const runtimeSource = (file) =>
-  /\/(?:src\/.*\.(?:ts|tsx|js|json)|(?:templates|ui)\/.*|(?:package|tsconfig)\.json)$/.test(
-    file.split(sep).join('/'),
-  );
 const loop = createRestartLoop({
   log,
   onExit: (result) => {
@@ -67,11 +65,7 @@ const loop = createRestartLoop({
       !(await runCommand(process.execPath, [tsc, '--build', '--clean', distribution.directory]))
     )
       return false;
-    if (!(await runCommand(process.execPath, ['scripts/build/harness-adapter.mjs', '--compile'])))
-      return false;
-    if (!(await runCommand(process.execPath, [tsc, '--build', distribution.directory])))
-      return false;
-    if (!(await runCommand(process.execPath, ['scripts/build/copy-assets.mjs']))) return false;
+    if (!(await buildRuntime(distribution.directory))) return false;
     initialBuild = false;
     return true;
   },

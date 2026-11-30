@@ -1,4 +1,4 @@
-import { desktopBridge, installedWindows } from './desktop-bridge.js';
+import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { desktopIdentity } from './account-client.js';
 
 export const nativeDesktop = Boolean(desktopBridge());
@@ -46,6 +46,15 @@ export async function notificationStatus(): Promise<DesktopStatus> {
     method: 'desktopStatus',
     identity: desktopIdentity(),
   }) as Promise<DesktopStatus>;
+}
+export function notificationSourcePicker() {
+  if (!installedWindows()) return undefined;
+  return {
+    pluginId: 'windows-notifications',
+    async open() {
+      await windowsRequest('configureNotificationSources', desktopIdentity() ?? '');
+    },
+  };
 }
 export async function openNotificationPermissions() {
   await desktopBridge()!.postMessage({

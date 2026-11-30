@@ -9,6 +9,7 @@ import { LoadingLabel } from './loading.js';
 import {
   nativeDesktop,
   notificationStatus,
+  notificationSourcePicker,
   openNotificationPermissions,
 } from './native-channels.js';
 import { useChannelAuthorization } from './channel-authorization.js';
@@ -18,6 +19,7 @@ import { presentation } from './default-presentation.js';
 export function setupHost(): DesktopSetupHost {
   return {
     nativeDesktop,
+    notificationSourcePicker: notificationSourcePicker(),
     windowsHost: Boolean(windowsHost()),
     desktopLanguage,
     connections: () => client.connections(),

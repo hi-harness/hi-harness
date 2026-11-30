@@ -30,6 +30,7 @@ import { NotificationApplicationList } from './notification-subscriptions.js';
 import {
   nativeDesktop,
   notificationStatus,
+  notificationSourcePicker,
   openNotificationPermissions,
   type DesktopStatus,
 } from './native-channels.js';
@@ -227,8 +228,8 @@ export function ConnectionsPanel({
     plugins,
     desktopLanguage(),
   );
-  const windowsDevice = (item: ChannelConnectionView) =>
-    installedWindows() && item.pluginId === 'windows-notifications';
+  const picker = notificationSourcePicker();
+  const windowsDevice = (item: ChannelConnectionView) => item.pluginId === picker?.pluginId;
   const localDevice = (item: ChannelConnectionView) =>
     nativeDesktop && item.presentation.deviceCapability === 'system-notifications';
   const needsPermission = (item: ChannelConnectionView) =>
@@ -487,12 +488,13 @@ export function ConnectionsPanel({
                 }
               >
                 <p>{selected.presentation.summary}</p>
-                {windowsDevice(selected) && signedIn(selected) && (
+                {picker && selected.pluginId === picker.pluginId && signedIn(selected) && (
                   <section>
                     <button
                       type="button"
                       onClick={() => {
-                        void windowsRequest('configureNotificationSources', desktopIdentity() ?? '')
+                        void picker
+                          .open()
                           .then(() => setRevision((value) => value + 1))
                           .catch(() =>
                             setError(t('settings.connections.couldNotLoadConnectionStatus')),

@@ -8,10 +8,17 @@ const revision = (identity) => createHash('sha256').update(JSON.stringify(identi
 const error = (code, status = 400) => Object.assign(new Error(code), { status });
 
 /** Shared route and account checks for browser development and the Windows private pipe. */
-export function desktopAccounts(connection, connectionFile, { requiresLogin = false } = {}) {
-  // A packaged Gateway binds an ephemeral port on every boot. Scope its saved session
+export function desktopAccounts(
+  connection,
+  connectionFile,
+  { requiresLogin = false, persistentGateway = requiresLogin } = {},
+) {
+  // A native managed Gateway binds an ephemeral port on every boot. Scope its saved session
   // and notification ledger to the installed workspace and its persistent service key.
-  const serviceId = revision([connectionFile, requiresLogin ? connection.token : connection.url]);
+  const serviceId = revision([
+    connectionFile,
+    persistentGateway ? connection.token : connection.url,
+  ]);
   let active = true;
   let generation = 0;
   const retired = new Set();

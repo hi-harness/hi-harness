@@ -34,7 +34,11 @@ if (connection) {
   )
     throw new Error('invalid_runtime_connection');
 }
-const accounts = connection ? desktopAccounts(connection, file) : undefined;
+const accounts = connection
+  ? desktopAccounts(connection, file, {
+      persistentGateway: process.env['HH_DESKTOP_NATIVE_DEV'] === 'windows',
+    })
+  : undefined;
 const syncProxy = connection ? desktopSyncProxy(connection, accounts!.resolve) : undefined;
 const checkout = fileURLToPath(new URL('../..', import.meta.url));
 const hasGitMetadata = existsSync(resolve(checkout, '.git'));

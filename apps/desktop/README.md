@@ -458,7 +458,7 @@ Token 统计顶部显示本机账号跨助理共享的当前后台预算，独�
 
 ### Windows 11 x64 开发壳
 
-开发环境需要 Windows 11 x64、.NET 10 SDK、WebView2 Runtime 和仓库指定的 Node/pnpm。先运行 `pnpm install --frozen-lockfile` 与 `pnpm build`，再运行 `pnpm desktop:windows:dev`。
+开发环境需要 Windows 11 x64、.NET 10 SDK、WebView2 Runtime 和仓库指定的 Node/pnpm。先运行 `pnpm install --frozen-lockfile` 与 `pnpm build`，再运行 `pnpm desktop:windows:dev`。自启的 Runtime 监听发行及依赖源码，增量编译成功后重启服务并重连开发窗口。编译失败时保留原服务。
 
 XHS 分支的前端依赖包含私有 npm 包。如果默认 registry 下载 `hi-card-contracts` 返回 404，在有权限的网络中通过 `pnpm install --frozen-lockfile --registry=<内部 npm registry>` 安装。
 

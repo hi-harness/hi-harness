@@ -46,4 +46,15 @@ test('Windows calls correlate out-of-order replies and discard replies after ide
   assert.deepEqual(JSON.parse((calls[3] as { value?: string }).value!), context);
   host.dispatchEvent(new MessageEvent('message', { data: { id: calls[3]!.id, value: null } }));
   await reported;
+  t.mock.method(globalThis, 'BroadcastChannel', EventTarget);
+  const { notificationSourcePicker } = await import('./native-channels.js');
+  assert.equal(notificationSourcePicker(), undefined);
+  Object.assign(page, { __hhInstalledWindows: true });
+  const picker = notificationSourcePicker()!;
+  assert.equal(picker.pluginId, 'windows-notifications');
+  const selection = picker.open();
+  const call = calls.at(-1)!;
+  assert.equal(call.action, 'configureNotificationSources');
+  host.dispatchEvent(new MessageEvent('message', { data: { id: call.id, value: null } }));
+  await selection;
 });

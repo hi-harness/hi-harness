@@ -10,6 +10,18 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
+import { desktopAccounts } from '../apps/desktop/dev/accounts.mjs';
+
+test('the native development service keeps its scope when its port changes', () => {
+  const service = (port, file, token) =>
+    desktopAccounts({ url: 'http://127.0.0.1:' + port, token }, file, { persistentGateway: true })
+      .serviceId;
+  const first = service(4317, 'workspace', 'first-key');
+  assert.equal(service(5678, 'workspace', 'first-key'), first);
+  assert.notEqual(service(4317, 'other-workspace', 'first-key'), first);
+  assert.notEqual(service(4317, 'workspace', 'second-key'), first);
+});
+
 const gate = resolve('apps/desktop/dev/windows-worker-gate.mjs');
 test(
   'installed Windows pipe stays available after a Codex worker restart',
