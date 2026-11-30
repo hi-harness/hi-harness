@@ -2317,7 +2317,7 @@ export function ChatView({
               ? t('desktop.chat.runHistory')
               : tab === 'schedules'
                 ? t('desktop.chat.scheduledTasks')
-                : t('desktop.chat.partnerArchive', { agent: agentName })}
+                : t('desktop.chat.partnerArchive')}
           </button>
         ))}
       </div>
