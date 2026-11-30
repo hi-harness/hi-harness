@@ -306,10 +306,7 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
     private static Uri? AccountLogin(string? address) =>
         Uri.TryCreate(address, UriKind.Absolute, out var url) &&
         url.Scheme == "https" && url.IsDefaultPort && url.UserInfo.Length == 0 &&
-        WindowsEdition.IsAccountHost(url.Host) &&
-        url.AbsolutePath == "/login" && url.Fragment.Length == 0 &&
-        url.Query.StartsWith("?appId=", StringComparison.Ordinal) &&
-        Guid.TryParseExact(url.Query[7..], "D", out _) ? url : null;
+        url.Fragment.Length == 0 && WindowsEdition.IsAccountAuthorization(url) ? url : null;
 
     private static Uri? FeishuLogin(string? address) =>
         Uri.TryCreate(address, UriKind.Absolute, out var url) &&

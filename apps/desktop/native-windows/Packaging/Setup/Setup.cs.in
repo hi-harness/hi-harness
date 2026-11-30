@@ -39,17 +39,15 @@ internal class Setup {
                 return T("hi harness 安装", "hi harness setup");
 #endif
             case "setup.intro":
-#if ENROLL_TEST_CERT
-                return T(SetupEdition.InstallZh, SetupEdition.InstallEn).Replace("{version}","{{VERSION}}");
-#elif LOCAL_CANDIDATE
+#if LOCAL_CANDIDATE
                 return T("安装 hi harness {{VERSION}} 本地验证版。仅供已信任测试证书的设备使用。","Install hi harness {{VERSION}} for local validation on a device that already trusts the test certificate.");
 #else
-                return T("为当前用户安装 hi harness {{VERSION}}，安装后使用公司 XHS 账号登录。","Install hi harness {{VERSION}} for the current user, then sign in with your company XHS account.");
+                return T(SetupEdition.InstallZh, SetupEdition.InstallEn).Replace("{version}","{{VERSION}}");
 #endif
             case "setup.publisherConflict":
                 return T("当前用户已安装由其他发布者签名的 hi harness。请联系 IT 确认现有数据的迁移方案后再安装。","hi harness is already installed with a different publisher. Contact IT about migrating your existing data before installing.");
             case "setup.publisherUntrusted":
-                return T("Windows 无法验证安装包的签名或证书信任链。请联系公司 IT 核对安装包和设备信任配置。","Windows could not verify the package signature or its trust chain. Contact company IT to check the installer and device trust configuration.");
+                return T("Windows 无法验证安装包的签名或证书信任链。请核对安装包和设备信任配置。","Windows could not verify the package signature or its trust chain. Check the installer and device trust configuration.");
             case "setup.appInUse":
                 return T("hi harness 正在运行。单击「退出应用并安装」继续。","hi harness is running. Click Quit and install to continue.");
             case "setup.quitUnavailable":

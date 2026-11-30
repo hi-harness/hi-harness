@@ -36,7 +36,9 @@
     "desktop:companion:preview": "node scripts/dev/companion-preview.mjs",
     "package:mac:unsigned": "node scripts/build/package-macos.mjs unsigned",
     "package:mac:signed": "node scripts/build/package-macos.mjs signed",
-    "desktop:windows:dev": "node apps/desktop/dev/windows.mjs"
+    "desktop:windows:dev": "node apps/desktop/dev/windows.mjs",
+    "package:win": "node scripts/build/windows-app.mjs",
+    "package:win:exe": "node scripts/build/windows-app.mjs --exe"
   },
   "devDependencies": {
     "@hh/runtime-service": "workspace:*",

@@ -515,7 +515,7 @@ Windows 启动时在桌面中央显示当前桌宠的等待动画和「启动中
 
 Windows 安装版启动时优先使用已保存的 Codex CLI，然后在 PATH 的绝对目录中查找 codex.exe。仍未找到时，从当前用户注册的 OpenAI.Codex 应用中查找 CLI，应用更新后使用当前注册的安装位置。可在「设置 → Runtime → Codex → 高级选项 → 选择已安装的 Codex」中指定可执行文件。手动选择时会检查 CLI 版本、配套工具和 app-server。检测到可用路径时会显示待切换路径。
 
-「设置 → 通用 → 版本」显示当前 Windows 包的四段版本号。发行方可通过 `windowsReleaseURL` 提供员工 EXE 更新地址，已有的 `windowsAppInstallerURL` 继续支持 MSIX。发现新版时，员工在浏览器中下载并手动安装。未配置更新源时，客户端提示向分发者获取安装包。清单格式和版本切换见[Windows 员工 EXE 更新](../../scripts/release/README.md#windows-员工-exe-更新)。
+「设置 → 通用 → 版本」显示当前 Windows 包的四段版本号。发行方可通过 `windowsReleaseURL` 提供 EXE 更新地址，已有的 `windowsAppInstallerURL` 继续支持 MSIX。发现新版时，用户在浏览器中下载并手动安装。未配置更新源时，客户端提示向分发者获取安装包。
 
 在 Windows 客户端中点击聊天里的 HTTP 或 HTTPS 链接会使用系统默认浏览器打开。Windows 安装版支持在聊天中查看助手引用的本地图片，单击或从右键菜单放大，也可把图片复制到系统剪贴板。在消息或产物的文件菜单里可打开文件、在文件资源管理器中选中，或将副本添加到聊天草稿。引用从当前 PA 工作区及服务端为当前会话授权的项目目录解析，沿用附件的图片格式与 20 MiB 读取上限。
 
@@ -523,27 +523,23 @@ Windows 安装版启动时优先使用已保存的 Codex CLI，然后在 PATH �
 
 Windows 安装版的「存储空间」复用分类用量、日志清理确认和会话存储版本切换页面。清理仅处理确认后仍符合条件的旧运行日志归档，保留当前文件和最近一份归档。「问题反馈」可通过原生保存窗口导出诊断 ZIP，并打开本地日志目录。
 
-应用在后台时，桌宠通过下方标签提示新消息，点击桌宠或标签可查看。隐藏桌宠后，可在托盘开启当前账号的系统通知。宿主先向当前 PA 领取投递，再回报结果。桌宠完全静止或被遮挡时暂停动画。XHS 宠物集市通过系统浏览器打开，点击领养链接会返回 HH，在当前账号下解析对应发行包，预览后由用户确认导入。反馈页支持查询和提交诊断上传。
+应用在后台时，桌宠通过下方标签提示新消息，点击桌宠或标签可查看。隐藏桌宠后，可在托盘开启当前账号的系统通知。宿主先向当前 PA 领取投递，再回报结果。桌宠完全静止或被遮挡时暂停动画。发行版配置的宠物集市通过系统浏览器打开，点击领养链接会返回 HH，在当前账号下解析对应发行包，预览后由用户确认导入。反馈页支持查询和提交诊断上传。
 
-开始菜单启动 WPF 宿主，第二次打开会唤回同一窗口。安装目录提供 React、Node、Runtime 发行依赖、模型以及 hi CLI。宿主与 Node 通过随机命名管道通信，宿主校验管道服务进程，服务校验本次启动密钥。页面可以请求当前身份允许的账号、业务、插件资源和同步接口。XHS 首启要求登录，宿主用当前用户的 DPAPI 保存已选会话，外部登录证明只在内存中短暂保留。WebView2 从包内读取页面，运行时使用独立的本机 Gateway。
+开始菜单启动 WPF 宿主，第二次打开会唤回同一窗口。安装目录提供 React、Node、Runtime 发行依赖、发行版配置的工具和模型。宿主与 Node 通过随机命名管道通信，宿主校验管道服务进程，服务校验本次启动密钥。页面可以请求当前身份允许的账号、业务、插件资源和同步接口。宿主用当前用户的 DPAPI 保存已选会话，外部登录证明只在内存中短暂保留。WebView2 从包内读取页面，运行时使用独立的本机 Gateway。
 
 安装版的「设置 → 连接器 → Windows 通知」提供系统授权和来源应用勾选。来源列表显示通知中心当前能识别的应用及此前勾选的应用。启用后，宿主读取所选来源的新通知预览，过滤 HH 自己的通知。待投递记录按设备、账号、PA 和连接隔离，用当前 Windows 用户的 DPAPI 保存。Gateway 对同一记录返回已入库或重复回执后，宿主移除待投递记录。撤销系统权限、断开连接或取消来源会停止相应采集。清空来源后，可在连接详情中断开 Windows 通知连接。[Microsoft 通知监听接口](https://learn.microsoft.com/en-us/windows/apps/develop/notifications/app-notifications/notification-listener)
 
 Windows 桌宠使用 WPF 透明置顶窗口。「设置 → 桌宠」可切换当前账号和 PA 的宠物、导入 ZIP、导出选中的自定义宠物、调节大小（25% 至 500%），以及设置是否只在悬停时显示标签。单击浮窗查看进行中的任务、待处理事项和新消息，双击在桌宠所在显示器打开主聊。拖动松手后保存位置，托盘菜单和设置页均可切换桌宠显示。浮窗按当前 PA 的工作与待处理事项更新，跟随系统动画偏好。关闭主窗或最小化 5 分钟后，宿主可回收处于主聊底部的 WebView2，并在重新打开时从当前 Runtime 读取会话。普通文本草稿仅在宿主内存中按身份暂存，恢复后仍需用户发送。输入法组合、附件、引用、历史阅读位置、侧聊、设置和弹窗保留原页面。托盘、通知采集和桌宠的生命周期独立于网页。本机测试包已用独立通知来源验证系统采集与入库，取消全部订阅后可断开连接。主窗隐藏五分钟后，WebView2 子进程从 6 个降至 0 个，再次打开主窗可恢复未发送的文本草稿。
 
-在 Windows x64 的 Visual Studio x64 开发者终端构建，需要 .NET 10 SDK、Windows 11 SDK、MSVC、官方 Windows x64 Node 22.22.3 或更高的 22.x、pnpm 和发行依赖仓库访问权限。先执行 `pnpm install --frozen-lockfile`。将 `HH_MSIX_PUBLISHER` 设置为发行证书的完整主题，包名固定为 `HH.Desktop.Xhs`。同一发布线沿用相同 Publisher。执行 `pnpm package:win --stage` 可以组装并检查安装目录。正式构建另外设置当前用户证书库中证书的 `HH_MSIX_CERT_SHA1` 和 RFC 3161 时间戳服务 `HH_MSIX_TIMESTAMP_URL`，例如 `http://timestamp.digicert.com`，运行 `pnpm package:win`。签名及验证成功后制品与 SHA-256 位于 `.runtime/windows-dist`。MSIX 版本使用 `<desktop-release.version>.<windowsRevision>`。仅更新 Windows 包时递增 `windowsRevision`，发布新的产品版本时可从 0 开始。
+在 Windows x64 的 Visual Studio x64 开发者终端构建，需要 .NET 10 SDK、Windows 11 SDK、MSVC、官方 Windows x64 Node 22.22.3 或更高的 22.x、pnpm 和发行依赖仓库访问权限。先执行 `pnpm install --frozen-lockfile`。将 `HH_MSIX_PUBLISHER` 设置为发行证书的完整主题，公版的包名为 `HH.Desktop.Public`。同一发布线沿用相同 Publisher。执行 `pnpm package:win --stage` 可以组装并检查安装目录。正式构建另外设置当前用户证书库中证书的 `HH_MSIX_CERT_SHA1` 和 RFC 3161 时间戳服务 `HH_MSIX_TIMESTAMP_URL`，例如 `http://timestamp.digicert.com`，运行 `pnpm package:win`。签名及验证成功后制品与 SHA-256 位于 `.runtime/windows-dist`。MSIX 版本使用 `<desktop-release.version>.<windowsRevision>`。仅更新 Windows 包时递增 `windowsRevision`，发布新的产品版本时可从 0 开始。
 
 运行端需要 WebView2 Evergreen Runtime。发行目录附带 `Install-HH.ps1`，用 Windows x64 PowerShell 执行 `.\Install-HH.ps1 -Package <签名包路径>`。脚本检测当前用户和整机的 Evergreen 注册信息，缺失时下载并校验微软签名的引导程序，安装成功后再注册 MSIX。离线发行时随包提供微软 x64 Evergreen Standalone Installer，并通过 `-WebView2Installer <离线安装程序路径>` 指定。[Microsoft WebView2 分发说明](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
 
-日常安装包和正式员工 EXE 统一按 [Windows 单文件安装包打包流程](../../docs/development/windows-packaging.md)构建和验收。终端应已信任对应发布者。检测到不同发布者的旧安装包时，先从托盘退出并联系 IT 确认工作区迁移。
+运行 `pnpm package:win:exe` 生成已签名的单文件安装器和 MSIX。包标识与安装文案来自所选发行，发布后升级需沿用原发布者。
 
 在开发机验证正式安装流程，可用本机测试发布者及其证书指纹运行 `pnpm package:win:exe --local-candidate`。输出名带 `-LOCAL-TEST.exe`，仅用于已信任测试证书的设备。制品内的 `build-info.json` 记录实际源码分支和提交。
 
-本机签名的 XHS 测试包也可以分发为单个 EXE。在能运行 `signtool.exe` 的 Windows SDK 终端执行 `apps/desktop/native-windows/Packaging/TestSetup/New-TestSetup.ps1 -Package <已签名的测试.msix> -WebView2Installer <微软的Evergreen引导程序.exe>`。安装界面、EXE 产品版本和应用内版本使用 Windows 注册的 MSIX 四段版本。默认文件名为 `hi-harness-<版本>-<北京时间 yyyyMMddHHmm>-X64.exe`，可通过 `-Output` 指定输出路径。打包使用当前用户证书库中与 MSIX 匹配的测试签名私钥。首次安装时若系统尚未信任该测试发布者，安装器会说明影响并请求管理员确认。如果已安装的 HH 正在运行，可点击「退出应用并安装」请求客户端正常退出，安装器确认退出后自动继续。早期客户端需要从托盘退出，再在同一安装窗口重试。同版本安装健康且 WebView2 和证书就绪时直接完成。安装器显示当前步骤，解包与校验按实际字节显示进度，Windows 部署显示已用时间。系统报告中间百分比时显示数值，评估安装包、完成部署及等待 WebView2 安装时显示当前步骤和动态进度条。首次安装或升级时，安装器在 Windows 注册成功并核对包状态后显示完成，临时文件由独立进程清理。安装成功后为当前用户创建桌面快捷方式，同名的其他快捷方式会保留。
-
-安装、升级及卸载重装需在标准用户下验收，核对 `%LOCALAPPDATA%\\HH\\workspaces\\xhs` 的数据保留与 ACL、WebView2 缓存隔离、SSO 登录与 Agent 切换、聊天同步、托盘退出及进程回收。受管设备还需验证精确目录虚拟化排除策略。[Microsoft 的 MSIX 目录虚拟化说明](https://learn.microsoft.com/en-us/windows/msix/desktop/flexible-virtualization)
-
-MSIX 将 `%LOCALAPPDATA%\HH\workspaces` 排除在文件系统写入虚拟化之外。这样宿主首次启动时能在该目录下自行创建 `xhs`，设置仅当前用户及 SYSTEM 可访问的 DACL，并在后续启动时复核。若把排除项收窄到 `xhs` 本身，Windows 可能先创建继承父目录权限的目录，导致安装版首次启动报 `workspace_permissions_invalid`。
+MSIX 将 `%LOCALAPPDATA%\HH\workspaces` 排除在文件系统写入虚拟化之外。这样宿主首次启动时能在该目录下自行创建发行版的工作区目录，设置仅当前用户及 SYSTEM 可访问的 DACL，并在后续启动时复核。若把排除项收窄到发行版子目录本身，Windows 可能先创建继承父目录权限的目录，导致安装版首次启动报 `workspace_permissions_invalid`。
 
 首登界面按发行构建。默认账号页支持本地注册和登录。发行可以通过桌面包导出的 DesktopPresentation 提供登录和连接视图、账号复查周期及默认模型识别。原生连接器状态查询要求当前账号的提供方与安装包声明一致。
 
