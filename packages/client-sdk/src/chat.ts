@@ -300,10 +300,11 @@ export function createChatClient(transport: ChatTransport) {
       request<{ profileId: string; kind: import('@hh/contracts').RuntimeKind }[]>(
         '/v1/chat/history-sources',
       ),
-    profiles: (kind?: RuntimeKind, desktopMain?: boolean) => {
+    profiles: (kind?: RuntimeKind, desktopMain?: boolean, profileId?: string) => {
       const query = new URLSearchParams();
       if (kind) query.set('kind', kind);
       if (desktopMain) query.set('view', 'main');
+      if (profileId) query.set('profileId', profileId);
       return request<ChatProfile[]>('/v1/runtime-profiles' + (query.size ? '?' + query : ''));
     },
     startDesktopDefault: (retry: boolean) =>

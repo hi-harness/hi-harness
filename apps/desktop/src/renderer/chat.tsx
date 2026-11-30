@@ -1,4 +1,3 @@
-import { presentation } from './desktop-presentation.js';
 import './chat-run-attachments.css';
 import { ScrollLoader } from './scroll-loader.js';
 import { OverlayPresence } from './overlay-presence.js';
@@ -774,7 +773,6 @@ export function ChatView({
   initialChat,
   openingMessage,
   preferCodex = false,
-  piDefaultMigrationKey,
   openingKey,
   pluginChat,
   recommendations,
@@ -788,7 +786,6 @@ export function ChatView({
   modelSettingsRevision,
   attention,
   onAttentionHandled,
-  onSettingsPrewarmReadyChange,
   onStartupReadyChange,
   onLaunchContentReadyChange,
   deferModelCatalog = false,
@@ -813,7 +810,6 @@ export function ChatView({
   onDraftConsumed: () => void;
   openingMessage?: ReactNode;
   preferCodex?: boolean;
-  piDefaultMigrationKey?: string | undefined;
   openingKey?: string | undefined;
   pluginChat?: Pick<ComponentProps<typeof PluginSurface>, 'session' | 'navigate'> & {
     items: readonly PluginUiView[];
@@ -829,7 +825,6 @@ export function ChatView({
   modelSettingsRevision: number;
   attention?: AttentionNavigation | undefined;
   onAttentionHandled?(target: AttentionNavigation): void;
-  onSettingsPrewarmReadyChange?(ready: boolean): void;
   onStartupReadyChange?(ready: boolean): void;
   onLaunchContentReadyChange?(ready: boolean): void;
   deferModelCatalog?: boolean;
@@ -897,8 +892,10 @@ export function ChatView({
   const refreshVersion = useRef(0);
   const previousHarnessRevision = useRef(harnessRevision);
   const previousDefaultConnectionRevision = useRef(defaultConnectionRevision);
-  const pendingPiDefaultMigration = useRef(false);
-  const profilesRequest = useRef<Promise<ChatProfile[]> | null>(null);
+  const profilesRequest = useRef<{
+    profileId: string | undefined;
+    result: Promise<ChatProfile[]>;
+  } | null>(null);
   const mounted = useRef(false);
   const subscription = useRef<ChatSubscription | undefined>(undefined);
   const writerStatusId = useId();
@@ -987,6 +984,8 @@ export function ChatView({
       chatRef.current = next;
       setProfileId(next.profileId);
       setChat(next);
+      if (desktopMain && runtimeSwitch)
+        setProfiles([{ ...runtimeSwitch.target, availability: 'ready' }]);
     } catch (error) {
       if (version === viewVersion.current) {
         setError(
@@ -1041,26 +1040,14 @@ export function ChatView({
     modelSettingsContainer,
     modelSettingsRevision,
   ]);
-  const settingsPrewarmReady =
-    !refreshing &&
-    !switching &&
-    Boolean(chat || error) &&
-    (!chat ||
-      !profileId ||
-      (hidden && !modelSettingsContainer) ||
-      catalog?.profileId === profileId);
-  useEffect(() => {
-    onSettingsPrewarmReadyChange?.(settingsPrewarmReady);
-    return () => onSettingsPrewarmReadyChange?.(false);
-  }, [settingsPrewarmReady, onSettingsPrewarmReadyChange]);
-  // 初始加载和打开列表可复用同一请求；重连后必须读取新目录。
-  function loadProfiles() {
-    if (profilesRequest.current) return profilesRequest.current;
-    const request = client.profiles(undefined, desktopMain).finally(() => {
-      if (profilesRequest.current === request) profilesRequest.current = null;
+  function loadProfiles(profileId?: string) {
+    const pending = profilesRequest.current;
+    if (pending && pending.profileId === profileId) return pending.result;
+    const result = client.profiles(undefined, desktopMain, profileId).finally(() => {
+      if (profilesRequest.current?.result === result) profilesRequest.current = null;
     });
-    profilesRequest.current = request;
-    return request;
+    profilesRequest.current = { profileId, result };
+    return result;
   }
   async function refresh() {
     const version = ++refreshVersion.current;
@@ -1085,106 +1072,86 @@ export function ChatView({
         }
         return;
       }
-      const catalogRequest = loadProfiles();
-      const [items, conversation] = await Promise.all([
-        catalogRequest,
-        !profileId && !chatRef.current
-          ? (async () => {
-              const conversation = goal
-                ? await client.goalConversationInfo(goal.goalId)
-                : await client.mainConversation();
-              if (
-                conversation.runtimeProfileId &&
-                (!preferCodex ||
-                  (await catalogRequest).some(
-                    (profile) => profile.profileId === conversation.runtimeProfileId,
-                  ))
-              ) {
-                if (
-                  mounted.current &&
-                  version === refreshVersion.current &&
-                  view === viewVersion.current
-                ) {
-                  setProfileId(conversation.runtimeProfileId);
-                }
-                const snapshot = await client.get(conversation.conversationId);
-                if (
-                  mounted.current &&
-                  version === refreshVersion.current &&
-                  view === viewVersion.current
-                ) {
-                  chatRef.current = snapshot;
-                  setChat(snapshot);
-                  setProfileId(snapshot.profileId);
-                  restored = true;
-                  pendingPiDefaultMigration.current = Boolean(
-                    piDefaultMigrationKey && !localStorage.getItem(piDefaultMigrationKey),
-                  );
-                }
-              }
-              return conversation;
-            })()
-          : undefined,
+      const existing = chatRef.current;
+      const [conversation, fullDirectory] = await Promise.all([
+        profileId || existing
+          ? undefined
+          : goal
+            ? client.goalConversationInfo(goal.goalId)
+            : client.mainConversation(),
+        desktopMain ? undefined : loadProfiles(),
       ]);
-      if (!mounted.current || version !== refreshVersion.current) return;
-      if (view !== viewVersion.current) return;
+      if (!mounted.current || version !== refreshVersion.current || view !== viewVersion.current)
+        return;
+      const selectedId = existing?.profileId || profileId || conversation?.runtimeProfileId;
+      const [items, snapshot] = await Promise.all([
+        fullDirectory ?? loadProfiles(selectedId),
+        conversation?.runtimeProfileId ? client.get(conversation.conversationId) : undefined,
+      ]);
+      if (!mounted.current || version !== refreshVersion.current || view !== viewVersion.current)
+        return;
+      const currentProfileId = chatRef.current?.profileId;
+      if (
+        desktopMain &&
+        (selectionPending.current || (currentProfileId && currentProfileId !== selectedId))
+      )
+        return;
+      if (snapshot) {
+        chatRef.current = snapshot;
+        setChat(snapshot);
+        setProfileId(snapshot.profileId);
+        restored = true;
+      }
       if (!chatRef.current) setSyncState('connected');
       setProfiles(items);
-      // Cached Codex readiness can arrive after the stored main chat was restored.
-      const initial = chatRef.current;
-      if (initial && piDefaultMigrationKey && pendingPiDefaultMigration.current) {
-        if (!presentation?.isLegacyDefault(initial)) {
-          pendingPiDefaultMigration.current = false;
-          localStorage.setItem(piDefaultMigrationKey, 'done');
-        } else if (
-          initial.status === 'idle' ||
-          ['succeeded', 'failed', 'cancelled'].includes(initial.status)
-        ) {
-          const codex = items.find(
-            (profile) =>
-              profile.profileId === 'codex' &&
-              profile.kind === 'codex' &&
-              profile.availability === 'ready',
-          );
-          if (codex) {
-            await open(codex.profileId, undefined, undefined, {
-              target: codex,
-              checkReady: async () =>
-                (await client.models(codex.profileId)).some((model) => model.available !== false),
-            });
+      const savedProfile = items.find((profile) => profile.profileId === selectedId);
+      const defaultCodex =
+        !selectedId && preferCodex
+          ? items.find((profile) => profile.profileId === 'codex' && profile.kind === 'codex')
+          : undefined;
+      const target = selectedId
+        ? savedProfile
+        : (defaultCodex ?? items.find((profile) => profile.availability === 'ready'));
+      if (selectedId && !profileId) setProfileId(selectedId);
+      if (
+        target?.desktopDefaultConnection &&
+        target.availability !== 'ready' &&
+        !target.connectionFailure
+      ) {
+        setProfileId(target.profileId);
+        void client.startDesktopDefault(false).then(
+          (status) => {
             if (
               !mounted.current ||
               version !== refreshVersion.current ||
-              view !== viewVersion.current
+              view !== viewVersion.current ||
+              selectionPending.current ||
+              (chatRef.current && chatRef.current.profileId !== target.profileId)
             )
               return;
-            if (chatRef.current?.profileId === codex.profileId) {
-              pendingPiDefaultMigration.current = false;
-              localStorage.setItem(piDefaultMigrationKey, 'done');
-              return;
+            setProfiles((current) =>
+              current.map((profile) => (profile.profileId === status.profileId ? status : profile)),
+            );
+            if (status.availability === 'ready') {
+              if (!chatRef.current?.model) void open(status.profileId);
+            } else if (!status.recovering) {
+              setError(status.unavailableReason ?? t('desktop.chat.selectedAssistantUnavailable'));
             }
-            setError('');
-          }
-        }
+          },
+          () => {
+            if (
+              mounted.current &&
+              version === refreshVersion.current &&
+              view === viewVersion.current &&
+              !selectionPending.current &&
+              (!chatRef.current || chatRef.current.profileId === target.profileId)
+            )
+              setError(t('desktop.chat.selectedAssistantUnavailable'));
+          },
+        );
+        return;
       }
-      const selectedId = profileId || conversation?.runtimeProfileId || '';
-      const savedProfile = items.find((profile) => profile.profileId === selectedId);
-      const defaultCodex =
-        preferCodex && !savedProfile
-          ? items.find((profile) => profile.profileId === 'codex' && profile.kind === 'codex')
-          : undefined;
-      if (selectedId && !profileId && !defaultCodex) setProfileId(selectedId);
-      const selected =
-        (defaultCodex?.desktopDefaultConnection && defaultCodex.availability !== 'ready'
-          ? undefined
-          : defaultCodex) ??
-        (selectedId
-          ? savedProfile?.availability === 'ready'
-            ? savedProfile
-            : undefined
-          : defaultCodex
-            ? undefined
-            : items.find((profile) => profile.availability === 'ready'));
+      const selected = target?.availability === 'ready' ? target : undefined;
       if (!selectedId && !selected) setError(t('desktop.chat.noAssistant'));
       if (
         selected &&
@@ -1235,6 +1202,7 @@ export function ChatView({
   useEffect(() => {
     if (previousDefaultConnectionRevision.current === defaultConnectionRevision) return;
     previousDefaultConnectionRevision.current = defaultConnectionRevision;
+    if ((chatRef.current?.profileId || profileId) !== 'codex') return;
     profilesRequest.current = null;
     void refresh();
   }, [defaultConnectionRevision]);
@@ -1278,10 +1246,12 @@ export function ChatView({
           : historyPage,
       onSnapshot(next) {
         if (current() && !selectionPending.current) {
+          const profileChanged = chatRef.current?.profileId !== next.profileId;
           chatRef.current = next;
           setChat(next);
           setProfileId(next.profileId);
           setSyncError('');
+          if (desktopMain && profileChanged) void refresh();
         }
       },
       onState(state) {

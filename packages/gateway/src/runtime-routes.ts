@@ -880,7 +880,17 @@ export async function routeRuntime(
     const view = url.searchParams.getAll('view');
     if (view.length && (view.length !== 1 || view[0] !== 'main'))
       throw new ChannelError('invalid_input');
-    send(await conversations.profiles(context, kind, view.length !== 0));
+    const profileIds = url.searchParams.getAll('profileId');
+    const [profileId] = profileIds;
+    if (
+      profileIds.length &&
+      (profileIds.length !== 1 ||
+        view.length === 0 ||
+        !profileId ||
+        !/^[a-zA-Z0-9_-]{1,100}$/.test(profileId))
+    )
+      throw new ChannelError('invalid_input');
+    send(await conversations.profiles(context, kind, view.length !== 0, profileId));
     return true;
   }
   if (

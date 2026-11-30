@@ -58,6 +58,7 @@ Computer Use 应用授权的列表与撤销接口在完整应用和独立功能�
 GET /v1/notifications 在账号与 PA 认证后，通过 Notifications 包从已提交的会话变化更新提醒投影，包含持久游标、运行／排队数和提醒候选；不发送通知、不审批或重试。桌面以同作用域 WS 变化刷新它，通知权限、静音和原生交付属于桌面宿主。
 
 `GET /v1/runtime-profiles` 返回已授权执行器的连接状态，可用 `?kind=<runtimeKind>` 仅探测指定类型。
+桌面主聊已选定执行器时，使用 `?view=main&profileId=<profileId>` 只读取该 Profile。`view=main` 对内置 Codex 默认连接只返回当前状态。
 
 新建 Codex 项目旁聊时，`GET /v1/runtime-profiles/:profileId/sidechat-permission` 读取当前助手为该执行器保存的权限。空结果表示沿用原生配置。
 

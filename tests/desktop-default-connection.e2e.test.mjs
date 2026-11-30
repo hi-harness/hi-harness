@@ -230,6 +230,12 @@ test(
         close: async () => {},
       }),
     });
+    const defaultStatusReads = [];
+    const desktopDefaultStatus = assembled.runtimes.desktopDefaultStatus;
+    assembled.runtimes.desktopDefaultStatus = (context, profileId) => {
+      defaultStatusReads.push(profileId);
+      return desktopDefaultStatus(context, profileId);
+    };
     gateway = await startGateway(
       { host: '127.0.0.1', port: 0 },
       {
@@ -267,6 +273,14 @@ test(
     await assembled.queue.resume(owner);
     assert.equal((await client.mainConversation()).runtimeModel.id, 'legacy-model');
     assert.deepEqual(await defaultStarts(), []);
+    const initialStatusReads = defaultStatusReads.length;
+    const piOnly = await client.profiles(undefined, true, 'pi');
+    assert.deepEqual(
+      piOnly.map(({ profileId, availability }) => [profileId, availability]),
+      [['pi', 'ready']],
+    );
+    assert.equal(defaultStatusReads.length, initialStatusReads);
+    assert.deepEqual(await defaultStarts(), []);
     const first = await client.profiles(undefined, true);
     assert.deepEqual(
       first.map(({ profileId, availability }) => [profileId, availability]),
@@ -298,6 +312,9 @@ test(
     assert.equal(pending[1].availability, 'ready');
     assert.deepEqual(await client.profiles(undefined, true), pending);
     assert.equal((await defaultStarts()).length, 1);
+    const readsBeforePi = defaultStatusReads.length;
+    assert.deepEqual(await client.profiles(undefined, true, 'pi'), piOnly);
+    assert.equal(defaultStatusReads.length, readsBeforePi);
     let strongCheckSettled = false;
     const strongCheck = client.profiles('codex').then((profiles) => {
       strongCheckSettled = true;

@@ -68,11 +68,7 @@ import { PetAvatar as Avatar } from './pet-avatar.js';
 import { SkillsPanel } from './skills.js';
 import { DecisionSettingsPanel } from './decision-settings.js';
 import { CodexIsolationSettings } from './codex-isolation.js';
-import {
-  HarnessSettingsPanel,
-  useRuntimeSettingsPrewarm,
-  type CodexCliProgress,
-} from './harness-settings.js';
+import { HarnessSettingsPanel, type CodexCliProgress } from './harness-settings.js';
 import { ModelUsagePanel } from './model-usage.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { composePluginUi, PluginSurface, PluginTabs, usePluginUi } from './plugin-ui.js';
@@ -85,7 +81,6 @@ const navigation = [
   ...settingsNavigation,
 ] as const;
 type Page = string;
-const migratePiDefaultToCodex = true;
 const legacyItemsPages = ['tasks', 'todo', 'updates'];
 const itemsCompactQuery = '(max-width: 820px)';
 type ChatTarget =
@@ -480,18 +475,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     agent.agentId,
     desktopIdentity(),
   ]);
-  useEffect(() => {
-    let active = true;
-    void client.startDesktopDefault(false).then(
-      () => {
-        if (active) setDefaultConnectionRevision((value) => value + 1);
-      },
-      () => {},
-    );
-    return () => {
-      active = false;
-    };
-  }, [connectionScope, harnessRevision]);
   const connectionCache = useMemo<ConnectionStatusCache>(() => ({}), [connectionScope]);
   const versions = useGoalVersions(connectionScope);
   const readGoals = useCallback((cursor?: string) => client.goals(cursor, 20), [connectionScope]);
@@ -525,7 +508,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
   const settingsNavigationFrame = { host: settingsDetailHost, closeSettings };
   const ui = usePluginUi();
   const [startupReadyMs, setStartupReadyMs] = useState<number>();
-  const [startupPainted, setStartupPainted] = useState(false);
   const [chatStartupReady, setChatStartupReady] = useState(false);
   const [chatContentReady, setChatContentReady] = useState(false);
   const [railAvatarReady, setRailAvatarReady] = useState(false);
@@ -610,7 +592,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
                 },
               })
               .then((duration) => {
-                setStartupPainted(true);
                 if (typeof duration === 'number') setStartupReadyMs(duration);
               })
               .catch(() => console.warn('无法读取 App 启动耗时'));
@@ -648,9 +629,20 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       return;
     // 每次页面启动只尝试一次；导航、插件刷新与 StrictMode 重执行不重复上报。
     startupReported.current = true;
-    void reporter.reportPage(client).catch(() => {
-      console.warn('页面启动埋点上报失败');
-    });
+    let conversation: ReturnType<typeof client.mainConversation> | undefined;
+    const mainConversation = () => (conversation ??= client.mainConversation());
+    void reporter
+      .reportPage({
+        mainConversation,
+        profiles: async () => {
+          const { runtimeProfileId } = await mainConversation();
+          return runtimeProfileId ? client.profiles(undefined, true, runtimeProfileId) : [];
+        },
+        pluginRequest: client.pluginRequest,
+      })
+      .catch(() => {
+        console.warn('页面启动埋点上报失败');
+      });
   }, [startsOnChat, startupReadyMs, workbenchEnabled, reporter]);
   const pages = composePluginUi(
     'app.navigation',
@@ -778,17 +770,12 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     return () => window.removeEventListener('keydown', toggle);
   }, []);
   const [mainChatOpened, setMainChatOpened] = useState(page === 'chat');
-  const [settingsPrewarmReady, setSettingsPrewarmReady] = useState(false);
   const [chatTarget, setChatTarget] = useState<ChatTarget>({ kind: 'main' });
   const configuringGoalModel = page === 'chat' && chatTarget.kind === 'goal';
   const mainChatRequired =
     mainChatOpened ||
     settingsPage === 'runtime' ||
     (settingsPage === 'models' && !configuringGoalModel);
-  useRuntimeSettingsPrewarm(
-    scope,
-    (!startsOnChat || startupPainted) && (!mainChatRequired || settingsPrewarmReady),
-  );
 
   const [itemsOpened, setItemsOpened] = useState(page === 'items');
   const currentChatTarget = useRef(chatTarget);
@@ -1177,7 +1164,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       key="main"
       desktopMain
       defaultConnectionRevision={defaultConnectionRevision}
-      onSettingsPrewarmReadyChange={setSettingsPrewarmReady}
       onStartupReadyChange={setChatStartupReady}
       onLaunchContentReadyChange={setChatContentReady}
       deferModelCatalog={
@@ -1231,11 +1217,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       }}
       composerAccessory={<InspirationMenu choices={(close) => ideaChoices('inspiration', close)} />}
       preferCodex={hasSetup(session.account.providerId)}
-      piDefaultMigrationKey={
-        migratePiDefaultToCodex && hasSetup(session.account.providerId)
-          ? 'hh-pi-default-codex:' + onboardingKey(session)
-          : undefined
-      }
       openingKey={
         readOnboarding(localStorage, onboardingKey(session)) === 'opening'
           ? onboardingKey(session)
