@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace HH.Desktop.Windows;
 
-internal sealed class WindowsStorage(string directory)
+internal sealed partial class WindowsStorage(string directory)
 {
     internal sealed record Archive(string Path, long Length, DateTime Created, DateTime Modified);
 
@@ -62,7 +62,6 @@ internal sealed class WindowsStorage(string directory)
     {
         "data" => "data",
         "codex-cli" or "HH Helper" or "harnesses" => "runtime",
-        "hi-cli" => nested == "logs" ? "logs" : "runtime",
         "desktop-update" => "cache",
         "monitoring" or "runtime.log" => "logs",
         "codex-home" => nested switch {
@@ -70,6 +69,15 @@ internal sealed class WindowsStorage(string directory)
             "logs_2.sqlite" or "logs_2.sqlite-wal" or "logs_2.sqlite-shm" => "logs",
             _ => "history"
         },
-        _ => ArchiveName(top) || Regex.IsMatch(top, @"\Astartup-[0-9]{8}-[0-9]{9}-[0-9]+\.log\z") ? "logs" : "other"
+        _ => ArchiveName(top) || Regex.IsMatch(top, @"\Astartup-[0-9]{8}-[0-9]{9}-[0-9]+\.log\z") ? "logs" : EditionCategory(top, nested)
     };
+
+    private static string EditionCategory(string top, string? nested)
+    {
+        var category = "other";
+        ClassifyEditionPath(top, nested, ref category);
+        return category;
+    }
+
+    static partial void ClassifyEditionPath(string top, string? nested, ref string category);
 }

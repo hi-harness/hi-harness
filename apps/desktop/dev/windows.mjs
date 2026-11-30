@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, realpath } from 'node:fs/promises';
 import { createServer as createLock } from 'node:net';
-import { join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -116,8 +116,10 @@ async function startRuntime(data, resources) {
 async function startDesktop() {
   if (external) delete process.env.HH_DESKTOP_NATIVE_DEV;
   else process.env.HH_DESKTOP_NATIVE_DEV = 'windows';
-  server = await createServer({ root: desktop });
-  await server.listen();
+  if (!server) {
+    server = await createServer({ root: desktop });
+    await server.listen();
+  }
   if (!window && !stopping) {
     window = start(
       executable,
@@ -174,13 +176,13 @@ try {
           throw error;
         }
       },
-      onExit: ({ code }) => finish(code || 1),
+      onExit: ({ code }) => {
+        // Codex and embedding activation both request a new managed worker.
+        if (code === 76 || code === 77) loop.request();
+        else finish(code || 1);
+      },
     });
-    unwatch = watchSources(
-      packages,
-      () => loop.request(),
-      (file) => runtimeSource(file) && !file.startsWith(join(desktop, 'src', 'renderer') + sep),
-    );
+    unwatch = watchSources(packages, () => loop.request(), runtimeSource);
     if (!stopping) loop.request();
   }
   process.exitCode = await finished.promise;

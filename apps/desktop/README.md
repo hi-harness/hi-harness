@@ -458,9 +458,7 @@ Token 统计顶部显示本机账号跨助理共享的当前后台预算，独�
 
 ### Windows 11 x64 开发壳
 
-开发环境需要 Windows 11 x64、.NET 10 SDK、WebView2 Runtime 和仓库指定的 Node/pnpm。先运行 `pnpm install --frozen-lockfile` 与 `pnpm build`，再运行 `pnpm desktop:windows:dev`。自启的 Runtime 监听发行及依赖源码，增量编译成功后重启服务并重连开发窗口。编译失败时保留原服务。
-
-XHS 分支的前端依赖包含私有 npm 包。如果默认 registry 下载 `hi-card-contracts` 返回 404，在有权限的网络中通过 `pnpm install --frozen-lockfile --registry=<内部 npm registry>` 安装。
+开发环境需要 Windows 11 x64、.NET 10 SDK、WebView2 Runtime 和仓库指定的 Node/pnpm。先运行 `pnpm install --frozen-lockfile` 与 `pnpm build`，再运行 `pnpm desktop:windows:dev`。自启的 Runtime 监听发行及依赖源码，增量编译成功后重启服务并重连开发窗口。编译失败时保留原服务。Vite 热更新桌面展示入口及发行包 src/renderer/ 中的界面代码。Runtime 与界面共用的模块放在该目录之外。
 
 Windows 开发入口启动自有 Runtime 时，与安装版共用 Codex 路径检测和「设置 → Runtime → Codex」管理逻辑，可查看当前 CLI 的版本、登录状态、组件和路径，也可选择本机 CLI 或安装、修复、更新。两个版本各自保存配置。开发窗口连接外部 Runtime 时，由该 Runtime 所在环境管理 CLI。可通过 `HH_DESKTOP_DETECTED_CODEX` 指定优先使用的绝对路径。Codex 使用该 Profile 对应的 CLI 登录状态。
 
@@ -480,21 +478,19 @@ Windows 安装版支持从聊天打开本地 Pet 导入链接。系统目录选�
 
 Windows 启动时将系统语言和时区写入当前工作区的设备快照，供 Runtime 生成默认回复语言。
 
-Windows 安装版把宿主启动阶段和 Runtime 的标准错误写入 `%LOCALAPPDATA%\HH\workspaces\xhs\runtime.log`，达到 100 MiB 时轮转，最多保留当前文件及最近 19 个归档。同一目录的 `startup-*.log` 按次记录从宿主启动到主界面就绪或启动失败的日志。每次启动时在后台清理最后写入时间超过七天的启动日志。本地诊断 ZIP 按选定时段读取运行日志，在线反馈沿用诊断记录标识和汇总的上传范围。
+Windows 公版安装包把宿主启动阶段和 Runtime 的标准错误写入 `%LOCALAPPDATA%\HH\workspaces\public\runtime.log`，达到 100 MiB 时轮转，最多保留当前文件及最近 19 个归档。同一目录的 `startup-*.log` 按次记录从宿主启动到主界面就绪或启动失败的日志。每次启动时在后台清理最后写入时间超过七天的启动日志。本地诊断 ZIP 按选定时段读取运行日志，在线反馈沿用诊断记录标识和汇总的上传范围。
 
 Windows 安装版在首次设置和连接器设置中提供 Ego Lite 一键安装。宿主从官方 CDN 下载安装器，显示下载进度，校验 Authenticode 和发布者身份后启动官方交互式安装器。用户按官方安装器的提示确认，安装完成后可从同一入口打开 Ego Lite 并完成首次设置。Windows 开发壳提供官方下载入口。macOS 使用原有的原生安装流程。
 
 Windows 安装版的隔离 Codex 账号支持浏览器登录、使用本机账号、退出和取消登录。支持空闲切换的 Runtime 会在当前任务完成后重新加载已选 CLI 或账号，桌面主窗口继续运行。Windows 桌面应用仍由签名 MSIX 升级。
 
-Windows 开发版和安装版的 Hi 连接器通过系统浏览器打开小红书 SSO 授权页，客户端在连接器设置中等待授权结果。
-
 Windows 飞书连接器通过系统浏览器打开飞书的应用配置页或设备授权页，客户端继续轮询授权状态。
 
 Windows 和 macOS 共用 Runtime 中的钉钉 DWS 登录、账号管理和采集逻辑。Windows 首次连接时会复用可用的 DWS CLI 1.0.68 或更新版本，或下载并校验官方归档，安装到钉钉连接器目录后继续浏览器授权。macOS 首次连接所需的下载由原生宿主处理。
 
-Windows 原生回归在 x64 Visual Studio 开发者终端运行。完成上述仓库构建后，执行 `dotnet build apps/desktop/native-windows/HH.Desktop.Windows -c Release`，再执行 `node --test tests/windows-runtime.test.mjs`，覆盖首次创建及重开工作区、worker 进程回收、DPAPI 和 hi.exe 参数传递。
+Windows 原生回归在 x64 Visual Studio 开发者终端运行。完成上述仓库构建后，执行 `dotnet build apps/desktop/native-windows/HH.Desktop.Windows -c Release`，再执行 `node --test tests/windows-runtime.platform.test.mjs`，覆盖首次创建及重开工作区、worker 进程回收和 DPAPI。
 
-默认从本工作区的发行入口启动专用 Node worker。每个工作区在当前用户的 `%LOCALAPPDATA%/HH-Development/workspaces` 下有独立的账号、数据库及资源目录。启动器取得本次 nonce 对应的就绪记录，以其凭据验证回环 Gateway 后再打开本机 4318 端口的开发页面。桌面宿主用 Job Object 监护 worker 及子进程。关闭主窗可从托盘唤回；从托盘退出时先关闭生命管道，让 worker 最多用 10 秒收尾，再回收本代进程。当前开发入口在 worker 运行中退出时一并关闭界面。
+默认从本工作区的发行入口启动专用 Node worker。每个工作区在当前用户的 `%LOCALAPPDATA%/HH-Development/workspaces` 下有独立的账号、数据库及资源目录。启动器取得本次 nonce 对应的就绪记录，以其凭据验证回环 Gateway 后再打开本机 4318 端口的开发页面。桌面宿主用 Job Object 监护 worker 及子进程。关闭主窗可从托盘唤回；从托盘退出时先关闭生命管道，让 worker 最多用 10 秒收尾，再回收本代进程。Codex 或本地记忆模型激活时，启动器重启 worker 并保留窗口。worker 意外退出时关闭开发会话。
 
 Windows 开发版和安装版的启动握手只在 Node 进程的主线程执行。采集 Worker 线程在已加入 Job Object 的进程内直接启动。
 
@@ -505,7 +501,7 @@ $env:HH_DESKTOP_CONNECTION_FILE = (Resolve-Path '.runtime/desktop-connection.jso
 pnpm desktop:windows:dev
 ```
 
-将示例路径替换为实际连接文件路径。此模式下 Runtime 的启停归原启动者。账号和实时同步经过现有开发代理。Windows 原生动作仅接入用户选择项目目录和使用系统浏览器打开 XHS 授权地址，登录证明由代理保存。使用隔离账号验收主聊、账号切换、目录选择、关窗后的任务与托盘退出。Windows 真机行为、安装升级、本地记忆模型、系统通知采集及第三方账号授权仍待分项验收。
+将示例路径替换为实际连接文件路径。此模式下 Runtime 的启停归原启动者。账号和实时同步经过现有开发代理。Windows 原生动作仅接入用户选择项目目录和使用系统浏览器打开发行版允许的账号授权地址，登录证明由代理保存。使用隔离账号验收主聊、账号切换、目录选择、关窗后的任务与托盘退出。Windows 真机行为、安装升级、本地记忆模型、系统通知采集及第三方账号授权仍待分项验收。
 
 自启模式由 Windows 宿主为工作区创建仅当前用户及 SYSTEM 可访问的 DACL；遇到不符合约束的已有目录会报告错误。模型及 Gmail 的新密钥使用当前 Windows 用户的 DPAPI。外部 Runtime 使用自己的数据目录和凭据策略。
 

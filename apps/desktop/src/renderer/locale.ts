@@ -1,6 +1,7 @@
 import { desktopBridge, windowsRequest } from './desktop-bridge.js';
 import type { AgentView } from '@hh/contracts';
 import { en, zhCN, type MessageKey } from './locale-messages.js';
+import editionMessages from './default-edition-messages.js';
 
 declare global {
   interface Window {
@@ -10,10 +11,8 @@ declare global {
 
 export type DesktopLanguage = 'zh-CN' | 'en';
 const preferenceKey = 'hh.desktop.language';
-declare const __HH_EDITION_MESSAGES__: Partial<
-  Record<DesktopLanguage, Partial<Record<MessageKey, string>>>
->;
-const overrides = typeof __HH_EDITION_MESSAGES__ === 'undefined' ? {} : __HH_EDITION_MESSAGES__;
+const overrides: Partial<Record<DesktopLanguage, Partial<Record<MessageKey, string>>>> =
+  editionMessages;
 const messages = { 'zh-CN': { ...zhCN, ...overrides['zh-CN'] }, en: { ...en, ...overrides.en } };
 let initialized = false;
 let activeLanguage: DesktopLanguage = 'zh-CN';

@@ -60,9 +60,6 @@ export default defineConfig({
   // Login needs the public distribution default before an authenticated bridge exists.
   // Compile its validated metadata into JS: bundled WebViews disallow fetch via CSP.
   define: {
-    __HH_EDITION_MESSAGES__: hhDesktopMessages
-      ? readFileSync(resolve(distributionRoot, hhDesktopMessages), 'utf8')
-      : '{}',
     __HH_BUILD_INFO__: JSON.stringify(buildInfo),
     __HH_DEFAULT_PET__: readFileSync(
       new URL('./public/hh-default-pet/pet.json', import.meta.url),
@@ -75,6 +72,12 @@ export default defineConfig({
       name: 'hh-distribution-presentation',
       enforce: 'pre',
       resolveId(source, importer) {
+        if (
+          source === './default-edition-messages.js' &&
+          importer?.endsWith('/renderer/locale.ts') &&
+          hhDesktopMessages
+        )
+          return resolve(distributionRoot, hhDesktopMessages);
         if (
           source === './default-presentation.js' &&
           importer?.endsWith('/renderer/desktop-presentation.tsx') &&

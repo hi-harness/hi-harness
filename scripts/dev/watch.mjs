@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { findWorkspaces, root } from './workspaces.mjs';
+import { distributionRoot } from './distribution.mjs';
 import { resolveServicePaths, resolveIngestionDataRoot } from '@hh/runtime-service/config-paths';
 
 export function startProcess(command, args, options = {}) {
@@ -141,7 +142,18 @@ export async function buildRuntime(directory) {
   return runCommand(process.execPath, ['scripts/build/copy-assets.mjs']);
 }
 
+const edition = JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8'));
+const presentationFiles = new Set(
+  [edition.hhDesktopPresentation, edition.hhDesktopMessages]
+    .filter(Boolean)
+    .map((file) => resolve(distributionRoot, file)),
+);
+const rendererDirectories = [join(root, 'apps/desktop'), distributionRoot].map(
+  (directory) => join(directory, 'src', 'renderer') + sep,
+);
 export const runtimeSource = (file) =>
+  !presentationFiles.has(file) &&
+  !rendererDirectories.some((directory) => file.startsWith(directory)) &&
   /\/(?:src\/.*\.(?:ts|tsx|js|json)|(?:templates|ui)\/.*|(?:package|tsconfig)\.json)$/.test(
     file.split(sep).join('/'),
   );
