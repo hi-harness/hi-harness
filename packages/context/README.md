@@ -22,7 +22,7 @@ Goal conversations render `goal.session` from the supplied `GoalContext`: the cu
 
 Goal 列表顺序、序号和 Task/Progress 增量的解释随 goal.delta@1.2.0 进入实际状态变更输入，不在常驻 Goal 角色里重复整段协议。业务变化的计算与持久基线不变，原模板继续保留；移出未完成集合不据此推断任务完成或删除。
 
-instruction 和 continuation 作为原生轮次输入文本发送；其中的宿主上下文使用 `<system-reminder>` 与用户当前原话分隔。共享的 conversation.system 与 Main/Goal 固定职责由 Runtime Service 编入原生 systemPrompt，不再由 Context 放进 user 输入。Goal 增量按字段和条目发送；规则及完成条件的插入、删除、替换按输出顺序执行，序号相对于每步执行前的列表。Codex/OpenClaw 运行中的压缩通知会清除 Goal 与动态上下文基线，下一轮补发当前快照。补发发生在下一次 HH 编译，不是在当前原生循环内立即插入；Pi 同样上报 context_compacted。原生会话仍可续用时，压缩后的下一轮直接读取新增消息并补发当前宿主快照；只有需要恢复历史时才读取旧执行正文和归档。上述追加行为仅指统一 deliver 编译路径，旧显式 chat.steer 仍直接发送输入文本。
+instruction 和 continuation 作为原生轮次输入文本发送；其中的宿主上下文使用 `<system-reminder>` 与用户当前原话分隔。共享的 conversation.system 与 Main/Goal 固定职责由 Runtime Service 编入原生 systemPrompt，不再由 Context 放进 user 输入。Goal 增量按字段和条目发送；规则及完成条件的插入、删除、替换按输出顺序执行，序号相对于每步执行前的列表。Codex/OpenClaw 运行中的压缩通知会清除 Goal 与动态上下文基线，下一轮补发当前快照。补发发生在下一次 hi harness 编译，不是在当前原生循环内立即插入；Pi 同样上报 context_compacted。原生会话仍可续用时，压缩后的下一轮直接读取新增消息并补发当前宿主快照；只有需要恢复历史时才读取旧执行正文和归档。上述追加行为仅指统一 deliver 编译路径，旧显式 chat.steer 仍直接发送输入文本。
 
 See [Event and Decision](../../docs/api/event-decision.md).
 
@@ -52,7 +52,7 @@ preview 只按 64 位快照 ID 读取当前账号、Agent、主体隔离目录�
 
 主聊新的底层 Session 首条 instruction 附 active Goal 简表（ID、标题及简短描述），不带规则、任务或进展；通过 goals_get 查看详情、goals_list 查询最新列表。普通 continuation 不重复此初始化快照。宿主负责按账号/Agent 加载 active 目标。
 
-HH 初始化时由 Runtime Service 生成 Agent workspace 内的 `enterprise-context.md`。通用 Context 层只负责生成、读取和注入，企业发行版通过 `RuntimeServiceDependencies.enterpriseContext` 提供企业身份资料和工作背景。缺少加载器时仍会生成只包含协作规则的基础文件；已有文件不被覆盖。Main、Goal 和原生旁聊只将该文件放入 systemContext 的单个 enterprise 区段，由 Conversations 一次装入原生 systemPrompt；不进入 instruction / continuation / nativeInstruction，也不加入 query 的 system-reminder 或记忆文件变化提醒。原生会话继续执行时沿用同一固定系统提示，文件变化通过宿主现有 systemPrompt 更新路径生效。内容不写入账号状态、雇佣类型或外部授权字段。
+hi harness 初始化时由 Runtime Service 生成 Agent workspace 内的 `enterprise-context.md`。通用 Context 层只负责生成、读取和注入，企业发行版通过 `RuntimeServiceDependencies.enterpriseContext` 提供企业身份资料和工作背景。缺少加载器时仍会生成只包含协作规则的基础文件；已有文件不被覆盖。Main、Goal 和原生旁聊只将该文件放入 systemContext 的单个 enterprise 区段，由 Conversations 一次装入原生 systemPrompt；不进入 instruction / continuation / nativeInstruction，也不加入 query 的 system-reminder 或记忆文件变化提醒。原生会话继续执行时沿用同一固定系统提示，文件变化通过宿主现有 systemPrompt 更新路径生效。内容不写入账号状态、雇佣类型或外部授权字段。
 
 企业上下文支持区分姓名与昵称。提供两者时分别显示，值相同只显示一次。仅提供旧资料时沿用原有姓名显示规则。已核实的性别随姓名显示在个人身份，职类和工作职责随部门显示在组织归属。生成和读取使用同一字符上限，读取允许 UTF-8 的多字节编码。
 
@@ -66,7 +66,7 @@ Goal 增量使用 goal.delta@1.1.0：固定标注“宿主业务状态”、Goal
 
 恢复到新底层会话时，成功的 skill 工具返回仅保留读取事实，调用参数与完整原始记录仍保留；错误返回和业务工具结果不省略。上下文提醒明确区分内容变化与差分基线缺失后的快照补发；后者不表示技能修改，也不改变追加消费确认机制。
 
-来自 user-goal-edit 的 platform 追加标注为“用户在目标页面直接操作（HH 状态通知）”。保留原 Run 发起者和工作，不当作事件批次重新查询。
+来自 user-goal-edit 的 platform 追加标注为“用户在目标页面直接操作（hi harness 状态通知）”。保留原 Run 发起者和工作，不当作事件批次重新查询。
 
 目标页面状态通知在存储及主聊中保留完整前后对比。编译所属 Goal 的输入时，仅对本轮自动差分／快照已明确覆盖的值省略重复正文，保留用户来源、操作、字段；其他并发变化仍走原差分。已完成／删除任务、未覆盖的旧值、变更后又恢复原值而没有差分的情形，以及不能完整解析的分片通知均保留明细。只处理可信 platform + 当前 Goal 的 user-goal-edit 来源，不改写用户消息、其他 Goal 消息或原消费水位。
 

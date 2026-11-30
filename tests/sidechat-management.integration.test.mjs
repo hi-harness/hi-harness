@@ -28,7 +28,8 @@ async function fixture(t, version = 'new') {
     list: () => profiles,
     historySources: () => profiles.map(({ profileId, kind }) => ({ profileId, kind })),
     listHistorySessions: async () => assert.fail('Must not enumerate native history'),
-    readHistorySession: async () => assert.fail('Listing HH chats must not read transcripts'),
+    readHistorySession: async () =>
+      assert.fail('Listing hi harness chats must not read transcripts'),
     async workspace(_context, profileId) {
       assert.equal(profileId, 'codex');
       return {
@@ -67,7 +68,7 @@ async function fixture(t, version = 'new') {
   };
 }
 
-test('Gateway exposes only HH sidechat management, validates commands, and removes native import routes', async (t) => {
+test('Gateway exposes only hi harness sidechat management, validates commands, and removes native import routes', async (t) => {
   const f = await fixture(t);
   const gateway = await startGateway(
     { host: '127.0.0.1', port: 0 },

@@ -344,7 +344,7 @@ private final class CompanionSpeechPanel: NSPanel {
                     return keys.contains { !unseen.contains($0) }
                 }.map { $0.request.identifier }
                 let ownCount = notifications.filter { $0.request.content.userInfo["scope"] as? String == scope }.count
-                if ownCount > 0 { NSLog("HH notification store: current=%ld removed=%ld", ownCount, expired.count) }
+                if ownCount > 0 { NSLog("hi harness notification store: current=%ld removed=%ld", ownCount, expired.count) }
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: expired)
             }
         }
@@ -558,7 +558,7 @@ private final class CompanionSpeechPanel: NSPanel {
                 if !self.scopeKey.isEmpty { self.defaults.set(enabled, forKey: self.scopeKey + ".enabled") }
             } catch {
                 let error = error as NSError
-                NSLog("HH notification authorization failed: %@ (%ld)", error.domain, error.code)
+                NSLog("hi harness notification authorization failed: %@ (%ld)", error.domain, error.code)
                 if self.generation == current {
                     self.notificationError = error.domain == UNErrorDomain && error.code == UNError.Code.notificationsNotAllowed.rawValue
                         ? DesktopLanguage.text("系统未允许通知，请到系统设置 → 通知中允许当前 hi harness 应用。", "Allow hi harness notifications in System Settings → Notifications.")

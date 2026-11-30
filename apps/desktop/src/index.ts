@@ -1,6 +1,6 @@
 /** Desktop renderer and native collector host. */
 export const application = {
-  name: 'hh',
+  name: 'hi harness',
   fullName: 'hi harness',
   status: 'frontend-preview',
 } as const;

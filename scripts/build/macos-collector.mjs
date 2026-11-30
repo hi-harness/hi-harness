@@ -108,7 +108,7 @@ await mkdir(join(contents, 'MacOS'), { recursive: true });
 await writeFile(
   join(contents, 'Info.plist'),
   `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>${development ? 'dev.hh.runtime-development' : 'dev.hh.collector'}</string><key>CFBundleName</key><string>HH Collector</string>
+<key>CFBundleIdentifier</key><string>${development ? 'dev.hh.runtime-development' : 'dev.hh.collector'}</string><key>CFBundleName</key><string>hi harness Collector</string>
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/>
 <key>CFBundleIconFile</key><string>HH</string>

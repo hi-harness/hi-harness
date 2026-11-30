@@ -146,7 +146,7 @@ private struct PetPreference: Codable { let desiredPetId: String }
         } catch {
             // A failed cache write falls back to the bundled Pet next launch.
             try? FileManager.default.removeItem(at: file)
-            NSLog("HH startup Pet cache could not be saved: %@", error.localizedDescription)
+            NSLog("hi harness startup Pet cache could not be saved: %@", error.localizedDescription)
         }
     }
 

@@ -18,7 +18,7 @@ const mode = query.get('case') ?? 'ready';
 const secondKind = 'pi';
 const session = {
   account: { tenantId: 'fixture', accountId: mode, providerId: 'fixture', displayName: '验收账号' },
-  agent: { agentId: 'fixture-pa', name: 'HH' },
+  agent: { agentId: 'fixture-pa', name: 'hi bot' },
 };
 const key = onboardingKey(session);
 const status = { session, revision: 'fixture' };

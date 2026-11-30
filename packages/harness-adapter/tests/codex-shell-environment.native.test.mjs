@@ -117,7 +117,7 @@ for (const [policy, native] of [
           harness.continueConversation(thread.id, options),
           /Native RPC rejected/,
         );
-        // HH's first send names the new thread before attaching its execution session.
+        // hi harness's first send names the new thread before attaching its execution session.
         await workspace.renameThread(thread.id, 'Synthetic shell context');
         session = await harness.continueConversation(thread.id, options);
       } else session = await harness.createConversation(options);

@@ -367,7 +367,7 @@ struct Receipt: Decodable { let eventId: String; let status: String }
     static func notify() async throws {
         let center = UNUserNotificationCenter.current()
         guard try await center.requestAuthorization(options: [.alert, .sound]) else { throw CollectorError.notificationPermissionDenied }
-        let content = UNMutableNotificationContent(); content.title = "HH Collector verification"; content.body = "Synthetic notification for the local Channel acceptance test."
+        let content = UNMutableNotificationContent(); content.title = "hi harness Collector verification"; content.body = "Synthetic notification for the local Channel acceptance test."
         try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3, repeats: false)))
     }
 }

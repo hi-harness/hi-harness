@@ -51,7 +51,7 @@ DecisionProvider 的第三个参数 `recordRequest` 接收请求正文原文。H
 
 ChannelPluginContext.publishBatch 原子发布一组独立事件；ChannelDeployment.pollIntervalMs 声明宿主轮询间隔，不提供时按推送或设备来源运行。轮询按账号/PA及连接独立执行，关闭时等待在途工作；来源内部的攒批策略归插件。
 
-AccountLoginProvider 可提供 isAuthenticated(context)，由账号认证边界检查该主体的 Provider 本地登录态。返回 false 时会话要求重新登录；省略时沿用 HH 自身会话认证。该检查不打开浏览器、不向页面返回凭据；具体持久化由插件决定。
+AccountLoginProvider 可提供 isAuthenticated(context)，由账号认证边界检查该主体的 Provider 本地登录态。返回 false 时会话要求重新登录；省略时沿用 hi harness 自身会话认证。该检查不打开浏览器、不向页面返回凭据；具体持久化由插件决定。
 
 登录完成结果可带 Provider 核实的 email，宿主仅用它识别并升级旧的邮箱默认显示名；不要把客户端声称的邮箱当作 Provider 资料。具体姓名拼接由来源适配器负责，界面与上下文共用最终显示名。
 
