@@ -4148,7 +4148,7 @@ export const en = {
   'settings.App.mainChat': 'Main Chat',
   'settings.App.ideas': 'Ideas',
   'settings.App.goals': 'Goals',
-  'settings.App.tasks': 'Tasks',
+  'settings.App.tasks': 'Items',
   'settings.App.memory': 'Memory',
   'settings.App.proactiveFollowIsPausedAdd':
     'Proactive follow is paused. Add a decision service token in Settings.',
