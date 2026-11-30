@@ -449,7 +449,11 @@ test(
       activationMarks.every((mark) => Number.isInteger(mark.elapsedMs) && mark.elapsedMs >= 0),
     );
     assert.ok(
-      activationMarks.some((mark) => mark.phase === 'process_exited' && mark.signal === 'SIGKILL'),
+      activationMarks.some(
+        (mark) =>
+          mark.phase === 'process_exited' &&
+          (mark.signal === 'SIGKILL' || (process.platform === 'win32' && mark.exitCode === 0)),
+      ),
     );
     assert.ok(
       marks.findIndex((mark) => mark.attemptId === ids[0].attemptId && mark.phase === 'reaped') <

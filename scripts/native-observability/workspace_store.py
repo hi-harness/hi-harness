@@ -1,6 +1,7 @@
 """Non-authoritative HH workspace -> Codex metadata candidates; never reads history."""
 import hashlib
 import json
+import os
 import sqlite3
 from pathlib import Path
 from native_store import latest_db, connect_readonly, rollout_catalog
@@ -58,7 +59,7 @@ def discover_workspace_store(binding_public):
             homes.add(_path(profile['codexHome'], profiles_path.parent))
         if profile.get('cwd'):
             shared.add(_path(profile['cwd'], profiles_path.parent))
-    prefixes = sorted({s.rstrip('/') + '/' for root in (workspace, goals) for s in _aliases(root)})
+    prefixes = sorted({os.path.join(s, '') for root in (workspace, goals) for s in _aliases(root)})
     exact = sorted({s for root in shared for s in _aliases(root)})
     clauses = ['substr(cwd,1,length(?))=?' for _ in prefixes] + ['cwd=?' for _ in exact]
     arguments = [v for prefix in prefixes for v in (prefix, prefix)] + exact

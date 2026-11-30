@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -40,7 +41,7 @@ class WorkspaceTests(unittest.TestCase):
                 cwd / "workspaces" / "hash" / "main" / "nested",
                 shared / "nested",
             ]
-            with sqlite3.connect(home / ".codex/state_5.sqlite") as db:
+            with closing(sqlite3.connect(home / ".codex/state_5.sqlite")) as db, db:
                 db.execute(
                     "CREATE TABLE threads(id,cwd,title,created_at,updated_at,first_user_message)"
                 )
@@ -87,7 +88,7 @@ class SeparateConfigTests(unittest.TestCase):
             (profile / "profiles.json").write_text(
                 json.dumps({"profiles": [{"kind": "codex", "codexHome": "codex"}]})
             )
-            with sqlite3.connect(native / "state_5.sqlite") as db:
+            with closing(sqlite3.connect(native / "state_5.sqlite")) as db, db:
                 db.execute("CREATE TABLE threads(id,cwd,title,created_at,updated_at)")
                 db.execute(
                     "INSERT INTO threads VALUES(?,?,?,?,?)",
