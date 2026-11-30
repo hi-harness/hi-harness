@@ -14,6 +14,8 @@
 
 主窗口目录只读取内置 Codex 默认连接的状态。桌面会话激活或明确使用该连接时启动。同一授权连接键的重试共用一次启动，旧尝试确认进程退出后才能重开。Codex 和 Pi 的 SDK 工具调用由发起会话所在的连接解析 Run 归属。
 
+内置默认连接并行启动子进程和准备已授权的工具目录。原生 Driver 就绪且工具目录装配完成后，Host 才发布连接就绪。关闭时，由原尝试回收子进程，未完成的工具目录读取可以脱离该尝试。
+
 [源码入口](src/host.ts) · [应用装配](../../apps/runtime-service/README.md) · [实际依赖图](../../docs/adr/20261125-harness-domain-boundary.md) · [Adapter 使用 API](../harness-adapter/api.html) · [Driver 接入协议](../harness-adapter/driver-api.html)
 
 交互卡片通过 `request_output` 交付，各执行器共用宿主工具目录。Runtime 保留完整工具结果供会话投影。

@@ -22,6 +22,41 @@ export type ChatgptLogin = {
   chatgptPlanType?: string;
 };
 
+/** Startup milestones only. Native payloads and output text stay in the transport. */
+export type CodexStartupEvent = {
+  phase:
+    | 'process_spawned'
+    | 'initialize_written'
+    | 'initialize_reply'
+    | 'initialized_sent'
+    | 'login_read_started'
+    | 'login_read_finished'
+    | 'login_attach_started'
+    | 'login_attach_finished'
+    | 'driver_ready'
+    | 'driver_failed'
+    | 'transport_closed'
+    | 'process_exited';
+  outcome?:
+    | 'available'
+    | 'absent'
+    | 'accepted'
+    | 'deadline'
+    | 'rejected'
+    | 'failed'
+    | 'spawn_error'
+    | 'stdin_error'
+    | 'invalid_frame'
+    | 'process_exit'
+    | 'host_close';
+  pid?: number;
+  exitCode?: number | null;
+  signal?: NodeJS.Signals | null;
+  stdoutBytes?: number;
+  stderrBytes?: number;
+  version?: string;
+};
+
 export interface CodexOptions {
   excludeHistory?: (item: CodexHistoryIdentity) => boolean;
   /** Host-only transient inference; never writes a durable conversation. */
@@ -56,6 +91,7 @@ export interface CodexOptions {
   onModelDiscovery?: (timing: { readyMs: number; rpcMs: number; pages: number }) => void;
   /** Host notification that this connection can no longer be used. */
   onConnectionLost?: () => void;
+  onStartup?: (event: CodexStartupEvent) => void;
   /** Per-process `-c key=value` overrides; values are TOML literals. Leaves config.toml untouched. */
   config?: Readonly<Record<string, string | number | boolean>>;
 }

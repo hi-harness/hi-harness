@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +11,12 @@ import { assembleRuntime } from '../apps/runtime-service/dist/bootstrap/runtime.
 import { createChatClient } from '../packages/client-sdk/dist/index.js';
 import { startGateway } from '../packages/gateway/dist/index.js';
 import { openSqliteStorage } from '../packages/storage/dist/index.js';
+import { createDiagnosticService } from '../packages/diagnostics/dist/index.js';
+import { configureLogging, resetLogging } from '../packages/observability/dist/index.js';
+
+const { unzipSync, strFromU8 } = createRequire(
+  new URL('../packages/diagnostics/package.json', import.meta.url),
+)('fflate');
 
 const owner = {
   scope: { tenantId: 'local', accountId: 'desktop', agentId: 'default' },
@@ -31,7 +39,10 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     const sidechat = params.clientInfo.name === 'hh-sidechat';
     record({ method, sidechat });
     if (sidechat) reply({ userAgent: 'codex/0.171.0' });
-    else process.on('SIGTERM', () => {});
+    else {
+      process.stderr.write('fixture-native-stderr-must-not-escape');
+      process.on('SIGTERM', () => {});
+    }
     // Keep the default process alive and deliberately never answer its handshake.
   } else if (method === 'config/read') {
     reply({ config: {} });
@@ -115,11 +126,20 @@ test(
     const root = await mkdtemp(join(tmpdir(), 'hh-desktop-default-'));
     const rpcFile = join(root, 'codex.mjs');
     const logFile = join(root, 'rpc.jsonl');
+    const runtimeLog = join(root, 'runtime.log');
+    const reportFrom = new Date(Date.now() - 1000).toISOString();
     const sessionFile = join(root, 'collision-id');
     const callToolFile = join(root, 'sidechat-tool');
     const runtimeFile = join(root, 'runtimes.json');
     await writeFile(rpcFile, codexAppServer);
     await writeFile(logFile, '');
+    configureLogging({
+      sink(line) {
+        if (line.includes('"event":"runtime.codex.default_startup"'))
+          appendFileSync(runtimeLog, line + '\n');
+      },
+    });
+    t.after(resetLogging);
     await writeFile(
       runtimeFile,
       JSON.stringify({
@@ -366,6 +386,44 @@ test(
     assert.throws(() => process.kill(replacement.pid, 0), { code: 'ESRCH' });
     for (const result of await Promise.all(retries))
       assert.equal(result.availability, 'unavailable');
+
+    const report = await createDiagnosticService({ storage, logPath: runtimeLog }).export(owner, {
+      from: reportFrom,
+      to: new Date(Date.now() + 1000).toISOString(),
+    });
+    const logs = strFromU8(unzipSync(Buffer.from(report.archiveBase64, 'base64'))['runtime.log']);
+    assert.doesNotMatch(logs, /fixture-native-stderr-must-not-escape|codex\.mjs|sidechat-tool/);
+    const marks = logs
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line.slice(line.indexOf('[{') + 1, -1)));
+    const ids = marks.filter((mark) => mark.phase === 'attempt_started');
+    assert.deepEqual(
+      ids.map((mark) => mark.trigger),
+      ['activation', 'retry'],
+    );
+    const activationMarks = marks.filter((mark) => mark.attemptId === ids[0].attemptId);
+    assert.ok(
+      activationMarks.some((mark) => mark.phase === 'process_spawned' && mark.pid === old.pid),
+    );
+    assert.ok(activationMarks.some((mark) => mark.phase === 'initialize_written'));
+    assert.ok(!activationMarks.some((mark) => mark.phase === 'initialize_reply'));
+    const timeout = activationMarks.find((mark) => mark.phase === 'driver_failed');
+    assert.equal(timeout.outcome, 'deadline');
+    assert.equal(timeout.stdoutBytes, 0);
+    assert.ok(timeout.stderrBytes > 0);
+    assert.ok(
+      activationMarks.every((mark) => Number.isInteger(mark.elapsedMs) && mark.elapsedMs >= 0),
+    );
+    assert.ok(
+      activationMarks.some((mark) => mark.phase === 'process_exited' && mark.signal === 'SIGKILL'),
+    );
+    assert.ok(
+      marks.findIndex((mark) => mark.attemptId === ids[0].attemptId && mark.phase === 'reaped') <
+        marks.findIndex(
+          (mark) => mark.attemptId === ids[1].attemptId && mark.phase === 'process_spawned',
+        ),
+    );
   },
 );
 
@@ -432,7 +490,10 @@ test('the retired attempt closes a late resource before either retry can open th
             firstCreated.resolve();
             return resourceArrived.promise;
           }
-          return { harness: {}, close: async () => {} };
+          return {
+            harness: { describe: async () => ({ availability: 'ready' }), mount() {} },
+            close: async () => {},
+          };
         },
       },
     ],
@@ -465,4 +526,72 @@ test('the retired attempt closes a late resource before either retry can open th
   assert.equal(selectedCloses, 0);
   assert.equal((await host.startDesktopDefault(owner, 'codex', true)).availability, 'ready');
   assert.equal(attempts, 2);
+});
+
+test('the default child starts during catalog preparation and shutdown can abandon a pending catalog', async (t) => {
+  const { createRuntimeHost } = await import('../packages/runtime/dist/index.js');
+  const catalog = Promise.withResolvers();
+  const firstSpawn = Promise.withResolvers();
+  const firstDescribe = Promise.withResolvers();
+  const secondSpawn = Promise.withResolvers();
+  let opened = 0;
+  let mounts = 0;
+  let closed = 0;
+  const host = createRuntimeHost(
+    {
+      systemPrompt: '',
+      tools: { list: () => catalog.promise },
+      async bindRuntime() {
+        return {
+          adapter: { capabilities: async () => ({ kind: 'codex' }) },
+          close: async () => {},
+        };
+      },
+    },
+    [
+      {
+        profileId: 'codex',
+        hostId: 'local',
+        kind: 'codex',
+        desktopDefaultConnection: true,
+        async create(input) {
+          assert.ok(input.startup);
+          const first = ++opened === 1;
+          (first ? firstSpawn : secondSpawn).resolve();
+          return {
+            harness: {
+              async describe() {
+                if (first) firstDescribe.resolve();
+                return { availability: 'ready' };
+              },
+              mount() {
+                mounts++;
+              },
+            },
+            async close() {
+              closed++;
+            },
+          };
+        },
+      },
+    ],
+  );
+  t.after(async () => {
+    catalog.resolve([]);
+    await host.close();
+  });
+  const start = host.startDesktopDefault(owner, 'codex', false);
+  await firstSpawn.promise;
+  await firstDescribe.promise;
+  assert.equal(host.desktopDefaultStatus(owner, 'codex').recovering, true);
+  assert.equal(mounts, 0);
+  await host.release(owner, 'codex');
+  assert.equal(closed, 1);
+  assert.equal((await start).availability, 'unavailable');
+  const retry = host.startDesktopDefault(owner, 'codex', true);
+  await secondSpawn.promise;
+  catalog.resolve([]);
+  assert.equal((await retry).availability, 'ready');
+  assert.equal(opened, 2);
+  assert.equal(mounts, 1);
 });

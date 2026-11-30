@@ -1,4 +1,8 @@
-import type { CodexOptions, ChatgptLogin } from '@hh/harness-driver-codex/contract';
+import type {
+  CodexOptions,
+  ChatgptLogin,
+  CodexStartupEvent,
+} from '@hh/harness-driver-codex/contract';
 export type { CodexOptions } from '@hh/harness-driver-codex/contract';
 import { WorkspaceError, type WorkspacePort } from '@hh/harness-adapter/driver';
 import { homedir } from 'node:os';
@@ -26,7 +30,7 @@ import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { customModels, customCatalog } from '@hh/harness-adapter/driver';
 import { createHash } from 'node:crypto';
-import { NativeRpcError, Rpc } from './rpc.js';
+import { NativeRpcDeadlineError, NativeRpcError, Rpc } from './rpc.js';
 import {
   codexWorkspaceProtocol,
   codexWorkspaceThreadSchema,
@@ -442,6 +446,15 @@ export class CodexDriver implements DriverPort {
           };
         }
       },
+      options.onStartup
+        ? (event) => {
+            try {
+              options.onStartup!(event);
+            } catch {
+              // Optional diagnostics must not change native startup or cleanup.
+            }
+          }
+        : undefined,
     );
     this.rpc.onExit(() => {
       if (this.disposed) return;
@@ -457,14 +470,20 @@ export class CodexDriver implements DriverPort {
         capabilities: { experimentalApi: true },
       })
       .then(async (hello) => {
+        this.rpc.startup('initialize_reply');
         this.version =
           hello.userAgent?.match(
             /(?:codex[^/]*\/|codex[^0-9]*)([0-9]+\.[0-9]+\.[0-9]+[^ ]*)/i,
           )?.[1] ?? null;
         this.rpc.notify('initialized');
+        this.rpc.startup('initialized_sent');
+        if (options.readChatgptLogin) this.rpc.startup('login_read_started');
         const login = await options.readChatgptLogin?.();
+        if (options.readChatgptLogin)
+          this.rpc.startup('login_read_finished', { outcome: login ? 'available' : 'absent' });
         if (options.modelProvider && options.modelProvider !== 'openai') return;
         if (!login) return;
+        this.rpc.startup('login_attach_started');
         try {
           // An isolated home may contain a token snapshot for child CLIs. Always
           // attach the host's current login so refresh requests return to the host.
@@ -474,10 +493,23 @@ export class CodexDriver implements DriverPort {
             5_000,
           );
           borrowedLogin = login;
-        } catch {
+          this.rpc.startup('login_attach_finished', { outcome: 'accepted' });
+        } catch (error) {
           // Older Codex versions may reject external tokens. Keep native sign-in available.
+          this.rpc.startup('login_attach_finished', { outcome: startupFailure(error) });
         }
-      });
+      })
+      .then(
+        () => {
+          if (this.disposed) return;
+          const version = this.version?.match(/^\d{1,4}\.\d{1,4}\.\d{1,4}/)?.[0];
+          this.rpc.startup('driver_ready', version ? { version } : {});
+        },
+        (error: unknown) => {
+          this.rpc.startup('driver_failed', { outcome: startupFailure(error) });
+          throw error;
+        },
+      );
     // A constructor can be followed by an awaited method without unhandled rejection.
     void this.ready.catch(() => {});
   }
@@ -1474,4 +1506,10 @@ export class CodexDriver implements DriverPort {
     })();
     return this.disposing;
   }
+}
+
+function startupFailure(error: unknown): NonNullable<CodexStartupEvent['outcome']> {
+  if (error instanceof NativeRpcDeadlineError) return 'deadline';
+  if (error instanceof NativeRpcError) return 'rejected';
+  return 'failed';
 }

@@ -76,14 +76,22 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
       input: Parameters<ConfiguredRuntimeHost['complete']>[2],
     ): Promise<string>;
   };
-  create(input: {
-    context: RequestContext;
-    nativeSession: boolean;
-    extension: import('@hh/harness-adapter').Extension;
-    model?: import('@hh/harness-adapter').CustomModel;
-    onConnectionLost?(): void;
-    bridge(): Promise<import('@hh/harness-adapter').ExtensionBridge>;
-  }): Promise<{ harness: import('@hh/harness-adapter').Harness; close(): Promise<void> }>;
+  create(
+    input: {
+      context: RequestContext;
+      nativeSession: boolean;
+      model?: import('@hh/harness-adapter').CustomModel;
+      onConnectionLost?(): void;
+      bridge(): Promise<import('@hh/harness-adapter').ExtensionBridge>;
+    } & (
+      | { extension: import('@hh/harness-adapter').Extension; startup?: never }
+      | {
+          /** The trusted default Codex factory opens the child while Host prepares its extension. */
+          extension?: never;
+          startup: { attemptId: string; startedAt: number };
+        }
+    ),
+  ): Promise<{ harness: import('@hh/harness-adapter').Harness; close(): Promise<void> }>;
 }
 export interface RuntimeSubagentActivity {
   profileId: string;

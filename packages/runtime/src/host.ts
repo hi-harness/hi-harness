@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { createLogger } from '@hh/observability';
 import { listReferencePage, listReferenceProjects } from './reference-projects.js';
 import { ApplicationError, assertDataScope, dataScopeKey, isRuntimeKind } from '@hh/contracts';
 import { type Harness, ExtensionBridge, type HookName } from '@hh/harness-adapter';
@@ -42,10 +43,14 @@ interface DesktopDefaultAttempt {
 }
 
 interface DesktopDefaultStartup {
+  attemptId: string;
+  startedAt: number;
   signal: AbortSignal;
   ownResource(close: () => Promise<void>): void;
   onConnectionLost(): void;
 }
+
+const startupLog = createLogger('runtime-host');
 
 function productHistorySession({
   nativeSessionId,
@@ -205,17 +210,37 @@ export function createRuntimeHost(
       profile.boundToolOrigin && options.invokeBoundTool
         ? options.invokeBoundTool(trusted, invocation, binding.resolveToolOrigin(invocation.runId))
         : options.tools.invoke(trusted, invocation);
-    const extension = nativeSession
-      ? createToolExtension(
-          { version: '1', systemPrompt: '', tools: await sidechatTools(trusted, profile) },
-          invoke,
-        )
-      : await createExtension(trusted, invoke);
     startup?.signal.throwIfAborted();
+    const prepareExtension = async () =>
+      nativeSession
+        ? createToolExtension(
+            { version: '1', systemPrompt: '', tools: await sidechatTools(trusted, profile) },
+            invoke,
+          )
+        : createExtension(trusted, invoke);
+    const preparing = prepareExtension();
+    if (startup) {
+      // The native child and tools have independent preparation. Own the child before
+      // waiting for the catalog, which may outlive this startup attempt.
+      const toolPhase = (phase: 'tools_ready' | 'tools_failed') => {
+        if (!startup.signal.aborted)
+          startupLog.info('runtime.codex.default_startup', {
+            attemptId: startup.attemptId,
+            phase,
+            elapsedMs: Math.round(performance.now() - startup.startedAt),
+          });
+      };
+      void preparing.then(
+        () => toolPhase('tools_ready'),
+        () => toolPhase('tools_failed'),
+      );
+    }
     const resource = await profile.create({
       context: trusted,
       nativeSession,
-      extension,
+      ...(startup
+        ? { startup: { attemptId: startup.attemptId, startedAt: startup.startedAt } }
+        : { extension: await preparing }),
       ...(selected ? { model: selected.model } : {}),
       ...(startup ? { onConnectionLost: startup.onConnectionLost } : {}),
       bridge: () => bridgeFor(trusted),
@@ -225,6 +250,25 @@ export function createRuntimeHost(
     startup?.ownResource(closeResource);
     startup?.signal.throwIfAborted();
     const sdk = resource.harness;
+    let extension: Awaited<typeof preparing>;
+    if (startup) {
+      const signal = startup.signal;
+      let onAbort: () => void;
+      const cancelled = new Promise<never>((_resolve, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      const ready = sdk.describe().then((info) => {
+        if (info.availability !== 'ready') throw unavailable();
+      });
+      try {
+        [extension] = await Promise.race([Promise.all([preparing, ready]), cancelled]);
+      } finally {
+        signal.removeEventListener('abort', onAbort!);
+      }
+      signal.throwIfAborted();
+      sdk.mount(extension);
+    } else extension = await preparing;
     binding = await options
       .bindRuntime({
         harness: sdk,
@@ -297,14 +341,28 @@ export function createRuntimeHost(
   function startDesktopDefault(
     context: RequestContext,
     profile: RuntimeProfileConfiguration,
-    retry = false,
+    trigger: 'activation' | 'retry' | 'use' = 'use',
   ): Promise<RuntimeConnection> {
     const key = defaultKey(context, profile.profileId);
     const previous = desktopDefaults.get(key);
     if (previous && !previous.cleanup) return previous.ready;
-    if (previous && !retry) return Promise.reject(previous.failure);
+    if (previous && trigger !== 'retry') return Promise.reject(previous.failure);
     const priorCleanup = previous?.cleanup;
     const trusted = structuredClone(context);
+    const attemptId = randomUUID();
+    const startedAt = performance.now();
+    const mark = (
+      phase: 'attempt_started' | 'factory_started' | 'ready' | 'retired' | 'reaped' | 'reap_failed',
+      outcome?: 'host_close' | 'startup_failed' | 'transport_closed',
+    ) =>
+      startupLog.info('runtime.codex.default_startup', {
+        attemptId,
+        phase,
+        ...(phase === 'attempt_started' ? { trigger } : {}),
+        ...(outcome ? { outcome } : {}),
+        elapsedMs: Math.round(performance.now() - startedAt),
+      });
+    mark('attempt_started');
     let resolveReady!: (connection: RuntimeConnection) => void;
     let rejectReady!: (error: unknown) => void;
     const ready = new Promise<RuntimeConnection>((resolve, reject) => {
@@ -320,14 +378,17 @@ export function createRuntimeHost(
     const work = (async () => {
       await priorCleanup;
       controller.signal.throwIfAborted();
+      mark('factory_started');
       connection = await connect(key, trusted, profile, undefined, false, {
+        attemptId,
+        startedAt,
         signal: controller.signal,
         ownResource(close) {
           closeResource = close;
         },
         onConnectionLost() {
           disconnected = true;
-          retire(unavailable());
+          retire(unavailable(), 'transport_closed');
         },
       });
       controller.signal.throwIfAborted();
@@ -335,12 +396,17 @@ export function createRuntimeHost(
       controller.signal.throwIfAborted();
       attempt.capabilities = capabilities;
       connections.set(key, attempt.ready);
+      mark('ready');
       resolveReady(connection);
     })();
-    function retire(error: unknown): Promise<void> {
+    function retire(
+      error: unknown,
+      outcome: 'host_close' | 'startup_failed' | 'transport_closed' = 'host_close',
+    ): Promise<void> {
       if (attempt.cleanup) return attempt.cleanup;
       const wasReady = attempt.capabilities !== undefined;
       attempt.failure = error;
+      mark('retired', outcome);
       delete attempt.capabilities;
       if (connections.get(key) === attempt.ready) connections.delete(key);
       rejectReady(error);
@@ -362,12 +428,19 @@ export function createRuntimeHost(
               await closeResource?.();
             }
           } else await closeResource?.();
-        });
+        })
+        .then(
+          () => mark('reaped'),
+          (error: unknown) => {
+            mark('reap_failed');
+            throw error;
+          },
+        );
       void attempt.cleanup.catch(() => {});
       return attempt.cleanup;
     }
     void work.catch((error) => {
-      retire(error);
+      retire(error, 'startup_failed');
     });
     void attempt.ready.catch(() => {});
     return attempt.ready;
@@ -804,7 +877,7 @@ export function createRuntimeHost(
       if (!profile.desktopDefaultConnection)
         throw new ApplicationError('forbidden', 'runtime_profile_forbidden');
       try {
-        await startDesktopDefault(context, profile, retry);
+        await startDesktopDefault(context, profile, retry ? 'retry' : 'activation');
       } catch {
         // Connection outcomes are reported by the same directory representation.
       }

@@ -8,12 +8,15 @@ import {
   type RuntimeProfileConfiguration as HostProfile,
 } from '@hh/runtime';
 import { startCodexNativeTiming, createLogger } from '@hh/observability';
+import type { CodexStartupEvent } from '@hh/harness-adapter/harness/codex';
 import { createNativeInference } from './native-inference.js';
 import type {
   RuntimeHarnessOptions,
   RuntimeHarnessHost,
   RuntimeProfileConfiguration,
 } from './harnesses-api.js';
+
+const startupLog = createLogger('runtime-native');
 
 function nativeCodexOptions(
   driver: Extract<RuntimeProfileConfiguration['driver'], { kind: 'codex' }>,
@@ -108,7 +111,7 @@ function configureRuntimeProfile(
       : configured.kind === 'opencode'
         ? { artifactRoot: configured.options.directory }
         : {}),
-    async create({ context, nativeSession, extension, model, bridge, onConnectionLost }) {
+    async create({ context, nativeSession, extension, model, bridge, onConnectionLost, startup }) {
       const trusted = structuredClone(context);
       let connectionProfile = profile;
       if (model) {
@@ -155,6 +158,23 @@ function configureRuntimeProfile(
         };
       }
       const config = connectionProfile.driver;
+      const recordStartup = startup
+        ? (
+            event:
+              | CodexStartupEvent
+              | {
+                  phase:
+                    | 'timing_receiver_ready'
+                    | 'timing_receiver_unavailable'
+                    | 'spawn_requested';
+                },
+          ) =>
+            startupLog.info('runtime.codex.default_startup', {
+              ...event,
+              attemptId: startup.attemptId,
+              elapsedMs: Math.round(performance.now() - startup.startedAt),
+            })
+        : undefined;
       const timing =
         config.kind === 'codex'
           ? await startCodexNativeTiming({
@@ -165,9 +185,10 @@ function configureRuntimeProfile(
               return undefined;
             })
           : undefined;
+      recordStartup?.({ phase: timing ? 'timing_receiver_ready' : 'timing_receiver_unavailable' });
       let harness: Harness;
       try {
-        if (config.kind === 'registered')
+        if (config.kind === 'registered' && extension)
           harness = config.create(
             trusted,
             (extension.tools ?? []).map(({ name, description, inputSchema }) => ({
@@ -179,9 +200,11 @@ function configureRuntimeProfile(
           );
         else if (config.kind === 'codex') {
           const native = nativeSession ? nativeCodexOptions(config) : config.options;
+          recordStartup?.({ phase: 'spawn_requested' });
           harness = createHarness('codex', {
             ...native,
             ...(onConnectionLost ? { onConnectionLost } : {}),
+            ...(recordStartup ? { onStartup: recordStartup } : {}),
             ...(nativeSession && model
               ? { customModels: [model], modelProvider: model.provider }
               : {}),
@@ -240,7 +263,7 @@ function configureRuntimeProfile(
         }
       };
       try {
-        harness.mount(extension);
+        if (extension) harness.mount(extension);
       } catch (error) {
         await close();
         throw error;
