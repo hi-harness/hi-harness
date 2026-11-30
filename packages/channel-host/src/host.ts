@@ -835,6 +835,19 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         };
       });
     },
+    async readOutputReplies(context, event, messageId, signal) {
+      const { connection_id: id, plugin_id: pluginId } = event.client.detail;
+      if (
+        typeof id !== 'string' ||
+        !permitted(context, id) ||
+        !pluginId ||
+        registrations.get(id)?.manifest.id !== pluginId
+      )
+        return null;
+      const entry = requireActive(context, id);
+      const read = entry.adapter.readOutputReplies?.bind(entry.adapter);
+      return read ? interactive(context, entry, () => read(event, messageId, signal)) : null;
+    },
     async invokeTool(context, name, input) {
       if (!input || typeof input !== 'object' || Array.isArray(input))
         throw new ChannelError('invalid_input');

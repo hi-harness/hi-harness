@@ -835,6 +835,8 @@ async function startWithProvider(
           ...(compiler ? { context: compiler } : {}),
           goalTasks,
           ...goalHooks,
+          readOutputReplies: (context, event, id, signal) =>
+            ingestion!.channels.readOutputReplies(context, event, id, signal),
           outputChannels: (context) => plugins.outputs(context),
           scheduler: () => processing?.scheduler,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),

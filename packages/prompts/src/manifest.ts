@@ -777,6 +777,20 @@ export const promptManifest = [
     variables: ['evidence'],
   },
   {
+    id: 'output.mention-recheck',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/output/mention-recheck.v1.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.mention-recheck',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/output/mention-recheck.v1.1.md',
+    variables: ['evidence'],
+  },
+  {
     id: 'output.review',
     version: '1.3.0',
     status: 'draft',
@@ -785,9 +799,37 @@ export const promptManifest = [
   },
   {
     id: 'output.review',
+    version: '1.4.0',
+    status: 'draft',
+    templatePath: 'templates/output/review.v1.4.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.review',
     version: '1.1.0',
     status: 'draft',
     templatePath: 'templates/output/review.v1.1.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.suppression-proof',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/output/suppression-proof.v1.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.independent-actions',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/output/independent-actions.v1.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.action-window',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/output/action-window.v1.md',
     variables: ['evidence'],
   },
   {

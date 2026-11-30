@@ -93,3 +93,7 @@ tasks_edit.patch.confirmation 提交可决策材料并自动进入 awaiting_conf
 tasks_edit.patch.confirmation 提交可决策材料并自动进入 awaiting_confirmation；任务保持 agent。状态编辑不能跳过确认转任意其他状态；材料变化产生新的确认 ID。确认只能由认证用户入口处理，不新增代答工具。Agent 工作中的方向、方案、授权和验收选择不再单独创建 human 待办。
 
 `createOutputToolService` 仅向模型提供 request_output；文本使用 content.type=text，卡片与产物使用 questionnaire / form / artifacts + data，外发使用 external + channelId + data。宿主直接按 content.type 构造卡片并返回 card。后台返回 accepted 仅代表已受理；按渠道回执判断交付，不把 unknown_outcome 作为可重发失败。
+
+`request_output` 的工具描述要求填写调用原因 `reason`，并接受可选的来源复核方法 `recheck`。默认方法与作用域见[统一输出](../../packages/notifications/output-source-recheck.md)。
+
+混合主动提醒的 actions 参数、每项截止与原文要求见[逐动作复核与行动窗口](../../packages/notifications/output-source-recheck.md#逐动作复核与行动窗口)。
