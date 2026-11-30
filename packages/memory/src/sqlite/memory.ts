@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
   ApplicationError,
+  isBackgroundPauseReason,
   type DataScope,
   type JsonValue,
   type RequestContext,
@@ -185,7 +186,7 @@ export function createMemoryStore(db: DatabaseSync) {
   function validJob(job: MemoryIndexJob): Row | null {
     const row = db
       .prepare(
-        "SELECT j.id FROM memory_jobs j JOIN memory_documents d ON d.tenant=j.tenant AND d.account=j.account AND d.agent=j.agent AND d.id=j.memory_id WHERE j.id=? AND j.tenant=? AND j.account=? AND j.agent=? AND j.memory_id=? AND j.revision=? AND j.kind=? AND j.profile=? AND j.state='processing' AND j.claim_token=? AND d.status='active' AND d.revision=j.revision AND d." +
+        "SELECT j.id, j.reason FROM memory_jobs j JOIN memory_documents d ON d.tenant=j.tenant AND d.account=j.account AND d.agent=j.agent AND d.id=j.memory_id WHERE j.id=? AND j.tenant=? AND j.account=? AND j.agent=? AND j.memory_id=? AND j.revision=? AND j.kind=? AND j.profile=? AND j.state='processing' AND j.claim_token=? AND d.status='active' AND d.revision=j.revision AND d." +
           job.kind +
           '_profile=j.profile',
       )
@@ -215,9 +216,11 @@ export function createMemoryStore(db: DatabaseSync) {
       `UPDATE memory_documents SET ${kind}_state='processing' WHERE tenant=? AND account=? AND agent=? AND id=?`,
     ).run(...scopeValues(context.scope), memoryId);
     const source = getRow(context.scope, memoryId)!;
+    const reason = row['reason'];
     return {
       jobId,
       kind,
+      ...(isBackgroundPauseReason(reason) ? { backgroundPauseReason: reason } : {}),
       profile,
       claimToken,
       context,
@@ -756,6 +759,17 @@ export function createMemoryStore(db: DatabaseSync) {
         db.prepare(
           `UPDATE memory_documents SET ${job.kind}_state='pending',${job.kind}_reason=? WHERE tenant=? AND account=? AND agent=? AND id=?`,
         ).run(reason, ...scopeValues(job.context.scope), job.memoryId);
+        return true;
+      });
+    },
+    async clearBackgroundPause(job) {
+      return transaction(db, () => {
+        if (!job.backgroundPauseReason || validJob(job)?.['reason'] !== job.backgroundPauseReason)
+          return false;
+        db.prepare('UPDATE memory_jobs SET reason=NULL WHERE id=?').run(job.jobId);
+        db.prepare(
+          `UPDATE memory_documents SET ${job.kind}_reason=NULL WHERE tenant=? AND account=? AND agent=? AND id=?`,
+        ).run(...scopeValues(job.context.scope), job.memoryId);
         return true;
       });
     },

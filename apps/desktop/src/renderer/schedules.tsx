@@ -91,7 +91,9 @@ function ScheduleItem({
     .split('\n')[0]!
     .replace(/^#{1,6}\s+/, '');
   const next = schedule.state === 'active' ? schedule.nextFireAt : null;
-  const pauseReason = schedule.backgroundPause?.reason ?? schedule.pauseReason;
+  const pause =
+    schedule.backgroundPause ??
+    (schedule.pauseReason ? { reason: schedule.pauseReason } : undefined);
   return (
     <div className="schedule-item">
       <button
@@ -121,13 +123,15 @@ function ScheduleItem({
           <Icon name="chevron" />
         </span>
       </button>
-      {pauseReason && <BackgroundBudgetNotice reason={pauseReason} />}
+      {pause && <BackgroundBudgetNotice pause={pause} />}
     </div>
   );
 }
 
 function ScheduleDetails({ schedule, onClose }: { schedule: Schedule; onClose(): void }) {
-  const pauseReason = schedule.backgroundPause?.reason ?? schedule.pauseReason;
+  const pause =
+    schedule.backgroundPause ??
+    (schedule.pauseReason ? { reason: schedule.pauseReason } : undefined);
   const [title, ...instruction] = schedule.instruction.trim().split('\n');
   return (
     <Drawer
@@ -160,7 +164,7 @@ function ScheduleDetails({ schedule, onClose }: { schedule: Schedule; onClose():
             <div>{instruction.join('\n').trim()}</div>
           </details>
         )}
-        {pauseReason && <BackgroundBudgetNotice reason={pauseReason} onOpen={onClose} />}
+        {pause && <BackgroundBudgetNotice pause={pause} onOpen={onClose} />}
         <details className="settings-fold">
           <summary>{t('settings.refinement.scheduleRule')}</summary>
           <dl>

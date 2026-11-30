@@ -970,6 +970,8 @@ export const zhCN = {
   'budget.taskQuota': '后台任务配额',
   'budget.open': '查看后台预算',
   'budget.paused': '后台预算已用尽，自动任务等待额度恢复；你仍可发送消息。',
+  'budget.pauseDetails':
+    '暂停时，本周期已用 {used} / {limit} Token。下次重置为 {reset}（{timezone}）。',
   'budget.unavailable': '暂时无法读取后台预算，自动任务稍后重试。',
   'budget.storagePending': '自动任务正在等待存储升级。',
   'budget.scope': '本机同一账号的所有助理共享。',
@@ -3572,6 +3574,8 @@ export const en = {
   'budget.open': 'View background budget',
   'budget.paused':
     'Background budget exhausted. Automatic work waits for renewal; you can still send messages.',
+  'budget.pauseDetails':
+    '{used} of {limit} tokens were used this cycle when work was paused. The next reset is {reset} ({timezone}).',
   'budget.unavailable': 'Background budget is unavailable. Automatic work will retry.',
   'budget.storagePending': 'Automatic work is waiting for the storage upgrade.',
   'budget.scope': 'Shared by all assistants on this account and device.',

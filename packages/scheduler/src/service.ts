@@ -1,9 +1,11 @@
 import { createHash } from 'node:crypto';
 import { platform } from 'node:os';
+import { createLogger } from '@hh/observability';
 import {
   ApplicationError,
   backgroundPauseChanged,
   backgroundPauseFor,
+  type BackgroundPause,
   type Event,
   type EventTarget,
   type RequestContext,
@@ -39,13 +41,22 @@ interface ScopeState {
   wakes: Map<string, number>;
 }
 const collection = 'schedules';
+const backgroundWorkLog = createLogger('background-work');
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+function clearBackgroundPause(schedule: Schedule) {
+  delete schedule.pauseReason;
+  delete schedule.backgroundPause;
+}
+
 const view = ({
   creationHash: _hash,
   deleted: _deleted,
-  pending: _pending,
+  pending,
   ...schedule
-}: Record): Schedule => schedule;
+}: Record): Schedule => {
+  if (!pending) clearBackgroundPause(schedule);
+  return schedule;
+};
 
 export function createSchedulerService(deps: {
   storage: StorageService;
@@ -170,7 +181,10 @@ export function createSchedulerService(deps: {
   }
   async function save(tx: StorageTransaction, row: StoredRecord<Record>, value: Record) {
     // An unknown side effect belongs to the frozen occurrence, not the edited plan.
-    if (value.pending && !value.pending.attempted) delete value.pending;
+    if (!value.pending?.attempted) {
+      delete value.pending;
+      clearBackgroundPause(value);
+    }
     const saved = {
       ...value,
       version: row.value.version + 1,
@@ -391,8 +405,7 @@ export function createSchedulerService(deps: {
         return;
       const value = { ...row.value };
       delete value.pending;
-      delete value.pauseReason;
-      delete value.backgroundPause;
+      clearBackgroundPause(value);
       if (cancelled && !value.deleted && value.state !== 'completed') {
         value.state = 'cancelled';
         value.nextFireAt = null;
@@ -495,11 +508,9 @@ export function createSchedulerService(deps: {
           const current = await tx.get<Record>(collection, id);
           if (!current || current.revision !== row.revision)
             return { row: current, reserved: false };
-          const saved = await tx.put(collection, {
-            id,
-            expectedRevision: current.revision,
-            value: { ...current.value, nextFireAt: plannedAt, pending: reserved },
-          });
+          const value = { ...current.value, nextFireAt: plannedAt, pending: reserved };
+          clearBackgroundPause(value);
+          const saved = await tx.put(collection, { id, expectedRevision: current.revision, value });
           return { row: saved, reserved: true };
         });
         if (!current.reserved) {
@@ -526,11 +537,16 @@ export function createSchedulerService(deps: {
       const identity = pending.delivery.requestId;
       // An uncertain attempted handoff must be reconciled with its frozen identity, not
       // stopped as a new task. Budget deferral preserves an unattempted occurrence.
-      const pause = pending.attempted
-        ? undefined
-        : backgroundPauseFor(await deps.canStartBackground?.(context));
+      let pause: BackgroundPause | undefined;
+      if (!pending.attempted) {
+        try {
+          pause = backgroundPauseFor(await deps.canStartBackground?.(context));
+        } catch {
+          pause = { reason: 'background_budget_unavailable' };
+        }
+      }
       if (pause) {
-        const record = await deps.storage.transaction(context, async (tx) => {
+        const blocked = await deps.storage.transaction(context, async (tx) => {
           const current = await tx.get<Record>(collection, id);
           const delivery = current?.value.pending;
           if (
@@ -544,13 +560,26 @@ export function createSchedulerService(deps: {
             ...current.value,
             pending: { ...delivery, parked: false, retryAt: now() + 60_000 },
           };
-          if (backgroundPauseChanged(value.backgroundPause, pause)) value.backgroundPause = pause;
+          const changed = backgroundPauseChanged(value.backgroundPause, pause);
+          const previousReason = value.backgroundPause?.reason ?? value.pauseReason;
+          if (changed) value.backgroundPause = pause;
           if (pause.reason === 'background_budget_exhausted') value.pauseReason = pause.reason;
           else delete value.pauseReason;
           await tx.put(collection, { id, expectedRevision: current.revision, value });
-          return value;
+          return { record: value, changed, previousReason };
         });
-        if (record) remember(context, record);
+        if (blocked) {
+          if (blocked.changed)
+            backgroundWorkLog.info('background_work.blocked', {
+              taskType: 'schedule',
+              taskId: identity,
+              scheduleId: id,
+              previousReason: blocked.previousReason,
+              reason: pause.reason,
+              budget: pause.budget,
+            });
+          remember(context, blocked.record);
+        }
         return;
       }
       const claimed = await deps.storage.transaction(context, async (tx) => {
@@ -561,13 +590,22 @@ export function createSchedulerService(deps: {
           ...current.value,
           pending: { ...delivery, attempted: true, parked: false },
         };
-        delete value.pauseReason;
-        delete value.backgroundPause;
+        clearBackgroundPause(value);
         await tx.put(collection, { id, expectedRevision: current.revision, value });
-        return value.pending;
+        return {
+          pending: value.pending,
+          previousReason: current.value.backgroundPause?.reason ?? current.value.pauseReason,
+        };
       });
       if (!claimed) return;
-      pending = claimed;
+      if (claimed.previousReason)
+        backgroundWorkLog.info('background_work.admitted', {
+          taskType: 'schedule',
+          taskId: identity,
+          scheduleId: id,
+          previousReason: claimed.previousReason,
+        });
+      pending = claimed.pending;
       const targetKey = JSON.stringify([pending.delivery.target.type, pending.delivery.target.id]);
       const wakeVersion = scopeState(context).wakes.get(targetKey) ?? 0;
       let result: 'accepted' | 'deferred' | 'cancelled' = 'accepted';

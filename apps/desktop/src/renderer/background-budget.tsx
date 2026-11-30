@@ -2,27 +2,42 @@ import { useEffect, useRef, useState } from 'react';
 import {
   backgroundBudgetLimits,
   type BackgroundBudgetSnapshot,
-  type BackgroundPauseReason,
+  type BackgroundPause,
 } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { desktopLanguage, t } from './locale.js';
 
 export function BackgroundBudgetNotice({
   onOpen,
-  reason = 'background_budget_exhausted',
+  pause,
 }: {
   onOpen?: () => void;
-  reason?: BackgroundPauseReason;
+  pause: BackgroundPause;
 }) {
-  if (reason !== 'background_budget_exhausted')
+  if (pause.reason !== 'background_budget_exhausted')
     return (
       <p className="background-budget-notice" role="status">
-        {t(reason === 'storage_upgrade_pending' ? 'budget.storagePending' : 'budget.unavailable')}
+        {t(
+          pause.reason === 'storage_upgrade_pending'
+            ? 'budget.storagePending'
+            : 'budget.unavailable',
+        )}
       </p>
     );
+  const budget = pause.budget;
   return (
     <p className="background-budget-notice" role="status">
       {t('budget.paused')}{' '}
+      {budget &&
+        t('budget.pauseDetails', {
+          used: budget.usedTokens.toLocaleString(desktopLanguage()),
+          limit: budget.limit.toLocaleString(desktopLanguage()),
+          reset: new Date(budget.cycleEnd).toLocaleString(desktopLanguage(), {
+            timeZone: budget.timezone,
+            hourCycle: 'h23',
+          }),
+          timezone: budget.timezone,
+        })}{' '}
       <a href="#background-budget" onClick={onOpen}>
         {t('budget.open')}
       </a>

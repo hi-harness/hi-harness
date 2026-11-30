@@ -13,6 +13,7 @@ import {
   backgroundPauseFor,
   isBackgroundPauseReason,
   type BackgroundPause,
+  type BackgroundPauseReason,
   modelUsageSourceForTrigger,
   MessageEventReferenceSchema,
   MessageReferencesSchema,
@@ -62,6 +63,21 @@ import { ConversationAggregate, aggregateConversation } from './conversation-agg
 import { readConversationAggregate, type LegacyState } from './legacy-state.js';
 import type { StorageTransaction } from '@hh/storage';
 type State = ConversationRows | ConversationAggregate;
+
+const backgroundWorkLog = createLogger('background-work');
+function logBackgroundBlock(
+  taskId: string,
+  pause: BackgroundPause,
+  previousReason?: BackgroundPauseReason,
+) {
+  backgroundWorkLog.info('background_work.blocked', {
+    taskType: 'conversation',
+    taskId,
+    previousReason,
+    reason: pause.reason,
+    budget: pause.budget,
+  });
+}
 
 const createControl = (tx: StorageTransaction) =>
   tx.put<Control>('conversation-control', {
@@ -229,12 +245,11 @@ export function createConversationService(deps: ConversationDependencies): Conve
       delete work.view.backgroundPause;
     await change(state, { type: 'turn.updated', turn: { ...work.view } });
   }
-  async function checkBackgroundPause(context: RequestContext, conversationId: string) {
+  async function checkBackgroundPause(context: RequestContext) {
     try {
       return backgroundPauseFor(await deps.canStartBackground?.(context));
-    } catch (error) {
-      // A budget read failure may prevent new work, never erase a known receipt.
-      deps.onError?.(error, context, conversationId, 'conversation.budget', deps.runtimeProfileId);
+    } catch {
+      // The queued-work transition records read failures when the reason changes.
       return { reason: 'background_budget_unavailable' } as const;
     }
   }
@@ -724,19 +739,32 @@ export function createConversationService(deps: ConversationDependencies): Conve
       );
       if (user) next = user;
       else {
-        const pause = await checkBackgroundPause(next.origin, conversationId);
+        const pause = await checkBackgroundPause(next.origin);
         if (pause || isBackgroundPauseReason(next.view.reason)) {
           const turnId = next.view.turnId;
-          await transaction(context, async (state) => {
+          const transition = await transaction(context, async (state) => {
             const current = await state.get('conversation-work', turnId);
             if (current?.phase !== 'queued') return;
+            const reason = current.view.reason;
+            const previousReason = isBackgroundPauseReason(reason) ? reason : undefined;
             if (pause) {
-              if (backgroundPauseChanged(current.view.backgroundPause, pause))
-                await update(state, current, { reason: pause.reason, backgroundPause: pause });
-            } else if (isBackgroundPauseReason(current.view.reason)) {
+              if (!backgroundPauseChanged(current.view.backgroundPause, pause)) return;
+              await update(state, current, { reason: pause.reason, backgroundPause: pause });
+            } else {
+              if (!previousReason) return;
               await update(state, current, { reason: '' });
             }
+            return { previousReason };
           });
+          if (transition) {
+            if (pause) logBackgroundBlock(turnId, pause, transition.previousReason);
+            else
+              backgroundWorkLog.info('background_work.admitted', {
+                taskType: 'conversation',
+                taskId: turnId,
+                previousReason: transition.previousReason,
+              });
+          }
         }
         if (pause) return;
       }
@@ -2094,7 +2122,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         ...(input.eventReference === undefined ? [] : [input.eventReference]),
       ]);
       const pause = backgroundTrigger(input.trigger)
-        ? await checkBackgroundPause(context, input.conversationId)
+        ? await checkBackgroundPause(context)
         : undefined;
       const backgroundAllowed = pause === undefined;
       const admitted = await transaction(context, async (state) => {
@@ -2242,7 +2270,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
           messageId: message.messageId,
           status,
         });
-        if (status === 'queued') await enqueue(state, context, input, message, undefined, pause);
+        const turn =
+          status === 'queued'
+            ? await enqueue(state, context, input, message, undefined, pause)
+            : undefined;
         if (runId)
           await state.insert('conversation-steering', requestKey, {
             messageId: message.messageId,
@@ -2251,6 +2282,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         return {
           duplicate: false,
           queryMessage: message,
+          ...(turn?.backgroundPause ? { pausedTurnId: turn.turnId } : {}),
           ...(runId
             ? {
                 runId,
@@ -2266,6 +2298,8 @@ export function createConversationService(deps: ConversationDependencies): Conve
         };
       });
       if (admitted.legacy) return admitted.legacy;
+      if ('pausedTurnId' in admitted && admitted.pausedTurnId && pause)
+        logBackgroundBlock(admitted.pausedTurnId, pause);
       if ('queryMessage' in admitted && (input.wake === 'now' || admitted.runId))
         observeQuery(context, admitted.queryMessage, input.trigger);
       if ('runId' in admitted && admitted.runId)

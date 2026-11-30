@@ -8,6 +8,7 @@ import { openSqliteStorage } from '../packages/storage/dist/index.js';
 import { createRuntimeConversationService } from '../packages/conversations/dist/index.js';
 import { startGateway } from '../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../packages/client-sdk/dist/index.js';
+import { configureLogging, resetLogging } from '../packages/observability/dist/index.js';
 
 const owner = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'default' },
@@ -265,27 +266,49 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
 test('automatic turns preserve pause reasons and user turns can still run', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();
+  const logs = [];
+  configureLogging({
+    level: 'info',
+    sink(line) {
+      if (line.includes('[background-work]'))
+        logs.push(JSON.parse(line.slice(line.indexOf('[{') + 1, -1)));
+    },
+  });
+  t.after(resetLogging);
   let admission = { allowed: false, reason: 'storage_upgrade_pending' };
+  let rejectedReads = 0;
+  let budgetErrors = 0;
   const bundle = createRuntimeConversationService({
     storage,
     runtimes,
     runtimeProfileId: 'codex',
     pollIntervalMs: 10,
-    canStartBackground: async () => admission,
+    async canStartBackground() {
+      if (admission === null) {
+        rejectedReads++;
+        throw new Error('fixture budget unavailable');
+      }
+      return admission;
+    },
+    onRuntimeError(_context, { scene }) {
+      if (scene === 'conversation.budget') budgetErrors++;
+    },
   });
   t.after(async () => {
     await bundle.close();
     await storage.close();
   });
   const { conversationId } = await bundle.chat.main(owner, 'codex');
-  const original = await bundle.conversations.deliver(owner, {
+  const input = {
     conversationId,
     clientMessageId: 'background',
     text: 'automatic task',
     wake: 'now',
     trigger: { kind: 'platform', sourceId: 'fixture', summary: 'scheduled' },
-  });
+  };
+  const original = await bundle.conversations.deliver(owner, input);
   assert.equal(original.status, 'queued');
+  assert.equal((await bundle.conversations.deliver(owner, input)).duplicate, true);
   const read = () => bundle.chat.get(owner, conversationId);
   assert.deepEqual((await read()).backgroundPause, { reason: 'storage_upgrade_pending' });
   assert.equal((await read()).backgroundPauseReason, undefined);
@@ -305,8 +328,12 @@ test('automatic turns preserve pause reasons and user turns can still run', asyn
   });
   assert.deepEqual(paused.backgroundPause, { reason: admission.reason, budget });
 
-  admission = { allowed: false, reason: 'background_budget_unavailable' };
-  await eventually(async () => (await read()).backgroundPause?.reason === admission.reason);
+  admission = null;
+  await eventually(
+    async () => (await read()).backgroundPause?.reason === 'background_budget_unavailable',
+  );
+  await eventually(() => rejectedReads >= 3);
+  assert.equal(budgetErrors, 0);
   const human = await bundle.conversations.send(owner, {
     conversationId,
     clientMessageId: 'human',
@@ -324,4 +351,30 @@ test('automatic turns preserve pause reasons and user turns can still run', asyn
   );
   assert.equal((await read()).backgroundPause, undefined);
   assert.equal(runtimes.calls.length, 2);
+  const task = { taskType: 'conversation', taskId: original.turn.turnId };
+  assert.deepEqual(logs, [
+    {
+      ...task,
+      event: 'background_work.blocked',
+      reason: 'storage_upgrade_pending',
+    },
+    {
+      ...task,
+      event: 'background_work.blocked',
+      reason: 'background_budget_exhausted',
+      previousReason: 'storage_upgrade_pending',
+      budget,
+    },
+    {
+      ...task,
+      event: 'background_work.blocked',
+      reason: 'background_budget_unavailable',
+      previousReason: 'background_budget_exhausted',
+    },
+    {
+      ...task,
+      event: 'background_work.admitted',
+      previousReason: 'background_budget_unavailable',
+    },
+  ]);
 });

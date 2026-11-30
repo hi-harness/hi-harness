@@ -125,6 +125,7 @@ export interface StoredMemoryFactHit extends StoredMemoryHit {
 export interface MemoryIndexJob {
   jobId: string;
   kind: MemoryIndexKind;
+  backgroundPauseReason?: import('@hh/contracts').BackgroundPauseReason;
   profile: string;
   claimToken: string;
   context: RequestContext;
@@ -212,6 +213,8 @@ export interface MemoryStore {
   ): Promise<MemoryIndexJob | null>;
   /** Return an unexecuted claim to pending without turning a budget wait into a failure. */
   deferJob(job: MemoryIndexJob, reason: string): Promise<boolean>;
+  /** Clear the previous admission pause of a still-current claim. */
+  clearBackgroundPause?(job: MemoryIndexJob): Promise<boolean>;
   /** Claims up to `limit` compatible single-chunk followers of an already claimed graph job. */
   claimGraphBatch?(
     anchor: MemoryIndexJob,
