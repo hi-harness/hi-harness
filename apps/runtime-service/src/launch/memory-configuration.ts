@@ -81,8 +81,8 @@ function matchesAccount(context: RequestContext, scope: z.infer<typeof accountSc
   return context.scope.tenantId === scope.tenantId && context.scope.accountId === scope.accountId;
 }
 
-/** Desktop owns selection and consent. The worker receives the resolved model and credentials. */
-export async function desktopMemoryConfiguration(
+/** Selection, consent and model files belong to the service installation. */
+export async function runtimeMemoryConfiguration(
   configured: unknown,
   directory: string,
   account?: AccountEmbedding,

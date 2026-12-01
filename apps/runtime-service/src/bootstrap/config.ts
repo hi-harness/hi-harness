@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { validateGatewayAddress } from '@hh/gateway';
 import { readLocalConfigText } from '@hh/fs';
 import { parseLogLevel } from '@hh/observability';
 import { parseMemoryConfiguration } from '@hh/memory';
@@ -95,14 +96,29 @@ function parseFile(input: unknown): HhConfigFile {
       'pluginDefaults',
       'models',
       'selfCheck',
+      'startup',
       'eventMaxAgeSeconds',
-      'memory',
     ],
     'root',
   );
   if (file['version'] !== 1) invalid('version', 'expected 1');
   if (file['eventMaxAgeSeconds'] !== undefined)
     integer(file['eventMaxAgeSeconds'], 'eventMaxAgeSeconds', 1, 315_360_000);
+  if (file['startup'] !== undefined) {
+    const startup = record(file['startup'], 'startup');
+    keys(
+      startup,
+      [
+        'manageEmbedding',
+        'backgroundSubagentRecovery',
+        'deferEventQueueIndexes',
+        'ignoreUnknownIngestionChannels',
+      ],
+      'startup',
+    );
+    for (const [key, value] of Object.entries(startup))
+      if (typeof value !== 'boolean') invalid('startup.' + key, 'expected a boolean');
+  }
   if (file['selfCheck'] !== undefined) {
     const selfCheck = record(file['selfCheck'], 'selfCheck');
     keys(selfCheck, ['enabled', 'intervalSeconds'], 'selfCheck');
@@ -120,9 +136,19 @@ function parseFile(input: unknown): HhConfigFile {
     invalid('debugExecution', 'expected echo or off');
   if (file['gateway'] !== undefined) {
     const gateway = record(file['gateway'], 'gateway');
-    keys(gateway, ['host', 'port', 'allowedOrigins', 'syncIntervalMs', 'heartbeatMs'], 'gateway');
-    if (gateway['host'] !== undefined && !['127.0.0.1', '::1'].includes(String(gateway['host'])))
-      invalid('gateway.host', 'expected loopback address');
+    keys(
+      gateway,
+      ['host', 'port', 'publicUrl', 'tls', 'allowedOrigins', 'syncIntervalMs', 'heartbeatMs'],
+      'gateway',
+    );
+    if (gateway['host'] !== undefined) text(gateway['host'], 'gateway.host');
+    if (gateway['publicUrl'] !== undefined) text(gateway['publicUrl'], 'gateway.publicUrl');
+    if (gateway['tls'] !== undefined) {
+      const tls = record(gateway['tls'], 'gateway.tls');
+      keys(tls, ['certFile', 'keyFile'], 'gateway.tls');
+      text(tls.certFile, 'gateway.tls.certFile');
+      text(tls.keyFile, 'gateway.tls.keyFile');
+    }
     if (gateway['port'] !== undefined) integer(gateway['port'], 'gateway.port', 0, 65535);
     if (gateway['syncIntervalMs'] !== undefined)
       integer(gateway['syncIntervalMs'], 'gateway.syncIntervalMs', 1, 60000);
@@ -280,7 +306,7 @@ export function readConfig(
 ): RuntimeServiceConfig {
   const file = input === undefined ? { version: 1 as const } : parseFile(input);
   const host = env['HH_HOST'] ?? file.gateway?.host ?? '127.0.0.1';
-  if (host !== '127.0.0.1' && host !== '::1') throw new Error('HH_HOST must be 127.0.0.1 or ::1');
+  validateGatewayAddress({ ...file.gateway, host });
   const port = env['HH_PORT'] ?? String(file.gateway?.port ?? 4317);
   if (!/^(0|[1-9][0-9]*)$/.test(port) || Number(port) > 65535)
     throw new Error('HH_PORT must be an integer between 0 and 65535');
@@ -308,7 +334,8 @@ export function readConfig(
   const allowedOrigins =
     env['HH_ALLOWED_ORIGINS'] !== undefined
       ? env['HH_ALLOWED_ORIGINS'].split(',').filter(Boolean)
-      : (file.gateway?.allowedOrigins ?? ['http://127.0.0.1:4318', 'http://localhost:4318']);
+      : (file.gateway?.allowedOrigins ??
+        (file.gateway?.publicUrl ? [] : ['http://127.0.0.1:4318', 'http://localhost:4318']));
   for (const origin of allowedOrigins) originUrl(origin);
   const providers: Record<string, ModelProviderConfig> = {};
   for (const [name, provider] of Object.entries(file.models?.providers ?? {})) {
@@ -353,7 +380,20 @@ export function readConfig(
     ...paths,
     ...(file.ingestionScope ? { ingestionScope: file.ingestionScope } : {}),
     ...(decision === undefined ? {} : { decision }),
-    gateway: { ...file.gateway, host, port: Number(port), allowedOrigins },
+    gateway: {
+      ...file.gateway,
+      host,
+      port: Number(port),
+      allowedOrigins,
+      ...(file.gateway?.tls
+        ? {
+            tls: {
+              certFile: path.resolve(options.cwd ?? process.cwd(), file.gateway.tls.certFile),
+              keyFile: path.resolve(options.cwd ?? process.cwd(), file.gateway.tls.keyFile),
+            },
+          }
+        : {}),
+    },
     debugExecution: mode === 'echo',
     agent: {
       provider: file.agent?.provider ?? 'local',
@@ -373,10 +413,10 @@ export function readConfig(
 }
 
 /** Reads cwd/hh.json, or HH_CONFIG. An explicitly selected missing file is an error. */
-export async function loadConfig(
+export async function readConfigurationFile(
   env: Environment = process.env,
   options: LoadConfigOptions = {},
-): Promise<RuntimeServiceConfig> {
+) {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const configured = env['HH_CONFIG'];
   if (configured !== undefined) text(configured, 'HH_CONFIG');
@@ -399,7 +439,24 @@ export async function loadConfig(
     }
     file = parseFile(value);
   }
-  const config = readConfig(env, file, { ...options, cwd: path.dirname(filename) });
-  const paths = resolveServicePaths(file ?? {}, env, path.dirname(filename), cwd);
+  return { file: file ?? { version: 1 as const }, directory: path.dirname(filename) };
+}
+
+export function resolveConfiguration(
+  file: HhConfigFile,
+  directory: string,
+  env: Environment,
+  options: LoadConfigOptions = {},
+): RuntimeServiceConfig {
+  const config = readConfig(env, file, { ...options, cwd: directory });
+  const paths = resolveServicePaths(file, env, directory, options.cwd ?? process.cwd());
   return { ...config, databasePath: paths.databasePath };
+}
+
+export async function loadConfig(
+  env: Environment = process.env,
+  options: LoadConfigOptions = {},
+): Promise<RuntimeServiceConfig> {
+  const { file, directory } = await readConfigurationFile(env, options);
+  return resolveConfiguration(file, directory, env, options);
 }

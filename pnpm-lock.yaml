@@ -40,102 +40,92 @@ importers:
         version: 2.9.1
   distributions/public:
     dependencies:
-      "@hh/channel-dingtalk":
+      '@hh/channel-dingtalk':
         specifier: workspace:*
         version: link:../../plugins/channels/dingtalk
-      "@hh/channel-feishu":
+      '@hh/channel-feishu':
         specifier: workspace:*
         version: link:../../plugins/channels/feishu
-      "@hh/channel-gmail":
+      '@hh/channel-gmail':
         specifier: workspace:*
         version: link:../../plugins/channels/gmail
-      "@hh/channel-macos-notifications":
+      '@hh/channel-macos-notifications':
         specifier: workspace:*
         version: link:../../plugins/channels/macos-notifications
-      "@hh/channel-windows-notifications":
+      '@hh/channel-windows-notifications':
         specifier: workspace:*
         version: link:../../plugins/channels/windows-notifications
-      "@hh/decision-jev":
+      '@hh/decision-jev':
         specifier: workspace:*
         version: link:../../plugins/decisions/jev
-      "@hh/decision-llm":
+      '@hh/decision-llm':
         specifier: workspace:*
         version: link:../../plugins/decisions/llm
-      "@hh/decision-openai":
+      '@hh/decision-openai':
         specifier: workspace:*
         version: link:../../plugins/decisions/openai
-      "@hh/desktop":
-        specifier: workspace:*
-        version: link:../../apps/desktop
-      "@hh/pet-blue-cat":
-        specifier: workspace:*
-        version: link:../../plugins/pets/blue-cat
-      "@hh/pet-classic":
-        specifier: workspace:*
-        version: link:../../plugins/pets/classic
-      "@hh/pet-fox-homie":
-        specifier: workspace:*
-        version: link:../../plugins/pets/fox-homie
-      "@hh/pet-xiaohai":
-        specifier: workspace:*
-        version: link:../../plugins/pets/xiaohai
-      "@hh/plugin-agent-define-local":
+      '@hh/plugin-agent-define-local':
         specifier: workspace:*
         version: link:../../plugins/agent-definitions/local
-      "@hh/plugin-devtools":
+      '@hh/plugin-devtools':
         specifier: workspace:*
         version: link:../../plugins/extensions/devtools
-      "@hh/runtime-service":
+      '@hh/runtime-service':
         specifier: workspace:*
         version: link:../../apps/runtime-service
+    devDependencies:
+      '@hh/desktop':
+        specifier: workspace:*
+        version: link:../../apps/desktop
+      '@hh/local-runtime-host':
+        specifier: workspace:*
+        version: link:../local-host
+      '@hh/pet-blue-cat':
+        specifier: workspace:*
+        version: link:../../plugins/pets/blue-cat
+      '@hh/pet-classic':
+        specifier: workspace:*
+        version: link:../../plugins/pets/classic
+      '@hh/pet-fox-homie':
+        specifier: workspace:*
+        version: link:../../plugins/pets/fox-homie
+      '@hh/pet-xiaohai':
+        specifier: workspace:*
+        version: link:../../plugins/pets/xiaohai
+
   apps/desktop:
     dependencies:
-      "@hh/client-sdk":
+      '@hh/client-sdk':
         specifier: workspace:*
         version: link:../../packages/client-sdk
-      "@hh/contracts":
+      '@hh/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      "@hh/credentials":
-        specifier: workspace:*
-        version: link:../../packages/credentials
-      "@hh/design-tokens":
+      '@hh/design-tokens':
         specifier: workspace:*
         version: link:../../packages/design-tokens
-      "@hh/diagnostics":
-        specifier: workspace:*
-        version: link:../../packages/diagnostics
-      "@hh/fs":
+      '@hh/fs':
         specifier: workspace:*
         version: link:../../packages/fs
-      "@hh/harness-adapter":
-        specifier: workspace:*
-        version: link:../../packages/harness-adapter
-      "@hh/memory":
-        specifier: workspace:*
-        version: link:../../packages/memory
-      "@hh/model-usage":
+      '@hh/model-usage':
         specifier: workspace:*
         version: link:../../packages/model-usage
-      "@hh/observability":
+      '@hh/observability':
         specifier: workspace:*
         version: link:../../packages/observability
-      "@hh/plugin-sdk":
+      '@hh/plugin-sdk':
         specifier: workspace:*
         version: link:../../packages/plugin-sdk
-      "@hh/prompts":
+      '@hh/prompts':
         specifier: workspace:*
         version: link:../../packages/prompts
-      "@hh/runtime-service":
-        specifier: workspace:*
-        version: link:../runtime-service
-      "@radix-ui/react-popover":
+      '@radix-ui/react-popover':
         specifier: 1.3.1
         version: 1.3.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      "@radix-ui/react-select":
+      '@radix-ui/react-select':
         specifier: 2.4.1
         version: 2.4.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      "@types/react":
+      '@types/react':
         specifier: 19.3.0
         version: 19.3.0
       cronstrue:
@@ -172,27 +162,28 @@ importers:
         specifier: 4.1.12
         version: 4.1.12
     devDependencies:
-      "@types/d3-force":
+      '@types/d3-force':
         specifier: 3.0.10
         version: 3.0.10
-      "@types/node":
+      '@types/node':
         specifier: 22.20.5
         version: 22.20.5
-      "@types/react-dom":
+      '@types/react-dom':
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.0)
-      "@vitejs/plugin-react":
+      '@vitejs/plugin-react':
         specifier: 6.1.2
         version: 6.1.2(vite@8.3.5(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
       mdast:
         specifier: npm:@types/mdast@4.0.4
-        version: "@types/mdast@4.0.4"
+        version: '@types/mdast@4.0.4'
       vite:
         specifier: 8.3.5
         version: 8.3.5(@types/node@22.20.5)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
       ws:
         specifier: 8.22.0
         version: 8.22.0
+
   packages/prompts:
     dependencies:
       "@hh/fs":
@@ -427,64 +418,67 @@ importers:
         version: 0.28.2
   packages/gateway:
     dependencies:
-      "@hh/channel-host":
+      '@hh/channel-host':
         specifier: workspace:*
         version: link:../channel-host
-      "@hh/contracts":
+      '@hh/contracts':
         specifier: workspace:*
         version: link:../contracts
-      "@hh/conversations":
+      '@hh/conversations':
         specifier: workspace:*
         version: link:../conversations
-      "@hh/diagnostics":
+      '@hh/diagnostics':
         specifier: workspace:*
         version: link:../diagnostics
-      "@hh/events":
+      '@hh/events':
         specifier: workspace:*
         version: link:../events
-      "@hh/goals":
+      '@hh/fs':
+        specifier: workspace:*
+        version: link:../fs
+      '@hh/goals':
         specifier: workspace:*
         version: link:../goals
-      "@hh/identity":
+      '@hh/identity':
         specifier: workspace:*
         version: link:../identity
-      "@hh/memory":
+      '@hh/memory':
         specifier: workspace:*
         version: link:../memory
-      "@hh/model-usage":
+      '@hh/model-usage':
         specifier: workspace:*
         version: link:../model-usage
-      "@hh/notifications":
+      '@hh/notifications':
         specifier: workspace:*
         version: link:../notifications
-      "@hh/observability":
+      '@hh/observability':
         specifier: workspace:*
         version: link:../observability
-      "@hh/plugin-sdk":
+      '@hh/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
-      "@hh/runtime":
+      '@hh/runtime':
         specifier: workspace:*
         version: link:../runtime
-      "@hh/scheduler":
+      '@hh/scheduler':
         specifier: workspace:*
         version: link:../scheduler
-      "@hh/tools":
+      '@hh/tools':
         specifier: workspace:*
         version: link:../tools
-      "@nestjs/common":
+      '@nestjs/common':
         specifier: 12.3.2
         version: 12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2)
-      "@nestjs/core":
+      '@nestjs/core':
         specifier: 12.3.2
         version: 12.3.2(@nestjs/common@12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/platform-express@12.3.2)(@nestjs/websockets@12.3.2)(reflect-metadata@0.2.2)(rxjs@7.8.2)
-      "@nestjs/platform-express":
+      '@nestjs/platform-express':
         specifier: 12.3.2
         version: 12.3.2(@nestjs/common@12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.3.2)
-      "@nestjs/platform-ws":
+      '@nestjs/platform-ws':
         specifier: 12.3.2
         version: 12.3.2(@nestjs/common@12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/websockets@12.3.2)(rxjs@7.8.2)
-      "@nestjs/websockets":
+      '@nestjs/websockets':
         specifier: 12.3.2
         version: 12.3.2(@nestjs/common@12.3.2(reflect-metadata@0.2.2)(rxjs@7.8.2))(@nestjs/core@12.3.2)(reflect-metadata@0.2.2)(rxjs@7.8.2)
       reflect-metadata:
@@ -497,12 +491,13 @@ importers:
         specifier: 8.22.0
         version: 8.22.0
     devDependencies:
-      "@types/node":
+      '@types/node':
         specifier: 22.20.5
         version: 22.20.5
-      "@types/ws":
+      '@types/ws':
         specifier: 8.18.2
         version: 8.18.2
+
   packages/goals:
     dependencies:
       "@hh/contracts":
@@ -1147,6 +1142,40 @@ importers:
       "@types/node":
         specifier: 22.20.5
         version: 22.20.5
+  distributions/local-host:
+    dependencies:
+      '@hh/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
+      '@hh/credentials':
+        specifier: workspace:*
+        version: link:../../packages/credentials
+      '@hh/diagnostics':
+        specifier: workspace:*
+        version: link:../../packages/diagnostics
+      '@hh/fs':
+        specifier: workspace:*
+        version: link:../../packages/fs
+      '@hh/harness-adapter':
+        specifier: workspace:*
+        version: link:../../packages/harness-adapter
+      '@hh/observability':
+        specifier: workspace:*
+        version: link:../../packages/observability
+      '@hh/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../packages/plugin-sdk
+      '@hh/runtime-service':
+        specifier: workspace:*
+        version: link:../../apps/runtime-service
+      zod:
+        specifier: 4.1.12
+        version: 4.1.12
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+
 packages:
   "@types/node@22.20.5":
     resolution:

@@ -2,7 +2,8 @@ import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import type { InstalledPlugins } from '@hh/plugin-sdk';
-import { installedPlugins, type DecisionProviderConfig } from '@hh/runtime-service';
+import type { DecisionProviderConfig } from '@hh/runtime-service';
+import { installedPlugins } from '@hh/runtime-service/launch-control';
 
 export const desktopDecisionSchema = z.strictObject({
   enabled: z.boolean(),

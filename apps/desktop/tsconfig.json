@@ -29,25 +29,10 @@
       "path": "../../packages/fs"
     },
     {
-      "path": "../runtime-service"
-    },
-    {
-      "path": "../../packages/credentials"
-    },
-    {
       "path": "../../packages/observability"
     },
     {
-      "path": "../../packages/diagnostics"
-    },
-    {
       "path": "../../packages/model-usage"
-    },
-    {
-      "path": "../../packages/harness-adapter"
-    },
-    {
-      "path": "../../packages/memory"
     }
   ]
 }

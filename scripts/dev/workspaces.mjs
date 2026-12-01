@@ -4,6 +4,14 @@ import { fileURLToPath } from 'node:url';
 
 export const root = fileURLToPath(new URL('../../', import.meta.url));
 
+// A Windows .cmd shim cannot be launched with spawnSync without a shell.
+export function pnpmCommand(args) {
+  if (process.platform !== 'win32') return ['pnpm', args];
+  const cli = process.env.npm_execpath;
+  if (!cli) throw new Error('Run the build through pnpm.');
+  return /\.exe$/i.test(cli) ? [cli, args] : [process.execPath, [cli, ...args]];
+}
+
 export async function findWorkspaces() {
   const result = [];
   async function walk(directory) {

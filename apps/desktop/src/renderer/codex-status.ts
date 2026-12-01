@@ -1,4 +1,4 @@
-import type { CodexCliAvailability, CodexLoginStatus } from '../host/codex-cli.js';
+import type { CodexCliAvailability, CodexLoginStatus } from '@hh/contracts';
 import type { MessageKey } from './locale-messages.js';
 import { t } from './locale.js';
 

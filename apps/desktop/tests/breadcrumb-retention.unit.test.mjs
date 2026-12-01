@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createRecentBreadcrumbs } from '../dist/host/breadcrumbs.js';
+import { createRecentBreadcrumbs } from '../../../distributions/local-host/dist/breadcrumbs.js';
 
 test('recent trace stays below 64 entries and 32 KiB during a flood; excludes bodies and expires out-of-order entries', () => {
   let now = Date.now();

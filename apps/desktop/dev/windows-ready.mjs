@@ -10,7 +10,7 @@ export async function waitForReady(data, nonce, child, expectedPid) {
     });
     const ready = contents && JSON.parse(contents);
     if (ready && ready.nonce === nonce) {
-      if (expectedPid !== undefined && expectedPid !== ready.workerPid)
+      if (expectedPid !== undefined && expectedPid !== ready.hostPid)
         throw new Error('unexpected_worker_pid');
       const url = new URL(ready.config.url);
       if (

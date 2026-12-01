@@ -19,7 +19,7 @@ import { Drawer } from './components.js';
 import { createPortal } from 'react-dom';
 import { RuntimeModelList } from './runtime-models.js';
 import { SettingsListRow } from './settings-list-row.js';
-import type { CodexCliAvailability, CodexLoginStatus } from '../host/codex-cli.js';
+import type { CodexCliAvailability, CodexLoginStatus } from '@hh/contracts';
 import { codexReleaseLabel, codexStatusSummary } from './codex-status.js';
 
 const windowsCodexBridge = {

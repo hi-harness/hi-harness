@@ -159,6 +159,8 @@ export async function startRuntimeService(
   const installed = dependencies.installedPlugins ?? (await installedPlugins(config.pluginCatalog));
   if (!dependencies.installedPlugins) startupPhase(dependencies, 'plugin_catalog');
   dependencies = { ...dependencies, installedPlugins: installed };
+  if (config.gateway.publicUrl && !config.accounts.length && !dependencies.authenticate)
+    throw new Error('Public Gateway requires explicit service authentication');
   if (config.ingestionConfigPath && !dependencies.ingestion) {
     if (config.accounts.length > 1 && !config.ingestionScope)
       throw new Error('Configure ingestionScope when multiple accounts are enabled');
@@ -663,13 +665,13 @@ async function startWithProvider(
         }
       : undefined);
   type ConversationCompileInput = Parameters<ConversationContextPort['compile']>[1];
-  const desktopEmbedding = config.memory?.embedding;
+  const recallEmbedding = config.memory?.embedding;
   const supportsLocalRecallFallback =
-    dependencies.desktopEmbeddingSettings &&
-    desktopEmbedding?.provider === 'local-onnx' &&
-    desktopEmbedding.model === 'towing/gte-small-zh' &&
-    desktopEmbedding.dimensions === 512 &&
-    desktopEmbedding.dtype === 'q8';
+    dependencies.embeddingSettings &&
+    recallEmbedding?.provider === 'local-onnx' &&
+    recallEmbedding.model === 'towing/gte-small-zh' &&
+    recallEmbedding.dimensions === 512 &&
+    recallEmbedding.dtype === 'q8';
   // Cosine similarity for this bundled model is distinct from the cloud judge's confidence.
   const localFallbackMinSimilarity = 0.82;
   let recallLocalMemory:
@@ -859,7 +861,7 @@ async function startWithProvider(
           scheduler: () => processing?.scheduler,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
-          desktopDefaultCodex: dependencies.desktopDefaultCodex === true,
+          backgroundSubagentRecovery: dependencies.backgroundSubagentRecovery === true,
           ...(dependencies.createConversationIntegration
             ? { createConversationIntegration: dependencies.createConversationIntegration }
             : {}),
@@ -969,10 +971,51 @@ async function startWithProvider(
           errorType: error instanceof Error ? error.name : 'Unknown',
         }),
     });
+  async function scopedGoal(context: RequestContext, goalId: string) {
+    const goal = await goalTasks.getGoal(context, goalId);
+    if (!goal) throw new ApplicationError('not_found', 'Goal not found');
+    return goal;
+  }
   const desktopGoals =
     registry.policy('hh-goals')?.enabled === false
       ? {}
       : {
+          async goalDraft(context: RequestContext, goalId: string) {
+            const { title, description } = await scopedGoal(context, goalId);
+            const draft = await prompts.render({
+              id: 'goal.draft-edit',
+              version: '1.0.0',
+              variables: { title, description, goalId },
+            });
+            return { text: draft.text.trim() };
+          },
+          async goalAttentionDraft(
+            context: RequestContext,
+            goalId: string,
+            input: {
+              note: string;
+              eventReference: import('@hh/contracts').MessageEventReference;
+            },
+          ) {
+            const goal = await scopedGoal(context, goalId);
+            const { eventId, decisionBatchId } = input.eventReference;
+            if (
+              !decisionBatchId ||
+              !(await processing?.events.getRequest(context, eventId, decisionBatchId))
+            )
+              throw new ApplicationError('not_found', 'Decision request not found');
+            const note = input.note.trim();
+            const draft = await prompts.render({
+              id: 'goal.draft-attention',
+              version: '1.2.0',
+              variables: { title: goal.title, note: note ? '我的补充：' + note + '\n\n' : '' },
+            });
+            const displayText = draft.text.trim();
+            return {
+              displayText,
+              text: JSON.stringify({ goalId, eventId }) + '\n\n' + displayText,
+            };
+          },
           desktopGoals:
             nativeRuntime?.desktopGoals ??
             createDesktopGoals(storage, conversations, goalWorkspace, goalHooks, goalTasks),
@@ -1026,7 +1069,7 @@ async function startWithProvider(
       };
       const openClawBridge = await nativeRuntime.runtimes.nativeBridge(context, prepareBridge);
       const connection = JSON.stringify({
-        url: gateway!.url,
+        url: gateway!.nativeUrl,
         token: grant.token,
         agentId: context.scope.agentId,
         definition: await nativeRuntime.runtimes.definition(context),
@@ -1245,8 +1288,7 @@ async function startWithProvider(
       );
     const memoryUserFile = async (context: RequestContext) =>
       join((await agents.getDefinition(context)).workspace, 'USER.md');
-    const decisionReranker =
-      dependencies.desktopEmbeddingSettings && dependencies.memoryDecisionReranker;
+    const decisionReranker = dependencies.embeddingSettings && dependencies.memoryDecisionReranker;
     const generationSettings = createMemoryGenerationSettings({
       storage,
       secrets: createRuntimeSecretStore(
@@ -1352,7 +1394,7 @@ async function startWithProvider(
       const conversation = await conversations.main(context);
       const runtimes = nativeRuntime?.runtimes;
       const profiles = runtimes?.list(context) ?? [];
-      if (runtimes && dependencies.desktopEmbeddingSettings) {
+      if (runtimes && dependencies.embeddingSettings) {
         let accountLuna: MemoryGenerationModelSelection | undefined;
         for (const profile of profiles) {
           if (profile.kind !== 'codex') continue;
@@ -1446,7 +1488,7 @@ async function startWithProvider(
       context: RequestContext,
       saved: Awaited<ReturnType<typeof generationSettings.get>>,
     ) {
-      if (!dependencies.desktopEmbeddingSettings) return saved;
+      if (!dependencies.embeddingSettings) return saved;
       const defaultModel = await resolveDefaultGenerationModel(context)
         .then(memoryModelName)
         .catch(() => undefined);
@@ -1547,7 +1589,7 @@ async function startWithProvider(
         const graph = (await generationSettings.get(context)).graphModel;
         if (graph === undefined && configuredGraphModel)
           return { kind: 'settings', settings: configuredGraphModel, deployment: true } as const;
-        if (graph !== undefined || dependencies.desktopEmbeddingSettings) {
+        if (graph !== undefined || dependencies.embeddingSettings) {
           const ref: MemoryGenerationModelRef = !graph
             ? await resolveGenerationModel(context)
             : 'profileModel' in graph
@@ -2104,8 +2146,8 @@ async function startWithProvider(
               debugTraces,
               memory: profileFiles,
               memoryWiki: memoryWikiPort,
-              ...(dependencies.desktopEmbeddingSettings
-                ? { desktopEmbeddingSettings: dependencies.desktopEmbeddingSettings }
+              ...(dependencies.embeddingSettings
+                ? { embeddingSettings: dependencies.embeddingSettings }
                 : {}),
               ...(publishedMemoryStore ? { memoryStore: publishedMemoryStore } : {}),
               ...(recentMemory ? { recentMemory } : {}),
@@ -2206,8 +2248,8 @@ async function startWithProvider(
               ...(diagnosticReports ? { diagnosticReports } : {}),
               memory: profileFiles,
               memoryWiki: memoryWikiPort,
-              ...(dependencies.desktopEmbeddingSettings
-                ? { desktopEmbeddingSettings: dependencies.desktopEmbeddingSettings }
+              ...(dependencies.embeddingSettings
+                ? { embeddingSettings: dependencies.embeddingSettings }
                 : {}),
               ...(publishedMemoryStore ? { memoryStore: publishedMemoryStore } : {}),
               ...(recentMemory ? { recentMemory } : {}),

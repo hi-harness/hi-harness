@@ -26,7 +26,6 @@ import { DecisionRequestDrawer } from './decision-request.js';
 import { copyRequest } from './event-reference.js';
 import { MessageMarkdown } from './message-markdown.js';
 import { UiSelect } from './ui-select.js';
-import { goalAttentionMessage } from '@hh/prompts/goal-drafts';
 import { LoadingLabel } from './loading.js';
 
 type ActivityClient = Pick<
@@ -107,7 +106,7 @@ export function IngestionPanel({
   const attentionSubmission = useRef<{
     text: string;
     displayText: string;
-    id: string;
+    clientMessageId: string;
     eventReference: MessageEventReference;
   }>(undefined);
   const attentionSending = useRef(false);
@@ -129,31 +128,34 @@ export function IngestionPanel({
       const main = await client.mainConversation();
       if (!attentionSubmission.current) {
         const decisionBatchId = attentionEvent.evaluation?.batchId;
-        if (
-          !decisionBatchId ||
-          !(await client.eventRequest(attentionEvent.eventId, decisionBatchId))
-        ) {
+        if (!decisionBatchId) {
           setAttentionError(t('settings.ingestion.thisDecisionHasNoSaved'));
           return;
         }
+        const eventReference = {
+          eventId: attentionEvent.eventId,
+          title: eventContent(attentionEvent).title,
+          decisionBatchId,
+        };
+        const draft = await client.goalAttentionDraft(goal.goalId, {
+          note: attentionNote,
+          eventReference,
+        });
         attentionSubmission.current = {
-          id: crypto.randomUUID(),
-          ...goalAttentionMessage(goal, attentionEvent.eventId, attentionNote),
-          eventReference: {
-            eventId: attentionEvent.eventId,
-            title: eventContent(attentionEvent).title,
-            decisionBatchId,
-          },
+          ...draft,
+          clientMessageId: crypto.randomUUID(),
+          eventReference,
         };
       }
+      const submission = attentionSubmission.current;
       await client.send(
         main.conversationId,
-        attentionSubmission.current.text,
-        attentionSubmission.current.id,
-        attentionSubmission.current.displayText,
+        submission.text,
+        submission.clientMessageId,
+        submission.displayText,
         undefined,
         undefined,
-        attentionSubmission.current.eventReference,
+        submission.eventReference,
       );
     } catch {
       setAttentionError(

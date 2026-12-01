@@ -54,7 +54,7 @@ function configureRuntimeProfile(
   profile: RuntimeProfileConfiguration,
   options: RuntimeHarnessOptions,
 ): HostProfile {
-  const { driver: configured, ...base } = profile;
+  const { driver: configured, requireConnection, ...base } = profile;
   if (
     !isRuntimeKind(profile.kind) ||
     (configured.kind !== 'registered' && configured.kind !== profile.kind)
@@ -69,10 +69,7 @@ function configureRuntimeProfile(
   return {
     ...base,
     modelProtocols: protocols,
-    desktopDefaultConnection:
-      options.desktopDefaultCodex === true &&
-      configured.kind === 'codex' &&
-      profile.profileId === 'codex',
+    desktopDefaultConnection: requireConnection === true,
     boundToolOrigin: configured.kind === 'codex' || configured.kind === 'pi',
     ...(configured.kind === 'codex'
       ? { nativeSessionScope: 'thread' as const }

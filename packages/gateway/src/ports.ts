@@ -30,6 +30,15 @@ export interface DesktopGoals {
 }
 
 export interface GatewayServices {
+  goalDraft?(context: RequestContext, goalId: string): Promise<{ text: string }>;
+  goalAttentionDraft?(
+    context: RequestContext,
+    goalId: string,
+    input: {
+      note: string;
+      eventReference: import('@hh/contracts').MessageEventReference;
+    },
+  ): Promise<{ text: string; displayText: string }>;
   desktopGoals?(context: RequestContext): DesktopGoals;
   modelUsage?: import('@hh/contracts').ModelUsageReader;
   backgroundBudget?: import('@hh/contracts').BackgroundBudgetService;
@@ -61,7 +70,7 @@ export interface GatewayServices {
   runtimes?: import('@hh/runtime').ConfiguredRuntimeHost;
   memory?: GatewayMemory;
   /** Searchable local resource memory, separate from AGENT.md / USER.md. */
-  desktopEmbeddingSettings?: {
+  embeddingSettings?: {
     status(context: RequestContext): Promise<import('@hh/contracts').DesktopEmbeddingStatus>;
     update(
       context: RequestContext,

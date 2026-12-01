@@ -24,7 +24,6 @@ export async function dedupePackagedResources(resourcesDirectory) {
     else throw new Error('Expected a regular packaged resource: ' + path);
   }
   await collect(join(resources, 'web'));
-  await collect(join(resources, 'app/node_modules/@hh/desktop/dist/web'));
   await collect(join(resources, 'companion/default-pet'));
   for (const file of pet.files)
     await collect(resolve(resources, 'app/dist', pet.assets, file.path));

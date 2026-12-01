@@ -326,7 +326,9 @@ export function desktopAccounts(
           const route = output
             ? '/v1/outputs/' + output[1]
             : nativeIngest
-              ? '/v1/connections/windows-local/ingest'
+              ? '/v1/connections/' +
+                encodeURIComponent(connection.connectionId ?? 'windows-local') +
+                '/ingest'
               : '/v1/notifications';
           const result = await upstream(identity, route, request.method, body);
           if (generation !== requestedGeneration) throw error('identity_changed', 409);
@@ -350,6 +352,10 @@ export function desktopAccounts(
               : /^\/v1\/chat\/skills(?:\/[a-z0-9][a-z0-9-]{0,63}\/(?:enabled|delete))?$/.test(
                   target,
                 );
+          const goalDraftRoute =
+            request.method === 'GET'
+              ? /^\/v1\/goals\/[a-zA-Z0-9_-]+\/edit-draft$/.test(target)
+              : /^\/v1\/goals\/[a-zA-Z0-9_-]+\/attention$/.test(target);
           const tasksRoute =
             request.method === 'GET'
               ? /^\/v1\/tasks(?:\/[a-zA-Z0-9_-]+|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)$/.test(
@@ -373,6 +379,7 @@ export function desktopAccounts(
             (request.method === 'GET' &&
               /^\/v1\/model-usage\/(?:prompt-settings|prompts\/[a-f0-9-]{36})$/.test(target));
           if (
+            !goalDraftRoute &&
             !tasksRoute &&
             !skillsRoute &&
             !memoryRoute &&

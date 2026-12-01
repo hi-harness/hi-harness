@@ -152,6 +152,14 @@ export function createChatClient(transport: ChatTransport) {
   const path = (id: string) => '/v1/chat/conversations/' + encodeURIComponent(id);
   const goalPath = (id: string) => '/v1/goals/' + encodeURIComponent(id);
   return {
+    goalDraft: (id: string) => request<{ text: string }>(goalPath(id) + '/edit-draft'),
+    goalAttentionDraft: (
+      id: string,
+      input: {
+        note: string;
+        eventReference: import('@hh/contracts').MessageEventReference;
+      },
+    ) => request<{ text: string; displayText: string }>(goalPath(id) + '/attention', 'POST', input),
     backgroundBudget: () =>
       request<import('@hh/contracts').BackgroundBudgetSnapshot>('/v1/background-budget'),
     saveBackgroundBudget: (input: import('@hh/contracts').BackgroundBudgetUpdate) =>

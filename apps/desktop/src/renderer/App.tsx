@@ -41,7 +41,6 @@ import { GoalActions, GoalPage, goalStatus } from './goal-page.js';
 import { PartnerArchive } from './partner-archive.js';
 import { OutputRulesSettings } from './output-rules-settings.js';
 import { MemorySettingsPage } from './memory-settings.js';
-import { editGoalDraft } from '@hh/prompts/goal-drafts';
 import { useGoalPages, useGoalVersions } from './goal-pages.js';
 import { client } from './chat-client.js';
 import type {
@@ -503,15 +502,15 @@ function PersonalAgentApp({
   };
   const [signInOpen, setSignInOpen] = useState(false);
   const channelAuthorization = useChannelAuthorization();
-  const connectorCli = useConnectorCliStatus(
-    hasSetup(account.providerId) ? account.accountId : undefined,
-  );
   const connectionScope = JSON.stringify([
     account.tenantId,
     account.accountId,
     agent.agentId,
     desktopIdentity(),
   ]);
+  const connectorCli = useConnectorCliStatus(
+    hasSetup(account.providerId) ? connectionScope : undefined,
+  );
   const connectionCache = useMemo<ConnectionStatusCache>(() => ({}), [connectionScope]);
   const versions = useGoalVersions(connectionScope);
   const readGoals = useCallback((cursor?: string) => client.goals(cursor, 20), [connectionScope]);
@@ -1016,7 +1015,12 @@ function PersonalAgentApp({
         busy={goalUpdating}
         onOpenChat={() => openGoalChat(goal)}
         {...(inDetail && { onManage: () => setGoalManaging(true) })}
-        onEdit={() => composeMainDraft(editGoalDraft(goal))}
+        onEdit={() => {
+          void client.goalDraft(goal.goalId).then(
+            (draft) => composeMainDraft(draft.text),
+            () => setGoalActionError(t('settings.App.couldNotLoadGoalDetails')),
+          );
+        }}
         onToggle={() => void updateGoalState(goal, goal.state === 'paused' ? 'active' : 'paused')}
         onEnd={() => setEndingGoalId(goal.goalId)}
       />

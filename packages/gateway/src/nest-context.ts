@@ -26,4 +26,5 @@ export interface GatewayContext {
   health: HealthSnapshot;
   active: Set<Promise<void>>;
   draining: boolean;
+  allowRegistration: boolean;
 }

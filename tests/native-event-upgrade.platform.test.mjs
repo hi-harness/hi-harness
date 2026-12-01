@@ -50,6 +50,13 @@ test(
     await writeFile(
       join(resources, 'app/dist/desktop.js'),
       `
+    process.env.HH_PLUGIN_CATALOG = ${JSON.stringify(process.env.HH_PLUGIN_CATALOG)};
+    import(${JSON.stringify(pathToFileURL(resolve('distributions/local-host/dist/main.js')).href)}).then(({runDesktopHost}) => runDesktopHost());
+  `,
+    );
+    await writeFile(
+      join(resources, 'app/dist/runtime.js'),
+      `
     const {DatabaseSync} = require('node:sqlite');
     const original = DatabaseSync.prototype.exec;
     let delayed = false;
@@ -61,7 +68,7 @@ test(
       return original.call(this,sql);
     };
     process.env.HH_PLUGIN_CATALOG = ${JSON.stringify(process.env.HH_PLUGIN_CATALOG)};
-    import(${JSON.stringify(pathToFileURL(resolve('apps/desktop/dist/host/main.js')).href)}).then(({runDesktopHost}) => runDesktopHost());
+    import(${JSON.stringify(pathToFileURL(resolve('apps/runtime-service/dist/main.js')).href)}).then(({runRuntimeService}) => runRuntimeService());
   `,
     );
     const exec = promisify(execFile);
@@ -72,6 +79,7 @@ test(
         'swiftc',
         'apps/desktop/native/DesktopLanguage.swift',
         'apps/desktop/native/DesktopIdentity.swift',
+        'apps/desktop/native/DesktopCommand.swift',
         'apps/desktop/native/BundledRuntime.swift',
         'apps/desktop/native/RuntimeLog.swift',
         'apps/desktop/native/DesktopStorage.swift',

@@ -41,7 +41,7 @@ export function createApplicationHandler(services: GatewayServices) {
       return;
     }
     const host = request.headers.host;
-    if (!host || !/^(127\.0\.0\.1|\[::1\]):\d+$/.test(host)) {
+    if (!host) {
       send(400, { error: 'invalid_host' });
       return;
     }

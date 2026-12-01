@@ -626,6 +626,7 @@ export class AccountController {
     return { status: 'ready', ...(await this.finishSignIn(request, result.login)) };
   }
   @Post('register') @HttpCode(200) register(@Req() request: GatewayRequest) {
+    if (!this.gateway.allowRegistration) throw new ApplicationError('not_found', 'Route not found');
     return this.signIn(request, 'register');
   }
   @Post('login') @HttpCode(200) login(@Req() request: GatewayRequest) {
