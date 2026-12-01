@@ -1,4 +1,4 @@
-import { constants } from 'node:fs';
+import { openRegular } from './open-regular.js';
 import { open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 
@@ -14,7 +14,7 @@ export function createPrivateFile(path: string): Promise<{
 /** Freeze the end of a trusted regular file; reject symlinks and close on early termination. */
 export async function* readLocalFileChunks(path: string): AsyncGenerator<Uint8Array> {
   if (!isAbsolute(path)) throw new Error('file_path_must_be_absolute');
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const file = await openRegular(path);
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error('file_not_regular');

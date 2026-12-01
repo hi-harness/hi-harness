@@ -1,0 +1,76 @@
+.site-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.site-controls button,
+.site-controls summary {
+  line-height: 1.2;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 36px;
+  padding: 0 7px;
+  cursor: pointer;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  list-style: none;
+}
+.site-controls svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+.site-controls summary::-webkit-details-marker {
+  display: none;
+}
+.site-controls :is(button, summary, a):hover {
+  background: var(--control-hover);
+}
+.site-controls :is(button, summary, a):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.site-controls .sun,
+[data-theme='dark'] .site-controls .moon {
+  display: none;
+}
+[data-theme='dark'] .site-controls .sun {
+  display: block;
+}
+.language-control {
+  position: relative;
+}
+.language-control > div {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 8;
+  min-width: 126px;
+  padding: 4px;
+  border: 0.5px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+}
+.language-control a {
+  display: block;
+  color: var(--ink);
+  text-decoration: none;
+  padding: 8px 12px;
+  font-size: 14px;
+  border-radius: 3px;
+}
+.language-control [aria-current='true'] {
+  color: var(--accent);
+  font-weight: 650;
+}

@@ -27,7 +27,7 @@ const state = (status: string) =>
         ? ('cancelled' as const)
         : ('failed' as const);
 
-/** HH ownership, policy and event mapping over the independent Adapter. */
+/** hi harness ownership, policy and event mapping over the independent Adapter. */
 export async function createHarnessRuntime(
   bindingInput: RuntimeBindingInput,
 ): Promise<RuntimeBinding> {

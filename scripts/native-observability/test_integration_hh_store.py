@@ -1,4 +1,5 @@
 import json
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -12,7 +13,7 @@ class StoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / "db" / "pa.sqlite"
             path.parent.mkdir()
-            with sqlite3.connect(path) as db:
+            with closing(sqlite3.connect(path)) as db, db:
                 db.executescript(
                     "CREATE TABLE records(tenant,account,agent,collection,id,value); CREATE TABLE accounts(tenant_id,account_id,password_hash);"
                 )

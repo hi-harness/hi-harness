@@ -23,7 +23,7 @@ export function createToolExtension(
           name: tool.name,
           input,
           callId: context.callId,
-          // Native tools have a real session/call identity, never a fabricated HH Run.
+          // Native tools have a real session/call identity, never a fabricated hi harness Run.
           runId: context.sessionId,
         });
         if (result.isError) {

@@ -1,6 +1,6 @@
 # @hh/distribution-public
 
-发行注册小嗨、蓝猫、HH 经典与狐狸 Homie，`plugin-packages.json.desktop.defaultPetId` 指定小嗨为默认外观。用户在「设置 → Pet」点击「使用此 Pet」后，保留其手动选择，重启不恢复默认。新增 Pet 只需加入资源包依赖与清单；不向 desktop/runtime-service 添加具体实现依赖。步骤见 [Pet 插件指南](../../docs/development/pet-plugins.md)。
+发行注册小嗨、蓝猫、hi harness 经典与狐狸 Homie，`plugin-packages.json.desktop.defaultPetId` 指定小嗨为默认外观。用户在「设置 → Pet」点击「使用此 Pet」后，保留其手动选择，重启不恢复默认。新增 Pet 只需加入资源包依赖与清单；不向 desktop/runtime-service 添加具体实现依赖。步骤见 [Pet 插件指南](../../docs/development/pet-plugins.md)。
 
 对外发行装配：选择插件包、构建安装清单，启动通用 Runtime Service 和桌面宿主。这里拥有具体插件依赖；端和服务只依赖 SDK 及安装清单。
 

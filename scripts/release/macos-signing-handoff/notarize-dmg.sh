@@ -40,9 +40,9 @@ grep -q '^Timestamp=' "$WORK/signature.txt" || die "App 缺少安全时间戳"
 mkdir "$WORK/stage"
 ditto "$APP" "$WORK/stage/$APP_NAME.app"
 ln -s /Applications "$WORK/stage/Applications"
-# HH 接入：保留面向使用者的安装说明，公证流程不变。
+# hi harness 接入：保留面向使用者的安装说明，公证流程不变。
 if [[ $# -eq 3 ]]; then ditto "$INSTALL_GUIDE" "$WORK/stage/安装说明.md"; fi
-# HH 接入：与普通打包共用安装引导和顺序压缩，公证流程不变。
+# hi harness 接入：与普通打包共用安装引导和顺序压缩，公证流程不变。
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 node "$SCRIPT_DIR/../../build/macos-dmg.mjs" "$WORK/stage" "$APP_NAME" "$OUT"
 codesign --force --sign "$IDENTITY" --timestamp --keychain "$SIGN_KEYCHAIN" "$OUT"

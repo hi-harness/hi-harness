@@ -1,0 +1,341 @@
+[
+  {
+    "friday": 4,
+    "events": [
+      {
+        "day": 1,
+        "time": "10:00",
+        "project": "A",
+        "text": {
+          "en": "The three departments have 30 people to register. Each lead has the list. Replies are due Dec 11.",
+          "zh": "三个部门共 30 人要报名。名单已发给各部门，12 月 11 日收齐。"
+        }
+      },
+      {
+        "day": 1,
+        "time": "14:30",
+        "project": "B",
+        "text": {
+          "en": "We owe the client six charts on Dec 11. The first three are ready for the client to check.",
+          "zh": "客户月报原定 12 月 11 日交 6 张图。前三张已经画好，等客户核对。"
+        }
+      },
+      {
+        "day": 2,
+        "time": "10:00",
+        "project": "C",
+        "text": {
+          "en": "All four Friday sessions are booked for ten people each. The first ten have their invitations.",
+          "zh": "四场培训都订好了，每周五一场，每场 10 人。第一场的 10 人已收到邀请。"
+        }
+      },
+      {
+        "day": 3,
+        "time": "14:20",
+        "project": "B",
+        "text": {
+          "en": "The client wants two more charts. The original six will be ready Dec 11. The extra two need until Dec 15.",
+          "zh": "客户想再加两张图。原来的 6 张能在 11 日交；两张新图 15 日才能做好。"
+        },
+        "asks": true
+      },
+      {
+        "day": 4,
+        "time": "10:30",
+        "project": "A",
+        "text": {
+          "en": "We have 18 registrations, with 12 outstanding. I’ll contact those twelve on Monday.",
+          "zh": "今天收到第 18 份报名，还差 12 人。我周一会逐个联系。"
+        }
+      },
+      {
+        "day": 4,
+        "time": "15:00",
+        "project": "C",
+        "text": {
+          "en": "Nine attended the first session. I’ll check whether the person who missed it can join on Dec 11.",
+          "zh": "第一场来了 9 人。缺席的 1 人可以在 11 日补课，我去确认。"
+        }
+      }
+    ],
+    "report": {
+      "lead": {
+        "en": "Registration passed halfway and the first training session ran. A delivery plan is in place for the two extra charts.",
+        "zh": "报名已过半，首场培训结束。客户月报新增两张图，交付日期已敲定。"
+      },
+      "A": {
+        "en": "18 of 30 have registered. Maya will follow up with the remaining twelve on Monday to meet the Dec 11 deadline.",
+        "zh": "已收 18/30 份报名，还差 12 人。Maya 周一联系未回复的同事，11 日收齐名单。"
+      },
+      "B": {
+        "split": {
+          "en": "Three of the original six charts are ready. As agreed, Omar will send six on Dec 11 and the other two on Dec 15.",
+          "zh": "原定 6 张图已完成 3 张。按你的决定，11 日先交 6 张，新增 2 张在 15 日补交。"
+        },
+        "together": {
+          "en": "Three of the original six charts are ready. As agreed, Omar will deliver all eight together on Dec 15.",
+          "zh": "原定 6 张图已完成 3 张。按你的决定，8 张统一在 15 日交付，11 日不单独发一版。"
+        }
+      },
+      "C": {
+        "en": "Nine of ten attended. Sofia will check whether the missing attendee can join the second session on Dec 11.",
+        "zh": "首场到课 9/10 人。Sofia 会确认缺席同事能否参加 11 日的第二场。"
+      }
+    }
+  },
+  {
+    "friday": 11,
+    "events": [
+      {
+        "day": 7,
+        "time": "11:00",
+        "project": "A",
+        "text": {
+          "en": "Eight more registered after Monday’s follow-up. We’re at 26 of 30. The remaining four have a reminder.",
+          "zh": "跟进后又有 8 人报名，现在是 26/30；剩下 4 人已收到提醒。"
+        }
+      },
+      {
+        "day": 8,
+        "time": "15:00",
+        "project": "B",
+        "text": {
+          "en": "All six original charts are drawn and the client is checking the figures. We also have the data for the extra two.",
+          "zh": "原定的 6 张图都画好了，客户正在核对数字。新增两张的资料也已收齐。"
+        }
+      },
+      {
+        "day": 9,
+        "time": "09:30",
+        "project": "C",
+        "text": {
+          "en": "Last week’s missing attendee confirmed. Friday’s group will have its ten regular attendees plus one make-up.",
+          "zh": "上周缺席的同事已确认补课。周五除了原有 10 人，会多来 1 人。"
+        }
+      },
+      {
+        "day": 10,
+        "time": "14:00",
+        "project": "A",
+        "text": {
+          "en": "The last four replied. I merged two duplicate submissions and verified 30 distinct people.",
+          "zh": "最后 4 人也回复了。已合并两条重复提交，核对后是 30 位不同的同事。"
+        }
+      },
+      {
+        "day": 11,
+        "time": "11:00",
+        "project": "B",
+        "text": {
+          "split": {
+            "en": "The client received and approved the first six charts. The remaining two are due on Dec 15.",
+            "zh": "客户已收到并核准第一批 6 张图。余下 2 张按约定在 15 日补交。"
+          },
+          "together": {
+            "en": "The figures in all six charts are approved. The client confirmed one delivery of eight on Dec 15. Today’s copy stays a draft.",
+            "zh": "6 张图的数字已核准。客户已确认等 15 日一次收齐 8 张，今天保留草稿。"
+          }
+        }
+      },
+      {
+        "day": 11,
+        "time": "15:10",
+        "project": "C",
+        "text": {
+          "en": "All eleven attended, including last week’s make-up. Twenty people have completed training across the first two sessions.",
+          "zh": "第二场 11 人全部到课，包括上周补课的同事。前两场累计 20 人完成。"
+        }
+      }
+    ],
+    "report": {
+      "lead": {
+        "en": "All 30 registrations are in and half the training group has finished. The client approved the figures in the first six charts.",
+        "zh": "30 人名单已收齐，培训完成一半。客户已核准月报前 6 张图的数字。"
+      },
+      "A": {
+        "en": "Registration rose from 18 to 26 on Monday and reached 30 on Thursday. Two duplicates were merged. The final roster is ready for grouping next week.",
+        "zh": "周一从 18 人增至 26 人，周四收齐 30 人。两条重复提交已合并，下周按最终名单分组。"
+      },
+      "B": {
+        "split": {
+          "en": "Six charts were delivered and approved on Dec 11. Omar has the data for the final two and will deliver them on Dec 15.",
+          "zh": "11 日已交付 6 张，客户已核准。新增 2 张的资料齐全，Omar 按原排期在 15 日补交。"
+        },
+        "together": {
+          "en": "Six charts are approved and the data for the other two is in. The client agreed to wait for Omar’s single delivery of eight on Dec 15.",
+          "zh": "6 张图已核准，新增 2 张的资料已齐。客户同意等候，Omar 将在 15 日一次交付 8 张。"
+        }
+      },
+      "C": {
+        "en": "Eleven attended, including the person who missed week one. That brings the total to 20 of 40. The next session is Dec 18.",
+        "zh": "本场 11 人到课，上周缺席的 1 人已补课。累计 20/40 人完成，下一场在 18 日。"
+      }
+    }
+  },
+  {
+    "friday": 18,
+    "events": [
+      {
+        "day": 14,
+        "time": "10:00",
+        "project": "B",
+        "text": {
+          "en": "The numbers in the two extra charts are checked. Both are ready for Dec 15.",
+          "zh": "新增的两张图已核对完数字，可以按 15 日的排期交付。"
+        }
+      },
+      {
+        "day": 15,
+        "time": "09:30",
+        "project": "A",
+        "text": {
+          "en": "All 30 are in three groups of ten. The three leads have their lists to check.",
+          "zh": "30 人已分成三组，每组 10 人。分组名单发给了三位负责人核对。"
+        }
+      },
+      {
+        "day": 15,
+        "time": "14:00",
+        "project": "B",
+        "text": {
+          "split": {
+            "en": "I sent the last two charts. With last week’s six, all eight are delivered and awaiting final sign-off.",
+            "zh": "已把最后 2 张交给客户。加上上周的 6 张，8 张都交齐了，等最终签收。"
+          },
+          "together": {
+            "en": "I sent all eight charts to the client together today. We’re waiting for final sign-off.",
+            "zh": "8 张图今天一次交给了客户，等最终签收。"
+          }
+        }
+      },
+      {
+        "day": 16,
+        "time": "11:00",
+        "project": "C",
+        "text": {
+          "en": "All ten confirmed for the third session. We’re set for Friday.",
+          "zh": "第三场的 10 人都确认了，周五按计划开课。"
+        }
+      },
+      {
+        "day": 17,
+        "time": "15:00",
+        "project": "A",
+        "text": {
+          "en": "Two people asked to swap groups. The change is in, each group still has ten, and the leads have the updated lists.",
+          "zh": "两位同事申请互换组别，已调整。三组仍各 10 人，更新后的名单已发给负责人。"
+        }
+      },
+      {
+        "day": 18,
+        "time": "15:05",
+        "project": "C",
+        "text": {
+          "en": "Eight made it to session three. Two had a conflict. I invited both to the Dec 25 session.",
+          "zh": "第三场实际到课 8 人。另 2 人临时有事，已邀请他们 25 日来补课。"
+        }
+      }
+    ],
+    "report": {
+      "lead": {
+        "en": "The client has all eight charts. The roster is grouped, and twelve people still need training.",
+        "zh": "客户需要的 8 张图已交齐。报名名单已分组，培训还剩 12 人。"
+      },
+      "A": {
+        "en": "Thirty people are in three groups of ten, including the requested swap. The updated rosters are with all three leads for confirmation.",
+        "zh": "30 人已分成三组，两位同事互换后每组仍为 10 人。更新后的名单已发出，待三位负责人确认。"
+      },
+      "B": {
+        "split": {
+          "en": "Omar sent the final two on Dec 15, completing eight across two deliveries. Final client sign-off is pending.",
+          "zh": "15 日补交最后 2 张，两次交付共 8 张。Omar 正在等客户签收最终版本。"
+        },
+        "together": {
+          "en": "Omar delivered all eight together on Dec 15 as agreed. Final client sign-off is pending.",
+          "zh": "15 日按约定一次交齐 8 张。Omar 正在等客户签收最终版本。"
+        }
+      },
+      "C": {
+        "en": "Eight of ten attended session three, bringing completion to 28 of 40. Sofia invited both absentees to Dec 25 and is waiting for confirmation.",
+        "zh": "第三场实到 8/10 人，累计 28/40。Sofia 已邀请缺席的 2 人参加 25 日最后一场，待确认。"
+      }
+    }
+  },
+  {
+    "friday": 25,
+    "events": [
+      {
+        "day": 21,
+        "time": "10:00",
+        "project": "A",
+        "text": {
+          "en": "All three leads confirmed their ten-person rosters. The final version can be locked.",
+          "zh": "三位负责人都确认了各自的 10 人名单，可以锁定最终版。"
+        }
+      },
+      {
+        "day": 22,
+        "time": "14:30",
+        "project": "C",
+        "text": {
+          "en": "Both people who missed last week confirmed. We’ll prepare twelve places for the final session.",
+          "zh": "上周缺席的两人都确认补课。最后一场按 12 人准备。"
+        }
+      },
+      {
+        "day": 23,
+        "time": "11:00",
+        "project": "B",
+        "text": {
+          "en": "The client signed off on all eight charts in writing and requested no changes.",
+          "zh": "客户已书面签收全部 8 张图，没有追加修改。"
+        }
+      },
+      {
+        "day": 24,
+        "time": "09:30",
+        "project": "A",
+        "text": {
+          "en": "I combined the three lists, handed the final copy to the team and archived the 30-person roster.",
+          "zh": "已把三份分组名单合成一份最终版交给团队，30 人名单已归档。"
+        }
+      },
+      {
+        "day": 24,
+        "time": "16:00",
+        "project": "B",
+        "text": {
+          "en": "I filed the eight approved charts with the sign-off email. The team can use the final copy.",
+          "zh": "已把客户签收的 8 张图和签收邮件归档，团队可以直接取用。"
+        }
+      },
+      {
+        "day": 25,
+        "time": "15:00",
+        "project": "C",
+        "text": {
+          "en": "All twelve attended, including both make-ups. Forty people completed the four sessions. I handed in the attendance list.",
+          "zh": "最后一场 12 人到齐，两位补课同事也来了。四场合计 40 人，签到名单已交回。"
+        }
+      }
+    ],
+    "report": {
+      "lead": {
+        "en": "All three projects are complete. The team has the 30-person roster, eight approved client charts and training records for all 40 people.",
+        "zh": "三个项目均已收尾。最终交付是 30 人名单、8 张客户月报图表，以及 40 人的培训记录。"
+      },
+      "A": {
+        "en": "Each lead confirmed ten people. On Dec 24, Maya handed over and archived the final roster with all 30 names.",
+        "zh": "三位负责人已确认各组 10 人。24 日，Maya 交付并归档最终名单，30 人全部可查。"
+      },
+      "B": {
+        "en": "The client signed off on all eight charts on Dec 23 with no revisions. Omar filed the approved copy and sign-off email on Dec 24.",
+        "zh": "客户在 23 日书面签收全部 8 张图，无需修改。24 日，Omar 将最终版与签收邮件一并归档。"
+      },
+      "C": {
+        "en": "All twelve attended the final session, including both make-ups. All 40 have now completed training, and Sofia has handed in the attendance list.",
+        "zh": "最后一场 12 人到齐，包含上周缺席的 2 人。四场合计 40/40 人完成，Sofia 已交回签到名单。"
+      }
+    }
+  }
+]

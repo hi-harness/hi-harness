@@ -1,7 +1,7 @@
 import type { RuntimeCapabilities, RuntimeKind } from '@hh/contracts';
 import type { HarnessInfo, ConversationActions } from '@hh/harness-adapter';
 
-/** Project the current native status and Adapter action reasons onto an HH Profile. */
+/** Project the current native status and Adapter action reasons onto a hi harness Profile. */
 export function runtimeCapabilities(
   kind: RuntimeKind,
   info: HarnessInfo,

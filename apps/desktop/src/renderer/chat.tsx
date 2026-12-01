@@ -8,6 +8,7 @@ import {
   type DraftPrefill,
 } from './composer-draft.js';
 import './chat-run-attachments.css';
+import { companionContextBridge, desktopBridge, snapshotWindowsChat } from './desktop-bridge.js';
 import { ScrollLoader } from './scroll-loader.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { BackgroundBudgetNotice } from './background-budget.js';
@@ -21,6 +22,7 @@ import { skillName, toolFailure, runToolNotice } from './tool-diagnostics.js';
 import {
   ChatImage,
   attachmentMarkdown,
+  chooseChatFiles,
   attachmentRequest,
   savePastedFiles,
   type Attachment,
@@ -926,6 +928,15 @@ export function ChatView({
   const composer = useSyncExternalStore(drafts.subscribe, readDraft);
   const { text: draft, attachments, references } = composer;
   useLayoutEffect(() => {
+    if (!window.__hhInstalledWindows || !draftKey || goal || initialChat || hidden) return;
+    const revision = desktopIdentity();
+    window.__hhWindowsChatDraft = () =>
+      drafts.hasDraftOutside(draftKey) ? null : snapshotWindowsChat(document, revision, draft);
+    return () => {
+      delete window.__hhWindowsChatDraft;
+    };
+  }, [draftKey, drafts, draft, goal, initialChat, hidden]);
+  useLayoutEffect(() => {
     const pending = localDrafts.get('');
     if (!draftKey || pending === emptyComposerDraft) return;
     const saved = drafts.get(draftKey);
@@ -1031,7 +1042,7 @@ export function ChatView({
         const identity = desktopIdentity();
         const healthy = await withinSwitchLimit(
           Promise.resolve(
-            window.webkit?.messageHandlers?.hh?.postMessage({
+            desktopBridge()?.postMessage({
               method: 'checkCodexHealth',
               identity,
             }),
@@ -1713,7 +1724,7 @@ export function ChatView({
     invalidatePendingSubmit();
     setAttachmentBusy(true);
     try {
-      const files = await attachmentRequest<Attachment[]>('chooseAttachments');
+      const files = await chooseChatFiles();
       if (mounted.current && attachmentConversation.current === conversation) addAttachments(files);
     } catch {
       if (mounted.current && attachmentConversation.current === conversation)
@@ -1728,7 +1739,10 @@ export function ChatView({
     invalidatePendingSubmit();
     setAttachmentBusy(true);
     try {
-      const files = await attachmentRequest<Attachment[]>('addFileAttachment', { path });
+      const files = await attachmentRequest<Attachment[]>('addFileAttachment', {
+        path,
+        conversationId: conversation,
+      });
       if (mounted.current && attachmentConversation.current === conversation) {
         addAttachments(files);
         composerInput.current?.focus();
@@ -2149,6 +2163,9 @@ export function ChatView({
   }[connectionState];
   const connectionHint =
     syncError || (syncState === 'reconnecting' ? t('desktop.chat.reconnecting') : connectionLabel);
+  const backgroundPause =
+    chat?.backgroundPause ??
+    (chat?.backgroundPauseReason ? { reason: chat.backgroundPauseReason } : undefined);
   const loadingLabel = active(chat)
     ? chat.userInputRequests?.length
       ? t('desktop.chat.waitingForAnswer')
@@ -2302,7 +2319,7 @@ export function ChatView({
   }, [attention, hidden, onAttentionHandled, run]);
 
   useEffect(() => {
-    const native = window.webkit?.messageHandlers?.hh;
+    const native = companionContextBridge();
     if (!native || hidden || attention || !chat?.conversationId) return;
     const send = (conversationId: string | null) => {
       void native
@@ -2697,6 +2714,26 @@ export function ChatView({
   );
   return (
     <section
+      data-hh-retain={
+        initialDraft ||
+        composer.contextText ||
+        composingText ||
+        attachments.length ||
+        quote ||
+        attachmentBusy ||
+        switching ||
+        profileSidebar ||
+        selectedArtifact ||
+        sendPending ||
+        submittedMessages.length ||
+        fullConfirm ||
+        stopping ||
+        pendingInput.current ||
+        sessionRefs.preparing ||
+        sessionRefs.references.length
+          ? 'true'
+          : undefined
+      }
       ref={chatSection}
       className={
         'chat-view' +
@@ -2893,6 +2930,7 @@ export function ChatView({
               {message.source?.kind !== 'goal' && (
                 <div className={'bubble ' + message.role}>
                   <QuotableMessage
+                    conversationId={chat?.conversationId}
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
@@ -2960,6 +2998,7 @@ export function ChatView({
               )}
               {artifactRows.has(message.id) && (
                 <ArtifactCards
+                  conversationId={chat?.conversationId}
                   artifacts={artifactRows.get(message.id)!}
                   onOpen={openArtifact}
                   onQuote={
@@ -2998,7 +3037,7 @@ export function ChatView({
             }}
           />
         )}
-        {chat && loadingLabel && !(chat.status === 'queued' && chat.backgroundPauseReason) && (
+        {chat && loadingLabel && !(chat.status === 'queued' && backgroundPause) && (
           <div className="message-group assistant processing-message" role="status">
             <div className="bubble assistant processing-bubble">
               <LoadingSpinner />
@@ -3011,7 +3050,7 @@ export function ChatView({
             {t('desktop.chat.stopped')}
           </div>
         )}
-        {chat?.backgroundPauseReason && <BackgroundBudgetNotice />}
+        {backgroundPause && <BackgroundBudgetNotice pause={backgroundPause} />}
         {chat?.writerBlocked && (
           <div className="runtime-progress" role="status" id={writerStatusId}>
             <strong>{t('desktop.chat.codexInputLocked')}</strong>

@@ -81,9 +81,11 @@ export interface ConversationService {
     context: RequestContext,
     query: import('@hh/contracts').OutputMessageQuery,
   ): Promise<import('@hh/contracts').OutputMessage[]>;
-  getStorageVersion(
-    context: RequestContext,
-  ): Promise<{ version: 'old' | 'new'; eventQueueIndexesReady?: boolean }>;
+  getStorageVersion(context: RequestContext): Promise<{
+    version: 'old' | 'new';
+    eventQueueIndexesReady?: boolean;
+    storageResumePending?: boolean;
+  }>;
   setStorageVersion(
     context: RequestContext,
     version: 'old' | 'new' | 'auto',
@@ -234,6 +236,11 @@ export interface ConversationService {
     turnId: string,
     result: ConversationRunUpdate,
   ): Promise<void>;
+  findExternalMessage(
+    context: RequestContext,
+    conversationId: string,
+    messageKey: string,
+  ): Promise<Pick<MessageView, 'messageId' | 'createdAt'> | null>;
   appendExternalMessage(
     context: RequestContext,
     input: ExternalMessageInput,

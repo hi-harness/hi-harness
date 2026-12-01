@@ -1,10 +1,11 @@
+import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useState } from 'react';
 import { desktopIdentity } from './account-client.js';
 
 function call<T>(method: string, fields?: { enabled: boolean }): Promise<T> {
-  const bridge = window.webkit?.messageHandlers?.hh;
+  const bridge = desktopBridge();
   if (!bridge) return Promise.reject(new Error('unavailable'));
   return bridge.postMessage({ method, identity: desktopIdentity(), ...fields }) as Promise<T>;
 }

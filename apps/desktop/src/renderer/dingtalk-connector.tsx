@@ -1,6 +1,8 @@
+import { desktopBridge } from './desktop-bridge.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ConnectionFailure, ConnectionProgress } from './connection-progress.js';
 import { desktopIdentity } from './account-client.js';
+import { client } from './chat-client.js';
 import { t } from './locale.js';
 
 type Action =
@@ -43,6 +45,9 @@ function connectionError(cause: unknown, action?: Action) {
       return t('settings.dingtalk.logoutFailed');
     case 'dingtalk_install_failed':
       return t('settings.dingtalk.installFailed');
+    case 'dingtalk_cli_missing':
+    case 'dingtalk_windows_cli_version':
+      return t('settings.dingtalk.windowsCliRequired');
     case 'dingtalk_status_failed':
       return t('settings.dingtalk.statusFailed');
     default:
@@ -72,12 +77,76 @@ export type DingTalkStatusCache = {
   dingTalkRead?: Promise<LoginStatus>;
 };
 
-function invoke(method: Action, profile?: string) {
-  return window.webkit!.messageHandlers!.hh!.postMessage({
-    method,
-    profile,
-    identity: desktopIdentity(),
-  }) as Promise<LoginStatus>;
+async function sharedAccountRequest(action: string, profile?: string, attemptId?: string) {
+  const result = (await client.pluginRequest('dingtalk-settings', 'POST', '/accounts', {
+    action,
+    ...(profile === undefined ? {} : { profile }),
+    ...(attemptId === undefined ? {} : { attemptId }),
+  })) as LoginStatus & {
+    error?: string;
+    pending?: string;
+    progress?: Progress;
+    cancelled?: boolean;
+  };
+  if (result.error) throw new Error(result.error);
+  return result;
+}
+
+async function invoke(
+  method: Action,
+  options: {
+    profile?: string | undefined;
+    attemptId?: string;
+    onInstall?: (installing: boolean) => void;
+    onProgress?: (progress: Progress) => void;
+  } = {},
+) {
+  const { profile, attemptId, onInstall, onProgress } = options;
+  const actions = {
+    dingtalkStatus: 'status',
+    dingtalkConnect: 'connect',
+    dingtalkAddAccount: 'add',
+    dingtalkRefreshAccount: 'refresh',
+    dingtalkSignOut: 'logout',
+  } as const;
+  const identity = desktopIdentity();
+  async function run() {
+    let result = await sharedAccountRequest(actions[method], profile, attemptId);
+    while (result.pending) {
+      if (result.progress) onProgress?.(result.progress);
+      await new Promise((resolve) => setTimeout(resolve, 750));
+      if (identity !== desktopIdentity()) throw new Error('identity_changed');
+      result = await sharedAccountRequest('poll', undefined, result.pending);
+    }
+    if (identity !== desktopIdentity()) throw new Error('identity_changed');
+    return result;
+  }
+  let status = await run();
+  if (status.cancelled) return status;
+  if (!status.cliName && method !== 'dingtalkStatus') {
+    const native = desktopBridge();
+    if (native && attemptId && (method === 'dingtalkConnect' || method === 'dingtalkAddAccount')) {
+      onInstall?.(true);
+      const installed = await native.postMessage({
+        method: 'dingtalkInstallCli',
+        attemptId,
+        identity,
+      });
+      if (identity !== desktopIdentity()) throw new Error('identity_changed');
+      if (installed === false) return status;
+      onInstall?.(false);
+      status = await run();
+    }
+    if (!status.cliName)
+      throw new Error(native ? 'dingtalk_install_failed' : 'dingtalk_cli_missing');
+  }
+  try {
+    if (status.authenticated) await client.connectChannel('dingtalk');
+    else if (method === 'dingtalkSignOut') await client.disconnectChannel('dingtalk', true);
+  } catch {
+    throw new Error('dingtalk_channel_failed');
+  }
+  return status;
 }
 
 export function useDingTalkConnection(cache: DingTalkStatusCache, enabled: boolean) {
@@ -96,6 +165,7 @@ export function useDingTalkConnection(cache: DingTalkStatusCache, enabled: boole
   const [error, setError] = useState('');
   const revision = useRef(0);
   const activeAction = useRef<Action | undefined>(undefined);
+  const installingCli = useRef(false);
   const showStatus = useCallback(
     (status: LoginStatus) => {
       cache.dingTalk = status;
@@ -108,7 +178,13 @@ export function useDingTalkConnection(cache: DingTalkStatusCache, enabled: boole
   const refresh = useCallback(async () => {
     if (activeAction.current) return;
     const request = ++revision.current;
-    const read = (cache.dingTalkRead ??= invoke('dingtalkStatus'));
+    const read = (cache.dingTalkRead ??= invoke('dingtalkStatus', {
+      onProgress(progress) {
+        if (revision.current !== request) return;
+        setPhase('connecting');
+        setProgress(progress);
+      },
+    }));
     try {
       const status = await read;
       if (revision.current === request) {
@@ -171,11 +247,24 @@ export function useDingTalkConnection(cache: DingTalkStatusCache, enabled: boole
     delete cache.dingTalkRead;
     activeAction.current = action;
     setRetryAction(undefined);
+    const attemptId = crypto.randomUUID();
+    installingCli.current = false;
     setProgress({ phase: 'checkingCLI', startedAt: Date.now() });
     setPhase('connecting');
     setError('');
     try {
-      const status = await invoke(action, profile);
+      const status = await invoke(action, {
+        profile,
+        attemptId,
+        onInstall(installing) {
+          installingCli.current = installing;
+          if (revision.current === request)
+            setProgress({ phase: 'checkingCLI', startedAt: Date.now() });
+        },
+        onProgress(progress) {
+          if (revision.current === request) setProgress(progress);
+        },
+      });
       if (revision.current === request) showStatus(status);
     } catch (cause) {
       if (revision.current !== request) return;
@@ -217,11 +306,13 @@ export function useDingTalkConnection(cache: DingTalkStatusCache, enabled: boole
     if (!cancelId || cancelling === cancelId) return;
     setCancelling(cancelId);
     try {
-      await window.webkit!.messageHandlers!.hh!.postMessage({
-        method: 'dingtalkCancel',
-        cancelId,
-        identity: desktopIdentity(),
-      });
+      if (installingCli.current) {
+        await desktopBridge()!.postMessage({
+          method: 'dingtalkCancelInstall',
+          attemptId: cancelId,
+          identity: desktopIdentity(),
+        });
+      } else await sharedAccountRequest('cancel', undefined, cancelId);
     } catch {
       setCancelling(undefined);
       setError(t('settings.dingtalk.cancelFailed'));

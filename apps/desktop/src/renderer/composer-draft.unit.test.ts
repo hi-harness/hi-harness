@@ -19,13 +19,18 @@ test('switching conversations preserves independent drafts and sending one clear
   };
   const a = { text: 'first', attachments: [attachment], references: [reference] };
   const b = { ...emptyComposerDraft, text: 'second' };
+  assert.equal(drafts.hasDraftOutside('A'), false);
   drafts.set('A', a);
+  assert.equal(drafts.hasDraftOutside('A'), false);
   assert.equal(drafts.get('B'), emptyComposerDraft);
   drafts.set('B', b);
+  assert.equal(drafts.hasDraftOutside('A'), true);
   assert.equal(drafts.get('A'), a);
   drafts.set('A', emptyComposerDraft);
   assert.equal(drafts.get('A'), emptyComposerDraft);
   assert.equal(drafts.get('B'), b);
+  assert.equal(drafts.hasDraftOutside('B'), false);
+  assert.equal(drafts.hasDraftOutside('A'), true);
 });
 
 test('appending to an empty or whitespace-only draft preserves the formatting of meaningful text', () => {

@@ -41,7 +41,7 @@ export function createAgentDirectory(
               {
                 accountId: context.scope.accountId,
                 agentId: 'default',
-                name: 'HH',
+                name: 'hi bot',
                 createdAt: new Date().toISOString(),
               },
             ],
@@ -108,7 +108,9 @@ export function createAgentDirectory(
     return {
       ...original,
       name,
-      ...(original.agentId === 'default' && nameOverride === undefined && name === 'HH'
+      ...(original.agentId === 'default' &&
+      nameOverride === undefined &&
+      (name === 'HH' || name === 'hi bot')
         ? { usesDefaultName: true as const }
         : {}),
     };

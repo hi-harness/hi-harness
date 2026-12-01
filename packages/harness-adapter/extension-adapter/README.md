@@ -95,7 +95,7 @@ openclaw plugins install --link /tmp/harness-example/openclaw
 
 Codex 还需按原生流程信任 Hook；OpenClaw 需允许该插件并启用 `plugins.entries.hh-harness-adapter-example.hooks.allowPromptInjection`。原生会话输入“读取 demo goal 并返回 marker”。Codex 示例仅预批准合成只读的 read_goal；产品授权仍归宿主。
 
-构建使用 esbuild 将公开 SDK 及依赖打入各自入口，不依赖 HH 运行服务或工作区。仓库外安装 tarball 后，安装开发工具 `esbuild@0.28.2`，执行包内 `examples/build.mjs /absolute/output` 即可生成相同产物。构建产物已通过三端原生加载、工具与指令往返、Hook 和持久会话恢复；该链路使用合成模型端点，真实模型共同 API 验收见包根 README。
+构建使用 esbuild 将公开 SDK 及依赖打入各自入口，不依赖 hi harness 运行服务或工作区。仓库外安装 tarball 后，安装开发工具 `esbuild@0.28.2`，执行包内 `examples/build.mjs /absolute/output` 即可生成相同产物。构建产物已通过三端原生加载、工具与指令往返、Hook 和持久会话恢复；该链路使用合成模型端点，真实模型共同 API 验收见包根 README。
 
 示例默认在 `XDG_STATE_HOME`（缺省 `~/.local/state`）下维护 `hh-harness-adapter` 配置记录，可用 `HH_ADAPTER_STATE_DIR` 指定私有稳定目录；Codex manifest 显式向 MCP 进程传递这两个变量，与 Hook 使用同一目录。
 

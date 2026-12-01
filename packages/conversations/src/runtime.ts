@@ -6,6 +6,7 @@ import { createPromptService } from '@hh/prompts';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ApplicationError,
+  isBackgroundPauseReason,
   modelUsageSourceForTrigger,
   allowsFreshBackgroundTool,
   RuntimeRecoveringError,
@@ -87,7 +88,7 @@ interface LiveSession {
   continuationKey?: string;
   /** Successful input, scoped to this exact native session; lost sessions start from full state. */
   goalContextSnapshot?: GoalContextSnapshot;
-  /** null means the live native session compacted and needs the current HH state again. */
+  /** null means the live native session compacted and needs the current hi harness state again. */
   contextSnapshot?: ContextPack['contextSnapshot'] | null;
   memoryContext?: readonly string[];
   pendingContext?: PendingContext;
@@ -1289,6 +1290,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     ...(options.eventQueueIndexesReady
       ? { eventQueueIndexesReady: options.eventQueueIndexesReady }
       : {}),
+    ...(options.storageResumePending ? { storageResumePending: options.storageResumePending } : {}),
     ...(options.resumeAfterStorageUpgrade
       ? { resumeAfterStorageUpgrade: options.resumeAfterStorageUpgrade }
       : {}),
@@ -1392,6 +1394,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (!conversation) return null;
     const details = (state.runtimeRuns ?? []).filter((d) => d.run.conversationId === id);
     const turns = state.turns.filter((t) => t.conversationId === id);
+    const pausedTurn = turns.find(
+      (turn) => turn.state === 'queued' && isBackgroundPauseReason(turn.reason),
+    );
+    const pauseReason = pausedTurn?.reason;
+    const backgroundPause =
+      pausedTurn?.backgroundPause ??
+      (isBackgroundPauseReason(pauseReason) ? { reason: pauseReason } : undefined);
     const lastExecuted = turns.filter((turn) => turn.state !== 'queued').at(-1);
     const unconfirmed =
       lastExecuted?.state === 'failed' &&
@@ -1688,10 +1697,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       events: details
         .flatMap((d) => d.events.map((event) => ({ runId: d.run.runId, event })))
         .slice(-100),
-      ...(turns.some(
-        (turn) => turn.state === 'queued' && turn.reason === 'background_budget_exhausted',
-      )
-        ? { backgroundPauseReason: 'background_budget_exhausted' as const }
+      ...(backgroundPause ? { backgroundPause } : {}),
+      ...(backgroundPause?.reason === 'background_budget_exhausted'
+        ? { backgroundPauseReason: backgroundPause.reason }
         : {}),
       canSend: !writerBlocked,
       ...(writerBlocked ? { writerBlocked: true as const } : {}),
@@ -1859,7 +1867,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         if (!source || !profileId || view.sidechatOrigin === 'external') continue;
         let origin: 'hh' | 'external' | undefined = view.sidechatOrigin;
         if (!origin) {
-          // Older Codex chats were created before HH kept an origin marker. Inspect only
+          // Older Codex chats were created before hi harness kept an origin marker. Inspect only
           // an already-bound identity once; never enumerate/import native history or projects.
           origin = 'external';
           if (source.kind === 'codex' && view.historySession) {
@@ -1872,7 +1880,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
                   ? 'hh'
                   : 'external';
             } catch {
-              // An unavailable/deleted native thread must not hide known HH chats or
+              // An unavailable/deleted native thread must not hide known hi harness chats or
               // permanently classify an unverified binding. The UI exposes a retry.
               pendingOrigins++;
               continue;

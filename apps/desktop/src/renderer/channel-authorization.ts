@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChannelConnectionView } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { t } from './locale.js';
+import { windowsHost, windowsRequest } from './desktop-bridge.js';
 import { nativeDesktop } from './native-channels.js';
 export function connectionFailure(error: unknown) {
   const code = error instanceof Error ? error.message : '';
@@ -54,8 +55,15 @@ export function useChannelAuthorization() {
     setContinueId('');
     setError('');
     // Reserve a browser window during the user gesture; async responses cannot bypass popup blockers.
+    const windowsAction = windowsHost()
+      ? connection.pluginId === 'feishu'
+        ? 'openFeishuAuthorization'
+        : connection.pluginId === 'gmail'
+          ? 'openGmailAuthorization'
+          : 'openAccountAuthorization'
+      : undefined;
     const browser =
-      !nativeDesktop && !connection.presentation.deviceCapability
+      !nativeDesktop && !windowsAction && !connection.presentation.deviceCapability
         ? window.open('about:blank', '_blank')
         : null;
     const attempt: ConnectionAttempt = {
@@ -77,7 +85,8 @@ export function useChannelAuthorization() {
         finish(attempt);
         return;
       }
-      if (!nativeDesktop) {
+      if (windowsAction) await windowsRequest(windowsAction, result.flow.authorizationUrl);
+      else if (!nativeDesktop) {
         if (!browser) throw new Error('browser_unavailable');
         browser.location.replace(result.flow.authorizationUrl);
       }

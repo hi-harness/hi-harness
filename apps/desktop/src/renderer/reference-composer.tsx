@@ -247,6 +247,7 @@ export function ReferenceComposer({
       aria-multiline="true"
       aria-disabled={disabled}
       data-empty={!value && !isComposing}
+      data-hh-retain={isComposing ? 'true' : undefined}
       data-placeholder={placeholder}
       contentEditable={!disabled}
       suppressContentEditableWarning

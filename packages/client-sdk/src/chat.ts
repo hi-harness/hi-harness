@@ -218,9 +218,11 @@ export function createChatClient(transport: ChatTransport) {
       for (const subscription of subscriptions) subscription.close();
     },
     getStorageVersion: () =>
-      request<{ version: 'old' | 'new'; eventQueueIndexesReady?: boolean }>(
-        '/v1/conversations/storage-version',
-      ),
+      request<{
+        version: 'old' | 'new';
+        eventQueueIndexesReady?: boolean;
+        storageResumePending?: boolean;
+      }>('/v1/conversations/storage-version'),
     setStorageVersion: (version: 'old' | 'new' | 'auto') =>
       request<{ version: 'old' | 'new' }>('/v1/conversations/storage-version', 'POST', { version }),
     outputReviewModels: () =>
@@ -613,7 +615,7 @@ export function createChatClient(transport: ChatTransport) {
           decision_result: { tag: DecisionTag; target: { type: 'main_session' | 'goal_session' } };
         }[];
       }>('/v1/events/batches/' + encodeURIComponent(batchId)),
-    /** 主聊记忆文件：agent 为 AGENT.md（关于 Hi），user 为 USER.md（Hi 眼中的我）。 */
+    /** 主聊记忆文件：agent 为 AGENT.md（关于小嗨），user 为 USER.md（小嗨眼中的我）。 */
     memory: (file: 'agent' | 'user') => request<MemoryDocument>('/v1/chat/memory/' + file),
     saveMemory: (file: 'agent' | 'user', text: string, expectedText?: string) =>
       request<MemoryDocument>('/v1/chat/memory/' + file, 'POST', { text, expectedText }),

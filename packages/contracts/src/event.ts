@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-/** Original channel conversation locator; distinct from an HH conversation ID. */
+/** Original channel conversation locator; distinct from a hi harness conversation ID. */
 export const SourceConversationSchema = z.strictObject({
   app: z.string().min(1).max(256),
   connectionId: z.string().min(1).max(512).optional(),

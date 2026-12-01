@@ -1,14 +1,51 @@
-import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { cp, mkdir, mkdtemp, open, rename, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
+import { promisify } from 'node:util';
+import { renameAfterUnlock } from './rename.js';
+
+/** Create a temporary directory whose children inherit private permissions on Windows. */
+export async function createPrivateTempDirectory(prefix: string): Promise<string> {
+  if (!/^[\w-]+$/.test(prefix)) throw new Error('Invalid temporary directory prefix');
+  if (process.platform !== 'win32') return mkdtemp(join(tmpdir(), prefix));
+  const directory = join(tmpdir(), prefix + randomUUID());
+  const powershell = join(
+    process.env.SystemRoot!,
+    'System32/WindowsPowerShell/v1.0/powershell.exe',
+  );
+  await promisify(execFile)(
+    powershell,
+    [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      [
+        "$ErrorActionPreference = 'Stop'",
+        '$acl = New-Object System.Security.AccessControl.DirectorySecurity',
+        '$acl.SetAccessRuleProtection($true, $false)',
+        '$owner = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+        '$acl.SetOwner($owner)',
+        "$acl.AddAccessRule([System.Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))",
+        '[void][System.IO.Directory]::CreateDirectory($env:HH_PRIVATE_TEMP_PATH, $acl)',
+      ].join('\n'),
+    ],
+    {
+      windowsHide: true,
+      timeout: 30_000,
+      env: { ...process.env, HH_PRIVATE_TEMP_PATH: directory },
+    },
+  );
+  return directory;
+}
 
 /** Isolate temporary state created by a local CLI probe and remove it after completion. */
 export async function withPrivateTempDirectory<T>(
   use: (directory: string) => Promise<T>,
 ): Promise<T> {
-  const directory = await mkdtemp(join(tmpdir(), 'hh-cli-probe-'));
+  const directory = await createPrivateTempDirectory('hh-cli-probe-');
   try {
     return await use(directory);
   } finally {
@@ -33,17 +70,17 @@ export async function installPrivateDirectory(
     const previous = join(scratch, 'previous');
     let replaced = false;
     try {
-      await rename(target, previous);
+      await renameAfterUnlock(target, previous);
       replaced = true;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     try {
-      await rename(payload, target);
+      await renameAfterUnlock(payload, target);
     } catch (error) {
       if (replaced) {
         try {
-          await rename(previous, target);
+          await renameAfterUnlock(previous, target);
         } catch (restoreError) {
           cleanup = false;
           throw new AggregateError(

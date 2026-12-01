@@ -129,9 +129,21 @@ test('concurrent patches do not lose another field and invalid settings cannot n
 test('pause notification requires a denied admission and is claimed once per account cycle across restart and Agents', async (t) => {
   const f = await fixture(t);
   await f.record(100_000_000);
-  const cycle = (await f.budget.snapshot(context)).cycleStart;
+  const observed = await f.budget.snapshot(context);
+  const cycle = observed.cycleStart;
   assert.equal(await f.budget.claimPauseNotification(context, cycle), false);
-  assert.equal(await f.budget.canStart(context), false);
+  assert.deepEqual(await f.budget.checkAdmission(context), {
+    allowed: false,
+    reason: 'background_budget_exhausted',
+    budget: {
+      cycleStart: cycle,
+      cycleEnd: observed.cycleEnd,
+      limit: 100_000_000,
+      usedTokens: 100_000_000,
+      observedAt: observed.observedAt,
+      timezone: 'Asia/Shanghai',
+    },
+  });
   const otherAgent = { ...context, scope: { ...context.scope, agentId: 'other' } };
   const claims = await Promise.all(
     Array.from({ length: 8 }, (_, i) =>
@@ -155,4 +167,37 @@ test('pause notification requires a denied admission and is claimed once per acc
     await f.budget.claimPauseNotification(context, (await f.budget.snapshot(context)).cycleStart),
     true,
   );
+});
+
+test('switching to unlimited resumes admission and uses normal execution policy during a usage query failure', async (t) => {
+  const f = await fixture(t);
+  await f.record(100_000_000);
+  assert.equal((await f.budget.checkAdmission(context)).allowed, false);
+
+  let usageQueries = 0;
+  const budget = createBackgroundBudgetService({
+    storage: f.storage,
+    usage: {
+      async accountTotals() {
+        usageQueries++;
+        throw new Error('usage query failed');
+      },
+    },
+    now: () => Date.parse('2026-11-25T00:00:00Z'),
+  });
+  await assert.rejects(budget.checkAdmission(context), /usage query failed/);
+  assert.equal(usageQueries, 1);
+
+  const saved = await f.budget.update(context, { limit: null });
+  assert.equal(saved.usedTokens, 100_000_000);
+  assert.deepEqual(await budget.checkAdmission(context), { allowed: true });
+  const execution = await budget.executionPolicy(context);
+  assert.equal(execution.mergeWindowMs, 60_000);
+  assert.equal(execution.reminderStage, 'abundant');
+  assert.equal(await budget.claimPauseNotification(context, saved.cycleStart), false);
+  assert.equal(usageQueries, 1);
+
+  await f.budget.update(context, { limit: 100_000_000 });
+  await assert.rejects(budget.checkAdmission(context), /usage query failed/);
+  assert.equal((await f.budget.checkAdmission(context)).allowed, false);
 });

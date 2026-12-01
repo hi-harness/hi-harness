@@ -37,15 +37,15 @@ enum CollectorApp {
             var visibilityChanges: [Bool] = []
             model.onPetVisibilityChanged = { visibilityChanges.append($0) }
             model.show()
-            precondition(model.petVisible && app.windows.contains { $0.title == "HH 桌宠" && $0.isVisible })
-            precondition(model.petVisibilityMenuTitle == "隐藏宠物")
+            precondition(model.petVisible && app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
+            precondition(model.petVisibilityMenuTitle == DesktopLanguage.text("隐藏宠物", "Hide pet"))
             model.setPetVisible(false)
-            precondition(!model.petVisible && !app.windows.contains { $0.title == "HH 桌宠" && $0.isVisible })
+            precondition(!model.petVisible && !app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             model.togglePanel()
-            precondition(!model.petVisible && app.keyWindow?.title == "HH 桌面伙伴")
-            precondition(model.petVisibilityMenuTitle == "展示宠物")
+            precondition(!model.petVisible && app.keyWindow?.title == DesktopLanguage.text("hi harness 桌面伙伴", "hi harness companion"))
+            precondition(model.petVisibilityMenuTitle == DesktopLanguage.text("展示宠物", "Show pet"))
             model.togglePetVisibility()
-            precondition(model.petVisible && app.windows.contains { $0.title == "HH 桌宠" && $0.isVisible })
+            precondition(model.petVisible && app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             precondition(visibilityChanges == [true, false, true])
             model.dismissPanel()
             do {
@@ -73,7 +73,7 @@ enum CollectorApp {
                 model.openSpeech()
                 precondition(model.speech == nil && model.resultCount == 2 && model.unreadCount == 2)
                 precondition(opened == "approval")
-                precondition(app.keyWindow?.title == DesktopLanguage.text("HH 桌面伙伴", "HH companion"))
+                precondition(app.keyWindow?.title == DesktopLanguage.text("hi harness 桌面伙伴", "hi harness companion"))
                 model.openNotice("result-a")
                 precondition(opened == "result-a" && model.resultCount == 2)
                 seen.insert("result-a"); model.viewingDidChange()
@@ -107,7 +107,7 @@ enum CollectorApp {
                 try await until { model.speech?.items.first?.key == "second-fresh-approval" }
                 precondition(model.pendingCount == 2 && model.unreadCount == 2)
                 precondition(!model.notificationsEnabled)
-                precondition(app.keyWindow?.title != DesktopLanguage.text("HH 桌宠提醒", "HH pet reminder"))
+                precondition(app.keyWindow?.title != DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder"))
                 // Only actual destination visibility reads the item; an unresolved
                 // approval remains pending after its speech has been removed.
                 seen.insert("second-fresh-approval"); model.viewingDidChange()
@@ -119,7 +119,7 @@ enum CollectorApp {
                 precondition(model.pendingCount == 3 && model.unreadCount == 2)
                 seen.insert("second-next-approval"); model.viewingDidChange()
                 precondition(model.pendingCount == 3 && model.unreadCount == 1)
-                // Short completed replies also speak, then disappear when HH enters foreground.
+                // Short completed replies also speak, then disappear when hi harness enters foreground.
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.first?.key == "second-quick-result" }
                 precondition(model.speech!.items[0].systemNotification == false)

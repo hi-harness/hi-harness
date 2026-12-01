@@ -9,22 +9,10 @@ import {
 } from '@hh/contracts';
 import type { ChannelPluginContext } from '@hh/plugin-sdk';
 import { accountAdapter, runDws, type DingTalkAccount } from './account-adapter.js';
+import { dwsProfiles } from './desktop-accounts.js';
 
 import { sendInput } from './tools.js';
 
-const profiles = z.object({
-  success: z.literal(true),
-  profiles: z.array(
-    z.object({
-      corpId: z.string().min(1),
-      userId: z.string().min(1),
-      corpName: z.string().optional(),
-      userName: z.string().optional(),
-      status: z.string(),
-      refreshExpAt: z.string().optional(),
-    }),
-  ),
-});
 function object(value: JsonValue | undefined): value is Record<string, JsonValue> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
@@ -102,7 +90,7 @@ export function multiAccountAdapter(
   }
   function refresh() {
     const work = pending.then(async () => {
-      const snapshot = profiles.parse(await runDws(cli, env, ['profile', 'list'], signal));
+      const snapshot = dwsProfiles.parse(await runDws(cli, env, ['profile', 'list'], signal));
       const active = new Map(
         snapshot.profiles
           .filter((p) => {

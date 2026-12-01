@@ -1,6 +1,6 @@
 /// <reference types="node" preserve="true" />
-import { constants } from 'node:fs';
-import { open, readdir, type FileHandle } from 'node:fs/promises';
+import { readdir, type FileHandle } from 'node:fs/promises';
+import { openRegular } from './open-regular.js';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 
 /** Locate both timestamps, then copy the intervening bytes verbatim across rotated files. */
@@ -160,7 +160,7 @@ async function openLogSegments(active: string): Promise<LogSegment[]> {
       for (const file of [...before.map((name) => join(directory, name)), active]) {
         let handle;
         try {
-          handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+          handle = await openRegular(file);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
           throw error;

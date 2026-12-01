@@ -1,6 +1,7 @@
 import type { IngestionClient } from './api.js';
+import type { ChatTransport } from './chat.js';
 
-export function createIngestionClient(options: { url: string; token: string }): IngestionClient {
+function localRequest(options: { url: string; token: string }) {
   const base = new URL(options.url);
   if (
     base.protocol !== 'http:' ||
@@ -9,7 +10,7 @@ export function createIngestionClient(options: { url: string; token: string }): 
     base.password
   )
     throw new Error('local_gateway_required');
-  async function request<T>(path: string, method = 'GET', input?: unknown): Promise<T> {
+  return async (path: string, method = 'GET', input?: unknown): Promise<unknown> => {
     const response = await fetch(new URL(path, base), {
       method,
       headers: { authorization: `Bearer ${options.token}`, 'content-type': 'application/json' },
@@ -18,8 +19,16 @@ export function createIngestionClient(options: { url: string; token: string }): 
       redirect: 'error',
     });
     if (!response.ok) throw new Error(`gateway_http_${response.status}`);
-    return (await response.json()) as T;
-  }
+    return response.json();
+  };
+}
+
+export function createIngestionClient(
+  options: { url: string; token: string } | Pick<ChatTransport, 'request'>,
+): IngestionClient {
+  const transport = 'request' in options ? options : { request: localRequest(options) };
+  const request = <T>(path: string, method?: 'GET' | 'POST', input?: unknown) =>
+    transport.request(path, method, input) as Promise<T>;
   const connection = (id: string, action: string) =>
     `/v1/connections/${encodeURIComponent(id)}/${action}`;
   return {
@@ -46,8 +55,8 @@ export function createIngestionClient(options: { url: string; token: string }): 
     },
     event: (id) => request(`/v1/events/${encodeURIComponent(id)}`),
     eventRequest: (id) => request(`/v1/events/${encodeURIComponent(id)}/request`),
-    retry: (id) => request(`/v1/events/${encodeURIComponent(id)}/retry`, 'POST'),
-    deliver: (id) => request(`/v1/events/${encodeURIComponent(id)}/deliver`, 'POST'),
+    retry: (id) => request(`/v1/events/${encodeURIComponent(id)}/retry`, 'POST', {}),
+    deliver: (id) => request(`/v1/events/${encodeURIComponent(id)}/deliver`, 'POST', {}),
     deliveryStatus: () => request('/v1/delivery'),
   };
 }

@@ -40,6 +40,9 @@
     },
     {
       "path": "../../plugins/decisions/openai"
+    },
+    {
+      "path": "../../plugins/channels/windows-notifications"
     }
   ]
 }

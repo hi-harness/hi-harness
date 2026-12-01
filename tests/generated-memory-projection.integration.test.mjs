@@ -1,3 +1,4 @@
+import { cliFixture, cliName } from './support/cli-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

@@ -1,3 +1,4 @@
+import { desktopBridge } from './desktop-bridge.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { t } from './locale.js';
 import { useCallback, useState } from 'react';
@@ -8,7 +9,7 @@ import { Icon } from './components.js';
 import { DecisionRequestDrawer } from './decision-request.js';
 
 export async function copyRequest(body: string) {
-  const bridge = window.webkit?.messageHandlers?.hh;
+  const bridge = desktopBridge();
   if (bridge)
     await bridge.postMessage({ method: 'copyText', text: body, identity: desktopIdentity() });
   else await navigator.clipboard.writeText(body);

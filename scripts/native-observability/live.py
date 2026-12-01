@@ -1,4 +1,4 @@
-"""Read-only HH discovery; adapted from EventLab live-binding.mjs (same repository).
+"""Read-only hi harness discovery; adapted from EventLab live-binding.mjs (same repository).
 Connection tokens remain server-side. Never accepts arbitrary runtime URLs from HTTP.
 """
 import hashlib,json,subprocess,sqlite3
@@ -65,17 +65,17 @@ class Discovery:
    item={'id':identifier,'pid':pid,'port':u.port or 80,'runtimeUrl':config['url'],'processName':name,'worktree':directory,'dataRoot':str(root),'tenantId':config.get('scope',{}).get('tenantId'),'accountId':config.get('scope',{}).get('accountId'),'agentId':config['agentId']}
    bindings[identifier]={'public':item,'file':file,'config':config};items.append(item)
   self.bindings=bindings
-  return {'items':items,'notice':'根据本机HH连接文件和监听进程发现；选择后核验身份。尚未读取会话正文。'}
+  return {'items':items,'notice':'根据本机 hi harness 连接文件和监听进程发现；选择后核验身份。尚未读取会话正文。'}
  def binding(self,identifier):
   if identifier not in self.bindings:raise ValueError('实例列表已变化，请刷新并重新选择')
   b=self.bindings[identifier];config=json.loads(b['file'].read_text());public=b['public']
-  if config!=b['config'] or listeners(public['port'])!=[public['pid']]:raise ValueError('HH已退出或连接已变化，请刷新实例列表')
+  if config!=b['config'] or listeners(public['port'])!=[public['pid']]:raise ValueError('hi harness 已退出或连接已变化，请刷新实例列表')
   return b
  def get(self,b,path,agent=None):
   config=b['config'];request=Request(config['url'].rstrip('/')+path,headers={'Authorization':'Bearer '+config['token'],'X-Agent-Id':agent or config['agentId']})
   try:
    with build_opener(ProxyHandler({}),NoRedirect()).open(request,timeout=8) as response:return json.load(response)
-  except (HTTPError,URLError) as e:raise ValueError('HH只读查询失败：'+str(getattr(e,'code','连接不可用'))) from None
+  except (HTTPError,URLError) as e:raise ValueError('hi harness 只读查询失败：'+str(getattr(e,'code','连接不可用'))) from None
  def select(self,identifier,agent=None,scope=None):
   from hh_store import discover_store
   b=self.binding(identifier);store=discover_store(b['public']['dataRoot'])
@@ -93,13 +93,13 @@ class Discovery:
   agents=(selected or {}).get('agents',[])
   chosen=next((x for x in agents if x.get('agentId')==agent),None) if agent else max(agents,key=native_count,default=None)
   if agent and not chosen:raise ValueError('Agent不属于所选本地存储账号')
-  return {'instance':b['public'],'source':store.get('source','local-storage-metadata'),'authenticated':False,'accounts':[{'id':x['id'],'accountId':x.get('accountId'),'tenantId':x.get('tenantId')} for x in accounts],'scope':(selected or {}).get('id'),'identity':{'accountId':(selected or {}).get('accountId'),'tenantId':(selected or {}).get('tenantId')},'agents':{'items':[{'agentId':x.get('agentId'),'name':x.get('name'),'nativeThreadCount':sum(len(c.get('nativeSessions',[])) for c in x.get('conversations',[]))} for x in agents]},'agentId':(chosen or {}).get('agentId'),'conversations':{'items':(chosen or {}).get('conversations',[])},'available':store.get('available',bool(accounts)),'notice':('按工作目录候选关联，不是HH业务数据库映射；业务账号未核验。' if store.get('source')=='workspace-association' else '本地只读存储视角，不代表当前App登录账号。')+(' '.join(store.get('warnings',[])) if store.get('warnings') else ''),'warnings':store.get('warnings',[])}
+  return {'instance':b['public'],'source':store.get('source','local-storage-metadata'),'authenticated':False,'accounts':[{'id':x['id'],'accountId':x.get('accountId'),'tenantId':x.get('tenantId')} for x in accounts],'scope':(selected or {}).get('id'),'identity':{'accountId':(selected or {}).get('accountId'),'tenantId':(selected or {}).get('tenantId')},'agents':{'items':[{'agentId':x.get('agentId'),'name':x.get('name'),'nativeThreadCount':sum(len(c.get('nativeSessions',[])) for c in x.get('conversations',[]))} for x in agents]},'agentId':(chosen or {}).get('agentId'),'conversations':{'items':(chosen or {}).get('conversations',[])},'available':store.get('available',bool(accounts)),'notice':('按工作目录候选关联，不是 hi harness 业务数据库映射；业务账号未核验。' if store.get('source')=='workspace-association' else '本地只读存储视角，不代表当前App登录账号。')+(' '.join(store.get('warnings',[])) if store.get('warnings') else ''),'warnings':store.get('warnings',[])}
  def conversation(self,identifier,conversation_id,agent=None,native=None,scope=None):
   b=self.binding(identifier);selection=self.select(identifier,agent,scope);available=selection['conversations']
   snapshot=next((x for x in available.get('items',[]) if x.get('conversationId')==conversation_id),None)
   if not snapshot:raise ValueError('请选择该本地账号/Agent下的业务会话')
   sessions=snapshot.get('nativeSessions',[]);allowed={x.get('nativeSessionId') for x in sessions}
-  if native and native not in allowed:raise ValueError('原生线程不属于所选HH业务会话')
+  if native and native not in allowed:raise ValueError('原生线程不属于所选 hi harness 业务会话')
   selected=next((x for x in sessions if x.get('nativeSessionId')==native),None) if native else (sessions[-1] if sessions else None)
   if not selected:raise ValueError('此会话没有已保存的原生线程映射')
   if selected.get('kind') not in (None,'codex'):raise ValueError('所选会话线程不是Codex，无法显示Codex原生上下文')

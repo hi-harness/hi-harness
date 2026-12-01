@@ -92,7 +92,7 @@ POST /v1/goals/:goalId/rules 新增时传 append: true、text、expectedRevision
 
 判断设置使用 GET/POST /v1/decision-settings、GET /v1/decision-settings/providers 和 POST /v1/decision-settings/test，按当前认证账号/PA/主体隔离。test 只发送合成样例，不保存设置或创建事件；凭据不返回客户端。
 
-GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认证，写入通过 SidechatCommandSchema 校验。旧 codex-workspace、history-sessions/list 和 history-sessions/open 路由已移除；history-sessions/create 保留 HH 草稿创建。见 [旁聊 API](../../docs/api/sidechats.md)。
+GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认证，写入通过 SidechatCommandSchema 校验。旧 codex-workspace、history-sessions/list 和 history-sessions/open 路由已移除；history-sessions/create 保留 hi harness 草稿创建。见 [旁聊 API](../../docs/api/sidechats.md)。
 
 本地资源 Memory 使用 POST /v1/memories、POST /v1/memories/recall、GET /v1/memories/:id、POST /v1/memories/:id/delete 和 GET /v1/memory-store/status。仅在装配 memoryStore 时提供，共用账号/Agent 鉴权，不接受原生插件专用凭据。写入返回 202，删除返回墓碑版本；上限 128 KiB，错误返回安全的 code/message/requestId。现有 AGENT.md/USER.md 路由保持独立。见 [Memory Store](../../docs/api/memory-store.md)。
 

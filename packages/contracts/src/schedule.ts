@@ -20,7 +20,7 @@ export const ScheduleFieldsSchema = z.strictObject({
     .describe('Self-contained reminder and relevant task/material references.'),
   missedFirePolicy: z.enum(['once', 'skip']).default('once'),
   target: ScheduleTargetSchema.nullish().describe(
-    'Omitted or null uses the original initiating conversation. decision delegates to Event/Decision routing and cannot guarantee precise delivery; requires an enabled Decision pipeline. main_session.id is an HH conversationId; goal_session.id is a goalSessionId, not a goalId.',
+    'Omitted or null uses the original initiating conversation. decision delegates to Event/Decision routing and cannot guarantee precise delivery; requires an enabled Decision pipeline. main_session.id is a hi harness conversationId; goal_session.id is a goalSessionId, not a goalId.',
   ),
   sessionPolicy: z
     .enum(['reuse', 'fresh'])
@@ -59,7 +59,9 @@ export interface Schedule extends ScheduleFields {
   state: z.infer<typeof ScheduleStateSchema>;
   nextFireAt: string | null;
   lastFiredAt: string | null;
-  /** Automatic dispatch waits for the shared background budget; schedule remains active. */
+  /** An automatic occurrence is waiting for admission; the schedule remains active. */
+  backgroundPause?: import('./background-budget.js').BackgroundPause;
+  /** Compatibility with clients that only display a budget-exhausted banner. */
   pauseReason?: 'background_budget_exhausted';
   createdAt: string;
   updatedAt: string;

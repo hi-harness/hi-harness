@@ -99,7 +99,9 @@ export interface ChatSnapshot {
   canSend: boolean;
   /** The original Codex thread is currently held by an external writer. */
   writerBlocked?: true;
-  /** Queued automatic work is budget-paused; user input remains available. */
+  /** Queued automatic work is waiting for admission; user input remains available. */
+  backgroundPause?: import('./background-budget.js').BackgroundPause;
+  /** Compatibility with clients that only display a budget-exhausted banner. */
   backgroundPauseReason?: 'background_budget_exhausted';
   sessions?: ConversationSession[];
   /** 按开始时间排列；完整消息通过 Run 详情读取。 */

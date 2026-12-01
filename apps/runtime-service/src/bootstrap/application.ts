@@ -37,8 +37,8 @@ import { createDesktopDiagnosticReports } from './desktop-diagnostic-reports.js'
 import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import { assembleRuntime, runtimeToken } from './runtime.js';
 import { createRuntimeModelSettings } from '@hh/runtime';
+import { createRuntimeSecretStore, prepareIsolatedCodexLogin } from '@hh/credentials';
 import { createLocalCodexInference } from '../native-inference.js';
-import { createFileSecretStore, prepareIsolatedCodexLogin } from '@hh/credentials';
 import { upgradeEventStorage } from '@hh/events';
 import {
   createScheduledConversationRouting,
@@ -104,6 +104,7 @@ import {
   ApplicationError,
   dataScopeKey,
   hostTimezone,
+  type BackgroundAdmission,
   type DataScope,
   type RequestContext,
   type AccountRequestContext,
@@ -309,8 +310,11 @@ async function startWithProvider(
   });
   let storageUpgradePending = !storage.eventQueueIndexesReady;
   const deferredAgents = new Map<string, RequestContext>();
+  let resumingStorageUpgrade: Promise<void> | undefined;
   const storageUpgrade = {
     eventQueueIndexesReady: () => storage.eventQueueIndexesReady,
+    storageResumePending: () =>
+      storageUpgradePending || resumingStorageUpgrade !== undefined || deferredAgents.size > 0,
     ensureEventQueueIndexes: (
       onProgress?: (
         progress: import('@hh/contracts').ConversationStorageProgress,
@@ -319,17 +323,24 @@ async function startWithProvider(
       storage.ensureEventQueueIndexes((completed, total) =>
         onProgress?.({ phase: 'indexes', kind: 'events', completed, total }),
       ),
-    async resumeAfterStorageUpgrade() {
+    resumeAfterStorageUpgrade() {
+      if (resumingStorageUpgrade) return resumingStorageUpgrade;
       storageUpgradePending = false;
-      for (const [key, context] of deferredAgents) {
-        deferredAgents.delete(key);
-        try {
-          await resumeAgent(context);
-        } catch (error) {
-          deferredAgents.set(key, context);
-          throw error;
+      resumingStorageUpgrade = (async () => {
+        const failures: unknown[] = [];
+        for (const [key, context] of deferredAgents) {
+          try {
+            await resumeAgent(context, true);
+            deferredAgents.delete(key);
+          } catch (error) {
+            failures.push(error);
+          }
         }
-      }
+        if (failures.length) throw new AggregateError(failures, 'storage_upgrade_resume_failed');
+      })().finally(() => {
+        resumingStorageUpgrade = undefined;
+      });
+      return resumingStorageUpgrade;
     },
   };
   const goalTasks = createGoalTaskService(storage);
@@ -530,8 +541,15 @@ async function startWithProvider(
     storage,
     usage: attachModelUsageSqlite(storage),
   });
-  const canStartBackground = async (context: RequestContext) =>
-    !storageUpgradePending && backgroundBudget.canStart(context);
+  const canStartBackground = async (context: RequestContext): Promise<BackgroundAdmission> => {
+    if (storageUpgradePending || deferredAgents.has(dataScopeKey(context.scope)))
+      return { allowed: false, reason: 'storage_upgrade_pending' };
+    try {
+      return await backgroundBudget.checkAdmission(context);
+    } catch {
+      return { allowed: false, reason: 'background_budget_unavailable' };
+    }
+  };
   let execution: ConversationExecutionPort | undefined;
   const defaultInference = createLocalCodexInference(
     {
@@ -552,7 +570,7 @@ async function startWithProvider(
   const modelSettings = createRuntimeModelSettings({
     storage,
     modelUsage,
-    secrets: createFileSecretStore(join(config.storage.dataRoot, 'auth', 'runtime-models.json')),
+    secrets: createRuntimeSecretStore(join(config.storage.dataRoot, 'auth', 'runtime-models.json')),
     providers: dependencies.accountModelProviders ?? [],
     async assertUnused(context, id) {
       if (!nativeRuntime) return;
@@ -746,7 +764,7 @@ async function startWithProvider(
                             : memoryAssessor,
                           localFallback,
                         },
-                    backgroundBudget,
+                    backgroundBudget.executionPolicy,
                   ),
                 );
               };
@@ -835,6 +853,8 @@ async function startWithProvider(
           ...(compiler ? { context: compiler } : {}),
           goalTasks,
           ...goalHooks,
+          readOutputReplies: (context, event, id, signal) =>
+            ingestion!.channels.readOutputReplies(context, event, id, signal),
           outputChannels: (context) => plugins.outputs(context),
           scheduler: () => processing?.scheduler,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
@@ -1029,7 +1049,7 @@ async function startWithProvider(
       throw error;
     }
   }
-  async function resumeAgent(context: RequestContext) {
+  async function resumeAgent(context: RequestContext, afterStorageUpgrade = false) {
     // Storage interceptors must be initialized before the upgrade reads conversation data.
     await plugins.initialize(context);
     const blocked = (await plugins.list(context)).some(
@@ -1038,8 +1058,10 @@ async function startWithProvider(
         plugin.state === 'error' &&
         plugin.manifest.capabilities?.includes('storage:intercept'),
     );
-    if (!blocked && storageUpgradePending) {
-      deferredAgents.set(JSON.stringify(context.scope), context);
+    const key = dataScopeKey(context.scope);
+    // A deferred scope resumes through the shared upgrade attempt, including on desktop retry.
+    if (!blocked && !afterStorageUpgrade && (storageUpgradePending || deferredAgents.has(key))) {
+      deferredAgents.set(key, context);
       return;
     }
     if (!blocked) {
@@ -1086,7 +1108,9 @@ async function startWithProvider(
     const decisionSettings = createDecisionModelSettings({
       modelUsage,
       storage,
-      secrets: createFileSecretStore(join(config.storage.dataRoot, 'auth', 'decision-models.json')),
+      secrets: createRuntimeSecretStore(
+        join(config.storage.dataRoot, 'auth', 'decision-models.json'),
+      ),
       installed: dependencies.installedPlugins!,
       configuration: config.plugins,
       ...(config.decision ? { defaults: config.decision } : {}),
@@ -1104,7 +1128,8 @@ async function startWithProvider(
         provider: decisionSettings.resolveProvider,
         decisionEnabled: decisionSettings.enabled,
         canStartBackground,
-        mergeWindowMs: async (context) => (await backgroundBudget.snapshot(context)).mergeWindowMs,
+        mergeWindowMs: async (context) =>
+          (await backgroundBudget.executionPolicy(context)).mergeWindowMs,
         ...createScheduledConversationRouting(storage, conversations),
         onDecided: (tx, record) => memoryProcessing?.enqueueEvent(tx, record),
         memoryProfile: async (context, received, sharedRoutingContext) => {
@@ -1224,7 +1249,7 @@ async function startWithProvider(
       dependencies.desktopEmbeddingSettings && dependencies.memoryDecisionReranker;
     const generationSettings = createMemoryGenerationSettings({
       storage,
-      secrets: createFileSecretStore(
+      secrets: createRuntimeSecretStore(
         join(config.storage.dataRoot, 'auth', 'memory-generation.json'),
       ),
       ...(decisionReranker

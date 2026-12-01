@@ -13,6 +13,7 @@ export function RuntimeModelList({
   current,
   selected,
   showUnlistedSelection,
+  showSavedConfigurations = false,
 }: {
   profileId: string;
   revision: number;
@@ -20,27 +21,46 @@ export function RuntimeModelList({
   current: boolean;
   selected: RuntimeModelSelection | undefined;
   showUnlistedSelection: boolean;
+  showSavedConfigurations?: boolean;
 }) {
-  const [models, setModels] = useState<RuntimeModel[] | 'error'>();
+  const [result, setResult] = useState<{ models: RuntimeModel[]; catalogUnavailable?: true }>();
   useEffect(() => {
     let active = true;
     client.models(profileId).then(
       (items) => {
-        if (active) setModels(items);
+        if (active) setResult({ models: items });
       },
-      () => {
-        if (active) setModels('error');
+      async () => {
+        if (!active) return;
+        if (!showSavedConfigurations) {
+          setResult({ models: [], catalogUnavailable: true });
+          return;
+        }
+        try {
+          const saved = await client.modelConfigurations();
+          if (active)
+            setResult({
+              catalogUnavailable: true,
+              models: saved.map((item) => ({
+                id: item.model,
+                configurationId: item.id,
+                name: item.name,
+                source: 'custom',
+              })),
+            });
+        } catch {
+          if (active) setResult({ models: [], catalogUnavailable: true });
+        }
       },
     );
     return () => {
       active = false;
     };
-  }, [profileId, revision]);
+  }, [profileId, revision, showSavedConfigurations]);
 
+  const models = result?.models;
   const selectedKey = selected && modelKey(selected);
-  const selectedModel = Array.isArray(models)
-    ? models.find((model) => modelKey(model) === selectedKey)
-    : undefined;
+  const selectedModel = models?.find((model) => modelKey(model) === selectedKey);
   const inUse = <span className="runtime-model-in-use">{t('settings.runtimeModels.inUse')}</span>;
   return (
     <div className="runtime-model-group">
@@ -55,11 +75,18 @@ export function RuntimeModelList({
         <div role="status">
           <LoadingLabel>{t('settings.harnessSettings.loading')}</LoadingLabel>
         </div>
-      ) : models === 'error' ? (
-        <p role="alert">{t('desktop.chat.modelListUnavailable')}</p>
+      ) : result?.catalogUnavailable ? (
+        <p role="alert">
+          {t(
+            models.length
+              ? 'settings.runtimeModels.showingSavedConfigurations'
+              : 'desktop.chat.modelListUnavailable',
+          )}
+        </p>
       ) : models.length === 0 ? (
         <p>{t('settings.runtimeModels.empty')}</p>
-      ) : (
+      ) : null}
+      {models && models.length > 0 && (
         <ul className="runtime-model-list">
           {(selectedModel
             ? [selectedModel, ...models.filter((m) => m !== selectedModel)]
@@ -84,10 +111,9 @@ export function RuntimeModelList({
           })}
         </ul>
       )}
-      {current &&
-        !(showUnlistedSelection ? selected : selectedModel) &&
-        Array.isArray(models) &&
-        models.length > 0 && <p>{t('settings.runtimeModels.noSelection')}</p>}
+      {current && !(showUnlistedSelection ? selected : selectedModel) && !!models?.length && (
+        <p>{t('settings.runtimeModels.noSelection')}</p>
+      )}
     </div>
   );
 }

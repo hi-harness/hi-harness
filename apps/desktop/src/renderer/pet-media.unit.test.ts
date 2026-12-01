@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { petText } from './pet-text.js';
 
-test('pet metadata honors the HH language and gives the released localization contract precedence', () => {
+test('pet metadata honors the hi harness language and gives the released localization contract precedence', () => {
   const legacy = {
     name: '猫',
     description: '默认简介',

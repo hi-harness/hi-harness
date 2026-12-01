@@ -1,4 +1,9 @@
-import { BatchReceiptSchema, type EventRecord, type RequestContext } from '@hh/contracts';
+import {
+  BatchReceiptSchema,
+  backgroundPauseFor,
+  type EventRecord,
+  type RequestContext,
+} from '@hh/contracts';
 import type { EventDeliveryMetadata } from '@hh/storage';
 import type { EventDependencies } from './ports.js';
 import { flushInboxes } from './inbox.js';
@@ -99,11 +104,7 @@ export function createEventDelivery(deps: EventDependencies) {
       (await deps.receiver!.admission?.(context, metadata.target, metadata.id)) ?? 'ready';
     if (admission === 'deferred') return;
     // A known durable receipt remains retrievable even after the budget is exhausted.
-    if (
-      admission !== 'accepted' &&
-      deps.canStartBackground &&
-      !(await deps.canStartBackground(context))
-    )
+    if (admission !== 'accepted' && backgroundPauseFor(await deps.canStartBackground?.(context)))
       return;
     const row = await deps.storage.transaction(context, (tx) =>
       tx.get<DeliveryEntry>('event_delivery_queue', metadata.id),

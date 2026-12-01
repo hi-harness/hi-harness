@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { eventIdFromRequestId } from '@hh/contracts/event-id';
 import {
   ApplicationError,
+  backgroundPauseFor,
   DecisionInputSchema,
   EventSchema,
   EventSearchQuerySchema,
@@ -170,7 +171,7 @@ export function createEventService(deps: EventDependencies): EventService {
     const attempted = new Set<string>();
     while (true) {
       if (deps.decisionEnabled && !(await deps.decisionEnabled(context))) return;
-      if (deps.canStartBackground && !(await deps.canStartBackground(context))) return;
+      if (backgroundPauseFor(await deps.canStartBackground?.(context))) return;
       const entries = await deps.storage.transaction(context, async (tx) => {
         const queue = await listRecords<IngressEntry>(tx, 'event_queue');
         const candidates = [];
@@ -243,7 +244,7 @@ export function createEventService(deps: EventDependencies): EventService {
       if (!entries.length) return;
       for (const { row, record } of entries) {
         if (deps.decisionEnabled && !(await deps.decisionEnabled(context))) return;
-        if (deps.canStartBackground && !(await deps.canStartBackground(context))) return;
+        if (backgroundPauseFor(await deps.canStartBackground?.(context))) return;
         attempted.add(row.id);
         await judge(context, row.value, record);
       }

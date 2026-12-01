@@ -9,11 +9,13 @@ export function CodexAccount({
   status,
   busy,
   refresh,
+  manualRestart = false,
 }: {
   bridge: NonNullable<NonNullable<NonNullable<Window['webkit']>['messageHandlers']>['hh']>;
   status: CodexCliStatus;
   busy: boolean;
   refresh(): void;
+  manualRestart?: boolean;
 }) {
   const [step, setStep] = useState<'idle' | 'choose' | 'logout' | 'browser' | 'saving'>('idle');
   const [key, setKey] = useState('');
@@ -24,7 +26,7 @@ export function CodexAccount({
   const waiting = step === 'browser' || status.browserLoginPending;
   const locked =
     busy ||
-    !status.canApplyCodex ||
+    (!manualRestart && !status.canApplyCodex) ||
     status.restartRequired ||
     status.cliAvailability !== 'available';
 
@@ -77,7 +79,13 @@ export function CodexAccount({
         )}
       </div>
       {status.accountChangePending || step === 'saving' ? (
-        <p role="status">{t('settings.codexAccount.applying')}</p>
+        <p role="status">
+          {t(
+            manualRestart && status.accountChangePending
+              ? 'settings.codexAccount.windowsRestart'
+              : 'settings.codexAccount.applying',
+          )}
+        </p>
       ) : waiting ? (
         <div className="cr-prompt">
           <strong role="status">{t('settings.codexAccount.waitBrowser')}</strong>

@@ -15,3 +15,7 @@ Gateway 的 `/v1/notifications` 使用可信账号作用域返回投影，不接
 通过包公开入口引用；新增共享类型先判断是否属于 contracts，模块内部类型留在本包。
 
 `createGoalUpdateService` 管理独立动态。只接受可信 Goal 会话的发布，目标和作者由服务端绑定；Agent 提供标题、正文、依据及是否立即通知主聊。同一 Run/Call 幂等发布，可选主聊通知沿 notifyGoal 的同一操作身份恢复。原有 notifyGoal、GoalProgress 与来源活动记录不变；动态自身不会触发另一轮 Agent。列表按发布时间倒序并按主体隔离。
+
+点名催回复经渠道核实后可在会话写入前抑制，或者在桌面领取时仅撤下待发通知。来源复核失败保留原审核决定，规则与契约见[统一输出](../../packages/notifications/output-source-recheck.md)。
+
+行动窗口内的会话写入、桌面延后恢复、逐动作筛选和审核证据规则见[逐动作复核与行动窗口](../../packages/notifications/output-source-recheck.md#逐动作复核与行动窗口)。

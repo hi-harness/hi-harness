@@ -805,30 +805,24 @@ import UniformTypeIdentifiers
             guard try identity.current() != nil else { throw BridgeError(code: "unauthenticated") }
             guard input["identity"] as? String == identity.revision else { throw BridgeError(code: "identity_changed") }
         }
-        if let action = DingTalkConnector.Action(rawValue: method) {
+        if method == "dingtalkInstallCli" || method == "dingtalkCancelInstall" {
             let revision = identity.revision
-            guard let session = try await request("/v1/auth/session") as? [String: Any],
-                  let account = session["account"] as? [String: Any], let tenant = account["tenantId"] as? String,
-                  let accountId = account["accountId"] as? String, let agent = session["agent"] as? [String: Any],
-                  let agentId = agent["agentId"] as? String else { throw BridgeError(code: "invalid_response") }
-            guard identity.revision == revision else { throw BridgeError(code: "identity_changed") }
-            let scope = try dingTalk.session(tenant: tenant, account: accountId, agent: agentId)
-            let status = try await dingTalk.perform(action, session: scope, profile: input["profile"] as? String, cancelId: input["cancelId"] as? String, onProgress: { [weak self] progress, cancelId in
+            guard let rawId = input["attemptId"] as? String, let id = UUID(uuidString: rawId) else {
+                throw BridgeError(code: "invalid_request")
+            }
+            if method == "dingtalkCancelInstall" {
+                dingTalk.cancel(id: id, identity: revision)
+                return NSNull()
+            }
+            let installed = try await dingTalk.install(id: id, identity: revision) { [weak self] progress in
                 guard let self, self.identity.revision == revision, let web = self.webView, self.location.allows(web.url) else { return }
                 var payload = progress.payload
-                payload["cancelId"] = cancelId
+                payload["cancelId"] = rawId
                 web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-dingtalk-progress', {detail: {identity, progress}}))",
                                         arguments: ["identity": revision, "progress": payload], in: nil, in: .page, completionHandler: nil)
-            }, setConnected: { connected in
-                guard self.identity.revision == revision else { throw BridgeError(code: "identity_changed") }
-                let operation = connected ? "connect" : "disconnect"
-                do {
-                    _ = try await self.request("/v1/connections/dingtalk/" + operation, post: true)
-                }
-                catch { throw BridgeError(code: "dingtalk_channel_failed") }
-            }) { self.identity.revision == revision }
+            }
             guard identity.revision == revision else { throw BridgeError(code: "identity_changed") }
-            return status.payload
+            return installed
         }
         switch method {
         case "connectorCliStatus":
@@ -904,16 +898,16 @@ import UniformTypeIdentifiers
         case "desktopStartupComposerPainted":
             if !startupComposerLogged, let duration = CollectorApp.startupElapsedTime() {
                 startupComposerLogged = true
-                NSLog("HH startup composer painted: %d ms", duration)
+                NSLog("hi harness startup composer painted: %d ms", duration)
             }
             return NSNull()
         case "desktopStartupReady":
             let duration = CollectorApp.takeStartupReadyTime()
             if let duration {
-                NSLog("HH startup UI ready: %d ms", duration)
+                NSLog("hi harness startup UI ready: %d ms", duration)
                 if let gates = input["gates"] as? [String: Int],
                    let avatar = gates["avatar"], let chat = gates["chat"], let plugins = gates["plugins"] {
-                    NSLog("HH WebView startup gates (navigation-relative ms): rail avatar=%d chat with avatar=%d plugins=%d",
+                    NSLog("hi harness WebView startup gates (navigation-relative ms): rail avatar=%d chat with avatar=%d plugins=%d",
                           avatar, chat, plugins)
                 }
             }

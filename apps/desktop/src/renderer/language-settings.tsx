@@ -1,3 +1,4 @@
+import { desktopBridge } from './desktop-bridge.js';
 import { useEffect, useState } from 'react';
 import {
   desktopLanguage,
@@ -21,7 +22,7 @@ export function LanguageSettings({ login = false, disabled = false } = {}) {
   const [failed, setFailed] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [restartFailed, setRestartFailed] = useState(false);
-  const native = window.webkit?.messageHandlers?.hh;
+  const native = desktopBridge();
   const changed = preferred !== desktopLanguage();
 
   useEffect(() => {

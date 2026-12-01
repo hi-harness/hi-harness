@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="{{lang}}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{{title}} | hi harness {{docs}}</title>
+    <script src="{{base}}controls.js"></script>
+    <link rel="alternate" hreflang="en" href="{{english}}" />
+    <link rel="alternate" hreflang="zh-CN" href="{{chinese}}" />
+    <link rel="icon" type="image/png" href="{{base}}favicon.png" />
+    <link rel="stylesheet" href="{{base}}docs.css" />
+    <link rel="stylesheet" href="{{base}}controls.css" />
+    <script src="{{base}}docs.js" defer></script>
+  </head>
+  <body>
+    <a class="skip" href="#content">{{skip}}</a>
+    <header>
+      <div class="header-in">
+        <button
+          class="menu-btn"
+          aria-label="{{menu}}"
+          data-open-label="{{menu}}"
+          data-close-label="{{close}}"
+          aria-expanded="false"
+          aria-controls="navigation"
+        >
+          <svg aria-hidden="true" class="" viewBox="0 0 24 24">
+            <path d="M3 6h18M3 12h18M3 18h18" /></svg
+          ><span>{{menu}}</span></button
+        ><a class="brand" href="{{homeUrl}}" aria-label="{{homeLabel}}"
+          ><img src="{{base}}brand.png" alt="" />hi harness</a
+        ><a class="site-name" href="index.html">{{documentation}}</a
+        ><button class="search-btn" aria-label="{{find}}">
+          <svg aria-hidden="true" class="" viewBox="0 0 24 24">
+            <circle cx="10" cy="10" r="6.5" />
+            <path d="m15 15 5 5" /></svg
+          ><span>{{find}}</span><kbd>/</kbd>
+        </button>
+        {{controls}}
+      </div>
+    </header>
+    <div class="shell">{{navigation}}{{main}}</div>
+    <dialog aria-label="{{findDialog}}">
+      <div class="search-head">
+        <svg aria-hidden="true" class="" viewBox="0 0 24 24">
+          <circle cx="10" cy="10" r="6.5" />
+          <path d="m15 15 5 5" /></svg
+        ><input type="search" placeholder="{{findTitle}}" aria-label="{{findTitle}}" /><button>
+          {{close}}
+        </button>
+      </div>
+      <div class="results" data-empty="{{empty}}"></div>
+    </dialog>
+  </body>
+</html>

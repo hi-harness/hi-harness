@@ -1,8 +1,8 @@
 import { observePreparation } from '@hh/observability';
 import {
   modelUsageSourceForTrigger,
-  type BackgroundBudgetService,
   type BackgroundBudgetReminderStage,
+  type BackgroundBudgetSnapshot,
   type ContextPack,
   type RequestContext,
 } from '@hh/contracts';
@@ -11,6 +11,21 @@ import type { PluginHost } from '@hh/plugin-sdk';
 import { compileMemoryInjection, type MemoryContextAssessor } from './memory-context.js';
 import type { PromptMemoryRecall } from '@hh/contracts';
 import { createPromptService } from '@hh/prompts';
+
+type ReadBudgetPolicy = (
+  context: RequestContext,
+) => Promise<
+  Pick<
+    BackgroundBudgetSnapshot,
+    | 'limit'
+    | 'remindersEnabled'
+    | 'reminderStage'
+    | 'cycleEnd'
+    | 'timezone'
+    | 'remainingTokens'
+    | 'usedRatio'
+  >
+>;
 
 /** Apply outer-conversation recall after event material has been resolved. */
 export async function transformConversationPrompt(
@@ -23,10 +38,10 @@ export async function transformConversationPrompt(
     assessor?: MemoryContextAssessor | undefined;
     localFallback?: (() => Promise<PromptMemoryRecall['items'][number] | undefined>) | undefined;
   } = {},
-  budget?: Pick<BackgroundBudgetService, 'snapshot'>,
+  readBudgetPolicy?: ReadBudgetPolicy,
 ): Promise<ContextPack> {
   const prompts = createPromptService();
-  const feedback = await backgroundFeedback(context, input, budget);
+  const feedback = await backgroundFeedback(context, input, readBudgetPolicy);
   pack = { ...pack, ...(feedback.stage ? { backgroundBudgetStage: feedback.stage } : {}) };
   const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
   const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
@@ -142,18 +157,18 @@ export async function transformConversationPrompt(
   };
 }
 
-/** One snapshot per frozen input; user inputs never consult or inherit a background restriction. */
+/** Read the policy once per frozen background input. */
 async function backgroundFeedback(
   context: RequestContext,
   input: Parameters<ConversationContextPort['compile']>[1],
-  budget?: Pick<BackgroundBudgetService, 'snapshot'>,
+  readBudgetPolicy?: ReadBudgetPolicy,
 ): Promise<{ stage?: BackgroundBudgetReminderStage; text?: string }> {
   if (
-    !budget ||
+    !readBudgetPolicy ||
     modelUsageSourceForTrigger(input.inputTrigger ?? input.runTrigger) !== 'background'
   )
     return {};
-  const snapshot = await budget.snapshot(context);
+  const snapshot = await readBudgetPolicy(context);
   if (snapshot.remindersEnabled === false) return {};
   const stage = snapshot.limit === null ? 'abundant' : snapshot.reminderStage;
   if (

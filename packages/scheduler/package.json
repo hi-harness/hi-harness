@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@hh/contracts": "workspace:*",
+    "@hh/observability": "workspace:*",
     "@hh/storage": "workspace:*",
     "cron-parser": "5.10.3"
   },

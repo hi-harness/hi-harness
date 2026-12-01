@@ -28,7 +28,10 @@ import {
 } from '@hh/tools';
 import { advanceGoal, createGoalWorkspace, goalWorkspaceDirectory } from '@hh/goals';
 import { notifyGoal, createGoalUpdateService } from '@hh/notifications';
-import { createRuntimeConversationService } from '@hh/conversations';
+import {
+  createRuntimeConversationService,
+  type RuntimeConversationOptions,
+} from '@hh/conversations';
 import { createPromptService } from '@hh/prompts';
 import type { SqliteStorageHandle } from '@hh/storage';
 import type {
@@ -145,7 +148,11 @@ export async function assembleRuntime(
     goalTasks?: GoalTaskService;
     deviceEnvironmentFile?: string;
     modelUsage?: import('@hh/model-usage').ModelUsageService;
-    canStartBackground?(context: RequestContext): Promise<boolean>;
+    canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
+    eventQueueIndexesReady?: RuntimeConversationOptions['eventQueueIndexesReady'];
+    storageResumePending?: RuntimeConversationOptions['storageResumePending'];
+    ensureEventQueueIndexes?: RuntimeConversationOptions['ensureEventQueueIndexes'];
+    resumeAfterStorageUpgrade?: RuntimeConversationOptions['resumeAfterStorageUpgrade'];
     context?: import('@hh/conversations').ConversationContextPort;
     transformPrompt?: import('@hh/plugin-sdk').PluginHost['transformPrompt'];
     authorizeDispatch?(context: RequestContext): Promise<void>;
@@ -177,6 +184,7 @@ export async function assembleRuntime(
         'scheduler' | 'extensionEnabled' | 'legacy'
       >,
     ) => ReturnType<typeof import('./followups.js').createRuntimeFollowups>;
+    readOutputReplies?: import('@hh/channel-host').ChannelHost['readOutputReplies'];
     outputChannels?: import('@hh/plugin-sdk').PluginHost['outputs'];
     scheduler?(): import('@hh/scheduler').SchedulerService | undefined;
     registry?: import('@hh/plugin-sdk').PluginRegistry;
@@ -603,6 +611,18 @@ export async function assembleRuntime(
       supportsIncrementalHistory: true,
     });
   const bundle = createRuntimeConversationService({
+    ...(integration?.eventQueueIndexesReady
+      ? { eventQueueIndexesReady: integration.eventQueueIndexesReady }
+      : {}),
+    ...(integration?.storageResumePending
+      ? { storageResumePending: integration.storageResumePending }
+      : {}),
+    ...(integration?.ensureEventQueueIndexes
+      ? { ensureEventQueueIndexes: integration.ensureEventQueueIndexes }
+      : {}),
+    ...(integration?.resumeAfterStorageUpgrade
+      ? { resumeAfterStorageUpgrade: integration.resumeAfterStorageUpgrade }
+      : {}),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }
       : {}),
@@ -819,6 +839,7 @@ export async function assembleRuntime(
     ...(integration?.reviewModelPriority
       ? { reviewModelPriority: integration.reviewModelPriority }
       : {}),
+    ...(integration?.readOutputReplies && { readOutputReplies: integration.readOutputReplies }),
     ...(integration?.outputChannels ? { channels: integration.outputChannels } : {}),
     storage,
     conversations: bundle.conversations,

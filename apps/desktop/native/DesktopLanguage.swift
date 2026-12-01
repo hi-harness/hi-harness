@@ -18,9 +18,9 @@ enum DesktopLanguage: String {
         active == .english ? english : chinese
     }
 
-    static var defaultAgentName: String { DesktopLanguage.text("小嗨", "hi") }
+    static var defaultAgentName: String { DesktopLanguage.text("小嗨", "hi bot") }
 
-    static var startupTitle: String { DesktopLanguage.text("小嗨启动中…", "Starting hi…") }
+    static var startupTitle: String { DesktopLanguage.text("小嗨启动中…", "Starting hi bot…") }
     static var startupPreparingSetup: String { DesktopLanguage.text("正在准备首次设置…", "Preparing initial setup…") }
     static var startupChatHistory: String { DesktopLanguage.text("正在整理聊天记录…", "Organizing chat history…") }
     static func startupEventIndexes(completed: Int, total: Int) -> String {
@@ -68,7 +68,7 @@ enum DesktopLanguage: String {
         guard let text = arguments.first, let pid = Int32(text), pid > 1 else { return 1 }
         let deadline = ContinuousClock.now + .seconds(120)
         while kill(pid, 0) == 0 {
-            guard ContinuousClock.now < deadline else { NSLog("HH language restart timed out waiting for exit"); return 1 }
+            guard ContinuousClock.now < deadline else { NSLog("hi harness language restart timed out waiting for exit"); return 1 }
             try? await Task.sleep(for: .milliseconds(100))
         }
         let launch = NSWorkspace.OpenConfiguration()
@@ -78,7 +78,7 @@ enum DesktopLanguage: String {
             _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: launch)
             return 0
         } catch {
-            NSLog("HH language relaunch failed: %@", error.localizedDescription)
+            NSLog("hi harness language relaunch failed: %@", error.localizedDescription)
             let app = NSApplication.shared
             app.setActivationPolicy(.regular)
             app.activate(ignoringOtherApps: true)

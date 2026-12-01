@@ -65,7 +65,8 @@ async function renderSnapshot(path: string, fresh: boolean) {
   const fields = [
     language && '系统语言=' + language,
     timezone && '时区=' + timezone,
-    env.operatingSystem === 'macOS' && '操作系统=macOS',
+    (env.operatingSystem === 'macOS' || env.operatingSystem === 'Windows') &&
+      '操作系统=' + env.operatingSystem,
   ].filter(Boolean);
   if (!fields.length) return '';
   return (

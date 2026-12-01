@@ -96,7 +96,7 @@ export async function prepareDesktop(
           token: randomBytes(32).toString('base64url'),
         },
       ],
-      agent: { provider: 'local', config: { name: 'HH', workspaceRoot: 'workspaces' } },
+      agent: { provider: 'local', config: { name: 'hi bot', workspaceRoot: 'workspaces' } },
       runtimeConfigPath: 'runtime-profiles.json',
       ingestionConfigPath: 'ingestion.json',
       decision: { enabled: false },
@@ -294,20 +294,24 @@ async function applyCodexAccountChange(directory: string, settings: DesktopSetti
   await removePrivateFile(staged);
 }
 
-/** Executable paths are resolved again on launch, so moving/upgrading HH.app is supported. */
+/** Executable paths are resolved again on launch, so moving/upgrading hi harness.app is supported. */
 export async function writeLaunchConfiguration(
   directory: string,
   resources: string,
   setup = false,
-  detectedCodexPath?: string,
+  detectedCodexPath?: string | ((configured: string) => Promise<string>),
 ) {
   const settings = await prepareDesktop(directory, resources);
   if (!setup) await applyCodexAccountChange(directory, settings);
+  const detected =
+    !setup && typeof detectedCodexPath === 'function'
+      ? await detectedCodexPath(settings.codexPath)
+      : detectedCodexPath;
   const codexPath = setup
     ? ''
-    : detectedCodexPath === undefined
+    : detected === undefined
       ? settings.codexPath
-      : settingsSchema.shape.codexPath.parse(detectedCodexPath);
+      : settingsSchema.shape.codexPath.parse(detected);
   if (codexPath && codexPath !== settings.codexPath) {
     await writeJson(join(directory, 'desktop-settings.json'), { ...settings, codexPath });
   }

@@ -1,8 +1,11 @@
 import { withModelUsageSource } from '@hh/model-usage';
 import { createHash } from 'node:crypto';
+import { createLogger } from '@hh/observability';
 import {
   ApplicationError,
   assertDataScope,
+  backgroundPauseFor,
+  type BackgroundPause,
   type JsonValue,
   type MemoryDocument,
   type MemoryMaintenanceStatus,
@@ -42,6 +45,7 @@ import {
   validate,
 } from './validation.js';
 
+const backgroundWorkLog = createLogger('background-work');
 const keywordVersion = 'keyword-zh-en-v2';
 const graphBatchDocumentBytes = 1600;
 const graphBatchOutputTokensPerDocument = 2048;
@@ -51,7 +55,7 @@ const graphSettingsSchema = z.strictObject({ enabled: z.boolean() });
 
 export interface CreateMemoryServiceOptions {
   storage: MemoryStore;
-  canStartBackground?(context: RequestContext): Promise<boolean>;
+  canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
   config: MemoryConfiguration;
   embedding?: EmbeddingProvider;
   graph?: GraphExtractor;
@@ -208,6 +212,16 @@ export async function createMemoryService(
     for (const job of jobs) await storage.failJob(job, reason, skipped ? 'skipped' : 'failed');
     if (!skipped) options.onError?.(error);
   }
+  async function admit(job: MemoryIndexJob) {
+    if (!job.backgroundPauseReason || !storage.clearBackgroundPause) return true;
+    if (!(await storage.clearBackgroundPause(job))) return false;
+    backgroundWorkLog.info('background_work.admitted', {
+      taskType: job.kind,
+      taskId: job.jobId,
+      previousReason: job.backgroundPauseReason,
+    });
+    return true;
+  }
   async function execute(job: MemoryIndexJob) {
     try {
       const unavailable = job.kind === 'graph' && (await options.graphAvailability?.(job.context));
@@ -247,9 +261,13 @@ export async function createMemoryService(
       graphBatchDocumentBytes,
       config.graph.enabled,
     );
+    const jobs = [anchor];
+    for (const job of followers) {
+      if (stopped) return;
+      if (await admit(job)) jobs.push(job);
+    }
     if (stopped) return;
-    if (!followers.length) return execute(anchor);
-    const jobs = [anchor, ...followers];
+    if (jobs.length === 1) return execute(anchor);
     let unavailable: string | undefined;
     let results: ReadonlyMap<string, readonly StoredMemoryFact[] | Error> | undefined;
     try {
@@ -296,16 +314,23 @@ export async function createMemoryService(
         );
         if (!job || stopped) break;
         if (options.canStartBackground) {
-          let allowed = false;
-          let reason = 'background_budget_exhausted';
+          let pause: BackgroundPause | undefined;
           try {
-            allowed = await options.canStartBackground(job.context);
+            pause = backgroundPauseFor(await options.canStartBackground(job.context));
           } catch (error) {
-            reason = 'background_budget_unavailable';
+            pause = { reason: 'background_budget_unavailable' };
             options.onError?.(error);
           }
-          if (!allowed) {
-            await storage.deferJob(job, reason);
+          if (pause) {
+            const deferred = await storage.deferJob(job, pause.reason);
+            if (deferred && job.backgroundPauseReason !== pause.reason)
+              backgroundWorkLog.info('background_work.blocked', {
+                taskType: kind,
+                taskId: job.jobId,
+                previousReason: job.backgroundPauseReason,
+                reason: pause.reason,
+                budget: pause.budget,
+              });
             excludedAccounts.push({
               tenantId: job.context.scope.tenantId,
               accountId: job.context.scope.accountId,
@@ -320,6 +345,9 @@ export async function createMemoryService(
             continue;
           }
         }
+        if (stopped) break;
+        if (!(await admit(job))) continue;
+        if (stopped) break;
         await withModelUsageSource(job.context, 'background', () =>
           kind === 'graph' ? executeGraph(job) : execute(job),
         );

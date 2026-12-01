@@ -1,3 +1,4 @@
+import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { desktopLanguage, t } from './locale.js';
 import type { MessageKey } from './locale-messages.js';
 import { LoadingLabel, LoadingSpinner } from './loading.js';
@@ -15,6 +16,8 @@ import { Icon } from './components.js';
 
 type DesktopUpdateStatus = {
   supported: boolean;
+  manualWindows?: boolean;
+  packageVersion?: string;
   checking?: boolean;
   busy?: boolean;
   canInstall?: boolean;
@@ -25,7 +28,7 @@ type DesktopUpdateStatus = {
   // Display text localized by the native updater using the same desktop preference.
   updateError?: string;
   error?: string;
-  checkedAt?: string;
+  checkedAt?: string | null;
   result?: {
     state:
       | 'update_available'
@@ -37,7 +40,7 @@ type DesktopUpdateStatus = {
     currentVersion: string;
     latestVersion?: string;
     notes?: string;
-  };
+  } | null;
 };
 
 type UpdateAction =
@@ -55,8 +58,20 @@ const actionErrors: Record<UpdateAction, MessageKey> = {
   desktopOpenUpdatePackage: 'settings.version.openFailed',
 };
 
+const windowsUpdateBridge = {
+  async postMessage({ method }: { method: string }) {
+    if (method === 'desktopDownloadUpdate') return windowsRequest('windowsOpenUpdate');
+    if (method !== 'desktopUpdateStatus' && method !== 'desktopCheckUpdates')
+      throw new Error('unavailable');
+    const value = await windowsRequest(
+      method === 'desktopUpdateStatus' ? 'windowsUpdateStatus' : 'windowsCheckUpdates',
+    );
+    return JSON.parse(value!) as DesktopUpdateStatus;
+  },
+};
+
 function useNativeDesktopUpdate() {
-  const native = window.webkit?.messageHandlers?.hh;
+  const native = desktopBridge() ?? (installedWindows() ? windowsUpdateBridge : undefined);
   const [update, setUpdate] = useState<DesktopUpdateStatus>();
   const pendingAction = useRef<UpdateAction>(undefined);
   const [pending, setPending] = useState<UpdateAction>();
@@ -91,12 +106,24 @@ function useNativeDesktopUpdate() {
     setPending(method);
     setError('');
     try {
-      await native.postMessage({
+      const result = await native.postMessage({
         method,
         identity: desktopIdentity(),
         ...(enabled !== undefined && { enabled }),
       });
+      if (native === windowsUpdateBridge && method === 'desktopCheckUpdates')
+        setUpdate(result as DesktopUpdateStatus);
     } catch {
+      if (native === windowsUpdateBridge && method === 'desktopCheckUpdates')
+        setUpdate(
+          (previous) =>
+            previous && {
+              ...previous,
+              result: null,
+              checkedAt: null,
+              error: 'check_failed',
+            },
+        );
       setError(t(actionErrors[method]));
     } finally {
       pendingAction.current = undefined;
@@ -153,7 +180,13 @@ export function DesktopUpdateButton() {
   const title = `hi harness ${update.result!.latestVersion}`;
   const label = update.downloaded
     ? t(update.canInstall ? 'settings.version.update' : 'settings.version.openInstaller')
-    : t(update.canInstall ? 'settings.version.downloadInstall' : 'settings.version.downloadNow');
+    : t(
+        update.canInstall
+          ? 'settings.version.downloadInstall'
+          : update.manualWindows
+            ? 'settings.version.windowsManual'
+            : 'settings.version.downloadNow',
+      );
   const action = update.canInstall
     ? 'desktopInstallUpdate'
     : update.downloaded

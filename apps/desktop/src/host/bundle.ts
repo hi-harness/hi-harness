@@ -75,6 +75,11 @@ export async function writeDesktopBundle(
   const ingestion = z
     .record(z.string(), z.unknown())
     .parse(JSON.parse((await readLocalConfigText(ingestionFile))!));
+  // Windows 新安装的默认来源不包含 macOS 通知数据库。
+  if (process.platform === 'win32') {
+    delete ingestion.macos;
+    if (installed.channels().some((channel) => channel.id === 'windows')) ingestion.windows = {};
+  }
   const channels = installed.channels();
   if (Object.keys(ingestion).some((key) => !channels.some((channel) => channel.id === key)))
     throw new Error('desktop_channel_not_installed');

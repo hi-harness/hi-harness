@@ -1,11 +1,12 @@
+import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { petText } from './pet-text.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useRef, useState } from 'react';
-import type { PetCatalogItem } from '@hh/contracts';
+import { petGrids, type PetCatalogItem } from '@hh/contracts';
 import { Icon } from './components.js';
 import { desktopIdentity } from './account-client.js';
-import { readPetState, type PetState } from './pet-client.js';
+import { petBridge, readPetState, type PetState } from './pet-client.js';
 import { PetFrame } from './pet-sprite.js';
 import { PetPreview } from './pet-preview.js';
 import { usePetLibraryTools } from './pet-library-tools.js';
@@ -20,7 +21,11 @@ export function PetsPanel() {
   const [unconfirmed, setUnconfirmed] = useState(false);
   const alive = useRef(true),
     generation = useRef(0);
-  const native = window.webkit?.messageHandlers?.hh;
+  const native = petBridge();
+  const devWindows = Boolean(windowsHost()) && !installedWindows();
+  const supports = (item: PetCatalogItem) =>
+    !devWindows ||
+    (item.definition && petGrids(item.definition).every((grid) => grid.atlas.endsWith('.png')));
   async function refresh() {
     const request = ++generation.current;
     setLoading(true);
@@ -68,7 +73,7 @@ export function PetsPanel() {
   const current =
     selected?.id === state?.currentPetId && selected?.contentDigest === state?.currentContentDigest;
   async function apply(item: PetCatalogItem | undefined = selected): Promise<boolean> {
-    if (!native || !item || !state) return false;
+    if (!native || !item || !state || !supports(item)) return false;
     const identity = desktopIdentity();
     generation.current++;
     setApplying(true);
@@ -138,7 +143,7 @@ export function PetsPanel() {
           <span>{t('settings.pets.myPets')}</span>
           {library.toolbar}
         </div>
-        {native && <PetVisibilityControl native={native} />}
+        {(native || installedWindows()) && <PetVisibilityControl native={desktopBridge()} />}
         <div
           className={library.dragging ? 'pet-library pet-library-dragging' : 'pet-library'}
           {...library.dropHandlers}
@@ -229,6 +234,9 @@ export function PetsPanel() {
               </p>
             )}
             {library.sizeControl}
+            {devWindows && selected.status === 'available' && !supports(selected) && (
+              <p className="pet-notice">{t('settings.pets.windowsPngOnly')}</p>
+            )}
             {native ? (
               <button
                 className="pill primary pet-apply"
@@ -239,6 +247,7 @@ export function PetsPanel() {
                   unconfirmed ||
                   current ||
                   selected.status !== 'available' ||
+                  !supports(selected) ||
                   failedAsset === selected.id
                 }
                 onClick={() => void apply()}
@@ -264,7 +273,7 @@ export function PetsPanel() {
 function PetVisibilityControl({
   native,
 }: {
-  native: { postMessage(input: unknown): Promise<unknown> };
+  native: { postMessage(input: unknown): Promise<unknown> } | undefined;
 }) {
   const [visible, setVisible] = useState<boolean>();
   const [saving, setSaving] = useState(false);
@@ -278,7 +287,10 @@ function PetVisibilityControl({
       setFailed(false);
     }
     window.addEventListener('hh-pet-visibility-changed', changed);
-    void native.postMessage({ method: 'petVisibility', identity: desktopIdentity() }).then(
+    const request = native
+      ? native.postMessage({ method: 'petVisibility', identity: desktopIdentity() })
+      : windowsRequest('petVisibility').then((value) => value === 'true');
+    void request.then(
       (value) => {
         if (readCurrent) setVisible(value as boolean);
       },
@@ -296,11 +308,13 @@ function PetVisibilityControl({
     setSaving(true);
     setFailed(false);
     try {
-      await native.postMessage({
-        method: 'setPetVisibility',
-        identity: desktopIdentity(),
-        visible: next,
-      });
+      if (!native) await windowsRequest('setPetVisibility', String(next));
+      else
+        await native.postMessage({
+          method: 'setPetVisibility',
+          identity: desktopIdentity(),
+          visible: next,
+        });
     } catch {
       setFailed(true);
     } finally {

@@ -41,6 +41,11 @@ export class ConversationDrafts {
     return this.entries.get(id) ?? emptyComposerDraft;
   }
 
+  hasDraftOutside(id: string) {
+    for (const key of this.entries.keys()) if (key !== id) return true;
+    return false;
+  }
+
   set(id: string, draft: ComposerDraft) {
     if (draft.text || draft.contextText || draft.attachments.length || draft.references.length) {
       this.entries.set(id, draft);

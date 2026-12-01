@@ -1,5 +1,7 @@
+import { desktopBridge, installedWindowsSync } from './desktop-bridge.js';
 import {
   createChatClient,
+  createIngestionClient,
   createMemoryClient,
   createSyncConnection,
   webSocketTransport,
@@ -10,7 +12,7 @@ import { desktopIdentity } from './account-client.js';
 
 const transport: ChatTransport = {
   connect(options) {
-    const native = window.webkit?.messageHandlers?.hh;
+    const native = desktopBridge() ?? installedWindowsSync();
     const transport = native
       ? nativeSyncTransport(native, window, desktopIdentity() ?? undefined)
       : webSocketTransport(
@@ -22,7 +24,7 @@ const transport: ChatTransport = {
     return createSyncConnection(transport, options);
   },
   async request(path, method = 'GET', body) {
-    const native = window.webkit?.messageHandlers?.hh;
+    const native = desktopBridge();
     if (native) {
       try {
         return await native.postMessage({
@@ -45,7 +47,11 @@ const transport: ChatTransport = {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
       signal: AbortSignal.timeout(
-        method === 'GET' ? 15_000 : path.endsWith('/reconnect') ? 600_000 : 120_000,
+        method === 'GET'
+          ? 15_000
+          : path.endsWith('/reconnect') || path === '/v1/conversations/storage-version'
+            ? 600_000
+            : 120_000,
       ),
     });
     if (!response.ok) {
@@ -59,6 +65,7 @@ const transport: ChatTransport = {
   },
 };
 export const client = createChatClient(transport);
+export const ingestionClient = createIngestionClient(transport);
 export const memoryClient = createMemoryClient(transport);
 
 const close = () => client.close();

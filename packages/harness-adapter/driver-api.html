@@ -977,13 +977,13 @@ sessionVersion?(nativeId) → string | undefined
 expectSessionVersion?(nativeId, version) → void</code></pre>
             <p data-lang="zh">
               报告原生写入占用与身份版本事实。原生 ID
-              被替换或无法确认时明确拒绝，不能静默恢复另一身份。HH 草稿和旁聊的 managed/native
-              路由属于 Runtime，不属于 DriverPort。
+              被替换或无法确认时明确拒绝，不能静默恢复另一身份。hi harness 草稿和旁聊的
+              managed/native 路由属于 Runtime，不属于 DriverPort。
             </p>
             <p data-lang="en">
               Reports native writer ownership and identity-version facts. Replaced or unconfirmed
-              identities reject explicitly, without resuming another identity. HH managed/native
-              draft routing belongs to Runtime, not DriverPort.
+              identities reject explicitly, without resuming another identity. hi harness
+              managed/native draft routing belongs to Runtime, not DriverPort.
             </p>
           </div>
           <div class="method">
@@ -1071,7 +1071,7 @@ interface WorkspacePort extends Omit&lt;Workspace, 'createThread'&gt; {
           <p data-lang="zh">
             Driver 负责原生项目 / 线程 RPC、准备线程与该连接的
             writer、桌面元数据文件读取和协议校验。prepareThread 接收 Adapter
-            已解析的工具声明，保留源名称、描述和 Schema；没有模型轮次。项目来源、HH
+            已解析的工具声明，保留源名称、描述和 Schema；没有模型轮次。项目来源、hi harness
             主聊保护、目录创建和产品幂等账本不属于 Driver。createProject.metadata
             原样传入；未知写结果只读回核对，不再次派发变更。
           </p>
@@ -1079,9 +1079,9 @@ interface WorkspacePort extends Omit&lt;Workspace, 'createThread'&gt; {
             Driver owns native project/thread RPCs, thread preparation and the connection's writer,
             desktop metadata reads and boundary validation. prepareThread receives Adapter-resolved
             tool declarations with exact names, descriptions and schemas, without a model turn.
-            Product provenance, HH main-chat protection, directory creation and product idempotency
-            ledgers stay outside Driver. createProject.metadata is explicit input; unknown writes
-            are reconciled read-only and never redispatched.
+            Product provenance, hi harness main-chat protection, directory creation and product
+            idempotency ledgers stay outside Driver. createProject.metadata is explicit input;
+            unknown writes are reconciled read-only and never redispatched.
           </p>
           <p data-lang="zh">
             Codex 仅在 preserveNativeSession 为 true 时声明支持；Pi、OpenClaw、OpenCode 当前明确
@@ -1357,13 +1357,13 @@ readSubagentResult?(nativeThreadId) → Promise&lt;RunResult | null&gt;</code></
             </table>
           </div>
           <p data-lang="zh">
-            这些辅助入口服务原生协议接入，不引入 HH 工具业务或第二套 Run
+            这些辅助入口服务原生协议接入，不引入 hi harness 工具业务或第二套 Run
             调度。原生插件安装由消费者管理，独立插件与 Adapter 控制链分别验收。详见
             <a href="extension-adapter/README.md">原生插件文档</a>。
           </p>
           <p data-lang="en">
-            These helpers serve native integration without HH tool business logic or another Run
-            scheduler. Consumers own native plugin installation; standalone plugins and Adapter
+            These helpers serve native integration without hi harness tool business logic or another
+            Run scheduler. Consumers own native plugin installation; standalone plugins and Adapter
             control are validated separately. See
             <a href="extension-adapter/README.md">native plugin documentation</a>.
           </p>

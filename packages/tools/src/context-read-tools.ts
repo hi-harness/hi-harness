@@ -14,7 +14,7 @@ export function createWorkspaceReadToolService(
         {
           name: 'workspace_read',
           description:
-            '读取 HH 本机工作材料。path 为当前 PA 工作空间、已授权 Goal 工作目录内的绝对文件路径（Goal 目录从 goals_get/list 的 workspace 取得），或当前身份的子 Agent 完成回执提供的结果文件路径。只读 UTF-8 普通文件，最多 1 MiB；拒绝目录、符号链接和越界路径。不走云端 read 或远端审批，不执行脚本；技能及其附属资料使用 skill 工具，Goal/Task/Progress 最新状态使用领域工具。',
+            '读取 hi harness 本机工作材料。path 为当前 PA 工作空间、已授权 Goal 工作目录内的绝对文件路径（Goal 目录从 goals_get/list 的 workspace 取得），或当前身份的子 Agent 完成回执提供的结果文件路径。只读 UTF-8 普通文件，最多 1 MiB；拒绝目录、符号链接和越界路径。不走云端 read 或远端审批，不执行脚本；技能及其附属资料使用 skill 工具，Goal/Task/Progress 最新状态使用领域工具。',
           inputSchema: z.toJSONSchema(workspaceInput, {
             target: 'draft-7',
             io: 'input',

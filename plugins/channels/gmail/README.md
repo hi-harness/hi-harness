@@ -2,7 +2,9 @@
 
 Gmail 授权、增量采集、发送和事件适配。
 
-等待 Google 授权时，可在 Gmail 详情底部点击「取消连接」。HH 会关闭本次授权的本机回调入口，保留已有凭据。再次连接会生成新的授权链接。
+等待 Google 授权时，可在 Gmail 详情底部点击「取消连接」。hi harness 会关闭本次授权的本机回调入口，保留已有凭据。再次连接会生成新的授权链接。
+
+Windows 桌面版在系统默认浏览器中打开 Google 授权页。
 
 已实现 createGmailChannel：通过宿主注入的 OAuth 凭据读取 Gmail，初次按日期/标签同步，之后按 historyId 增量采集；持久接收成功后才推进游标。gmail_search / gmail_read / gmail_send 复用相同客户端，发送需要 gmail.send scope，未知结果不自动重发。OAuth 与凭据生命周期由宿主及 credentials 包负责，不在 import 时启动连接。
 

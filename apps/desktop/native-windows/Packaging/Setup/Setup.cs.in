@@ -1,0 +1,363 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Reflection;
+using System.Text;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Security.Principal;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+using Microsoft.Win32;
+using Windows.Foundation;
+using Windows.Management.Deployment;
+
+[assembly: AssemblyTitle("{{TITLE}}")]
+[assembly: AssemblyProduct("hi harness")]
+[assembly: AssemblyFileVersion("{{VERSION}}")]
+[assembly: AssemblyInformationalVersion("{{VERSION}}")]
+[assembly: AssemblyVersion("{{VERSION}}")]
+
+internal class Setup {
+    static readonly string PublisherSubject = Encoding.UTF8.GetString(Convert.FromBase64String("{{PUBLISHER_BASE64}}"));
+#if ENROLL_TEST_CERT
+    const string TestThumbprint = "{{SIGNER}}";
+#endif
+    const string PackageHash = "{{PACKAGE_HASH}}";
+    const string WebHash = "{{WEB_HASH}}";
+    static readonly string Shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+    static string T(string zh, string en) { return CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "en" ? en : zh; }
+    static string Text(string key) {
+        switch(key) {
+            case "setup.title":
+#if LOCAL_CANDIDATE
+                return T("hi harness 安装验证版（测试签名）", "hi harness setup validation (test signature)");
+#else
+                return T("hi harness 安装", "hi harness setup");
+#endif
+            case "setup.intro":
+#if LOCAL_CANDIDATE
+                return T("安装 hi harness {{VERSION}} 本地验证版。仅供已信任测试证书的设备使用。","Install hi harness {{VERSION}} for local validation on a device that already trusts the test certificate.");
+#else
+                return T(SetupEdition.InstallZh, SetupEdition.InstallEn).Replace("{version}","{{VERSION}}");
+#endif
+            case "setup.publisherConflict":
+                return T("当前用户已安装由其他发布者签名的 hi harness。请联系 IT 确认现有数据的迁移方案后再安装。","hi harness is already installed with a different publisher. Contact IT about migrating your existing data before installing.");
+            case "setup.publisherUntrusted":
+                return T("Windows 无法验证安装包的签名或证书信任链。请核对安装包和设备信任配置。","Windows could not verify the package signature or its trust chain. Check the installer and device trust configuration.");
+            case "setup.appInUse":
+                return T("hi harness 正在运行。单击「退出应用并安装」继续。","hi harness is running. Click Quit and install to continue.");
+            case "setup.quitUnavailable":
+                return T("此版本需要从系统托盘退出 hi harness，再单击按钮继续。","Quit this version of hi harness from the system tray, then click the button again.");
+            case "setup.quitTimedOut":
+                return T("仍在等待 hi harness 退出。请从系统托盘退出后重试。","hi harness is still running. Quit it from the system tray and try again.");
+            default: throw new ArgumentOutOfRangeException("key");
+        }
+    }
+    static string Title { get { return Text("setup.title"); } }
+    sealed class AppRunningException : InvalidOperationException {
+        internal AppRunningException(string key = "setup.appInUse") : base(Text(key)) { }
+    }
+    static void EnsureAppExited() {
+        if (AppRunning()) throw new AppRunningException();
+    }
+    static bool AppRunning() {
+        using (var identity = WindowsIdentity.GetCurrent()) {
+            EventWaitHandle running;
+            if (!EventWaitHandle.TryOpenExisting(@"Local\{{PACKAGE_ID}}." + identity.User.Value, out running)) return false;
+            running.Dispose();
+            return true;
+        }
+    }
+    static void QuitAppAndWait() {
+        if (!AppRunning()) return;
+        using (var identity = WindowsIdentity.GetCurrent()) {
+            EventWaitHandle quit;
+            if (!EventWaitHandle.TryOpenExisting(@"Local\{{PACKAGE_ID}}.Quit." + identity.User.Value,
+                System.Security.AccessControl.EventWaitHandleRights.Modify, out quit)) {
+                if (!AppRunning()) return;
+                throw new AppRunningException("setup.quitUnavailable");
+            }
+            using (quit) quit.Set();
+        }
+        var elapsed = Stopwatch.StartNew();
+        while (AppRunning()) {
+            if (elapsed.Elapsed >= TimeSpan.FromSeconds(20)) throw new AppRunningException("setup.quitTimedOut");
+            Thread.Sleep(250);
+        }
+    }
+    static void CheckPlatform() {
+        var arch = Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Environment","PROCESSOR_ARCHITECTURE",null) as string;
+        if (Environment.OSVersion.Version.Build < 22000 || arch != "AMD64")
+            throw new InvalidOperationException(T("需要 Windows 11 x64。","Windows 11 x64 is required."));
+    }
+#if ENROLL_TEST_CERT
+    static byte[] ReadCert() {
+        using (var input = Resource("publisher.cer"))
+        using (var data = new MemoryStream()) {
+            input.CopyTo(data);
+            var bytes = data.ToArray();
+            using (var cert = new X509Certificate2(bytes)) {
+                if (cert.HasPrivateKey || cert.Thumbprint != TestThumbprint) throw new InvalidDataException("Invalid test publisher");
+            }
+            return bytes;
+        }
+    }
+    static bool Trusted() {
+        using (var store = new X509Store(StoreName.TrustedPeople,StoreLocation.LocalMachine)) {
+            store.Open(OpenFlags.ReadOnly);
+            return store.Certificates.Find(X509FindType.FindByThumbprint,TestThumbprint,false).Count > 0;
+        }
+    }
+#endif
+    static Stream Resource(string name) {
+        var stream = typeof(Setup).Assembly.GetManifestResourceStream(name);
+        if (stream == null) throw new InvalidDataException(name);
+        return stream;
+    }
+    static void Extract(string name, string path, string hash, Action<int> report) {
+        using (var output = new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+        using (var input = Resource(name))
+        using (var sha = SHA256.Create()) {
+            using (var writer = new CryptoStream(output, sha, CryptoStreamMode.Write)) {
+                var buffer = new byte[128 * 1024];
+                int count, last = 0;
+                long copied = 0;
+                report(0);
+                while ((count = input.Read(buffer, 0, buffer.Length)) != 0) {
+                    writer.Write(buffer, 0, count);
+                    copied += count;
+                    int percent = (int)Math.Min(99, copied * 100 / input.Length);
+                    if (percent != last) { report(percent); last = percent; }
+                }
+                writer.FlushFinalBlock();
+            }
+            if (BitConverter.ToString(sha.Hash).Replace("-","") != hash)
+                throw new InvalidDataException(T("内置文件校验失败。","Embedded file verification failed."));
+            report(100);
+        }
+    }
+#if ENROLL_TEST_CERT
+    static void TrustPublisher(byte[] cert) {
+        // Only the public certificate in this build is supplied to the elevated system process.
+        string command = "$ErrorActionPreference='Stop'; try { " +
+            "$cert=[System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String('" +
+            Convert.ToBase64String(cert) + "')); $store=[System.Security.Cryptography.X509Certificates.X509Store]::new('TrustedPeople','LocalMachine'); " +
+            "$store.Open('ReadWrite'); try { $store.Add($cert) } finally { $store.Close() }; exit 0 } catch { exit 1 }";
+        var start = new ProcessStartInfo(Shell,"-NoLogo -NoProfile -NonInteractive -Command \"" + command + "\"") {
+            UseShellExecute = true, Verb = "runas", WorkingDirectory = Environment.SystemDirectory
+        };
+        using (var process = Process.Start(start)) {
+            process.WaitForExit();
+            if (process.ExitCode != 0 || !Trusted()) throw new InvalidOperationException(T("系统未授予测试证书信任。","Windows did not grant trust to the test certificate."));
+        }
+    }
+#endif
+    static bool HasWebView() {
+        const string client = @"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+        foreach (var path in new[] { @"HKEY_CURRENT_USER\SOFTWARE\" + client, @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\" + client }) {
+            Version version;
+            if (Version.TryParse(Registry.GetValue(path,"pv",null) as string,out version) && version > new Version(0,0,0,0)) return true;
+        }
+        return false;
+    }
+    static bool IsInstalled() {
+        string cmd = "$ErrorActionPreference='Stop'; try { " +
+            "$packages=@(Get-AppxPackage -Name {{PACKAGE_ID}}); " +
+#if !ENROLL_TEST_CERT
+            "if ($packages | Where-Object { $_.Publisher -ne $env:HH_SETUP_PUBLISHER }) { exit 3 }; " +
+#endif
+            "$p=$packages | Where-Object { $_.Publisher -eq $env:HH_SETUP_PUBLISHER -and $_.Version -eq '{{VERSION}}' }; " +
+            "if ($null -ne $p -and $p.Status -eq 'Ok') { exit 0 }; exit 2 } " +
+            "catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+        var start = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive -Command \"" + cmd + "\"") {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, WorkingDirectory = Environment.SystemDirectory
+        };
+        start.EnvironmentVariables["HH_SETUP_PUBLISHER"] = PublisherSubject;
+        using (var process = Process.Start(start)) {
+            string error = process.StandardError.ReadToEnd().Trim();
+            process.WaitForExit();
+            if (process.ExitCode == 2) return false;
+            if (process.ExitCode == 3) throw new InvalidOperationException(Text("setup.publisherConflict"));
+            if (process.ExitCode != 0) throw new InvalidOperationException(error);
+            return true;
+        }
+    }
+    static void DeployPackage(string msix, Action<string, int?> status) {
+        // Deploy as the caller, even when a separate administrator granted publisher trust.
+        status(T("正在等待 Windows 部署…","Waiting for Windows deployment…"),null);
+        using (var completed = new ManualResetEvent(false)) {
+            var operation = new PackageManager().AddPackageAsync(new Uri(msix),null,DeploymentOptions.None);
+            operation.Progress = (_, progress) => {
+                if (progress.state == DeploymentProgressState.Queued) return;
+                if (progress.percentage == 0) {
+                    status(T("Windows 正在评估安装包…","Windows is evaluating the package…"),null);
+                } else if (progress.percentage >= 99) {
+                    status(T("Windows 正在完成部署…","Windows is finishing deployment…"),null);
+                } else {
+                    status(T("Windows 正在部署 hi harness","Windows is deploying hi harness"),(int)progress.percentage);
+                }
+            };
+            operation.Completed = (_, state) => completed.Set();
+            completed.WaitOne();
+            var result = operation.GetResults();
+            if (operation.Status != AsyncStatus.Completed)
+                throw new InvalidOperationException(result.ErrorText);
+        }
+    }
+    static bool CreateDesktopShortcut(Action<string, int?> status) {
+        status(T("正在创建桌面快捷方式…","Creating the desktop shortcut…"),null);
+        string cmd = "$ErrorActionPreference='Stop'; try { " +
+            "$p=Get-AppxPackage -Name {{PACKAGE_ID}} | Where-Object { $_.Publisher -eq $env:HH_SETUP_PUBLISHER -and $_.Version -eq '{{VERSION}}' }; " +
+            "if ($null -eq $p -or $p.Status -ne 'Ok') { exit 1 }; " +
+            "$desktop=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory); " +
+            "if (!$desktop) { exit 1 }; $path=Join-Path $desktop 'hi harness.lnk'; " +
+            "$shell=New-Object -ComObject WScript.Shell; $link=$shell.CreateShortcut($path); " +
+            "$target=Join-Path $env:windir 'explorer.exe'; $launch='shell:AppsFolder\\' + $p.PackageFamilyName + '!HH'; " +
+            "if ((Test-Path -LiteralPath $path) -and ($link.TargetPath -ne $target -or $link.Arguments -ne $launch)) { exit 1 }; " +
+            "$link.TargetPath=$target; $link.Arguments=$launch; " +
+            "$link.IconLocation=(Join-Path $p.InstallLocation 'HH.Desktop.Windows.exe') + ',0'; " +
+            "$link.Save(); exit 0 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+        var start = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive -Command \"" + cmd + "\"") {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory
+        };
+        start.EnvironmentVariables["HH_SETUP_PUBLISHER"] = PublisherSubject;
+        try {
+            using (var process = Process.Start(start)) {
+                process.WaitForExit();
+                return process.ExitCode == 0;
+            }
+        } catch (System.ComponentModel.Win32Exception) {
+            return false;
+        }
+    }
+    static void ScheduleCleanup(string temp) {
+        // Registration and verification have returned. Only delete the two files owned by this run.
+        string command = "$ErrorActionPreference='Stop'; $dir=$env:HH_TEST_SETUP_TEMP; " +
+            "if (([IO.File]::GetAttributes($dir) -band [IO.FileAttributes]::ReparsePoint) -ne 0) { exit 1 }; " +
+            "[IO.File]::Delete([IO.Path]::Combine($dir,'HH.msix')); " +
+            "[IO.File]::Delete([IO.Path]::Combine($dir,'WebView2Setup.exe')); [IO.Directory]::Delete($dir)";
+        var start = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive -Command \"" + command + "\"") {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory
+        };
+        start.EnvironmentVariables["HH_TEST_SETUP_TEMP"] = temp;
+        try {
+            using (Process.Start(start)) { }
+        } catch (System.ComponentModel.Win32Exception error) {
+            // A cleanup launch failure must not overwrite the outcome of package registration.
+            Console.Error.WriteLine("Could not start cleanup for " + temp + ": " + error.Message);
+        }
+    }
+    static bool Install(bool interactive, Action<string, int?> status) {
+        CheckPlatform();
+        EnsureAppExited();
+#if ENROLL_TEST_CERT
+        bool alreadyInstalled = Trusted() && HasWebView() && IsInstalled();
+#else
+        bool alreadyInstalled = IsInstalled() && HasWebView();
+#endif
+        int total = alreadyInstalled ? 2 : 5;
+        Action<int, string, int?> report = (step, message, percent) =>
+            status(string.Format(CultureInfo.InvariantCulture, "【{0}/{1}】{2}", step, total, message), percent);
+        report(1,T("已检查安装状态","Installation state checked"),null);
+        if (alreadyInstalled) return CreateDesktopShortcut((message, percent) => report(2,message,percent));
+#if ENROLL_TEST_CERT
+        byte[] cert = ReadCert();
+#endif
+        string temp = Path.Combine(Path.GetTempPath(),"hh-setup-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(temp);
+        string msix = Path.Combine(temp,"HH.msix"), web = Path.Combine(temp,"WebView2Setup.exe");
+        try {
+            string packageStatus=T("正在解包并校验安装包","Extracting and verifying the package");
+            Extract("HH.msix",msix,PackageHash,percent=>report(2,packageStatus,percent));
+#if ENROLL_TEST_CERT
+            if (!Trusted()) {
+                report(2,T("等待确认发布者证书…","Waiting for publisher certificate approval…"),null);
+                if (!interactive) throw new InvalidOperationException("Interactive test publisher approval required.");
+                string prompt=T("安装需要在这台电脑的「受信任人」中添加 HH Desktop Local Test 的公共代码签名证书，适用于本机所有用户。此证书可用于签署其他 HH 测试包。是否继续？","Installation requires adding the HH Desktop Local Test signing certificate to Trusted People for all users of this PC. This certificate can sign other HH test packages. Continue?");
+                if (MessageBox.Show(prompt + "\n\nSHA-1  " + TestThumbprint,Title,MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) throw new OperationCanceledException();
+                TrustPublisher(cert);
+            }
+#endif
+            if (!HasWebView()) {
+                string webStatus=T("正在校验 WebView2 安装文件","Verifying the WebView2 installer");
+                Extract("WebView2Setup.exe",web,WebHash,percent=>report(2,webStatus,percent));
+                report(2,T("正在从微软安装 WebView2，需要联网…","Installing WebView2 from Microsoft. Internet access is required…"),null);
+                using (var process = Process.Start(new ProcessStartInfo(web,"/silent /install") { UseShellExecute = false })) {
+                    process.WaitForExit();
+                    if (process.ExitCode!=0 || !HasWebView()) throw new InvalidOperationException(T("WebView2 安装未完成，请检查网络连接后重试。","WebView2 installation did not finish. Check connectivity and try again."));
+                }
+            }
+            EnsureAppExited();
+            try { DeployPackage(msix,(message, percent) => report(3,message,percent)); }
+            catch (Exception error) {
+                if (error.HResult == unchecked((int)0x80073D02)) throw new AppRunningException();
+                if (error.HResult == unchecked((int)0x800B0109))
+                    throw new InvalidOperationException(Text("setup.publisherUntrusted"),error);
+                throw;
+            }
+            report(4,T("正在确认安装结果…","Verifying installation…"),null);
+            if (!IsInstalled()) throw new InvalidOperationException(
+                T("未能确认 Windows 安装完成。","Windows installation could not be verified."));
+            return CreateDesktopShortcut((message, percent) => report(5,message,percent));
+        } finally {
+            ScheduleCleanup(temp);
+        }
+    }
+    [STAThread] static int Main(string[] args) {
+        bool passive = args.Length==1 && args[0]=="/passive";
+        if(args.Length!=0 && !passive) return 2;
+        if(passive) {try { Install(false,delegate {}); return 0; } catch(Exception ex) {Console.Error.WriteLine(ex.Message);return 1;}}
+        Application.EnableVisualStyles();
+        var form = new Form { Text = Title, ClientSize = new Size(470,150), StartPosition = FormStartPosition.CenterScreen, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false };
+        form.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        var label = new Label { Left=20,Top=22,Width=430,Height=48,Text=Text("setup.intro") };
+        var progress = new ProgressBar { Left=20,Top=75,Width=430,Height=16,Style=ProgressBarStyle.Marquee,Visible=false };
+        var button = new Button { Left=280,Top=102,Width=170,Height=30,Text=T("安装","Install") };
+        var elapsed = new Label { Left=label.Left,Top=110,Width=button.Left-label.Left-12,Height=24,Visible=false };
+        var clock = new Stopwatch();
+        var timer = new System.Windows.Forms.Timer { Interval=1000 };
+        timer.Tick += (sender, eventArgs) => elapsed.Text=T("已用时间 ","Elapsed ") + clock.Elapsed.ToString(@"mm\:ss");
+        form.Controls.AddRange(new Control[] {label,progress,elapsed,button});
+        form.AcceptButton=button;
+        bool busy=false,done=false,offerQuit=false;
+        form.FormClosing += delegate(object sender,FormClosingEventArgs e) {e.Cancel=busy;};
+        button.Click += async delegate {
+            if(done) {form.Close();return;}
+            busy=true;button.Enabled=false;progress.Visible=true;
+            elapsed.Text=T("已用时间 00:00","Elapsed 00:00");
+            elapsed.Visible=true;clock.Restart();timer.Start();
+            try {
+                if (offerQuit) {
+                    label.Text=T("正在等待 hi harness 退出…","Waiting for hi harness to quit…");
+                    progress.Style=ProgressBarStyle.Marquee;
+                    await Task.Run((Action)QuitAppAndWait);
+                    offerQuit=false;
+                    button.Text=T("安装","Install");
+                }
+                bool shortcut = await Task.Run(()=>Install(true, (step, percent) => form.Invoke((Action)(()=>{
+                    label.Text=percent.HasValue ? step + " · " + percent.Value + "%" : step;
+                    var style=percent.HasValue ? ProgressBarStyle.Continuous : ProgressBarStyle.Marquee;
+                    if(progress.Style!=style) progress.Style=style;
+                    if(percent.HasValue) progress.Value=percent.Value;
+                }))));
+                label.Text=shortcut
+                    ? T("安装完成。可通过桌面快捷方式启动 hi harness。","Installation complete. Open hi harness from its desktop shortcut.")
+                    : T("安装完成。未能创建桌面快捷方式，可从开始菜单启动 hi harness。","Installation complete. The desktop shortcut couldn't be created. Open hi harness from Start.");
+                done=true;button.Text=T("完成","Done");
+            } catch(AppRunningException ex) {
+                offerQuit=true;
+                label.Text=ex.Message;
+                button.Text=T("退出应用并安装","Quit and install");
+            }
+            catch(OperationCanceledException) {label.Text=T("已取消安装。","Installation cancelled.");}
+            catch(Exception ex) {label.Text=T("安装未完成。","Installation did not finish.");MessageBox.Show(form,ex.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error);}
+            finally {timer.Stop();elapsed.Visible=false;busy=false;button.Enabled=true;progress.Visible=false;}
+        };
+        Application.Run(form);
+        return done ? 0 : 1;
+    }
+}
