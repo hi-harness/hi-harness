@@ -3,7 +3,6 @@ import {
   useImperativeHandle,
   useLayoutEffect,
   useRef,
-  useState,
   type ClipboardEvent,
   type KeyboardEvent,
   type Ref,
@@ -45,6 +44,8 @@ export function ReferenceComposer({
   disabled,
   agentName,
   placeholder = t('desktop.referenceComposer.messagePlaceholder', { agent: agentName }),
+  isComposing,
+  onCompositionChange,
   onChange,
   onPaste,
   onKeyDown,
@@ -59,6 +60,8 @@ export function ReferenceComposer({
   agentName: string;
   placeholder?: string | undefined;
   'aria-describedby'?: string | undefined;
+  isComposing: boolean;
+  onCompositionChange: (active: boolean) => void;
   onChange: (value: string, caret: number) => void;
   onPaste: (event: ClipboardEvent<HTMLDivElement>) => void;
   onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -71,7 +74,6 @@ export function ReferenceComposer({
 }) {
   const editor = useRef<HTMLDivElement>(null);
   const composing = useRef(false);
-  const [isComposing, setIsComposing] = useState(false);
   const selection = useRef({ start: value.length, end: value.length });
   const renderedIcons = useRef('');
   const pendingCaret = useRef<number | undefined>(undefined);
@@ -197,6 +199,12 @@ export function ReferenceComposer({
     }
     pendingCaret.current = undefined;
   }, [value, references]);
+  function finishComposition() {
+    if (!composing.current) return;
+    composing.current = false;
+    onCompositionChange(false);
+    changed();
+  }
   function removeRange(start: number, end: number) {
     pendingCaret.current = start;
     onChange(value.slice(0, start) + value.slice(end), start);
@@ -249,19 +257,18 @@ export function ReferenceComposer({
       }}
       onCompositionStart={() => {
         composing.current = true;
-        setIsComposing(true);
+        onCompositionChange(true);
       }}
-      onCompositionEnd={() => {
-        composing.current = false;
-        setIsComposing(false);
-        changed();
-      }}
+      onCompositionEnd={finishComposition}
       onFocus={(event) => {
         if (event.target !== event.currentTarget) return;
         setSelectionRange(selection.current.start, selection.current.end);
         onFocus();
       }}
-      onBlur={rememberSelection}
+      onBlur={() => {
+        rememberSelection();
+        finishComposition();
+      }}
       onKeyUp={rememberSelection}
       onMouseUp={rememberSelection}
       onKeyDown={(event) => {

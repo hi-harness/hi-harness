@@ -35,7 +35,8 @@ import {
 import { desktopAgentName, desktopLanguage, t } from './locale.js';
 import { BuildInfo } from './build-info.js';
 import { DesktopUpdateButton, DesktopUpdateProvider } from './desktop-update.js';
-import { ChatView, type AttentionNavigation } from './chat.js';
+import { appendDraftText, ConversationDrafts } from './composer-draft.js';
+import { ChatView, type AttentionNavigation, type MainDraftRequest } from './chat.js';
 import { SchedulesPanel } from './schedules.js';
 import type { IdeaView } from '@hh/contracts';
 import { IdeaChoice, IdeaDialog, IdeasPanel, InspirationMenu } from './ideas.js';
@@ -771,13 +772,14 @@ function PersonalAgentApp({
     (idea) => idea.placements.includes('create') && idea.form === 'goal',
   );
   const [endingGoalId, setEndingGoalId] = useState('');
-  const [mainDraft, setMainDraft] = useState<{
-    text: string;
-    submitId?: string;
-    contextText?: string;
-  }>({ text: restoredDraft });
-  const [mainDraftAddition, setMainDraftAddition] = useState<{ text: string }>();
-  const [goalDraft, setGoalDraft] = useState({ text: '' });
+  const [composerDrafts] = useState(() => new ConversationDrafts());
+  const [mainDraft, setMainDraft] = useState<MainDraftRequest | undefined>(() =>
+    restoredDraft ? { text: restoredDraft } : undefined,
+  );
+  const [additions, setAdditions] = useState<{ goalId: string | null; text: string }[]>([]);
+  function consumeAddition(addition: { text: string }) {
+    setAdditions((pending) => pending.filter((item) => item !== addition));
+  }
   const mainMessageListeners = useRef(new Set<() => void>());
   const [runtimeTraceOpen, setRuntimeTraceOpen] = useState(false);
   useEffect(() => {
@@ -910,12 +912,20 @@ function PersonalAgentApp({
       return;
     }
     if (next === 'chat') {
-      if (message?.trim())
-        setMainDraft({
-          text: message,
-          ...(submit ? { submitId: crypto.randomUUID() } : {}),
-          ...(contextText ? { contextText } : {}),
+      if (message?.trim()) {
+        const submitId = submit ? crypto.randomUUID() : undefined;
+        setMainDraft((previous) => {
+          // Multiple actions compose one draft for the user to review and send.
+          if (previous && !previous.conversationId)
+            return {
+              ...previous,
+              submitId: undefined,
+              text: appendDraftText(previous.text, message),
+              contextText: appendDraftText(previous.contextText ?? '', contextText ?? ''),
+            };
+          return { text: message, submitId, contextText };
         });
+      }
       setChatTarget({ kind: 'main' });
       setMainChatOpened(true);
     }
@@ -928,7 +938,7 @@ function PersonalAgentApp({
   }
   function composeMainDraft(text: string) {
     navigate('chat');
-    setMainDraftAddition({ text });
+    setAdditions((pending) => [...pending, { goalId: null, text }]);
   }
   function composeItemDraft(text: string, goalId: string | null) {
     if (goalId === null) {
@@ -1037,7 +1047,7 @@ function PersonalAgentApp({
   }
   function openGoalChat(goal: Pick<GoalSummary, 'goalId' | 'title'>, request = '') {
     setChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
-    setGoalDraft({ text: request });
+    if (request) setAdditions((pending) => [...pending, { goalId: goal.goalId, text: request }]);
     show('chat');
   }
   async function updateGoalState(goal: GoalSummary, state: 'active' | 'paused' | 'cancelled') {
@@ -1191,6 +1201,7 @@ function PersonalAgentApp({
 
   const mainChat = mainChatRequired && (
     <ChatView
+      composerDrafts={composerDrafts}
       pluginChat={{ session, navigate, items: ui.items }}
       key="main"
       desktopMain
@@ -1239,8 +1250,11 @@ function PersonalAgentApp({
       hidden={page !== 'chat' || chatTarget.kind !== 'main'}
       onLatestAssistantMessageChange={showChatSessions ? setMainReplyPreview : undefined}
       initialDraft={mainDraft}
-      draftAddition={mainDraftAddition}
-      onDraftConsumed={() => setMainDraft({ text: '' })}
+      draftAddition={additions.find((item) => item.goalId === null)}
+      onDraftAdditionConsumed={consumeAddition}
+      onDraftChange={(previous, next) =>
+        setMainDraft((current) => (current === previous ? next : current))
+      }
       onMessageSubmitted={() => {
         for (const listener of mainMessageListeners.current) listener();
       }}
@@ -1292,7 +1306,7 @@ function PersonalAgentApp({
                 item={item}
                 session={{ account, agent }}
                 navigate={navigate}
-                onCompose={(text) => setMainDraft({ text })}
+                onCompose={(text) => setMainDraft({ text, replace: true })}
                 onMessageSubmitted={(listener) => {
                   mainMessageListeners.current.add(listener);
                   return () => {
@@ -1309,6 +1323,7 @@ function PersonalAgentApp({
     <>
       {page === 'chat' && chatTarget.kind === 'goal' && (
         <ChatView
+          composerDrafts={composerDrafts}
           pluginChat={{ session, navigate, items: ui.items }}
           key={chatTarget.goalId}
           {...attentionProps}
@@ -1322,12 +1337,13 @@ function PersonalAgentApp({
             goalStatusLabel: goalStatus[chatGoal.state],
             onOpenGoal: () => setSelectedId(chatGoal.goalId),
           })}
-          initialDraft={goalDraft}
-          onDraftConsumed={() => setGoalDraft({ text: '' })}
+          draftAddition={additions.find((item) => item.goalId === chatTarget.goalId)}
+          onDraftAdditionConsumed={consumeAddition}
         />
       )}
       {page === 'chat' && chatTarget.kind === 'history' && (
         <ChatView
+          composerDrafts={composerDrafts}
           pluginChat={{ session, navigate, items: ui.items }}
           key={chatTarget.snapshot.conversationId}
           {...attentionProps}
@@ -1336,8 +1352,6 @@ function PersonalAgentApp({
           harnessRevision={harnessRevision}
           modelSettingsRevision={modelSettingsRevision}
           initialChat={chatTarget.snapshot}
-          initialDraft={goalDraft}
-          onDraftConsumed={() => setGoalDraft({ text: '' })}
         />
       )}
       {page === 'updates' && (
@@ -1507,6 +1521,7 @@ function PersonalAgentApp({
       data-hh-releasable={
         page === 'chat' &&
         chatTarget.kind === 'main' &&
+        !additions.length &&
         !settingsPage &&
         !signInOpen &&
         !goalUpdating

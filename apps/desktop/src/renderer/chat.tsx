@@ -1,3 +1,12 @@
+import {
+  appendDraftText,
+  applyPrefill,
+  hasVisibleDraft,
+  ConversationDrafts,
+  emptyComposerDraft,
+  type ComposerDraft,
+  type DraftPrefill,
+} from './composer-draft.js';
 import './chat-run-attachments.css';
 import { companionContextBridge, desktopBridge, snapshotWindowsChat } from './desktop-bridge.js';
 import { ScrollLoader } from './scroll-loader.js';
@@ -19,7 +28,7 @@ import {
   type Attachment,
 } from './attachments.js';
 import { ArtifactCards, ArtifactPreviewPanel, artifactsByMessage } from './artifact-cards.js';
-import type { ConversationArtifact } from '@hh/contracts';
+import type { ConversationArtifact, PreparedSessionReference } from '@hh/contracts';
 import './artifacts.css';
 import './chat-layout.css';
 import { ReferenceComposer, type ReferenceComposerHandle } from './reference-composer.js';
@@ -43,6 +52,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useSyncExternalStore,
   useMemo,
   useRef,
   useState,
@@ -760,6 +770,13 @@ export type AttentionNavigation = Pick<
   'kind' | 'conversationId' | 'messageId' | 'runId' | 'approvalId'
 >;
 
+// Only the initiating view owns the automatic send. Model context follows the text it describes.
+export type MainDraftRequest = DraftPrefill & {
+  submitId?: string | undefined;
+  expectedDraft?: ComposerDraft | undefined;
+  conversationId?: string | undefined;
+};
+
 export function ChatView({
   agentName,
   archiveRequest,
@@ -767,8 +784,10 @@ export function ChatView({
   onOpenSettings,
   harnessRevision,
   initialDraft,
+  composerDrafts,
   draftAddition,
-  onDraftConsumed,
+  onDraftAdditionConsumed,
+  onDraftChange,
   goal,
   onOpenGoal,
   goalStatusLabel,
@@ -807,9 +826,11 @@ export function ChatView({
   onOpenGoal?(): void;
   goalStatusLabel?: string;
   initialChat?: ChatSnapshot;
-  initialDraft: { text: string; submitId?: string; contextText?: string };
+  composerDrafts?: ConversationDrafts;
+  initialDraft?: MainDraftRequest | undefined;
   draftAddition?: { text: string } | undefined;
-  onDraftConsumed: () => void;
+  onDraftAdditionConsumed?(addition: { text: string }): void;
+  onDraftChange?(previous: MainDraftRequest, next?: MainDraftRequest): void;
   openingMessage?: ReactNode;
   preferCodex?: boolean;
   openingKey?: string | undefined;
@@ -844,7 +865,6 @@ export function ChatView({
     }>(),
     [catalogRevision, setCatalogRevision] = useState(0),
     [chat, setChat] = useState<ChatSnapshot | undefined>(initialChat),
-    [draft, setDraft] = useState(initialDraft.text),
     [quote, setQuote] = useState<{ input: MessageQuoteInput; preview: MessageQuote }>(),
     [error, setError] = useState(''),
     [switching, setSwitching] = useState(false),
@@ -869,14 +889,6 @@ export function ChatView({
     [runConversation, setRunConversation] = useState(''),
     [heldBatch, setHeldBatch] = useState(''),
     [run, setRun] = useState<ConversationRun>();
-  useLayoutEffect(() => {
-    if (!window.__hhInstalledWindows || goal || initialChat || hidden) return;
-    const revision = desktopIdentity();
-    window.__hhWindowsChatDraft = () => snapshotWindowsChat(document, revision, draft);
-    return () => {
-      delete window.__hhWindowsChatDraft;
-    };
-  }, [draft, goal, initialChat, hidden]);
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -907,6 +919,79 @@ export function ChatView({
     result: Promise<ChatProfile[]>;
   } | null>(null);
   const mounted = useRef(false);
+  const draftKey = chat?.conversationId;
+  const [composingText, setComposingText] = useState(false);
+  const [localDrafts] = useState(() => new ConversationDrafts());
+  const drafts = (draftKey && composerDrafts) || localDrafts;
+  const key = draftKey ?? '';
+  const readDraft = () => drafts.get(key);
+  const composer = useSyncExternalStore(drafts.subscribe, readDraft);
+  const { text: draft, attachments, references } = composer;
+  useLayoutEffect(() => {
+    if (!window.__hhInstalledWindows || !draftKey || goal || initialChat || hidden) return;
+    const revision = desktopIdentity();
+    window.__hhWindowsChatDraft = () =>
+      drafts.hasDraftOutside(draftKey) ? null : snapshotWindowsChat(document, revision, draft);
+    return () => {
+      delete window.__hhWindowsChatDraft;
+    };
+  }, [draftKey, drafts, draft, goal, initialChat, hidden]);
+  useLayoutEffect(() => {
+    const pending = localDrafts.get('');
+    if (!draftKey || pending === emptyComposerDraft) return;
+    const saved = drafts.get(draftKey);
+    drafts.set(draftKey, {
+      ...applyPrefill(saved, pending),
+      attachments: [...saved.attachments, ...pending.attachments],
+      references: [...saved.references, ...pending.references],
+    });
+    localDrafts.set('', emptyComposerDraft);
+  }, [draftKey, drafts, localDrafts]);
+  const requestRef = useRef(initialDraft);
+  const lastIncomingRequest = useRef(initialDraft);
+  useLayoutEffect(() => {
+    // Only a new request from the caller can replace the one consumed locally.
+    if (lastIncomingRequest.current === initialDraft) return;
+    lastIncomingRequest.current = initialDraft;
+    requestRef.current = initialDraft;
+  }, [initialDraft]);
+  function changeRequest(next?: MainDraftRequest) {
+    const previous = requestRef.current;
+    if (previous) {
+      requestRef.current = next;
+      onDraftChange?.(previous, next);
+    }
+  }
+  function invalidatePendingSubmit() {
+    pendingInput.current = undefined;
+    const request = requestRef.current;
+    if (request?.submitId && (!request.conversationId || request.conversationId === draftKey))
+      changeRequest(request.conversationId ? undefined : { ...request, submitId: undefined });
+  }
+  function setDraft(text: string) {
+    const current = readDraft();
+    if (text === current.text) return;
+    invalidatePendingSubmit();
+    drafts.set(key, { ...current, text });
+  }
+  function setAttachments(update: (previous: Attachment[]) => Attachment[]) {
+    invalidatePendingSubmit();
+    const current = readDraft();
+    drafts.set(key, { ...current, attachments: update(current.attachments) });
+  }
+  function setReferences(
+    update: (previous: PreparedSessionReference[]) => PreparedSessionReference[],
+  ) {
+    const current = readDraft();
+    const next = update(current.references);
+    if (
+      next.length === current.references.length &&
+      next.every((ref, i) => ref === current.references[i])
+    )
+      return;
+    invalidatePendingSubmit();
+    drafts.set(key, { ...current, references: next });
+  }
   const subscription = useRef<ChatSubscription | undefined>(undefined);
   const writerStatusId = useId();
   const pendingInput = useRef<
@@ -923,19 +1008,20 @@ export function ChatView({
   const persona = useRef<HTMLButtonElement>(null);
   const composerInput = useRef<ReferenceComposerHandle>(null);
   const sessionRefs = useSessionReferences(
+    draftKey,
     draft,
     setDraft,
+    references,
+    setReferences,
     composerInput,
     controlPrefix,
     !chat || !chat.canSend,
     () => void chooseFilesFromMention(),
+    invalidatePendingSubmit,
   );
   const [petGreeting, setPetGreeting] = useState(0);
   const submittedDraft = useRef('');
-  const incomingDraft = useRef(initialDraft);
-  const appliedInitialDraft = useRef<typeof initialDraft>(undefined);
   const appliedAddition = useRef<typeof draftAddition>(undefined);
-  incomingDraft.current = initialDraft;
   chatRef.current = chat;
   const purpose = goal ? 'goal' : chat?.purpose === 'history' ? 'history' : 'main';
   async function open(
@@ -1216,23 +1302,44 @@ export function ChatView({
     profilesRequest.current = null;
     void refresh();
   }, [defaultConnectionRevision]);
-  useEffect(() => {
-    // A repeated mount effect must not erase a draft added during initialization.
-    if (appliedInitialDraft.current === initialDraft) return;
-    appliedInitialDraft.current = initialDraft;
-    setDraft(initialDraft.text);
-    sessionRefs.clear();
-    setQuote(undefined);
-    if (initialDraft.text) requestAnimationFrame(() => composerInput.current?.focus());
-  }, [initialDraft]);
-  useEffect(() => {
-    if (!draftAddition || appliedAddition.current === draftAddition) return;
-    appliedAddition.current = draftAddition;
-    setDraft((current) =>
-      current.trim() ? current + '\n\n' + draftAddition.text : draftAddition.text,
+  function applyIncoming() {
+    const request = requestRef.current;
+    if (!request || request.conversationId) return;
+    const current = readDraft();
+    const auto = !hasVisibleDraft(current) && !quote && !attachmentBusy && !sessionRefs.preparing;
+    if (request.replace) {
+      sessionRefs.clear();
+      setQuote(undefined);
+    }
+    const applied = applyPrefill(current, request);
+    drafts.set(key, applied);
+    sessionRefs.closePicker();
+    changeRequest(
+      auto && request.submitId && draftKey
+        ? { text: '', submitId: request.submitId, conversationId: draftKey, expectedDraft: applied }
+        : undefined,
     );
     requestAnimationFrame(() => composerInput.current?.focus());
-  }, [draftAddition]);
+  }
+  useEffect(() => {
+    if (!draftKey) return;
+    if (initialDraft?.conversationId && initialDraft.conversationId !== draftKey) changeRequest();
+    else if (!composingText) applyIncoming();
+  }, [initialDraft, draftKey, composingText]);
+  function appendText(text: string) {
+    const next = appendDraftText(readDraft().text, text);
+    setDraft(next);
+    sessionRefs.closePicker();
+    return next;
+  }
+  useEffect(() => {
+    if (!draftAddition || !draftKey || composingText || appliedAddition.current === draftAddition)
+      return;
+    appliedAddition.current = draftAddition;
+    appendText(draftAddition.text);
+    onDraftAdditionConsumed?.(draftAddition);
+    requestAnimationFrame(() => composerInput.current?.focus());
+  }, [draftAddition, draftKey, composingText]);
   const conversationVisible = !hidden || Boolean(modelSettingsContainer);
   const needsVisibleSnapshot = useRef(false);
   useEffect(() => {
@@ -1595,6 +1702,7 @@ export function ChatView({
   function quoteMessage(input: MessageQuoteInput) {
     const source = displayMessages.find((m) => m.id === input.messageId);
     if (!source) return;
+    invalidatePendingSubmit();
     setQuote({
       input,
       preview: {
@@ -1605,26 +1713,23 @@ export function ChatView({
         createdAt: source.createdAt,
       },
     });
-    pendingInput.current = undefined;
     composerInput.current?.focus();
   }
   function removeQuote() {
+    invalidatePendingSubmit();
     setQuote(undefined);
-    pendingInput.current = undefined;
   }
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const attachmentConversation = useRef(chat?.conversationId);
   attachmentConversation.current = chat?.conversationId;
-  useEffect(() => {
-    setAttachments([]);
-  }, [chat?.conversationId]);
   function addAttachments(files: Attachment[]) {
+    if (!files.length) return;
     setAttachments((previous) => [...previous, ...files]);
   }
   async function chooseFilesFromMention() {
     if (attachmentBusy || !chat?.canSend || cardInputLocked) return;
     const conversation = chat.conversationId;
+    invalidatePendingSubmit();
     setAttachmentBusy(true);
     try {
       const files = await chooseChatFiles();
@@ -1639,6 +1744,7 @@ export function ChatView({
   async function addFileFromMessage(path: string) {
     if (attachmentBusy || !chat?.canSend || cardInputLocked || sessionRefs.preparing) return;
     const conversation = chat.conversationId;
+    invalidatePendingSubmit();
     setAttachmentBusy(true);
     try {
       const files = await attachmentRequest<Attachment[]>('addFileAttachment', {
@@ -1657,8 +1763,10 @@ export function ChatView({
     }
   }
   async function pasteFiles(files: File[], clipboard = false) {
+    if (!files.length) return;
     if (attachmentBusy || !chat?.canSend || cardInputLocked || sessionRefs.preparing) return;
     const conversation = chat?.conversationId;
+    invalidatePendingSubmit();
     setAttachmentBusy(true);
     try {
       const saved = await savePastedFiles(files, clipboard);
@@ -1671,7 +1779,6 @@ export function ChatView({
     }
   }
 
-  const queuedShortcut = useRef<{ text: string; guide: string }>(undefined);
   const beforeSubmit = useRef<(() => Promise<void>) | undefined>(undefined);
   const [openingDone, setOpeningDone] = useState('');
   const openingItem =
@@ -1690,20 +1797,17 @@ export function ChatView({
       void send(text, undefined, guide);
       return;
     }
-    queuedShortcut.current = { text, guide };
-    setDraft(text);
+    invalidatePendingSubmit();
+    drafts.set(key, { ...readDraft(), text, shortcut: { text, guide } });
     setError(t('desktop.chat.selectModelFirst'));
     composerInput.current?.focus();
   }
   async function send(
     text = draft,
     clientMessageId?: string,
-    contextText = text === queuedShortcut.current?.text
-      ? queuedShortcut.current.guide
-      : initialDraft.contextText,
+    contextText = text === composer.shortcut?.text ? composer.shortcut.guide : composer.contextText,
   ) {
     if (stopRequested.current) return;
-    if (text !== queuedShortcut.current?.text) queuedShortcut.current = undefined;
     const visibleText = [text.trim(), ...attachments.map(attachmentMarkdown)]
       .filter(Boolean)
       .join('\n\n');
@@ -1733,8 +1837,7 @@ export function ChatView({
     if (
       !chat ||
       !canUseModel ||
-      !input ||
-      (quote && !visibleText) ||
+      !visibleText ||
       attachmentBusy ||
       sending.current ||
       selectionPending.current ||
@@ -1745,10 +1848,10 @@ export function ChatView({
     )
       return;
     if (clientMessageId && submittedDraft.current === clientMessageId) return;
-    if (clientMessageId) submittedDraft.current = clientMessageId;
     let submission = pendingInput.current;
     if (
       !submission ||
+      (clientMessageId && submission.clientMessageId !== clientMessageId) ||
       submission.conversationId !== chat.conversationId ||
       submission.text !== input ||
       submission.displayText !== displayText ||
@@ -1774,6 +1877,19 @@ export function ChatView({
     try {
       await beforeSubmit.current?.();
       if (!current()) return;
+      const latestDraft = readDraft();
+      if (chatRef.current?.conversationId !== chat.conversationId) return;
+      if (
+        stopRequested.current ||
+        selectionPending.current ||
+        latestDraft !== composer ||
+        pendingInput.current !== submission ||
+        (clientMessageId && requestRef.current?.submitId !== clientMessageId)
+      ) {
+        if (pendingInput.current === submission) pendingInput.current = undefined;
+        return;
+      }
+      if (clientMessageId) submittedDraft.current = clientMessageId;
       onMessageSubmitted?.();
       const { conversationId, clientMessageId: submittedId } = submission;
       const localMessage: ChatMessage = {
@@ -1791,13 +1907,10 @@ export function ChatView({
         { conversationId, clientMessageId: submittedId, message: localMessage, status },
       ]);
       shownId = submittedId;
-      if (incomingDraft.current === initialDraft) {
-        setDraft('');
-        setAttachments([]);
-        sessionRefs.clear();
-        setQuote(undefined);
-        onDraftConsumed();
-      }
+      drafts.set(key, emptyComposerDraft);
+      if (requestRef.current?.expectedDraft === composer) changeRequest();
+      sessionRefs.clear();
+      setQuote(undefined);
       pendingInput.current = undefined;
       const result = await client.send(
         conversationId,
@@ -1809,7 +1922,6 @@ export function ChatView({
       );
       if (mounted.current && historyKind) window.dispatchEvent(new Event('hh-sidechats-changed'));
       if (!current()) return;
-      queuedShortcut.current = undefined;
       const confirmed = result.messages.find((message) => message.clientMessageId === submittedId);
       setSubmittedMessages((previous) =>
         confirmed
@@ -1825,7 +1937,13 @@ export function ChatView({
       if (mounted.current && version === viewVersion.current) {
         const code = cause instanceof Error ? cause.message : '';
         const detail = Object.hasOwn(deliveryErrors, code) ? deliveryErrors[code] : undefined;
-        if (shownId) {
+        if (!shownId) {
+          if (pendingInput.current !== submission) return;
+          pendingInput.current = undefined;
+          if (clientMessageId && requestRef.current?.submitId === clientMessageId)
+            invalidatePendingSubmit();
+          if (readDraft() !== composer) return;
+        } else {
           setSubmittedMessages((previous) =>
             previous.map((item) =>
               item.clientMessageId === shownId
@@ -1834,7 +1952,11 @@ export function ChatView({
             ),
           );
         }
-        setError(detail ?? t('desktop.chat.deliveryUnconfirmedNoRetry'));
+        setError(
+          shownId
+            ? (detail ?? t('desktop.chat.deliveryUnconfirmedNoRetry'))
+            : t('desktop.chat.failed'),
+        );
         subscription.current?.refresh();
       }
     } finally {
@@ -1845,15 +1967,35 @@ export function ChatView({
     }
   }
   useEffect(() => {
-    if (!hidden && initialDraft.submitId) void send(initialDraft.text, initialDraft.submitId);
+    const request = requestRef.current;
+    if (
+      !hidden &&
+      !composingText &&
+      !switching &&
+      !stopping &&
+      !cardInputLocked &&
+      draftKey &&
+      request?.conversationId === draftKey &&
+      request.submitId &&
+      request.expectedDraft === composer &&
+      readDraft() === composer
+    )
+      void send(draft, request.submitId);
   }, [
     initialDraft,
+    composer,
+    composingText,
+    switching,
+    stopping,
+    cardInputLocked,
     profiles,
     refreshing,
     chat?.conversationId,
     chat?.model,
     chat?.canSend,
     canUseModel,
+    attachmentBusy,
+    sessionRefs.preparing,
     chat?.status,
     chat?.runId,
     sendPending,
@@ -2222,11 +2364,8 @@ export function ChatView({
     });
   }
   function discussArchive(text: string) {
-    const next = draft.trim() ? draft + '\n\n' + text : text;
-    if (initialDraft.submitId) submittedDraft.current = initialDraft.submitId;
-    pendingInput.current = undefined;
-    setDraft(next);
-    sessionRefs.changed(next, next.length);
+    applyIncoming();
+    const next = appendText(text);
     setRunsOpen(false);
     setQueryTarget(undefined);
     requestAnimationFrame(() => {
@@ -2586,8 +2725,10 @@ export function ChatView({
   return (
     <section
       data-hh-retain={
-        initialDraft.contextText ||
-        initialDraft.submitId ||
+        initialDraft ||
+        composer.contextText ||
+        composer.shortcut ||
+        composingText ||
         attachments.length ||
         quote ||
         attachmentBusy ||
@@ -3133,12 +3274,12 @@ export function ChatView({
                 }}
                 value={draft}
                 disabled={!chat || sessionRefs.preparing || !chat.canSend || cardInputLocked}
+                isComposing={composingText}
+                onCompositionChange={(active) => {
+                  setComposingText(active);
+                  if (active) invalidatePendingSubmit();
+                }}
                 onChange={(value, caret) => {
-                  if (initialDraft.submitId) submittedDraft.current = initialDraft.submitId;
-                  const input = [value.trim(), initialDraft.contextText]
-                    .filter(Boolean)
-                    .join('\n\n');
-                  if (pendingInput.current?.text !== input) pendingInput.current = undefined;
                   setDraft(value);
                   sessionRefs.changed(value, caret);
                 }}
