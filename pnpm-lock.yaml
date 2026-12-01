@@ -70,6 +70,12 @@ importers:
       '@hh/plugin-agent-define-local':
         specifier: workspace:*
         version: link:../../plugins/agent-definitions/local
+      '@hh/model-openai-asr':
+        specifier: workspace:*
+        version: link:../../plugins/models/openai-asr
+      '@hh/model-openai-tts':
+        specifier: workspace:*
+        version: link:../../plugins/models/openai-tts
       '@hh/model-openai-images':
         specifier: workspace:*
         version: link:../../plugins/models/openai-images
@@ -991,6 +997,42 @@ importers:
         version: 4.1.12
     devDependencies:
       "@types/node":
+        specifier: 22.20.5
+        version: 22.20.5
+  plugins/models/openai-asr:
+    dependencies:
+      '@hh/contracts':
+        specifier: workspace:*
+        version: link:../../../packages/contracts
+      '@hh/fs':
+        specifier: workspace:*
+        version: link:../../../packages/fs
+      '@hh/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-sdk
+      zod:
+        specifier: 4.1.12
+        version: 4.1.12
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+  plugins/models/openai-tts:
+    dependencies:
+      '@hh/contracts':
+        specifier: workspace:*
+        version: link:../../../packages/contracts
+      '@hh/fs':
+        specifier: workspace:*
+        version: link:../../../packages/fs
+      '@hh/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-sdk
+      zod:
+        specifier: 4.1.12
+        version: 4.1.12
+    devDependencies:
+      '@types/node':
         specifier: 22.20.5
         version: 22.20.5
   plugins/models/openai-images:

@@ -1,0 +1,16 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "ui-src",
+    "outDir": "dist/browser",
+    "tsBuildInfoFile": "dist/browser/.tsbuildinfo",
+    "lib": ["ES2022", "DOM"],
+    "jsx": "preserve"
+  },
+  "include": ["ui-src/**/*.tsx"],
+  "references": [
+    {
+      "path": "../../../packages/plugin-sdk"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+.media-model-form {
+  display: grid;
+  gap: 0.65rem;
+  margin-block-start: 0.75rem;
+}

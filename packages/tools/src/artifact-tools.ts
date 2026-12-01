@@ -14,7 +14,7 @@ export const presentArtifactsInput = z.strictObject({
     .array(
       z.strictObject({
         ref: z.string().trim().min(1).max(8192),
-        type: z.enum(['doc', 'sheet', 'webpage', 'code', 'image', 'app', 'other']),
+        type: z.enum(['doc', 'sheet', 'webpage', 'code', 'image', 'audio', 'app', 'other']),
         title: z.string().trim().min(1).max(256),
         description: z.string().max(2000),
       }),

@@ -100,6 +100,15 @@ export function ArtifactPreviewContent({
         srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">${preview.content}`}
       />
     );
+  if (preview.kind === 'audio')
+    return (
+      <audio
+        aria-label={title}
+        controls
+        preload="metadata"
+        src={'data:audio/wav;base64,' + preview.base64}
+      />
+    );
   if (preview.kind === 'image') {
     const image = (
       <img

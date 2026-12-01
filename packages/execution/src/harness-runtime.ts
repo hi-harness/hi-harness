@@ -352,6 +352,11 @@ export async function createHarnessRuntime(
               ...(binding.namespace === 'goal' ? { goalSession: true as const } : {}),
               runId: input.runId,
               ...(artifactRoot ? { artifactRoot } : {}),
+              ...(input.context.agentDefinition?.workspace
+                ? {
+                    attachmentWorkspace: input.context.agentDefinition.workspace,
+                  }
+                : {}),
               ...(input.context.additionalSkillWorkspace
                 ? { additionalSkillWorkspace: input.context.additionalSkillWorkspace }
                 : {}),

@@ -48,7 +48,37 @@
         "secrets:manage",
         "tools:register"
       ],
-      "defaults": { "enabled": true }
+      "defaults": {
+        "enabled": true
+      }
+    },
+    {
+      "module": "@hh/model-openai-asr",
+      "export": "audioPlugin",
+      "grants": [
+        "http:register",
+        "storage:read",
+        "storage:write",
+        "secrets:manage",
+        "tools:register"
+      ],
+      "defaults": {
+        "enabled": true
+      }
+    },
+    {
+      "module": "@hh/model-openai-tts",
+      "export": "audioPlugin",
+      "grants": [
+        "http:register",
+        "storage:read",
+        "storage:write",
+        "secrets:manage",
+        "tools:register"
+      ],
+      "defaults": {
+        "enabled": true
+      }
     },
     {
       "module": "@hh/plugin-devtools",

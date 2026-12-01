@@ -34,13 +34,15 @@
           "mode": "append",
           "labels": {
             "en": "Image generation model"
-          }
+          },
+          "order": 100
         }
       ],
       "entries": {
         "desktop": "index.js"
       },
-      "defaultLocale": "zh-CN"
+      "defaultLocale": "zh-CN",
+      "bundleDesktop": "settings.tsx"
     }
   },
   "devDependencies": {

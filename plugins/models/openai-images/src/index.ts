@@ -3,55 +3,20 @@ import { createPrivateFile, removePrivateFile } from '@hh/fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ApplicationError, type JsonValue } from '@hh/contracts';
-import type { PluginDefinition } from '@hh/plugin-sdk';
+import {
+  readMediaResponse,
+  registerMediaModelSettings,
+  type PluginDefinition,
+} from '@hh/plugin-sdk';
 
-const settings = z.strictObject({
-  enabled: z.boolean(),
-  model: z.string().trim().min(1).max(256),
-  baseUrl: z.url().refine((value) => {
-    const url = new URL(value);
-    return (
-      ['https:', 'http:'].includes(url.protocol) &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash
-    );
-  }),
-});
-const stored = settings.extend({ secretRef: z.uuid().optional() });
-const update = settings.extend({
-  expectedRevision: z.number().int().positive().nullable(),
-  apiKey: z
-    .string()
-    .trim()
-    .regex(/^[!-~]+$/)
-    .max(16384)
-    .nullable()
-    .optional(),
-});
 const promptSchema = z.strictObject({ prompt: z.string().trim().min(1).max(32000) });
 const invalid = (message: string) => new ApplicationError('invalid_request', message);
 
 async function readPng(response: Response) {
-  const limit = 32 * 1024 * 1024;
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  const reader = response.body?.getReader();
-  if (!reader) throw new Error('empty_image');
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    bytes += value.length;
-    if (bytes > limit) {
-      await reader.cancel();
-      throw new Error('image_too_large');
-    }
-    chunks.push(value);
-  }
+  const bytes = await readMediaResponse(response, 32 * 1024 * 1024);
   const result = z
     .object({ data: z.array(z.object({ b64_json: z.string().min(1) })).nonempty() })
-    .parse(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+    .parse(JSON.parse(bytes.toString('utf8')));
   const image = Buffer.from(result.data[0]!.b64_json, 'base64');
   if (image.length > 16 * 1024 * 1024) throw new Error('image_too_large');
   if (!image.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
@@ -86,55 +51,7 @@ export const imagePlugin: PluginDefinition = {
     ],
   },
   async create(api) {
-    const recordId = () => api.request.principalId;
-    async function read() {
-      const row = await api.storage.get(recordId());
-      return row && { ...stored.parse(row.value), revision: row.revision };
-    }
-    function view(row: NonNullable<Awaited<ReturnType<typeof read>>>) {
-      const { secretRef, ...config } = row;
-      return { ...config, hasApiKey: Boolean(secretRef) };
-    }
-    api.http.register({
-      method: 'GET',
-      path: '/settings',
-      async handle() {
-        const row = await read();
-        return { body: row ? view(row) : null };
-      },
-    });
-    api.http.register({
-      method: 'POST',
-      path: '/settings',
-      async handle({ body }) {
-        const parsed = update.safeParse(body);
-        if (!parsed.success) throw invalid('Invalid image model settings');
-        const { apiKey, expectedRevision, ...config } = parsed.data;
-        const previous = await read();
-        if ((previous?.revision ?? null) !== expectedRevision)
-          throw new ApplicationError('conflict', 'Image model settings changed');
-        if (
-          previous?.secretRef &&
-          apiKey === undefined &&
-          new URL(config.baseUrl).origin !== new URL(previous.baseUrl).origin
-        )
-          throw invalid('Re-enter the API key for the new service');
-        const fresh = apiKey ? randomUUID() : undefined;
-        const secretRef = fresh ?? (apiKey === undefined ? previous?.secretRef : undefined);
-        const value = { ...config, ...(secretRef ? { secretRef } : {}) };
-        if (fresh && apiKey) await api.secrets.write(fresh, apiKey);
-        let row;
-        try {
-          row = await api.storage.put({ id: recordId(), expectedRevision, value });
-        } catch (error) {
-          if (fresh) await api.secrets.delete(fresh);
-          throw error;
-        }
-        if (previous?.secretRef && previous.secretRef !== secretRef)
-          await api.secrets.delete(previous.secretRef);
-        return { body: view({ ...value, revision: row.revision }) };
-      },
-    });
+    const settings = registerMediaModelSettings(api);
     api.tools.register(
       {
         name: 'generate_image',
@@ -154,20 +71,16 @@ export const imagePlugin: PluginDefinition = {
         if (!root) throw invalid('A managed workspace is required');
         const parsed = promptSchema.safeParse(call.input);
         if (!parsed.success) throw invalid('Invalid image prompt');
-        const config = await read();
-        if (!config?.enabled) throw invalid('Configure the image model in Settings');
-        const key = config.secretRef ? await api.secrets.read(config.secretRef) : null;
-        if (config.secretRef && !key)
-          throw new ApplicationError('unavailable', 'Image model key unavailable');
+        const config = await settings.connection();
         let image;
         try {
-          const response = await fetch(config.baseUrl.replace(/\/+$/, '') + '/images/generations', {
+          const response = await fetch(config.baseUrl + '/images/generations', {
             method: 'POST',
             redirect: 'error',
             signal: AbortSignal.any([api.signal, AbortSignal.timeout(180000)]),
             headers: {
               'content-type': 'application/json',
-              ...(key ? { authorization: 'Bearer ' + key } : {}),
+              ...config.headers,
             },
             body: JSON.stringify({
               model: config.model,
@@ -202,7 +115,7 @@ export const imagePlugin: PluginDefinition = {
         }
         return { path };
       },
-      async () => Boolean((await read())?.enabled),
+      settings.available,
     );
   },
 };

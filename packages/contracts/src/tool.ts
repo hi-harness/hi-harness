@@ -13,6 +13,8 @@ export interface ToolOrigin {
   runId: string;
   /** Trusted local artifact directory. */
   artifactRoot?: string;
+  /** Host-selected agent workspace containing desktop-imported .hh-attachments. */
+  attachmentWorkspace?: string;
   /** Original trigger supplied by the managed Run; absence does not imply human initiation. */
   trigger?: RunTrigger;
   /** Frozen by Conversations; a model/tool argument cannot grant reply permission. */

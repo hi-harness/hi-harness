@@ -52,6 +52,12 @@
     },
     {
       "path": "../local-host"
+    },
+    {
+      "path": "../../plugins/models/openai-asr"
+    },
+    {
+      "path": "../../plugins/models/openai-tts"
     }
   ]
 }

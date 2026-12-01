@@ -1,3 +1,4 @@
+export { mediaModelForm } from './media-model-form.js';
 import type {
   ChannelConnectionView,
   ChannelPresentation,

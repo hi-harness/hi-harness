@@ -27,7 +27,9 @@
     "@hh/channel-feishu": "workspace:*",
     "@hh/channel-dingtalk": "workspace:*",
     "@hh/channel-composio": "workspace:*",
-    "@hh/channel-windows-notifications": "workspace:*"
+    "@hh/channel-windows-notifications": "workspace:*",
+    "@hh/model-openai-asr": "workspace:*",
+    "@hh/model-openai-tts": "workspace:*"
   },
   "hhWindowsBuild": {
     "artifactPrefix": "HH-Public"
