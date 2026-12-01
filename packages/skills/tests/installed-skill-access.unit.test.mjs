@@ -206,6 +206,7 @@ test('placing skills replaces the target with copies and drops links', async (t)
     async () => {
       const second = join(workspace, 'other-placement');
       await placeSkills(second, await enabledSkills(workspace));
+      await placedNames(second, ['hh-goal', 'notes']);
       assert.deepEqual(await readdir(join(second, 'notes')), ['SKILL.md']);
     },
   );
