@@ -165,16 +165,12 @@ import UserNotifications
         if let window {
             let companion = appMenu.addItem(withTitle: DesktopLanguage.text("桌面伙伴…", "Companion…"), action: #selector(showCompanion), keyEquivalent: "")
             companion.target = window
-            if window.onSettings != nil {
-                let settings = appMenu.addItem(withTitle: DesktopLanguage.text("模型与连接设置…", "Models and Connections…"), action: #selector(openSettings), keyEquivalent: ",")
-                settings.target = window
-            }
         }
         if let updates {
             let check = appMenu.addItem(withTitle: DesktopLanguage.text("检查更新…", "Check for Updates…"), action: #selector(DesktopUpdates.checkManually), keyEquivalent: "")
             check.target = updates
         }
-        if updates != nil || window?.onSettings != nil { appMenu.addItem(.separator()) }
+        if updates != nil || window != nil { appMenu.addItem(.separator()) }
         appMenu.addItem(withTitle: DesktopLanguage.text("退出 hi harness", "Quit hi harness"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let fileItem = NSMenuItem()
@@ -367,7 +363,6 @@ import UserNotifications
         developerToolsWindow = nil
     }
     @objc private func showCompanion() { companion.togglePanel() }
-    @objc private func openSettings() { onSettings?() }
     private func cancelAssets() { for task in assetTasks.values { task.cancel() }; assetTasks.removeAll() }
     private func closeImagePreviews() { imagePreviews.forEach { $0.close() }; imagePreviews.removeAll() }
     func notifyLanguageRestartFailed() {
