@@ -948,7 +948,13 @@ export function ChatView({
     localDrafts.set('', emptyComposerDraft);
   }, [draftKey, drafts, localDrafts]);
   const requestRef = useRef(initialDraft);
-  requestRef.current = initialDraft;
+  const lastIncomingRequest = useRef(initialDraft);
+  useLayoutEffect(() => {
+    // Only a new request from the caller can replace the one consumed locally.
+    if (lastIncomingRequest.current === initialDraft) return;
+    lastIncomingRequest.current = initialDraft;
+    requestRef.current = initialDraft;
+  }, [initialDraft]);
   function changeRequest(next?: MainDraftRequest) {
     const previous = requestRef.current;
     if (previous) {
@@ -963,8 +969,10 @@ export function ChatView({
       changeRequest(request.conversationId ? undefined : { ...request, submitId: undefined });
   }
   function setDraft(text: string) {
+    const current = readDraft();
+    if (text === current.text) return;
     invalidatePendingSubmit();
-    drafts.set(key, { ...readDraft(), text });
+    drafts.set(key, { ...current, text });
   }
   function setAttachments(update: (previous: Attachment[]) => Attachment[]) {
     invalidatePendingSubmit();
@@ -1872,12 +1880,13 @@ export function ChatView({
       const latestDraft = readDraft();
       if (chatRef.current?.conversationId !== chat.conversationId) return;
       if (
+        stopRequested.current ||
+        selectionPending.current ||
         latestDraft !== composer ||
         pendingInput.current !== submission ||
         (clientMessageId && requestRef.current?.submitId !== clientMessageId)
       ) {
         if (pendingInput.current === submission) pendingInput.current = undefined;
-        if (!clientMessageId) setError(t('desktop.chat.draftChangedBeforeSend'));
         return;
       }
       if (clientMessageId) submittedDraft.current = clientMessageId;
@@ -1899,8 +1908,7 @@ export function ChatView({
       ]);
       shownId = submittedId;
       drafts.set(key, emptyComposerDraft);
-      if (requestRef.current === initialDraft && initialDraft?.conversationId === draftKey)
-        changeRequest();
+      if (requestRef.current?.expectedDraft === composer) changeRequest();
       sessionRefs.clear();
       setQuote(undefined);
       pendingInput.current = undefined;
@@ -1929,10 +1937,13 @@ export function ChatView({
       if (mounted.current && version === viewVersion.current) {
         const code = cause instanceof Error ? cause.message : '';
         const detail = Object.hasOwn(deliveryErrors, code) ? deliveryErrors[code] : undefined;
-        if (!shownId && pendingInput.current === submission) pendingInput.current = undefined;
-        if (!shownId && clientMessageId && requestRef.current?.submitId === clientMessageId)
-          invalidatePendingSubmit();
-        if (shownId) {
+        if (!shownId) {
+          if (pendingInput.current !== submission) return;
+          pendingInput.current = undefined;
+          if (clientMessageId && requestRef.current?.submitId === clientMessageId)
+            invalidatePendingSubmit();
+          if (readDraft() !== composer) return;
+        } else {
           setSubmittedMessages((previous) =>
             previous.map((item) =>
               item.clientMessageId === shownId
@@ -1944,7 +1955,7 @@ export function ChatView({
         setError(
           shownId
             ? (detail ?? t('desktop.chat.deliveryUnconfirmedNoRetry'))
-            : t('desktop.chat.prepareSendFailed'),
+            : t('desktop.chat.failed'),
         );
         subscription.current?.refresh();
       }
@@ -1961,6 +1972,7 @@ export function ChatView({
       !hidden &&
       !composingText &&
       !switching &&
+      !stopping &&
       !cardInputLocked &&
       draftKey &&
       request?.conversationId === draftKey &&
@@ -1974,6 +1986,7 @@ export function ChatView({
     composer,
     composingText,
     switching,
+    stopping,
     cardInputLocked,
     profiles,
     refreshing,

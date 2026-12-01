@@ -53,8 +53,6 @@ window.pickerTest = {
           agentName: 'Fixture',
           harnessRevision: 0,
           modelSettingsRevision: 0,
-          initialDraft: { text: '' },
-          onDraftConsumed() {},
           onOpenSettings() {},
           initialChat: base,
           hidden: true,
