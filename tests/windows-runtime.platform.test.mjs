@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { copyFile, mkdir, mkdtemp, readFile, rm, rmdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -23,6 +24,66 @@ test('the native development service keeps its scope when its port changes', () 
 });
 
 const gate = resolve('apps/desktop/dev/windows-worker-gate.mjs');
+
+test('the installed Windows proxy forwards desktop Runtime and grouped task requests', async (t) => {
+  const start = async (handler) => {
+    const server = createServer(handler).listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    t.after(() => new Promise((resolve) => server.close(resolve)));
+    return 'http://127.0.0.1:' + server.address().port;
+  };
+  const gateway = await start((request, response) => {
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ route: request.url, method: request.method }));
+  });
+  const accounts = desktopAccounts({ url: gateway, token: 'gateway' }, 'workspace', {
+    requiresLogin: true,
+  });
+  const origin = await start((request, response) =>
+    accounts.handler(
+      () => origin,
+      () => {},
+      true,
+    )(request, response, () => response.end()),
+  );
+  const identity = {
+    token: randomBytes(32).toString('base64url'),
+    agentId: 'default',
+    local: false,
+  };
+  const json = JSON.stringify(identity);
+  const headers = {
+    cookie: 'hh_desktop_session=' + Buffer.from(json).toString('base64url'),
+    'x-hh-identity': createHash('sha256').update(json).digest('hex'),
+  };
+  for (const [method, route] of [
+    ['GET', '/v1/runtime-profiles?kind=codex&view=main'],
+    ['GET', '/v1/runtime-profiles?view=main&profileId=pi'],
+    ['POST', '/v1/runtime-profiles/codex/default-connection'],
+    ['GET', '/v1/tasks/counts'],
+    ['GET', '/v1/tasks?limit=20&worker=agent&section=unfinished'],
+    ['GET', '/v1/tasks?limit=20&worker=agent&section=done'],
+    ['GET', '/v1/tasks?limit=20&worker=human&section=closed&cursor=page%3D'],
+    ['GET', '/v1/tasks?limit=20&view=needs_me&section=unfinished'],
+    ['GET', '/v1/tasks/task-id'],
+  ]) {
+    const response = await fetch(origin + '/hh-api' + route, {
+      method,
+      headers: { ...headers, 'content-type': 'application/json' },
+      ...(method === 'POST' ? { body: JSON.stringify({ retry: true }) } : {}),
+    });
+    assert.equal(response.status, 200, route);
+    assert.deepEqual(await response.json(), { route, method });
+  }
+  for (const route of [
+    '/v1/runtime-profiles?profileId=pi',
+    '/v1/tasks?limit=20&section=unknown',
+    '/v1/tasks?limit=20&view=needs_me&worker=agent',
+  ]) {
+    const rejected = await fetch(origin + '/hh-api' + route, { headers });
+    assert.equal(rejected.status, 403, route);
+  }
+});
 test(
   'installed Windows pipe stays available after a Codex worker restart',
   {
@@ -98,7 +159,7 @@ test(
   },
   async (t) => {
     const scope = randomBytes(32).toString('hex');
-    const expected = join(process.env.LOCALAPPDATA, 'HH-Development', 'workspaces', scope);
+    const expected = join(process.env.LOCALAPPDATA, 'hiharness-Development', 'workspaces', scope);
     t.after(() => rmdir(expected));
     const host = resolve(
       'apps/desktop/native-windows/HH.Desktop.Windows/bin/Release/net10.0-windows10.0.19041.0/win-x64/HH.Desktop.Windows.exe',

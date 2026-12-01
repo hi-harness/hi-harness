@@ -27,12 +27,15 @@ if (current && windows) {
   )
     throw new Error('Destination already exists and is not a Desktop build: ' + destination);
 } else if (current) {
+  const { distribution } = await import('../dev/distribution.mjs');
+  const { macOSAppIdentity } = await import('./macos-distribution.mjs');
+  const clientId = macOSAppIdentity(distribution.package, false).bundleIdentifier + '.client';
   const id = spawnSync(
     '/usr/bin/plutil',
     ['-extract', 'CFBundleIdentifier', 'raw', join(destination, 'Contents/Info.plist')],
     { encoding: 'utf8' },
   );
-  if (!current.isDirectory() || id.status !== 0 || id.stdout.trim() !== 'dev.hh.desktop.client')
+  if (!current.isDirectory() || id.status !== 0 || id.stdout.trim() !== clientId)
     throw Error('Destination already exists and is not a standalone Desktop build: ' + destination);
 }
 const stage = await mkdtemp(join(dirname(destination), '.hh-desktop-'));

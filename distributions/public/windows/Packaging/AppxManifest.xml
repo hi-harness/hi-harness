@@ -12,7 +12,7 @@
     <Logo>Assets\StoreLogo.png</Logo>
     <virtualization:FileSystemWriteVirtualization>
       <virtualization:ExcludedDirectories>
-        <virtualization:ExcludedDirectory>$(KnownFolder:LocalAppData)\HH\workspaces</virtualization:ExcludedDirectory>
+        <virtualization:ExcludedDirectory>$(KnownFolder:LocalAppData)\hiharness\workspaces</virtualization:ExcludedDirectory>
       </virtualization:ExcludedDirectories>
     </virtualization:FileSystemWriteVirtualization>
   </Properties>
@@ -22,7 +22,7 @@
     <Application Id="HH" Executable="HH.Desktop.Windows.exe" EntryPoint="Windows.FullTrustApplication">
       <uap:VisualElements DisplayName="hi harness" Description="hi harness" BackgroundColor="transparent"
                           Square150x150Logo="Assets\Square150.png" Square44x44Logo="Assets\Square44.png" />
-      <Extensions><uap:Extension Category="windows.protocol"><uap:Protocol Name="hiharness"><uap:DisplayName>hi harness</uap:DisplayName></uap:Protocol></uap:Extension></Extensions>
+      <Extensions><uap:Extension Category="windows.protocol"><uap:Protocol Name="hiharness-public"><uap:DisplayName>hi harness</uap:DisplayName></uap:Protocol></uap:Extension></Extensions>
     </Application>
   </Applications>
   <Capabilities><uap3:Capability Name="userNotificationListener"/><rescap:Capability Name="runFullTrust"/><rescap:Capability Name="unvirtualizedResources"/></Capabilities>

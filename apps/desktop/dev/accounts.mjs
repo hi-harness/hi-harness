@@ -354,7 +354,7 @@ export function desktopAccounts(
                 );
           const tasksRoute =
             request.method === 'GET'
-              ? /^\/v1\/tasks\?limit=(?:[1-9][0-9]?|100)(?:&worker=(?:human|agent))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?$/.test(
+              ? /^\/v1\/tasks(?:\/[a-zA-Z0-9_-]+|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)$/.test(
                   target,
                 )
               : /^\/v1\/tasks\/[a-zA-Z0-9_-]+\/(?:complete|confirm|state)$/.test(target);
@@ -362,6 +362,13 @@ export function desktopAccounts(
             /^\/v1\/(?:memory-store\/(?:status|embedding\/settings|graph\/(?:retry|settings))|memories(?:\/(?:graph|list)|\/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:\/(?:delete|conflicts))?)?|chat\/memory-documents(?:\/generation-config|\/similar\?[^#]+|\?[^#]+|\/[A-Za-z0-9._:%-]+(?:\/(?:update|delete))?)?)$/.test(
               target,
             );
+          const runtimeProfileRoute =
+            (request.method === 'GET' &&
+              /^\/v1\/runtime-profiles(?:\?(?:kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?|view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)|\/[a-zA-Z0-9_-]+\/(?:models|sidechat-permission))?$/.test(
+                target,
+              )) ||
+            (request.method === 'POST' &&
+              target === '/v1/runtime-profiles/codex/default-connection');
           const modelUsageRoute =
             (request.method === 'POST' &&
               ['/v1/model-usage/operations', '/v1/model-usage/prompt-settings'].includes(target)) ||
@@ -373,7 +380,8 @@ export function desktopAccounts(
             !memoryRoute &&
             !activityRoute &&
             !modelUsageRoute &&
-            !/^\/v1\/(outputs\/(?:settings|review-models)|debug\/traces|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke))|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|runtime-profiles(?:\/[a-zA-Z0-9_-]+\/(?:models|sidechat-permission)|\?kind=(?:pi|codex|openclaw|opencode|claude-code))?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/storage-version|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions\/create|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
+            !runtimeProfileRoute &&
+            !/^\/v1\/(outputs\/(?:settings|review-models)|debug\/traces|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke))|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/storage-version|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions\/create|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|edit-draft|attention|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
               target,
             )
           )

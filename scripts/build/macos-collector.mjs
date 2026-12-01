@@ -3,13 +3,18 @@ import { spawnSync } from 'node:child_process';
 import { resolve, join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { root } from '../dev/workspaces.mjs';
-import { nativeBuild, editionSource } from './macos-distribution.mjs';
+import { distribution } from '../dev/distribution.mjs';
+import { macOSAppIdentity, nativeBuild, editionSource } from './macos-distribution.mjs';
 
 const [destination, identity, mode, devMode, webDirectory] = process.argv.slice(2);
 const web = resolve(webDirectory ?? join(root, 'apps/desktop/dist/web'));
 const development = mode === '--development';
+const collectorIdentifier =
+  (development ? 'dev.hh.runtime-development' : 'dev.hh.collector') +
+  (distribution.package === '@hh/distribution-public' ? '.public' : '');
 const devServer = devMode === '--dev-server';
 const standalone = devMode === '--client';
+const edition = macOSAppIdentity(distribution.package, false);
 if (
   process.platform !== 'darwin' ||
   !destination ||
@@ -73,7 +78,8 @@ await mkdir(join(contents, 'MacOS'), { recursive: true });
 await writeFile(
   join(contents, 'Info.plist'),
   `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>${standalone ? 'dev.hh.desktop.client' : development ? 'dev.hh.runtime-development' : 'dev.hh.collector'}</string><key>CFBundleName</key><string>${standalone ? 'hi harness Desktop' : 'hi harness Collector'}</string>
+<key>CFBundleIdentifier</key><string>${standalone ? edition.bundleIdentifier + '.client' : collectorIdentifier}</string><key>CFBundleName</key><string>${standalone ? 'hi harness Desktop' : 'hi harness Collector'}</string>
+<key>HHDataDirectoryName</key><string>${edition.dataDirectoryName} Desktop</string>
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/>
 <key>CFBundleIconFile</key><string>HH</string>

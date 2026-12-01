@@ -21,7 +21,7 @@ import { dedupePackagedResources } from './dedupe-packaged-resources.mjs';
 import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
 import { signMacOSCode } from './macos-sign.mjs';
-import { nativeBuild } from './macos-distribution.mjs';
+import { macOSAppIdentity, nativeBuild } from './macos-distribution.mjs';
 
 // A production dependency deployment, never a copy of the checkout or a user's data directory.
 const args = process.argv.slice(2);
@@ -66,7 +66,10 @@ if (
   (!releaseConfig.manifestURL || new URL(releaseConfig.manifestURL).protocol !== 'https:')
 )
   throw new Error('Configure the HTTPS manifestURL before packaging hi harness');
-const appName = testVersion ? 'hi harness sit' : 'hi harness';
+const { appName, bundleIdentifier, dataDirectoryName, artifactPrefix } = macOSAppIdentity(
+  distribution.package,
+  Boolean(testVersion),
+);
 const displayVersion = testVersion ?? previewVersion ?? version;
 const parsedVersion =
   typeof version === 'string' &&
@@ -147,9 +150,10 @@ await writeFile(
   `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>${testVersion ? 'dev.hh.desktop.sit' : 'dev.hh.desktop'}</string>
+<key>CFBundleIdentifier</key><string>${bundleIdentifier}</string>
+<key>HHDataDirectoryName</key><string>${dataDirectoryName}</string>
 <key>CFBundleName</key><string>${appName}</string><key>CFBundleDisplayName</key><string>${appName}</string>
-<key>CFBundleAlternateNames</key><array><string>${testVersion ? 'hh sit' : 'hh'}</string></array>
+${distribution.package === '@hh/distribution-public' ? '' : `<key>CFBundleAlternateNames</key><array><string>${testVersion ? 'hh sit' : 'hh'}</string></array>`}
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>${build}</string><key>CFBundleShortVersionString</key><string>${shortVersion}</string>
 <key>CFBundleGetInfoString</key><string>${displayVersion}</string>
@@ -168,6 +172,7 @@ await writeFile(
       ...buildInfo,
       ...toolInfo,
       version: displayVersion,
+      bundleIdentifier,
       architecture: 'arm64',
       node: process.version,
     },
@@ -249,7 +254,7 @@ await mkdir(volume);
 run('/usr/bin/ditto', [app, join(volume, appName + '.app')]);
 await symlink('/Applications', join(volume, 'Applications'));
 await cp(join(root, distribution.macInstallGuide), join(volume, '安装说明.md'));
-const filename = `HH-${displayVersion}-arm64.dmg`;
+const filename = `${artifactPrefix}-${displayVersion}-arm64.dmg`;
 const dmg = join(output, filename);
 // Copy only after the container signature has been verified.
 const stagedDmg = join(stage, filename);

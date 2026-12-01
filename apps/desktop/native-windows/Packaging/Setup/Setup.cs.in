@@ -49,11 +49,15 @@ internal class Setup {
             case "setup.publisherUntrusted":
                 return T("Windows 无法验证安装包的签名或证书信任链。请核对安装包和设备信任配置。","Windows could not verify the package signature or its trust chain. Check the installer and device trust configuration.");
             case "setup.appInUse":
-                return T("hi harness 正在运行。单击「退出应用并安装」继续。","hi harness is running. Click Quit and install to continue.");
+                return T("hi harness 正在运行，单击「退出应用并安装」继续。","hi harness is running. Click Quit and install to continue.");
             case "setup.quitUnavailable":
                 return T("此版本需要从系统托盘退出 hi harness，再单击按钮继续。","Quit this version of hi harness from the system tray, then click the button again.");
             case "setup.quitTimedOut":
                 return T("仍在等待 hi harness 退出。请从系统托盘退出后重试。","hi harness is still running. Quit it from the system tray and try again.");
+            case "setup.launch":
+                return T("启动 hi harness","Launch hi harness");
+            case "setup.launchFailed":
+                return T("安装完成。未能启动 hi harness，请从开始菜单打开。","Installation complete. Couldn't launch hi harness. Open it from Start.");
             default: throw new ArgumentOutOfRangeException("key");
         }
     }
@@ -214,7 +218,7 @@ internal class Setup {
             "$p=Get-AppxPackage -Name {{PACKAGE_ID}} | Where-Object { $_.Publisher -eq $env:HH_SETUP_PUBLISHER -and $_.Version -eq '{{VERSION}}' }; " +
             "if ($null -eq $p -or $p.Status -ne 'Ok') { exit 1 }; " +
             "$desktop=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory); " +
-            "if (!$desktop) { exit 1 }; $path=Join-Path $desktop 'hi harness.lnk'; " +
+            "if (!$desktop) { exit 1 }; $name=if ($p.Name -eq 'HH.Desktop.Public') { 'hiharness.lnk' } else { 'hi harness.lnk' }; $path=Join-Path $desktop $name; " +
             "$shell=New-Object -ComObject WScript.Shell; $link=$shell.CreateShortcut($path); " +
             "$target=Join-Path $env:windir 'explorer.exe'; $launch='shell:AppsFolder\\' + $p.PackageFamilyName + '!HH'; " +
             "if ((Test-Path -LiteralPath $path) -and ($link.TargetPath -ne $target -or $link.Arguments -ne $launch)) { exit 1 }; " +
@@ -307,6 +311,26 @@ internal class Setup {
             ScheduleCleanup(temp);
         }
     }
+    static bool LaunchInstalledApp() {
+        string cmd = "$ErrorActionPreference='Stop'; try { " +
+            "$p=Get-AppxPackage -Name {{PACKAGE_ID}} | Where-Object { $_.Publisher -eq $env:HH_SETUP_PUBLISHER -and $_.Version -eq '{{VERSION}}' }; " +
+            "if ($null -eq $p -or $p.Status -ne 'Ok') { exit 1 }; " +
+            "$launch='shell:AppsFolder\\' + $p.PackageFamilyName + '!HH'; " +
+            "Start-Process -FilePath (Join-Path $env:windir 'explorer.exe') -ArgumentList $launch; exit 0 } " +
+            "catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+        var start = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive -Command \"" + cmd + "\"") {
+            UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory
+        };
+        start.EnvironmentVariables["HH_SETUP_PUBLISHER"] = PublisherSubject;
+        try {
+            using (var process = Process.Start(start)) {
+                process.WaitForExit();
+                return process.ExitCode == 0;
+            }
+        } catch (System.ComponentModel.Win32Exception) {
+            return false;
+        }
+    }
     [STAThread] static int Main(string[] args) {
         bool passive = args.Length==1 && args[0]=="/passive";
         if(args.Length!=0 && !passive) return 2;
@@ -318,15 +342,26 @@ internal class Setup {
         var progress = new ProgressBar { Left=20,Top=75,Width=430,Height=16,Style=ProgressBarStyle.Marquee,Visible=false };
         var button = new Button { Left=280,Top=102,Width=170,Height=30,Text=T("安装","Install") };
         var elapsed = new Label { Left=label.Left,Top=110,Width=button.Left-label.Left-12,Height=24,Visible=false };
+        var launch = new CheckBox { Left=label.Left,Top=button.Top,Width=elapsed.Width,Height=button.Height,Text=Text("setup.launch"),Checked=true,Visible=false };
         var clock = new Stopwatch();
         var timer = new System.Windows.Forms.Timer { Interval=1000 };
         timer.Tick += (sender, eventArgs) => elapsed.Text=T("已用时间 ","Elapsed ") + clock.Elapsed.ToString(@"mm\:ss");
-        form.Controls.AddRange(new Control[] {label,progress,elapsed,button});
+        form.Controls.AddRange(new Control[] {label,progress,elapsed,launch,button});
         form.AcceptButton=button;
         bool busy=false,done=false,offerQuit=false;
         form.FormClosing += delegate(object sender,FormClosingEventArgs e) {e.Cancel=busy;};
         button.Click += async delegate {
-            if(done) {form.Close();return;}
+            if(done) {
+                if (launch.Checked) {
+                    busy=true;button.Enabled=false;launch.Enabled=false;
+                    bool started=await Task.Run((Func<bool>)LaunchInstalledApp);
+                    busy=false;
+                    if (!started)
+                        MessageBox.Show(form,Text("setup.launchFailed"),Title,MessageBoxButtons.OK,MessageBoxIcon.Warning);
+                }
+                form.Close();
+                return;
+            }
             busy=true;button.Enabled=false;progress.Visible=true;
             elapsed.Text=T("已用时间 00:00","Elapsed 00:00");
             elapsed.Visible=true;clock.Restart();timer.Start();
@@ -347,7 +382,7 @@ internal class Setup {
                 label.Text=shortcut
                     ? T("安装完成。可通过桌面快捷方式启动 hi harness。","Installation complete. Open hi harness from its desktop shortcut.")
                     : T("安装完成。未能创建桌面快捷方式，可从开始菜单启动 hi harness。","Installation complete. The desktop shortcut couldn't be created. Open hi harness from Start.");
-                done=true;button.Text=T("完成","Done");
+                done=true;button.Text=T("完成","Done");launch.Visible=true;
             } catch(AppRunningException ex) {
                 offerQuit=true;
                 label.Text=ex.Message;

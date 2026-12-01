@@ -257,8 +257,11 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         if index == nil && connectionIndex == nil, let resources = Bundle.main.resourceURL,
            FileManager.default.fileExists(atPath: resources.appendingPathComponent("app/dist/desktop.js").path) {
             let override = CommandLine.arguments.firstIndex(of: "--data-directory").flatMap { CommandLine.arguments.count > $0 + 1 ? CommandLine.arguments[$0 + 1] : nil }
-            let appName = Bundle.main.bundleIdentifier == "dev.hh.desktop.sit" ? "HH SIT" : "HH"
-            let directory = override.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(appName)")
+            guard let name = Bundle.main.object(forInfoDictionaryKey: "HHDataDirectoryName") as? String, !name.isEmpty else {
+                NSLog("Missing HHDataDirectoryName in installed desktop bundle")
+                exit(1)
+            }
+            let directory = override.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(name)")
             app.setActivationPolicy(.regular)
             DeviceEnvironmentSnapshot.publish(to: directory.appendingPathComponent(".runtime/desktop-environment.json"))
             let controller = InstalledApplication(resources: resources, directory: directory); installed = controller
@@ -302,8 +305,9 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                         ? defaults.string(forKey: "runtimeConnectionDirectory") : nil
                     let selectedDirectory = override ?? savedDirectory
                     if let selectedDirectory, !selectedDirectory.hasPrefix("/") { throw CollectorError.invalidConfig }
+                    let appData = Bundle.main.object(forInfoDictionaryKey: "HHDataDirectoryName") as? String ?? "HH Desktop"
                     let directory = selectedDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
-                        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/HH Desktop/connections")
+                        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(appData)/connections")
                     config = try connection.configuration(in: directory)
                     defaults.set(selectedDirectory, forKey: "runtimeConnectionDirectory")
                     capture = capture && connection.connectionId != nil
