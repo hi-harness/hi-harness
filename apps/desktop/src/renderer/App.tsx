@@ -1501,6 +1501,7 @@ function PersonalAgentApp({
               onChanged={() => setModelSettingsRevision((value) => value + 1)}
             />
           </div>
+          {featureOptions('settings.models')}
           <DecisionSettingsPanel />
         </section>
       )}

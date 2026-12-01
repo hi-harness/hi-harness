@@ -13,9 +13,9 @@ export function withMemoryRead(
   local: () => Pick<MemoryService, 'get'> | undefined,
 ): ToolService {
   return {
-    async list(context, runId) {
+    async list(context, runId, catalog) {
       return [
-        ...(await remote.list(context, runId)).filter((x) => x.name !== 'memory_get'),
+        ...(await remote.list(context, runId, catalog)).filter((x) => x.name !== 'memory_get'),
         {
           name: 'memory_get',
           description:

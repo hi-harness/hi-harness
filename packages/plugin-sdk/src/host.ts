@@ -77,6 +77,7 @@ interface Instance {
   tools: Array<{
     definition: ToolDefinition;
     handle: (call: ToolInvocation) => Promise<JsonValue>;
+    available?: () => Promise<boolean>;
   }>;
   outputs: import('@hh/contracts').OutputChannel[];
   prompts: Array<Parameters<PluginHostContext['prompts']['transform']>[0]>;
@@ -97,6 +98,7 @@ const capabilities: readonly PluginCapability[] = [
   'storage:read',
   'storage:write',
   'storage:intercept',
+  'secrets:manage',
 ];
 const registry = 'plugin_registry_v1';
 const key = (context: RequestContext) => dataScopeKey(context.scope);
@@ -242,21 +244,36 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       permit(entry, capability, registration);
     }
     const manifest = entry.registration.definition.manifest;
+    function secrets() {
+      granted('secrets:manage');
+      if (!deps.secrets)
+        throw new ApplicationError('unavailable', 'Plugin secret store unavailable');
+      return deps.secrets(caller(entry), manifest.id);
+    }
     const api: PluginHostContext = {
+      secrets: {
+        read: (ref) => secrets().read(ref),
+        write: (ref, value) => secrets().write(ref, value),
+        delete: (ref) => secrets().delete(ref),
+      },
       get request() {
         return freeze(structuredClone(caller(entry)));
       },
       config: freeze(structuredClone(entry.settings.config)),
       signal: entry.abort.signal,
       tools: {
-        register(definition, handle) {
+        register(definition, handle, available) {
           granted('tools:register', true);
           if (
             !/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(definition.name) ||
             entry.tools.some((tool) => tool.definition.name === definition.name)
           )
             throw new ApplicationError('invalid_request', 'Invalid or duplicate plugin tool');
-          entry.tools.push({ definition: freeze(structuredClone(definition)), handle });
+          entry.tools.push({
+            definition: freeze(structuredClone(definition)),
+            handle,
+            ...(available ? { available } : {}),
+          });
         },
       },
       outputs: {
@@ -634,11 +651,24 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       );
     },
     tools: {
-      async list(context) {
+      async list(context, _runId, catalog) {
         await initialize(context);
-        return active(context, 'tools:register')
-          .flatMap((entry) => entry.tools.map((tool) => structuredClone(tool.definition)))
-          .sort((a, b) => a.name.localeCompare(b.name));
+        const tools = active(context, 'tools:register').flatMap((entry) =>
+          entry.tools.map((tool) => ({ entry, tool })),
+        );
+        const listed = await Promise.all(
+          tools.map(async ({ entry, tool }) => {
+            const available = tool.available;
+            if (
+              catalog !== 'registered' &&
+              available &&
+              !(await invoke(context, () => tracked(entry, available)))
+            )
+              return [];
+            return [structuredClone(tool.definition)];
+          }),
+        );
+        return listed.flat().sort((a, b) => a.name.localeCompare(b.name));
       },
       async invoke(context, call) {
         await initialize(context);
@@ -653,6 +683,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         return invoke(context, () =>
           tracked(entry, async () => {
             try {
+              if (tool.available && !(await tool.available()))
+                throw new ApplicationError('unavailable', 'Plugin tool is not configured');
               return {
                 callId: call.callId,
                 isError: false,

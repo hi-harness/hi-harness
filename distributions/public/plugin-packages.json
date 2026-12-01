@@ -39,6 +39,18 @@
       "manifest": "manifest"
     },
     {
+      "module": "@hh/model-openai-images",
+      "export": "imagePlugin",
+      "grants": [
+        "http:register",
+        "storage:read",
+        "storage:write",
+        "secrets:manage",
+        "tools:register"
+      ],
+      "defaults": { "enabled": true }
+    },
+    {
       "module": "@hh/plugin-devtools",
       "export": "devtoolsPlugin",
       "grants": [

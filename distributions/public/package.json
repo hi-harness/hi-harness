@@ -21,6 +21,7 @@
     "@hh/decision-jev": "workspace:*",
     "@hh/channel-macos-notifications": "workspace:*",
     "@hh/channel-gmail": "workspace:*",
+    "@hh/model-openai-images": "workspace:*",
     "@hh/plugin-devtools": "workspace:*",
     "@hh/decision-openai": "workspace:*",
     "@hh/channel-feishu": "workspace:*",

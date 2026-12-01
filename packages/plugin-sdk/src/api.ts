@@ -71,10 +71,16 @@ export interface PluginHostContext {
   readonly request: RequestContext;
   readonly config: Readonly<Record<string, JsonValue>>;
   readonly signal: AbortSignal;
+  secrets: {
+    read(ref: string): Promise<string | null>;
+    write(ref: string, value: string): Promise<void>;
+    delete(ref: string): Promise<void>;
+  };
   tools: {
     register(
       definition: ToolDefinition,
       handle: (call: ToolInvocation) => Promise<JsonValue>,
+      available?: () => Promise<boolean>,
     ): void;
   };
   /** Uses tools:register grant. Channels are scoped to this activation and disappear on disable. */

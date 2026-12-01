@@ -122,6 +122,9 @@
       "path": "./plugins/extensions/devtools"
     },
     {
+      "path": "./plugins/models/openai-images"
+    },
+    {
       "path": "./plugins/decisions/openai"
     },
     {
