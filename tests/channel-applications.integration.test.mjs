@@ -209,16 +209,24 @@ test('Direct keeps the registered schema and scopes execution to the selected ac
       };
     },
   };
-  const host = createChannelHost({
+  const { assembleIngestion } = await import('../apps/runtime-service/dist/bootstrap/ingestion.js');
+  const ingestion = assembleIngestion(
     storage,
-    ingest: async () => {},
-    channels: [
-      ...['second', 'first'].map((connectionId) => ({ connectionId, principalId: 'one', plugin })),
-      { connectionId: 'separate', principalId: 'two', plugin },
-    ],
-  });
+    {
+      channels: [
+        ...['second', 'first'].map((connectionId) => ({
+          connectionId,
+          principalId: 'one',
+          plugin,
+        })),
+        { connectionId: 'separate', principalId: 'two', plugin },
+      ],
+    },
+    {},
+  );
+  const host = ingestion.channels;
   t.after(async () => {
-    await host.close();
+    await ingestion.close();
     await storage.close();
     await rm(root, { recursive: true, force: true });
   });
@@ -239,10 +247,19 @@ test('Direct keeps the registered schema and scopes execution to the selected ac
     },
   });
   const run = (name, input, who = context) => service.invoke(who, { name, input, callId: 'test' });
+  const mounted = await service.list(context, undefined, 'registered');
+  assert.deepEqual(mounted.at(-1), definition(['first', 'second']));
   assert.deepEqual(
-    (await service.list(context, undefined, 'registered')).at(-1),
-    definition(['first', 'second']),
+    mounted.map((item) => item.name),
+    [
+      'events_search',
+      'connections_discover',
+      'connections_execute',
+      'connections_subscribe',
+      tool.name,
+    ],
   );
+  await ingestion.resume(context);
   await host.connect(context, 'first');
   assert.deepEqual((await service.list(context)).at(-1), definition(['first']));
   assert.deepEqual((await run(tool.name, { key: 'item', connectionId: 'first' })).output, {

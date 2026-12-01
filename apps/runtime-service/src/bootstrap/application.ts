@@ -1181,6 +1181,64 @@ async function startWithProvider(
         };
       },
     );
+    // Restored memory jobs can open the first Harness connection and freeze its tool catalog.
+    if (dependencies.ingestion) {
+      ingestion = assembleIngestion(
+        hookedStorage,
+        dependencies.ingestion,
+        processing.events,
+        registry,
+      );
+    } else {
+      // Installations without a static ingestion file still contribute their application catalogs.
+      const account = config.accounts[0];
+      const scope = config.ingestionScope ?? {
+        tenantId: account?.tenantId ?? 'default',
+        accountId: account?.accountId ?? 'local-user',
+        agentId: 'default',
+      };
+      for (const factory of dependencies.installedPlugins!.channels()) {
+        if (
+          !factory.configurationOptional ||
+          registry.policy(factory.pluginId ?? factory.id)?.enabled === false
+        )
+          continue;
+        try {
+          discoveredDeployments.push(
+            await factory.configure(
+              {},
+              {
+                baseDirectory: config.agent.baseDirectory,
+                dataDirectory: config.storage.dataRoot,
+                request: {
+                  scope,
+                  principalId: scope.accountId,
+                  requestId: randomUUID(),
+                  traceId: randomUUID(),
+                },
+              },
+            ),
+          );
+        } catch {
+          log.warn('channel.installation.unavailable', {
+            pluginId: factory.pluginId ?? factory.id,
+          });
+        }
+      }
+      if (discoveredDeployments.length)
+        ingestion = assembleIngestion(
+          hookedStorage,
+          {
+            deployments: discoveredDeployments,
+            channels: discoveredDeployments.flatMap((d) =>
+              d.registration ? [d.registration] : [],
+            ),
+          },
+          processing.events,
+          registry,
+        );
+    }
+    sourceTools = createSourceToolService(processing.events, ingestion?.channels);
     const taskConfirmations = createTaskConfirmationService(storage, conversations, {
       async afterChange(context, taskId, goalId) {
         if (goalId) void goalWorkspace.refresh(context.scope, goalId);
@@ -2016,65 +2074,9 @@ async function startWithProvider(
     if (dependencies.ingestion) {
       await authorizeLocal(dependencies.ingestion.context);
       await upgradeEventStorage(hookedStorage, dependencies.ingestion.context);
-      ingestion = await assembleIngestion(
-        hookedStorage,
-        dependencies.ingestion,
-        processing.events,
-        registry,
-      );
-      // Raw event memory is independent of Decision/JEV and must start with ingestion.
-      // Keep this loop alive even when an optional plugin or native agent is still pending.
-      if (!storageUpgradePending) memoryProcessing?.resume(dependencies.ingestion.context);
-    } else {
-      // Installations without a static ingestion file still contribute their application catalogs.
-      const account = config.accounts[0];
-      const scope = config.ingestionScope ?? {
-        tenantId: account?.tenantId ?? 'default',
-        accountId: account?.accountId ?? 'local-user',
-        agentId: 'default',
-      };
-      for (const factory of dependencies.installedPlugins!.channels()) {
-        if (
-          !factory.configurationOptional ||
-          registry.policy(factory.pluginId ?? factory.id)?.enabled === false
-        )
-          continue;
-        try {
-          discoveredDeployments.push(
-            await factory.configure(
-              {},
-              {
-                baseDirectory: config.agent.baseDirectory,
-                dataDirectory: config.storage.dataRoot,
-                request: {
-                  scope,
-                  principalId: scope.accountId,
-                  requestId: randomUUID(),
-                  traceId: randomUUID(),
-                },
-              },
-            ),
-          );
-        } catch {
-          log.warn('channel.installation.unavailable', {
-            pluginId: factory.pluginId ?? factory.id,
-          });
-        }
-      }
-      if (discoveredDeployments.length)
-        ingestion = await assembleIngestion(
-          hookedStorage,
-          {
-            deployments: discoveredDeployments,
-            channels: discoveredDeployments.flatMap((d) =>
-              d.registration ? [d.registration] : [],
-            ),
-          },
-          processing.events,
-          registry,
-        );
+      await ingestion!.resume(dependencies.ingestion.context);
+      if (!storageUpgradePending) memoryProcessing.resume(dependencies.ingestion.context);
     }
-    sourceTools = createSourceToolService(processing.events, ingestion?.channels);
     registry.validateConfiguration();
     if (dependencies.diagnosticReporter)
       diagnosticReports = await createDesktopDiagnosticReports(

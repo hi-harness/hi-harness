@@ -154,8 +154,9 @@ export async function startIngestionService(options: IngestionServiceOptions) {
       await goalDefaultSchedules.resume(options.context);
     }
     await upgradeEventStorage(storage, options.context);
-    ingestion = await assembleIngestion(storage, options, processing.events);
+    ingestion = assembleIngestion(storage, options, processing.events);
     sourceTools = createSourceToolService(processing.events, ingestion.channels);
+    await ingestion.resume(options.context);
     await processing.resume(options.context);
     const { events } = processing;
     const { channels } = ingestion;
@@ -216,12 +217,12 @@ export async function startIngestionService(options: IngestionServiceOptions) {
   }
 }
 
-export async function assembleIngestion(
+export function assembleIngestion(
   storage: import('@hh/storage').StorageService,
   options: Pick<
     IngestionServiceOptions,
     'channels' | 'deployments' | 'authorization' | 'pollConnections'
-  > & { context?: RequestContext },
+  >,
   events: EventService,
   registry?: import('@hh/plugin-sdk').PluginRegistry,
 ) {
@@ -297,7 +298,6 @@ export async function assembleIngestion(
     }
     await owner.ready;
   }
-  if (options.context) await resume(options.context);
   return {
     channels,
     resume,
