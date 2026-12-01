@@ -1,6 +1,6 @@
 **English** · [简体中文](README.zh-CN.md)
 
-![hi harness — Your agent, already on it. Xiaohai waves beneath a yellow flower.](docs/assets/readme/hi-harness.png)
+![hi harness — Your agent, already on it. hi bot waves beneath a yellow flower.](docs/assets/readme/hi-harness.png)
 
 Turn Codex, Pi, or OpenClaw into a personal agent that remembers the plan and follows up for you.
 
