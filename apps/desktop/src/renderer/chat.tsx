@@ -1960,6 +1960,7 @@ export function ChatView({
     if (
       !hidden &&
       !composingText &&
+      !switching &&
       !cardInputLocked &&
       draftKey &&
       request?.conversationId === draftKey &&
@@ -1972,6 +1973,7 @@ export function ChatView({
     initialDraft,
     composer,
     composingText,
+    switching,
     cardInputLocked,
     profiles,
     refreshing,

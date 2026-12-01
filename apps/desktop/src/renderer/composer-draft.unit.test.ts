@@ -23,6 +23,15 @@ test('switching conversations preserves independent drafts and sending one clear
   drafts.set('A', a);
   assert.equal(drafts.hasDraftOutside('A'), false);
   assert.equal(drafts.get('B'), emptyComposerDraft);
+  const whitespace = { ...emptyComposerDraft, text: ' \t\n' };
+  drafts.set('B', whitespace);
+  assert.equal(drafts.hasDraftOutside('A'), false);
+  assert.equal(drafts.get('B').text, whitespace.text);
+  drafts.set('C', { ...whitespace, attachments: [attachment] });
+  assert.equal(drafts.hasDraftOutside('A'), true);
+  drafts.set('C', { ...emptyComposerDraft, references: [reference] });
+  assert.equal(drafts.hasDraftOutside('A'), true);
+  drafts.set('C', emptyComposerDraft);
   drafts.set('B', b);
   assert.equal(drafts.hasDraftOutside('A'), true);
   assert.equal(drafts.get('A'), a);
