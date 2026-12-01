@@ -52,7 +52,7 @@ Runtime 选择器打开时立即展示当前页面缓存的目录，并异步查
 
 安装版发现新版后，在侧栏设置上方显示蓝色更新按钮。悬停或键盘聚焦可查看版本号和更新说明。点击后，侧栏和「设置 → 通用 → 版本」同步显示实际下载进度及校验、安装状态。支持 App 内安装的签名包会在校验通过后安装并重启，其他安装包下载后可手动打开。自动提醒及「稍后」行为不变。设置页和应用菜单继续提供手动检查。检查频率与安装包校验见 [发布说明](../../scripts/release/README.md)。
 
-已使用新名称时不处理；目标已存在时不覆盖，保留原路径启动并记录原因。Bundle ID 与 `Application Support/HH` 数据目录不变，继续使用旧版本的账号、配置和历史。这段临时迁移随改名过渡结束移除。
+macOS 公版安装为 `hiharness.app`，默认在 `~/Library/Application Support/hiharness` 下保存配置、账号、Codex Profile、会话和日志。员工版沿用原有应用标识和 `HH` 数据目录。SIT 分别使用 `hiharness-sit` 和 `HH SIT`。安装包按发行版区分应用标识，更新器校验目标标识。旧公版与员工版曾共用 `HH`，因此新公版首次运行会单独初始化。
 
 PC React 界面与 macOS WebView 壳，主导航包含主聊、点子、目标、进展和事项。左下角头像菜单中的「设置」以双栏弹窗承载通用（账号、PA 与记忆）、连接器、Runtime、模型设置、技能、插件和活动记录，插件提供的扩展页面也集中到设置；打开与关闭设置保留当前流程页面及聊天草稿。所有设置分类共用弹窗尺寸，切换到「记忆」时不改变弹窗大小，超出内容在正文区域滚动。设置支持 Escape、点击遮罩关闭与键盘焦点恢复，窄窗口改为横向分类。原有连接、模型等页面 hash 仍可直接打开对应设置分类，插件覆盖页面和连接页签继续在设置内加载。「Runtime」管理执行器连接和主聊 Runtime；「模型设置」管理 Runtime 模型选择、自定义模型及可展开的事件判断配置。主聊与目标会话可在输入框底栏选择模型、打开权限菜单，Runtime 统一从「设置 → Runtime」切换。执行器和 Codex/Pi 会话权限在主聊与所有目标会话统一生效；模型按会话独立生效——创建目标时默认使用主聊当前模型，之后在目标会话底栏或从该目标打开的「设置 → 模型设置」中切换模型仅影响当前目标，不影响主聊和其他目标；从主聊或其他页面打开「设置 → 模型设置」修改主聊模型及后续新建目标的默认模型。主聊通过 client-sdk → Gateway → Runtime Host 连接执行服务，支持文本输出、工具进展、一次审批及停止请求。模型取可用目录中的默认项。目标列表每四秒读取产品服务，详情同步更新任务与进展。列表展示目标和已结束分组，目标详情在窗口中央打开并展示动态时间线。目标详情的「进入会话」直接打开该 Goal 的专属会话并关闭详情弹窗，不往主聊填入草稿或自动发送消息。新建目标表单和目标菜单的编辑操作仍追加草稿到主聊，由用户发送后通过既有 Goal 工具确认。编辑草稿带实际目标编号；目标会话顶部可回看同一目标，详情菜单可打开目标会话及规则、任务和定时。暂停、恢复和确认结束通过版本校验直接保存，结束后仍可查看历史进展及会话。
 
@@ -478,7 +478,7 @@ Windows 安装版支持从聊天打开本地 Pet 导入链接。系统目录选�
 
 Windows 启动时将系统语言和时区写入当前工作区的设备快照，供 Runtime 生成默认回复语言。
 
-Windows 公版安装包把宿主启动阶段和 Runtime 的标准错误写入 `%LOCALAPPDATA%\HH\workspaces\public\runtime.log`，达到 100 MiB 时轮转，最多保留当前文件及最近 19 个归档。同一目录的 `startup-*.log` 按次记录从宿主启动到主界面就绪或启动失败的日志。每次启动时在后台清理最后写入时间超过七天的启动日志。本地诊断 ZIP 按选定时段读取运行日志，在线反馈沿用诊断记录标识和汇总的上传范围。
+Windows 公版安装包把宿主启动阶段和 Runtime 的标准错误写入 `%LOCALAPPDATA%\hiharness\workspaces\public\runtime.log`，达到 100 MiB 时轮转，最多保留当前文件及最近 19 个归档。同一目录的 `startup-*.log` 按次记录从宿主启动到主界面就绪或启动失败的日志。每次启动时在后台清理最后写入时间超过七天的启动日志。本地诊断 ZIP 按选定时段读取运行日志，在线反馈沿用诊断记录标识和汇总的上传范围。
 
 Windows 安装版在首次设置和连接器设置中提供 Ego Lite 一键安装。宿主从官方 CDN 下载安装器，显示下载进度，校验 Authenticode 和发布者身份后启动官方交互式安装器。用户按官方安装器的提示确认，安装完成后可从同一入口打开 Ego Lite 并完成首次设置。Windows 开发壳提供官方下载入口。macOS 使用原有的原生安装流程。
 
@@ -490,7 +490,7 @@ Windows 和 macOS 共用 Runtime 中的钉钉 DWS 登录、账号管理和采集
 
 Windows 原生回归在 x64 Visual Studio 开发者终端运行。完成上述仓库构建后，执行 `dotnet build apps/desktop/native-windows/HH.Desktop.Windows -c Release`，再执行 `node --test tests/windows-runtime.platform.test.mjs`，覆盖首次创建及重开工作区、worker 进程回收和 DPAPI。
 
-默认从本工作区的发行入口启动专用 Node worker。每个工作区在当前用户的 `%LOCALAPPDATA%/HH-Development/workspaces` 下有独立的账号、数据库及资源目录。启动器取得本次 nonce 对应的就绪记录，以其凭据验证回环 Gateway 后再打开本机 4318 端口的开发页面。桌面宿主用 Job Object 监护 worker 及子进程。关闭主窗可从托盘唤回；从托盘退出时先关闭生命管道，让 worker 最多用 10 秒收尾，再回收本代进程。Codex 或本地记忆模型激活时，启动器重启 worker 并保留窗口。worker 意外退出时关闭开发会话。
+默认从本工作区的发行入口启动专用 Node worker。每个工作区在公版的 `%LOCALAPPDATA%/hiharness-Development/workspaces` 或员工版的 `%LOCALAPPDATA%/HH-Development/workspaces` 下有独立的账号、数据库及资源目录。启动器取得本次 nonce 对应的就绪记录，以其凭据验证回环 Gateway 后再打开本机 4318 端口的开发页面。桌面宿主用 Job Object 监护 worker 及子进程。关闭主窗可从托盘唤回；从托盘退出时先关闭生命管道，让 worker 最多用 10 秒收尾，再回收本代进程。Codex 或本地记忆模型激活时，启动器重启 worker 并保留窗口。worker 意外退出时关闭开发会话。
 
 Windows 开发版和安装版的启动握手只在 Node 进程的主线程执行。采集 Worker 线程在已加入 Job Object 的进程内直接启动。
 
@@ -535,7 +535,7 @@ Windows 桌宠使用 WPF 透明置顶窗口。「设置 → 桌宠」可切换�
 
 在开发机验证正式安装流程，可用本机测试发布者及其证书指纹运行 `pnpm package:win:exe --local-candidate`。输出名带 `-LOCAL-TEST.exe`，仅用于已信任测试证书的设备。制品内的 `build-info.json` 记录实际源码分支和提交。
 
-MSIX 将 `%LOCALAPPDATA%\HH\workspaces` 排除在文件系统写入虚拟化之外。这样宿主首次启动时能在该目录下自行创建发行版的工作区目录，设置仅当前用户及 SYSTEM 可访问的 DACL，并在后续启动时复核。若把排除项收窄到发行版子目录本身，Windows 可能先创建继承父目录权限的目录，导致安装版首次启动报 `workspace_permissions_invalid`。
+公版 MSIX 将 `%LOCALAPPDATA%\hiharness\workspaces`、员工版将 `%LOCALAPPDATA%\HH\workspaces` 排除在文件系统写入虚拟化之外。这样宿主首次启动时能在该目录下自行创建发行版的工作区目录，设置仅当前用户及 SYSTEM 可访问的 DACL，并在后续启动时复核。若把排除项收窄到发行版子目录本身，Windows 可能先创建继承父目录权限的目录，导致安装版首次启动报 `workspace_permissions_invalid`。
 
 首登界面按发行构建。默认账号页支持本地注册和登录。发行可以通过桌面包导出的 DesktopPresentation 提供登录和连接视图、账号复查周期及默认模型识别。原生连接器状态查询要求当前账号的提供方与安装包声明一致。
 
