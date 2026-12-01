@@ -141,6 +141,7 @@ export function ConnectionsPanel({
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     async function refresh() {
       try {
         const catalog = await client.connections();
@@ -150,37 +151,49 @@ export function ConnectionsPanel({
           presentation: localizeChannelPresentation(item.presentation, desktopLanguage()),
         }));
         setItems(cache.items);
-        if (
-          installedWindows() &&
-          catalog.some((item) => item.pluginId === notificationSourcePicker()?.pluginId)
-        ) {
-          const status = JSON.parse(
-            (await windowsRequest('windowsNotificationStatus', desktopIdentity() ?? ''))!,
-          );
-          if (stopped) return;
-          cache.device = { state: status.state, selectedApplications: status.count };
-          setDevice(cache.device);
-        }
-        if (
-          nativeDesktop &&
-          catalog.some((item) => item.presentation.deviceCapability === 'system-notifications')
-        ) {
-          const status = await notificationStatus();
-          if (stopped) return;
-          cache.device = {
-            state: notificationDeviceState(status),
-            selectedApplications: status.selectedApplications,
-          };
-          setDevice(cache.device);
-        }
+        failures = 0;
         setCatalogError('');
+        try {
+          if (
+            installedWindows() &&
+            catalog.some((item) => item.pluginId === notificationSourcePicker()?.pluginId)
+          ) {
+            const status = JSON.parse(
+              (await windowsRequest('windowsNotificationStatus', desktopIdentity() ?? ''))!,
+            );
+            if (stopped) return;
+            cache.device = { state: status.state, selectedApplications: status.count };
+            setDevice(cache.device);
+          }
+          if (
+            nativeDesktop &&
+            catalog.some((item) => item.presentation.deviceCapability === 'system-notifications')
+          ) {
+            const status = await notificationStatus();
+            if (stopped) return;
+            cache.device = {
+              state: notificationDeviceState(status),
+              selectedApplications: status.selectedApplications,
+            };
+            setDevice(cache.device);
+          }
+        } catch {
+          if (!stopped) {
+            delete cache.device;
+            setDevice(undefined);
+          }
+        }
       } catch {
-        if (!stopped) setCatalogError(t('settings.connections.couldNotLoadConnectionStatus'));
+        failures++;
+        if (!stopped && (!onboarding || failures >= 2))
+          setCatalogError(t('settings.connections.couldNotLoadConnectionStatus'));
       } finally {
         if (!stopped)
           timer = setTimeout(
             () => void refresh(),
-            authorization.busyId && !authorization.authorizing ? 800 : 4000,
+            (onboarding && failures === 1) || (authorization.busyId && !authorization.authorizing)
+              ? 800
+              : 4000,
           );
       }
     }
@@ -189,11 +202,19 @@ export function ConnectionsPanel({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [authorization.version, authorization.busyId, authorization.authorizing, revision, cache]);
+  }, [
+    authorization.version,
+    authorization.busyId,
+    authorization.authorizing,
+    revision,
+    cache,
+    onboarding,
+  ]);
   useEffect(() => {
     if (!onboarding) return;
     let active = true;
     let retry: ReturnType<typeof setTimeout>;
+    let failures = 0;
     async function load() {
       try {
         const page = await client.channelApplications();
@@ -204,8 +225,9 @@ export function ConnectionsPanel({
         );
       } catch {
         if (!active) return;
-        setSuggestionsFailed(true);
-        retry = setTimeout(load, 4000);
+        failures++;
+        setSuggestionsFailed(failures >= 2);
+        retry = setTimeout(load, failures === 1 ? 800 : 4000);
       }
     }
     void load();
@@ -671,7 +693,7 @@ export function ConnectionsPanel({
         )
       )}
       <div className="channel-account-list">
-        {onboarding && suggestionsFailed && (
+        {onboarding && suggestionsFailed && !catalogError && (
           <button className="pill" onClick={() => setRevision((n) => n + 1)}>
             {t('market.retry')}
           </button>

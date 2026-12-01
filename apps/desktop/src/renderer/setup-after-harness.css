@@ -31,14 +31,6 @@
 .setup-followup-content .auth-title {
   margin-bottom: 16px;
 }
-.setup-followup-content footer {
-  display: flex;
-  align-items: center;
-  flex-direction: column-reverse;
-  justify-content: center;
-  gap: 16px;
-  flex: none;
-}
 .setup-suite .settings-list-entry {
   min-height: 52px;
 }
@@ -98,14 +90,21 @@
   padding: 0;
   min-height: 0;
 }
-.setup-followup-content footer {
-  padding: 10px 0 0;
+html:has(.onboarding .setup-progress) {
+  color-scheme: light;
+  background:
+    radial-gradient(
+      ellipse min(36vw, 360px) min(39vh, 300px) at calc(50% - min(9vw, 100px)) 40%,
+      #eaf3fc,
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse min(38vw, 390px) min(40vh, 320px) at calc(50% + min(9vw, 100px)) 51%,
+      #fff1e4,
+      transparent 100%
+    ),
+    var(--app);
 }
-.setup-followup-content footer .primary {
-  width: 100%;
-  min-height: 42px;
-}
-
 .onboarding:has(.setup-progress) {
   position: relative;
 }
@@ -129,4 +128,120 @@
 }
 .onboarding .setup-followup-scroll {
   flex: 0 1 auto;
+}
+
+/* Keep navigation outside the scrolling list on every setup screen. */
+.onboarding .setup-nav-actions,
+.onboarding .setup-followup-content footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(112px, 44%) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 0;
+  flex: none;
+}
+.onboarding .setup-nav-actions > :first-child {
+  grid-column: 1;
+  justify-self: start;
+}
+.onboarding .setup-nav-actions > .primary,
+.onboarding .setup-followup-content footer > .primary {
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
+  margin: 0;
+}
+.onboarding .setup-nav-actions > :last-child,
+.onboarding .setup-followup-content footer > .account-link {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+.onboarding .setup-nav-actions .primary,
+.onboarding .setup-followup-content footer .primary,
+.onboarding .login-form .auth-submit {
+  min-height: 42px;
+  color: white;
+  background: var(--blue);
+  border-radius: 24px;
+}
+.onboarding .setup-nav-actions .primary:disabled,
+.onboarding .setup-followup-content footer .primary:disabled,
+.onboarding .login-form .auth-submit:disabled {
+  background: var(--hover);
+  color: var(--muted);
+}
+.setup-permission {
+  gap: 10px;
+}
+.permission-icon {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--blue);
+  border-radius: 8px;
+  background: var(--blue-soft);
+}
+.permission-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.setup-permission > small {
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--request-muted);
+}
+.setup-permission .pill {
+  flex: none;
+  font-size: 12px;
+  background: var(--subtle);
+  padding: 6px 10px;
+}
+.setup-suite .channel-account-list:not(:empty) {
+  border: 0;
+  border-radius: 0;
+}
+.setup-suite .channel-account-list .settings-list-entry {
+  padding-inline: 0;
+}
+.setup-suite .channel-account-list .settings-list-row {
+  min-height: 52px;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.setup-suite .channel-account-list .channel-logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+.setup-suite .channel-account-list .channel-logo img {
+  width: 24px;
+  height: 24px;
+}
+.setup-market .detail-panel {
+  background: var(--white);
+}
+.setup-market .detail-head > span {
+  font-size: 20px;
+  font-weight: 650;
+}
+.setup-market-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.setup-market .market-heading {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.setup-market .market-search {
+  flex: 1;
+}
+
+.setup-suite > .decision-model-settings {
+  padding: 0;
+  margin: 0;
+  border: 0;
 }

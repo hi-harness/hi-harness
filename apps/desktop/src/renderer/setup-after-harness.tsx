@@ -1,3 +1,4 @@
+import { Icon } from './components.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { desktopIdentity } from './account-client.js';
 import { WelcomeStory, SetupProgress } from './setup-frame.js';
@@ -68,6 +69,9 @@ function NotificationAccess() {
     <section className="setup-suite">
       <h2>{t('setup.permissionTitle')}</h2>
       <div className="setup-permission">
+        <span className="permission-icon">
+          <Icon name="storage" />
+        </span>
         <div>
           <strong>{t('setup.disk')}</strong>
           <p>{t('setup.readHint')}</p>
@@ -88,6 +92,7 @@ function NotificationAccess() {
         {disk && disk !== 'readable' && (
           <button
             className="pill"
+            aria-label={t('setup.disk') + ' · ' + t('setup.settings')}
             onClick={() => void openNotificationPermissions().catch(() => setError(true))}
           >
             {t('setup.settings')}
@@ -95,6 +100,9 @@ function NotificationAccess() {
         )}
       </div>
       <div className="setup-permission">
+        <span className="permission-icon">
+          <Icon name="bell" />
+        </span>
         <div>
           <strong>{t('setup.alerts')}</strong>
           <p>{t('setup.alertHint')}</p>
@@ -115,6 +123,11 @@ function NotificationAccess() {
         {notifications && !allowed && (
           <button
             className="pill"
+            aria-label={
+              t('setup.alerts') +
+              ' · ' +
+              t(notifications === 'denied' ? 'setup.settings' : 'setup.request')
+            }
             onClick={() =>
               void permission('requestNotificationAuthorization')
                 .then(() => refresh((n) => n + 1))
@@ -156,7 +169,7 @@ function AccessStep({ session }: { session: AccountSessionView }) {
   );
 }
 
-function ModelsStep({ finish }: { finish(): void }) {
+function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; finish(): void }) {
   const [catalog, setCatalog] = useState<{ profileId: string; models: RuntimeModel[] }>();
   const [kind, setKind] = useState('');
   const [choice, setChoice] = useState('');
@@ -173,11 +186,12 @@ function ModelsStep({ finish }: { finish(): void }) {
       setError('');
       const [main, profiles] = await Promise.all([
         client.mainConversation(),
-        client.profiles(undefined, true),
+        client.profiles(undefined, true, preferredProfile || undefined),
       ]);
       const ready = profiles.filter((p) => p.availability === 'ready');
-      const profile = main.runtimeProfileId
-        ? profiles.find((p) => p.profileId === main.runtimeProfileId)
+      const profileId = preferredProfile || main.runtimeProfileId;
+      const profile = profileId
+        ? profiles.find((p) => p.profileId === profileId)
         : (ready.find((p) => p.kind === 'codex') ?? ready[0]);
       if (!profile) throw Error();
       if (!active) return;
@@ -202,7 +216,31 @@ function ModelsStep({ finish }: { finish(): void }) {
     return () => {
       active = false;
     };
-  }, [revision]);
+  }, [revision, preferredProfile]);
+
+  async function skipModels() {
+    if (!preferredProfile) {
+      finish();
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const main = await client.mainConversation();
+      if (main.runtimeProfileId !== preferredProfile) {
+        const saved = await client.selectRuntime(main.conversationId, {
+          profileId: preferredProfile,
+          model: null,
+        });
+        if (saved.profileId !== preferredProfile) throw new Error('runtime_profile_mismatch');
+      }
+      finish();
+    } catch {
+      setError(t('setup.saveFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function saveMain() {
     const model = catalog?.models.find((m) => modelKey(m) === choice);
@@ -279,7 +317,6 @@ function ModelsStep({ finish }: { finish(): void }) {
           )}
         </section>
         <div ref={decision} className="setup-suite">
-          <p>{t('setup.eventHint')}</p>
           <DecisionSettingsPanel
             onboarding
             onChange={() => setDecisionDirty(true)}
@@ -298,7 +335,11 @@ function ModelsStep({ finish }: { finish(): void }) {
         </div>
       </div>
       <footer className="setup-final-actions">
-        <button className="account-link" disabled={busy} onClick={finish}>
+        <button
+          className="account-link"
+          disabled={busy || decisionBusy}
+          onClick={() => void skipModels()}
+        >
           {t('setup.skip')}
         </button>
         <button className="pill primary" disabled={!choice || busy || decisionBusy} onClick={enter}>
@@ -312,10 +353,12 @@ function ModelsStep({ finish }: { finish(): void }) {
 export function SetupAfterHarness({
   session,
   stage,
+  preferredProfile,
   advance,
 }: {
   session: AccountSessionView;
   stage: 'access' | 'models';
+  preferredProfile: string;
   advance(next: 'agent' | 'access' | 'models' | 'guide'): void;
 }) {
   useLaunchContent(true);
@@ -336,7 +379,7 @@ export function SetupAfterHarness({
             <AccessStep session={session} />
           </div>
         ) : (
-          <ModelsStep finish={() => advance('guide')} />
+          <ModelsStep preferredProfile={preferredProfile} finish={() => advance('guide')} />
         )}
         {access && (
           <footer>

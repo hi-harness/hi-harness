@@ -34,6 +34,8 @@ export function OnboardingGate({
 }) {
   const key = onboardingKey(session);
   const [stage, setStage] = useState(() => readOnboarding(localStorage, key));
+  const profileKey = key + ':profile';
+  const preferredProfile = localStorage.getItem(profileKey) ?? '';
   const [reviewLogin, setReviewLogin] = useState(false);
   if (hasSetup(session.account.providerId) && (stage === 'agent' || stage === 'connectors')) {
     const name = desktopAgentName(session.agent);
@@ -58,23 +60,41 @@ export function OnboardingGate({
     );
   }
   function advance(next: 'agent' | 'access' | 'models' | 'guide') {
+    if (next === 'guide') localStorage.removeItem(profileKey);
     localStorage.setItem(key, next);
     setStage(next);
   }
   if (stage === 'access' || stage === 'models')
-    return <SetupAfterHarness session={session} stage={stage} advance={advance} />;
+    return (
+      <SetupAfterHarness
+        session={session}
+        stage={stage}
+        advance={advance}
+        preferredProfile={preferredProfile}
+      />
+    );
   if (stage !== 'agent') return children;
   return (
-    <AgentSelection agentName={desktopAgentName(session.agent)} onEnter={() => advance('access')} />
+    <AgentSelection
+      agentName={desktopAgentName(session.agent)}
+      initialProfile={preferredProfile}
+      onEnter={(profileId) => {
+        if (profileId) localStorage.setItem(profileKey, profileId);
+        else localStorage.removeItem(profileKey);
+        advance('access');
+      }}
+    />
   );
 }
 
 function AgentSelection({
   agentName,
+  initialProfile,
   onEnter,
 }: {
   agentName: string;
-  onEnter(settings?: boolean): void;
+  initialProfile: string;
+  onEnter(profileId?: string): void;
 }) {
   useLaunchContent(true);
   const bridge = useRef(desktopBridge()).current;
@@ -110,7 +130,7 @@ function AgentSelection({
     return () => window.removeEventListener('hh-codex-cli-progress', update);
   }, []);
   const [unverified, setUnverified] = useState<RuntimeKind[]>([]);
-  const [selection, setSelected] = useState<string | typeof codexInstallSelection>('');
+  const [selection, setSelected] = useState<string | typeof codexInstallSelection>(initialProfile);
   const [catalogPending, setCatalogPending] = useState(true);
   const [detectionPending, setDetectionPending] = useState(Boolean(bridge));
   const [codexPending, setCodexPending] = useState(Boolean(bridge));
@@ -348,29 +368,6 @@ function AgentSelection({
     }
   }
 
-  async function enter() {
-    if (actionPending.current || !selected) return;
-    actionPending.current = true;
-    setBusy('enter');
-    setError('');
-    try {
-      const current = await client.mainConversation();
-      if (current.runtimeProfileId !== selected) {
-        const codexProfile = profiles.some((p) => p.profileId === selected && p.kind === 'codex');
-        const saved = await client.selectRuntime(current.conversationId, {
-          profileId: selected,
-          ...(codexProfile ? { model: null } : {}),
-        });
-        if (saved.profileId !== selected) throw new Error('runtime_profile_mismatch');
-      }
-      onEnter();
-    } catch {
-      setError(t('settings.onboarding.theMainChatAgentSelection'));
-    } finally {
-      actionPending.current = false;
-      setBusy('');
-    }
-  }
   return (
     <main className="onboarding onboarding-agent-select">
       <WelcomeStory agentName={agentName} />
@@ -670,18 +667,7 @@ function AgentSelection({
               {error}
             </p>
           )}
-          <button
-            className="pill primary auth-submit"
-            disabled={!!busy || !selected}
-            onClick={() => void enter()}
-          >
-            {busy === 'enter' ? (
-              <LoadingLabel>{t('settings.onboarding.savingSelection')}</LoadingLabel>
-            ) : (
-              t('settings.accountForm.next')
-            )}
-          </button>
-          <div className="setup-help-actions">
+          <footer className="setup-nav-actions">
             <button
               className="account-link"
               disabled={!!busy || loading || (!!codexAction && codexAction !== 'login')}
@@ -689,10 +675,17 @@ function AgentSelection({
             >
               {t('settings.onboarding.checkAgain')}
             </button>
+            <button
+              className="pill primary auth-submit"
+              disabled={!!busy || !selected}
+              onClick={() => onEnter(selected)}
+            >
+              {t('settings.accountForm.next')}
+            </button>
             <button className="account-link" disabled={!!busy} onClick={() => onEnter()}>
               {t('setup.skip')}
             </button>
-          </div>
+          </footer>
         </div>
       </section>
     </main>

@@ -133,7 +133,7 @@
   width: 16px;
   height: 16px;
   border-radius: 50%;
-  border: 1.5px solid var(--line);
+  border: 1.5px solid var(--muted);
   flex: none;
 }
 [role='radio'][aria-checked='true'] .harness-pick-radio,

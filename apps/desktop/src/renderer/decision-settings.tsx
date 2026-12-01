@@ -171,7 +171,13 @@ export function DecisionSettingsPanel({
       <div className="model-settings-header">
         <div>
           <h2>{t('settings.decisionSettings.eventDecisionModel')}</h2>
-          <p>{t('settings.decisionSettings.decideWhetherNewMessagesNeed')}</p>
+          <p>
+            {t(
+              onboarding
+                ? 'setup.eventHint'
+                : 'settings.decisionSettings.decideWhetherNewMessagesNeed',
+            )}
+          </p>
         </div>
       </div>
       {!draft && feedback && (

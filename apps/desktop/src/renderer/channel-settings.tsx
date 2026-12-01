@@ -164,11 +164,15 @@ export function ApplicationPicker({
     <>
       <Drawer
         title={composioOnly ? 'Composio' : t('settings.nav.connections')}
-        className="connector-market"
+        className={composioOnly ? 'connector-market setup-market' : 'connector-market'}
         onClose={onClose}
       >
         <header className="market-heading">
-          <h2>{composioOnly ? 'Composio' : t('market.title')}</h2>
+          {composioOnly ? (
+            <img className="setup-market-logo" src="./composio.svg" alt="" />
+          ) : (
+            <h2>{t('market.title')}</h2>
+          )}
           <label className="market-search">
             <Icon name="search" />
             <input
