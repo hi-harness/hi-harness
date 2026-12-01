@@ -4,7 +4,43 @@ import type { ToolOrigin } from './tool.js';
 import type { AttentionSnapshot } from './attention.js';
 
 /** Output is a delivery intent; business records and Task writes are not output actions. */
+export const outputReasons = [
+  'direct_reply',
+  'mention_needs_reply',
+  'task_followup',
+  'update',
+  'authorized_external',
+] as const;
+export const OutputRecheckSchema = z.strictObject({
+  method: z.literal('source_message_replies'),
+  sourceApp: z.string().min(1).max(256),
+  messageId: z.string().min(1).max(512),
+  eventId: z.string().min(1).max(256).optional(),
+});
+export const OutputActionSchema = z.strictObject({
+  id: z.string().min(1).max(80),
+  text: z.string().trim().min(1).max(4000),
+  action: z.enum(['acknowledge', 'answer', 'deliver', 'complete']),
+  recheck: OutputRecheckSchema.optional(),
+  latestUsefulAt: z.iso.datetime({ offset: true }).optional(),
+});
+export interface OutputReplyEvidence {
+  eligibleReplyIds?: string[];
+  question: { id: string; text: string; sender: string };
+  subsequent: {
+    id: string;
+    text: string;
+    sender: string;
+    self: boolean;
+    replyTo?: string;
+    threadId?: string;
+  }[];
+}
 export interface OutputInput {
+  actions?: z.infer<typeof OutputActionSchema>[];
+  /** Older persisted requests and already running clients may omit the reason. */
+  reason?: (typeof outputReasons)[number];
+  recheck?: z.infer<typeof OutputRecheckSchema>;
   content:
     | { type: 'text'; text: string; purpose?: 'human_task_proposal' }
     | { type: 'questionnaire' | 'form' | 'artifacts'; data: JsonValue }
@@ -54,6 +90,18 @@ export interface OutputDelivery {
   messageId?: string;
 }
 export interface OutputResult {
+  sourceReplyId?: string;
+  actionOutcomes?: { id: string; state: 'answered' | 'expired'; replyId?: string }[];
+  reviewEvidence?: { reference: string; quote: string; factVersion: string };
+  firstNowAt?: string;
+  lastWakeAt?: string;
+  wakeSource?: 'timer' | 'resume' | 'presence';
+  lastPresenceAt?: string;
+  plannedWakeAt?: string;
+  outcomeReport?: { version: number; state: 'accepted' | 'failed'; at: string };
+  writtenAt?: string;
+  desktopAcceptedAt?: string;
+  deferReason?: 'quiet_hours' | 'daily_limit' | 'cooldown';
   requestId: string;
   version: number;
   decision?: OutputDecision;
@@ -112,6 +160,17 @@ export interface OutputGateEvent {
   review_category?: OutputReviewCategory;
   desktop_state?: OutputDelivery['state'];
   desktop_reason?: string;
+  first_now_at?: string;
+  next_review_at?: string;
+  planned_wake_at?: string;
+  actual_wake_at?: string;
+  wake_source?: 'timer' | 'resume' | 'presence';
+  last_presence_at?: string;
+  written_at?: string;
+  desktop_accepted_at?: string;
+  latest_useful_at?: string;
+  action_deadlines?: string[];
+  defer_reason?: 'quiet_hours' | 'daily_limit' | 'cooldown';
 }
 export type OutputGateObserver = (
   context: RequestContext,

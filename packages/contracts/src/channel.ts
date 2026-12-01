@@ -140,6 +140,11 @@ export interface ChannelDiagnostic extends ChannelConnection {
 
 /** 入口协议由 Gateway 注册；来源协议解析/轮询逻辑由具体插件实现。 */
 export interface ChannelAdapter {
+  readOutputReplies?(
+    event: import('./event.js').Event,
+    messageId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<import('./output.js').OutputReplyEvidence | null>;
   capabilities(): ChannelCapabilities;
   start(connection: ChannelConnection): Promise<void>;
   /** 已连接渠道再次连接时，同步本机授权的账号集合。 */

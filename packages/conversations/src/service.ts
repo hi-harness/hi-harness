@@ -2823,6 +2823,20 @@ export function createConversationService(deps: ConversationDependencies): Conve
         });
       });
     },
+    findExternalMessage(context, conversationId, messageKey) {
+      return transaction(context, async (state) => {
+        await requireConversation(state, conversationId);
+        const entry = await state.get(
+          'conversation-external',
+          digest([conversationId, messageKey]),
+        );
+        if (!entry) return null;
+        const message = await state.message(conversationId, entry.messageId);
+        if (!message)
+          throw new ApplicationError('unavailable', 'External message record incomplete');
+        return { messageId: message.messageId, createdAt: message.createdAt };
+      });
+    },
     appendExternalMessage(context, input) {
       identifier(input.messageKey);
       textInput(input.text, 32_000);
