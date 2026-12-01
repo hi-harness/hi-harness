@@ -79,6 +79,9 @@ test('developer setup and enabled project configs are distinguished before openi
   const deployed = await channelPlugin.configure({}, { dataDirectory: root });
   const flow = deployed.bind(context, 'example', 'example-connection').authorization;
   assert.equal((await flow.choices(context)).choices[0].id, 'setup');
+  await flow.select(context, 'setup');
+  const setup = await flow.begin(context, new AbortController().signal);
+  assert.equal(setup.authorizationUrl, 'https://dashboard.composio.dev/~/project/auth-configs');
   required = [];
   assert.equal(await flow.choices(context), undefined);
   const config = {

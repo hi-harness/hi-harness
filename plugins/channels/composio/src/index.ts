@@ -177,8 +177,8 @@ export const channelPlugin: ChannelPluginFactory = {
                   return {
                     status: 'choose',
                     label:
-                      '此应用需要项目管理员在 Composio 中配置或启用授权方式。完成后可继续连接。',
-                    choices: [{ id: 'setup', label: '打开项目授权设置' }],
+                      '请在 hi harness 已关联的 Composio 项目中打开 Auth Configs，为此应用创建或启用授权配置，然后回到这里连接账号。',
+                    choices: [{ id: 'setup', label: '打开 Composio 的 Auth Configs' }],
                   };
                 if (choices.length > 1 && !choices.some((c) => c.id === selectedConfig))
                   return { status: 'choose', label: '选择此项目的授权方式', choices };
@@ -247,7 +247,7 @@ export const channelPlugin: ChannelPluginFactory = {
                 };
                 return {
                   flowId,
-                  authorizationUrl: 'https://platform.composio.dev',
+                  authorizationUrl: 'https://dashboard.composio.dev/~/project/auth-configs',
                   expiresAt: new Date(Date.now() + 600000).toISOString(),
                 };
               }
