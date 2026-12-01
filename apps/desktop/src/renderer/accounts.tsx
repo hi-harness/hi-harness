@@ -113,7 +113,6 @@ export function AccountGate({
   const [status, setStatus] = useState<DesktopAccountStatus>();
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState('');
-  const [storageNotice, setStorageNotice] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
@@ -138,30 +137,6 @@ export function AccountGate({
         if (!active || desktopIdentity() !== identity) return;
         if (initial) {
           rememberIdentity(value);
-          if (value.session && value.canUpgradeChatStorage) {
-            try {
-              await client.setStorageVersion('auto');
-            } catch {
-              if (!active || desktopIdentity() !== value.revision) return;
-              // The migration may have committed even when its final frame was lost.
-              const actual = await client.getStorageVersion().catch((failure: unknown) => {
-                const code = failure instanceof Error ? failure.message : String(failure);
-                if (code === 'identity_changed' || code === 'unauthenticated') throw failure;
-                return undefined;
-              });
-              if (!active || desktopIdentity() !== value.revision) return;
-              if (
-                actual?.eventQueueIndexesReady !== true ||
-                actual.storageResumePending !== false
-              ) {
-                setError(t('settings.storageSpace.eventUpgradeFailed'));
-                return;
-              }
-              if (actual.version === 'old')
-                setStorageNotice(t('settings.storageSpace.startupKeptOld'));
-            }
-            if (!active || desktopIdentity() !== value.revision) return;
-          }
           setStatus(value);
           refreshSession = hasSetup(value.session?.account.providerId);
           if (refreshSession)
@@ -196,20 +171,7 @@ export function AccountGate({
     };
   }, [retry]);
   useLaunchContent(Boolean(error || (status && !status.session)));
-  if (status?.session)
-    return (
-      <>
-        {children(status.session)}
-        {storageNotice && (
-          <div className="toast" role="status">
-            {storageNotice}{' '}
-            <button type="button" onClick={() => setStorageNotice('')}>
-              {t('desktop.chat.close')}
-            </button>
-          </div>
-        )}
-      </>
-    );
+  if (status?.session) return children(status.session);
   if (status && !error) return <SignInForm welcome onBusyChange={setSigningIn} />;
   return (
     <main className="account-welcome">

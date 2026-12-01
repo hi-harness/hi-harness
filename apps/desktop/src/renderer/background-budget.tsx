@@ -28,11 +28,7 @@ export function BackgroundBudgetNotice({
   if (pause.reason !== 'background_budget_exhausted')
     return (
       <p className="background-budget-notice" role="status">
-        {t(
-          pause.reason === 'storage_upgrade_pending'
-            ? 'budget.storagePending'
-            : 'budget.unavailable',
-        )}
+        {t('budget.unavailable')}
       </p>
     );
   const budget = pause.budget;

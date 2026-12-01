@@ -134,26 +134,18 @@ internal sealed class DesktopWindow : Window
     }
     private Window? startupPet;
     private DispatcherTimer? startupAnimation;
-    private System.Windows.Controls.TextBlock startupLabel = null!;
-    private System.Windows.Controls.ProgressBar startupProgress = null!;
 
     private void ShowStartupPet()
     {
         var image = new System.Windows.Controls.Image { Source = Icon, Width = 164, Height = 164 };
         var content = new System.Windows.Controls.StackPanel();
         content.Children.Add(image);
-        startupLabel = new() { Text = PetText("startup.loading"), Foreground = System.Windows.Media.Brushes.White,
-            FontSize = 13, TextWrapping = TextWrapping.Wrap };
-        startupProgress = new() { Maximum = 1, Height = 5, Margin = new Thickness(4, 4, 4, 0),
-            Visibility = Visibility.Collapsed };
-        var caption = new System.Windows.Controls.StackPanel();
-        caption.Children.Add(startupLabel);
-        caption.Children.Add(startupProgress);
         content.Children.Add(new System.Windows.Controls.Border {
             Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(210, 35, 42, 52)),
             CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 4, 12, 4),
             HorizontalAlignment = HorizontalAlignment.Center,
-            Child = caption
+            Child = new System.Windows.Controls.TextBlock { Text = PetText("startup.loading"),
+                Foreground = System.Windows.Media.Brushes.White, FontSize = 13, TextWrapping = TextWrapping.Wrap }
         });
         startupPet = new Window {
             Width = 184, SizeToContent = SizeToContent.Height, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
@@ -179,31 +171,6 @@ internal sealed class DesktopWindow : Window
         }
         startupPet.Show();
         startupAnimation?.Start();
-    }
-
-    internal void ShowStorageProgress(JsonElement frame)
-    {
-        if (closed) return;
-        if (startupPet == null) ShowStartupPet();
-        startupPet!.Width = 330;
-        startupProgress.Visibility = Visibility.Visible;
-        var indexes = frame.GetProperty("phase").GetString() == "indexes";
-        startupProgress.IsIndeterminate = !indexes;
-        if (indexes) {
-            var completed = frame.GetProperty("completed").GetInt32();
-            var total = frame.GetProperty("total").GetInt32();
-            startupProgress.Value = total > 0 ? (double)completed / total : 0;
-            startupLabel.Text = string.Format(PetText(frame.TryGetProperty("kind", out var kind) && kind.GetString() == "events" ? "startup.eventIndexes" : "startup.chatIndexes"),completed,total);
-        } else startupLabel.Text = PetText("startup.chatHistory");
-    }
-
-    internal void EndStorageProgress()
-    {
-        if (startupPet == null) return;
-        if (!starting) { CloseStartupPet(); return; }
-        startupPet.Width = 184;
-        startupLabel.Text = PetText("startup.loading");
-        startupProgress.Visibility = Visibility.Collapsed;
     }
 
     private void CloseStartupPet()

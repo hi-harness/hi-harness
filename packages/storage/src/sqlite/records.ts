@@ -1,15 +1,6 @@
 import { eventQueueQueries } from './event-queues.js';
 import { seedOutputIndex } from './migrations/0029-output-index.js';
 import { conversationRows } from './conversation-rows.js';
-import {
-  conversationIndexNames,
-  createConversationIndex,
-  hasConversationIndexes,
-} from './conversation-indexes.js';
-import {
-  materializeConversationState,
-  restoreConversationAggregate,
-} from './conversation-formats.js';
 import { diagnosticPredicates } from './migrations/0028-diagnostic-time.js';
 import type { ConversationRowQuery, DiagnosticCollection } from '../api.js';
 import { searchEvents } from './event-search.js';
@@ -124,11 +115,6 @@ export async function recordTransaction<T>(
   const touched = new Set<string>();
   const recordKey = (collection: string, id: string) => JSON.stringify([...scope, collection, id]);
   let active = true;
-  let materialized = false;
-  // An empty Agent sharing a legacy database may use rows before the first explicit conversion.
-  let indexesReady: boolean | undefined;
-  const indexHint = (name: string) =>
-    (indexesReady ??= hasConversationIndexes(db)) ? 'INDEXED BY ' + name : '';
   const check = () => {
     if (!active) throw new Error('transaction_closed');
   };
@@ -139,7 +125,7 @@ export async function recordTransaction<T>(
   });
   function load(collection: string, id: string) {
     const key = recordKey(collection, id);
-    const skipCache = materialized || touched.has(key);
+    const skipCache = touched.has(key);
     const cached = skipCache ? undefined : cache.get(key);
     if (cached) {
       const row = db
@@ -272,7 +258,7 @@ export async function recordTransaction<T>(
       check();
       const row = db
         .prepare(
-          `SELECT json_extract(value,'$.seq') AS seq FROM records ${indexHint('records_chat_message_seq')}
+          `SELECT json_extract(value,'$.seq') AS seq FROM records INDEXED BY records_chat_message_seq
          WHERE tenant=? AND account=? AND agent=? AND collection='conversation-messages'
            AND json_extract(value,'$.conversationId')=? ORDER BY json_extract(value,'$.seq') DESC LIMIT 1`,
         )
@@ -321,7 +307,7 @@ export async function recordTransaction<T>(
     },
     async conversationRows<T>(query: ConversationRowQuery) {
       check();
-      return conversationRows(db, scope, query, indexHint).map((row) => decode<T>(row));
+      return conversationRows(db, scope, query).map((row) => decode<T>(row));
     },
     async getConversationRuns(ids) {
       check();
@@ -369,50 +355,6 @@ export async function recordTransaction<T>(
       return rows
         .sort((a, b) => Number(a['position']) - Number(b['position']))
         .map((row) => decode<T>(row));
-    },
-    async conversationStorageVersion() {
-      check();
-      const where = 'tenant=? AND account=? AND agent=?';
-      const row = db
-        .prepare(
-          `SELECT CASE
-        WHEN EXISTS(SELECT 1 FROM records WHERE ${where} AND collection='conversation-control' AND id='main') THEN 'new'
-        WHEN EXISTS(SELECT 1 FROM records WHERE ${where} AND collection='conversation_state_v1' AND id='main')
-          OR EXISTS(SELECT 1 FROM records WHERE ${where} AND collection='conversations') THEN 'old'
-        ELSE 'new' END AS version`,
-        )
-        .get(...scope, ...scope, ...scope)!;
-      return row['version'] as 'old' | 'new';
-    },
-    async preferredConversationStorageVersion(manualSelection) {
-      const collection = 'conversation-control';
-      const id = 'keep-old-storage';
-      const keepOld = await transaction.get(collection, id);
-      if (manualSelection === 'old' && !keepOld)
-        await transaction.put(collection, { id, expectedRevision: null, value: true });
-      if (manualSelection === 'new' && keepOld) await transaction.delete(collection, id);
-      return manualSelection ?? (keepOld ? 'old' : 'new');
-    },
-    async restoreConversationAggregate() {
-      check();
-      cache.clear();
-      materialized = true;
-      restoreConversationAggregate(db, scope);
-    },
-    async materializeConversationState(readLedger, onIndex) {
-      check();
-      // The bulk insert uses one prepared statement for every new row. Until commit none
-      // of those rows, or the deleted aggregate, may publish a revision-cache entry.
-      cache.clear();
-      materialized = true;
-      if (!(indexesReady ??= hasConversationIndexes(db))) {
-        for (const [completed, index] of conversationIndexNames.entries()) {
-          await onIndex?.(completed, conversationIndexNames.length);
-          createConversationIndex(db, index, 'storage_switch');
-        }
-        indexesReady = true;
-      }
-      materializeConversationState(db, scope, await readLedger(transaction));
     },
     async wikiPage(query) {
       check();

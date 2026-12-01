@@ -1054,7 +1054,6 @@ export const zhCN = {
   'budget.pauseDetails':
     '暂停时，本周期已用 {used} / {limit} Token。下次重置为 {reset}（{timezone}）。',
   'budget.unavailable': '暂时无法读取后台预算，自动任务稍后重试。',
-  'budget.storagePending': '自动任务正在等待存储升级。',
   'budget.scope': '本机同一账号的所有助理共享。',
   'budget.used': '后台已用 Token',
   'budget.remaining': '后台剩余 Token',
@@ -1173,26 +1172,6 @@ export const zhCN = {
   'settings.skills.overridden': '已被覆盖',
   'settings.skills.disableSkill': '关闭技能',
   'settings.skills.enableSkill': '开启技能',
-  'settings.storageSpace.version': '存储版本',
-  'settings.storageSpace.old': '旧',
-  'settings.storageSpace.new': '新',
-  'settings.storageSpace.readingVersion': '正在读取存储版本…',
-  'settings.storageSpace.switching': '正在切换…',
-  'settings.storageSpace.indexProgress': '正在创建索引，已完成 {completed}/{total}',
-  'settings.storageSpace.eventIndexProgress': '正在升级事件索引，已完成 {completed}/{total}',
-  'settings.storageSpace.eventUpgradeFailed': '存储索引升级失败，请点击「重新连接」重试。',
-  'settings.storageSpace.historyProgress': '正在转换会话历史…',
-  'settings.storageSpace.switchVersion': '切换存储版本',
-  'settings.storageSpace.confirmNew': '将当前助手的聊天记录切换到新版存储？',
-  'settings.storageSpace.confirmOld':
-    '切回后，这个助手将继续使用旧版存储，直到你手动升级。确认切换？',
-  'settings.storageSpace.startupKeptOld': '本次聊天记录升级未完成。可在「设置 → 存储空间」重试。',
-  'settings.storageSpace.startupUnconfirmed':
-    '暂时无法确认聊天记录的存储版本。可在「设置 → 存储空间」查看。',
-  'settings.storageSpace.confirmSwitch': '确认切换',
-  'settings.storageSpace.retry': '重试',
-  'settings.storageSpace.switchFailed': '存储版本切换失败，请重试。',
-  'settings.storageSpace.versionUnavailable': '未能确认当前存储版本。',
   'settings.storageSpace.businessData': '业务数据',
   'settings.storageSpace.runtimeComponents': '运行组件',
   'settings.storageSpace.sessionsAndRuns': '会话与执行记录',
@@ -3761,7 +3740,6 @@ export const en = {
   'budget.pauseDetails':
     '{used} of {limit} tokens were used this cycle when work was paused. The next reset is {reset} ({timezone}).',
   'budget.unavailable': 'Background budget is unavailable. Automatic work will retry.',
-  'budget.storagePending': 'Automatic work is waiting for the storage upgrade.',
   'budget.scope': 'Shared by all assistants on this account and device.',
   'budget.used': 'Background tokens used',
   'budget.remaining': 'Background tokens remaining',
@@ -3883,30 +3861,6 @@ export const en = {
   'settings.skills.overridden': 'Overridden',
   'settings.skills.disableSkill': 'Disable skill',
   'settings.skills.enableSkill': 'Enable skill',
-  'settings.storageSpace.version': 'Storage version',
-  'settings.storageSpace.old': 'Old',
-  'settings.storageSpace.new': 'New',
-  'settings.storageSpace.readingVersion': 'Reading storage version…',
-  'settings.storageSpace.switching': 'Switching…',
-  'settings.storageSpace.indexProgress': 'Building indexes, {completed}/{total} complete',
-  'settings.storageSpace.eventIndexProgress':
-    'Upgrading event indexes, {completed}/{total} complete',
-  'settings.storageSpace.eventUpgradeFailed':
-    'Storage index upgrade failed. Select Reconnect to try again.',
-  'settings.storageSpace.historyProgress': 'Converting conversation history…',
-  'settings.storageSpace.switchVersion': 'Switch storage version',
-  'settings.storageSpace.confirmNew':
-    'Switch this assistant’s chat history to the new storage format?',
-  'settings.storageSpace.confirmOld':
-    'This assistant will keep using the old format until you upgrade it manually. Switch back?',
-  'settings.storageSpace.startupKeptOld':
-    'The chat storage upgrade did not finish. You can retry in Settings → Storage Space.',
-  'settings.storageSpace.startupUnconfirmed':
-    'The chat storage version could not be confirmed. Check it in Settings → Storage Space.',
-  'settings.storageSpace.confirmSwitch': 'Confirm switch',
-  'settings.storageSpace.retry': 'Retry',
-  'settings.storageSpace.switchFailed': 'Could not switch storage versions. Try again.',
-  'settings.storageSpace.versionUnavailable': 'Could not confirm the current storage version.',
   'settings.storageSpace.businessData': 'Business data',
   'settings.storageSpace.runtimeComponents': 'Runtime components',
   'settings.storageSpace.sessionsAndRuns': 'Sessions and runs',

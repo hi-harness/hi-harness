@@ -5,7 +5,6 @@ import {
   type OutputSettings,
 } from '@hh/contracts';
 import { randomUUID } from 'node:crypto';
-import { setImmediate } from 'node:timers/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   All,
@@ -337,52 +336,6 @@ export class ConversationController {
   }
   @Get('conversations/main') main(@Req() request: GatewayRequest) {
     return this.deps.conversations.main(request.context);
-  }
-  @Get('conversations/storage-version') storageVersion(@Req() request: GatewayRequest) {
-    return this.deps.conversations.getStorageVersion(request.context);
-  }
-  @Post('conversations/storage-version')
-  @HttpCode(200)
-  async setStorageVersion(@Req() request: GatewayRequest, @Res() response: ServerResponse) {
-    const input = await body(request);
-    if (
-      Object.keys(input).length !== 1 ||
-      (input.version !== 'old' && input.version !== 'new' && input.version !== 'auto')
-    )
-      throw new ApplicationError('invalid_request', 'Expected storage version old, new or auto');
-    if (request.headers.accept !== 'application/x-ndjson') {
-      const result = await this.deps.conversations.setStorageVersion(
-        request.context,
-        input.version,
-      );
-      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
-      return;
-    }
-    response.writeHead(200, {
-      'Content-Type': 'application/x-ndjson',
-      'Cache-Control': 'no-store',
-    });
-    response.flushHeaders();
-    try {
-      const result = await this.deps.conversations.setStorageVersion(
-        request.context,
-        input.version,
-        async (progress) => {
-          if (response.destroyed) return;
-          response.write(JSON.stringify(progress) + '\n');
-          // Flush this small frame before the synchronous SQLite statement occupies the worker.
-          await setImmediate();
-        },
-      );
-      response.end(JSON.stringify({ phase: 'committed', version: result.version }) + '\n');
-    } catch (error) {
-      request.httpError = error;
-      log.error('storage.conversation_switch_failed', {
-        requestId: request.requestId,
-        errorType: error instanceof Error ? error.name : 'Unknown',
-      });
-      response.end(JSON.stringify({ phase: 'failed' }) + '\n');
-    }
   }
   @Post('agents/:agentId/name')
   @HttpCode(200)

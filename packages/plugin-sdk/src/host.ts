@@ -869,7 +869,6 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                     'conversation-views',
                     'conversation-messages',
                     'conversation-run-details',
-                    'conversation_state_v1',
                   ];
                   if (
                     hooks.some((entry) =>
@@ -1020,12 +1019,6 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                     const rows = await tx.getMany<T>(collection, ids);
                     return hasReadHook(collection) ? hookedRows(collection, rows) : rows;
                   },
-                  materializeConversationState: (readLedger, onIndex) =>
-                    tx.materializeConversationState(readLedger, onIndex),
-                  conversationStorageVersion: () => tx.conversationStorageVersion(),
-                  preferredConversationStorageVersion: (manualSelection) =>
-                    tx.preferredConversationStorageVersion(manualSelection),
-                  restoreConversationAggregate: () => tx.restoreConversationAggregate(),
                   ...(tx.wikiPage &&
                   !entries.some((entry) =>
                     entry.registration.storageCollections?.includes('memory-documents'),

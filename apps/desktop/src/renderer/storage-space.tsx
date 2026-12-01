@@ -1,11 +1,9 @@
 import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { OverlayPresence } from './overlay-presence.js';
-import type { ConversationStorageProgress } from '@hh/contracts';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { desktopIdentity } from './account-client.js';
-import { client } from './chat-client.js';
 import { Drawer } from './components.js';
 import './storage-space.css';
 
@@ -117,144 +115,6 @@ export function useStorageSpace(active: boolean) {
   };
 }
 
-type StorageVersion = Awaited<ReturnType<typeof client.getStorageVersion>>['version'];
-
-function StorageVersionSetting() {
-  const [version, setVersion] = useState<StorageVersion>();
-  const [target, setTarget] = useState<StorageVersion>();
-  const [switching, setSwitching] = useState(false);
-  const [progress, setProgress] = useState<ConversationStorageProgress>();
-  const [error, setError] = useState('');
-
-  const readVersion = useCallback(async (requested?: StorageVersion) => {
-    setError('');
-    try {
-      const current = await client.getStorageVersion();
-      setVersion(current.version);
-      if (requested && current.version !== requested)
-        setError(t('settings.storageSpace.switchFailed'));
-    } catch {
-      setVersion(undefined);
-      setError(t('settings.storageSpace.versionUnavailable'));
-    }
-  }, []);
-  useEffect(() => {
-    void readVersion();
-  }, [readVersion]);
-
-  useEffect(() => {
-    const receive = (event: Event) => {
-      const { identity, progress } = (
-        event as CustomEvent<{ identity: string; progress: ConversationStorageProgress }>
-      ).detail;
-      if (identity === desktopIdentity()) setProgress(progress);
-    };
-    window.addEventListener('hh-storage-version-progress', receive);
-    return () => window.removeEventListener('hh-storage-version-progress', receive);
-  }, []);
-
-  async function switchVersion(next: StorageVersion) {
-    setTarget(undefined);
-    setProgress(undefined);
-    setSwitching(true);
-    setError('');
-    try {
-      setVersion((await client.setStorageVersion(next)).version);
-    } catch {
-      // A lost reply can follow a committed migration. Read its result before enabling the switch.
-      await readVersion(next);
-    } finally {
-      setSwitching(false);
-    }
-  }
-  return (
-    <>
-      <div className="storage-version-row">
-        <strong>{t('settings.storageSpace.version')}</strong>
-        {version ? (
-          <>
-            <span>
-              {t(version === 'new' ? 'settings.storageSpace.new' : 'settings.storageSpace.old')}
-            </span>
-            <button
-              type="button"
-              className="memory-switch"
-              role="switch"
-              aria-label={t('settings.storageSpace.version')}
-              aria-checked={version === 'new'}
-              disabled={switching}
-              onClick={() => setTarget(version === 'new' ? 'old' : 'new')}
-            />
-          </>
-        ) : error ? (
-          <button type="button" className="pill" onClick={() => void readVersion()}>
-            {t('settings.storageSpace.retry')}
-          </button>
-        ) : (
-          <LoadingLabel>{t('settings.storageSpace.readingVersion')}</LoadingLabel>
-        )}
-      </div>
-      {switching && (
-        <label className="storage-version-progress">
-          <span role="status">
-            {progress?.phase === 'indexes'
-              ? t(
-                  progress.kind === 'events'
-                    ? 'settings.storageSpace.eventIndexProgress'
-                    : 'settings.storageSpace.indexProgress',
-                  {
-                    completed: progress.completed,
-                    total: progress.total,
-                  },
-                )
-              : t(
-                  progress?.phase === 'history'
-                    ? 'settings.storageSpace.historyProgress'
-                    : 'settings.storageSpace.switching',
-                )}
-          </span>
-          <progress
-            max={progress?.phase === 'indexes' ? progress.total : undefined}
-            value={progress?.phase === 'indexes' ? progress.completed : undefined}
-          />
-        </label>
-      )}
-      {error && <p role="alert">{error}</p>}
-      <OverlayPresence>
-        {target && (
-          <Drawer
-            className="storage-confirm"
-            title={t('settings.storageSpace.switchVersion')}
-            onClose={() => setTarget(undefined)}
-          >
-            <div className="storage-space">
-              <p>
-                {t(
-                  target === 'new'
-                    ? 'settings.storageSpace.confirmNew'
-                    : 'settings.storageSpace.confirmOld',
-                )}
-              </p>
-              <div className="storage-confirm-actions">
-                <button type="button" className="pill" onClick={() => setTarget(undefined)}>
-                  {t('settings.storageSpace.cancel')}
-                </button>
-                <button
-                  type="button"
-                  className="pill primary"
-                  onClick={() => void switchVersion(target)}
-                >
-                  {t('settings.storageSpace.confirmSwitch')}
-                </button>
-              </div>
-            </div>
-          </Drawer>
-        )}
-      </OverlayPresence>
-    </>
-  );
-}
-
 export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useStorageSpace> }) {
   const [confirm, setConfirm] = useState<CleanupKind>();
   const { snapshot, busy } = storage;
@@ -278,7 +138,6 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
   return (
     <>
       <div className="storage-space">
-        <StorageVersionSetting />
         {!snapshot && busy && (
           <p className="storage-loading" role="status">
             <LoadingLabel>{t('settings.storageSpace.calculatingStorageUsage')}</LoadingLabel>

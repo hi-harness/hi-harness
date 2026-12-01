@@ -14,7 +14,7 @@ const owner = {
   requestId: 'test',
   traceId: 'test',
 };
-async function fixture(t, version = 'new') {
+async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'hh-sidechats-'));
   const storage = await openSqliteStorage({ dataRoot: root });
   const profiles = ['codex', 'pi'].map((kind) => ({
@@ -45,7 +45,6 @@ async function fixture(t, version = 'new') {
     storage,
     runtimes,
   });
-  await bundle.conversations.setStorageVersion(owner, version);
   t.after(async () => {
     await bundle.close();
     await storage.close();

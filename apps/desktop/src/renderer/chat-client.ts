@@ -47,11 +47,7 @@ const transport: ChatTransport = {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
       signal: AbortSignal.timeout(
-        method === 'GET'
-          ? 15_000
-          : path.endsWith('/reconnect') || path === '/v1/conversations/storage-version'
-            ? 600_000
-            : 120_000,
+        method === 'GET' ? 15_000 : path.endsWith('/reconnect') ? 600_000 : 120_000,
       ),
     });
     if (!response.ok) {

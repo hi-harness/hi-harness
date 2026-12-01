@@ -2,7 +2,7 @@
 
 `ContextPack.backgroundBudgetStage` 随已编译请求冻结。当前 Run 仅在追加回执明确 accepted 时更新提醒档位；拒绝不推进，未知交付和上下文压缩清除基线。新 Run 重新判断，冻结请求重试复用原提醒。
 
-空助手使用按行存储。桌面启动时自动将当前助手的旧聚合转为行存储。手动切回旧版会保存该助手的选择，直到用户再次切到新版。两种格式共用会话队列、执行详情与投递流程。切换在同一事务中保留消息 ID、顺序、同步游标、未完成轮次、投递回执与执行绑定。行版按会话和序号分页；旧版继续读写原来的 v3 聚合。
+会话、消息、轮次、投递回执和同步游标按账号和 Agent 分行保存。历史消息按会话和序号分页。
 
 会话准备在同一存储快照读取 Run 正文和修订号，按相同顺序交给 Context 归档。
 
@@ -12,7 +12,7 @@ Main/Goal 新产生的普通 final 保留原始 text，以 `displayText: ''` 隐
 
 普通聊天交付保存客户端提交 ID，并通过聊天快照返回，供桌面合并本地气泡和已入库消息。确认原执行结束且追加未交给执行器时，同一条消息按原 wake 策略入队或留存。
 
-`saveArtifacts(context, conversationId, input)` 在同一 Storage 事务内验证会话归属并批量追加产物元数据，按输入顺序返回带 UUID id 的产物数组；调用时统一校验字段，整批失败则回滚。产物使用独立 `conversation-artifacts` 记录，不进入会话历史聚合，不创建消息或 Run。每次调用都新增，结果未知不得自动重试。HTTP 协议、字段映射和范围见[会话产物上报](../../docs/api/conversation-artifacts.md)。相关回归见[artifact-storage.integration.test.mjs](../../tests/artifact-storage.integration.test.mjs)。
+`saveArtifacts(context, conversationId, input)` 在同一 Storage 事务内验证会话归属并批量追加产物元数据，按输入顺序返回带 UUID id 的产物数组；调用时统一校验字段，整批失败则回滚。产物使用独立 `conversation-artifacts` 记录，不创建消息或 Run。每次调用都新增，结果未知不得自动重试。HTTP 协议、字段映射和范围见[会话产物上报](../../docs/api/conversation-artifacts.md)。相关回归见[artifact-storage.integration.test.mjs](../../tests/artifact-storage.integration.test.mjs)。
 
 原生提问和人工回答写入同一会话消息序列。`respondUserInput` 匹配会话、Run、原生请求和题号，复核原主体；先保存回答与 unknown 回执，再续接原请求。相同回答重复提交返回原记录，不重复交付；不同回答、跨会话或过期请求拒绝。提问期间普通聊天仍走 deliver/steer。同一会话的原生输入交付串行，消息仍即时落库，重复请求即时读取原回执，较慢的 steer 不会被后来的回答超越；此串行不等待 Agent 整轮完成，不占用存储事务或执行 lane。重启不能恢复原生待答 Promise，未确认回答不得自动重发。
 
@@ -26,7 +26,7 @@ Main/Goal 新产生的普通 final 保留原始 text，以 `displayText: ''` 隐
 
 `enqueueBackground(context, { ...message, trigger, policy: { sessionPolicy: 'fresh' | 'reuse', latestStartAt? } })` 是可信宿主入口，不属于前端消息 Schema。消息、策略和 Turn 一起持久化；重复身份返回原回执，不能将后台触发 steer 到活动 Run，后台运行中收到的用户消息同样留在普通队列。
 
-可信后台调用可同时提供 expectedTarget（`{ purpose: 'main' }` 或 `{ purpose: 'goal', goalId }`）；会话存在性、Main/Goal 用途和 Goal 归属在入队的同一事务中核对，无需先 get 再重复解析会话聚合。旧 Main 元数据未写 purpose 时仍按既有 Main 语义识别；旁聊不作为后台目标。不匹配以 background_target_mismatch 拒绝，不创建消息或轮次；鉴权和存储故障仍保留原错误。该字段不进入普通消息入口。
+可信后台调用可同时提供 expectedTarget（`{ purpose: 'main' }` 或 `{ purpose: 'goal', goalId }`）；会话存在性、Main/Goal 用途和 Goal 归属在入队的同一事务中核对。旧 Main 元数据未写 purpose 时仍按既有 Main 语义识别；旁聊不作为后台目标。不匹配以 background_target_mismatch 拒绝，不创建消息或轮次；鉴权和存储故障仍保留原错误。该字段不进入普通消息入口。
 
 后台编译只传本次 trigger、策略与有界业务材料，不加载完整 Run 历史。fresh 在同一业务工作目录创建独立原生 Session，成功、失败和已知取消后仅释放自己的资源，不覆盖主 Session 绑定、上下文基线和输入水位；reuse 使用既有原生 Session。证据通过 conversations_history 和业务资料工具按需读取。
 
@@ -54,7 +54,7 @@ attentionInput 在同一读取事务里按同步游标定位变动的轮次，�
 
 syncCursor 读取会话控制行的同步游标。changes 按流标识、偏移和保留水位补齐变更。桌面 ChatSnapshot 携带同一事务的游标，供 HTTP 与 WS 衔接。chat.get 默认读取最近 200 条消息，返回相关轮次、未结束轮次及最新轮次，较早历史可继续分页。 可用 includeRunDetails: false 省略执行正文，事件判断只查询所需会话数据。
 
-Run 正文（run、session、events）存于 conversation-run-details，原生台账 conversation-runs 保存身份、幂等、绑定和原生条目映射。旧版双份台账读取以内联正文为准，随下次写入或首次恢复迁移。恢复时按账号和 Agent 在同一事务迁移并记录完成状态，再次启动直接读取该标记。release 时期的原始记录继续用于归属接管和审计。见 [ADR](../../docs/adr/proposed/20261105-conversation-run-body-dedupe.md)。
+Run 正文（run、session、events）存于 conversation-run-details，原生台账 conversation-runs 保存身份、幂等、绑定和原生条目映射。见 [ADR](../../docs/adr/proposed/20261105-conversation-run-body-dedupe.md)。
 
 会话历史与回复投影只提交成功 Run 的最终回答；人工、事件和会话任务触发的回答均保留在所属会话，过程文本保留在 Run 详情。Goal 的最终回答不自动通知主聊，主聊通知由 goals_notify 单独发出。核对恢复的完整回答先持久化，再结清 Run；重复核对不会追加第二条回复或重复过程事件。
 
@@ -82,9 +82,7 @@ ChatService.goalConversation 在调用方校验 Goal 归属后读取或创建其
 
 ChatSnapshot 保留 queued，区分等待派发与实际执行；暂停目标的自动任务排队时可接收人工消息，人工轮沿现有队列规则执行，实际在途工作仍串行。
 
-升级后首次访问会原子接管 release 的 conversations / conversation-runs 历史和 Session 记录；多个主聊或混合操作主体需显式拆分映射，不自动混为一个 Agent。旧活动 Run 的详情标为 unknown，会话轮次结清为错误。原消息和执行记录保留。
-
-PA 插件推送走 appendExternalMessage 的幂等/同步链；Storage 和 Prompt 拦截在宿主装配，Conversations 不反向依赖 PluginHost。`@hh/conversations/debug` 仅为 Echo fixture。执行详情和未结清轮次的冻结请求各自独立存储（conversation-run-details、conversation-work-requests）；轮次结清即删除冻结请求，只保留指纹和冻结时的绑定，用于迟到回执与过期绑定校验，见 [ADR](../../docs/adr/proposed/20261105-conversation-work-requests.md)。当前聚合存储适合单主机、小数据量，尚无多进程共同调度；消息仍整体存于会话主记录，快照截断只减少返回与 Run 详情读取。
+PA 插件推送走 appendExternalMessage 的幂等/同步链；Storage 和 Prompt 拦截在宿主装配，Conversations 不反向依赖 PluginHost。`@hh/conversations/debug` 仅为 Echo fixture。执行详情和未结清轮次的冻结请求各自独立存储（conversation-run-details、conversation-work-requests）；轮次结清即删除冻结请求，只保留指纹和冻结时的绑定，用于迟到回执与过期绑定校验，见 [ADR](../../docs/adr/proposed/20261105-conversation-work-requests.md)。
 
 公开 API 与依赖见 api.ts / chat-api.ts / ports.ts；[HTTP/WS 协议](../../docs/api/gateway-conversations-mvp.md)。相关回归见[conversation-gateway.integration.test.mjs](../../tests/conversation-gateway.integration.test.mjs)、[conversation-runtime.integration.test.mjs](../../tests/conversation-runtime.integration.test.mjs)、[release-data-migration.integration.test.mjs](../../tests/release-data-migration.integration.test.mjs)。
 
@@ -184,7 +182,7 @@ Goal 的平台补答轮保留原用户问题的最终正文兜底；需要新的
 
 本地旁聊从宿主取得发行版已授权的旁聊工具。后台执行把原任务指令与会话复用策略绑定到工具来源，供异步回执接续。 异步结果可指定独立回合排队，避免插入正在处理其他输入的回合。
 
-`outputMessages` 按来源会话、Main 和关联 Goal 返回有界的可见消息摘录。宿主按消息归属过滤，隐藏回执不进入门控上下文。行存储沿消息索引读取，旧聚合按同一账本版本复用摘录。
+`outputMessages` 按来源会话、Main 和关联 Goal 返回有界的可见消息摘录。宿主按消息归属过滤，隐藏回执不进入门控上下文。按消息索引读取摘录。
 
 模型用量按 Run.trigger 归因（human/session 用户，event/platform 后台），使用 startedAt；上下文编译及追加消息的记忆操作继承当前输入来源。
 

@@ -42,24 +42,13 @@ def _read_metadata(connection):
             entry = agent(tenant, owner, identity)
             if name:
                 entry['name'] = name
-    # A committed migration makes the individual conversation views authoritative for its scope.
     conversations = {}
     for row in connection.execute("""
-        WITH views(tenant,account,agent,value) AS (
-          SELECT tenant,account,agent,value FROM records WHERE collection='conversation-views'
-          UNION ALL
-          SELECT r.tenant,r.account,r.agent,c.value
-          FROM records r,json_each(r.value,'$.conversations') c
-          WHERE r.collection='conversation_state_v1' AND r.id='main'
-            AND NOT EXISTS (
-              SELECT 1 FROM records h WHERE h.tenant=r.tenant AND h.account=r.account
-                AND h.agent=r.agent AND h.collection='conversation-control' AND h.id='main'
-            )
-        )
         SELECT tenant,account,agent,
           json_extract(value,'$.conversationId'),json_extract(value,'$.title'),
           coalesce(json_extract(value,'$.purpose'),'main'),
-          json_extract(value,'$.goalId'),json_extract(value,'$.createdAt') FROM views
+          json_extract(value,'$.goalId'),json_extract(value,'$.createdAt')
+        FROM records WHERE collection='conversation-views'
     """):
         tenant, owner, identity, cid, title, purpose, goal, created = row
         if not cid:

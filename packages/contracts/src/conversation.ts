@@ -3,11 +3,6 @@ import type { DataScope } from './common.js';
 import type { ConversationRun, ConversationSession } from './chat.js';
 import type { RuntimeEvent, RuntimeControlReceipt } from './runtime.js';
 
-/** Live status of an explicit conversation storage switch. The final response follows commit. */
-export type ConversationStorageProgress =
-  | { phase: 'indexes'; completed: number; total: number; kind?: 'events' | 'chat' }
-  | { phase: 'history' };
-
 export interface SteeringDelivery {
   runId: string;
   receipt: RuntimeControlReceipt;

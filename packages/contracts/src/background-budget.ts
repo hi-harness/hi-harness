@@ -56,7 +56,7 @@ export type BackgroundBudgetDenialSnapshot = Pick<
 };
 
 export type BackgroundPause =
-  | { reason: 'storage_upgrade_pending' | 'background_budget_unavailable'; budget?: never }
+  | { reason: 'background_budget_unavailable'; budget?: never }
   | { reason: 'background_budget_exhausted'; budget?: BackgroundBudgetDenialSnapshot };
 export type BackgroundPauseReason = BackgroundPause['reason'];
 export type BackgroundAdmission = { allowed: true } | ({ allowed: false } & BackgroundPause);
@@ -89,11 +89,7 @@ export function backgroundPauseChanged(
 }
 
 export function isBackgroundPauseReason(reason: unknown): reason is BackgroundPauseReason {
-  return (
-    reason === 'storage_upgrade_pending' ||
-    reason === 'background_budget_unavailable' ||
-    reason === 'background_budget_exhausted'
-  );
+  return reason === 'background_budget_unavailable' || reason === 'background_budget_exhausted';
 }
 
 export interface BackgroundBudgetService {

@@ -81,10 +81,7 @@ const latestVersion = migrations.length;
 
 export function migrate(
   database: DatabaseSync,
-  options?: Pick<
-    SqliteStorageOptions,
-    'legacyScope' | 'legacyWorkspaceId' | 'deferEventQueueIndexes'
-  >,
+  options?: Pick<SqliteStorageOptions, 'legacyScope' | 'legacyWorkspaceId'>,
 ): Pick<SqliteStorageHandle, 'schemaVersion' | 'startup'> {
   // 检查和迁移共用写事务，避免并发初始化竞争。
   database.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
@@ -163,15 +160,16 @@ export function migrate(
         database.exec(`PRAGMA user_version = ${migration.version}`);
         continue;
       }
-      // v31 contains optional indexes only; the desktop verifies physical indexes after readiness.
-      if (!(migration.version === eventQueuesMigration.version && options?.deferEventQueueIndexes))
-        database.exec(migration.sql);
+      database.exec(migration.sql);
       if ('apply' in migration) migration.apply(database, options);
       database
         .prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)')
         .run(migration.version, migration.name, new Date().toISOString());
       database.exec(`PRAGMA user_version = ${migration.version}`);
     }
+    // Some installations recorded these schema versions before all indexes existed.
+    if (version >= conversationRowsMigration.version) database.exec(conversationRowsMigration.sql);
+    if (version >= eventQueuesMigration.version) database.exec(eventQueuesMigration.sql);
     database.exec('COMMIT');
     return {
       schemaVersion: latestVersion,
