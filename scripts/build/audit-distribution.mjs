@@ -30,8 +30,8 @@ export async function auditDistribution(directory, { excludeOfflineEmbedding = f
       const file = join(path, entry.name);
       if (excludeOfflineEmbedding)
         assert.doesNotMatch(
-          entry.name,
-          /^(?:@huggingface\+transformers@|transformers(?:$|\.node)|onnxruntime[-_.])|\.onnx$/i,
+          '/' + relative(root, file).split(sep).join('/'),
+          /\/node_modules\/(?:@[^/]+\/)?transformers$|\/(?:@huggingface\+transformers@|transformers\.node|onnxruntime[-_.])|\.onnx$/i,
           'Offline embedding asset in default deployment: ' + relative(root, file),
         );
       if (entry.isSymbolicLink()) {

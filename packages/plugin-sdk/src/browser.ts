@@ -44,6 +44,11 @@ export interface PluginUiContext {
   locale?: string;
   /** Present only when mounted in a connection-detail slot. */
   connectionId?: string;
+  /** Reflect a completed login or final logout from the connection management slot. */
+  setConnectionActive?(active: boolean): Promise<void>;
+  /** Native account management, scoped to this connection and installed channel. */
+  nativeAction?(action: string, input?: Record<string, JsonValue>): Promise<JsonValue>;
+  onNativeProgress?(listener: (progress: Record<string, JsonValue>) => void): () => void;
   scope: DataScope;
   signal: AbortSignal;
   navigate(pageId: string): void;

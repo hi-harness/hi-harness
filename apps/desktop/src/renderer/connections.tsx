@@ -2,22 +2,18 @@ export { useChannelAuthorization } from './channel-authorization.js';
 import { connectionFailure as failure, useChannelAuthorization } from './channel-authorization.js';
 import { presentation, hasSetup, setupHost } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
-import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
-import { ConnectionFailure, ConnectionProgress } from './connection-progress.js';
+import { ApplicationPicker, ConnectionSettings } from './channel-settings.js';
+import { CapabilityDirectory } from './channel-capabilities.js';
+import { ConnectionState } from './connection-progress.js';
 import { desktopLanguage, t } from './locale.js';
-import { useDingTalkConnection, type DingTalkStatusCache } from './dingtalk-connector.js';
-import { SettingsListCount } from './settings.js';
+import { ConnectionShortcuts, SettingsListCount } from './settings.js';
 import { SettingsListRow } from './settings-list-row.js';
-import { ComputerUseAccessPanel } from './computer-use-access.js';
-import {
-  EgoLiteInstall,
-  WindowsEgoLiteNotice,
-  type EgoLiteStatusCache,
-} from './ego-lite-install.js';
-import { useEffect, useRef, useState } from 'react';
+import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
+import { useEffect, useState } from 'react';
 import type {
   AccountSessionView,
+  ChannelApplication,
   ChannelConnectionView,
   ChannelIcon,
   PluginUiView,
@@ -25,7 +21,7 @@ import type {
 import { client } from './chat-client.js';
 import { desktopIdentity } from './account-client.js';
 import { Drawer, Icon, type IconName } from './components.js';
-import { composePluginUi, PluginTabs } from './plugin-ui.js';
+import { composePluginUi, PluginSurface, PluginTabs } from './plugin-ui.js';
 import { NotificationApplicationList } from './notification-subscriptions.js';
 import {
   nativeDesktop,
@@ -109,11 +105,10 @@ function notificationDeviceState(desktop?: DesktopStatus) {
           : 'offline';
 }
 
-export type ConnectionStatusCache = DingTalkStatusCache &
-  EgoLiteStatusCache & {
-    items?: ChannelConnectionView[];
-    device?: { state: ReturnType<typeof notificationDeviceState>; selectedApplications: number };
-  };
+export type ConnectionStatusCache = {
+  items?: ChannelConnectionView[];
+  device?: { state: ReturnType<typeof notificationDeviceState>; selectedApplications: number };
+};
 
 export function ConnectionsPanel({
   cache,
@@ -134,13 +129,19 @@ export function ConnectionsPanel({
   const [device, setDevice] = useState(cache.device);
   const deviceState = device?.state ?? 'unknown';
   const [selectedId, setSelectedId] = useState('');
+  const [directory, setDirectory] = useState<'events' | 'tools'>();
+  const [pluginPage, setPluginPage] = useState('');
+  const [subscriptionRevision, setSubscriptionRevision] = useState(0);
+  const [createdNotice, setCreatedNotice] = useState(false);
+  const [marketOpen, setMarketOpen] = useState(false);
+  const [marketApp, setMarketApp] = useState<ChannelApplication>();
   const [error, setError] = useState('');
+  const [catalogError, setCatalogError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState<false | 'disconnect' | 'revoke'>(
     false,
   );
   const [affectedAgents, setAffectedAgents] = useState<string[]>([]);
-  const [logoutProfile, setLogoutProfile] = useState<string>();
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let stopped = false;
@@ -156,7 +157,7 @@ export function ConnectionsPanel({
         setItems(cache.items);
         if (
           installedWindows() &&
-          catalog.some((item) => item.pluginId === 'windows-notifications')
+          catalog.some((item) => item.pluginId === notificationSourcePicker()?.pluginId)
         ) {
           const status = JSON.parse(
             (await windowsRequest('windowsNotificationStatus', desktopIdentity() ?? ''))!,
@@ -177,9 +178,9 @@ export function ConnectionsPanel({
           };
           setDevice(cache.device);
         }
-        setError('');
+        setCatalogError('');
       } catch {
-        if (!stopped) setError(t('settings.connections.couldNotLoadConnectionStatus'));
+        if (!stopped) setCatalogError(t('settings.connections.couldNotLoadConnectionStatus'));
       } finally {
         if (!stopped)
           timer = setTimeout(
@@ -194,32 +195,14 @@ export function ConnectionsPanel({
       clearTimeout(timer);
     };
   }, [authorization.version, authorization.busyId, authorization.authorizing, revision, cache]);
-  const windows = Boolean(windowsHost());
   const visibleItems = items?.filter(
-    (item) => nativeDesktop || windows || item.pluginId !== 'dingtalk',
+    (item) => nativeDesktop || Boolean(windowsHost()) || !item.presentation.nativeOnly,
   );
-  const dingTalk = useDingTalkConnection(
-    cache,
-    Boolean(visibleItems?.some((item) => item.pluginId === 'dingtalk')),
-  );
-  const canManageDingTalkAccounts =
-    dingTalk.state === 'connected' || dingTalk.state === 'disconnected';
+  const manager = (id: string) =>
+    composePluginUi('connections.manage.' + id, 'slot', [], plugins, desktopLanguage()).items[0];
   const selected = visibleItems?.find((item) => item.connectionId === selectedId);
-  const isDingTalkDetail = selected?.pluginId === 'dingtalk';
-  const awaitingAuthorization =
-    selected &&
-    !selected.presentation.deviceCapability &&
-    authorization.busyId === selected.connectionId;
-  const isFeishuDetail = selected?.pluginId === 'feishu';
-  const showingProgress = Boolean(
-    (isFeishuDetail && awaitingAuthorization) ||
-      (isDingTalkDetail && dingTalk.state === 'connecting'),
-  );
+  const management = selected && manager(selected.pluginId);
   const selectedError = authorization.errorId === selectedId ? authorization.error : '';
-  const detailScroll = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (showingProgress) detailScroll.current?.scrollTo({ top: 0 });
-  }, [showingProgress, selectedId]);
   const account = selected?.account;
   const detailTabs = composePluginUi(
     'connections.detail.' + (selected?.pluginId ?? ''),
@@ -234,8 +217,7 @@ export function ConnectionsPanel({
     nativeDesktop && item.presentation.deviceCapability === 'system-notifications';
   const needsPermission = (item: ChannelConnectionView) =>
     localDevice(item) && deviceState === 'permission';
-  const signedIn = (item: ChannelConnectionView) =>
-    (item.pluginId === 'dingtalk' ? dingTalk.state : item.state) === 'connected';
+  const signedIn = (item: ChannelConnectionView) => item.state === 'connected';
   const connected = (item: ChannelConnectionView) =>
     signedIn(item) &&
     (!(localDevice(item) || windowsDevice(item)) ||
@@ -243,7 +225,6 @@ export function ConnectionsPanel({
   const canDisconnect =
     selected && (windowsDevice(selected) ? signedIn(selected) : connected(selected));
   const label = (item: ChannelConnectionView) => {
-    if (item.pluginId === 'dingtalk') return dingTalk.statusLabel;
     if (authorization.busyId === item.connectionId) return t('settings.connections.connecting');
     if (authorization.continueId === item.connectionId && !signedIn(item))
       return t('settings.connections.continueAuthorization');
@@ -265,10 +246,9 @@ export function ConnectionsPanel({
   };
   async function connect(item: ChannelConnectionView) {
     setSelectedId(item.connectionId);
-    if (item.pluginId === 'dingtalk') {
-      if (dingTalk.state === 'unknown') await dingTalk.refresh();
-      else if (dingTalk.state === 'disconnected' && !dingTalk.accounts.length)
-        await dingTalk.runAction('dingtalkConnect');
+    setError('');
+    if (manager(item.pluginId)) {
+      authorization.clearError();
       return;
     }
     if (item.presentation.deviceCapability && !windowsDevice(item)) {
@@ -315,34 +295,35 @@ export function ConnectionsPanel({
   }
   const close = () => {
     setSelectedId('');
-    setLogoutProfile(undefined);
+    setDirectory(undefined);
+    setPluginPage('');
+    setCreatedNotice(false);
+    setMarketApp(undefined);
+    authorization.dismissResult();
+    authorization.clearError();
+    setError('');
     setConfirmDisconnect(false);
   };
   const logo = (item: ChannelConnectionView) => (
     <span className="channel-logo">
-      <img src={item.presentation.logo} alt="" />
+      {item.presentation.logo ? <img src={item.presentation.logo} alt="" /> : <Icon name="apps" />}
     </span>
   );
   const connectLabel = (item: ChannelConnectionView) =>
-    item.pluginId === 'dingtalk' && dingTalk.state !== 'disconnected'
-      ? dingTalk.state === 'unknown'
-        ? t('settings.dingtalk.checkAgain')
-        : dingTalk.statusLabel
-      : authorization.busyId === item.connectionId
-        ? t('settings.connections.connecting')
-        : authorization.continueId === item.connectionId
-          ? t('settings.connections.continueAuthorization')
-          : item.state === 'reauthorization_required'
-            ? t('settings.connections.signInAgain')
-            : item.lastError === 'unavailable'
-              ? t('settings.connections.retryConnection')
-              : t('settings.connections.connect');
+    authorization.busyId === item.connectionId
+      ? t('settings.connections.connecting')
+      : authorization.continueId === item.connectionId
+        ? t('settings.connections.continueAuthorization')
+        : item.state === 'reauthorization_required'
+          ? t('settings.connections.signInAgain')
+          : item.lastError === 'unavailable'
+            ? t('settings.connections.retryConnection')
+            : t('settings.connections.connect');
   const connectButton = (item: ChannelConnectionView) => (
     <button
       className="channel-connect"
       disabled={
         busy ||
-        (item.pluginId === 'dingtalk' && ['connecting', 'checking'].includes(dingTalk.state)) ||
         Boolean(authorization.busyId) ||
         (Boolean(item.presentation.deviceCapability) &&
           !windowsDevice(item) &&
@@ -354,28 +335,346 @@ export function ConnectionsPanel({
       {connectLabel(item)}
     </button>
   );
+  const accountRows = visibleItems?.filter(
+    (item) =>
+      item.state !== 'disconnected' ||
+      (authorization.error && authorization.errorId === item.connectionId) ||
+      item.account ||
+      authorization.busyId === item.connectionId ||
+      authorization.continueId === item.connectionId,
+  );
+  const matches = (app: ChannelApplication) =>
+    visibleItems?.filter(
+      (item) =>
+        item.pluginId === app.pluginId &&
+        (item.applicationId ?? item.pluginId) === app.applicationId,
+    ) ?? [];
+  async function addAccount(application: ChannelApplication) {
+    const connection = await client.addChannel(application);
+    const item = visibleItems?.find((row) => row.connectionId === connection.connectionId) ?? {
+      ...connection,
+      presentation: application.presentation,
+    };
+    setItems((current) => [
+      ...(current ?? []).filter((row) => row.connectionId !== item.connectionId),
+      item,
+    ]);
+    setMarketApp(application);
+    setConfirmDisconnect(false);
+    setSelectedId(item.connectionId);
+    setRevision((n) => n + 1);
+    if (item.state !== 'connected') void connect(item).catch((cause) => setError(failure(cause)));
+  }
+  function connectionPage(item: ChannelConnectionView) {
+    const app = item.presentation;
+    const name = { app: app.name };
+    const retry = (
+      <button
+        className="pill primary"
+        disabled={Boolean(authorization.busyId)}
+        onClick={() => void connect(item).catch((cause) => setError(failure(cause)))}
+      >
+        {t(
+          authorization.result?.id === item.connectionId &&
+            authorization.result.state === 'cancelled'
+            ? 'settings.accounts.reconnect'
+            : 'settings.connections.retryConnection',
+        )}
+      </button>
+    );
+    if (authorization.busyId === item.connectionId) {
+      const browser = authorization.authorizing && !authorization.cancelling;
+      const phase = item.preparation?.phase;
+      return (
+        <ConnectionState
+          app={app}
+          tone="busy"
+          title={t(
+            authorization.cancelling
+              ? 'settings.connections.cancelling'
+              : browser
+                ? 'connection.browser'
+                : 'connection.preparing',
+            name,
+          )}
+          description={
+            authorization.cancelling
+              ? ''
+              : selectedError ||
+                t(
+                  browser
+                    ? 'connection.browserHelp'
+                    : phase === 'downloading'
+                      ? 'connection.downloading'
+                      : phase === 'installing'
+                        ? 'connection.installing'
+                        : 'connection.preparingHelp',
+                  name,
+                )
+          }
+          percent={
+            !browser && !authorization.cancelling && item.preparation?.phase === 'downloading'
+              ? item.preparation.percent
+              : undefined
+          }
+        >
+          {!authorization.cancelling && (
+            <button className="pill" onClick={authorization.cancel}>
+              {t('settings.connections.cancelConnection')}
+            </button>
+          )}
+        </ConnectionState>
+      );
+    }
+    if (authorization.result?.id === item.connectionId) {
+      if (authorization.result.state === 'cancelled')
+        return (
+          <ConnectionState
+            app={app}
+            tone="cancelled"
+            title={t('connection.cancelled')}
+            description={t('connection.cancelledHelp', name)}
+          >
+            {retry}
+          </ConnectionState>
+        );
+      return (
+        <ConnectionState
+          app={app}
+          tone="success"
+          title={t('connection.success', name)}
+          description={t('connection.successHelp')}
+        >
+          <button
+            className="pill primary"
+            disabled={!signedIn(item)}
+            onClick={authorization.dismissResult}
+          >
+            {t('connection.view')}
+          </button>
+        </ConnectionState>
+      );
+    }
+    if (authorization.selection?.id === item.connectionId) {
+      const { label, choices } = authorization.selection;
+      const names = choices.map((c) =>
+        c.label.endsWith(' · ' + c.id) ? c.label.slice(0, -c.id.length - 3) : c.label,
+      );
+      return (
+        <ConnectionState app={app} title={t('connection.choose')} description={label}>
+          {choices.map((c, i) => (
+            <button
+              className="pill"
+              key={c.id}
+              onClick={() => void authorization.begin(item, c.id)}
+            >
+              {names.indexOf(names[i] ?? c.label) === names.lastIndexOf(names[i] ?? c.label)
+                ? names[i]
+                : c.label}
+            </button>
+          ))}
+        </ConnectionState>
+      );
+    }
+    if (authorization.continueId === item.connectionId && !signedIn(item))
+      return (
+        <ConnectionState
+          app={app}
+          title={t('connection.next', name)}
+          description={t('connection.nextHelp')}
+        >
+          {connectButton(item)}
+        </ConnectionState>
+      );
+    if (selectedError)
+      return (
+        <ConnectionState
+          app={app}
+          tone="error"
+          title={t('connection.failed', name)}
+          description={selectedError}
+        >
+          {retry}
+        </ConnectionState>
+      );
+    if (!signedIn(item) && management) {
+      return (
+        <ConnectionState app={app} title={app.name} description={app.description}>
+          <PluginSurface
+            item={management}
+            session={session}
+            navigate={navigate}
+            connectionId={item.connectionId}
+          />
+        </ConnectionState>
+      );
+    }
+    if (
+      !signedIn(item) &&
+      !app.deviceCapability &&
+      detailTabs.items.length <= 1 &&
+      !(presentation?.channelId === item.pluginId && hasSetup(session.account.providerId))
+    ) {
+      const failed = Boolean(item.lastError || item.state === 'reauthorization_required');
+      if (failed) {
+        const message =
+          item.lastError === 'insufficient_scope'
+            ? t('connection.scopeMissing')
+            : item.state === 'reauthorization_required'
+              ? t('settings.connections.authorizationExpiredReconnectToContinue')
+              : t('settings.connections.couldNotCompleteTheAction');
+        return (
+          <ConnectionState
+            app={app}
+            title={t('connection.failed', name)}
+            tone="error"
+            description={message}
+          >
+            {retry}
+          </ConnectionState>
+        );
+      }
+      return (
+        <ConnectionState app={app} title={app.name} description={app.description}>
+          {connectButton(item)}
+        </ConnectionState>
+      );
+    }
+  }
+  const statePage = selected && connectionPage(selected);
+  const connectedApp = selected?.state === 'connected' && !selected.presentation.deviceCapability;
+  const contributions = [
+    ...(management ? [management] : []),
+    ...detailTabs.items.filter((item) => item.plugin && item.id !== 'core.connection'),
+  ];
+  const currentPanel = contributions.find((item) => item.id === pluginPage);
+  function entry(title: string, open: () => void, icon: IconName = 'apps', description?: string) {
+    return (
+      <button key={title} className="cap-entry" onClick={open}>
+        <span className="cap-tile">
+          <Icon name={icon} />
+        </span>
+        <span>
+          <strong>{title}</strong>
+          {description && <small>{description}</small>}
+        </span>
+        <Icon name="back" />
+      </button>
+    );
+  }
   return (
     <section className="page channel-page">
-      {items && (
-        <SettingsListCount>
-          {t('settings.connections.connectedCount', {
-            count: visibleItems?.filter(connected).length ?? 0,
-          })}
-        </SettingsListCount>
+      <ConnectionShortcuts>
+        {accountRows
+          ?.filter((item) => item.state === 'connected' && !item.presentation.deviceCapability)
+          .map((item) => (
+            <button
+              key={item.connectionId}
+              title={[item.presentation.name, item.account].filter(Boolean).join(' / ')}
+              aria-current={selectedId === item.connectionId ? 'true' : undefined}
+              onClick={() => {
+                close();
+                setSelectedId(item.connectionId);
+                setMarketOpen(false);
+              }}
+            >
+              {logo(item)}
+              <span>
+                {item.presentation.name}
+                {accountRows.some(
+                  (other) => other !== item && other.applicationId === item.applicationId,
+                ) && item.account
+                  ? ' / ' + item.account
+                  : ''}
+              </span>
+            </button>
+          ))}
+      </ConnectionShortcuts>
+      <SettingsListCount>
+        <span className="channel-home-heading">
+          {items && (
+            <span>
+              {t('settings.connections.connectedCount', {
+                count: visibleItems?.filter(connected).length ?? 0,
+              })}
+            </span>
+          )}
+          <button
+            type="button"
+            className="pill primary market-add"
+            onClick={() => setMarketOpen(true)}
+          >
+            <Icon name="plus" />
+            {t('market.browse')}
+          </button>
+        </span>
+      </SettingsListCount>
+      {marketOpen && (
+        <ApplicationPicker
+          onClose={() => setMarketOpen(false)}
+          add={addAccount}
+          resume={
+            authorization.busyId
+              ? () => {
+                  setSelectedId(authorization.busyId);
+                  setConfirmDisconnect(false);
+                }
+              : undefined
+          }
+          onChoose={(app) => {
+            const existing = matches(app).find(
+              (item) =>
+                item.state !== 'disconnected' ||
+                item.lastError ||
+                item.presentation.deviceCapability ||
+                manager(item.pluginId) ||
+                composePluginUi(
+                  'connections.detail.' + item.pluginId,
+                  'slot',
+                  [],
+                  plugins,
+                  desktopLanguage(),
+                ).items.length > 0,
+            );
+            if (!existing) return false;
+            setMarketApp(app);
+            setConfirmDisconnect(false);
+            setSelectedId(existing.connectionId);
+            return true;
+          }}
+        />
       )}
-      {(error || authorization.error) && (
-        <p className="ingestion-error" role="alert">
-          {error || authorization.error}
-        </p>
+      {catalogError ? (
+        <ConnectionState compact icon="link" tone="error" title={catalogError}>
+          <button
+            className="pill"
+            onClick={() => {
+              setCatalogError('');
+              setRevision((n) => n + 1);
+            }}
+          >
+            {t('market.retry')}
+          </button>
+        </ConnectionState>
+      ) : !items ? (
+        <ConnectionState
+          compact
+          icon="link"
+          tone="busy"
+          title={t('settings.connections.loadingConnectionStatus')}
+        />
+      ) : (
+        !accountRows?.length && (
+          <ConnectionState
+            compact
+            icon="link"
+            title={t('market.noAccounts')}
+            description={t('connection.homeEmptyHelp')}
+          />
+        )
       )}
-      {!items && !error && (
-        <p className="page-description">{t('settings.connections.loadingConnectionStatus')}</p>
-      )}
-      {visibleItems?.length === 0 && !nativeDesktop && !windowsHost() && (
-        <p className="page-description">{t('settings.connections.noAppsAreAvailableTo')}</p>
-      )}
-      <div>
-        {visibleItems?.map((item) => (
+      <div className="channel-account-list">
+        {accountRows?.map((item) => (
           <SettingsListRow
             key={item.connectionId}
             name={
@@ -393,7 +692,7 @@ export function ConnectionsPanel({
               </>
             }
             logo={item.presentation.logo}
-            description={item.presentation.description}
+            description={item.account ?? ''}
             ready={connected(item)}
             status={label(item)}
             action={(!signedIn(item) || needsPermission(item)) && connectButton(item)}
@@ -403,400 +702,366 @@ export function ConnectionsPanel({
             }}
           />
         ))}
-        {(nativeDesktop || installedWindows()) && <EgoLiteInstall cache={cache} />}
-        {windowsHost() && !installedWindows() && <WindowsEgoLiteNotice />}
       </div>
-      <ComputerUseAccessPanel />
       <OverlayPresence>
-        {selected && (
-          <Drawer
-            title={t('settings.connections.connectionDetails')}
-            onClose={close}
-            className="channel-drawer"
-          >
-            <div className="channel-detail-scroll" ref={detailScroll}>
-              <div className="channel-detail-identity">
-                {logo(selected)}
-                <div>
-                  <h2>{selected.presentation.name}</h2>
-                  <span className={`channel-status ${connected(selected) ? 'connected' : ''}`}>
-                    <i />
-                    {label(selected)}
-                  </span>
-                </div>
-              </div>
-              <PluginTabs
-                key={
-                  isDingTalkDetail
-                    ? JSON.stringify([selected.connectionId, dingTalk.accounts.map((a) => a.id)])
-                    : selected.connectionId
-                }
-                notice={
-                  isDingTalkDetail
-                    ? dingTalk.feedback
-                    : isFeishuDetail && (
-                        <>
-                          {awaitingAuthorization && authorization.startedAt !== undefined && (
-                            <ConnectionProgress
-                              label={
-                                authorization.authorizing
-                                  ? t('settings.feishu.authorizing')
-                                  : selected.preparation?.phase === 'downloading'
-                                    ? t('settings.feishu.downloading')
-                                    : selected.preparation?.phase === 'installing'
-                                      ? t('settings.feishu.installing')
-                                      : t('settings.feishu.preparing')
-                              }
-                              startedAt={authorization.startedAt}
-                              percent={
-                                !authorization.authorizing &&
-                                selected.preparation?.phase === 'downloading'
-                                  ? selected.preparation.percent
-                                  : undefined
-                              }
-                              onCancel={authorization.cancel}
-                              cancelling={authorization.cancelling}
-                            />
-                          )}
-                          {selectedError && (
-                            <ConnectionFailure
-                              message={selectedError}
-                              retry={
-                                !authorization.busyId ? () => void connect(selected) : undefined
-                              }
-                            />
-                          )}
-                        </>
-                      )
-                }
-                {...detailTabs}
+        {selected &&
+          (connectedApp && directory ? (
+            <CapabilityDirectory
+              connection={selected}
+              kind={directory}
+              close={() => setDirectory(undefined)}
+              created={() => {
+                setDirectory(undefined);
+                setSubscriptionRevision((n) => n + 1);
+                setCreatedNotice(true);
+              }}
+            />
+          ) : connectedApp && currentPanel ? (
+            <Drawer
+              className="cap-plugin-page"
+              title={currentPanel.label}
+              onClose={() => setPluginPage('')}
+            >
+              <PluginSurface
+                item={currentPanel}
                 session={session}
                 navigate={navigate}
                 connectionId={selected.connectionId}
-                unavailableContent={
-                  presentation &&
-                  selected.pluginId === presentation.channelId &&
-                  selected.state !== 'connected' ? (
-                    <p role="status">
-                      {presentation.connectionFailure(
-                        selected,
-                        authorization.busyId === selected.connectionId,
-                        setupHost(),
-                      )}
-                    </p>
-                  ) : undefined
-                }
-              >
-                <p>{selected.presentation.summary}</p>
-                {picker && selected.pluginId === picker.pluginId && signedIn(selected) && (
-                  <section>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void picker
-                          .open()
-                          .then(() => setRevision((value) => value + 1))
-                          .catch(() =>
-                            setError(t('settings.connections.couldNotLoadConnectionStatus')),
-                          );
-                      }}
-                    >
-                      {t('settings.windowsNotifications.sources')}
-                    </button>
-                    <p role="status">
-                      {device?.state === 'permission'
-                        ? t('settings.windowsNotifications.permission')
-                        : t('settings.windowsNotifications.selected', {
-                            count: device?.selectedApplications ?? 0,
-                          })}
-                    </p>
-                  </section>
-                )}
-                {localDevice(selected) && (
-                  <NotificationApplicationList
-                    onSaved={(count) => {
-                      if (cache.device) {
-                        cache.device = { ...cache.device, selectedApplications: count };
-                        setDevice(cache.device);
-                      }
-                      setRevision((value) => value + 1);
-                    }}
-                  />
-                )}
-                {isDingTalkDetail &&
-                  dingTalk.state === 'disconnected' &&
-                  !dingTalk.accounts.length && <p>{t('settings.dingtalk.description')}</p>}
-                {isDingTalkDetail && dingTalk.accounts.length > 0 && (
-                  <section>
-                    <h3>{t('settings.connections.connectAccount')}</h3>
-                    {dingTalk.accounts.map((a) => (
-                      <div className="channel-account dingtalk-account" key={a.id}>
-                        <span>
-                          {t('settings.dingtalk.accountWithOrganization', {
-                            account: a.accountName || a.userId,
-                            organization:
-                              a.organizationName || t('settings.dingtalk.organizationUnavailable'),
-                          })}
-                        </span>
-                        {logoutProfile === a.id ? (
-                          <div className="detail-actions">
-                            <button
-                              className="channel-disconnect"
-                              disabled={!canManageDingTalkAccounts}
-                              onClick={() => setLogoutProfile(undefined)}
-                            >
-                              {t('settings.connections.cancel')}
-                            </button>
-                            <button
-                              className="channel-disconnect"
-                              disabled={!canManageDingTalkAccounts}
-                              onClick={() => {
-                                setLogoutProfile(undefined);
-                                void dingTalk.runAction('dingtalkSignOut', a.id);
-                              }}
-                            >
-                              {t('settings.dingtalk.confirmSignOut')}
-                            </button>
+              />
+            </Drawer>
+          ) : (
+            <Drawer
+              title={t(marketApp ? 'market.title' : 'settings.nav.connections')}
+              onClose={close}
+              className="channel-drawer"
+            >
+              {statePage || (
+                <>
+                  <div className={'channel-detail-scroll' + (connectedApp ? ' cap-detail' : '')}>
+                    <div className="channel-detail-identity">
+                      {logo(selected)}
+                      <div>
+                        <h2>{selected.presentation.name}</h2>
+                        {connectedApp && account && (
+                          <div className="cap-identity-account">
+                            <Icon name="person" />
+                            {account}
                           </div>
-                        ) : (
-                          <button
-                            className="channel-disconnect"
-                            disabled={!canManageDingTalkAccounts}
-                            onClick={() => setLogoutProfile(a.id)}
-                          >
-                            {t('settings.dingtalk.revokeAuthorization')}
-                          </button>
-                        )}
-                        <small className="dingtalk-account-expiry">
-                          <span>
-                            {a.authorizationExpiresAt !== undefined
-                              ? t(
-                                  a.authorizationExpired
-                                    ? 'settings.dingtalk.expiredAt'
-                                    : 'settings.dingtalk.validUntil',
-                                  { time: sourceTime(a.authorizationExpiresAt) },
-                                )
-                              : t(
-                                  a.authorizationExpired
-                                    ? 'settings.dingtalk.expired'
-                                    : 'settings.dingtalk.expiryUnknown',
-                                )}
-                          </span>
-                          <button
-                            className="dingtalk-account-refresh"
-                            disabled={!canManageDingTalkAccounts}
-                            onClick={() => void dingTalk.runAction('dingtalkRefreshAccount', a.id)}
-                          >
-                            {t('settings.dingtalk.refreshAccount')}
-                          </button>
-                        </small>
-                      </div>
-                    ))}
-                  </section>
-                )}
-                {!isDingTalkDetail && account && connected(selected) && (
-                  <section>
-                    <h3>
-                      {selected.presentation.deviceCapability
-                        ? t('settings.connections.connectDevice')
-                        : t('settings.connections.connectAccount')}
-                    </h3>
-                    <div className="channel-account">
-                      <span>{account}</span>
-                      <Icon name="check" />
-                    </div>
-                  </section>
-                )}
-                {nativeDesktop &&
-                  hasSetup(session.account.providerId) &&
-                  presentation &&
-                  selected.pluginId === presentation.channelId && (
-                    <presentation.Cli host={setupHost()} cli={connectorCli} />
-                  )}
-                {isDingTalkDetail && (
-                  <section>
-                    <h3>{t('settings.dingtalk.connectedCli')}</h3>
-                    <p>
-                      {dingTalk.cli
-                        ? t('settings.dingtalk.cliDisplayName') +
-                          ' · ' +
-                          (dingTalk.cli.version || t('settings.dingtalk.versionUnavailable'))
-                        : dingTalk.state === 'disconnected'
-                          ? t('settings.dingtalk.cliMissing')
-                          : dingTalk.statusLabel}
-                    </p>
-                  </section>
-                )}
-                <section>
-                  <h3>{t('settings.connections.informationReceived')}</h3>
-                  {selected.presentation.sources.map((source) => {
-                    const polling = selected.sourcePolling?.[source.id];
-                    const lastSuccessAt = polling?.lastSuccessAt;
-                    const lastEventAt = selected.sourceLatestEventAt?.[source.id];
-                    return (
-                      <div className="channel-feature channel-source" key={source.id}>
-                        <Icon name={sourceIcons[source.icon]} />
-                        <span>{source.name}</span>
-                        {(polling || source.eventApp) && (
-                          <dl className="channel-source-times">
-                            {polling && (
-                              <div>
-                                <dt>{t('settings.connections.lastFetch')}</dt>
-                                <dd>
-                                  {lastSuccessAt ? (
-                                    <time dateTime={lastSuccessAt} title={lastSuccessAt}>
-                                      {sourceTime(lastSuccessAt)}
-                                    </time>
-                                  ) : (
-                                    t('settings.connections.noSuccessfulFetchYet')
-                                  )}
-                                </dd>
-                              </div>
-                            )}
-                            {source.eventApp && (
-                              <div>
-                                <dt>{t('settings.connections.latestEvent')}</dt>
-                                <dd>
-                                  {lastEventAt ? (
-                                    <time dateTime={lastEventAt} title={lastEventAt}>
-                                      {sourceTime(lastEventAt)}
-                                    </time>
-                                  ) : (
-                                    t('settings.connections.noEventsYet')
-                                  )}
-                                </dd>
-                              </div>
-                            )}
-                          </dl>
                         )}
                       </div>
-                    );
-                  })}
-                </section>
-                <section>
-                  <h3>{t('settings.connections.whatHhCanDo')}</h3>
-                  {selected.presentation.abilities.map((ability) => (
-                    <div className="channel-feature" key={ability}>
-                      <Icon name="check" />
-                      <span>{ability}</span>
+                      <span className={`channel-status ${connected(selected) ? 'connected' : ''}`}>
+                        <i />
+                        {label(selected)}
+                      </span>
                     </div>
-                  ))}
-                </section>
-                {selected.presentation.permissions.length > 0 && (
-                  <section>
-                    <h3>{t('settings.connections.requiredPermissions')}</h3>
-                    {selected.presentation.permissions.map((permission) => (
-                      <p key={permission}>{permission}</p>
-                    ))}
-                  </section>
-                )}
-                {selected.presentation.deviceCapability &&
-                  !nativeDesktop &&
-                  !windowsDevice(selected) && (
-                    <p>{t('settings.connections.manageLocalNotificationPermissionsIn')}</p>
-                  )}
-                {localDevice(selected) && deviceState === 'unsupported' && (
-                  <p role="status">{t('settings.connections.thisSystemUsesAnUnsupported')}</p>
-                )}
-                {localDevice(selected) &&
-                  deviceState === 'offline' &&
-                  selected.state === 'connected' && (
-                    <p role="status">
-                      {t('settings.connections.notificationCollectionIsInactiveReopen')}
-                    </p>
-                  )}
-                {needsPermission(selected) && (
-                  <p role="status">{t('settings.connections.couldNotReadSystemNotifications')}</p>
-                )}
-                {selected.lastError && (
-                  <p role="status">
-                    {selected.lastError === 'insufficient_scope'
-                      ? t('settings.connections.missingPermissionSources', {
-                          sources: selected.presentation.sources
-                            .filter(
-                              (source) =>
-                                !selected.missingPermissionSources?.length ||
-                                selected.missingPermissionSources.includes(source.id),
-                            )
-                            .map((source) => source.name)
-                            .join(' / '),
-                        })
-                      : selected.state === 'reauthorization_required'
-                        ? t('settings.connections.authorizationExpiredReconnectToContinue')
-                        : t('settings.connections.theLatestSyncDidNot')}
-                  </p>
-                )}
-                {(error || (!isFeishuDetail && selectedError)) && (
-                  <p role="alert">{error || selectedError}</p>
-                )}
-              </PluginTabs>
-            </div>
-            <footer className="channel-detail-footer" hidden={showingProgress}>
-              {showingProgress ? null : awaitingAuthorization ? (
-                <button disabled={authorization.cancelling} onClick={authorization.cancel}>
-                  {t(
-                    authorization.cancelling
-                      ? 'settings.connections.cancelling'
-                      : 'settings.connections.cancelConnection',
-                  )}
-                </button>
-              ) : isDingTalkDetail && dingTalk.accounts.length > 0 ? (
-                <button
-                  disabled={!canManageDingTalkAccounts}
-                  onClick={() => {
-                    setLogoutProfile(undefined);
-                    void dingTalk.runAction('dingtalkAddAccount');
-                  }}
-                >
-                  {t('settings.dingtalk.addAccount')}
-                </button>
-              ) : confirmDisconnect && canDisconnect ? (
-                <div>
-                  <p>
-                    {confirmDisconnect === 'revoke'
-                      ? t('settings.connections.revokeAffectsAccount')
-                      : t('settings.connections.disconnectingStopsHhFromReceiving')}
-                  </p>
-                  {confirmDisconnect === 'revoke' && affectedAgents.length > 0 && (
-                    <p>{new Intl.ListFormat(desktopLanguage()).format(affectedAgents)}</p>
-                  )}
-                  <div className="detail-actions">
-                    <button disabled={busy} onClick={() => setConfirmDisconnect(false)}>
-                      {t('settings.connections.cancel')}
-                    </button>
-                    <button disabled={busy} onClick={() => void disconnect(selected)}>
-                      {t(
-                        confirmDisconnect === 'revoke'
-                          ? 'settings.connections.revokeAuthorization'
-                          : 'settings.connections.confirmDisconnection',
+                    <PluginTabs
+                      key={selected.connectionId}
+                      {...detailTabs}
+                      {...(connectedApp
+                        ? {
+                            items: detailTabs.items.filter((item) => item.id === 'core.connection'),
+                          }
+                        : {})}
+                      session={session}
+                      navigate={navigate}
+                      connectionId={selected.connectionId}
+                      unavailableContent={
+                        presentation &&
+                        selected.pluginId === presentation.channelId &&
+                        selected.state !== 'connected' ? (
+                          <p role="status">
+                            {presentation.connectionFailure(selected, false, setupHost())}
+                          </p>
+                        ) : undefined
+                      }
+                    >
+                      {!connectedApp && selected.presentation.summary && (
+                        <p>{selected.presentation.summary}</p>
                       )}
-                    </button>
+                      {!management &&
+                        connected(selected) &&
+                        marketApp &&
+                        selected.supportsAdditionalAccounts && (
+                          <section className="market-account">
+                            <div className="market-section-heading">
+                              <h3>{t('market.account')}</h3>
+                              {marketApp && selected.supportsAdditionalAccounts && (
+                                <button
+                                  className="market-another-account"
+                                  disabled={busy || Boolean(authorization.busyId)}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await addAccount(marketApp);
+                                    } catch (cause) {
+                                      setError(failure(cause));
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {t('market.anotherAccount')}
+                                </button>
+                              )}
+                            </div>
+                          </section>
+                        )}
+                      {selected.state === 'connected' && selected.subscriptionsSupported && (
+                        <ConnectionSettings
+                          key={selected.connectionId + ':' + subscriptionRevision}
+                          id={selected.connectionId}
+                          editable={!!selected.canSubscribe}
+                          {...(selected.canSubscribe
+                            ? {
+                                onAdd: () => {
+                                  setCreatedNotice(false);
+                                  setDirectory('events');
+                                },
+                              }
+                            : {})}
+                        />
+                      )}
+                      {picker && selected.pluginId === picker.pluginId && signedIn(selected) && (
+                        <section>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void picker
+                                .open()
+                                .then(() => setRevision((value) => value + 1))
+                                .catch(() =>
+                                  setError(t('settings.connections.couldNotLoadConnectionStatus')),
+                                );
+                            }}
+                          >
+                            {t('settings.windowsNotifications.sources')}
+                          </button>
+                          <p role="status">
+                            {device?.state === 'permission'
+                              ? t('settings.windowsNotifications.permission')
+                              : t('settings.windowsNotifications.selected', {
+                                  count: device?.selectedApplications ?? 0,
+                                })}
+                          </p>
+                        </section>
+                      )}
+                      {localDevice(selected) && (
+                        <NotificationApplicationList
+                          onSaved={(count) => {
+                            if (cache.device) {
+                              cache.device = { ...cache.device, selectedApplications: count };
+                              setDevice(cache.device);
+                            }
+                            setRevision((value) => value + 1);
+                          }}
+                        />
+                      )}
+                      {!connectedApp && management && (
+                        <PluginSurface
+                          item={management}
+                          session={session}
+                          navigate={navigate}
+                          connectionId={selected.connectionId}
+                        />
+                      )}
+                      {nativeDesktop &&
+                        hasSetup(session.account.providerId) &&
+                        presentation &&
+                        selected.pluginId === presentation.channelId && (
+                          <presentation.Cli host={setupHost()} cli={connectorCli} />
+                        )}
+                      {selected.presentation.sources.length > 0 && (
+                        <details
+                          className="cap-sources"
+                          open={!connectedApp || !selected.subscriptionsSupported}
+                        >
+                          <summary>
+                            {t(
+                              connectedApp
+                                ? 'cap.receiving'
+                                : 'settings.connections.informationReceived',
+                            )}
+                          </summary>
+                          {selected.presentation.sources.map((source) => {
+                            const polling = selected.sourcePolling?.[source.id];
+                            const lastSuccessAt = polling?.lastSuccessAt;
+                            const lastEventAt = selected.sourceLatestEventAt?.[source.id];
+                            return (
+                              <div className="channel-feature channel-source" key={source.id}>
+                                <Icon name={sourceIcons[source.icon]} />
+                                <span>{source.name}</span>
+                                {(polling || source.eventApp) && (
+                                  <dl className="channel-source-times">
+                                    {polling && (
+                                      <div>
+                                        <dt>{t('settings.connections.lastFetch')}</dt>
+                                        <dd>
+                                          {lastSuccessAt ? (
+                                            <time dateTime={lastSuccessAt} title={lastSuccessAt}>
+                                              {sourceTime(lastSuccessAt)}
+                                            </time>
+                                          ) : (
+                                            t('settings.connections.noSuccessfulFetchYet')
+                                          )}
+                                        </dd>
+                                      </div>
+                                    )}
+                                    {source.eventApp && (
+                                      <div>
+                                        <dt>{t('settings.connections.latestEvent')}</dt>
+                                        <dd>
+                                          {lastEventAt ? (
+                                            <time dateTime={lastEventAt} title={lastEventAt}>
+                                              {sourceTime(lastEventAt)}
+                                            </time>
+                                          ) : (
+                                            t('settings.connections.noEventsYet')
+                                          )}
+                                        </dd>
+                                      </div>
+                                    )}
+                                  </dl>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </details>
+                      )}
+                      {createdNotice && (
+                        <p role="status" className="cap-notice">
+                          {t('cap.created')}
+                        </p>
+                      )}
+                      {connectedApp && (selected.toolsSupported || contributions.length > 0) && (
+                        <section className="cap-abilities">
+                          <h3>{t('cap.abilities')}</h3>
+                          <div className="cap-entry-list">
+                            {selected.toolsSupported &&
+                              entry(
+                                t('cap.tools'),
+                                () => setDirectory('tools'),
+                                'list',
+                                t('cap.toolHelp'),
+                              )}
+                            {contributions.map((item) =>
+                              entry(item.label, () => setPluginPage(item.id)),
+                            )}
+                          </div>
+                        </section>
+                      )}
+                      {!connectedApp && selected.presentation.abilities.length > 0 && (
+                        <section>
+                          <h3>{t('settings.connections.whatHhCanDo')}</h3>
+                          {selected.presentation.abilities.map((ability) => (
+                            <div className="channel-feature" key={ability}>
+                              <Icon name="check" />
+                              <span>{ability}</span>
+                            </div>
+                          ))}
+                        </section>
+                      )}
+                      {!connectedApp && selected.presentation.permissions.length > 0 && (
+                        <section>
+                          <h3>{t('settings.connections.requiredPermissions')}</h3>
+                          {selected.presentation.permissions.map((permission) => (
+                            <p key={permission}>{permission}</p>
+                          ))}
+                        </section>
+                      )}
+                      {selected.presentation.deviceCapability &&
+                        !nativeDesktop &&
+                        !windowsDevice(selected) && (
+                          <p>{t('settings.connections.manageLocalNotificationPermissionsIn')}</p>
+                        )}
+                      {localDevice(selected) && deviceState === 'unsupported' && (
+                        <p role="status">{t('settings.connections.thisSystemUsesAnUnsupported')}</p>
+                      )}
+                      {localDevice(selected) &&
+                        deviceState === 'offline' &&
+                        selected.state === 'connected' && (
+                          <p role="status">
+                            {t('settings.connections.notificationCollectionIsInactiveReopen')}
+                          </p>
+                        )}
+                      {needsPermission(selected) && (
+                        <p role="status">
+                          {t('settings.connections.couldNotReadSystemNotifications')}
+                        </p>
+                      )}
+                      {selected.lastError && (
+                        <p role="status">
+                          {selected.lastError === 'insufficient_scope'
+                            ? t('settings.connections.missingPermissionSources', {
+                                sources: selected.presentation.sources
+                                  .filter(
+                                    (source) =>
+                                      !selected.missingPermissionSources?.length ||
+                                      selected.missingPermissionSources.includes(source.id),
+                                  )
+                                  .map((source) => source.name)
+                                  .join(' / '),
+                              })
+                            : selected.state === 'reauthorization_required'
+                              ? t('settings.connections.authorizationExpiredReconnectToContinue')
+                              : t('settings.connections.theLatestSyncDidNot')}
+                        </p>
+                      )}
+                      {error && (
+                        <p role="alert" className="connection-inline-error">
+                          {error}
+                        </p>
+                      )}
+                    </PluginTabs>
                   </div>
-                </div>
-              ) : canDisconnect ? (
-                <button
-                  onClick={() => setConfirmDisconnect('disconnect')}
-                  disabled={busy || Boolean(authorization.busyId)}
-                >
-                  {t('settings.connections.disconnect')}
-                </button>
-              ) : (
-                connectButton(selected)
+                  <footer className="channel-detail-footer">
+                    {management ? null : confirmDisconnect && canDisconnect ? (
+                      <div>
+                        <p>
+                          {confirmDisconnect === 'revoke'
+                            ? t('settings.connections.revokeAffectsAccount')
+                            : t('settings.connections.disconnectingStopsHhFromReceiving')}
+                        </p>
+                        {confirmDisconnect === 'revoke' && affectedAgents.length > 0 && (
+                          <p>{new Intl.ListFormat(desktopLanguage()).format(affectedAgents)}</p>
+                        )}
+                        <div className="detail-actions">
+                          <button disabled={busy} onClick={() => setConfirmDisconnect(false)}>
+                            {t('settings.connections.cancel')}
+                          </button>
+                          <button disabled={busy} onClick={() => void disconnect(selected)}>
+                            {t(
+                              confirmDisconnect === 'revoke'
+                                ? 'settings.connections.revokeAuthorization'
+                                : 'settings.connections.confirmDisconnection',
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    ) : canDisconnect ? (
+                      <button
+                        onClick={() => setConfirmDisconnect('disconnect')}
+                        disabled={busy || Boolean(authorization.busyId)}
+                      >
+                        {t('settings.connections.disconnect')}
+                      </button>
+                    ) : (
+                      connectButton(selected)
+                    )}
+                    {!confirmDisconnect &&
+                      connected(selected) &&
+                      selected.sharedAuthorizationAgentIds !== undefined && (
+                        <button
+                          disabled={busy || Boolean(authorization.busyId)}
+                          onClick={() => void confirmRevoke(selected)}
+                        >
+                          {t('settings.connections.revokeAuthorization')}
+                        </button>
+                      )}
+                  </footer>
+                </>
               )}
-              {!confirmDisconnect &&
-                !awaitingAuthorization &&
-                connected(selected) &&
-                selected.sharedAuthorizationAgentIds !== undefined && (
-                  <button
-                    disabled={busy || Boolean(authorization.busyId)}
-                    onClick={() => void confirmRevoke(selected)}
-                  >
-                    {t('settings.connections.revokeAuthorization')}
-                  </button>
-                )}
-            </footer>
-          </Drawer>
-        )}
+            </Drawer>
+          ))}
       </OverlayPresence>
     </section>
   );

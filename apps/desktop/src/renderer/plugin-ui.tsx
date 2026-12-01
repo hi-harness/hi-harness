@@ -175,6 +175,53 @@ export function PluginSurface({
         if (typeof module.mount !== 'function') throw new Error('Invalid UI entry');
         const initialChat = chatRef.current;
         const instance = await module.mount(element, {
+          ...(connectionId &&
+            item.plugin?.definition.contributions.some(
+              (c) => c.id === item.contributionId && c.target.startsWith('connections.manage.'),
+            ) && {
+              async setConnectionActive(active: boolean) {
+                assertActive();
+                if (active) await client.connectChannel(connectionId);
+                else await client.disconnectChannel(connectionId, true);
+              },
+            }),
+          ...(connectionId &&
+          item.plugin &&
+          window.webkit?.messageHandlers?.hh &&
+          item.plugin.definition.contributions.some(
+            (c) => c.id === item.contributionId && c.target.startsWith('connections.manage.'),
+          )
+            ? {
+                async nativeAction(
+                  action: string,
+                  input?: Record<string, import('@hh/contracts').JsonValue>,
+                ) {
+                  assertActive();
+                  return window.webkit!.messageHandlers!.hh!.postMessage({
+                    method: 'channelAction',
+                    connectionId,
+                    identity,
+                    action,
+                    input,
+                  }) as Promise<import('@hh/contracts').JsonValue>;
+                },
+                onNativeProgress(
+                  listener: (progress: Record<string, import('@hh/contracts').JsonValue>) => void,
+                ) {
+                  const handle = (e: Event) => {
+                    const value = (e as CustomEvent).detail;
+                    if (
+                      value.identity === identity &&
+                      value.connectionId === connectionId &&
+                      !stop.signal.aborted
+                    )
+                      listener(value.progress);
+                  };
+                  window.addEventListener('hh-channel-progress', handle, { signal: stop.signal });
+                  return () => window.removeEventListener('hh-channel-progress', handle);
+                },
+              }
+            : {}),
           ...(initialChat && {
             chat: {
               ...initialChat,

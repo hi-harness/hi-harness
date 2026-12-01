@@ -1,3 +1,4 @@
+import { createLogger } from '@hh/observability';
 import { randomBytes } from 'node:crypto';
 import { join, dirname, resolve } from 'node:path';
 import { z } from 'zod';
@@ -156,6 +157,9 @@ export async function startConfiguredIngestionService(
       `invalid_ingestion_configuration: ${configPath}: unregistered channel: ${unknown.join(', ')}; installed channels: ${[...factories.keys()].join(', ') || '(none)'}`,
     );
   const configuredChannels = Object.entries(channelConfig).filter(([id]) => factories.has(id));
+  for (const plugin of factories.values())
+    if (plugin.configurationOptional && !Object.hasOwn(channelConfig, plugin.id))
+      configuredChannels.push([plugin.id, {}]);
   const deployments: ChannelDeployment[] = [];
   let started: import('../api.js').RuntimeServiceHandle | undefined;
   try {
@@ -164,9 +168,15 @@ export async function startConfiguredIngestionService(
         continue;
       try {
         deployments.push(
-          await factories.get(id)!.configure(value, { baseDirectory: base, request: context }),
+          await factories
+            .get(id)!
+            .configure(value, { baseDirectory: base, dataDirectory, request: context }),
         );
       } catch (error) {
+        if (!Object.hasOwn(channelConfig, id)) {
+          createLogger('ingestion').warn('channel.installation.unavailable', { pluginId: id });
+          continue;
+        }
         if (error instanceof z.ZodError) {
           const fields = error.issues
             .flatMap((issue) =>
@@ -206,9 +216,10 @@ export async function startConfiguredIngestionService(
       gateway,
       ...(provider ? { provider } : {}),
       ...(snapshot ? { snapshot } : {}),
-      channels: deployments.map((item) => item.registration),
+      deployments,
+      channels: deployments.flatMap((item) => (item.registration ? [item.registration] : [])),
       pollConnections: deployments.flatMap((item) =>
-        item.pollIntervalMs === undefined
+        !item.registration || item.pollIntervalMs === undefined
           ? []
           : [{ connectionId: item.registration.connectionId, intervalMs: item.pollIntervalMs }],
       ),

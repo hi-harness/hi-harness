@@ -1,11 +1,17 @@
 import type {
+  ChannelApplicationPage,
+  ChannelCatalogQuery,
+  ChannelDiscovery,
+  Page,
+  ChannelCapability,
+  ChannelSettings,
+  ChannelChange,
   RequestContext,
   ChannelConnection,
   ChannelDelivery,
   ChannelDeliveryReceipt,
   EventReceipt,
   JsonValue,
-  ToolDefinition,
   ChannelConnectionView,
   ChannelDiagnostic,
   ChannelConnectResult,
@@ -15,8 +21,30 @@ import type {
   PluginHttpResponse,
 } from '@hh/contracts';
 export interface ChannelHost {
+  applications(
+    context: RequestContext,
+    query?: ChannelCatalogQuery,
+  ): Promise<ChannelApplicationPage & { unavailable: readonly string[] }>;
+  add(context: RequestContext, pluginId: string, applicationId: string): Promise<ChannelConnection>;
+  discover(
+    context: RequestContext,
+    id: string,
+    query: ChannelDiscovery,
+  ): Promise<Page<ChannelCapability>>;
+  execute(
+    context: RequestContext,
+    id: string,
+    tool: string,
+    args: Record<string, JsonValue>,
+  ): Promise<JsonValue>;
+  settings(context: RequestContext, id: string): Promise<ChannelSettings>;
+  configure(context: RequestContext, id: string, change: ChannelChange): Promise<void>;
   catalog(context: RequestContext): Promise<readonly ChannelConnectionView[]>;
-  beginConnection(context: RequestContext, connectionId: string): Promise<ChannelConnectResult>;
+  beginConnection(
+    context: RequestContext,
+    connectionId: string,
+    choice?: string,
+  ): Promise<ChannelConnectResult>;
   authorize(context: RequestContext, connectionId: string): Promise<AuthorizationFlow>;
   authorizationStatus(context: RequestContext, flowId: string): Promise<AuthorizationStatus>;
   revoke(context: RequestContext, connectionId: string): Promise<void>;
@@ -26,7 +54,6 @@ export interface ChannelHost {
     messageId: string | undefined,
     signal: AbortSignal,
   ): Promise<import('@hh/contracts').OutputReplyEvidence | null>;
-  listTools(context: RequestContext, catalog?: 'registered'): readonly ToolDefinition[];
   invokeTool(context: RequestContext, name: string, input: JsonValue): Promise<JsonValue>;
   request(
     context: RequestContext,

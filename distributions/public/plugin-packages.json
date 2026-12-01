@@ -24,6 +24,11 @@
       "manifest": "manifest"
     },
     {
+      "module": "@hh/channel-composio",
+      "export": "channelPlugin",
+      "manifest": "manifest"
+    },
+    {
       "module": "@hh/channel-feishu",
       "export": "channelPlugin",
       "manifest": "manifest"

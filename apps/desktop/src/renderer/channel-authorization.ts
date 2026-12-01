@@ -2,11 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import type { ChannelConnectionView } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { t } from './locale.js';
-import { windowsHost, windowsRequest } from './desktop-bridge.js';
+import { installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { nativeDesktop } from './native-channels.js';
 export function connectionFailure(error: unknown) {
   const code = error instanceof Error ? error.message : '';
-  if (code === 'cli_install_failed') return t('settings.feishu.installFailed');
+  if (code === 'insufficient_scope') return t('connection.scopeMissing');
+  if (code === 'cli_install_failed') return t('settings.connections.installFailed');
   return code === 'unauthorized'
     ? t('settings.connections.authorizationExpiredReconnectToContinue')
     : code === 'browser_unavailable'
@@ -16,7 +17,6 @@ export function connectionFailure(error: unknown) {
 
 type ConnectionAttempt = {
   connectionId: string;
-  startedAt: number;
   browser: Window | null;
   cancellation?: Promise<void>;
 };
@@ -25,6 +25,7 @@ type ConnectionAttempt = {
 export function useChannelAuthorization() {
   const [busyId, setBusyId] = useState('');
   const [continueId, setContinueId] = useState('');
+  const [result, setResult] = useState<{ id: string; state: 'success' | 'cancelled' }>();
   const [flow, setFlow] = useState<{ flowId: string; expiresAt: string }>();
   const [error, setError] = useState('');
   const [errorId, setErrorId] = useState('');
@@ -38,55 +39,69 @@ export function useChannelAuthorization() {
       mounted.current = false;
     };
   }, []);
-  const finish = (attempt: ConnectionAttempt, message = '') => {
+  const finish = (attempt: ConnectionAttempt, message = '', state?: 'success' | 'cancelled') => {
     if (pending.current !== attempt) return;
     pending.current = null;
     if (!mounted.current) return;
     setBusyId('');
+    setResult(state ? { id: attempt.connectionId, state } : undefined);
     setCancelling(false);
     setFlow(undefined);
     setErrorId(attempt.connectionId);
     setError(message);
     setVersion((value) => value + 1);
   };
-  async function begin(connection: ChannelConnectionView) {
+  const [selection, setSelection] = useState<{
+    id: string;
+    label: string;
+    choices: readonly { id: string; label: string }[];
+  }>();
+  async function begin(connection: ChannelConnectionView, choice?: string) {
     if (pending.current) return;
+    setSelection(undefined);
+    setResult(undefined);
     setBusyId(connection.connectionId);
     setContinueId('');
     setError('');
     // Reserve a browser window during the user gesture; async responses cannot bypass popup blockers.
-    const windowsAction = windowsHost()
-      ? connection.pluginId === 'feishu'
-        ? 'openFeishuAuthorization'
-        : connection.pluginId === 'gmail'
-          ? 'openGmailAuthorization'
-          : 'openAccountAuthorization'
-      : undefined;
+    const windowsAction =
+      !installedWindows() && windowsHost()
+        ? connection.pluginId === 'feishu'
+          ? 'openFeishuAuthorization'
+          : connection.pluginId === 'gmail'
+            ? 'openGmailAuthorization'
+            : 'openAccountAuthorization'
+        : undefined;
     const browser =
-      !nativeDesktop && !windowsAction && !connection.presentation.deviceCapability
+      !nativeDesktop && !windowsHost() && !connection.presentation.deviceCapability
         ? window.open('about:blank', '_blank')
         : null;
     const attempt: ConnectionAttempt = {
       connectionId: connection.connectionId,
-      startedAt: Date.now(),
       browser,
     };
     pending.current = attempt;
     if (browser) browser.opener = null;
     try {
-      const result = await client.connectChannel(connection.connectionId);
+      const result = await client.connectChannel(connection.connectionId, choice);
       await attempt.cancellation;
       if (!mounted.current || pending.current !== attempt) {
         browser?.close();
         return;
       }
-      if (result.status === 'connected') {
+      if (result.status === 'choose') {
         browser?.close();
         finish(attempt);
+        setSelection({ id: connection.connectionId, label: result.label, choices: result.choices });
+        return;
+      }
+      if (result.status === 'connected') {
+        browser?.close();
+        finish(attempt, '', 'success');
         return;
       }
       if (windowsAction) await windowsRequest(windowsAction, result.flow.authorizationUrl);
-      else if (!nativeDesktop) {
+      else if (!nativeDesktop && !installedWindows()) {
         if (!browser) throw new Error('browser_unavailable');
         browser.location.replace(result.flow.authorizationUrl);
       }
@@ -105,7 +120,7 @@ export function useChannelAuthorization() {
     attempt.cancellation = client.disconnectChannel(attempt.connectionId, true).then(
       () => {
         attempt.browser?.close();
-        finish(attempt);
+        finish(attempt, '', 'cancelled');
       },
       () => {
         delete attempt.cancellation;
@@ -138,7 +153,14 @@ export function useChannelAuthorization() {
         }
         finish(
           attempt,
-          status === 'ready' ? '' : t('settings.connections.authorizationDidNotCompleteReconnect'),
+          status === 'ready'
+            ? ''
+            : t(
+                status === 'expired' || status === 'pending'
+                  ? 'connection.expired'
+                  : 'settings.connections.authorizationDidNotCompleteReconnect',
+              ),
+          status === 'ready' ? 'success' : undefined,
         );
       } catch (error) {
         await attempt.cancellation;
@@ -152,13 +174,15 @@ export function useChannelAuthorization() {
     };
   }, [flow, busyId]);
   return {
+    selection,
     begin,
     cancel,
     cancelling,
     busyId,
     continueId,
     authorizing: Boolean(flow),
-    startedAt: pending.current?.startedAt,
+    result,
+    dismissResult: () => setResult(undefined),
     errorId,
     error,
     version,
