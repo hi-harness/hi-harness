@@ -99,7 +99,7 @@ def normalize_records(records, source):
         elif kind in ("compacted", "contextCompaction"):
             event = {"kind": "compaction", "text": text_content(payload), "raw": entry, "turnId": turn_id}
         else:
-            # Whitelisted app-server captures are stored by HH's evaluation recorder.
+            # Whitelisted app-server captures are stored by hi harness's evaluation recorder.
             frame = entry.get("message", entry.get("frame", entry))
             if not isinstance(frame, dict):
                 continue
@@ -216,8 +216,8 @@ def enrich(view):
             inputs.append(event)
     view["summary"] = {"events": len(events), "inputRecords": len(inputs), "inputChars": sum(e["chars"] for e in inputs), "tools": tools, "compactions": compactions, "cacheHitRate": None}
     view["nativeEvents"] = [e for items in native_threads(view).values() for e in unique_native(items)]
-    view["nativeThreads"] = [{"id": key, "label": labels.get(key, "HH 原生会话"), "snapshotItems": len(items), "uniqueItems": len(unique_native(items))} for key, items in native_threads(view).items()]
-    view["boundary"] = "HH 编译候选、实际发送输入与 Codex 持久历史分开显示。持久历史及重建视图不等同于完整出站 LLM 请求；字符数不是 token；未观测的缓存指标保持未知。"
+    view["nativeThreads"] = [{"id": key, "label": labels.get(key, "hi harness 原生会话"), "snapshotItems": len(items), "uniqueItems": len(unique_native(items))} for key, items in native_threads(view).items()]
+    view["boundary"] = "hi harness 编译候选、实际发送输入与 Codex 持久历史分开显示。持久历史及重建视图不等同于完整出站 LLM 请求；字符数不是 token；未观测的缓存指标保持未知。"
     return scrub(view)
 
 
@@ -227,7 +227,7 @@ def hh_links(db, thread_id):
     with connect_readonly(db) as connection:
         tables = {r[0] for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "records" not in tables:
-            raise ValueError("HH 数据库没有 records 表")
+            raise ValueError("hi harness 数据库没有 records 表")
         rows = connection.execute("SELECT id,value FROM records WHERE collection='conversation-runtime-sessions' AND EXISTS (SELECT 1 FROM json_each(records.value) WHERE json_extract(value,'$.nativeSessionId')=?)", (thread_id,)).fetchall()
         links = []
         for row in rows:
@@ -268,7 +268,7 @@ class Inspector:
         if sum(p.stat().st_size for p in files) > MAX_BYTES:
             raise ValueError("所选导出目录超过 64 MiB，请按文件读取")
         views = [load_file(p) for p in files]
-        return enrich({"source": str(path), "metadata": {"format": "HH audit bundle"}, "datasets": [{"source": v.get("source"), "events": len(v.get("events", []))} for v in views], "events": [e for v in views for e in v.get("events", [])], "warnings": [w for v in views for w in v.get("warnings", [])], "parser": UPSTREAM})
+        return enrich({"source": str(path), "metadata": {"format": "hi harness audit bundle"}, "datasets": [{"source": v.get("source"), "events": len(v.get("events", []))} for v in views], "events": [e for v in views for e in v.get("events", [])], "warnings": [w for v in views for w in v.get("warnings", [])], "parser": UPSTREAM})
 
     def thread(self, thread_id, offset=0, limit=1000):
         data = read_native_thread(self.home, thread_id, offset, limit)
@@ -368,7 +368,7 @@ def server(inspector, port):
         view = enrich(view)
         view["hhLinks"] = [mapping]
         for lane in view.get("nativeThreads", []):
-            title = re.sub(r"^(?:Main|Goal)[ ·:：-]*", "", mapping.get("title") or "HH 会话", flags=re.I)
+            title = re.sub(r"^(?:Main|Goal)[ ·:：-]*", "", mapping.get("title") or "hi harness 会话", flags=re.I)
             if mapping.get("source") == "workspace-association" and mapping.get("purpose") == "main": title = "工作目录候选"
             lane["label"] = ("Goal · " if mapping.get("purpose") == "goal" else "Main · " if mapping.get("purpose") == "main" else "原生会话 · ") + title
         return view
@@ -407,7 +407,7 @@ def server(inspector, port):
                 if parsed.path == "/api/config":
                     return self.send(200, {"home": str(inspector.home), "roots": list(map(str, inspector.roots)), "hhDb": str(inspector.hh_db) if inspector.hh_db else None, "parser": UPSTREAM})
                 if parsed.path == "/api/catalog":
-                    if q.get("mode") != ["standalone"]: raise ValueError("全局Codex目录仅用于独立入口，不属于所选HH服务")
+                    if q.get("mode") != ["standalone"]: raise ValueError("全局Codex目录仅用于独立入口，不属于所选 hi harness 服务")
                     return self.send(200, catalog(inspector.home))
                 if parsed.path == "/api/thread":
                     limit, offset = int(q.get("limit", ["1000"])[0]), int(q.get("offset", ["0"])[0])

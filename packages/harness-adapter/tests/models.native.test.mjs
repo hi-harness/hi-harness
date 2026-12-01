@@ -8,7 +8,7 @@ import { Harness, CodexDriver, OpenCodeDriver } from './driver-fixture.mjs';
 import { sendSyntheticResponse } from './responses-fixture.mjs';
 for (const kind of ['codex', 'opencode'])
   test(
-    `native ${kind}: HH custom model catalog and per-session selection reach the provider`,
+    `native ${kind}: hi harness custom model catalog and per-session selection reach the provider`,
     { skip: process.env.HH_NATIVE_MODELS !== '1', timeout: 90000 },
     async (t) => {
       const directory = await mkdtemp(tmpdir() + '/hh-model-native-' + kind + '-');

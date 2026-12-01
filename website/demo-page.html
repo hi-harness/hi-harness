@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="{{lang}}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>hi harness — {{explore}}</title>
+    <link rel="icon" type="image/png" href="/assets/favicon.png" />
+    <script src="/docs/controls.js"></script>
+    <link rel="stylesheet" href="/assets/home.css" />
+    <link rel="stylesheet" href="/docs/controls.css" />
+  </head>
+  <body class="demo-only">
+    {{icons}}
+    <header class="demo-top"><a href="{{homeUrl}}">← {{homeLabel}}</a>{{controls}}</header>
+    <main>{{workspace}}</main>
+    <script id="demo-copy" type="application/json">
+      {{demoData}}
+    </script>
+    <script src="/assets/demo.js"></script>
+  </body>
+</html>

@@ -14,7 +14,7 @@ export function dataQualityScope(conversationId: string, goal?: GoalScope): stri
 const prompts = createPromptService();
 const log = createLogger('data-quality-schedule');
 
-/** Match only instructions shipped by HH, including the original Main-only scope. */
+/** Match only instructions shipped by hi harness, including the original Main-only scope. */
 export async function isDefaultDataQualityInstruction(
   instruction: string,
   conversationId: string,

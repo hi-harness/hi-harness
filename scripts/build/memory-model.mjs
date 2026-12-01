@@ -84,7 +84,7 @@ export async function prepareMemoryModel(
   return directory;
 }
 
-/** Copies only pinned assets, so credentials or runtime files in a cache never enter HH.app. */
+/** Copies only pinned assets, so credentials or runtime files in a cache never enter hi harness.app. */
 export async function bundleMemoryModel(cacheDirectory, resources, options = {}) {
   const manifest = options.manifest ?? memoryModelManifest;
   await prepareMemoryModel(cacheDirectory, options);

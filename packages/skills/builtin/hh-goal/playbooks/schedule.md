@@ -38,7 +38,7 @@
 
 新建普通 Goal 默认有白天事件与待办巡检、每日职责复盘及数据质量巡查三条计划；活跃及暂停的存量普通 Goal 按账号补装，内部一次性探索 Goal 跳过。
 
-1. 用 `schedules_list({goalId, state:"all"})` 分页查看实际记录，核对 `source.goalId`、`target`、`rule`、`timezone`、`sessionPolicy`、`instruction` 和状态；不只凭标题认定覆盖。Goal target.id 应是 `goals_get` 返回的 `goalSessionId`，不是 goalId 或 HH conversationId。
+1. 用 `schedules_list({goalId, state:"all"})` 分页查看实际记录，核对 `source.goalId`、`target`、`rule`、`timezone`、`sessionPolicy`、`instruction` 和状态；不只凭标题认定覆盖。Goal target.id 应是 `goals_get` 返回的 `goalSessionId`，不是 goalId 或 hi harness conversationId。
 2. 带 `<default-scheduler-task>` 段的系统维护有固定职责。白天只看当前窗口的漏办事件和相关待办，晚上复盘职责。用户要求每天 12:00 查论文，应查重并更新或新建独立业务计划，保持默认维护的范围和节奏。
    对照用户习惯、时区、职责与已确认承诺。补漏目的已覆盖时，优先调整对应计划的指令或确有依据的时段，不另建同用途任务。相同时间不等于相同目的，复盘与提醒也不能仅因时间接近而合并。
 3. 更新前用 `schedules_get` 取得当前完整指令与 `version`，再用 `schedules_update({scheduleId, expectedVersion:version, patch:{instruction:完整的新指令}})` 合并具体要求，保留仍有效的范围、证据与交付条件；复用时对齐用户约定的频率、时间与时区。若不一致，在同一次更新中修改 rule、timezone 和对应指令，核对返回的 nextFireAt 后再告知用户实际时间。冲突先重新读取；结果未知先查询，不换身份重复创建。

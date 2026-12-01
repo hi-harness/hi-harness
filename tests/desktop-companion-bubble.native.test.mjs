@@ -46,7 +46,7 @@ test(
         res.end(
           JSON.stringify({
             account: { tenantId: 't', accountId: 'alice' },
-            agent: { agentId: req.headers['x-agent-id'], name: 'HH' },
+            agent: { agentId: req.headers['x-agent-id'], name: 'hi bot' },
           }),
         );
       else if (req.url === '/v1/outputs/quick-output/claim')

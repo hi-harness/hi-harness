@@ -400,7 +400,7 @@ export async function runMonitoringWorker(
       if (changed && changed.getTime() < Date.now() - 7 * day)
         await removeDirectory(join(nodeDirectory, name));
     }
-    // Only HH's own native reports; never collect unrelated Node or other applications' crashes.
+    // Only hi harness's own native reports; never collect unrelated Node or other applications' crashes.
     const path = join(homedir(), 'Library/Logs/DiagnosticReports');
     for (const name of (await listRegularFiles(path))
       .filter((n) => /^HHCollector[-_].*\.ips$/.test(n))

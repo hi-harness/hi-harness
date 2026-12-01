@@ -3,7 +3,7 @@ import type { ChannelPresentation } from '@hh/contracts';
 export const presentation = {
   name: 'Gmail',
   description: '邮件与回复',
-  summary: '让 hh 关注新邮件，并按你的要求查找邮件或发送回复。',
+  summary: '让 hi harness 关注新邮件，并按你的要求查找邮件或发送回复。',
   logo:
     'data:image/svg+xml,' +
     encodeURIComponent(
@@ -17,7 +17,7 @@ export const presentation = {
     translations: {
       en: {
         description: 'Email and replies',
-        summary: 'Let HH follow new mail, find messages, and send replies when you ask.',
+        summary: 'Let hi harness follow new mail, find messages, and send replies when you ask.',
         sourceNames: { gmail: 'Inbox' },
         abilities: ['Find and read email', 'Send email when you ask'],
         permissions: ['Read email', 'Send email'],

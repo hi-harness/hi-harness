@@ -23,7 +23,7 @@ export async function writeEnterpriseContext(
   await writePrivateTextFile(join(agent.workspace, enterpriseContextFile), markdown);
 }
 
-/** Load enterprise data at HH initialization and atomically publish the generated file. */
+/** Load enterprise data at hi harness initialization and atomically publish the generated file. */
 export async function initializeEnterpriseContext(
   context: RequestContext,
   agent: AgentDefinition,

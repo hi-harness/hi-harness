@@ -7,7 +7,7 @@ const skillInput = z.strictObject({
     .string()
     .min(1)
     .describe(
-      '技能名称，或执行器技能目录中 SKILL.md 的绝对路径。原生目录、插件或自定义位置的技能可直接使用其提供的文件路径，无需安装到 HH。',
+      '技能名称，或执行器技能目录中 SKILL.md 的绝对路径。原生目录、插件或自定义位置的技能可直接使用其提供的文件路径，无需安装到 hi harness。',
     ),
   path: z
     .string()
@@ -20,7 +20,7 @@ export const skillToolDefinitions: readonly ToolDefinition[] = [
   {
     name: 'skill',
     description:
-      '读取技能说明。HH 技能和本机个人技能可按名称读取；执行器原生目录、插件和自定义位置中的技能，使用其 SKILL.md 绝对路径作为 name。先读 SKILL.md，再用 path 读取该技能内的相对文件。只读取文件，不安装、启用或执行技能；HH 中明确停用的技能保持停用。',
+      '读取技能说明。hi harness 技能和本机个人技能可按名称读取；执行器原生目录、插件和自定义位置中的技能，使用其 SKILL.md 绝对路径作为 name。先读 SKILL.md，再用 path 读取该技能内的相对文件。只读取文件，不安装、启用或执行技能；hi harness 中明确停用的技能保持停用。',
     inputSchema: (({ $schema: _schema, ...schema }) => schema)(
       z.toJSONSchema(skillInput, { io: 'input' }),
     ) as JsonValue,

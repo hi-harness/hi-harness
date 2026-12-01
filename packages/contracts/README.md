@@ -77,7 +77,7 @@ AttentionSnapshot.activeWork 列出当前准备、运行或结束中的工作，
 
 RuntimeModelSelection / RuntimeModel 是客户端可见的模型身份与目录，不包含 URL、API Key。ConversationView.runtimeModel 保存选择，ChatSnapshot.model 展示选择，ConversationSession.model 标记实际原生会话配置；RuntimeSessionConfiguration.model 参与绑定一致性校验。
 
-RuntimeModelConfiguration / SaveRuntimeModelConfiguration / RuntimeModelSettings 定义页面配置协议；读取仅返回 hasApiKey。RuntimeModelSelection.configurationId 是 HH 配置引用，编译时解析到当前版本的原生身份，不传给独立 SDK。可选的 iconUrl、catalogSource、分组、档位、厂商和消耗文案供选择器展示；available 与不可用原因/跳转、budgetLabel 供目录展示，服务端再次检查可选性。
+RuntimeModelConfiguration / SaveRuntimeModelConfiguration / RuntimeModelSettings 定义页面配置协议；读取仅返回 hasApiKey。RuntimeModelSelection.configurationId 是 hi harness 配置引用，编译时解析到当前版本的原生身份，不传给独立 SDK。可选的 iconUrl、catalogSource、分组、档位、厂商和消耗文案供选择器展示；available 与不可用原因/跳转、budgetLabel 供目录展示，服务端再次检查可选性。
 
 ChatSnapshot.model 读取当前选择的配置版本；ConversationSession.model 保留原生会话实际冻结的模型，编辑配置不回写历史执行。
 
@@ -89,7 +89,7 @@ RuntimeEvent.token_usage 为替换快照，ConversationRun/ConversationRunSummar
 
 MessageQuoteInput 区分 message（整条）与 selection（选中文本）；MessageQuote 保存当前会话原消息标识、作者角色、时间和文字快照。ChatMessage.quote 用于展示；MessageView.displayText 与 quote 保留用户可见正文，text 保留已编译的模型输入。历史字段可缺省，不迁移旧记录。
 
-RunTrigger / MessageView.origin 的 platform 表示 HH 产生的状态补充，例如用户在目标页面已提交的修改；它不是人工新消息或事件中心批次，不赋予新的操作授权。
+RunTrigger / MessageView.origin 的 platform 表示 hi harness 产生的状态补充，例如用户在目标页面已提交的修改；它不是人工新消息或事件中心批次，不赋予新的操作授权。
 
 DecisionModelSettings 定义按 PA/主体隔离的判断配置、保存与连接测试接口；客户端仅收到 hasApiKey，凭据由宿主保管。
 
@@ -105,7 +105,7 @@ ChannelAdapter 的可选 updateHttp 接收可与采集并发的 POST 更新；�
 
 ChannelPresentation.sources 可用 eventApp 明确关联 Event.client.app；来源展示 ID 不隐含事件映射。ChannelConnectionView 的 sourcePolling 保存最近成功轮询时间，sourceLatestEventAt 独立提供各来源已入库事件中最新的发生时间，空轮询不会改变事件时间。
 
-SidechatCommandSchema 定义 HH 旁聊改名、移动、归档及逻辑文件夹创建、改名、移动、删除的严格输入。SidechatWorkspace 返回 HH 会话、含父级关系的文件夹、可创建来源和待核验旧绑定数量。见 [旁聊 API](../../docs/api/sidechats.md)。
+SidechatCommandSchema 定义 hi harness 旁聊改名、移动、归档及逻辑文件夹创建、改名、移动、删除的严格输入。SidechatWorkspace 返回 hi harness 会话、含父级关系的文件夹、可创建来源和待核验旧绑定数量。见 [旁聊 API](../../docs/api/sidechats.md)。
 
 PluginPrompt.recallInput 是宿主选定的外层会话输入（messageId、text），涵盖主聊/旁聊用户文本与按目标过滤后的事件正文；Goal/任务会话和 runtime.system 不提供。ContextPack.nativeInstruction 保留旁聊经过插件转换的本轮输入，避免原生续聊覆盖召回内容。
 
@@ -125,7 +125,7 @@ Task 的五种状态依次为 awaiting_confirmation、open、in_progress、done�
 
 TaskConfirmationInput.inputPrompt 可声明确认前必须填写的必要输入，沿原确认材料与回执持久化；未设置的旧方案保持原直接确认行为。
 
-`SourceConversationSchema` / `SourceConversation` 描述原始渠道会话定位：app、可选 connectionId、id、可选 kind=group/direct、title 和 messages 中的消息/话题/根消息 ID。它不是 HH 会话身份或授权。来源可在 Event.client.detail.source_conversation 提供该结构，并保留 source_conversation_id 供既有路由使用；记忆接入边界校验两者及 app 一致性。MemorySource.sourceConversations 可保存一份整理结果涉及的全部来源会话，不替代原始引文。
+`SourceConversationSchema` / `SourceConversation` 描述原始渠道会话定位：app、可选 connectionId、id、可选 kind=group/direct、title 和 messages 中的消息/话题/根消息 ID。它不是 hi harness 会话身份或授权。来源可在 Event.client.detail.source_conversation 提供该结构，并保留 source_conversation_id 供既有路由使用；记忆接入边界校验两者及 app 一致性。MemorySource.sourceConversations 可保存一份整理结果涉及的全部来源会话，不替代原始引文。
 
 ModelUsage 契约统一五类用途、规范化 Token 子项、观测覆盖数与日期聚合 DTO。缺失为 null/省略，与已确认的 0 区分。Runtime 的 token_usage 是当前 Run 的累计快照，不是增量。
 

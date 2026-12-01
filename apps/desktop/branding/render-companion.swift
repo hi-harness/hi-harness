@@ -115,7 +115,7 @@ func embeddedPNG(_ image: CGImage, width: Int, height: Int) -> String {
     return "data:image/png;base64," + (data as Data).base64EncodedString()
 }
 let svg = """
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="hh 小伙伴缓慢招手与眨眼">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="hi harness 小伙伴缓慢招手与眨眼">
   <style>
     .hand { transform-origin: 185px 151px; animation: wave 7.2s ease-in-out infinite; }
     .left-eye { transform-origin: 105.65px 109px; }

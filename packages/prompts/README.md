@@ -12,7 +12,7 @@ Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只
 
 桌面主聊使用基础 Markdown 排版和表格。绘图默认交付图片文件，字符画仅用于用户明确指定该格式的请求。本地 PNG、JPEG、GIF、WebP 可直接配图，其他图片格式通过文件链接交付。
 
-当前系统提示使用产品名 hi harness（小嗨）。固定历史版本与技能标识仍按原名读取。
+产品名为 hi harness，默认助手中文名为小嗨，英文名为 hi bot。会话恢复、任务状态、事件分发和输出审核使用修订后的模板；固定历史版本及已有用户记忆按原文读取。
 
 `conversation.system@1.25.8` 共享 System Prompt 第 4 章仅在下一步必须由用户本人操作时要求附上已核实的处理入口。
 
@@ -52,11 +52,11 @@ System 保留通用授权、责任与真实结果原则；Main 负责跨目标�
 
 `conversation.system@1.25.2` 在 Main 和 Goal 共享原则中区分可调整的偏好和不可覆盖的事实、授权、隐私及结果核实要求。先把用户尚未理解的关键概念讲清，再复用共同术语。不改变工具门禁和记忆注入范围。
 
-`conversation.main-rules@1.21.0` 对齐事项导航：Agent 任务在左栏 HH 负责/全部查看，待确认同时进入需我处理；右侧仅展示正式进展。沿用原责任、确认和通知边界，不改变授权。通过模板构建与事项交互检查，不代表新增模型行为验收。
+`conversation.main-rules@1.21.0` 对齐事项导航：Agent 任务在左栏 hi harness 负责/全部查看，待确认同时进入需我处理；右侧仅展示正式进展。沿用原责任、确认和通知边界，不改变授权。通过模板构建与事项交互检查，不代表新增模型行为验收。
 
 ## 历史版本与其他模板
 
-`schedule.goal-checkin@1.0.0` 与 `schedule.goal-review@1.1.0` 为新建普通 Goal 的默认维护提供本次工作入口，分别用于白天窗口的事件与待办巡检和每日职责复盘；时间、目标绑定与状态联动由 Runtime Service / Scheduler 安装和执行。复盘先读根索引，存在复盘索引时才读取历史，缺失时从 Goal、Task 和 note/ 继续。复盘模板只保留 Goal、真实 HH 会话、业务 workspace、reviews 路径、时区及 hh-goal 的 playbooks/review.md 读取入口，不注入完整复盘方法；方法由 Skill 按需提供，读取失败不能宣称完成。单次替换不解释变量正文中的模板符号。`runtime.goals@1.22.0` 要求创建后先 schedules_list 核对，业务定时需求单独查重与安排，注册警告不等于安装成功。模板与技能接线不代表真实模型遵循、文件写入或通知已成功。
+`schedule.goal-checkin@1.0.0` 与 `schedule.goal-review@1.1.0` 为新建普通 Goal 的默认维护提供本次工作入口，分别用于白天窗口的事件与待办巡检和每日职责复盘；时间、目标绑定与状态联动由 Runtime Service / Scheduler 安装和执行。复盘先读根索引，存在复盘索引时才读取历史，缺失时从 Goal、Task 和 note/ 继续。复盘模板只保留 Goal、真实 hi harness 会话、业务 workspace、reviews 路径、时区及 hh-goal 的 playbooks/review.md 读取入口，不注入完整复盘方法；方法由 Skill 按需提供，读取失败不能宣称完成。单次替换不解释变量正文中的模板符号。`runtime.goals@1.22.0` 要求创建后先 schedules_list 核对，业务定时需求单独查重与安排，注册警告不等于安装成功。模板与技能接线不代表真实模型遵循、文件写入或通知已成功。
 
 以上两份新维护模板尚未发布，本 feature 原位调整；补漏以原话和实际结果核对，不以 Task 完成标记代替解决。复盘方法统一维护在已有 hh-goal playbook，不新增同用途文件。只改变后续安装时使用的指令，不自动覆盖已保存计划或用户定制。
 
@@ -72,7 +72,7 @@ Goal 会话只在本轮由用户直接发起时使用 speak、问卷或表单。
 
 Decision 保持 decision.role@1.1.0、decision.criteria@1.0.0、decision.events@1.6.0 与 decision.main-event@1.2.0；本次协同改动不扩写判断规则。只依据候选目标的 description 与 progress，标题用于识别，rules、doneWhen 与 Todo 不进入判断材料。职责描述的生成与维护归 hh-goal/start，执行和授权边界归 advance；模型行为另做真实验收。
 
-`runtime.goals@1.14.0` 明确 HH 业务会话标识与原生执行器 sessionKey 的边界，Runtime Service 已接线；跨会话材料缺失时沿 HH 协作工具请求补充，不把 HH ID 用于原生历史查询。旧版本保留。
+`runtime.goals@1.14.0` 明确 hi harness 业务会话标识与原生执行器 sessionKey 的边界，Runtime Service 已接线；跨会话材料缺失时沿 hi harness 协作工具请求补充，不把 hi harness ID 用于原生历史查询。旧版本保留。
 
 `runtime.goals@1.13.0` 补齐具体方案对齐、材料路径交接与 Goal Session 创建专属计划的职责，并区分已授权目标内的自主静默维护与用户指定提醒，不再把内部整理频率作为创建前必答项。具体调查、拆解、维护与反馈方法由 hh-goal 按需提供；`conversation.system@1.8.0` 明确本轮消息与主线的关系、授权内静默查证，并保留静默维护与停止要求，`conversation.goal-rules@1.1.0` 只保存用户明确表达的偏好。旧模板保留供固定版本调用。
 
@@ -130,14 +130,14 @@ conversation.goal@1.0.0 增加“目标工作空间”一节：cwd 是该 Goal �
 
 `goal.delta@1.0.0` 承载已建立 Goal 基线后的字段与条目增量，完整首次上下文仍使用 `goal.session`。`runtime.goals@1.9.0` 仅保留内部权威状态、身份绑定和回执边界；工具能力与交付语义同时由工具定义说明，操作流程归 Skill。以上旧版本保留；自动化覆盖版本接线和渲染，真实模型选择与遵循效果需单独验收。
 
-当前编号与发送位置：§1–§6 共享原则（conversation.system@1.6.0）→ §7 工具规则（runtime.goals@1.11.0、runtime.sources@1.2.0）→ 当前会话的 §8 Main 固定职责（conversation.main-rules@1.0.0）或 §9 Goal 固定职责（conversation.goal-rules@1.0.0），由 Runtime Service 编入原生 system。§8/§9 只加载当前类型，§7.1 随 Goal 工具开关省略，不顺延编号。关闭整个 HH 工具插件时仍保留共享原则和当前会话职责。可变宿主资料通过提醒提供：Main@1.8.0、Goal@1.6.0 是名称、记忆、身份与目录；§10 当前目标（goal.session@1.2.0）、§11 技能目录、§12 恢复历史均不冒充用户原话。input-message@1.1.0 和 steer@1.1.0 将来源/追加规则放入提醒，当前用户原话保留在提醒外。旧版本保持可渲染。
+当前编号与发送位置：§1–§6 共享原则（conversation.system@1.6.0）→ §7 工具规则（runtime.goals@1.11.0、runtime.sources@1.2.0）→ 当前会话的 §8 Main 固定职责（conversation.main-rules@1.0.0）或 §9 Goal 固定职责（conversation.goal-rules@1.0.0），由 Runtime Service 编入原生 system。§8/§9 只加载当前类型，§7.1 随 Goal 工具开关省略，不顺延编号。关闭整个 hi harness 工具插件时仍保留共享原则和当前会话职责。可变宿主资料通过提醒提供：Main@1.8.0、Goal@1.6.0 是名称、记忆、身份与目录；§10 当前目标（goal.session@1.2.0）、§11 技能目录、§12 恢复历史均不冒充用户原话。input-message@1.1.0 和 steer@1.1.0 将来源/追加规则放入提醒，当前用户原话保留在提醒外。旧版本保持可渲染。
 
 runtime.goals@1.8.0 把常驻规则收进 conversation.system@1.1.0，自身只保留 Goal 工具的使用约束；工具参数含义以工具说明为准，不在提示里重复。conversation.queued-events@1.2.0 只留两个易错点，标签含义见 §4.5。
 
-创建或更新 HH 宠物默认使用 [hh-pet-builder-v2](skills/hh-pet-builder-v2/SKILL.md)，支持混合素材、动作候选和多语言。明确要求 V1 或适配旧版 HH 时使用 [hh-pet-builder](skills/hh-pet-builder/SKILL.md)。两个技能均可独立复制安装，不随产品默认启用。
+创建或更新 hi harness 宠物默认使用 [hh-pet-builder-v2](skills/hh-pet-builder-v2/SKILL.md)，支持混合素材、动作候选和多语言。明确要求 V1 或适配旧版 hi harness 时使用 [hh-pet-builder](skills/hh-pet-builder/SKILL.md)。两个技能均可独立复制安装，不随产品默认启用。
 
 `goal.followup@1.2.0` 保留点子的取数和方案约束，需要用户补充或确认时使用可用的 `request_user_input`；没有该工具时沿用聊天。方案保存后真实回答可续接当前轮确认，方案变更后需重新提问，不复用旧回答。
-`runtime.sources@1.2.0` 只说明 HH 事件查询，不依赖 Gmail 是否注册。邮件查询、发送及授权和未知结果的处理规则归 Gmail 工具描述，随实际工具清单提供；旧模板保留供固定版本调用。
+`runtime.sources@1.2.0` 只说明 hi harness 事件查询，不依赖 Gmail 是否注册。邮件查询、发送及授权和未知结果的处理规则归 Gmail 工具描述，随实际工具清单提供；旧模板保留供固定版本调用。
 
 conversation.context-updated@1.0.0 承载按成功交付快照比较的动态上下文更新；仅输出变化的部分或明确清空，不重写历史。文件内容按文件替换，Goal 继续按字段/条目增量，首次 Goal 快照与增量均以 system-reminder 包装。标签是轮次文本边界，不改变消息角色或免除压缩。
 
@@ -161,7 +161,7 @@ conversation.system@1.6.0 的 §1–§6 已进入原生 system，替代此前仅
 
 conversation.steer@1.3.0 是仅含原 Run 发起者、消息类型、来源、接收对象及可选短提示的宿主片段，新增正文由 Context 按真实来源放置：用户原话在提醒外，事件／会话／后台材料在提醒内。短提示由 `steeringNoticeSent !== true` 控制，同一 Run 已确认发送后不再重复，状态基线重建不清除该标记；固定的原任务、回复义务和完成核对规则沿用 system@1.18.0 §3.3，不逐条复制。goal-report@1.2.0 只保留来源、材料类型与完整汇报正文，通知判断和授权继续沿用常驻 System §3–§4，不增加新权限。context-updated@1.2.0、memory-files@1.1.0 与 input-message@1.2.0 同样不带外层提醒，由 Context 将同次 continuation 的宿主材料合并成一组 system-reminder；仅将提醒内来源材料的保留 system-reminder 标签转义为字面文本，不删除正文、不改写原始消息；用户原话仍保持原样。steer 新片段变量为 run_label/message_type/sender/recipient/notice，input-message 新片段只接收 trigger_label；正文不再作为这两个片段的变量。旧版本及其变量契约保持可渲染，首次会话资料和恢复历史保留，不新增去重用的 JSON 序列化、整包 hash 或持久状态。
 
-conversation.context-updated@1.1.0 明确标注内容变化或基线重建，技能目录不冒充正文读取；conversation.restored@1.1.0 将新会话历史标为 HH 执行记录，不再推断旧线程丢失，成功技能读取正文按当前目录重读。
+conversation.context-updated@1.1.0 明确标注内容变化或基线重建，技能目录不冒充正文读取；conversation.restored@1.1.0 将新会话历史标为 hi harness 执行记录，不再推断旧线程丢失，成功技能读取正文按当前目录重读。
 
 conversation.main-rules@1.1.0 支持从已授权、已核实的用户历史原话最小记录偏好，区分 USER.md 与 AGENT.md 的职责；不以调查案例或内部术语填充进度消息。
 
@@ -171,7 +171,7 @@ conversation.message-quote@1.0.0 将单向消息引用作为 JSON 资料与本�
 
 Decision 文本材料使用 decision.role@1.1.0 与 decision.main-event@1.1.0：字段路径定位带名称的文本分段，Main 的目标概况仅含身份/状态，目标详情从对应候选分段读取。相关性与 do/wait/record 定义保持不变。
 
-runtime.goals@1.15.0 在 1.14.0 的 ID 边界规则上区分 HH 产品会话 ID 与原生 sessionKey，补查 HH 历史使用 conversations_history；本机工作材料优先走 workspace_read，技能及其附属文件优先走 skill。conversation.skills@1.3.0 与之保持一致，名称和路径取当前目录，不猜测其他产品的技能名。工具不可用时不宣称具有相应访问能力。新增指引不批准远端审批、不修改既有用户历史。
+runtime.goals@1.15.0 在 1.14.0 的 ID 边界规则上区分 hi harness 产品会话 ID 与原生 sessionKey，补查 hi harness 历史使用 conversations_history；本机工作材料优先走 workspace_read，技能及其附属文件优先走 skill。conversation.skills@1.3.0 与之保持一致，名称和路径取当前目录，不猜测其他产品的技能名。工具不可用时不宣称具有相应访问能力。新增指引不批准远端审批、不修改既有用户历史。
 
 `runtime.subagent-result@1.0.0` 标注原生子 Agent 完成回执与完整结果文件，要求承接原委托、核对实际交付并避免原生消息与回执重复通知。取消或失败不自动重跑；模板只影响处理方式，持久化与唤醒由 Runtime Service 完成。
 
@@ -197,7 +197,7 @@ runtime.subagent-result@1.2.0 要求用户原委托的新结果先可见交付�
 
 conversation.system@1.14.0 仅重写 §1.2：有依据地预判和推进，围绕结果表达，只说明影响当前判断的关键不确定性。memory.agent@1.2.0 为缺失 AGENT.md 的新助手提供积极、温和有主见、自然简洁的默认风格；沿原初始化路径生成，已有文件保持原文，不新增人设迁移或权限规则。
 
-默认人设参考 [Muse 产品设计](https://muse.ai/blog/how-we-designed-muse) 中围绕用户目标主动推进、可由用户塑造风格的原则，以及 [Grok Bot](https://docs.x.ai/grok-bot/overview) 和本地归档中的自然简洁表达；是 HH 的适配选择，不复制产品专用机制或宣称完全复刻其人格。
+默认人设参考 [Muse 产品设计](https://muse.ai/blog/how-we-designed-muse) 中围绕用户目标主动推进、可由用户塑造风格的原则，以及 [Grok Bot](https://docs.x.ai/grok-bot/overview) 和本地归档中的自然简洁表达；是 hi harness 的适配选择，不复制产品专用机制或宣称完全复刻其人格。
 
 conversation.main-rules@1.6.0 将创建和调查话术收敛到 hh-goal，使用无编号 playbook 路径；conversation.goal-rules@1.4.0 允许用户在对应 Goal Session 直接对齐和调整该目标。runtime.goals@1.16.0 统一用户可见文字通过可用的 speak 交付，表单与内部 goals_notify 保留各自职责；不改变历史消息投影或原 Run 来源。旧模板按原版本保留，当前接线不再依赖旧 Skill 文件名。这些是指令与加载路径约束，尚不代表实际模型轨迹已通过端到端验收。
 
@@ -212,7 +212,7 @@ conversation.system@1.17.0 在 3.4 节补充：用户直接发起的轮次，第
 
 `runtime.goals@1.19.0` 在 §7.2 明确人类轮次的 speak 消息与最终正文均对用户可见：已有成功的 speak 调用时，正文仅作简单收尾，不重复已交付内容；尚未调用 speak、且一次模型调用即可立即完整回答时，可直接用正文回答。后台轮次及 goals_notify 语义不变。Speak 成功回执保留 messageId，增加 note「Speak succeeded. Do not repeat in Speak calls or response text.」。原日志加 Speak 调用与 mock 成功回执的 DeepSeek v4.1 Flash 并发续答实验中，仅改系统规则为 10/10 重复，同时加入此回执提示后为 0/10 重复，全部仅输出简单收尾。此为单份上下文的小样本实验，不代表真实运行链路或其他场景已验收。
 
-`runtime.artifacts@1.0.0` 随 HH 工具系统指令注入，要求工具可用且有最终产物时使用 present_artifacts，说明实际引用、工作目录、非上传语义及未知结果不得重试。工具参数及授权仍以 @hh/tools 与宿主实现为准。
+`runtime.artifacts@1.0.0` 随 hi harness 工具系统指令注入，要求工具可用且有最终产物时使用 present_artifacts，说明实际引用、工作目录、非上传语义及未知结果不得重试。工具参数及授权仍以 @hh/tools 与宿主实现为准。
 
 `conversation.task-board@1.1.0`、`conversation.task-due@1.2.0`、`conversation.main-rules@1.11.0`、`conversation.goal-rules@1.9.0` 说明 Task 的 `checkAt`（警戒线）与 `dueAt`（死线）：date 必填、time 选填（缺省15:00）、timezone 缺省宿主时区，宿主展开为带偏移的绝对时刻。时间只表达约束：当前接线由 LocalTriggerService 定向交付到期点，不自动执行任务本身。`goal.session@1.2.0` 的任务段由 Context 按六个时间桶分组并分层截断，逾期超过7天只计数；Main 只保留本会话待办、会话归属的人类待办与其他 Goal 的临期索引。Task 提醒按目标合并，每目标每分钟最多一批、每批最多10项，渲染后沿原有 deliver 投递，不经 Decision，也不进行全量周期数据库扫描。Agent 自己做还是交给子 Agent，仍按 hh-goal 委派指南判断，派发不等于完成。旧模板版本保留。
 

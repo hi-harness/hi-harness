@@ -96,7 +96,7 @@ export async function prepareDesktop(
           token: randomBytes(32).toString('base64url'),
         },
       ],
-      agent: { provider: 'local', config: { name: 'HH', workspaceRoot: 'workspaces' } },
+      agent: { provider: 'local', config: { name: 'hi bot', workspaceRoot: 'workspaces' } },
       runtimeConfigPath: 'runtime-profiles.json',
       ingestionConfigPath: 'ingestion.json',
       decision: { enabled: false },
@@ -294,7 +294,7 @@ async function applyCodexAccountChange(directory: string, settings: DesktopSetti
   await removePrivateFile(staged);
 }
 
-/** Executable paths are resolved again on launch, so moving/upgrading HH.app is supported. */
+/** Executable paths are resolved again on launch, so moving/upgrading hi harness.app is supported. */
 export async function writeLaunchConfiguration(
   directory: string,
   resources: string,

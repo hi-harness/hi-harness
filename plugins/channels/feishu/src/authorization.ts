@@ -56,7 +56,7 @@ function verificationLink(line: string, create: boolean) {
 
 export function createFeishuAccess(binary: string, baseDirectory: string) {
   const root = join(baseDirectory, 'feishu');
-  // Application secrets and rotating tokens stay in the CLI's keychain. HH stores only the verified identity.
+  // Application secrets and rotating tokens stay in the CLI's keychain. hi harness stores only the verified identity.
   const bindings = createFileSecretStore(join(root, 'bindings.json'));
   const binding = (context: RequestContext) =>
     createAccountSecretStore(bindings, context, 'feishu');
@@ -196,7 +196,7 @@ export function createFeishuAccess(binary: string, baseDirectory: string) {
       invalidate(key);
       await serial(key, async () => {
         invalidate(key);
-        // config remove clears every profile. This directory is private to exactly one HH owner.
+        // config remove clears every profile. This directory is private to exactly one hi harness owner.
         try {
           await invoke(key, ['config', 'remove'], lifetime.signal);
         } catch (error) {
