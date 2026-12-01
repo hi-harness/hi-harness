@@ -47,6 +47,55 @@ export interface BackgroundBudgetSnapshot {
   reminderStage: BackgroundBudgetReminderStage;
   reason: 'unlimited' | 'within_budget' | 'ahead_of_time' | 'recovery_hold' | 'exhausted';
 }
+export type BackgroundBudgetDenialSnapshot = Pick<
+  BackgroundBudgetSnapshot,
+  'cycleStart' | 'cycleEnd' | 'timezone' | 'observedAt'
+> & {
+  limit: NonNullable<BackgroundBudgetLimit>;
+  usedTokens: number;
+};
+
+export type BackgroundPause =
+  | { reason: 'storage_upgrade_pending' | 'background_budget_unavailable'; budget?: never }
+  | { reason: 'background_budget_exhausted'; budget?: BackgroundBudgetDenialSnapshot };
+export type BackgroundPauseReason = BackgroundPause['reason'];
+export type BackgroundAdmission = { allowed: true } | ({ allowed: false } & BackgroundPause);
+
+/** Boolean callbacks are retained for integrations written before structured admission. */
+export type BackgroundAdmissionCheck = (
+  context: RequestContext,
+) => Promise<boolean | BackgroundAdmission>;
+
+export function backgroundPauseFor(
+  admission: boolean | BackgroundAdmission | undefined,
+): BackgroundPause | undefined {
+  if (admission === false) return { reason: 'background_budget_exhausted' };
+  if (admission === true || !admission || admission.allowed) return undefined;
+  const { allowed: _allowed, ...pause } = admission;
+  return pause;
+}
+
+/** Repeated retries in the same cycle keep the snapshot that caused the pause. */
+export function backgroundPauseChanged(
+  previous: BackgroundPause | undefined,
+  current: BackgroundPause,
+): boolean {
+  return (
+    previous?.reason !== current.reason ||
+    previous?.budget?.cycleStart !== current.budget?.cycleStart ||
+    previous?.budget?.cycleEnd !== current.budget?.cycleEnd ||
+    previous?.budget?.limit !== current.budget?.limit
+  );
+}
+
+export function isBackgroundPauseReason(reason: unknown): reason is BackgroundPauseReason {
+  return (
+    reason === 'storage_upgrade_pending' ||
+    reason === 'background_budget_unavailable' ||
+    reason === 'background_budget_exhausted'
+  );
+}
+
 export interface BackgroundBudgetService {
   canStart(context: RequestContext): Promise<boolean>;
   /** Atomically claim the one system-notification attempt for the account cycle. */

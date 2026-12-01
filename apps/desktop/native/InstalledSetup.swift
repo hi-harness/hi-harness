@@ -591,8 +591,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         window.onPreviewCodexArchive = { [runtime] in try await runtime.previewOldCodexThreads() }
         window.onConfirmCodexArchive = { [runtime] ids in try await runtime.archiveOldCodexThreads(ids) }
         window.onDetectHarnesses = { [runtime] in try await runtime.detectHarnesses() }
-        window.onCodexAccountChange = { [runtime] mode, key, current in
-            try await runtime.changeCodexAccount(mode, key: key, stillCurrent: current)
+        window.onCodexAccountChange = { [runtime] mode, key, waitForActivation, current in
+            try await runtime.changeCodexAccount(mode, key: key, waitForActivation: waitForActivation, stillCurrent: current)
         }
         window.onCancelCodexLogin = { [runtime] in runtime.cancelLogin() }
         window.onChooseCodexCli = { [runtime] path, waitForActivation in
@@ -605,7 +605,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         window.onOnboardingCodexStatus = { [runtime] in
             let settings = try runtime.readSettings()
             let path = runtime.activeCodexPath.isEmpty ? settings.codexPath : runtime.activeCodexPath
-            let (issue, version) = await runtime.inspectCodex(path, settings: settings)
+            let (issue, version, usingLocalAccount) = await runtime.inspectCodex(path, settings: settings)
             let state: String
             switch issue {
             case nil: state = "ready"
@@ -623,6 +623,11 @@ private func installedRuntimeMessage(_ error: Error) -> String {
                 status["path"] = path
                 status["version"] = version
                 if !runtime.usesManagedCodex { status["signedIn"] = issue == nil }
+            }
+            if usingLocalAccount { status["usingLocalAccount"] = true }
+            if state == "login", settings.isolatedCodexHome == true,
+               let localAccountKey = try? await runtime.localCodexAccountKey() {
+                status["localAccountKey"] = localAccountKey
             }
             return status
         }

@@ -2,6 +2,7 @@ import { hasSetup } from './desktop-presentation.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { desktopAgentName, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
+import { CodexLocalAccountChoice } from './codex-account.js';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   runtimeKinds,
@@ -85,9 +86,11 @@ function AgentSelection({
     path?: string;
     version?: string;
     signedIn?: boolean;
+    localAccountKey?: string;
+    usingLocalAccount?: boolean;
   }>();
   const [codexOpen, setCodexOpen] = useState(false);
-  const [codexAction, setCodexAction] = useState<'install' | 'login' | 'choose'>();
+  const [codexAction, setCodexAction] = useState<'install' | 'login' | 'choose' | 'local'>();
   const [codexError, setCodexError] = useState('');
   const codexActionPending = useRef(false);
   const [codexProgress, setCodexProgress] = useState<CodexCliProgress | null>(null);
@@ -235,7 +238,7 @@ function AgentSelection({
       setBusy('');
     }
   }
-  async function configureCodex(action: 'install' | 'login' | 'choose') {
+  async function configureCodex(action: 'install' | 'login' | 'choose' | 'local', key?: string) {
     if (!bridge || codexActionPending.current || codexPending) return;
     codexActionPending.current = true;
     if (action === 'install') {
@@ -261,7 +264,9 @@ function AgentSelection({
       } else {
         await bridge.postMessage({
           method: 'changeCodexAccount',
-          mode: 'browser',
+          mode: action === 'local' ? 'local' : 'browser',
+          ...(action === 'local' ? { key } : {}),
+          waitForActivation: true,
           identity: desktopIdentity(),
         });
       }
@@ -275,7 +280,9 @@ function AgentSelection({
             ? 'settings.onboarding.codexSignInFailed'
             : action === 'choose'
               ? 'settings.onboarding.invalidCodexCli'
-              : 'settings.harnessSettings.couldNotRepairCodexCheck',
+              : action === 'local'
+                ? 'settings.codexAccount.failed'
+                : 'settings.harnessSettings.couldNotRepairCodexCheck',
         ),
       );
     } finally {
@@ -377,6 +384,7 @@ function AgentSelection({
               const renderRow = (item?: ChatProfile, showCodexControls = nativeCodex) => {
                 const activeCodex = showCodexControls ? codex : undefined;
                 const showLogin = activeCodex?.state === 'login';
+                const localAccountKey = showLogin ? activeCodex.localAccountKey : undefined;
                 const showSignedIn = activeCodex?.signedIn === true;
                 const canInstall =
                   activeCodex?.canInstall &&
@@ -456,7 +464,10 @@ function AgentSelection({
                         <button
                           className="pill primary"
                           disabled={!!busy || !!codexAction || codexPending}
-                          onClick={() => void configureCodex('login')}
+                          onClick={() => {
+                            if (localAccountKey) setCodexOpen(true);
+                            else void configureCodex('login');
+                          }}
                         >
                           {codexAction === 'login' ? (
                             <LoadingLabel>{t('settings.accountForm.signIn')}</LoadingLabel>
@@ -525,6 +536,21 @@ function AgentSelection({
                                   <code>{activeCodex.version}</code>
                                 </dd>
                               </dl>
+                            )}
+                            {activeCodex?.usingLocalAccount && (
+                              <p className="harness-pick-account-note">
+                                {t('settings.codexAccount.localInNote')}
+                              </p>
+                            )}
+                            {localAccountKey && (
+                              <CodexLocalAccountChoice
+                                disabled={!!busy || !!codexAction}
+                                onUseLocal={() => void configureCodex('local', localAccountKey)}
+                                onBrowserSignIn={() => void configureCodex('login')}
+                              />
+                            )}
+                            {codexAction === 'local' && (
+                              <p role="status">{t('settings.codexAccount.applying')}</p>
                             )}
                             {activeCodex?.detail && !showLogin && <p>{activeCodex.detail}</p>}
                             {activeCodex?.state === 'missing' && (

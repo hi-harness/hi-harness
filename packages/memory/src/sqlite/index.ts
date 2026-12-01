@@ -62,6 +62,7 @@ export async function attachMemorySqlite(
       claimJob: (kind, profile, graphDefaultEnabled, excludedAccounts) =>
         run(() => memory.claimJob(kind, profile, graphDefaultEnabled, excludedAccounts)),
       deferJob: (job, reason) => run(() => memory.deferJob(job, reason)),
+      clearBackgroundPause: (job) => run(() => memory.clearBackgroundPause(job)),
       claimGraphBatch: (anchor, limit, maxContentBytes, graphDefaultEnabled) =>
         run(() => memory.claimGraphBatch(anchor, limit, maxContentBytes, graphDefaultEnabled)),
       completeJob: (job, result) => run(() => memory.completeJob(job, result)),

@@ -139,6 +139,7 @@ export interface ConversationQuery {
 
 export interface RuntimeConversationOptions {
   eventQueueIndexesReady?: import('./ports.js').ConversationDependencies['eventQueueIndexesReady'];
+  storageResumePending?: import('./ports.js').ConversationDependencies['storageResumePending'];
   ensureEventQueueIndexes?: import('./ports.js').ConversationDependencies['ensureEventQueueIndexes'];
   resumeAfterStorageUpgrade?: import('./ports.js').ConversationDependencies['resumeAfterStorageUpgrade'];
   messageExtension?(sourceRef: string): import('@hh/contracts').ChatMessage['extension'];

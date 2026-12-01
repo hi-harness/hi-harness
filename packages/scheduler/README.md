@@ -16,4 +16,4 @@ CRUD 保持 operationId、版本 CAS 与来源归属规则。一个计划最多�
 
 通过包公开入口引用；新增共享类型先判断是否属于 contracts，模块内部类型留在本包。
 
-可选 canStartBackground 在未尝试的定时触发交付前检查预算。耗尽后保留同一 pending 身份、attempted=false，显示 background_budget_exhausted，并在60秒后复查；升限或周期重置后恢复。已尝试且结果未知的交付仍用原身份核对，原最迟开始时间与错过处理规则保持不变。
+可选 `canStartBackground` 在未尝试的定时触发交付前检查准入。拒绝后保留同一 pending 身份和 attempted=false，`backgroundPause` 显示当次拒绝原因，并在 60 秒后复查。已尝试且结果未知的交付仍用原身份核对，原最迟开始时间与错过处理规则保持不变。

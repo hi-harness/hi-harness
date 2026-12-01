@@ -997,7 +997,10 @@ export const zhCN = {
   'budget.taskQuota': '后台任务配额',
   'budget.open': '查看后台预算',
   'budget.paused': '后台预算已用尽，自动任务等待额度恢复；你仍可发送消息。',
+  'budget.pauseDetails':
+    '暂停时，本周期已用 {used} / {limit} Token。下次重置为 {reset}（{timezone}）。',
   'budget.unavailable': '暂时无法读取后台预算，自动任务稍后重试。',
+  'budget.storagePending': '自动任务正在等待存储升级。',
   'budget.scope': '本机同一账号的所有助理共享。',
   'budget.used': '后台已用 Token',
   'budget.remaining': '后台剩余 Token',
@@ -1123,7 +1126,7 @@ export const zhCN = {
   'settings.storageSpace.switching': '正在切换…',
   'settings.storageSpace.indexProgress': '正在创建索引，已完成 {completed}/{total}',
   'settings.storageSpace.eventIndexProgress': '正在升级事件索引，已完成 {completed}/{total}',
-  'settings.storageSpace.eventUpgradeFailed': '事件存储升级未完成，请重启重试。',
+  'settings.storageSpace.eventUpgradeFailed': '存储索引升级失败，请点击「重新连接」重试。',
   'settings.storageSpace.historyProgress': '正在转换会话历史…',
   'settings.storageSpace.switchVersion': '切换存储版本',
   'settings.storageSpace.confirmNew': '将当前助手的聊天记录切换到新版存储？',
@@ -3648,7 +3651,10 @@ export const en = {
   'budget.open': 'View background budget',
   'budget.paused':
     'Background budget exhausted. Automatic work waits for renewal; you can still send messages.',
+  'budget.pauseDetails':
+    '{used} of {limit} tokens were used this cycle when work was paused. The next reset is {reset} ({timezone}).',
   'budget.unavailable': 'Background budget is unavailable. Automatic work will retry.',
+  'budget.storagePending': 'Automatic work is waiting for the storage upgrade.',
   'budget.scope': 'Shared by all assistants on this account and device.',
   'budget.used': 'Background tokens used',
   'budget.remaining': 'Background tokens remaining',
@@ -3779,7 +3785,7 @@ export const en = {
   'settings.storageSpace.eventIndexProgress':
     'Upgrading event indexes, {completed}/{total} complete',
   'settings.storageSpace.eventUpgradeFailed':
-    'Event storage upgrade is incomplete. Restart to retry.',
+    'Storage index upgrade failed. Select Reconnect to try again.',
   'settings.storageSpace.historyProgress': 'Converting conversation history…',
   'settings.storageSpace.switchVersion': 'Switch storage version',
   'settings.storageSpace.confirmNew':
