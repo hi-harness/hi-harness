@@ -1,0 +1,21 @@
+# Memory and history
+
+When you return to a release, the right place to look depends on what you want to recover.
+
+| What you remember               | Where to look                            | Example                        |
+| ------------------------------- | ---------------------------------------- | ------------------------------ |
+| Something you said              | The conversation where you said it       | “Use the Friday build record.” |
+| A result the assistant recorded | The goal’s Activity or the Updates panel | “One release check remains.”   |
+| A reusable fact or preference   | The memory library                       | “List remaining checks first.” |
+
+## Find a saved preference
+
+Open **Memory**, choose **Memory library**, and search for a distinctive part of the title. In this example, find **Friday release updates**. Open the entry and check its text, type and scope before assuming it applies to another goal.
+
+![The memory library shows a Friday release updates preference about listing remaining checks first.](../assets/memory/example.png)
+
+_The entry describes how to present future updates. The release’s current checklist lives in its goal._
+
+## Review what is stored
+
+Open an entry to inspect details and available sources. Use the conversation history when you need the original exchange. A model reply does not by itself establish that a new memory entry was saved. For sensitive material, also check which model provider is selected: locally stored records and content sent to a provider are separate concerns.
