@@ -6,6 +6,7 @@ import { createPromptService } from '@hh/prompts';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ApplicationError,
+  ChannelError,
   modelUsageSourceForTrigger,
   allowsFreshBackgroundTool,
   RuntimeRecoveringError,
@@ -1726,15 +1727,26 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (selectedProfile.kind === 'pi' && permission === 'auto')
       throw new ApplicationError('invalid_request', 'Pi supports ask or full permission');
     const previous = await conversations.get(context, id);
-    const resolvedModel =
-      previous.purpose === 'history'
-        ? model
-        : model !== undefined
-          ? model
-          : previous.runtimeProfileId === profileId &&
-              (previous.runtimeModel || permission !== undefined)
-            ? undefined
-            : await options.defaultModel?.(context, profileId);
+    let resolvedModel = model;
+    if (
+      previous.purpose !== 'history' &&
+      model === undefined &&
+      (previous.runtimeProfileId !== profileId ||
+        (!previous.runtimeModel && permission === undefined))
+    ) {
+      try {
+        resolvedModel = await options.defaultModel?.(context, profileId);
+      } catch (error) {
+        if (
+          selectedProfile.kind !== 'pi' ||
+          !(error instanceof ApplicationError || error instanceof ChannelError) ||
+          error.code !== 'unavailable'
+        )
+          throw error;
+        // Pi can be selected without a model while its catalog is temporarily unavailable.
+        reportError(context, selectedProfile.kind, 'conversation.default_model', error);
+      }
+    }
     const effectiveModel =
       resolvedModel === undefined && previous.runtimeProfileId === profileId
         ? previous.runtimeModel
