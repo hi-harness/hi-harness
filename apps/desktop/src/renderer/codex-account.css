@@ -11,31 +11,57 @@
   font-size: 21px;
   margin: 0 0 3px;
 }
-.cr-drawer .cr-section {
-  padding: 17px 0;
-  border-top: 1px solid var(--line);
+.cr-groups .cr-section {
+  padding-block: 14px;
 }
-.cr-drawer .cr-section h3 {
-  margin: 0 0 11px;
-  font-size: 14px;
+.cr-account-group:empty {
+  display: none;
 }
-.cr-drawer .cr-section p {
-  margin: 6px 0 0;
-  line-height: 1.55;
-  font-size: 13px;
-  color: var(--muted);
-}
-.cr-row,
+.cr-groups .cr-row,
+.cr-row-actions,
 .cr-actions {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
   gap: 8px;
 }
-.cr-row {
+.cr-groups .cr-row {
+  flex-wrap: wrap;
   justify-content: space-between;
 }
-.cr-row strong,
+.cr-copy {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.cr-row-actions,
+.cr-path > button {
+  margin-inline-start: auto;
+}
+.cr-account-group > .cr-windows-login {
+  display: block;
+  margin-inline-start: auto;
+}
+.cr-groups .cr-copy h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.cr-groups p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.cr-groups [role='alert'] {
+  color: #a13329;
+}
+.cr-groups .cr-row-actions .icon-button {
+  width: 32px;
+  height: 32px;
+  color: var(--muted);
+}
+.cr-row-actions .icon-button:is(:hover, :focus-visible):enabled {
+  background: var(--list-row-hover);
+}
 .cr-prompt strong {
   font-size: 13px;
   font-weight: 550;
@@ -78,36 +104,107 @@
   margin-top: 9px;
 }
 .cr-actions {
+  flex-wrap: wrap;
   margin-top: 10px;
 }
-.cr-drawer .cr-release > .pill {
-  margin: 8px 0 2px;
+.cr-groups .cr-prompt {
+  margin-top: 12px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--settings-divider);
+  border-radius: 0;
+  background: transparent;
 }
-.cr-drawer .cr-section p[role='alert'] {
-  color: #a13329;
+.cr-groups .cr-actions {
+  justify-content: flex-end;
 }
-
-.cr-drawer .cr-catalog,
-.cr-drawer .cr-advanced {
+.cr-groups .cr-prompt > .cr-link {
+  display: block;
+  margin-inline-start: auto;
+}
+.cr-groups .cr-prompt :is(.cr-button, .cr-link) {
+  min-height: 32px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  color: var(--blue);
+  background: transparent;
+}
+.cr-groups .cr-prompt :is(.cr-button, .cr-link):enabled:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
+  filter: none;
+}
+.cr-groups .cr-account-group > button.cr-catalog,
+.cr-groups .cr-advanced > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: calc(100% + 28px);
+  min-height: 44px;
+  margin-inline: -14px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+  list-style: none;
+}
+.cr-groups .cr-account-group > .cr-section + button.cr-catalog {
+  position: relative;
+  border-radius: 0 0 12px 12px;
+}
+.cr-section + .cr-catalog::before {
+  position: absolute;
+  inset: 0 14px auto;
+  border-top: 1px solid var(--settings-divider);
+  content: '';
+}
+.cr-groups .cr-advanced[open] > summary {
+  border-radius: 12px 12px 0 0;
+}
+.cr-groups .cr-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+.cr-groups .cr-account-group > button.cr-catalog:is(:hover, :focus-visible),
+.cr-groups .cr-advanced > summary:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
+}
+.cr-catalog svg,
+.cr-advanced summary svg {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+  transform: rotate(-90deg);
+}
+.cr-advanced[open] > summary svg {
+  transform: none;
+}
+.cr-path {
+  padding-block: 12px;
+  border-top: 1px solid var(--settings-divider);
   font-size: 13px;
 }
-.cr-drawer .cr-catalog {
-  margin: -7px 0 15px;
-}
-.cr-drawer .cr-advanced {
-  padding: 15px 0;
-  border-top: 1px solid var(--line);
-}
-.cr-drawer summary {
-  cursor: pointer;
-}
-.cr-advanced code {
+.cr-path code {
   display: block;
-  margin: 7px 0;
+  margin-top: 4px;
+  color: var(--muted);
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.cr-advanced p {
-  color: var(--muted);
-  font-size: 13px;
+dialog.cr-model-dialog {
+  width: min(540px, calc(100vw - 32px));
+}
+.cr-model-dialog .runtime-model-group + .runtime-model-group {
+  margin-top: 0;
+}
+.cr-model-dialog .runtime-model-list {
+  padding-inline: 12px;
+  border-radius: 10px;
+  background: var(--subtle);
+}
+.cr-model-dialog .runtime-model-item {
+  min-height: 40px;
 }

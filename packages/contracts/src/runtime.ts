@@ -71,6 +71,8 @@ export interface RuntimeHistoryQuery {
 export type RuntimeHistorySessionPage = import('./common.js').Page<RuntimeHistorySession>;
 
 export interface RuntimeHistoryPage {
+  /** Model reported by the native history source, when recorded. */
+  model?: import('./model.js').RuntimeModelSelection;
   session: RuntimeHistorySession;
   messages: {
     id: string;

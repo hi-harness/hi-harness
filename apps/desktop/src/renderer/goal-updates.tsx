@@ -4,7 +4,7 @@ import { LoadingLabel } from './loading.js';
 import { useEffect, useRef, useState } from 'react';
 import { dataScopeKey, type DataScope, type GoalUpdate } from '@hh/contracts';
 import { client } from './chat-client.js';
-import { Icon, Drawer } from './components.js';
+import { Icon, Drawer, PageEmptyPrompt } from './components.js';
 import { MessageMarkdown } from './message-markdown.js';
 import { EvidenceLinks } from './followup-links.js';
 
@@ -145,6 +145,15 @@ export function GoalUpdatesPanel({
       setGoalError(false);
     } else setGoalError(true);
   }
+  if (!loading && !items.length && !cursor && !error) {
+    return (
+      <PageEmptyPrompt
+        message={t('desktop.goal.updatesEmpty')}
+        action={t('desktop.goal.startWithIdeas')}
+        onAction={onIdeas}
+      />
+    );
+  }
   return (
     <div className="items-pane items-progress">
       <div className="items-pane-body">
@@ -153,18 +162,11 @@ export function GoalUpdatesPanel({
             {error}
           </p>
         )}
-        {loading ? (
+        {loading && (
           <p role="status">
             <LoadingLabel>{t('desktop.goal.updatesLoading')}</LoadingLabel>
           </p>
-        ) : !items.length && !cursor && !error ? (
-          <div className="updates-empty">
-            <span>{t('desktop.goal.updatesEmpty')}</span>
-            <button type="button" className="pill" onClick={onIdeas}>
-              {t('desktop.goal.startWithIdeas')}
-            </button>
-          </div>
-        ) : null}
+        )}
         {goalError && !selected && (
           <p role="alert" className="followup-error">
             {t('desktop.goal.openFailed')}

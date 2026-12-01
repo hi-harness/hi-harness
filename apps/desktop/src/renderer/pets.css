@@ -49,6 +49,13 @@
   border-color: var(--blue);
   background: var(--blue-soft);
 }
+.pet-library:not(.pet-library-dragging)
+  .pet-card[aria-pressed='false']:enabled:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
+}
+.pet-library-dragging .pet-card[aria-pressed='false'] {
+  background: var(--white);
+}
 .pet-card-copy {
   display: grid;
   min-width: 0;
@@ -316,6 +323,31 @@
   color: #87909d;
   cursor: pointer;
 }
+.pet-toolbar .pet-icon-button {
+  position: relative;
+}
+.pet-toolbar .pet-icon-button::after {
+  content: attr(aria-label);
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  width: max-content;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--white);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  visibility: hidden;
+}
+.pet-toolbar .pet-icon-button:hover::after,
+.pet-toolbar:not(:has(button:hover)) .pet-icon-button:focus-visible::after {
+  visibility: visible;
+}
 .pet-icon-button:hover:not(:disabled) {
   background: var(--hover);
   color: #3c506c;
@@ -341,7 +373,7 @@
 }
 .pet-gallery-link:hover,
 .pet-gallery-link:focus-visible {
-  border-color: var(--blue);
+  border-color: var(--muted);
   background: var(--blue-hover);
   text-decoration: none;
 }

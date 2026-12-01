@@ -8,9 +8,14 @@
   border-top: 1px solid var(--line);
   padding-top: 12px;
 }
-.runtime-trace-group summary {
+.runtime-trace-group > summary {
   cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 9px;
   font-size: 13px;
+}
+.runtime-trace-group > summary:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
 }
 .runtime-trace-group summary > span + span {
   margin-left: 16px;

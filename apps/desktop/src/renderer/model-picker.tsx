@@ -265,7 +265,7 @@ export function ModelPicker({
           collisionPadding={8}
           onKeyDown={moveFocus}
         >
-          {source && (
+          {source && sources.length > 1 && (
             <div
               className="model-picker-sources"
               role="group"

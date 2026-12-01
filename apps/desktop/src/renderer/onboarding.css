@@ -76,7 +76,7 @@
   color: var(--faint);
 }
 .harness-pick-row small.ready,
-.onboarding-card li.done > svg {
+.welcome-action-icon.done {
   color: #2f8f5b;
 }
 .harness-pick-row.off strong {
@@ -116,7 +116,7 @@
   outline: none;
 }
 .harness-pick-choice:focus-visible::before {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--muted);
   outline-offset: 2px;
 }
 .harness-pick-row.with-configure .harness-pick-radio {
@@ -147,73 +147,100 @@
   color: var(--faint);
 }
 .onboarding-card {
+  container-type: inline-size;
   width: min(560px, 100%);
   flex-shrink: 0;
   margin: 12px 0 24px;
 }
 .onboarding-intro {
-  margin: 0 0 16px;
+  margin: 0 0 14px;
   line-height: 1.7;
 }
 .onboarding-card ul {
   list-style: none;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--white);
+  display: grid;
+  gap: 4px;
 }
-.onboarding-card li {
-  display: flex;
+.welcome-action {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  padding: 14px 16px;
+  width: 100%;
+  padding: 13px 12px;
+  border-radius: 14px;
+  background: transparent;
+  color: var(--ink);
+  text-align: start;
 }
-.onboarding-card li + li {
-  border-top: 1px solid var(--line);
+.welcome-action:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
 }
-.onboarding-card li > svg {
-  width: 18px;
-  height: 18px;
-  flex: none;
+.welcome-action:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: -2px;
+}
+.welcome-action-icon {
+  display: grid;
+  place-items: center;
+  width: 24px;
   color: var(--muted);
 }
-.onboarding-card li > div {
+.welcome-action-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.welcome-action-copy {
   display: grid;
   gap: 3px;
-  flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
-.onboarding-card li strong {
+.welcome-action-copy strong {
   font-size: 14px;
   font-weight: 550;
 }
-.onboarding-card li span,
-.onboarding-card li small {
-  font-size: 12px;
-  line-height: 1.6;
+.welcome-action-copy > :is(span, small) {
   color: var(--muted);
-}
-.onboarding-card .pill {
-  flex: none;
   font-size: 12px;
-  padding: 6px 12px;
-  white-space: nowrap;
+  line-height: 1.5;
+}
+.welcome-action-copy small {
+  color: var(--faint);
+}
+.welcome-action-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 500;
+}
+.welcome-action-link svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  transform: rotate(90deg);
 }
 .onboarding-card-close {
   margin: 8px 4px 0;
   font-size: 12px;
   color: var(--faint);
 }
-@media (max-width: 560px) {
-  .onboarding-card li {
-    flex-wrap: wrap;
+@container (max-width: 390px) {
+  .welcome-action {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 5px 8px;
   }
-  .onboarding-card li > div {
-    flex-basis: calc(100% - 30px);
+  .welcome-action-icon {
+    margin-top: 2px;
   }
-  .onboarding-card li .pill {
-    margin-left: 30px;
+  .welcome-action-link {
+    grid-column: 2;
+    justify-self: start;
   }
 }
 

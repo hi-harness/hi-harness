@@ -1,7 +1,10 @@
+import { desktopIdentity } from './account-client.js';
+import { IconButton } from './components.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   backgroundBudgetLimits,
   type BackgroundBudgetSnapshot,
+  type BackgroundBudgetUpdate,
   type BackgroundPause,
 } from '@hh/contracts';
 import { client } from './chat-client.js';
@@ -52,6 +55,27 @@ export function BackgroundBudgetNotice({
   );
 }
 
+// Returning to this page must observe any edit the previous instance already started.
+let pendingWrite:
+  | { identity: string | null; request: Promise<BackgroundBudgetSnapshot> }
+  | undefined;
+
+function writeBudget(save: typeof client.saveBackgroundBudget, change: BackgroundBudgetUpdate) {
+  const identity = desktopIdentity();
+  const write = async () => {
+    if (desktopIdentity() !== identity) throw new Error('identity_changed');
+    return save(change);
+  };
+  const request =
+    pendingWrite?.identity === identity ? pendingWrite.request.then(write, write) : write();
+  pendingWrite = { identity, request };
+  const clear = () => {
+    if (pendingWrite?.request === request) pendingWrite = undefined;
+  };
+  void request.then(clear, clear);
+  return request;
+}
+
 export function BackgroundBudgetCard({
   load = client.backgroundBudget,
   save = client.saveBackgroundBudget,
@@ -61,9 +85,9 @@ export function BackgroundBudgetCard({
 }) {
   const [snapshot, setSnapshot] = useState<BackgroundBudgetSnapshot>();
   const [draftLimit, setDraftLimit] = useState<string>();
-  const [draftReminders, setDraftReminders] = useState<boolean>();
+  const [pendingReminder, setPendingReminder] = useState<boolean>();
   const [draftResetTime, setDraftResetTime] = useState<string>();
-  const [error, setError] = useState<'' | 'load' | 'save'>('');
+  const [error, setError] = useState<'' | 'load' | 'save' | 'reminder'>('');
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -74,6 +98,9 @@ export function BackgroundBudgetCard({
     async function read() {
       if (savingRef.current) return;
       const request = ++generation.current;
+      if (pendingWrite?.identity === desktopIdentity())
+        await Promise.allSettled([pendingWrite.request]);
+      if (closed || request !== generation.current) return;
       try {
         const value = await load();
         if (!closed && request === generation.current) {
@@ -96,11 +123,9 @@ export function BackgroundBudgetCard({
     draftLimit ?? (snapshot?.limit === null ? 'unlimited' : String(snapshot?.limit ?? 100_000_000));
   const limitChanged =
     snapshot && limit !== (snapshot.limit === null ? 'unlimited' : String(snapshot.limit));
-  const remindersEnabled = draftReminders ?? snapshot?.remindersEnabled ?? true;
   const resetTime = draftResetTime ?? snapshot?.resetTime ?? '08:00';
-  const remindersChanged = snapshot && remindersEnabled !== snapshot.remindersEnabled;
   const resetTimeChanged = snapshot && resetTime !== snapshot.resetTime;
-  const changed = limitChanged || remindersChanged || resetTimeChanged;
+  const changed = limitChanged || resetTimeChanged;
   const budgetReset = snapshot && formatBudgetReset(snapshot.cycleEnd, snapshot.timezone);
   const format = (value: number | null) =>
     value === null ? '—' : value.toLocaleString(desktopLanguage());
@@ -112,19 +137,17 @@ export function BackgroundBudgetCard({
     setSaved(false);
     setError('');
     try {
-      const value = await save({
+      const value = await writeBudget(save, {
         ...(limitChanged
           ? {
               limit:
                 limit === 'unlimited' ? null : (Number(limit) as BackgroundBudgetSnapshot['limit']),
             }
           : {}),
-        ...(remindersChanged ? { remindersEnabled } : {}),
         ...(resetTimeChanged ? { resetTime } : {}),
       });
       setSnapshot(value);
       setDraftLimit((current) => (current === draftLimit ? undefined : current));
-      setDraftReminders((current) => (current === draftReminders ? undefined : current));
       setDraftResetTime((current) => (current === draftResetTime ? undefined : current));
       setSaved(true);
     } catch {
@@ -134,16 +157,47 @@ export function BackgroundBudgetCard({
       setSaving(false);
     }
   }
+  async function changeReminder(remindersEnabled: boolean) {
+    const request = ++generation.current;
+    savingRef.current = true;
+    setPendingReminder(remindersEnabled);
+    setError('');
+    setSaved(false);
+    try {
+      const value = await writeBudget(save, { remindersEnabled });
+      if (request === generation.current) setSnapshot(value);
+    } catch {
+      if (request === generation.current) {
+        // A lost response can follow a committed update. Read back before offering another edit.
+        setSnapshot(undefined);
+        setError('reminder');
+        setRefresh((v) => v + 1);
+      }
+    } finally {
+      if (request === generation.current) {
+        savingRef.current = false;
+        setPendingReminder(undefined);
+      }
+    }
+  }
   return (
     <section className="background-budget-card" aria-labelledby="background-budget-title">
       <div className="usage-section-heading">
         <h3 id="background-budget-title">{t('budget.title')}</h3>
-        <button type="button" disabled={saving} onClick={() => setRefresh((v) => v + 1)}>
-          {t('budget.refresh')}
-        </button>
+        <IconButton
+          icon="refresh"
+          label={t('budget.refresh')}
+          disabled={saving || pendingReminder !== undefined}
+          onClick={() => setRefresh((v) => v + 1)}
+        />
       </div>
       <p className="usage-note">{t('budget.scope')}</p>
-      {error && (
+      {error === 'reminder' && snapshot && (
+        <p role="alert" className="usage-error">
+          {t('settings.output.changeUnconfirmed')}
+        </p>
+      )}
+      {(error === 'load' || error === 'save') && (
         <p role="alert" className="usage-error">
           {t(error === 'save' ? 'budget.saveError' : 'budget.loadError')}{' '}
           <button
@@ -155,7 +209,7 @@ export function BackgroundBudgetCard({
           </button>
         </p>
       )}
-      {!snapshot && !error && <p role="status">{t('budget.loading')}</p>}
+      {!snapshot && error !== 'load' && <p role="status">{t('budget.loading')}</p>}
       {snapshot && budgetReset && (
         <>
           <div className="budget-totals">
@@ -285,36 +339,39 @@ export function BackgroundBudgetCard({
                 </select>
               </div>
             </div>
-            <div className="budget-setting-row">
-              <div className="budget-setting-copy">
-                <label htmlFor="budget-reminders">{t('budget.remindersEnabled')}</label>
-                <small id="budget-reminders-help">{t('budget.remindersHelp')}</small>
+            {changed && (
+              <div className="budget-form-actions">
+                <button
+                  type="submit"
+                  className="pill primary"
+                  disabled={saving || pendingReminder !== undefined}
+                >
+                  {saving ? t('budget.saving') : t('budget.save')}
+                </button>
               </div>
-              <input
-                id="budget-reminders"
-                className="budget-switch"
-                aria-describedby="budget-reminders-help"
-                type="checkbox"
-                role="switch"
-                checked={remindersEnabled}
-                disabled={saving}
-                onChange={(e) => {
-                  setDraftReminders(e.target.checked);
-                  setSaved(false);
-                }}
-              />
-            </div>
-            <div className="budget-form-actions">
-              <button type="submit" className="pill primary" disabled={saving || !changed}>
-                {saving ? t('budget.saving') : t('budget.save')}
-              </button>
-            </div>
+            )}
           </form>
           {saved && (
             <p role="status" className="usage-note">
               {t('budget.saved')}
             </p>
           )}
+          <div className="budget-setting-row">
+            <div className="budget-setting-copy">
+              <label htmlFor="budget-reminders">{t('budget.remindersEnabled')}</label>
+              <small id="budget-reminders-help">{t('budget.remindersHelp')}</small>
+            </div>
+            <input
+              id="budget-reminders"
+              className="budget-switch"
+              aria-describedby="budget-reminders-help"
+              type="checkbox"
+              role="switch"
+              checked={pendingReminder ?? snapshot.remindersEnabled}
+              disabled={saving}
+              onChange={(e) => void changeReminder(e.target.checked)}
+            />
+          </div>
           <div className="budget-coverage">
             {(['user', 'background', 'unknown'] as const).map((source) => (
               <div key={source}>

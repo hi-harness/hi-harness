@@ -554,7 +554,7 @@ export function ConnectionsPanel({
     );
   }
   return (
-    <section className="page channel-page">
+    <section className="page channel-page grouped-settings">
       <SettingsListCount>
         <span className="channel-home-heading">
           {items && (
@@ -638,7 +638,7 @@ export function ConnectionsPanel({
           />
         )
       )}
-      <div className="channel-account-list">
+      <div className="settings-group connection-list">
         {accountRows?.map((item) => (
           <SettingsListRow
             key={item.connectionId}

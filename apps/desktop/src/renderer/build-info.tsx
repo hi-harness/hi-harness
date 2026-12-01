@@ -46,10 +46,29 @@ export function BuildInfo() {
             : t('settings.version.unchecked'));
   return (
     <section className="desktop-build-info" aria-label={t('settings.version.info')}>
-      <div className="desktop-build-heading">
-        <h3>
-          {t('settings.version.heading')} <span className="version-number">{info.version}</span>
-        </h3>
+      <details className="build-details">
+        <summary>
+          <span>{t('settings.version.heading')}</span>
+          <span className="version-number">{update?.packageVersion || info.version}</span>
+          <Icon name="chevron" />
+        </summary>
+        <dl>
+          <div>
+            <dt>{t('settings.version.builtAt')}</dt>
+            <dd>
+              <time dateTime={info.builtAt} title={t('settings.version.builtAt')}>
+                {new Date(info.builtAt).toLocaleString(desktopLanguage(), { hourCycle: 'h23' })}
+              </time>
+            </dd>
+          </div>
+          <div>
+            <dt>{t('settings.version.branch')}</dt>
+            <dd>
+              <span title={info.branch}>{info.branch}</span>
+              <code title={info.revision}>{info.revision.slice(0, 7)}</code>
+            </dd>
+          </div>
+        </dl>
         {update?.autoDownloadEnabled !== undefined && (
           <label className="desktop-update-preference">
             {t('settings.version.autoDownload')}
@@ -65,146 +84,125 @@ export function BuildInfo() {
             </span>
           </label>
         )}
-      </div>
-      <details className="settings-fold build-details">
-        <summary>{t('settings.refinement.buildDetails')}</summary>
-        <dl>
-          <div>
-            <dt>{t('settings.version.number')}</dt>
-            <dd>
-              <strong>{info.version}</strong>
-              <time dateTime={info.builtAt} title={t('settings.version.builtAt')}>
-                {new Date(info.builtAt).toLocaleString(desktopLanguage(), { hourCycle: 'h23' })}
-              </time>
-            </dd>
-          </div>
-          <div>
-            <dt>{t('settings.version.branch')}</dt>
-            <dd>
-              <span title={info.branch}>{info.branch}</span>
-              <code title={info.revision}>{info.revision.slice(0, 7)}</code>
-            </dd>
-          </div>
-        </dl>
-      </details>
-      {update?.supported && (
-        <div className="desktop-update">
-          <div className="desktop-update-heading">
-            <div className="desktop-update-status" aria-live="polite">
-              <strong>
-                {phaseLabel && progress === undefined && <LoadingSpinner />}
-                {status}
-              </strong>
-              {available && update.error && (
-                <span className="muted">{t('settings.version.checkFailed')}</span>
-              )}
-            </div>
-            <div className="desktop-update-actions">
-              <button
-                type="button"
-                className="pill"
-                disabled={busy}
-                onClick={() => void act('desktopCheckUpdates')}
-              >
-                {checking ? (
-                  <LoadingLabel>{t('settings.version.checking')}</LoadingLabel>
-                ) : (
-                  t('settings.version.check')
+        {update?.supported && (
+          <div className="desktop-update">
+            <div className="desktop-update-heading">
+              <div className="desktop-update-status" aria-live="polite">
+                <strong>
+                  {phaseLabel && progress === undefined && <LoadingSpinner />}
+                  {status}
+                </strong>
+                {available && update.error && (
+                  <span className="muted">{t('settings.version.checkFailed')}</span>
                 )}
-              </button>
-              {available && !update.downloaded && !update.canInstall && (
+              </div>
+              <div className="desktop-update-actions">
                 <button
                   type="button"
                   className="pill"
                   disabled={busy}
-                  onClick={() => void act('desktopDownloadUpdate')}
+                  onClick={() => void act('desktopCheckUpdates')}
                 >
-                  {t(
-                    update.manualWindows
-                      ? 'settings.version.windowsManual'
-                      : 'settings.version.download',
+                  {checking ? (
+                    <LoadingLabel>{t('settings.version.checking')}</LoadingLabel>
+                  ) : (
+                    t('settings.version.check')
                   )}
                 </button>
-              )}
-              {available && update.canInstall && (
-                <button
-                  type="button"
-                  className="pill primary"
-                  disabled={busy}
-                  onClick={() => void act('desktopInstallUpdate')}
-                >
-                  {update.downloaded
-                    ? t(
-                        update.autoDownloadEnabled === undefined
-                          ? 'settings.version.install'
-                          : 'settings.version.update',
-                      )
-                    : t('settings.version.downloadInstall')}
-                </button>
-              )}
-              {available && update.downloaded && (!update.canInstall || update.updateError) && (
-                <button
-                  type="button"
-                  className="pill"
-                  disabled={busy}
-                  onClick={() => void act('desktopOpenUpdatePackage')}
-                >
-                  {t('settings.version.openInstaller')}
-                </button>
-              )}
-            </div>
-          </div>
-          {progress !== undefined && (
-            <div className="desktop-update-progress">
-              <progress aria-label={t('settings.version.progress')} max={100} value={progress} />
-              <span>
-                {new Intl.NumberFormat(desktopLanguage(), {
-                  style: 'percent',
-                  maximumFractionDigits: 1,
-                }).format(progress / 100)}
-              </span>
-            </div>
-          )}
-          {update.updateError && <p role="alert">{update.updateError}</p>}
-          {(showNotes || checkedAt) && (
-            <div className="desktop-update-options">
-              {showNotes && (
-                <button
-                  type="button"
-                  className="desktop-update-notes"
-                  aria-expanded={notesOpen}
-                  aria-controls={notesId}
-                  onClick={() => setNotesOpen((open) => !open)}
-                >
-                  {t('settings.version.notes')}
-                  <Icon name="chevron" />
-                </button>
-              )}
-              {checkedAt && (
-                <span className="muted">
-                  {t('settings.version.lastChecked')}{' '}
-                  <time
-                    dateTime={update.checkedAt ?? undefined}
-                    title={checkedAt.toLocaleString(desktopLanguage())}
+                {available && !update.downloaded && !update.canInstall && (
+                  <button
+                    type="button"
+                    className="pill"
+                    disabled={busy}
+                    onClick={() => void act('desktopDownloadUpdate')}
                   >
-                    {checkedAt.toLocaleTimeString(desktopLanguage(), {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      hourCycle: 'h23',
-                    })}
-                  </time>
-                </span>
-              )}
+                    {t(
+                      update.manualWindows
+                        ? 'settings.version.windowsManual'
+                        : 'settings.version.download',
+                    )}
+                  </button>
+                )}
+                {available && update.canInstall && (
+                  <button
+                    type="button"
+                    className="pill primary"
+                    disabled={busy}
+                    onClick={() => void act('desktopInstallUpdate')}
+                  >
+                    {update.downloaded
+                      ? t(
+                          update.autoDownloadEnabled === undefined
+                            ? 'settings.version.install'
+                            : 'settings.version.update',
+                        )
+                      : t('settings.version.downloadInstall')}
+                  </button>
+                )}
+                {available && update.downloaded && (!update.canInstall || update.updateError) && (
+                  <button
+                    type="button"
+                    className="pill"
+                    disabled={busy}
+                    onClick={() => void act('desktopOpenUpdatePackage')}
+                  >
+                    {t('settings.version.openInstaller')}
+                  </button>
+                )}
+              </div>
             </div>
-          )}
-          {showNotes && (
-            <p className="desktop-update-notes-body" id={notesId} hidden={!notesOpen}>
-              {notes?.trim() ? notes : t('settings.version.noNotes')}
-            </p>
-          )}
-        </div>
-      )}
-      {error && <p role="alert">{error}</p>}
+            {progress !== undefined && (
+              <div className="desktop-update-progress">
+                <progress aria-label={t('settings.version.progress')} max={100} value={progress} />
+                <span>
+                  {new Intl.NumberFormat(desktopLanguage(), {
+                    style: 'percent',
+                    maximumFractionDigits: 1,
+                  }).format(progress / 100)}
+                </span>
+              </div>
+            )}
+            {update.updateError && <p role="alert">{update.updateError}</p>}
+            {(showNotes || checkedAt) && (
+              <div className="desktop-update-options">
+                {showNotes && (
+                  <button
+                    type="button"
+                    className="desktop-update-notes"
+                    aria-expanded={notesOpen}
+                    aria-controls={notesId}
+                    onClick={() => setNotesOpen((open) => !open)}
+                  >
+                    {t('settings.version.notes')}
+                    <Icon name="chevron" />
+                  </button>
+                )}
+                {checkedAt && (
+                  <span className="muted">
+                    {t('settings.version.lastChecked')}{' '}
+                    <time
+                      dateTime={update.checkedAt ?? undefined}
+                      title={checkedAt.toLocaleString(desktopLanguage())}
+                    >
+                      {checkedAt.toLocaleTimeString(desktopLanguage(), {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hourCycle: 'h23',
+                      })}
+                    </time>
+                  </span>
+                )}
+              </div>
+            )}
+            {showNotes && (
+              <p className="desktop-update-notes-body" id={notesId} hidden={!notesOpen}>
+                {notes?.trim() ? notes : t('settings.version.noNotes')}
+              </p>
+            )}
+          </div>
+        )}
+        {error && <p role="alert">{error}</p>}
+      </details>
     </section>
   );
 }

@@ -99,13 +99,15 @@ struct DesktopReleaseChecker {
             return ReleaseCheckResult(state: "production_preview", currentVersion: previewVersion,
                 latestVersion: nil, downloadURL: nil, notes: nil, sha256: nil, size: nil)
         }
-        let url = try config.validatedURL()
         if let testVersion = config.testVersion {
-            guard testVersion.hasPrefix(config.version + "-sit."),
+            if config.manifestURL != nil { _ = try config.validatedURL() }
+            guard ReleaseVersion(config.version) != nil, config.build > 0,
+                  testVersion.hasPrefix(config.version + "-sit."),
                   testVersion.range(of: #"^\d+\.\d+\.\d+-sit\.\d{8}\.[1-9]\d*$"#, options: .regularExpression) != nil else { throw ReleaseCheckError.invalidConfiguration }
             return ReleaseCheckResult(state: "test_build", currentVersion: testVersion,
                 latestVersion: nil, downloadURL: nil, notes: nil, sha256: nil, size: nil)
         }
+        let url = try config.validatedURL()
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpShouldHandleCookies = false

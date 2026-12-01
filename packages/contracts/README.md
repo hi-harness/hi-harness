@@ -33,6 +33,8 @@ RuntimeUserInputRequest / RuntimeUserInputAnswers 描述原生提问和按题号
 | channel / runtime | 渠道连接、RuntimeAdapter、控制、审批和执行事件                  |
 | plugin            | manifest、capabilities、管理视图和预留 Goal/Run hooks           |
 
+RuntimeHistoryPage 可携带原生历史中记录的模型和服务方。缺省表示原生来源未报告。
+
 聚合入口还提供主聊客户端 DTO、WS v1、ChatSnapshot/Run 记录、AgentDefinition/Provider、错误类型及作用域校验。校验函数只校验形状，不能代替授权。Goal 唯一定义在 goal.ts，Task 在 task.ts；不复制领域模型。
 
 Task.worker 区分主要交付责任，不按每一步是否都能由 Agent 独立完成分类。human 可由 Agent 在授权内准备和协助，但本人必须完成的审批、决定等关键动作不能被代替；agent 可接受阶段性指导与 review，用户要求创建时仍需反馈。checkAt 表达复核/提醒时机，dueAt 表达实际硬期限；模型暂定复核不能冒充用户承诺的截止日。

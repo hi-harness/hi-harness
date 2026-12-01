@@ -68,7 +68,7 @@ struct CompanionPetView: View {
         .contextMenu {
             Button(DesktopLanguage.text("打开主聊", "Open Main Chat")) { model.open() }
             Button(model.isMuted ? DesktopLanguage.text("恢复提醒", "Resume notifications") : DesktopLanguage.text("安静一小时", "Mute for one hour")) { model.mute() }
-            Button(DesktopLanguage.text("管理 Pet…", "Manage pets…")) { model.managePets() }
+            Button(DesktopLanguage.text("管理宠物…", "Manage pets…")) { model.managePets() }
             Button(model.petVisibilityMenuTitle) { model.togglePetVisibility() }
         }
     }
@@ -192,7 +192,7 @@ struct CompanionPanelView: View {
                     Toggle(DesktopLanguage.text("系统通知", "System notifications"), isOn: Binding(get: { model.notificationsEnabled }, set: { model.setNotifications($0) }))
                     Toggle(DesktopLanguage.text("新结果提醒", "Notify about new results"), isOn: Binding(get: { model.resultNotificationsEnabled }, set: { model.setResultNotifications($0) }))
                     Toggle(DesktopLanguage.text("通知中显示内容预览", "Show previews in notifications"), isOn: Binding(get: { model.showNotificationPreviews }, set: { model.setNotificationPreviews($0) }))
-                    Button(DesktopLanguage.text("管理 Pet…", "Manage pets…")) { model.managePets() }
+                    Button(DesktopLanguage.text("管理宠物…", "Manage pets…")) { model.managePets() }
                     Button(model.petVisibilityMenuTitle) { model.togglePetVisibility() }
                 } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
                 .menuStyle(.borderlessButton).fixedSize().help(DesktopLanguage.text("伙伴设置", "Companion settings"))
@@ -336,7 +336,7 @@ private struct CompanionPetArtwork: View {
         if let resource = pets.resource {
             CompanionSpriteArtwork(resource: resource, state: state, eventKey: eventKey, onClick: onClick, onDoubleClick: onDoubleClick, onHover: onHover)
         } else {
-            Image(systemName: "pawprint").accessibilityLabel(DesktopLanguage.text("Pet 无法加载", "Could not load pet")).help(pets.notice)
+            Image(systemName: "pawprint").accessibilityLabel(DesktopLanguage.text("宠物无法加载", "Could not load pet")).help(pets.notice)
         }
     }
 }

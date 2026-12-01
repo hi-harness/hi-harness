@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
   DesktopEmbeddingChange,
@@ -9,16 +9,26 @@ import { installedWindows, windowsRequest } from './desktop-bridge.js';
 import { desktopIdentity } from './account-client.js';
 import { memoryClient } from './chat-client.js';
 import { t } from './locale.js';
+import { SettingsFormDialog } from './settings-form-dialog.js';
 import { UiSelect } from './ui-select.js';
 
 const mib = (bytes: number) => (bytes / 1048576).toFixed(1);
 
 export function EmbeddingSettings({ children }: { children?: ReactNode }) {
   const [status, setStatus] = useState<DesktopEmbeddingStatus>();
-  const [editingCustom, setEditingCustom] = useState<boolean>();
-  const [choosing, setChoosing] = useState<DesktopEmbeddingMode>();
-  const [busy, setBusy] = useState(false);
+  const [choosing, setChoosing] = useState<'custom' | 'keyword'>();
+  const [saving, setSaving] = useState<DesktopEmbeddingChange['mode']>();
+  const [restarting, setRestarting] = useState(false);
+  const busy = Boolean(saving) || restarting;
+  const canRestart = installedWindows() || Boolean(window.webkit?.messageHandlers?.hh);
   const [verified, setVerified] = useState(false);
+  const [customValid, setCustomValid] = useState(false);
+  const checkCustomForm = useCallback((fields: HTMLFieldSetElement | null) => {
+    if (fields) {
+      const model = fields.elements.namedItem('model') as HTMLInputElement;
+      setCustomValid(Boolean(fields.form?.matches(':valid') && model.value.trim()));
+    }
+  }, []);
   const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState('');
   const downloading = status?.download?.state === 'downloading';
@@ -70,6 +80,8 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
   }, [rebuilding, status?.active]);
 
   async function apply() {
+    setRestarting(true);
+    setError('');
     try {
       if (installedWindows()) {
         const identity = desktopIdentity();
@@ -82,55 +94,78 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
       await bridge.postMessage({ method: 'applyEmbeddingSettings', identity: desktopIdentity() });
     } catch {
       setError(t('settings.embedding.restartError'));
+    } finally {
+      setRestarting(false);
     }
   }
 
   async function update(change: DesktopEmbeddingChange, activate = false) {
-    setBusy(true);
+    setSaving(change.mode);
     setError('');
-    if (change.mode === 'local' || change.mode === 'account') setChoosing(change.mode);
-    if (change.mode === 'select-custom') setChoosing('custom');
     try {
       const updated = await memoryClient.setEmbeddingSettings(change);
       setStatus(updated);
-      if (change.mode === 'validate-custom') setVerified(true);
-      if (activate) {
-        setEditingCustom(false);
-        if (updated.restartRequired) await apply();
+      if (change.mode === 'validate-custom') {
+        setVerified(true);
+      } else {
+        setChoosing(undefined);
+        if (activate && updated.restartRequired && canRestart) await apply();
       }
     } catch {
       setError(
         t(
           change.mode === 'account'
             ? 'settings.embedding.accountError'
-            : 'settings.embedding.saveError',
+            : change.mode === 'custom' || change.mode === 'validate-custom'
+              ? 'settings.embedding.saveError'
+              : 'settings.embedding.modeSaveError',
         ),
       );
     } finally {
-      setChoosing(undefined);
-      setBusy(false);
+      setSaving(undefined);
     }
   }
 
   function choose(value: string) {
+    const option = choices.find((item) => item.value === value);
+    if (!option || option.value === 'disabled') return;
     setError('');
     setVerified(false);
-    setEditingCustom(value === 'custom');
-    switch (value) {
+    switch (option.value) {
+      case 'custom':
+      case 'keyword':
+        setChoosing(option.value);
+        break;
       case 'account':
         void update({ mode: 'account', consent: true }, true);
         break;
-      case 'custom':
-        void update({ mode: 'select-custom' });
-        break;
       case 'local':
-        void update({ mode: 'local' });
-        break;
-      case 'keyword':
       case 'configured':
-        void update({ mode: value }, true);
+        void update({ mode: option.value }, option.value === 'configured');
         break;
     }
+  }
+
+  function closeDialog() {
+    setError('');
+    setVerified(false);
+    setChoosing(undefined);
+  }
+
+  function saveCustom(form: HTMLFormElement) {
+    const data = new FormData(form);
+    const apiKey = String(data.get('apiKey') ?? '').trim();
+    return update(
+      {
+        mode: verified ? 'custom' : 'validate-custom',
+        consent: true,
+        endpoint: String(data.get('endpoint')).trim(),
+        model: String(data.get('model')).trim(),
+        dimensions: Number(data.get('dimensions')),
+        ...(apiKey ? { apiKey } : {}),
+      },
+      verified,
+    );
   }
 
   const enabledModes = status
@@ -161,18 +196,17 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
             host: new URL(status.activeEndpoint).host,
           })
         : status && t(`settings.embedding.detail.${status.active}`);
-  const selection = choosing ?? status?.selected;
+  const selection = saving === 'account' || saving === 'local' ? saving : status?.selected;
   const detail =
     status && selection !== status.active
       ? t('settings.embedding.stillUsing', { mode: t(`settings.embedding.mode.${status.active}`) })
       : activeDetail;
-  const showCustom = selection === 'custom' && (editingCustom ?? status?.active !== 'custom');
-  const accountIssue = selection === 'account' && !choosing ? status?.accountCheck : undefined;
+  const accountIssue = selection === 'account' && !saving ? status?.accountCheck : undefined;
   const downloadedBytes = status?.download?.bytes ?? 0;
   const checkingLocal = downloading && downloadedBytes >= (status?.localDownloadBytes ?? Infinity);
 
   return (
-    <section className="memory-settings" aria-label={t('settings.embedding.title')}>
+    <section className="memory-settings settings-group" aria-label={t('settings.embedding.title')}>
       <h2>{t('settings.embedding.title')}</h2>
       {children}
       {status && (
@@ -188,13 +222,13 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
               onChange={choose}
             />
           </div>
-          {selection === 'custom' && !showCustom && !status.restartRequired && (
+          {selection === 'custom' && !status.restartRequired && (
             <div className="memory-settings-actions">
               <button
                 type="button"
-                className="secondary"
+                className="embedding-action"
                 disabled={busy}
-                onClick={() => setEditingCustom(true)}
+                onClick={() => choose('custom')}
               >
                 {t('settings.embedding.editCustom')}
               </button>
@@ -252,7 +286,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
                         : 'settings.embedding.localWaiting',
                   )}
                 </p>
-                {status.localAvailable && choosing !== 'local' && (
+                {status.localAvailable && saving !== 'local' && (
                   <button
                     type="button"
                     className="embedding-download-button"
@@ -285,29 +319,32 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
             </div>
           )}
 
-          {showCustom && (
-            <form
-              className="memory-settings-direct"
-              onChange={() => setVerified(false)}
-              onSubmit={(event) => {
-                event.preventDefault();
-                const data = new FormData(event.currentTarget);
-                const apiKey = String(data.get('apiKey') ?? '').trim();
-                void update(
-                  {
-                    mode: verified ? 'custom' : 'validate-custom',
-                    consent: true,
-                    endpoint: String(data.get('endpoint')).trim(),
-                    model: String(data.get('model')).trim(),
-                    dimensions: Number(data.get('dimensions')),
-                    ...(apiKey ? { apiKey } : {}),
-                  },
-                  verified,
-                );
-              }}
+          {choosing === 'custom' && (
+            <SettingsFormDialog
+              title={t('settings.embedding.editCustom')}
+              submitLabel={t(
+                saving
+                  ? 'settings.embedding.working'
+                  : verified
+                    ? 'settings.embedding.switchCustom'
+                    : 'settings.embedding.verifyOnly',
+              )}
+              busy={busy}
+              onClose={closeDialog}
+              onSubmit={saveCustom}
+              submitDisabled={!customValid}
             >
-              <div className="memory-settings-api-fields">
-                <label className="memory-settings-field">
+              <fieldset
+                ref={checkCustomForm}
+                disabled={busy}
+                className="memory-settings-api-fields"
+                onChange={(event) => {
+                  checkCustomForm(event.currentTarget);
+                  setVerified(false);
+                  setError('');
+                }}
+              >
+                <label className="settings-form-field">
                   {t('settings.embedding.endpoint')}
                   <input
                     name="endpoint"
@@ -315,21 +352,19 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
                     spellCheck={false}
                     defaultValue={status.custom?.endpoint}
                     placeholder="https://example.com/v1/embeddings"
-                    disabled={busy}
                     required
                   />
                 </label>
-                <label className="memory-settings-field">
+                <label className="settings-form-field">
                   {t('settings.embedding.model')}
                   <input
                     name="model"
                     maxLength={256}
                     defaultValue={status.custom?.model}
-                    disabled={busy}
                     required
                   />
                 </label>
-                <label className="memory-settings-field">
+                <label className="settings-form-field">
                   {t('settings.embedding.dimensions')}
                   <input
                     name="dimensions"
@@ -338,56 +373,66 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
                     max={8192}
                     step={1}
                     defaultValue={status.custom?.dimensions}
-                    disabled={busy}
                     required
                   />
                 </label>
-                <label className="memory-settings-field">
+                <label className="settings-form-field">
                   {t('settings.embedding.key')}
-                  <input
-                    name="apiKey"
-                    type="password"
-                    autoComplete="off"
-                    maxLength={4096}
-                    disabled={busy}
-                  />
+                  <input name="apiKey" type="password" autoComplete="off" maxLength={4096} />
                 </label>
-              </div>
+              </fieldset>
               <p className="memory-settings-hint">{t('settings.embedding.consentCustom')}</p>
-              {verified && (
-                <p className="memory-settings-hint" role="status">
-                  {t('settings.embedding.verified')}
-                </p>
-              )}
-              <div className="memory-settings-actions">
-                <button
-                  type="button"
-                  className="secondary"
-                  disabled={busy}
-                  onClick={() => setEditingCustom(false)}
-                >
-                  {t('settings.embedding.cancel')}
-                </button>
-                <button type="submit" disabled={busy}>
-                  {t(
-                    verified ? 'settings.embedding.switchCustom' : 'settings.embedding.verifyOnly',
-                  )}
-                </button>
-              </div>
-            </form>
+              {verified && <p role="status">{t('settings.embedding.verified')}</p>}
+              {error && <p role="alert">{error}</p>}
+            </SettingsFormDialog>
           )}
-          {status.restartRequired && selection !== 'local' && (
-            <div className="memory-settings-actions">
-              <button
-                type="button"
-                disabled={busy || downloading}
-                onClick={() => {
-                  setBusy(true);
-                  void apply().finally(() => setBusy(false));
-                }}
+          {choosing === 'keyword' && (
+            <SettingsFormDialog
+              title={t('settings.embedding.switchKeyword')}
+              submitLabel={t(
+                saving ? 'settings.embedding.working' : 'settings.embedding.confirmSwitch',
+              )}
+              busy={busy}
+              onClose={closeDialog}
+              onSubmit={() => update({ mode: 'keyword' }, true)}
+            >
+              <p>{t('settings.embedding.detail.keyword')}</p>
+              <p className="memory-settings-hint">
+                {t(
+                  canRestart
+                    ? 'settings.embedding.confirmRestart'
+                    : 'settings.embedding.confirmManualRestart',
+                )}
+              </p>
+              {error && <p role="alert">{error}</p>}
+            </SettingsFormDialog>
+          )}
+          {status.restartRequired && !choosing && (
+            <div className="embedding-restart-feedback">
+              <p
+                className={error ? 'form-error' : 'memory-settings-hint'}
+                role={error ? 'alert' : 'status'}
               >
-                {t('settings.embedding.confirmSwitch')}
-              </button>
+                {error ||
+                  t(
+                    restarting
+                      ? 'settings.embedding.restarting'
+                      : 'settings.embedding.savedRestart',
+                    {
+                      mode: t(`settings.embedding.mode.${status.selected}`),
+                    },
+                  )}
+              </p>
+              {canRestart && !restarting && (
+                <button
+                  className="embedding-action"
+                  type="button"
+                  disabled={busy || downloading}
+                  onClick={() => void apply()}
+                >
+                  {t('settings.embedding.apply')}
+                </button>
+              )}
             </div>
           )}
         </>
@@ -397,16 +442,16 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
           {t('settings.embedding.rebuilding')}
         </p>
       )}
-      {busy && (
+      {saving && !choosing && !restarting && (
         <p className="memory-settings-hint" role="status">
           {t(
-            choosing === 'account'
+            saving === 'account'
               ? 'settings.embedding.checkingAccount'
               : 'settings.embedding.working',
           )}
         </p>
       )}
-      {error && (
+      {error && !choosing && !status?.restartRequired && (
         <p className="form-error" role="alert">
           {error}
         </p>

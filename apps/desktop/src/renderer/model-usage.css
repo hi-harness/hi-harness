@@ -22,10 +22,9 @@
   margin: 0;
   font-size: 16px;
 }
-.background-budget-card button,
+.background-budget-card button:not(.icon-button),
 .budget-form input,
-.budget-form select,
-.usage-source-filter select {
+.budget-form select {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--white);
@@ -33,7 +32,7 @@
   padding: 6px 10px;
   font: inherit;
 }
-.background-budget-card button,
+.background-budget-card button:not(.icon-button),
 .background-budget-notice a {
   color: var(--blue);
 }
@@ -173,7 +172,7 @@
   transform: translateX(16px);
 }
 .budget-switch:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--muted);
   outline-offset: 3px;
 }
 .budget-switch:disabled {
@@ -218,11 +217,22 @@
   color: var(--muted);
 }
 .usage-source-filter {
-  padding: 8px 24px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 12px;
+  margin: 8px clamp(16px, 2vw, 24px) 0;
+}
+.usage-source-filter .usage-source-tabs {
+  min-width: 0;
+  max-width: 100%;
+  gap: clamp(10px, 2vw, 18px);
+  margin: 0;
+  border: 0;
+  overflow-x: auto;
+}
+.usage-source-tabs button {
+  flex: none;
+  white-space: nowrap;
+}
+.usage-source-tabs button[aria-selected='true']::after {
+  bottom: 0;
 }
 .background-budget-notice {
   margin: 8px 12px;
@@ -271,7 +281,7 @@
   color: var(--blue);
   box-shadow: 0 1px 2px var(--shadow-soft);
 }
-.usage-toolbar-row > button {
+.usage-toolbar-row > button:not(.icon-button) {
   font-size: 12px;
   color: var(--muted);
   padding: 6px;
@@ -504,9 +514,13 @@
   align-items: center;
   gap: 7px;
   cursor: pointer;
-  padding: 10px 0;
+  padding: 10px 8px;
+  border-radius: 10px;
   font-size: 12px;
   list-style: none;
+}
+.usage-group summary:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
 }
 .usage-group summary::-webkit-details-marker {
   display: none;
@@ -537,7 +551,7 @@
   border-top: 1px solid var(--line);
 }
 .usage-session summary {
-  padding: 8px 0;
+  padding: 8px;
 }
 .usage-table-scroll {
   overflow-x: auto;
@@ -624,7 +638,7 @@
     padding: 6px 8px;
     gap: 6px;
   }
-  .usage-toolbar-row > button {
+  .usage-toolbar-row > button:not(.icon-button) {
     white-space: nowrap;
   }
   .usage-toolbar {
@@ -639,9 +653,14 @@
   }
 }
 
-.usage-page-tabs {
-  padding: 0 24px 16px;
-  flex-wrap: wrap;
+.model-usage-panel .usage-page-tabs {
+  flex: none;
+  gap: clamp(12px, 2vw, 24px);
+  margin: 0 clamp(16px, 2vw, 24px) 12px;
+}
+.usage-page-tabs button {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .model-usage-panel [hidden] {
   display: none;

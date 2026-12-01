@@ -291,7 +291,7 @@ button.chat-reference-chip {
   background: #f9f9fb;
 }
 .reference-library-search:focus-within {
-  border-color: #aaa2d1;
+  border-color: var(--muted);
 }
 .reference-library-search > svg {
   width: 15px;
@@ -397,7 +397,7 @@ button.chat-reference-chip {
   flex: 1;
   font-size: 14px;
   line-height: normal;
-  min-height: 28px;
+  min-height: 3lh;
   max-height: 160px;
   overflow-y: auto;
   white-space: pre-wrap;

@@ -84,40 +84,56 @@
 .storage-legend small {
   text-align: end;
 }
-.storage-cleanup {
-  padding-top: 12px;
-  border-top: 1px solid var(--subtle);
+.storage-cleanup-heading,
+.storage-cleanup-row {
+  display: grid;
+  align-items: center;
+  gap: 12px;
+  padding-block: 12px;
+}
+.storage-cleanup-heading {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .storage-cleanup h3,
 .storage-cleanup p {
   margin: 0;
 }
-.storage-cleanup-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(100px, 0.7fr) auto;
-  align-items: center;
-  gap: 12px;
-  padding-block: 12px;
+.storage-cleanup h3,
+.storage-cleanup strong {
+  font-size: 14px;
+  font-weight: 600;
 }
-.storage-cleanup-row + .storage-cleanup-row {
-  border-top: 1px solid var(--subtle);
-}
+.storage-cleanup-heading span,
 .storage-cleanup-row p,
 .storage-cleanup-size {
   color: var(--muted);
   font-size: 12px;
 }
-.storage-cleanup-track {
-  height: 5px;
-  overflow: hidden;
-  margin-top: 4px;
-  border-radius: 4px;
-  background: var(--subtle);
+.storage-cleanup-row {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  border-top: 1px solid var(--settings-divider);
 }
-.storage-cleanup-track i {
-  display: block;
-  height: 100%;
-  background: var(--storage-data);
+.storage-cleanup-row p {
+  margin-top: 3px;
+  line-height: 1.4;
+}
+.storage-cleanup-size {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.storage-cleanup-action {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--ink);
+  font-size: 12px;
+}
+.storage-cleanup-action:enabled:hover {
+  background: var(--list-row-hover);
+}
+.storage-cleanup-action:focus-visible {
+  outline: 1px solid var(--muted);
+  outline-offset: 2px;
 }
 .storage-confirm-actions {
   display: flex;
@@ -131,10 +147,14 @@
   .storage-ring {
     justify-self: center;
   }
+}
+
+@container (max-width: 330px) {
   .storage-cleanup-row {
     grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
   }
-  .storage-cleanup-row > :first-child {
+  .storage-cleanup-row > div {
     grid-column: 1 / -1;
   }
 }
