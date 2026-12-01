@@ -161,13 +161,16 @@ export const channelPlugin: ChannelPluginFactory = {
             (c) => c.status === 'ENABLED' && c.is_enabled_for_tool_router,
           );
           if (enabled.length)
-            return enabled.map((c) => ({ id: c.id, label: c.name || c.auth_scheme }));
+            return enabled.map((c) => ({
+              id: c.id,
+              label: c.name || c.auth_scheme.replaceAll('_', ' '),
+            }));
           if (configs.length) return [];
           if (toolkit.composio_managed_auth_schemes.length)
             return [{ id: 'managed', label: 'OAuth' }];
           return toolkit.auth_config_details
             .filter((s) => s.mode !== 'NO_AUTH' && !s.fields.auth_config_creation.required.length)
-            .map((s) => ({ id: 'custom:' + s.mode, label: s.mode }));
+            .map((s) => ({ id: 'custom:' + s.mode, label: s.mode.replaceAll('_', ' ') }));
         }
         async function account(project: string) {
           const text = await readOptionalTextFile(file);
@@ -187,8 +190,8 @@ export const channelPlugin: ChannelPluginFactory = {
                   return {
                     status: 'choose',
                     label:
-                      '请在 hi harness 已关联的 Composio 项目中打开 Auth Configs，为此应用创建或启用授权配置，然后回到这里连接账号。',
-                    choices: [{ id: 'setup', label: '打开 Composio 的 Auth Configs' }],
+                      '请先在 Composio 的「Auth Configs」中为此应用添加或启用授权方式，再回来连接账号。',
+                    choices: [{ id: 'setup', label: '前往 Composio 设置授权' }],
                   };
                 if (choices.length > 1 && !choices.some((c) => c.id === selectedConfig))
                   return { status: 'choose', label: '选择此项目的授权方式', choices };
@@ -198,8 +201,13 @@ export const channelPlugin: ChannelPluginFactory = {
               if (projects.length)
                 return {
                   status: 'choose',
-                  label: 'Composio project',
-                  choices: projects.map((p) => ({ id: p.id, label: p.name + ' · ' + p.id })),
+                  label: '选择要使用的 Composio 项目',
+                  choices: projects.map((p) => ({
+                    id: p.id,
+                    label: projects.some((other) => other.id !== p.id && other.name === p.name)
+                      ? p.name + ' · ' + p.id
+                      : p.name,
+                  })),
                 };
             },
             async select(_context, choice) {
@@ -490,7 +498,7 @@ export const channelPlugin: ChannelPluginFactory = {
                     const current = await sdk.connectedAccounts.get(linked);
                     if (current.status !== 'ACTIVE' || current.toolkit.slug.toLowerCase() !== id)
                       throw new ChannelError('unauthorized');
-                    accountLabel = current.alias || current.wordId || linked;
+                    accountLabel = current.alias || current.wordId || undefined;
                     await reconcile();
                   } else {
                     const info = await metadata(project);

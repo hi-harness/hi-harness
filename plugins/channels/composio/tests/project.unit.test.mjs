@@ -29,28 +29,50 @@ test('selection stays within the login organization and two connections cannot r
     if (rejected) return new Response(null, { status: 401 });
     return Response.json({ items: [] });
   });
-  const access = projectAccess(root, root, 'connection');
-  const loginFile = join(root, 'login', 'connection', 'user_data.json');
+  const context = { principalId: 'u', scope: { tenantId: 't', accountId: 'a', agentId: 'pa' } };
+  const owner = createHash('sha256')
+    .update(JSON.stringify(['t', 'a', 'u']))
+    .digest('hex');
+  const directory = join(root, 'channels', 'composio', owner);
+  const access = projectAccess(root, directory, 'connection');
+  const loginFile = join(directory, 'login', 'connection', 'user_data.json');
   await writePrivateTextFile(
     loginFile,
     JSON.stringify({ api_key: 'test-user-key', org_id: 'org' }),
   );
   assert.deepEqual(await access.projects(), projects);
+  const deployed = await channelPlugin.configure({}, { dataDirectory: root });
+  const flow = deployed.bind(context, 'example', 'connection').authorization;
+  assert.deepEqual(
+    (await flow.choices(context)).choices.map((p) => p.label),
+    ['One', 'Two'],
+  );
+  projects[1].name = 'One';
+  assert.deepEqual(
+    (await flow.choices(context)).choices.map((p) => p.label),
+    ['One · one', 'One · two'],
+  );
   const results = await Promise.allSettled(projects.map((p) => access.select(p)));
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1);
   assert.equal(results.find((r) => r.status === 'rejected').reason.code, 'invalid_input');
-  assert.equal((await readProject(root)).id, results[0].status === 'fulfilled' ? 'one' : 'two');
+  assert.equal(
+    (await readProject(directory)).id,
+    results[0].status === 'fulfilled' ? 'one' : 'two',
+  );
   assert.equal(await readOptionalTextFile(loginFile), null);
   rejected = true;
-  const binding = await readProject(root);
-  await assert.rejects(projectRequest(root, { ...binding, userKey: 'old' }, '/api/v3.1/toolkits'), {
+  const binding = await readProject(directory);
+  await assert.rejects(
+    projectRequest(directory, { ...binding, userKey: 'old' }, '/api/v3.1/toolkits'),
+    {
+      code: 'unauthorized',
+    },
+  );
+  assert.deepEqual(await readProject(directory), binding);
+  await assert.rejects(projectRequest(directory, binding, '/api/v3.1/toolkits'), {
     code: 'unauthorized',
   });
-  assert.deepEqual(await readProject(root), binding);
-  await assert.rejects(projectRequest(root, binding, '/api/v3.1/toolkits'), {
-    code: 'unauthorized',
-  });
-  assert.equal(await readProject(root), undefined);
+  assert.equal(await readProject(directory), undefined);
 });
 
 test('developer setup and enabled project configs are distinguished before opening a hosted link', async (t) => {

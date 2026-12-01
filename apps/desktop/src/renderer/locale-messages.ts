@@ -21,10 +21,10 @@ export const zhCN = {
   'cap.remove': '移除',
   'cap.set': '填写',
   'cap.addValue': '添加一项',
-  'cap.noFields': '此事件无需填写参数。',
+  'cap.noFields': '可以直接订阅此事件。',
   'cap.invalid': '请检查必填项和填写的内容。',
   'cap.invalidField': '请检查 {field}。',
-  'cap.unsupported': '此参数暂不支持在此页面填写。',
+  'cap.unsupported': '这一项暂时无法在这里填写。',
   'cap.createFailed': '未能确认订阅结果。请返回详情查看已有订阅。',
   'cap.creating': '正在创建',
   'cap.create': '创建订阅',
@@ -98,7 +98,6 @@ export const zhCN = {
   'settings.connections.findingApplications': '正在查找应用…',
   'settings.connections.noMatchingApplications': '没有匹配的应用',
   'settings.connections.unsubscribe': '取消订阅',
-  'settings.connections.catalogUnavailable': '暂时无法获取这些插件的应用目录：{plugins}',
   'desktop.sidechats.search': '搜索会话',
   'desktop.sidechats.pendingOrigins': '部分旧旁聊暂时无法确认来源，恢复 Runtime 后可重试。',
   'desktop.sidechats.newChat': '新建会话',
@@ -1293,9 +1292,8 @@ export const zhCN = {
   'settings.activity.memoryCandidate': '记忆候选',
   'settings.activity.newMessage': '新消息',
   'settings.activity.me': '我',
-  'settings.accountForm.emailOrPasswordIsIncorrect': '邮箱或密码不正确，或登录已过期。',
-  'settings.accountForm.enterAValidEmailA':
-    '请填写有效邮箱、至少 10 位密码，以及昵称和 Agent 名称。',
+  'settings.accountForm.emailOrPasswordIsIncorrect': '账号或密码不正确，或登录已过期。',
+  'settings.accountForm.enterAValidEmailA': '请检查账号信息，密码至少需要 10 个字符。',
   'settings.accountForm.thisAccountAlreadyExistsSign': '这个账号已存在，请使用邮箱和密码登录。',
   'settings.accountForm.theCurrentPasswordIsIncorrect': '当前密码不正确，或没有权限执行此操作。',
   'settings.accountForm.tooManyAttemptsTryAgain': '尝试次数过多，请稍后再试。',
@@ -1304,7 +1302,7 @@ export const zhCN = {
     '无法保存登录信息，请允许 hi harness 访问系统钥匙串后重试。',
   'settings.accountForm.signInTimedOutSign': '登录等待已超时，请重新登录。',
   'settings.accountForm.couldNotOpenSignIn': '无法打开登录页，请允许浏览器打开新窗口后重试。',
-  'settings.accountForm.couldNotCompleteTheAction': '暂时无法完成操作，请确认本地服务正在运行。',
+  'settings.accountForm.couldNotCompleteTheAction': '暂时无法完成操作，请稍后重试。',
   'settings.accountForm.signInToHh': '登录小嗨',
   'settings.accountForm.waitingForBrowserSignIn': '等待浏览器完成登录…',
   'settings.accountForm.otherSignInOptions': '← 其他登录方式',
@@ -1317,9 +1315,7 @@ export const zhCN = {
   'settings.accountForm.oneAccountForAgentsWith': '一个账号，多个各有所长的 Agent。',
   'settings.accountForm.signInToContinueWorking': '登录后，继续和你的 Agent 一起。',
   'settings.accountForm.email': '邮箱',
-  'settings.accountForm.enterAnEmailOrLegacy': '输入邮箱或旧版账号 ID',
-  'settings.accountForm.usedForSigningInTo': '用于登录小嗨。',
-  'settings.accountForm.youCanSignInTo': '旧版账号也可使用原账号 ID 登录。',
+  'settings.accountForm.emailOrUsername': '邮箱或用户名',
   'settings.accountForm.yourNickname': '你的昵称',
   'settings.accountForm.whatShouldWeCallYou': '希望怎么称呼你',
   'settings.accountForm.password': '密码',
@@ -2705,8 +2701,6 @@ export const en = {
   'settings.connections.findingApplications': 'Finding applications…',
   'settings.connections.noMatchingApplications': 'No matching applications',
   'settings.connections.unsubscribe': 'Unsubscribe',
-  'settings.connections.catalogUnavailable':
-    'Application catalogs temporarily unavailable: {plugins}',
   'desktop.sidechats.search': 'Search chats',
   'desktop.sidechats.pendingOrigins':
     'Some older chats could not be verified. Retry when their runtime is available.',
@@ -4020,9 +4014,9 @@ export const en = {
   'settings.activity.newMessage': 'New message',
   'settings.activity.me': 'Me',
   'settings.accountForm.emailOrPasswordIsIncorrect':
-    'Email or password is incorrect, or the sign-in expired.',
+    'The account or password is incorrect, or your sign-in has expired.',
   'settings.accountForm.enterAValidEmailA':
-    'Enter a valid email, a password of at least 10 characters, a nickname, and an agent name.',
+    'Check your account details and enter a password of at least 10 characters.',
   'settings.accountForm.thisAccountAlreadyExistsSign':
     'This account already exists. Sign in with your email and password.',
   'settings.accountForm.theCurrentPasswordIsIncorrect':
@@ -4036,7 +4030,7 @@ export const en = {
   'settings.accountForm.couldNotOpenSignIn':
     'Could not open sign-in. Allow pop-ups in the browser and try again.',
   'settings.accountForm.couldNotCompleteTheAction':
-    'Could not complete the action. Check that the local service is running.',
+    'Could not complete the action. Try again shortly.',
   'settings.accountForm.signInToHh': 'Sign in to hi bot',
   'settings.accountForm.waitingForBrowserSignIn': 'Waiting for browser sign-in…',
   'settings.accountForm.otherSignInOptions': '← Other sign-in options',
@@ -4050,10 +4044,7 @@ export const en = {
     'One account for agents with different strengths.',
   'settings.accountForm.signInToContinueWorking': 'Sign in to continue working with your agents.',
   'settings.accountForm.email': 'Email',
-  'settings.accountForm.enterAnEmailOrLegacy': 'Enter an email or legacy account ID',
-  'settings.accountForm.usedForSigningInTo': 'Used for signing in to hi bot.',
-  'settings.accountForm.youCanSignInTo':
-    'You can sign in to an older account with its existing ID.',
+  'settings.accountForm.emailOrUsername': 'Email or username',
   'settings.accountForm.yourNickname': 'Your nickname',
   'settings.accountForm.whatShouldWeCallYou': 'What should we call you?',
   'settings.accountForm.password': 'Password',
