@@ -724,6 +724,9 @@ importers:
       "@hh/contracts":
         specifier: workspace:*
         version: link:../contracts
+      "@hh/observability":
+        specifier: workspace:*
+        version: link:../observability
       "@hh/storage":
         specifier: workspace:*
         version: link:../storage

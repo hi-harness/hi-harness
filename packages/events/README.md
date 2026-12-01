@@ -55,7 +55,7 @@ Decision 在逐目标 do/wait/trash 之外独立判断用户记忆价值（recor
 
 每批最多三个路由目标，各自回答 do/wait/record。原生 OpenAI Decisions 和 JEV 在事件的最后一个相关目标批次附加一道 record/trash 记忆选择题，复用事件正文与 USER.md，并带入企业资料。此前目标已有 do/wait 时跳过记忆题；本批出现 do/wait 时忽略记忆答案。只有所有目标均选 record 才采用记忆答案。其他 provider 和已有待补判事件沿用独立记忆请求及原路由结果。
 
-可选 canStartBackground 在每次事件判断开始前检查后台预算，独立于 decisionEnabled 配置。暂停期间采集和事件落盘继续，恢复后沿原队列处理；已有过期和失败重试规则不变，不增加运行中模型拦截。
+可选 `canStartBackground` 在事件判断、inbox 合批和新投递前检查后台准入，独立于 `decisionEnabled` 配置。暂停期间采集和事件落盘继续，恢复后沿原队列处理；已有过期和失败重试规则不变，不增加运行中模型拦截。
 
 ## Bounded delivery
 

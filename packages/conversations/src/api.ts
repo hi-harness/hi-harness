@@ -81,9 +81,11 @@ export interface ConversationService {
     context: RequestContext,
     query: import('@hh/contracts').OutputMessageQuery,
   ): Promise<import('@hh/contracts').OutputMessage[]>;
-  getStorageVersion(
-    context: RequestContext,
-  ): Promise<{ version: 'old' | 'new'; eventQueueIndexesReady?: boolean }>;
+  getStorageVersion(context: RequestContext): Promise<{
+    version: 'old' | 'new';
+    eventQueueIndexesReady?: boolean;
+    storageResumePending?: boolean;
+  }>;
   setStorageVersion(
     context: RequestContext,
     version: 'old' | 'new' | 'auto',

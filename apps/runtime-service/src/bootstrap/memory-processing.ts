@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { withModelUsageSource } from '@hh/model-usage';
 import {
   ApplicationError,
+  backgroundPauseFor,
+  type BackgroundPause,
   dataScopeKey,
   hostTimezone,
   type EventRecord,
@@ -152,7 +154,7 @@ function readIntEnv(name: string, fallbackMs: number, minSeconds: number): numbe
 
 export function createMemoryProcessing(deps: {
   flushProfileProjections?(context: RequestContext): Promise<void>;
-  canStartBackground?(context: RequestContext): Promise<boolean>;
+  canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
   storage: StorageService;
   conversations: Pick<ConversationService, 'changes' | 'history' | 'syncCursor' | 'list' | 'get'>;
   username?: (context: RequestContext) => Promise<string | undefined>;
@@ -281,16 +283,14 @@ export function createMemoryProcessing(deps: {
     } catch (error) {
       log.error('memory_processing.projection_pending', { error });
     }
-    let allowed = true;
-    if (deps.canStartBackground) {
-      try {
-        allowed = await deps.canStartBackground(context);
-      } catch (error) {
-        allowed = false;
-        log.error('memory_processing.budget_unavailable', { error });
-      }
+    let pause: BackgroundPause | undefined;
+    try {
+      pause = backgroundPauseFor(await deps.canStartBackground?.(context));
+    } catch (error) {
+      pause = { reason: 'background_budget_unavailable' };
+      log.error('memory_processing.budget_unavailable', { error });
     }
-    if (!allowed) {
+    if (pause) {
       // Continue tracking source changes while extraction is paused; do not lose the
       // first baseline or advance any generated-batch watermark.
       await drainChanges(context);
@@ -375,7 +375,7 @@ export function createMemoryProcessing(deps: {
     pending: ConversationPending,
     started: number,
   ) {
-    if (deps.canStartBackground && !(await deps.canStartBackground(context))) return;
+    if (backgroundPauseFor(await deps.canStartBackground?.(context))) return;
     // 拉取该会话上个批次之后的所有消息，构成增量批次。
     const messages: MessageView[] = [];
     let afterSeq = pending.batchedSeq;

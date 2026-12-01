@@ -6,6 +6,7 @@ import { createPromptService } from '@hh/prompts';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ApplicationError,
+  isBackgroundPauseReason,
   modelUsageSourceForTrigger,
   allowsFreshBackgroundTool,
   RuntimeRecoveringError,
@@ -1289,6 +1290,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     ...(options.eventQueueIndexesReady
       ? { eventQueueIndexesReady: options.eventQueueIndexesReady }
       : {}),
+    ...(options.storageResumePending ? { storageResumePending: options.storageResumePending } : {}),
     ...(options.resumeAfterStorageUpgrade
       ? { resumeAfterStorageUpgrade: options.resumeAfterStorageUpgrade }
       : {}),
@@ -1392,6 +1394,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (!conversation) return null;
     const details = (state.runtimeRuns ?? []).filter((d) => d.run.conversationId === id);
     const turns = state.turns.filter((t) => t.conversationId === id);
+    const pausedTurn = turns.find(
+      (turn) => turn.state === 'queued' && isBackgroundPauseReason(turn.reason),
+    );
+    const pauseReason = pausedTurn?.reason;
+    const backgroundPause =
+      pausedTurn?.backgroundPause ??
+      (isBackgroundPauseReason(pauseReason) ? { reason: pauseReason } : undefined);
     const lastExecuted = turns.filter((turn) => turn.state !== 'queued').at(-1);
     const unconfirmed =
       lastExecuted?.state === 'failed' &&
@@ -1688,10 +1697,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       events: details
         .flatMap((d) => d.events.map((event) => ({ runId: d.run.runId, event })))
         .slice(-100),
-      ...(turns.some(
-        (turn) => turn.state === 'queued' && turn.reason === 'background_budget_exhausted',
-      )
-        ? { backgroundPauseReason: 'background_budget_exhausted' as const }
+      ...(backgroundPause ? { backgroundPause } : {}),
+      ...(backgroundPause?.reason === 'background_budget_exhausted'
+        ? { backgroundPauseReason: backgroundPause.reason }
         : {}),
       canSend: !writerBlocked,
       ...(writerBlocked ? { writerBlocked: true as const } : {}),

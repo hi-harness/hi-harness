@@ -1,12 +1,50 @@
 import { useEffect, useRef, useState } from 'react';
-import { backgroundBudgetLimits, type BackgroundBudgetSnapshot } from '@hh/contracts';
+import {
+  backgroundBudgetLimits,
+  type BackgroundBudgetSnapshot,
+  type BackgroundPause,
+} from '@hh/contracts';
 import { client } from './chat-client.js';
 import { desktopLanguage, t } from './locale.js';
 
-export function BackgroundBudgetNotice({ onOpen }: { onOpen?: () => void }) {
+function formatBudgetReset(cycleEnd: string, timezone: string) {
+  const date = new Date(cycleEnd);
+  const format = (timeZone: string) =>
+    date.toLocaleString(desktopLanguage(), { timeZone, hourCycle: 'h23' });
+  try {
+    return { reset: format(timezone), timezone };
+  } catch {
+    return { reset: format('UTC'), timezone: 'UTC' };
+  }
+}
+
+export function BackgroundBudgetNotice({
+  onOpen,
+  pause,
+}: {
+  onOpen?: () => void;
+  pause: BackgroundPause;
+}) {
+  if (pause.reason !== 'background_budget_exhausted')
+    return (
+      <p className="background-budget-notice" role="status">
+        {t(
+          pause.reason === 'storage_upgrade_pending'
+            ? 'budget.storagePending'
+            : 'budget.unavailable',
+        )}
+      </p>
+    );
+  const budget = pause.budget;
   return (
     <p className="background-budget-notice" role="status">
       {t('budget.paused')}{' '}
+      {budget &&
+        t('budget.pauseDetails', {
+          used: budget.usedTokens.toLocaleString(desktopLanguage()),
+          limit: budget.limit.toLocaleString(desktopLanguage()),
+          ...formatBudgetReset(budget.cycleEnd, budget.timezone),
+        })}{' '}
       <a href="#background-budget" onClick={onOpen}>
         {t('budget.open')}
       </a>
@@ -63,6 +101,7 @@ export function BackgroundBudgetCard({
   const remindersChanged = snapshot && remindersEnabled !== snapshot.remindersEnabled;
   const resetTimeChanged = snapshot && resetTime !== snapshot.resetTime;
   const changed = limitChanged || remindersChanged || resetTimeChanged;
+  const budgetReset = snapshot && formatBudgetReset(snapshot.cycleEnd, snapshot.timezone);
   const format = (value: number | null) =>
     value === null ? '—' : value.toLocaleString(desktopLanguage());
   async function submit() {
@@ -117,7 +156,7 @@ export function BackgroundBudgetCard({
         </p>
       )}
       {!snapshot && !error && <p role="status">{t('budget.loading')}</p>}
-      {snapshot && (
+      {snapshot && budgetReset && (
         <>
           <div className="budget-totals">
             <div>
@@ -155,13 +194,8 @@ export function BackgroundBudgetCard({
             <div>
               <dt>{t('budget.reset')}</dt>
               <dd>
-                <time dateTime={snapshot.cycleEnd}>
-                  {new Date(snapshot.cycleEnd).toLocaleString(desktopLanguage(), {
-                    timeZone: snapshot.timezone,
-                    hour12: false,
-                  })}
-                </time>{' '}
-                · {snapshot.timezone}
+                <time dateTime={snapshot.cycleEnd}>{budgetReset.reset}</time> ·{' '}
+                {budgetReset.timezone}
               </dd>
             </div>
           </dl>
