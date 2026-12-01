@@ -3,7 +3,7 @@ import { ModelSettingsPanel } from './model-settings.js';
 import { desktopIdentity } from './account-client.js';
 import { WelcomeStory, SetupProgress } from './setup-frame.js';
 import { useEffect, useRef, useState } from 'react';
-import type { AccountSessionView, RuntimeModel } from '@hh/contracts';
+import type { AccountSessionView, RuntimeModel, RuntimeModelSelection } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { ConnectionsPanel, useChannelAuthorization, useConnectorCliStatus } from './connections.js';
 import { usePluginUi } from './plugin-ui.js';
@@ -218,21 +218,42 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
     };
   }, [revision, preferredProfile]);
 
-  async function skipModels() {
-    if (!preferredProfile) {
+  async function applySelection(profileId: string, model: RuntimeModelSelection | null) {
+    if (!profileId) {
       finish();
       return;
     }
+    const identity = desktopIdentity();
     setBusy(true);
     setError('');
     try {
-      const main = await client.mainConversation();
-      if (main.runtimeProfileId !== preferredProfile) {
-        const saved = await client.selectRuntime(main.conversationId, {
-          profileId: preferredProfile,
-          model: null,
-        });
-        if (saved.profileId !== preferredProfile) throw new Error('runtime_profile_mismatch');
+      for (let attempt = 0; ; attempt++) {
+        if (desktopIdentity() !== identity) throw new Error('identity_changed');
+        try {
+          const main = await client.mainConversation();
+          if (desktopIdentity() !== identity) throw new Error('identity_changed');
+          if (
+            main.runtimeProfileId !== profileId ||
+            (model && (!main.runtimeModel || modelKey(main.runtimeModel) !== modelKey(model)))
+          ) {
+            const saved = await client.selectRuntime(main.conversationId, { profileId, model });
+            if (
+              saved.profileId !== profileId ||
+              (model && (!saved.model || modelKey(saved.model) !== modelKey(model)))
+            )
+              throw new Error('runtime_selection_mismatch');
+          }
+          break;
+        } catch (cause) {
+          const code = cause instanceof Error ? cause.message : String(cause);
+          if (
+            !desktopBridge() ||
+            attempt >= 8 ||
+            !['service_unavailable', 'gateway_http_503'].includes(code)
+          )
+            throw cause;
+          await new Promise((resolve) => setTimeout(resolve, 750));
+        }
       }
       finish();
     } catch {
@@ -245,28 +266,13 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
   async function saveMain() {
     const model = catalog?.models.find((m) => modelKey(m) === choice);
     if (!catalog || !model) return;
-    setBusy(true);
-    setError('');
-    try {
-      const current = await client.mainConversation();
-      const { id, provider, configurationId, accountProviderId } = model;
-      const saved = await client.selectRuntime(current.conversationId, {
-        profileId: catalog.profileId,
-        model: {
-          id,
-          ...(provider && { provider }),
-          ...(configurationId && { configurationId }),
-          ...(accountProviderId && { accountProviderId }),
-        },
-      });
-      if (saved.profileId !== catalog.profileId || !saved.model || modelKey(saved.model) !== choice)
-        throw Error();
-      finish();
-    } catch {
-      setError(t('setup.saveFailed'));
-    } finally {
-      setBusy(false);
-    }
+    const { id, provider, configurationId, accountProviderId } = model;
+    await applySelection(catalog.profileId, {
+      id,
+      ...(provider && { provider }),
+      ...(configurationId && { configurationId }),
+      ...(accountProviderId && { accountProviderId }),
+    });
   }
   function enter() {
     if (!decisionDirty) {
@@ -338,7 +344,7 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
         <button
           className="account-link"
           disabled={busy || decisionBusy}
-          onClick={() => void skipModels()}
+          onClick={() => void applySelection(preferredProfile, null)}
         >
           {t('setup.skip')}
         </button>
