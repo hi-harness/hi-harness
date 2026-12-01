@@ -38,7 +38,9 @@
     "package:mac:signed": "node scripts/build/package-macos.mjs signed",
     "desktop:windows:dev": "node apps/desktop/dev/windows.mjs",
     "package:win": "node scripts/build/windows-app.mjs",
-    "package:win:exe": "node scripts/build/windows-app.mjs --exe"
+    "package:win:exe": "node scripts/build/windows-app.mjs --exe",
+    "docs:build": "node docs/site/build.mjs",
+    "site:build": "pnpm docs:build && node website/build.mjs"
   },
   "devDependencies": {
     "@hh/runtime-service": "workspace:*",
@@ -50,6 +52,7 @@
     "@hh/plugin-sdk": "workspace:*",
     "@hh/fs": "workspace:*",
     "@hh/execution": "workspace:*",
-    "yaml": "2.9.1"
+    "yaml": "2.9.1",
+    "marked": "18.0.11"
   }
 }

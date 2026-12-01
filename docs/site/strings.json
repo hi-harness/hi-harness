@@ -1,0 +1,118 @@
+{
+  "skip": {
+    "en": "Skip to content",
+    "zh": "跳至正文"
+  },
+  "homeLabel": {
+    "en": "hi harness home",
+    "zh": "hi harness 首页"
+  },
+  "menu": {
+    "en": "Menu",
+    "zh": "目录"
+  },
+  "documentation": {
+    "en": "Documentation",
+    "zh": "文档"
+  },
+  "findTitle": {
+    "en": "Find a page by title",
+    "zh": "按标题查找文档"
+  },
+  "findDialog": {
+    "en": "Find a documentation page",
+    "zh": "查找文档页面"
+  },
+  "find": {
+    "en": "Find a page",
+    "zh": "查找文档"
+  },
+  "close": {
+    "en": "Close",
+    "zh": "关闭"
+  },
+  "homeHeading": {
+    "en": "Get started with hi harness",
+    "zh": "开始使用 hi harness"
+  },
+  "homeIntro": {
+    "en": "Give your assistant a goal, track the work it still needs to do, and pick up where you left off.",
+    "zh": "给助手一个目标，跟进剩余工作，下次回来时从上次的进展继续。"
+  },
+  "pick": {
+    "en": "Choose your starting point",
+    "zh": "选择起点"
+  },
+  "use": {
+    "en": "Use hi harness",
+    "zh": "使用 hi harness"
+  },
+  "useIntro": {
+    "en": "Install the Mac app, choose a model, and start tracking your first goal.",
+    "zh": "安装 Mac 应用，选择模型，开始跟进第一个目标。"
+  },
+  "dev": {
+    "en": "Develop and integrate",
+    "zh": "开发与集成"
+  },
+  "devIntro": {
+    "en": "Run the source, build a plugin, or use a runtime in your own application.",
+    "zh": "从源码运行、编写插件，或在自己的应用里使用运行时。"
+  },
+  "tasks": {
+    "en": "Common tasks",
+    "zh": "常见任务"
+  },
+  "first": {
+    "en": "Track your first goal",
+    "zh": "跟进第一个目标"
+  },
+  "plugin": {
+    "en": "Build your first plugin",
+    "zh": "编写第一个插件"
+  },
+  "source": {
+    "en": "Connect a message source",
+    "zh": "连接消息来源"
+  },
+  "adapter": {
+    "en": "Use the Harness Adapter",
+    "zh": "使用 Harness Adapter"
+  },
+  "model": {
+    "en": "Choose a runtime and model",
+    "zh": "选择运行时和模型"
+  },
+  "reply": {
+    "en": "Troubleshoot a missing reply",
+    "zh": "排查助手未回复的问题"
+  },
+  "docs": {
+    "en": "docs",
+    "zh": "文档"
+  },
+  "overview": {
+    "en": "Overview",
+    "zh": "概览"
+  },
+  "previous": {
+    "en": "Previous",
+    "zh": "上一篇"
+  },
+  "next": {
+    "en": "Next",
+    "zh": "下一篇"
+  },
+  "adjacent": {
+    "en": "Adjacent pages",
+    "zh": "相邻文章"
+  },
+  "toc": {
+    "en": "On this page",
+    "zh": "本页内容"
+  },
+  "empty": {
+    "en": "No pages found. Try a shorter title.",
+    "zh": "没有找到页面，请尝试更短的标题。"
+  }
+}
