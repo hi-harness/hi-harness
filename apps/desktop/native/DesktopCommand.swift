@@ -15,7 +15,7 @@ enum CodexEnvironmentIssue: LocalizedError, Equatable {
         case .invalid: return DesktopLanguage.text("Codex CLI 无法启动。请更新，或选择另一个可执行文件。", "Could not start Codex CLI. Update it or choose another executable.")
         case .appServer: return DesktopLanguage.text("当前 Codex 无法启动 app-server，请更新 Codex CLI。", "Codex could not start app-server. Update Codex CLI.")
         case .incomplete: return DesktopLanguage.text("Codex 安装不完整，暂时无法使用。请修复后再试。", "The Codex installation is incomplete. Repair it and try again.")
-        case .loginRequired: return DesktopLanguage.text("当前配置需要 ChatGPT 登录。请在「配置本机执行器」中检查登录状态。", "This configuration requires ChatGPT sign-in. Check your sign-in status in Configure local runtime.")
+        case .loginRequired: return DesktopLanguage.text("Codex 尚未登录 ChatGPT。", "Codex is not signed in to ChatGPT.")
         }
     }
 }

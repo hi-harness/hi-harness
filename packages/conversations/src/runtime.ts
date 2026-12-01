@@ -1828,7 +1828,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     );
     if (previous.purpose === 'history') return (await snapshot(context, id))!;
     reportRuntimeSelection(context, profileId);
-    if (selectedProfile.kind === 'pi' && !effectiveModel) return (await snapshot(context, id))!;
+    if (
+      (selectedProfile.kind === 'pi' && !effectiveModel) ||
+      (selectedProfile.kind === 'codex' && model === null)
+    )
+      return (await snapshot(context, id))!;
     await conversations.resume(context);
     const selected = await conversations.get(context, id);
     const current = live.get(identity(context, id));

@@ -79,6 +79,9 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             if !current.local { _ = try await request("/v1/auth/logout", post: true, body: [:], credential: current) }
         case "local":
             selected = identity.local
+            if let name = body["displayName"] as? String {
+                _ = try await request("/v1/auth/profile", post: true, body: ["displayName": name], credential: selected)
+            }
             _ = try await request("/v1/auth/session", credential: selected)
         default: throw BridgeError(code: "invalid_request")
         }

@@ -13,13 +13,15 @@ import {
 import { desktopIdentity } from './account-client.js';
 import { client } from './chat-client.js';
 import { harnessLabels, runtimeIcons, type CodexCliProgress } from './harness-settings.js';
-import { PetAvatar as Avatar } from './pet-avatar.js';
+import { WelcomeStory, SetupProgress } from './setup-frame.js';
 import { EnvironmentProgress } from './installed-setup.js';
 import { Icon, type IconName } from './components.js';
 import { useLaunchContent } from './launch-content.js';
 import { onboardingKey, readOnboarding } from './onboarding-state.js';
 import './onboarding.css';
 import { FirstLogin, FirstConnectors } from './desktop-presentation.js';
+
+import { SetupAfterHarness } from './setup-after-harness.js';
 
 const codexInstallSelection = Symbol('codex-install-selection');
 
@@ -32,6 +34,8 @@ export function OnboardingGate({
 }) {
   const key = onboardingKey(session);
   const [stage, setStage] = useState(() => readOnboarding(localStorage, key));
+  const profileKey = key + ':profile';
+  const preferredProfile = localStorage.getItem(profileKey) ?? '';
   const [reviewLogin, setReviewLogin] = useState(false);
   if (hasSetup(session.account.providerId) && (stage === 'agent' || stage === 'connectors')) {
     const name = desktopAgentName(session.agent);
@@ -55,14 +59,29 @@ export function OnboardingGate({
       />
     );
   }
+  function advance(next: 'agent' | 'access' | 'models' | 'guide') {
+    if (next === 'guide') localStorage.removeItem(profileKey);
+    localStorage.setItem(key, next);
+    setStage(next);
+  }
+  if (stage === 'access' || stage === 'models')
+    return (
+      <SetupAfterHarness
+        session={session}
+        stage={stage}
+        advance={advance}
+        preferredProfile={preferredProfile}
+      />
+    );
   if (stage !== 'agent') return children;
   return (
     <AgentSelection
       agentName={desktopAgentName(session.agent)}
-      onEnter={(settings = false) => {
-        localStorage.setItem(key, 'guide');
-        if (settings) location.hash = '#runtime';
-        setStage('guide');
+      initialProfile={preferredProfile}
+      onEnter={(profileId) => {
+        if (profileId) localStorage.setItem(profileKey, profileId);
+        else localStorage.removeItem(profileKey);
+        advance('access');
       }}
     />
   );
@@ -70,10 +89,12 @@ export function OnboardingGate({
 
 function AgentSelection({
   agentName,
+  initialProfile,
   onEnter,
 }: {
   agentName: string;
-  onEnter(settings?: boolean): void;
+  initialProfile: string;
+  onEnter(profileId?: string): void;
 }) {
   useLaunchContent(true);
   const bridge = useRef(desktopBridge()).current;
@@ -109,7 +130,7 @@ function AgentSelection({
     return () => window.removeEventListener('hh-codex-cli-progress', update);
   }, []);
   const [unverified, setUnverified] = useState<RuntimeKind[]>([]);
-  const [selection, setSelected] = useState<string | typeof codexInstallSelection>('');
+  const [selection, setSelected] = useState<string | typeof codexInstallSelection>(initialProfile);
   const [catalogPending, setCatalogPending] = useState(true);
   const [detectionPending, setDetectionPending] = useState(Boolean(bridge));
   const [codexPending, setCodexPending] = useState(Boolean(bridge));
@@ -183,7 +204,7 @@ function AgentSelection({
           if (!current()) return;
           setCodex(status);
           // A path repair can restart the worker after the initial catalog read.
-          if (status.state === 'ready') {
+          if (status.state === 'ready' || status.state === 'login') {
             await catalogRead;
             if (!current()) return;
             const updated = await client.profiles('codex');
@@ -347,58 +368,11 @@ function AgentSelection({
     }
   }
 
-  async function enter() {
-    if (actionPending.current || !selected) return;
-    actionPending.current = true;
-    setBusy('enter');
-    setError('');
-    try {
-      const current = await client.main(selected);
-      const saved =
-        current.profileId === selected
-          ? current
-          : await client.selectRuntime(current.conversationId, { profileId: selected });
-      if (saved.profileId !== selected) throw new Error('runtime_profile_mismatch');
-      onEnter();
-    } catch {
-      setError(t('settings.onboarding.theMainChatAgentSelection'));
-    } finally {
-      actionPending.current = false;
-      setBusy('');
-    }
-  }
   return (
     <main className="onboarding onboarding-agent-select">
-      <aside className="welcome-story">
-        <div className="welcome-wordmark">
-          hi harness<span>{t('settings.onboarding.yourPersonalAssistant')}</span>
-        </div>
-        <div className="welcome-companion">
-          <div className="welcome-orbit">
-            <Avatar />
-          </div>
-          <span className="welcome-name">{agentName}</span>
-        </div>
-        <h1>
-          {t('settings.onboarding.niceToMeetYou')}
-          <br />
-          {t('settings.onboarding.letSGetStarted')}
-        </h1>
-        <p>
-          {t('settings.onboarding.talkThroughWhatSHappening')}
-          <br />
-          {t('settings.onboarding.workWithYourAgentTo')}
-        </p>
-        <div className="welcome-footnote">
-          <span /> hi harness
-        </div>
-      </aside>
+      <WelcomeStory agentName={agentName} />
       <section className="onboarding-panel" aria-label={t('settings.onboarding.selectAnAgent')}>
-        <div className="onboarding-steps">
-          <span className="done">{t('settings.onboarding.01GetToKnowEach')}</span>
-          <i />
-          <span className="current">{t('settings.onboarding.02ChooseARuntime')}</span>
-        </div>
+        <SetupProgress step={2} />
         <div className="setup-form harness-pick">
           <div className="auth-title">
             <h2>
@@ -455,7 +429,9 @@ function AgentSelection({
                   showCodexControls &&
                   codexAction === 'install' &&
                   selection === codexInstallSelection;
-                const checked = selected === item?.profileId || installingSelectedCodex;
+                const checked =
+                  (item && selected === item.profileId) ||
+                  (showCodexControls && selection === codexInstallSelection);
                 const contents = (
                   <>
                     <img src={runtimeIcons[kind]} alt="" />
@@ -485,7 +461,7 @@ function AgentSelection({
                       key={item.profileId}
                       type="button"
                       role="radio"
-                      aria-checked={checked}
+                      aria-checked={Boolean(checked)}
                       disabled={!!busy}
                       className="harness-pick-row"
                       onClick={() => setSelected(item.profileId)}
@@ -498,6 +474,11 @@ function AgentSelection({
                   <div
                     key={item?.profileId ?? kind}
                     className={expanded ? 'harness-pick-expanded' : undefined}
+                    onClickCapture={
+                      showCodexControls && !busy
+                        ? () => setSelected(item?.profileId ?? codexInstallSelection)
+                        : undefined
+                    }
                     data-selected={checked}
                   >
                     <div
@@ -512,7 +493,7 @@ function AgentSelection({
                           type="button"
                           role="radio"
                           className="harness-pick-choice"
-                          aria-checked={checked}
+                          aria-checked={Boolean(checked)}
                           disabled={!item || !!busy}
                           onClick={item && (() => setSelected(item.profileId))}
                         >
@@ -626,9 +607,9 @@ function AgentSelection({
                               </>
                             )}
                             {codexAction === 'local' && (
-                              <p role="status">{t('settings.codexAccount.applying')}</p>
+                              <p role="status">{t('settings.codexAccount.usingLocal')}</p>
                             )}
-                            {activeCodex?.detail && !missingCli && !showLogin && (
+                            {activeCodex?.state === 'failed' && activeCodex.detail && (
                               <p>{activeCodex.detail}</p>
                             )}
                             {missingCli && (
@@ -686,18 +667,7 @@ function AgentSelection({
               {error}
             </p>
           )}
-          <button
-            className="pill primary auth-submit"
-            disabled={!!busy || !selected}
-            onClick={() => void enter()}
-          >
-            {busy === 'enter' ? (
-              <LoadingLabel>{t('settings.onboarding.savingSelection')}</LoadingLabel>
-            ) : (
-              t('settings.onboarding.openHh')
-            )}
-          </button>
-          <div className="setup-help-actions">
+          <footer className="setup-nav-actions">
             <button
               className="account-link"
               disabled={!!busy || loading || (!!codexAction && codexAction !== 'login')}
@@ -705,12 +675,17 @@ function AgentSelection({
             >
               {t('settings.onboarding.checkAgain')}
             </button>
-            {(loading || !selected || error) && (
-              <button className="account-link" disabled={!!busy} onClick={() => onEnter()}>
-                {t('settings.onboarding.openHhAndSetUp')}
-              </button>
-            )}
-          </div>
+            <button
+              className="pill primary auth-submit"
+              disabled={!!busy || !selected}
+              onClick={() => onEnter(selected)}
+            >
+              {t('settings.accountForm.next')}
+            </button>
+            <button className="account-link" disabled={!!busy} onClick={() => onEnter()}>
+              {t('setup.skip')}
+            </button>
+          </footer>
         </div>
       </section>
     </main>

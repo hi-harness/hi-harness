@@ -1,6 +1,13 @@
 import { dataScopeKey, type AccountSessionView } from '@hh/contracts';
 
-export type OnboardingStage = 'agent' | 'connectors' | 'opening' | 'guide' | 'dismissed';
+export type OnboardingStage =
+  | 'agent'
+  | 'access'
+  | 'models'
+  | 'connectors'
+  | 'opening'
+  | 'guide'
+  | 'dismissed';
 // UI progress only. Connection, runtime and Goal results are read from their own services.
 export function onboardingKey(session: AccountSessionView): string {
   return (
@@ -18,6 +25,8 @@ export function readOnboarding(
 ): OnboardingStage | undefined {
   const value = storage.getItem(key);
   return value === 'agent' ||
+    value === 'access' ||
+    value === 'models' ||
     value === 'connectors' ||
     value === 'opening' ||
     value === 'guide' ||

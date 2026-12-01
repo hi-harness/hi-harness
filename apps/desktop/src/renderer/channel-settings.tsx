@@ -38,11 +38,13 @@ function Brand({
 }
 
 export function ApplicationPicker({
+  composioOnly = false,
   onClose,
   onChoose,
   resume,
   add,
 }: {
+  composioOnly?: boolean;
   onClose(): void;
   onChoose(app: ChannelApplication): boolean;
   resume?: (() => void) | undefined;
@@ -120,7 +122,8 @@ export function ApplicationPicker({
     }
   }
   const visible = (app: ChannelApplication) =>
-    nativeDesktop || Boolean(windowsHost()) || !app.presentation.nativeOnly;
+    (!composioOnly || app.pluginId === 'composio') &&
+    (nativeDesktop || Boolean(windowsHost()) || !app.presentation.nativeOnly);
   const apps = page?.applications.filter(visible) ?? [];
   const featured = catalog?.applications.filter((app) => app.popular && visible(app)) ?? [];
   const categories = catalog?.categories ?? page?.categories ?? [];
@@ -159,9 +162,17 @@ export function ApplicationPicker({
   }
   return (
     <>
-      <Drawer title={t('settings.nav.connections')} className="connector-market" onClose={onClose}>
+      <Drawer
+        title={composioOnly ? 'Composio' : t('settings.nav.connections')}
+        className={composioOnly ? 'connector-market setup-market' : 'connector-market'}
+        onClose={onClose}
+      >
         <header className="market-heading">
-          <h2>{t('market.title')}</h2>
+          {composioOnly ? (
+            <img className="setup-market-logo" src="./composio.svg" alt="" />
+          ) : (
+            <h2>{t('market.title')}</h2>
+          )}
           <label className="market-search">
             <Icon name="search" />
             <input

@@ -25,7 +25,14 @@ export function accountRequest(
   input: { displayName: string } | { avatarDataUrl: string },
 ): Promise<AccountSessionView>;
 export function accountRequest(
-  action: 'register' | 'login' | 'logout' | 'selectAgent' | 'changePassword' | 'externalLogin',
+  action:
+    | 'local'
+    | 'register'
+    | 'login'
+    | 'logout'
+    | 'selectAgent'
+    | 'changePassword'
+    | 'externalLogin',
   input?: unknown,
 ): Promise<{ ok: true }>;
 export async function accountRequest(
@@ -33,6 +40,7 @@ export async function accountRequest(
     | 'session'
     | 'providers'
     | 'externalLogin'
+    | 'local'
     | 'register'
     | 'login'
     | 'logout'

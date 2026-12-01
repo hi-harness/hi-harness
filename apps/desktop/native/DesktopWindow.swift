@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import WebKit
 import UniformTypeIdentifiers
+import UserNotifications
 
 // Bundled UI, or the explicitly selected development origin, may invoke this bridge.
 // 原生宿主管理账号凭据，安装版通过私有管道同步诊断会话，凭据不进入 WebView。
@@ -155,7 +156,16 @@ import UniformTypeIdentifiers
     }
     #endif
 
-    static func installMenu(updates: DesktopUpdates?, window: DesktopWindow? = nil) {
+    @objc private static func showRuntimeLog(_ sender: NSMenuItem) {
+        guard let file = sender.representedObject as? URL else { return }
+        if FileManager.default.fileExists(atPath: file.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        } else {
+            NSWorkspace.shared.open(file.deletingLastPathComponent())
+        }
+    }
+
+    static func installMenu(updates: DesktopUpdates?, window: DesktopWindow? = nil, logDirectory: URL? = nil) {
         let menu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
@@ -164,16 +174,17 @@ import UniformTypeIdentifiers
         if let window {
             let companion = appMenu.addItem(withTitle: DesktopLanguage.text("桌面伙伴…", "Companion…"), action: #selector(showCompanion), keyEquivalent: "")
             companion.target = window
-            if window.onSettings != nil {
-                let settings = appMenu.addItem(withTitle: DesktopLanguage.text("模型与连接设置…", "Models and Connections…"), action: #selector(openSettings), keyEquivalent: ",")
-                settings.target = window
-            }
+        }
+        if let directory = logDirectory ?? window?.storageDirectory {
+            let log = appMenu.addItem(withTitle: DesktopLanguage.text("运行日志", "Runtime Log"), action: #selector(showRuntimeLog(_:)), keyEquivalent: "")
+            log.representedObject = directory.appendingPathComponent("runtime.log")
+            log.target = DesktopWindow.self
         }
         if let updates {
             let check = appMenu.addItem(withTitle: DesktopLanguage.text("检查更新…", "Check for Updates…"), action: #selector(DesktopUpdates.checkManually), keyEquivalent: "")
             check.target = updates
         }
-        if updates != nil || window?.onSettings != nil { appMenu.addItem(.separator()) }
+        if updates != nil || window != nil { appMenu.addItem(.separator()) }
         appMenu.addItem(withTitle: DesktopLanguage.text("退出 hi harness", "Quit hi harness"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
         let fileItem = NSMenuItem()
@@ -366,7 +377,6 @@ import UniformTypeIdentifiers
         developerToolsWindow = nil
     }
     @objc private func showCompanion() { companion.togglePanel() }
-    @objc private func openSettings() { onSettings?() }
     private func cancelAssets() { for task in assetTasks.values { task.cancel() }; assetTasks.removeAll() }
     private func closeImagePreviews() { imagePreviews.forEach { $0.close() }; imagePreviews.removeAll() }
     func notifyLanguageRestartFailed() {
@@ -1066,7 +1076,7 @@ import UniformTypeIdentifiers
                   let enabled = input["enabled"] as? Bool else { throw BridgeError(code: "invalid_request") }
             return try await collector.setSubscription(appId: appId, enabled: enabled)
         case "openPermissions":
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!); return NSNull()
+            guard NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!) else { throw BridgeError(code: "unavailable") }; return NSNull()
         case "testNotification": try await CollectorApp.notify(); return NSNull()
         case "copyReferenceLink":
             guard let value = input["url"] as? String, value.count <= 8192,

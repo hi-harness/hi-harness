@@ -1,3 +1,5 @@
+import { SetupProgress, WelcomeStory } from './setup-frame.js';
+import { desktopBridge } from './desktop-bridge.js';
 import { Toast, useResultToast } from './result-toast.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
@@ -24,20 +26,32 @@ import { PetAvatar as Avatar } from './pet-avatar.js';
 
 import {
   AccountForm,
+  LocalNameForm,
   accountErrorText as errorText,
   type AccountLoginProvider,
 } from './account-form.js';
 
 async function changeIdentity(
-  action: 'login' | 'register' | 'logout' | 'selectAgent' | 'changePassword' | 'externalLogin',
+  action:
+    | 'local'
+    | 'login'
+    | 'register'
+    | 'logout'
+    | 'selectAgent'
+    | 'changePassword'
+    | 'externalLogin',
   input?: unknown,
 ) {
   await accountRequest(action, input);
-  if (action === 'externalLogin') {
+  if (action === 'local' || action === 'externalLogin' || action === 'register') {
     const { session } = await accountRequest('session');
-    if (session && hasSetup(session.account.providerId)) {
+    if (
+      session &&
+      (action === 'local' || action === 'register' || hasSetup(session.account.providerId))
+    ) {
       const key = onboardingKey(session);
-      if (!readOnboarding(localStorage, key)) localStorage.setItem(key, 'connectors');
+      if (!readOnboarding(localStorage, key))
+        localStorage.setItem(key, hasSetup(session.account.providerId) ? 'connectors' : 'agent');
     }
   }
   client.close();
@@ -65,21 +79,38 @@ function SignInPage() {
     };
   }, []);
   if (!providers) return <p role="status">{t('settings.accounts.preparingSignIn')}</p>;
-  const form = (
-    <AccountForm
-      providers={providers}
-      onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
-      onBusyChange={setBusy}
-      onSubmit={({ action, input }) => changeIdentity(action, input)}
-    >
-      {error && (
-        <p role="alert" className="runtime-error">
-          {error}
-        </p>
-      )}
-    </AccountForm>
-  );
+  const form =
+    desktopBridge() && !presentation ? (
+      <LocalNameForm
+        submit={(displayName) => changeIdentity('local', { displayName })}
+        onBusyChange={setBusy}
+      />
+    ) : (
+      <AccountForm
+        providers={providers}
+        onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
+        onBusyChange={setBusy}
+        onSubmit={({ action, input }) => changeIdentity(action, input)}
+      >
+        {error && (
+          <p role="alert" className="runtime-error">
+            {error}
+          </p>
+        )}
+      </AccountForm>
+    );
   const language = <LanguageSettings login disabled={busy} />;
+  if (desktopBridge() && !presentation)
+    return (
+      <main className="onboarding onboarding-agent-select">
+        <WelcomeStory agentName={desktopAgentName()} />
+        <section className="onboarding-panel">
+          {language}
+          <SetupProgress step={1} />
+          {form}
+        </section>
+      </main>
+    );
   if (providers.some((p) => hasSetup(p.id)))
     return (
       <FirstLogin tools={language} name={desktopAgentName()}>
