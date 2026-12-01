@@ -4,21 +4,20 @@ import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { distributionRoot } from '../dev/distribution.mjs';
+import { prepareDefaultPet, readEditionPet } from './desktop-assets.mjs';
 
 const runtimeOnly = process.argv[2] === '--runtime';
 
-const desktopAssets = runtimeOnly ? undefined : await import('./desktop-assets.mjs');
 const app = distributionRoot;
 const composition = JSON.parse(await readFile(join(app, 'plugin-packages.json'), 'utf8'));
 const pkg = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'));
 if (pkg.hhPrepareAssets) await import(pathToFileURL(join(app, pkg.hhPrepareAssets)).href);
 const plugins = [];
 for (const entry of composition.packages) {
-  if (runtimeOnly && entry.kind === 'pet') continue;
   const root = join(app, 'node_modules', entry.module);
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   if (entry.kind === 'pet') {
-    plugins.push(await desktopAssets.readEditionPet(entry));
+    plugins.push(await readEditionPet(entry));
     continue;
   }
   const declaredUi = pkg.hhPlugin?.ui;
@@ -104,7 +103,7 @@ for (const entry of composition.packages) {
 if (new Set(plugins.map((entry) => entry.manifest.id)).size !== plugins.length)
   throw new Error('Duplicate installed plugin ID');
 if (
-  !runtimeOnly &&
+  (!runtimeOnly || composition.desktop?.defaultPetId) &&
   !plugins.some(
     (entry) =>
       entry.manifest.kind === 'pet' && entry.manifest.id === composition.desktop?.defaultPetId,
@@ -113,12 +112,8 @@ if (
   throw new Error('Distribution must select a valid default Pet');
 await writeFile(
   runtimeOnly ? process.argv[3] : join(app, 'dist/plugin-catalog.json'),
-  JSON.stringify(
-    { version: 1, ...(runtimeOnly ? {} : { desktop: composition.desktop }), plugins },
-    null,
-    2,
-  ) + '\n',
+  JSON.stringify({ version: 1, desktop: composition.desktop, plugins }, null, 2) + '\n',
 );
 console.info('Installed plugin catalog built: ' + plugins.length);
 
-await desktopAssets?.prepareDefaultPet(plugins);
+if (!runtimeOnly) await prepareDefaultPet(plugins);

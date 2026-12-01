@@ -71,12 +71,6 @@ enum InstalledError: LocalizedError {
     }
 
     var environment: [String: String] { DesktopCommand.commandEnvironment(resources: resources, shellPath: shellPath) }
-    func connectorCliStatus(tenant: String, account: String, refresh: Bool) async throws -> [String: String] {
-        let input = try JSONSerialization.data(withJSONObject: ["tenantId": tenant, "accountId": account, "refresh": refresh])
-        let data = try await host("connector-cli-status", input: input, timeoutSeconds: 50)
-        return try JSONDecoder().decode([String: String].self, from: data)
-    }
-
     func discoverCodex() async -> String? {
         let candidates = await discoverCodexCandidates()
         return await preferredCodex(in: candidates)

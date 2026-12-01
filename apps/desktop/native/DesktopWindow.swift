@@ -28,7 +28,6 @@ import UniformTypeIdentifiers
     var onHarness: ((String, DesktopCredential, String) async throws -> [String: Any])?
     var onDetectHarnesses: (() async throws -> [String: Bool])?
     var onCodexCliStatus: (() async throws -> Any)?
-    var onConnectorCliStatus: ((String, String, Bool) async throws -> [String: String])?
     var checkCodexConnection = false
     var onCheckCodexHealth: (() async throws -> Bool)?
     var onOnboardingCodexStatus: (() async throws -> [String: Any])?
@@ -833,17 +832,6 @@ import UniformTypeIdentifiers
             return installed
         }
         switch method {
-        case "connectorCliStatus":
-            let revision = identity.revision
-            let refresh = input["refresh"] as? Bool == true
-            guard let onConnectorCliStatus,
-                  let session = try await request("/v1/auth/session") as? [String: Any],
-                  let account = session["account"] as? [String: Any], let provider = Bundle.main.object(forInfoDictionaryKey: "HHSetupProvider") as? String, account["providerId"] as? String == provider,
-                  let tenant = account["tenantId"] as? String, let owner = account["accountId"] as? String,
-                  identity.revision == revision else { throw BridgeError(code: "unavailable") }
-            let result = try await onConnectorCliStatus(tenant, owner, refresh)
-            guard identity.revision == revision else { throw BridgeError(code: "identity_changed") }
-            return result
         case "egoLiteStatus", "egoLiteInstall", "egoLiteOpen":
             if method == "egoLiteInstall" { try await egoLite.install() }
             if method == "egoLiteOpen" { try await egoLite.open() }

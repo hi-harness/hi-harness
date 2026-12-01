@@ -10,7 +10,9 @@
     }
   },
   "files": [
-    "dist"
+    "dist/runtime.js",
+    "dist/index.js",
+    "dist/index.d.ts"
   ],
   "dependencies": {
     "@hh/runtime-service": "workspace:*",

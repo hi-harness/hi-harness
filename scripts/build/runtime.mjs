@@ -13,7 +13,8 @@ import {
 } from 'node:fs/promises';
 import { dirname, join, relative, resolve } from 'node:path';
 import { build } from 'esbuild';
-import { distributionRoot, distribution } from '../dev/distribution.mjs';
+import { pathToFileURL } from 'node:url';
+import { desktopConfigRoot, distributionRoot, distribution } from '../dev/distribution.mjs';
 import { root, findWorkspaces, pnpmCommand } from '../dev/workspaces.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
 
@@ -40,7 +41,9 @@ try {
   run(process.execPath, ['scripts/build/plugin-catalog.mjs', '--runtime', catalog]);
   const adapter = join(stage, 'harness-adapter');
   run(process.execPath, ['scripts/build/harness-adapter.mjs', '--output', adapter]);
-  const deployed = join(stage, 'runtime');
+  const product = join(stage, 'runtime');
+  const deployed = join(product, 'app');
+  await mkdir(product);
   if (process.platform === 'win32') {
     // MSIX payloads cannot contain pnpm junctions. Keep the existing hoisted Windows layout.
     run('pnpm', [
@@ -92,8 +95,7 @@ try {
       { ...process.env, HH_DEPLOY_ADAPTER_DIRECTORY: adapter },
     );
   }
-  // Publish only the server entry and catalog, even after an earlier combined build.
-  await rm(join(deployed, 'dist'), { recursive: true, force: true });
+  // pnpm has staged the files selected by this distribution, including prepared runtime assets.
   await mkdir(join(deployed, 'dist'), { recursive: true });
   await build({
     entryPoints: [join(distributionRoot, 'src/runtime.ts'), join(distributionRoot, 'src/index.ts')],
@@ -103,24 +105,68 @@ try {
     packages: 'external',
     outdir: join(deployed, 'dist'),
   });
-  run('pnpm', [
-    'exec',
-    'tsc',
-    '--skipLibCheck',
-    '--target',
-    'ES2022',
-    '--module',
-    'NodeNext',
-    '--declaration',
-    '--emitDeclarationOnly',
-    '--outDir',
-    join(deployed, 'dist'),
-    join(distributionRoot, 'src/index.ts'),
-  ]);
+  const entryConfig = join(stage, 'runtime-entries.json');
+  await writeFile(
+    entryConfig,
+    JSON.stringify({
+      extends: join(distributionRoot, 'tsconfig.json'),
+      compilerOptions: {
+        composite: false,
+        incremental: true,
+        tsBuildInfoFile: join(stage, 'runtime-entries.tsbuildinfo'),
+        emitDeclarationOnly: true,
+        declarationMap: false,
+        outDir: join(deployed, 'dist'),
+      },
+      include: [],
+      files: ['index.ts', 'runtime.ts'].map((name) => join(distributionRoot, 'src', name)),
+    }),
+  );
+  run('pnpm', ['exec', 'tsc', '-p', entryConfig]);
   await cp(catalog, join(deployed, 'dist/plugin-catalog.json'));
+  const releaseFile = resolve(process.argv[3] ?? join(desktopConfigRoot, 'desktop-release.json'));
+  const releaseText = await readFile(releaseFile, 'utf8').catch((error) => {
+    if (process.argv[3] || error.code !== 'ENOENT') throw error;
+    return JSON.stringify({ version: manifest.version });
+  });
+  const release = JSON.parse(releaseText);
+  await writeFile(join(product, 'release-config.json'), releaseText);
+  const { installEditionPets } = await import('./desktop-assets.mjs');
+  const additionalPackages = await installEditionPets(deployed);
+  const toolsFile =
+    process.platform === 'darwin'
+      ? manifest.hhMacOSBuild
+      : process.platform === 'win32'
+        ? manifest.hhWindowsBuild?.tools
+        : undefined;
+  const tools = toolsFile
+    ? await import(pathToFileURL(join(distributionRoot, toolsFile)).href)
+    : undefined;
+  const node = process.execPath;
+  const binary = process.platform === 'win32' ? 'node.exe' : 'node';
+  await mkdir(join(product, 'bin'));
+  await cp(node, join(product, 'bin', binary));
+  const license = join(dirname(node), ...(process.platform === 'win32' ? [] : ['..']), 'LICENSE');
+  await cp(license, join(product, 'Node-LICENSE.txt'));
+  const toolInfo = await tools?.bundleTools?.({ root, resources: product, node });
+  await tools?.configureDeployment?.(deployed, release.version);
+  await writeFile(
+    join(product, 'build-info.json'),
+    JSON.stringify(
+      {
+        version: release.version,
+        architecture: process.arch,
+        node: process.version,
+        codex: null,
+        ...toolInfo,
+      },
+      null,
+      2,
+    ) + '\n',
+  );
   run(process.execPath, [
     'apps/runtime-service/scripts/build-plugins.mjs',
-    join(deployed, 'harness-plugins'),
+    join(product, 'harness-plugins'),
     '--entries-only',
   ]);
   const selfLink = join(deployed, 'node_modules/.pnpm/node_modules', distribution.package);
@@ -130,17 +176,17 @@ try {
   }
   if (process.platform === 'win32')
     await writeFile(
-      join(deployed, 'hh-runtime.cmd'),
-      '@echo off\r\nnode "%~dp0dist\\runtime.js" %*\r\n',
+      join(product, 'hh-runtime.cmd'),
+      '@echo off\r\n"%~dp0bin\\node.exe" "%~dp0app\\dist\\runtime.js" %*\r\n',
     );
   else
     await writeFile(
-      join(deployed, 'hh-runtime'),
-      '#!/bin/sh\nexec node "$(dirname "$0")/dist/runtime.js" "$@"\n',
+      join(product, 'hh-runtime'),
+      '#!/bin/sh\nexec "$(dirname "$0")/bin/node" "$(dirname "$0")/app/dist/runtime.js" "$@"\n',
       { mode: 0o755 },
     );
-  await writeFile(join(deployed, '.hh-runtime-product'), '1\n');
-  await auditDistribution(deployed, { excludeOfflineEmbedding: true });
+  await writeFile(join(product, '.hh-runtime-product'), '1\n');
+  await auditDistribution(deployed, { excludeOfflineEmbedding: true, additionalPackages });
   await mkdir(dirname(output), { recursive: true });
   const previous = await lstat(output).catch((error) => {
     if (error.code !== 'ENOENT') throw error;
@@ -156,10 +202,10 @@ try {
   const backup = join(publication, 'previous');
   try {
     try {
-      await rename(deployed, incoming);
+      await rename(product, incoming);
     } catch (error) {
       if (error.code !== 'EXDEV') throw error;
-      await cp(deployed, incoming, { recursive: true, verbatimSymlinks: true });
+      await cp(product, incoming, { recursive: true, verbatimSymlinks: true });
     }
     if (previous) await rename(output, backup);
     try {

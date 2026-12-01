@@ -120,7 +120,7 @@ async function main(
   }
   const env = launch?.env ?? process.env;
   const { file, directory } = launch ?? (await readConfigurationFile(env));
-  const resources = launch?.resources ?? resolve(dirname(process.argv[1]!), '..');
+  const resources = launch?.resources ?? resolve(dirname(process.argv[1]!), '../..');
   async function restartWhenIdle(code: number, activation = true) {
     if (!service || restartPending) return;
     restartPending = true;

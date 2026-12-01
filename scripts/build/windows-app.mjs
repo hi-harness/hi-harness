@@ -18,17 +18,13 @@ import { buildBridge } from './windows-desktop.mjs';
 import { auditBundleCredentials } from './audit-bundle-credentials.mjs';
 import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
-import { pathToFileURL } from 'node:url';
 import { desktopConfigRoot, distribution, distributionRoot } from '../dev/distribution.mjs';
 import { root } from '../dev/workspaces.mjs';
 
 if (process.platform !== 'win32' || process.arch !== 'x64')
   throw new Error('Build the Windows package on Windows x64.');
 const manifestFile = JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8'));
-const { artifactPrefix, tools } = manifestFile.hhWindowsBuild;
-const editionTools = tools
-  ? await import(pathToFileURL(join(distributionRoot, tools)).href)
-  : undefined;
+const { artifactPrefix } = manifestFile.hhWindowsBuild;
 const stageOnly = process.argv.length === 3 && process.argv[2] === '--stage';
 const withSetup = process.argv[2] === '--exe';
 const candidate = withSetup && process.argv[3] === '--local-candidate';
@@ -102,16 +98,18 @@ if (
   );
 run(process.execPath, ['scripts/build/desktop.mjs', payload]);
 await rm(join(payload, '.hh-desktop-product'));
-run(process.execPath, ['scripts/build/runtime.mjs', app]);
+const assembledRuntime = join(stage, 'runtime');
+run(process.execPath, ['scripts/build/runtime.mjs', assembledRuntime, releaseFile]);
+await cp(assembledRuntime, resources, { recursive: true, verbatimSymlinks: true });
 run(process.execPath, [pnpm, 'exec', 'tsc', '-b', 'distributions/local-host']);
 const additionalPackages = await installLocalHost(app);
-await rm(join(app, '.hh-runtime-product'));
+await auditDistribution(app, { additionalPackages });
 await buildBridge('installed-entry', resources);
-await editionTools?.configureDeployment(app, release.version);
+const toolInfo = JSON.parse(await readFile(join(resources, 'build-info.json'), 'utf8'));
 const buildInfo = JSON.parse(await readFile(join(resources, 'web/build-info.json'), 'utf8'));
 await writeFile(
   join(resources, 'build-info.json'),
-  JSON.stringify({ ...buildInfo, architecture: 'x64', node: process.version }) + '\n',
+  JSON.stringify({ ...buildInfo, ...toolInfo, architecture: 'x64', node: process.version }) + '\n',
 );
 run(
   node,
@@ -123,8 +121,6 @@ run(
   ],
   stage,
 );
-await rename(join(app, 'harness-plugins'), join(resources, 'harness-plugins'));
-await editionTools?.bundleTools({ root, resources, node: process.execPath });
 // Check the real Windows native modules with the embedded Node before packaging.
 run(
   node,
@@ -190,7 +186,6 @@ run('makepri.exe', [
   join(stage, 'resources.pri'),
 ]);
 await rename(join(stage, 'resources.pri'), join(payload, 'resources.pri'));
-console.info(await auditDistribution(app, { additionalPackages }));
 async function rejectLinks(dir) {
   for (const item of await readdir(dir, { withFileTypes: true })) {
     const file = join(dir, item.name);

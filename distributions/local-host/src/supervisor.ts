@@ -183,7 +183,7 @@ export async function superviseRuntime(options: {
           '--supervised',
         ],
         {
-          env,
+          env: { ...env, HH_CONFIG: launch.input.env.HH_CONFIG },
           detached: process.platform !== 'win32',
           windowsHide: true,
           stdio: ['pipe', 'inherit', 'pipe', 'ipc'],

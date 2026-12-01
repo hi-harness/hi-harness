@@ -1,4 +1,4 @@
-import { readFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { cp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -38,6 +38,29 @@ export async function readEditionPet(entry) {
     contentDigest: petContentDigest(manifest, files),
   };
 }
+export async function installEditionPets(product) {
+  const composition = JSON.parse(
+    await readFile(join(distributionRoot, 'plugin-packages.json'), 'utf8'),
+  );
+  const additional = [];
+  for (const entry of composition.packages.filter((item) => item.kind === 'pet')) {
+    const pet = await readEditionPet(entry);
+    const packageRoot = join(distributionRoot, 'node_modules', entry.module);
+    const pkg = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8'));
+    const destination = join(product, 'node_modules', entry.module);
+    for (const asset of [
+      'package.json',
+      pkg.exports[entry.manifestExport].slice(2),
+      ...pet.files.map((file) => file.path),
+    ]) {
+      await mkdir(dirname(join(destination, asset)), { recursive: true });
+      await cp(join(packageRoot, asset), join(destination, asset));
+    }
+    additional.push(entry.module);
+  }
+  return additional;
+}
+
 export async function prepareDefaultPet(available) {
   const composition = JSON.parse(
     await readFile(join(distributionRoot, 'plugin-packages.json'), 'utf8'),

@@ -2,7 +2,7 @@ export { useChannelAuthorization } from './channel-authorization.js';
 import { connectionFailure as failure, useChannelAuthorization } from './channel-authorization.js';
 import { presentation, hasSetup, setupHost } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
-import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
+import { installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
 import { ConnectionFailure, ConnectionProgress } from './connection-progress.js';
 import { desktopLanguage, t } from './locale.js';
@@ -39,20 +39,16 @@ type ConnectorCliStatus =
   | { state: 'notInstalled' | 'unknown' }
   | { state: 'installed'; version?: string; login?: 'signedIn' | 'signedOut' | 'account' };
 
-export function useConnectorCliStatus(accountId: string | undefined) {
+export function useConnectorCliStatus(connectionScope: string | undefined) {
   const [status, setStatus] = useState<ConnectorCliStatus>();
   const [check, setCheck] = useState(0);
   useEffect(() => {
     let active = true;
     setStatus(undefined);
-    const bridge = desktopBridge();
-    if (!bridge || !accountId) return;
-    void bridge
-      .postMessage({
-        method: 'connectorCliStatus',
-        identity: desktopIdentity(),
-        refresh: check > 0,
-      })
+    const pluginId = presentation?.workbenchPluginId;
+    if (!pluginId || !connectionScope) return;
+    void client
+      .pluginRequest(pluginId, 'POST', '/connector-cli-status', { refresh: check > 0 })
       .then(
         (result) => {
           if (active) setStatus(result as ConnectorCliStatus);
@@ -64,7 +60,7 @@ export function useConnectorCliStatus(accountId: string | undefined) {
     return () => {
       active = false;
     };
-  }, [accountId, check]);
+  }, [connectionScope, check]);
   return {
     status,
     needsAttention:

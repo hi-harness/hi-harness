@@ -502,15 +502,15 @@ function PersonalAgentApp({
   };
   const [signInOpen, setSignInOpen] = useState(false);
   const channelAuthorization = useChannelAuthorization();
-  const connectorCli = useConnectorCliStatus(
-    hasSetup(account.providerId) ? account.accountId : undefined,
-  );
   const connectionScope = JSON.stringify([
     account.tenantId,
     account.accountId,
     agent.agentId,
     desktopIdentity(),
   ]);
+  const connectorCli = useConnectorCliStatus(
+    hasSetup(account.providerId) ? connectionScope : undefined,
+  );
   const connectionCache = useMemo<ConnectionStatusCache>(() => ({}), [connectionScope]);
   const versions = useGoalVersions(connectionScope);
   const readGoals = useCallback((cursor?: string) => client.goals(cursor, 20), [connectionScope]);
