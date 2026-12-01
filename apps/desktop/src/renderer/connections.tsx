@@ -193,20 +193,25 @@ export function ConnectionsPanel({
   useEffect(() => {
     if (!onboarding) return;
     let active = true;
-    void client.channelApplications().then(
-      (page) => {
+    let retry: ReturnType<typeof setTimeout>;
+    async function load() {
+      try {
+        const page = await client.channelApplications();
         if (!active) return;
         setSuggestionsFailed(false);
         setSuggestedApps(
           page.applications.filter((app) => ['dingtalk', 'feishu'].includes(app.pluginId)),
         );
-      },
-      () => {
-        if (active) setSuggestionsFailed(true);
-      },
-    );
+      } catch {
+        if (!active) return;
+        setSuggestionsFailed(true);
+        retry = setTimeout(load, 4000);
+      }
+    }
+    void load();
     return () => {
       active = false;
+      clearTimeout(retry);
     };
   }, [onboarding, revision]);
   const visibleItems = items?.filter(
@@ -588,18 +593,21 @@ export function ConnectionsPanel({
               })}
             </span>
           )}
-          <button
-            type="button"
-            className="pill primary market-add"
-            onClick={() => setMarketOpen(true)}
-          >
-            <Icon name="plus" />
-            {t(onboarding ? 'setup.moreApps' : 'market.browse')}
-          </button>
+          {!onboarding && (
+            <button
+              type="button"
+              className="pill primary market-add"
+              onClick={() => setMarketOpen(true)}
+            >
+              <Icon name="plus" />
+              {t('market.browse')}
+            </button>
+          )}
         </span>
       </SettingsListCount>
       {marketOpen && (
         <ApplicationPicker
+          composioOnly={onboarding}
           onClose={() => setMarketOpen(false)}
           add={addAccount}
           resume={
@@ -688,7 +696,7 @@ export function ConnectionsPanel({
                   key={app.pluginId}
                   name={view.name}
                   logo={view.logo}
-                  description={view.description}
+                  description={view.description + ' · ' + t('settings.connections.disconnected')}
                   ready={false}
                   status=""
                   action={
@@ -724,7 +732,11 @@ export function ConnectionsPanel({
               </>
             }
             logo={item.presentation.logo}
-            description={item.account ?? ''}
+            description={
+              onboarding
+                ? [item.account, label(item)].filter(Boolean).join(' · ')
+                : (item.account ?? '')
+            }
             ready={connected(item)}
             status={label(item)}
             action={(!signedIn(item) || needsPermission(item)) && connectButton(item)}
@@ -734,6 +746,16 @@ export function ConnectionsPanel({
             }}
           />
         ))}
+        {onboarding && (
+          <SettingsListRow
+            name="Composio"
+            logo="./composio.svg"
+            description={t('setup.browseComposio')}
+            status={t('market.browse')}
+            ready={false}
+            onOpen={() => setMarketOpen(true)}
+          />
+        )}
       </div>
       <OverlayPresence>
         {selected &&

@@ -1,3 +1,4 @@
+import { BrandMark, SetupProgress } from './setup-frame.js';
 import { hasSetup } from './desktop-presentation.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { desktopAgentName, t } from './locale.js';
@@ -329,7 +330,8 @@ export function InstalledSetupView() {
     <main className="onboarding">
       <aside className="welcome-story">
         <div className="welcome-wordmark">
-          hi harness<span>{t('settings.installedSetup.yourPersonalAssistant')}</span>
+          <BrandMark />
+          <span>{t('settings.installedSetup.yourPersonalAssistant')}</span>
         </div>
         <div className="welcome-companion">
           <div className="welcome-orbit">
@@ -370,17 +372,7 @@ export function InstalledSetupView() {
         }
       >
         {step === 'account' && <LanguageSettings login disabled={signingIn || Boolean(busy)} />}
-        {!settingsOnly && (
-          <div className="onboarding-steps">
-            <span className={step === 'account' ? 'current' : 'done'}>
-              {t('settings.installedSetup.01GetToKnowEach')}
-            </span>
-            <i />
-            <span className={step === 'configure' ? 'current' : ''}>
-              {t('settings.installedSetup.02ChooseARuntime')}
-            </span>
-          </div>
-        )}
+        {!settingsOnly && <SetupProgress step={step === 'account' ? 1 : 2} />}
         {step === 'account' ? (
           !loginProviders ? (
             error ? null : (

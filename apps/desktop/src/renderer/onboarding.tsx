@@ -13,7 +13,7 @@ import {
 import { desktopIdentity } from './account-client.js';
 import { client } from './chat-client.js';
 import { harnessLabels, runtimeIcons, type CodexCliProgress } from './harness-settings.js';
-import { PetAvatar as Avatar } from './pet-avatar.js';
+import { WelcomeStory, SetupProgress } from './setup-frame.js';
 import { EnvironmentProgress } from './installed-setup.js';
 import { Icon } from './components.js';
 import { useLaunchContent } from './launch-content.js';
@@ -370,36 +370,9 @@ function AgentSelection({
   }
   return (
     <main className="onboarding onboarding-agent-select">
-      <aside className="welcome-story">
-        <div className="welcome-wordmark">
-          hi harness<span>{t('settings.onboarding.yourPersonalAssistant')}</span>
-        </div>
-        <div className="welcome-companion">
-          <div className="welcome-orbit">
-            <Avatar />
-          </div>
-          <span className="welcome-name">{agentName}</span>
-        </div>
-        <h1>
-          {t('settings.onboarding.niceToMeetYou')}
-          <br />
-          {t('settings.onboarding.letSGetStarted')}
-        </h1>
-        <p>
-          {t('settings.onboarding.talkThroughWhatSHappening')}
-          <br />
-          {t('settings.onboarding.workWithYourAgentTo')}
-        </p>
-        <div className="welcome-footnote">
-          <span /> hi harness
-        </div>
-      </aside>
+      <WelcomeStory agentName={agentName} />
       <section className="onboarding-panel" aria-label={t('settings.onboarding.selectAnAgent')}>
-        <div className="onboarding-steps">
-          <span className="done">{t('settings.onboarding.01GetToKnowEach')}</span>
-          <i />
-          <span className="current">{t('settings.onboarding.02ChooseARuntime')}</span>
-        </div>
+        <SetupProgress step={2} />
         <div className="setup-form harness-pick">
           <div className="auth-title">
             <h2>

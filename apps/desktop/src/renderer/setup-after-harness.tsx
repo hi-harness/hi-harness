@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { desktopIdentity } from './account-client.js';
+import { WelcomeStory, SetupProgress } from './setup-frame.js';
+import { useEffect, useRef, useState } from 'react';
 import type { AccountSessionView, RuntimeModel } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { ConnectionsPanel, useChannelAuthorization, useConnectorCliStatus } from './connections.js';
@@ -7,58 +9,122 @@ import { DecisionSettingsPanel } from './decision-settings.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { notificationStatus, openNotificationPermissions } from './native-channels.js';
 import { modelKey } from './model-catalog.js';
-import { t } from './locale.js';
+import { desktopAgentName, t } from './locale.js';
 import { useLaunchContent } from './launch-content.js';
 import './setup-after-harness.css';
 
 function NotificationAccess() {
-  const [state, setState] = useState('');
+  const [disk, setDisk] = useState('');
+  const [notifications, setNotifications] = useState('');
+  const [error, setError] = useState(false);
+  const [revision, refresh] = useState(0);
+  const prompted = useRef(false);
   const opened = useRef(false);
-  const check = useCallback(async () => (await notificationStatus()).notificationDatabase, []);
+  async function permission(method: string) {
+    return desktopBridge()!.postMessage({ method, identity: desktopIdentity() });
+  }
   useEffect(() => {
     let active = true;
-    async function refresh() {
-      try {
-        const result = await check();
-        if (!active) return;
-        setState(result);
-        if (result === 'permissionOrDatabaseUnavailable' && !opened.current) {
-          opened.current = true;
-          await openNotificationPermissions();
+    async function check() {
+      const [db, auth] = await Promise.all([
+        notificationStatus()
+          .then((s) => s.notificationDatabase)
+          .catch(() => 'unknown'),
+        permission('notificationAuthorization')
+          .then((v) => (typeof v === 'string' ? v : 'unknown'))
+          .catch(() => 'unknown'),
+      ]);
+      if (!active) return;
+      setDisk(db);
+      setNotifications(auth);
+      if (auth === 'notDetermined' && !prompted.current) {
+        prompted.current = true;
+        try {
+          await permission('requestNotificationAuthorization');
+        } catch {
+          if (active) setError(true);
         }
-      } catch {
-        if (active) setState('unavailable');
+        if (active) refresh((n) => n + 1);
+      } else if (db === 'permissionOrDatabaseUnavailable' && !opened.current) {
+        opened.current = true;
+        try {
+          await openNotificationPermissions();
+        } catch {
+          if (active) setError(true);
+        }
       }
     }
-    void refresh();
-    window.addEventListener('focus', refresh);
+    void check();
+    const focus = () => refresh((n) => n + 1);
+    window.addEventListener('focus', focus);
     return () => {
       active = false;
-      window.removeEventListener('focus', refresh);
+      window.removeEventListener('focus', focus);
     };
-  }, [check]);
+  }, [revision]);
+  const allowed = notifications === 'authorized' || notifications === 'provisional';
   return (
     <section className="setup-suite">
-      <h2>{t('setup.permissions')}</h2>
-      <p role="status">
-        {t(
-          !state
-            ? 'setup.checking'
-            : state === 'readable'
-              ? 'setup.readable'
-              : state === 'unsupportedSchema'
-                ? 'settings.connections.unsupported'
-                : 'setup.diskHint',
+      <h2>{t('setup.permissionTitle')}</h2>
+      <div className="setup-permission">
+        <div>
+          <strong>{t('setup.disk')}</strong>
+          <p>{t('setup.readHint')}</p>
+        </div>
+        <small role="status" className={disk === 'readable' ? 'ready' : ''}>
+          {t(
+            !disk
+              ? 'setup.checking'
+              : disk === 'readable'
+                ? 'setup.canRead'
+                : disk === 'unsupportedSchema'
+                  ? 'settings.connections.unsupported'
+                  : disk === 'permissionOrDatabaseUnavailable'
+                    ? 'setup.cannotRead'
+                    : 'setup.unknown',
+          )}
+        </small>
+        {disk && disk !== 'readable' && (
+          <button
+            className="pill"
+            onClick={() => void openNotificationPermissions().catch(() => setError(true))}
+          >
+            {t('setup.settings')}
+          </button>
         )}
-      </p>
-      {state && state !== 'readable' && state !== 'unsupportedSchema' && (
-        <button
-          className="pill"
-          onClick={() => void openNotificationPermissions().catch(() => setState('unavailable'))}
-        >
-          {t('setup.openDisk')}
-        </button>
-      )}
+      </div>
+      <div className="setup-permission">
+        <div>
+          <strong>{t('setup.alerts')}</strong>
+          <p>{t('setup.alertHint')}</p>
+        </div>
+        <small role="status" className={allowed ? 'ready' : ''}>
+          {t(
+            !notifications
+              ? 'setup.checking'
+              : allowed
+                ? 'setup.allowed'
+                : notifications === 'denied'
+                  ? 'setup.denied'
+                  : notifications === 'notDetermined'
+                    ? 'setup.notRequested'
+                    : 'setup.unknown',
+          )}
+        </small>
+        {notifications && !allowed && (
+          <button
+            className="pill"
+            onClick={() =>
+              void permission('requestNotificationAuthorization')
+                .then(() => refresh((n) => n + 1))
+                .catch(() => setError(true))
+            }
+          >
+            {t(notifications === 'denied' ? 'setup.settings' : 'setup.request')}
+          </button>
+        )}
+      </div>
+      {error && <p role="alert">{t('setup.permissionError')}</p>}
     </section>
   );
 }
@@ -241,21 +307,16 @@ export function SetupAfterHarness({
   useLaunchContent(true);
   const access = stage === 'access';
   return (
-    <main className="setup-followup">
-      <header>
-        <img src="./hi-harness-wordmark.png" alt="hi harness" />
-      </header>
-      <section className="setup-followup-content" key={stage}>
-        <nav aria-label={t('setup.progress')}>
-          <button onClick={() => advance('agent')}>{t('setup.harness')}</button>
-          <span>›</span>
-          <button aria-current={access ? 'step' : undefined} onClick={() => advance('access')}>
-            {t('setup.access')}
-          </button>
-          <span>›</span>
-          <span aria-current={!access ? 'step' : undefined}>{t('setup.models')}</span>
-        </nav>
-        <h1>{t(access ? 'setup.access' : 'setup.models')}</h1>
+    <main className="onboarding onboarding-agent-select setup-followup">
+      <WelcomeStory agentName={desktopAgentName(session.agent)} />
+      <section className="onboarding-panel setup-followup-content" key={stage}>
+        <SetupProgress
+          step={access ? 3 : 4}
+          back={(step) => advance(step === 2 ? 'agent' : 'access')}
+        />
+        <div className="auth-title">
+          <h2>{t(access ? 'setup.access' : 'setup.models')}</h2>
+        </div>
         {access ? (
           <div className="setup-followup-scroll">
             <AccessStep session={session} />

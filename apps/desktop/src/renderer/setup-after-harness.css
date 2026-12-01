@@ -1,46 +1,63 @@
-.setup-followup {
-  height: 100dvh;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  background:
-    radial-gradient(ellipse 360px 300px at 42% 40%, #eaf3fc, transparent),
-    radial-gradient(ellipse 390px 300px at 59% 51%, #fff1e4, transparent), var(--app);
+.setup-brand-mark {
+  display: block;
+  width: 120px;
+  height: auto;
+  filter: url(#hh-blue-wordmark);
 }
-.setup-followup > header {
-  padding: 20px clamp(20px, 4vw, 58px) 0;
+.setup-progress {
+  gap: 6px;
+  flex-wrap: wrap;
 }
-.setup-followup > header img {
-  width: 154px;
-  mix-blend-mode: multiply;
+.setup-progress i {
+  width: clamp(5px, 1vw, 18px);
 }
-.setup-followup-content {
-  width: min(100%, 680px);
-  padding: 16px 24px 24px;
-  margin: auto;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
+.setup-progress span,
+.setup-progress button {
+  white-space: nowrap;
 }
-.setup-followup-content nav,
+.setup-progress button {
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.setup-followup-content .auth-title {
+  margin-bottom: 16px;
+}
 .setup-followup-content footer {
   display: flex;
-  gap: 12px;
   align-items: center;
+  flex-direction: column-reverse;
   justify-content: center;
+  gap: 16px;
   flex: none;
 }
-.setup-followup-content nav {
+.setup-suite .settings-list-entry {
+  min-height: 52px;
+}
+.setup-suite .channel-home-heading {
+  margin-bottom: 6px;
+}
+.setup-permission {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.setup-permission > div {
+  flex: 1;
+}
+.setup-permission p {
+  margin: 2px 0 0;
   color: var(--muted);
-  font-size: 13px;
 }
-.setup-followup-content nav [aria-current='step'] {
-  color: var(--blue);
+.setup-permission small {
+  color: var(--muted);
 }
-.setup-followup-content h1 {
-  text-align: center;
-  margin: 12px 0 20px;
-  font-size: 32px;
+.setup-permission small.ready {
+  color: #2f8f5b;
 }
 .setup-followup-scroll {
   overflow-y: auto;
@@ -79,5 +96,6 @@
   padding: 10px 0 0;
 }
 .setup-followup-content footer .primary {
-  min-width: 140px;
+  width: 100%;
+  min-height: 42px;
 }

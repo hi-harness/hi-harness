@@ -2,6 +2,7 @@ import AppKit
 import Foundation
 import WebKit
 import UniformTypeIdentifiers
+import UserNotifications
 
 // Bundled UI, or the explicitly selected development origin, may invoke this bridge.
 // 原生宿主管理账号凭据，安装版通过私有管道同步诊断会话，凭据不进入 WebView。
@@ -1065,6 +1066,23 @@ import UniformTypeIdentifiers
             guard let appId = input["appId"] as? String, !appId.isEmpty, appId.count <= 1000,
                   let enabled = input["enabled"] as? Bool else { throw BridgeError(code: "invalid_request") }
             return try await collector.setSubscription(appId: appId, enabled: enabled)
+        case "notificationAuthorization":
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            switch settings.authorizationStatus {
+            case .authorized: return "authorized"
+            case .provisional: return "provisional"
+            case .notDetermined: return "notDetermined"
+            case .denied: return "denied"
+            default: return "unknown"
+            }
+        case "requestNotificationAuthorization":
+            let center = UNUserNotificationCenter.current()
+            if await center.notificationSettings().authorizationStatus == .denied {
+                guard NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) else { throw BridgeError(code: "unavailable") }
+            } else {
+                _ = try await center.requestAuthorization(options: [.alert, .sound])
+            }
+            return NSNull()
         case "openPermissions":
             guard NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!) else { throw BridgeError(code: "unavailable") }; return NSNull()
         case "testNotification": try await CollectorApp.notify(); return NSNull()
