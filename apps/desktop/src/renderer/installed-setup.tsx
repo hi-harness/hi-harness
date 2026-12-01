@@ -9,6 +9,7 @@ import { useLaunchContent } from './launch-content.js';
 import { useEffect, useRef, useState } from 'react';
 import {
   AccountForm,
+  LocalNameForm,
   accountErrorText,
   type AccountLoginProvider,
   type AccountSubmission,
@@ -191,8 +192,8 @@ export function InstalledSetupView() {
     }
   }
   async function signIn(
-    action: 'login' | 'register' | 'externalLogin',
-    input?: AccountSubmission['input'] | { providerId: string },
+    action: 'login' | 'register' | 'externalLogin' | 'local',
+    input?: AccountSubmission['input'] | { providerId: string } | { displayName: string },
   ) {
     autoEnterStarted.current = true;
     const result = await call<DesktopAccountStatus>('signIn', {
@@ -366,9 +367,7 @@ export function InstalledSetupView() {
       <section
         className="onboarding-panel"
         aria-label={
-          step === 'account'
-            ? t('settings.installedSetup.signInOrRegister')
-            : t('settings.installedSetup.setUpYourAgent')
+          step === 'account' ? t('setup.askName') : t('settings.installedSetup.setUpYourAgent')
         }
       >
         {step === 'account' && <LanguageSettings login disabled={signingIn || Boolean(busy)} />}
@@ -379,13 +378,9 @@ export function InstalledSetupView() {
               <p role="status">{t('settings.installedSetup.preparingSignIn')}</p>
             )
           ) : (
-            <AccountForm
-              initialMode="register"
+            <LocalNameForm
               onBusyChange={setSigningIn}
-              providers={loginProviders}
-              onExternalLogin={(providerId) => signIn('externalLogin', { providerId })}
-              nextStep
-              onSubmit={({ action, input }) => signIn(action, input)}
+              submit={(displayName) => signIn('local', { displayName })}
             />
           )
         ) : !settingsOnly ? (

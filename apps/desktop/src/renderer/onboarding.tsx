@@ -184,7 +184,7 @@ function AgentSelection({
           if (!current()) return;
           setCodex(status);
           // A path repair can restart the worker after the initial catalog read.
-          if (status.state === 'ready') {
+          if (status.state === 'ready' || status.state === 'login') {
             await catalogRead;
             if (!current()) return;
             const updated = await client.profiles('codex');
@@ -354,12 +354,15 @@ function AgentSelection({
     setBusy('enter');
     setError('');
     try {
-      const current = await client.main(selected);
-      const saved =
-        current.profileId === selected
-          ? current
-          : await client.selectRuntime(current.conversationId, { profileId: selected });
-      if (saved.profileId !== selected) throw new Error('runtime_profile_mismatch');
+      const current = await client.mainConversation();
+      if (current.runtimeProfileId !== selected) {
+        const codexProfile = profiles.some((p) => p.profileId === selected && p.kind === 'codex');
+        const saved = await client.selectRuntime(current.conversationId, {
+          profileId: selected,
+          ...(codexProfile ? { model: null } : {}),
+        });
+        if (saved.profileId !== selected) throw new Error('runtime_profile_mismatch');
+      }
       onEnter();
     } catch {
       setError(t('settings.onboarding.theMainChatAgentSelection'));
@@ -429,7 +432,9 @@ function AgentSelection({
                   showCodexControls &&
                   codexAction === 'install' &&
                   selection === codexInstallSelection;
-                const checked = selected === item?.profileId || installingSelectedCodex;
+                const checked =
+                  (item && selected === item.profileId) ||
+                  (showCodexControls && selection === codexInstallSelection);
                 const contents = (
                   <>
                     <img src={runtimeIcons[kind]} alt="" />
@@ -459,7 +464,7 @@ function AgentSelection({
                       key={item.profileId}
                       type="button"
                       role="radio"
-                      aria-checked={checked}
+                      aria-checked={Boolean(checked)}
                       disabled={!!busy}
                       className="harness-pick-row"
                       onClick={() => setSelected(item.profileId)}
@@ -472,6 +477,11 @@ function AgentSelection({
                   <div
                     key={item?.profileId ?? kind}
                     className={expanded ? 'harness-pick-expanded' : undefined}
+                    onClickCapture={
+                      showCodexControls && !busy
+                        ? () => setSelected(item?.profileId ?? codexInstallSelection)
+                        : undefined
+                    }
                     data-selected={checked}
                   >
                     <div
@@ -486,7 +496,7 @@ function AgentSelection({
                           type="button"
                           role="radio"
                           className="harness-pick-choice"
-                          aria-checked={checked}
+                          aria-checked={Boolean(checked)}
                           disabled={!item || !!busy}
                           onClick={item && (() => setSelected(item.profileId))}
                         >

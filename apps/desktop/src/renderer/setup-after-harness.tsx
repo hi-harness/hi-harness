@@ -1,3 +1,4 @@
+import { ModelSettingsPanel } from './model-settings.js';
 import { desktopIdentity } from './account-client.js';
 import { WelcomeStory, SetupProgress } from './setup-frame.js';
 import { useEffect, useRef, useState } from 'react';
@@ -157,6 +158,7 @@ function AccessStep({ session }: { session: AccountSessionView }) {
 
 function ModelsStep({ finish }: { finish(): void }) {
   const [catalog, setCatalog] = useState<{ profileId: string; models: RuntimeModel[] }>();
+  const [kind, setKind] = useState('');
   const [choice, setChoice] = useState('');
   const [revision, retry] = useState(0);
   const [error, setError] = useState('');
@@ -178,6 +180,8 @@ function ModelsStep({ finish }: { finish(): void }) {
         ? profiles.find((p) => p.profileId === main.runtimeProfileId)
         : (ready.find((p) => p.kind === 'codex') ?? ready[0]);
       if (!profile) throw Error();
+      if (!active) return;
+      setKind(profile.kind);
       const models = (await client.models(profile.profileId)).filter((m) => m.available !== false);
       if (!active) return;
       const luna =
@@ -206,7 +210,7 @@ function ModelsStep({ finish }: { finish(): void }) {
     setBusy(true);
     setError('');
     try {
-      const current = await client.main(catalog.profileId);
+      const current = await client.mainConversation();
       const { id, provider, configurationId, accountProviderId } = model;
       const saved = await client.selectRuntime(current.conversationId, {
         profileId: catalog.profileId,
@@ -262,6 +266,16 @@ function ModelsStep({ finish }: { finish(): void }) {
             <button className="account-link" onClick={() => retry((n) => n + 1)}>
               {t('settings.onboarding.checkAgain')}
             </button>
+          )}
+          {(kind === 'codex' || kind === 'pi') && (
+            <details className="setup-provider">
+              <summary>{t('settings.modelSettings.customModels')}</summary>
+              <ModelSettingsPanel
+                actionsOnly
+                protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
+                onChanged={() => retry((n) => n + 1)}
+              />
+            </details>
           )}
         </section>
         <div ref={decision} className="setup-suite">

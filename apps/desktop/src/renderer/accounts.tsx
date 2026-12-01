@@ -1,3 +1,4 @@
+import { desktopBridge } from './desktop-bridge.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopAgentName, t } from './locale.js';
@@ -22,18 +23,29 @@ import { PetAvatar as Avatar } from './pet-avatar.js';
 
 import {
   AccountForm,
+  LocalNameForm,
   accountErrorText as errorText,
   type AccountLoginProvider,
 } from './account-form.js';
 
 async function changeIdentity(
-  action: 'login' | 'register' | 'logout' | 'selectAgent' | 'changePassword' | 'externalLogin',
+  action:
+    | 'local'
+    | 'login'
+    | 'register'
+    | 'logout'
+    | 'selectAgent'
+    | 'changePassword'
+    | 'externalLogin',
   input?: unknown,
 ) {
   await accountRequest(action, input);
-  if (action === 'externalLogin' || action === 'register') {
+  if (action === 'local' || action === 'externalLogin' || action === 'register') {
     const { session } = await accountRequest('session');
-    if (session && (action === 'register' || hasSetup(session.account.providerId))) {
+    if (
+      session &&
+      (action === 'local' || action === 'register' || hasSetup(session.account.providerId))
+    ) {
       const key = onboardingKey(session);
       if (!readOnboarding(localStorage, key))
         localStorage.setItem(key, hasSetup(session.account.providerId) ? 'connectors' : 'agent');
@@ -70,23 +82,29 @@ function SignInForm({
     };
   }, []);
   if (!providers) return <p role="status">{t('settings.accounts.preparingSignIn')}</p>;
-  const form = (
-    <AccountForm
-      providers={providers}
-      onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
-      onBusyChange={(value) => {
-        setBusy(value);
-        props.onBusyChange?.(value);
-      }}
-      onSubmit={({ action, input }) => changeIdentity(action, input)}
-    >
-      {error && (
-        <p role="alert" className="runtime-error">
-          {error}
-        </p>
-      )}
-    </AccountForm>
-  );
+  const form =
+    desktopBridge() && !presentation ? (
+      <LocalNameForm
+        submit={(displayName) => changeIdentity('local', { displayName })}
+        onBusyChange={setBusy}
+      />
+    ) : (
+      <AccountForm
+        providers={providers}
+        onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
+        onBusyChange={(value) => {
+          setBusy(value);
+          props.onBusyChange?.(value);
+        }}
+        onSubmit={({ action, input }) => changeIdentity(action, input)}
+      >
+        {error && (
+          <p role="alert" className="runtime-error">
+            {error}
+          </p>
+        )}
+      </AccountForm>
+    );
   if (!welcome) return form;
   const language = <LanguageSettings login disabled={busy} />;
   if (providers.some((p) => hasSetup(p.id)))

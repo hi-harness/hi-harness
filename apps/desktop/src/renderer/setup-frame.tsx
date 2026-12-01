@@ -4,17 +4,29 @@ import { t } from './locale.js';
 
 export function BrandMark() {
   return (
-    <>
-      <svg aria-hidden="true" width="0" height="0" style={{ position: 'absolute' }}>
-        <filter id="hh-blue-wordmark" colorInterpolationFilters="sRGB">
+    <svg className="setup-brand-mark" role="img" aria-label="hi harness" viewBox="88 58 924 163">
+      <defs>
+        <filter
+          id="hh-blue-wordmark"
+          x="0"
+          y="0"
+          width="100%"
+          height="100%"
+          colorInterpolationFilters="sRGB"
+        >
           <feColorMatrix
             type="matrix"
             values="0 0 0 0 .16  0 0 0 0 .45  0 0 0 0 .94  -1.4 0 0 0 1.32"
           />
         </filter>
-      </svg>
-      <img className="setup-brand-mark" src="./hi-harness-wordmark.png" alt="hi harness" />
-    </>
+      </defs>
+      <image
+        href="./hi-harness-wordmark.png"
+        width="1100"
+        height="280"
+        filter="url(#hh-blue-wordmark)"
+      />
+    </svg>
   );
 }
 export function SetupProgress({ step, back }: { step: number; back?: (step: number) => void }) {

@@ -1,4 +1,5 @@
 export const zhCN = {
+  'setup.askName': '小嗨怎么称呼你？',
   'setup.skip': '跳过',
   'setup.permissionTitle': 'macOS 权限',
   'setup.disk': '完全磁盘访问',
@@ -2635,6 +2636,7 @@ export const zhCN = {
 export type MessageKey = keyof typeof zhCN;
 
 export const en = {
+  'setup.askName': 'What should I call you?',
   'setup.skip': 'Skip',
   'setup.permissionTitle': 'macOS permissions',
   'setup.disk': 'Full Disk Access',

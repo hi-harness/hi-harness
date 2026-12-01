@@ -2,14 +2,20 @@
   display: block;
   width: 120px;
   height: auto;
-  filter: url(#hh-blue-wordmark);
+  overflow: hidden;
 }
-.setup-progress {
-  gap: 6px;
-  flex-wrap: wrap;
+.onboarding .setup-progress {
+  width: 100%;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: clamp(3px, 0.6vw, 8px);
+  justify-content: space-between;
+  font-size: clamp(10px, 1.1vw, 12px);
 }
-.setup-progress i {
-  width: clamp(5px, 1vw, 18px);
+.onboarding .setup-progress i {
+  min-width: 0;
+  flex: 1 1 4px;
+  max-width: 14px;
 }
 .setup-progress span,
 .setup-progress button {
@@ -98,4 +104,29 @@
 .setup-followup-content footer .primary {
   width: 100%;
   min-height: 42px;
+}
+
+.onboarding:has(.setup-progress) {
+  position: relative;
+}
+.onboarding:has(.setup-progress) .login-language-settings {
+  position: absolute;
+  top: 20px;
+  right: clamp(12px, 4vw, 56px);
+}
+.onboarding .onboarding-panel:has(> .setup-progress) {
+  align-self: stretch;
+  padding-block: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  min-height: 0;
+}
+.onboarding .setup-progress {
+  flex-shrink: 0;
+  min-height: 22px;
+  margin-bottom: clamp(18px, 3vh, 30px);
+}
+.onboarding .setup-followup-scroll {
+  flex: 0 1 auto;
 }

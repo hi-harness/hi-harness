@@ -149,6 +149,14 @@ test('Pi can be selected when default model discovery is temporarily unavailable
   assert.equal(runtimes.sessions.length, 0);
   assert.equal((await bundle.conversations.main(owner)).runtimeProfileId, 'pi');
   await assert.rejects(bundle.chat.main(owner, 'codex'), { code: 'unavailable' });
+  const deferred = await bundle.chat.selectRuntime(owner, selected.conversationId, {
+    profileId: 'codex',
+    model: null,
+  });
+  assert.equal(deferred.profileId, 'codex');
+  assert.equal(deferred.model, undefined);
+  assert.equal(runtimes.sessions.length, 0);
+  assert.equal((await bundle.conversations.main(owner)).runtimeProfileId, 'codex');
 });
 
 test('Nest HTTP and WS project one durable queue through Runtime tools, approval and two serial runs', async (t) => {

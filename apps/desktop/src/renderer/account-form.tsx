@@ -276,3 +276,55 @@ export function AccountForm({
     </form>
   );
 }
+
+export function LocalNameForm({
+  submit,
+  onBusyChange,
+}: {
+  submit: (name: string) => Promise<void>;
+  onBusyChange?: (busy: boolean) => void;
+}) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  return (
+    <form
+      className="account-form login-form"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!name.trim() || busy) return;
+        setBusy(true);
+        onBusyChange?.(true);
+        setError('');
+        try {
+          await submit(name.trim());
+        } catch (e) {
+          setError(accountErrorText(e));
+        } finally {
+          setBusy(false);
+          onBusyChange?.(false);
+        }
+      }}
+    >
+      <div className="auth-title">
+        <h2>{t('setup.askName')}</h2>
+      </div>
+      <label>
+        {t('settings.accountForm.yourNickname')}
+        <input
+          name="displayName"
+          autoComplete="nickname"
+          required
+          maxLength={80}
+          value={name}
+          disabled={busy}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </label>
+      {error && <p role="alert">{error}</p>}
+      <button className="pill primary auth-submit" disabled={busy || !name.trim()}>
+        {t('settings.accountForm.next')}
+      </button>
+    </form>
+  );
+}
