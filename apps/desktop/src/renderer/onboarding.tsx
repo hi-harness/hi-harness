@@ -607,9 +607,9 @@ function AgentSelection({
                               </>
                             )}
                             {codexAction === 'local' && (
-                              <p role="status">{t('settings.codexAccount.applying')}</p>
+                              <p role="status">{t('settings.codexAccount.usingLocal')}</p>
                             )}
-                            {activeCodex?.detail && !missingCli && !showLogin && (
+                            {activeCodex?.state === 'failed' && activeCodex.detail && (
                               <p>{activeCodex.detail}</p>
                             )}
                             {missingCli && (

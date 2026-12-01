@@ -321,6 +321,7 @@ export const zhCN = {
   'settings.codexAccount.nextCliPath': '重启后使用的 CLI 路径',
   'settings.codexAccount.pendingRestart': '已检测到 CLI，重启后生效',
   'settings.codexAccount.account': 'Codex 账号',
+  'settings.codexAccount.usingLocal': '正在使用本机 Codex 账号…',
   'settings.codexAccount.applying': '正在更新登录状态，当前任务完成后生效。',
   'settings.codexAccount.windowsRestart':
     '账号变更已准备好。任务结束后，请从托盘退出并重新打开 HH。',
@@ -2973,6 +2974,7 @@ export const en = {
   'settings.codexAccount.nextCliPath': 'CLI path after restart',
   'settings.codexAccount.pendingRestart': 'CLI detected, restart to apply',
   'settings.codexAccount.account': 'Codex account',
+  'settings.codexAccount.usingLocal': 'Using your local Codex account…',
   'settings.codexAccount.applying': 'Updating sign-in after active tasks finish.',
   'settings.codexAccount.windowsRestart':
     'Account change is ready. After active tasks finish, quit HH from the tray and reopen it.',
