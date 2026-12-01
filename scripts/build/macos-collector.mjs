@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { resolve, join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { root } from '../dev/workspaces.mjs';
-import { distributionRoot } from '../dev/distribution.mjs';
+import { distribution, distributionRoot } from '../dev/distribution.mjs';
 import { nativeBuild, editionSource, nativeChannels } from './macos-distribution.mjs';
 import { petContentDigest, validatePetAtlas } from '@hh/plugin-sdk';
 import { readPackageAsset } from '@hh/fs';
@@ -11,6 +11,9 @@ import { createHash } from 'node:crypto';
 
 const [destination, identity, mode, devMode] = process.argv.slice(2);
 const development = mode === '--development';
+const collectorIdentifier =
+  (development ? 'dev.hh.runtime-development' : 'dev.hh.collector') +
+  (distribution.package === '@hh/distribution-public' ? '.public' : '');
 const devServer = devMode === '--dev-server';
 if (
   process.platform !== 'darwin' ||
@@ -108,7 +111,7 @@ await mkdir(join(contents, 'MacOS'), { recursive: true });
 await writeFile(
   join(contents, 'Info.plist'),
   `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>${development ? 'dev.hh.runtime-development' : 'dev.hh.collector'}</string><key>CFBundleName</key><string>hi harness Collector</string>
+<key>CFBundleIdentifier</key><string>${collectorIdentifier}</string><key>CFBundleName</key><string>hi harness Collector</string>
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/>
 <key>CFBundleIconFile</key><string>HH</string>

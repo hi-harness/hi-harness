@@ -7,6 +7,7 @@ import { openSqliteStorage } from '../packages/storage/dist/index.js';
 import { createRuntimeConversationService } from '../packages/conversations/dist/index.js';
 import { startGateway } from '../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../packages/client-sdk/dist/index.js';
+import { ChannelError } from '../packages/contracts/dist/index.js';
 
 const owner = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'default' },
@@ -124,6 +125,31 @@ function fakeRuntimes({ approvals = false, unknown = false } = {}) {
   };
   return runtimes;
 }
+
+test('Pi can be selected when default model discovery is temporarily unavailable', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  runtimes.list = () => [profile, { profileId: 'pi', kind: 'pi', hostId: 'local' }];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    async defaultModel() {
+      throw new ChannelError('unavailable');
+    },
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+
+  const selected = await bundle.chat.main(owner, 'pi');
+  assert.equal(selected.profileId, 'pi');
+  assert.equal(selected.model, undefined);
+  assert.equal(runtimes.sessions.length, 0);
+  assert.equal((await bundle.conversations.main(owner)).runtimeProfileId, 'pi');
+  await assert.rejects(bundle.chat.main(owner, 'codex'), { code: 'unavailable' });
+});
 
 test('Nest HTTP and WS project one durable queue through Runtime tools, approval and two serial runs', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });

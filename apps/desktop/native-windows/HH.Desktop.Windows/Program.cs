@@ -258,8 +258,7 @@ internal sealed class DesktopWindow : Window
             if (devTools is [var node, var hostEntry])
                 Codex = new WindowsCodex(petData, Path.Combine(petData, "resources"), node, hostEntry, RequireDevIdentity);
         }
-        profileFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            runtime == null ? "HH-Development" : "HH", "WebView2", profile);
+        profileFolder = Path.Combine(PrivateStorage.Root(runtime != null), "WebView2", profile);
         Title = "HH";
         ShowActivated = false;
         ShowInTaskbar = false;

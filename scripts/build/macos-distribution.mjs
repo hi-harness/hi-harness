@@ -29,3 +29,21 @@ for (const entry of composition.packages.filter((item) => item.manifest)) {
     throw Error('Invalid native channel contribution');
   nativeChannels.push({ id, source: join(directory, native.source), factory: native.factory });
 }
+
+export function macOSAppIdentity(distributionPackage, sit) {
+  if (distributionPackage === '@hh/distribution-public') {
+    const name = sit ? 'hiharness-sit' : 'hiharness';
+    return {
+      appName: name,
+      bundleIdentifier: sit ? 'dev.hh.desktop.public.sit' : 'dev.hh.desktop.public',
+      dataDirectoryName: name,
+      artifactPrefix: 'hiharness',
+    };
+  }
+  return {
+    appName: sit ? 'hi harness sit' : 'hi harness',
+    bundleIdentifier: sit ? 'dev.hh.desktop.sit' : 'dev.hh.desktop',
+    dataDirectoryName: sit ? 'HH SIT' : 'HH',
+    artifactPrefix: 'HH',
+  };
+}
