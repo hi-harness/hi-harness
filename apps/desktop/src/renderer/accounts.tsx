@@ -1,3 +1,4 @@
+import { SetupProgress, WelcomeStory } from './setup-frame.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
@@ -107,6 +108,17 @@ function SignInForm({
     );
   if (!welcome) return form;
   const language = <LanguageSettings login disabled={busy} />;
+  if (desktopBridge() && !presentation)
+    return (
+      <main className="onboarding onboarding-agent-select">
+        <WelcomeStory agentName={desktopAgentName()} />
+        <section className="onboarding-panel">
+          {language}
+          <SetupProgress step={1} />
+          {form}
+        </section>
+      </main>
+    );
   if (providers.some((p) => hasSetup(p.id)))
     return (
       <FirstLogin tools={language} name={desktopAgentName()}>
