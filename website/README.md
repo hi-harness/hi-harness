@@ -1,6 +1,6 @@
 # hi harness website
 
-The landing page is maintained in `index.html` with English and Simplified Chinese text in `copy.json`. The walkthrough uses bilingual copy in `demo.json` and the scene interactions in `assets/demo.js`. The illustrations, font and styles are in `assets/`. The homepage and docs share the product mark in `assets/brand.png`. Demo avatars and desktop companion illustrations use the poster, working and waiting frames from the [default companion](../plugins/pets/xiaohai/pet.json). The Inter font license is included in the stylesheet. The header controls in `controls/` are shared with both editions of the [documentation](../docs/README.md).
+The landing page is maintained in `index.html` with English and Simplified Chinese text in `copy.json`. The walkthrough uses bilingual copy in `demo.json` and the scene interactions in `assets/demo.js`. The illustrations, font and styles are in `assets/`. The homepage and docs share the product mark in `assets/brand.png`. The FAQ and README banners show Xiaohai waving. The demo uses a close-up avatar, and the desktop companion illustrations show Xiaohai working or resting. The Inter font license is included in the stylesheet. The header controls in `controls/` are shared with both editions of the [documentation](../docs/README.md).
 
 ## Interactive demo
 

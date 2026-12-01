@@ -1,6 +1,6 @@
 [English](README.md) · **简体中文**
 
-![hi harness：把推进交给小嗨，让工作回归创造。右侧是头顶亮着红灯的小嗨。](docs/assets/readme/hi-harness-zh.png)
+![hi harness：把推进交给小嗨，让工作回归创造。右侧的小嗨举手打招呼，头顶的绿芽开着一朵小黄花。](docs/assets/readme/hi-harness-zh.png)
 
 把 Codex、Pi 或 OpenClaw 变成你的个人助手，记住计划，帮你跟进下一步。
 
