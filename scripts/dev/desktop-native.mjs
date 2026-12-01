@@ -13,7 +13,7 @@ import {
   watchFiles,
   watchSources,
 } from './watch.mjs';
-import { editionSource } from '../build/macos-distribution.mjs';
+import { editionSource, nativeChannels } from '../build/macos-distribution.mjs';
 import { root } from './workspaces.mjs';
 import { distribution, distributionRoot } from './distribution.mjs';
 import { startMacApplication, assertMacApplicationStopped } from './macos-app.mjs';
@@ -49,10 +49,10 @@ const nativeSources = [
   'apps/desktop/native/DesktopAccounts.swift',
   'apps/desktop/native/DesktopSync.swift',
   'apps/desktop/native/DesktopLocation.swift',
+  'apps/desktop/native/DesktopCommand.swift',
   'apps/desktop/native/BundledRuntime.swift',
   'apps/desktop/native/RuntimeLog.swift',
   'apps/desktop/native/DesktopStorage.swift',
-  'apps/desktop/native/DingTalkConnector.swift',
   'apps/desktop/native/InstalledSetup.swift',
   'apps/desktop/native/DesktopUpdates.swift',
   'apps/desktop/native/EgoLiteInstaller.swift',
@@ -61,7 +61,8 @@ const nativeSources = [
   'scripts/build/macos-collector.mjs',
 ].map((path) => join(root, path));
 const catalogFile = join(distributionRoot, 'dist/plugin-catalog.json');
-nativeSources.push(catalogFile, editionSource);
+nativeSources.push(catalogFile, editionSource, ...nativeChannels.map((channel) => channel.source));
+nativeDirectories.push(...nativeChannels.map((channel) => dirname(channel.source)));
 nativeSources.push(...brandingSources);
 let vite;
 let compiler;
@@ -72,7 +73,7 @@ let stagedHash;
 let connection;
 let source;
 let stateDirectory;
-let dingtalkDirectory;
+let channelDirectories;
 let connectionDigest;
 let catalogDigest;
 let devEnvironmentSnapshotPath;
@@ -173,8 +174,11 @@ const loop = createRestartLoop({
     const ingestion = settings.ingestionFile
       ? JSON.parse(await readFile(settings.ingestionFile, 'utf8'))
       : {};
-    dingtalkDirectory =
-      ingestion.dingtalk && resolve(dirname(settings.ingestionFile), ingestion.dingtalk.directory);
+    channelDirectories = Object.fromEntries(
+      nativeChannels
+        .filter(({ id }) => ingestion[id]?.directory)
+        .map(({ id }) => [id, resolve(dirname(settings.ingestionFile), ingestion[id].directory)]),
+    );
     connectionDigest = createHash('sha256').update(text).digest('hex');
     const hash = createHash('sha256');
     for (const file of nativeSources) {
@@ -219,14 +223,15 @@ const loop = createRestartLoop({
       await writePrivateTextFile(hashFile, stagedHash);
     }
     await mkdir(stateDirectory, { recursive: true, mode: 0o700 });
-    if (dingtalkDirectory && dingtalkDirectory !== join(stateDirectory, 'dingtalk')) {
+    for (const [id, channelDirectory] of Object.entries(channelDirectories)) {
+      if (channelDirectory === join(stateDirectory, id)) continue;
       // 首次升级开发环境时沿用原生窗口已有的会话。
       try {
-        await access(dingtalkDirectory);
+        await access(channelDirectory);
       } catch (error) {
         if (error.code !== 'ENOENT') throw error;
         try {
-          await rename(join(stateDirectory, 'dingtalk'), dingtalkDirectory);
+          await rename(join(stateDirectory, id), channelDirectory);
         } catch (moveError) {
           if (moveError.code !== 'ENOENT') throw moveError;
         }
@@ -240,7 +245,7 @@ const loop = createRestartLoop({
         ...(connection.agentId === undefined ? {} : { agentId: connection.agentId }),
         ...source,
         devEnvironmentSnapshotPath,
-        ...(dingtalkDirectory ? { dingtalkDirectory } : {}),
+        channelDirectories,
         ...(codexIsolation ? { devCodexIsolation: codexIsolation } : {}),
         ...(devCodexStatus ? { devCodexStatus } : {}),
         queuePath: join(stateDirectory, 'queue.sqlite'),

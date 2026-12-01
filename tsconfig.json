@@ -101,6 +101,9 @@
       "path": "./plugins/channels/gmail"
     },
     {
+      "path": "./plugins/channels/composio"
+    },
+    {
       "path": "./plugins/channels/feishu"
     },
     {
@@ -144,6 +147,9 @@
     },
     {
       "path": "./plugins/channels/windows-notifications"
+    },
+    {
+      "path": "./distributions/local-host"
     }
   ]
 }

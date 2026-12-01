@@ -1,3 +1,4 @@
+import type { AuthorizationFlow } from '@hh/contracts';
 type NativeBridge = { postMessage(input: unknown): Promise<unknown> };
 type WindowsAction =
   | 'applyEmbeddingSettings'
@@ -100,6 +101,18 @@ export function companionContextBridge() {
       ? { postMessage: (data: unknown) => windowsRequest('companionContext', JSON.stringify(data)) }
       : undefined)
   );
+}
+
+/** InstalledTransport already opened hosted flows from the authenticated service response. */
+export async function openWindowsChannelAuthorization(pluginId: string, flow: AuthorizationFlow) {
+  if (installedWindows() && flow.hosted) return;
+  const action =
+    pluginId === 'feishu'
+      ? 'openFeishuAuthorization'
+      : pluginId === 'gmail'
+        ? 'openGmailAuthorization'
+        : 'openAccountAuthorization';
+  await windowsRequest(action, flow.authorizationUrl);
 }
 
 export function installedWindows() {

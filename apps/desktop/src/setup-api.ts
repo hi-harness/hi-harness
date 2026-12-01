@@ -65,6 +65,10 @@ export interface DesktopPresentation {
   }>;
   Connectors: ComponentType<{ host: DesktopSetupHost; name: string; back(): void; enter(): void }>;
   Cli: ComponentType<{ host: DesktopSetupHost; cli: CliState }>;
+  readCliStatus?(
+    client: Pick<DesktopClient, 'pluginRequest'>,
+    refresh: boolean,
+  ): Promise<NonNullable<CliState['status']>>;
   connectionFailure(item: ChannelConnectionView, busy: boolean, host: DesktopSetupHost): string;
   cliAttention(host: DesktopSetupHost): string;
 }

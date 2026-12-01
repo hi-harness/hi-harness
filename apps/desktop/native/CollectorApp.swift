@@ -1,11 +1,13 @@
 import AppKit
+import CryptoKit
 import Foundation
 import UserNotifications
 
 struct CollectorConfig: Decodable {
     let url: String; let token: String; let connectionId: String; let deviceId: String
     let queuePath: String; let statusPath: String; let controlPath: String
-    var dingtalkDirectory: String? = nil
+    var portableCollectorRoot: String? = nil
+    var channelDirectories: [String:String]? = nil
     let verification: Bool?
     let agentId: String?
     var devCodexIsolation: DevCodexIsolation? = nil
@@ -13,6 +15,20 @@ struct CollectorConfig: Decodable {
     #if HH_DESKTOP_DEV
     var devCodexStatus: DevCodexStatus? = nil
     #endif
+}
+
+extension RuntimeConnection {
+    func configuration(in directory: URL) throws -> CollectorConfig {
+        guard (connectionId == nil) == (deviceId == nil), deviceId?.isEmpty != true else { throw CollectorError.invalidConfig }
+        let (endpoint, local) = directories(in: directory)
+        let config = CollectorConfig(url: url, token: token, connectionId: connectionId ?? "client", deviceId: deviceId ?? "client",
+            queuePath: local.appendingPathComponent("queue.sqlite").path,
+            statusPath: local.appendingPathComponent("status.json").path,
+            controlPath: local.appendingPathComponent("control").path, portableCollectorRoot: endpoint.path, verification: nil, agentId: agentId)
+        try CollectorApp.validate(config)
+        try FileManager.default.createDirectory(at: local, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return config
+    }
 }
 
 #if HH_DESKTOP_DEV
@@ -25,10 +41,10 @@ struct DevCodexStatus: Decodable {
 
     @MainActor private func run(_ command: String, directory: URL, input: Data, timeout: Int = 40, onLine: (@MainActor (String) -> Void)? = nil) async throws -> Data {
         let resources = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources")
-        var env = BundledRuntime.commandEnvironment(resources: resources, shellPath: searchPath)
+        var env = DesktopCommand.commandEnvironment(resources: resources, shellPath: searchPath)
         env["PATH"] = searchPath
         env["CODEX_HOME"] = codexHome
-        let result = try await BundledRuntime.command(node, [host, command, directory.path, resources.path],
+        let result = try await DesktopCommand.command(node, [host, command, directory.path, resources.path],
             env: env, input: input, mergeError: false, timeoutSeconds: timeout, onOutputLine: onLine)
         guard result.code == 0 else {
             if command == "dev-codex-cli-update" { throw HarnessSetupError.codexUpdate(result.output) }
@@ -194,7 +210,9 @@ struct Receipt: Decodable { let eventId: String; let status: String }
 @main struct CollectorApp {
     @MainActor static var petAppLink: DesktopPetAppLink?
     @MainActor static var desktop: DesktopWindow?
+    #if !HH_STANDALONE_CLIENT
     @MainActor static var installed: InstalledApplication?
+    #endif
     @MainActor static var companionPreview: DesktopCompanion?
     @MainActor private static var startupInstant: ContinuousClock.Instant?
     @MainActor static func takeStartupReadyTime() -> Int? {
@@ -234,7 +252,9 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         }
         let arguments = DesktopDevelopmentLaunch.restore(CommandLine.arguments, bundlePath: Bundle.main.bundleURL.path)
         let index = arguments.firstIndex(of: "--config")
-        if index == nil, let resources = Bundle.main.resourceURL,
+        let connectionIndex = arguments.firstIndex(of: "--connection")
+        #if !HH_STANDALONE_CLIENT
+        if index == nil && connectionIndex == nil, let resources = Bundle.main.resourceURL,
            FileManager.default.fileExists(atPath: resources.appendingPathComponent("app/dist/desktop.js").path) {
             let override = CommandLine.arguments.firstIndex(of: "--data-directory").flatMap { CommandLine.arguments.count > $0 + 1 ? CommandLine.arguments[$0 + 1] : nil }
             guard let name = Bundle.main.object(forInfoDictionaryKey: "HHDataDirectoryName") as? String, !name.isEmpty else {
@@ -247,17 +267,53 @@ struct Receipt: Decodable { let eventId: String; let status: String }
             let controller = InstalledApplication(resources: resources, directory: directory); installed = controller
             controller.launch(); app.run(); return
         }
-        app.setActivationPolicy(.accessory)
-        let configPath = index.flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil } ?? UserDefaults.standard.string(forKey: "desktopConfigPath")
-        guard let configPath else {
-            let alert = NSAlert(); alert.messageText = DesktopLanguage.text("hi harness 尚未配置", "hi harness setup required"); alert.informativeText = DesktopLanguage.text("请先按启动说明配置本地服务，并使用 desktop 启动命令打开应用。", "Configure the local service using the setup instructions, then open hi harness with the desktop launch command."); alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close")); alert.runModal(); return
+        #endif
+        let explicitConnection = connectionIndex.flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
+        let legacyConfig = index.flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
+        var descriptor = explicitConnection ?? UserDefaults.standard.string(forKey: "runtimeConnectionFile")
+        var configPath = legacyConfig ?? UserDefaults.standard.string(forKey: "desktopConfigPath")
+        if legacyConfig == nil && (descriptor != nil || configPath == nil) {
+            app.setActivationPolicy(.regular)
+            if descriptor == nil {
+                let panel = NSOpenPanel()
+                panel.prompt = DesktopLanguage.text("连接", "Connect")
+                panel.message = DesktopLanguage.text("选择 Runtime 发行提供的连接文件。", "Choose the connection file for your Runtime service.")
+                panel.canChooseDirectories = false
+                guard panel.runModal() == .OK, let file = panel.url else { return }
+                descriptor = file.path
+            }
+            configPath = descriptor
+        } else {
+            descriptor = nil
+            app.setActivationPolicy(.accessory)
         }
+        guard let configPath else { return }
+        let connectionFile = descriptor != nil
         let chatOnly = arguments.contains("--chat-only")
-        let showUI = chatOnly || arguments.contains("--ui") || index == nil
+        let showUI = connectionFile || chatOnly || arguments.contains("--ui") || index == nil
         Task {
             var loaded: CollectorConfig?
             do {
-                let config = try JSONDecoder().decode(CollectorConfig.self, from: Data(contentsOf: URL(fileURLWithPath: configPath)))
+                let data = try Data(contentsOf: URL(fileURLWithPath: configPath))
+                let config: CollectorConfig
+                var capture = !chatOnly
+                if connectionFile {
+                    let connection = try JSONDecoder().decode(RuntimeConnection.self, from: data)
+                    let override = arguments.firstIndex(of: "--data-directory").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
+                    let defaults = UserDefaults.standard
+                    let savedDirectory = defaults.string(forKey: "runtimeConnectionFile") == configPath
+                        ? defaults.string(forKey: "runtimeConnectionDirectory") : nil
+                    let selectedDirectory = override ?? savedDirectory
+                    if let selectedDirectory, !selectedDirectory.hasPrefix("/") { throw CollectorError.invalidConfig }
+                    let appData = Bundle.main.object(forInfoDictionaryKey: "HHDataDirectoryName") as? String ?? "HH Desktop"
+                    let directory = selectedDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
+                        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(appData)/connections")
+                    config = try connection.configuration(in: directory)
+                    defaults.set(selectedDirectory, forKey: "runtimeConnectionDirectory")
+                    capture = capture && connection.connectionId != nil
+                } else {
+                    config = try JSONDecoder().decode(CollectorConfig.self, from: data)
+                }
                 loaded = config
                 try validate(config)
                 let location = try DesktopLocation(arguments: arguments)
@@ -265,8 +321,8 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                     if let file = config.devEnvironmentSnapshotPath {
                         DeviceEnvironmentSnapshot.publish(to: URL(fileURLWithPath: file))
                     }
-                    UserDefaults.standard.set(configPath, forKey: "desktopConfigPath")
-                    let window = DesktopWindow(config: config, location: location, initialPage: chatOnly ? "chat" : "connections", collectNotifications: !chatOnly); desktop = window
+                    UserDefaults.standard.set(configPath, forKey: connectionFile ? "runtimeConnectionFile" : "desktopConfigPath")
+                    let window = DesktopWindow(config: config, location: location, initialPage: chatOnly || connectionFile ? "chat" : "connections", collectNotifications: capture); desktop = window
                     #if HH_DESKTOP_DEV
                     let storagePath = arguments.firstIndex(of: "--data-directory").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
                     if let storagePath, storagePath.hasPrefix("/") {
@@ -336,7 +392,10 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         }
     }
     static func validate(_ config: CollectorConfig) throws {
-        guard let url = URL(string: config.url), url.scheme == "http", ["127.0.0.1", "::1", "[::1]"].contains(url.host ?? ""), url.user == nil, url.password == nil, config.token.count >= 16,
+        guard let url = URL(string: config.url), let host = url.host, !host.isEmpty,
+              url.scheme == "https" || (url.scheme == "http" && ["127.0.0.1", "::1", "[::1]"].contains(host)),
+              url.path.isEmpty, url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
+              config.token.count >= 16, config.token.rangeOfCharacter(from: .controlCharacters) == nil,
               config.connectionId.range(of: "^[a-zA-Z0-9_-]{1,100}$", options: .regularExpression) != nil else { throw CollectorError.invalidConfig }
         if let agentId = config.agentId, agentId.range(of: "^[a-zA-Z0-9_.:-]{1,160}$", options: .regularExpression) == nil { throw CollectorError.invalidConfig }
     }

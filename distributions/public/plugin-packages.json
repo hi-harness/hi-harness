@@ -24,6 +24,11 @@
       "manifest": "manifest"
     },
     {
+      "module": "@hh/channel-composio",
+      "export": "channelPlugin",
+      "manifest": "manifest"
+    },
+    {
       "module": "@hh/channel-feishu",
       "export": "channelPlugin",
       "manifest": "manifest"
@@ -56,6 +61,11 @@
     },
     {
       "kind": "pet",
+      "module": "@hh/pet-xiaohai",
+      "manifestExport": "./manifest"
+    },
+    {
+      "kind": "pet",
       "module": "@hh/pet-blue-cat",
       "manifestExport": "./manifest"
     },
@@ -72,11 +82,6 @@
     {
       "module": "@hh/decision-openai",
       "export": "decisionPlugin"
-    },
-    {
-      "kind": "pet",
-      "module": "@hh/pet-xiaohai",
-      "manifestExport": "./manifest"
     },
     {
       "module": "@hh/channel-feishu",

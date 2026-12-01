@@ -35,6 +35,13 @@
       },
       "contributions": [
         {
+          "id": "accounts",
+          "label": "钉钉账号",
+          "kind": "slot",
+          "target": "connections.manage.dingtalk",
+          "mode": "append"
+        },
+        {
           "id": "subscriptions",
           "label": "事件订阅",
           "labels": {
@@ -57,6 +64,11 @@
           "order": 20
         }
       ]
+    },
+    "macOS": {
+      "source": "native/DingTalkConnector.swift",
+      "factory": "dingTalkChannelActions",
+      "pluginId": "dingtalk"
     }
   }
 }

@@ -149,6 +149,7 @@ test(
         profiles: [
           {
             profileId: 'codex',
+            requireConnection: true,
             kind: 'codex',
             cwd: root,
             codexHome: root,
@@ -201,7 +202,7 @@ test(
     assembled = await assembleRuntime(storage, owner, runtimeFile, {
       storage,
       sharedProfiles: true,
-      desktopDefaultCodex: true,
+      backgroundSubagentRecovery: true,
       conversationModelUpgrade: {
         id: 'fixture-upgrade',
         matches: (model) => model.id === 'legacy-model',
@@ -692,6 +693,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
         profiles: [
           {
             profileId: 'codex',
+            requireConnection: true,
             kind: 'codex',
             cwd: root,
             codexHome: root,
@@ -721,7 +723,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     assembled = await assembleRuntime(storage, owner, runtimeFile, {
       storage,
       sharedProfiles: true,
-      desktopDefaultCodex: true,
+      backgroundSubagentRecovery: true,
     });
     gateway = await startGateway(
       { host: '127.0.0.1', port: 0 },

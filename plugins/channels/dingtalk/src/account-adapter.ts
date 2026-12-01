@@ -104,6 +104,7 @@ export function accountAdapter(
   env: NodeJS.ProcessEnv,
   identity: DingTalkAccount,
 ): ChannelAdapter & {
+  enabledSubscriptions(): { id: string; label: string }[];
   canSend(): boolean;
   findRecipient(name: string, friendsOnly: boolean): Promise<Recipient>;
   senderOpenId(): Promise<string | undefined>;
@@ -578,6 +579,10 @@ export function accountAdapter(
     return change;
   }
   return {
+    enabledSubscriptions: () =>
+      optionsFor('subscriptions', prefs).flatMap((group) =>
+        group.options.filter((o) => o.enabled).map((o) => ({ id: o.id, label: o.label[0]! })),
+      ),
     canSend: () => prefs.permissions.dingtalk_chat_send !== false,
     async findRecipient(name, friendsOnly) {
       requirePermission('dingtalk_chat_send');

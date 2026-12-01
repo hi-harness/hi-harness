@@ -95,3 +95,11 @@ Prompt transform 可以返回字符串，或 {text,memoryRecall}。memoryRecall 
 `PluginHostContext.outputs.register` 在 tools:register 授权下登记带插件命名空间的输出适配器。Host.outputs(context) 只返回当前作用域已启用的渠道，执行与授权检查进入原插件调用上下文；禁用后已取得的适配器也立即失效。登记不授予任何目的地发送权限，适配器必须核验宿主绑定。
 
 Event 队列元数据查询只选择宿主运行账本候选，inbox 条目沿读取拦截过滤；真正冻结或交付前，完整 Event/Delivery 仍通过 wrapped.get 的现有读取拦截，不通过元数据接口取得或绕过正文。
+
+## Channel 应用与连接
+
+插件的 deployment 负责目录发现和绑定。applications 按当前身份和搜索词返回 Application 描述，每个描述使用插件内稳定的 applicationId；宿主只持久化用户创建的 Connection。bind 可在离线状态重建连接注册项。单应用插件可以使用 singleApplication 复用既有采集、账号和授权实现。没有部署参数的插件可声明 configurationOptional，安装后就会出现在应用入口。
+
+连接适配器通过 discover 按需返回工具和可订阅的事件，精确查询返回参数说明。invokeTool 执行当前连接的操作；settings 和 configure 展示及管理订阅。插件可继续通过详情插槽提供专用界面。外部事件进入原有 publish 和关注处理链路。
+
+ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，模型通过 `connections_discover` 和 `connections_execute` 使用该连接的工具。声明 `direct` 时，模型直接使用插件声明的静态工具，并通过 `connectionId` 选择账号。两种模式都可通过 `connections_subscribe` 管理适配器支持的订阅。

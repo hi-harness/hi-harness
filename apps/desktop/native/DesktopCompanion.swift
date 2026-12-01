@@ -283,7 +283,7 @@ private final class CompanionSpeechPanel: NSPanel {
         let current = generation
         socketOpen = true
         var url = URLComponents(url: CollectorApp.request(config, "/v1/sync").url!, resolvingAgainstBaseURL: false)!
-        url.scheme = "ws"
+        url.scheme = url.scheme == "https" ? "wss" : "ws"
         sync.open(id: current.uuidString, url: url.url!, token: credential.token, agentId: credential.agentId, cursor: cursor) { [weak self] event in
             guard let self, self.generation == current else { return }
             if event["type"] as? String == "close" { self.connection = "offline"; self.scheduleReconnect(); return }

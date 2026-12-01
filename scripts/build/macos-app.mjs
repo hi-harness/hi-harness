@@ -6,21 +6,21 @@ import {
   readFile,
   readdir,
   rename,
-  rm,
   realpath,
   lstat,
   symlink,
-  unlink,
   writeFile,
 } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { desktopConfigRoot, distribution, distributionRoot } from '../dev/distribution.mjs';
 import { releasePolicy } from './release-policy.mjs';
-import { auditDistribution } from './audit-distribution.mjs';
 import { auditBundleCredentials } from './audit-bundle-credentials.mjs';
 import { root } from '../dev/workspaces.mjs';
 import { dedupePackagedResources } from './dedupe-packaged-resources.mjs';
+import { installLocalHost } from './local-host.mjs';
+import { auditDistribution } from './audit-distribution.mjs';
+import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
 import { signMacOSCode } from './macos-sign.mjs';
 import { macOSAppIdentity, nativeBuild } from './macos-distribution.mjs';
 
@@ -33,9 +33,8 @@ const signingKeychain =
 if (identity !== '-' && !/^Developer ID Application: .+ \([A-Z0-9]{10}\)$/.test(identity))
   throw new Error('Use the full Developer ID Application identity, including its Team ID');
 const sourceConfig = resolve(args[2] ?? join(desktopConfigRoot, 'desktop-bundle.json'));
-const releaseConfig = JSON.parse(
-  await readFile(resolve(args[3] ?? join(desktopConfigRoot, 'desktop-release.json')), 'utf8'),
-);
+const releaseFile = resolve(args[3] ?? join(desktopConfigRoot, 'desktop-release.json'));
+const releaseConfig = JSON.parse(await readFile(releaseFile, 'utf8'));
 const { version, build, testVersion, previewVersion } = releaseConfig;
 if (
   previewVersion !== undefined &&
@@ -124,7 +123,6 @@ if (
     .some((line) => line.trim() && !/^\s*\/(usr\/lib|System\/Library)\//.test(line))
 )
   throw new Error('Node has non-system dylibs; use an official standalone Node distribution');
-const license = await readFile(join(dirname(dirname(node)), 'LICENSE'));
 await mkdir(output, { recursive: true });
 // pnpm's legacy deploy resolves executable links relative to the workspace.
 // Keep its staging directory inside the checkout, even for an external DMG output path.
@@ -134,59 +132,23 @@ const stage = await mkdtemp(join(buildRoot, 'build-'));
 const app = join(stage, appName + '.app');
 const contents = join(app, 'Contents');
 const resources = join(contents, 'Resources');
-run('pnpm', ['clean']);
-run('pnpm', ['build'], { env: { ...process.env, HH_PACKAGED_DESKTOP_VERSION: displayVersion } });
-run(process.execPath, [join(root, 'scripts/build/macos-collector.mjs'), app, '-', '--development']);
-await writeFile(
-  join(resources, 'release-config.json'),
-  JSON.stringify(releaseConfig, null, 2) + '\n',
+run(process.execPath, ['scripts/build/desktop.mjs', app, '-', '--with-local-host'], {
+  env: { ...process.env, HH_PACKAGED_DESKTOP_VERSION: displayVersion },
+});
+const assembledRuntime = join(stage, 'runtime');
+run(process.execPath, ['scripts/build/runtime.mjs', assembledRuntime, releaseFile]);
+for (const name of await readdir(assembledRuntime))
+  await rename(join(assembledRuntime, name), join(resources, name));
+const runtimeProduct = join(resources, 'app');
+run('pnpm', ['exec', 'tsc', '-b', 'distributions/local-host']);
+const additionalPackages = await installLocalHost(runtimeProduct);
+console.info(
+  'Excluded dependency development files:',
+  await trimPackagedDependencies(join(runtimeProduct, 'node_modules')),
 );
-run(process.execPath, [
-  join(root, 'apps/runtime-service/scripts/build-plugins.mjs'),
-  join(resources, 'harness-plugins'),
-  '--entries-only',
-]);
-run(process.execPath, [
-  join(distributionRoot, 'dist/desktop.js'),
-  'bundle',
-  sourceConfig,
-  resources,
-]);
-await mkdir(join(resources, 'bin'), { recursive: true });
-await cp(node, join(resources, 'bin/node'));
-const toolInfo = await nativeBuild?.bundleTools({ root, resources, node });
-await writeFile(join(resources, 'Node-LICENSE.txt'), license);
-// Deploy the same selected SDK that a standalone consumer would install.
-const adapterDirectory = join(stage, 'harness-adapter');
-run(node, ['scripts/build/harness-adapter.mjs', '--output', adapterDirectory]);
-run(
-  'pnpm',
-  [
-    '--filter',
-    distribution.package,
-    'deploy',
-    '--prod',
-    '--legacy',
-    '--config.pnpmfile=scripts/build/deploy-adapter.cjs',
-    // Keep identical files shared across pnpm peer variants in the production deployment.
-    '--config.package-import-method=hardlink',
-    join(resources, 'app'),
-  ],
-  { env: { ...process.env, HH_DEPLOY_ADAPTER_DIRECTORY: adapterDirectory } },
-);
-// Copy into a private tree before signing, retaining only hard links within the bundle.
-const deployedSnapshot = join(stage, 'production-app');
-run('/usr/bin/ditto', [join(resources, 'app'), deployedSnapshot]);
-await rm(join(resources, 'app'), { recursive: true });
-await rename(deployedSnapshot, join(resources, 'app'));
-// Legacy deploy leaves the deploying package's self-link pointing at the checkout.
-// Redirect only that known link; the audit below rejects every other escaping link.
-const selfLink = join(resources, 'app/node_modules/.pnpm/node_modules', distribution.package);
-if (!(await lstat(selfLink)).isSymbolicLink()) throw new Error('Unexpected distribution self-link');
-await unlink(selfLink);
-await symlink(relative(dirname(selfLink), join(resources, 'app')), selfLink);
-await nativeBuild?.configureDeployment(join(resources, 'app'), version);
-console.info(await auditDistribution(join(resources, 'app'), { excludeOfflineEmbedding: true }));
+await auditDistribution(runtimeProduct, { additionalPackages, excludeOfflineEmbedding: true });
+run(node, [join(runtimeProduct, 'dist/desktop.js'), 'bundle', sourceConfig, resources]);
+const toolInfo = JSON.parse(await readFile(join(resources, 'build-info.json'), 'utf8'));
 
 await writeFile(
   join(contents, 'Info.plist'),
@@ -213,12 +175,11 @@ await writeFile(
   JSON.stringify(
     {
       ...buildInfo,
+      ...toolInfo,
       version: displayVersion,
       bundleIdentifier,
       architecture: 'arm64',
       node: process.version,
-      codex: null,
-      ...toolInfo,
     },
     null,
     2,

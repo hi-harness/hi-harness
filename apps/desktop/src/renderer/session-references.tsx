@@ -9,10 +9,8 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
-  type Dispatch,
   type KeyboardEvent,
   type RefObject,
-  type SetStateAction,
 } from 'react';
 import type {
   MessageReference,
@@ -39,16 +37,21 @@ type ReferenceRequest = Parameters<typeof client.prepareReference>[0];
 const referenceLimit = 4;
 
 export function useSessionReferences(
+  conversationId: string | undefined,
   draft: string,
-  setDraft: Dispatch<SetStateAction<string>>,
+  setDraft: (text: string) => void,
+  storedReferences: PreparedSessionReference[],
+  setReferences: (
+    update: (previous: PreparedSessionReference[]) => PreparedSessionReference[],
+  ) => void,
   input: RefObject<ReferenceComposerHandle | null>,
   prefix: string,
   disabled: boolean,
   onChooseFiles: () => void,
+  onPrepare: () => void,
 ) {
   const [sources, setSources] = useState<SessionReferenceSource[]>([]);
   const [preview, setPreview] = useState<MessageReference>();
-  const [storedReferences, setReferences] = useState<PreparedSessionReference[]>([]);
   const references = orderedReferences(draft, storedReferences);
   const [menu, setMenu] = useState<Mention>();
   const [library, setLibrary] = useState<{ label: string; position: Mention; draft: string }>();
@@ -72,6 +75,10 @@ export function useSessionReferences(
     void loadReferencePages(value.filter(isSearchableReferenceSource), '', readSessions);
   }
   const live = useRef(true);
+  const sessionVersion = useRef(0);
+  function isCurrentSession(version: number) {
+    return live.current && sessionVersion.current === version;
+  }
   const preparation = useRef(0);
   const currentDraft = useRef(draft);
   currentDraft.current = draft;
@@ -143,14 +150,21 @@ export function useSessionReferences(
     sourceRequest.current = request;
     return request;
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     live.current = true;
+    sessionVersion.current++;
+    pendingCaret.current = undefined;
+    setPreparing(false);
+    setMenu(undefined);
+    setLibrary(undefined);
+    setPreview(undefined);
+    setError('');
     return () => {
       live.current = false;
       generation.current++;
       preparation.current++;
     };
-  }, []);
+  }, [conversationId]);
   useEffect(() => {
     const version = ++generation.current;
     const query = menu?.query.trim() ?? '';
@@ -202,7 +216,10 @@ export function useSessionReferences(
       setError(t('desktop.sessionReferences.limit'));
       return false;
     }
+    onPrepare();
+    const session = sessionVersion.current;
     const version = ++preparation.current;
+    const current = () => isCurrentSession(session) && version === preparation.current;
     const before = currentDraft.current;
     const position = replace ?? {
       start: input.current?.selectionStart ?? before.length,
@@ -212,8 +229,7 @@ export function useSessionReferences(
     setError('');
     try {
       const results = await Promise.all(values.map((value) => client.prepareReference(value)));
-      if (!live.current || version !== preparation.current || currentDraft.current !== before)
-        return false;
+      if (!current() || currentDraft.current !== before) return false;
       const unique = [...new Map(results.map((ref) => [ref.id, ref])).values()];
       const additions = deduplicate
         ? unique.filter((ref) => !references.some((existing) => existing.id === ref.id))
@@ -228,12 +244,12 @@ export function useSessionReferences(
       setLibrary(undefined);
       return true;
     } catch {
-      if (live.current && version === preparation.current) {
+      if (current()) {
         setError(t('desktop.sessionReferences.loadFailed'));
         return false;
       }
     } finally {
-      if (live.current && version === preparation.current) setPreparing(false);
+      if (current()) setPreparing(false);
     }
   }
   const prepare = (value: ReferenceRequest, replace = menu) =>
@@ -291,6 +307,7 @@ export function useSessionReferences(
     const url = referencePasteUrl(draft, pasted, start, end);
     if (!url) return;
     if (disabled) return;
+    const session = sessionVersion.current;
     const source = sources.find((item) => item.urlOrigins?.includes(url.origin));
     if (!source) {
       if (sourceResult.current) return;
@@ -299,14 +316,15 @@ export function useSessionReferences(
       replaceDraft(plain, start + pasted.length);
       setMenu(undefined);
       void loadSources().then((available) => {
-        if (!live.current || currentDraft.current !== plain) return;
+        if (!isCurrentSession(session) || currentDraft.current !== plain) return;
         const match = available.find((item) => item.urlOrigins?.includes(url.origin));
         if (match)
           void prepare(
             { sourceId: match.id, url: url.text },
             { start: mention?.start ?? start, end: start + pasted.length, query: '' },
           ).then((prepared) => {
-            if (!prepared && live.current && currentDraft.current === plain) setError('');
+            if (!prepared && isCurrentSession(session) && currentDraft.current === plain)
+              setError('');
           });
       });
       return;
@@ -315,7 +333,8 @@ export function useSessionReferences(
     const before = currentDraft.current;
     void prepare({ sourceId: source.id, url: url.text }, mention ?? { start, end, query: '' }).then(
       (prepared) => {
-        if (prepared !== false || !live.current || currentDraft.current !== before) return;
+        if (prepared !== false || !isCurrentSession(session) || currentDraft.current !== before)
+          return;
         const next = before.slice(0, start) + pasted + before.slice(end);
         replaceDraft(next, start + pasted.length);
         setMenu(undefined);
@@ -532,11 +551,12 @@ export function useSessionReferences(
       pendingCaret.current = undefined;
       preparation.current++;
       setPreparing(false);
-      setReferences([]);
+      setReferences(() => []);
       setMenu(undefined);
       setLibrary(undefined);
       setError('');
     },
+    closePicker: () => setMenu(undefined),
     openPicker: () => {
       if (menu) {
         input.current?.focus();

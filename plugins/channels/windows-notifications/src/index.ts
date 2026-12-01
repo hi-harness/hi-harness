@@ -1,3 +1,4 @@
+import { singleApplication } from '@hh/plugin-sdk';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { ChannelError, type PluginManifest } from '@hh/contracts';
@@ -129,13 +130,13 @@ export const channelPlugin: ChannelPluginFactory = {
   },
   async configure(value) {
     const config = configSchema.parse(value);
-    return {
+    return singleApplication({
       registration: {
         connectionId: config.connectionId,
         enabledByDefault: false,
         plugin: createWindowsChannel(config),
       },
       async close() {},
-    };
+    });
   },
 };

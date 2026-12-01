@@ -48,10 +48,9 @@ const contracts = isolated
     });
 if (args.includes('--compile')) {
   const result = spawnSync(
-    'pnpm',
+    process.execPath,
     [
-      'exec',
-      'tsc',
+      join(root, 'node_modules/typescript/bin/tsc'),
       '--build',
       ...contracts.map((item) => item.workspace.directory),
       '--pretty',

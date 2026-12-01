@@ -43,6 +43,7 @@
     "@hh/identity": "workspace:*",
     "@hh/diagnostics": "workspace:*",
     "@hh/memory": "workspace:*",
-    "@hh/model-usage": "workspace:*"
+    "@hh/model-usage": "workspace:*",
+    "@hh/fs": "workspace:*"
   }
 }

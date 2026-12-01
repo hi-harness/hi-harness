@@ -1,3 +1,4 @@
+import { singleApplication } from '@hh/plugin-sdk';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
 import type { ChannelPluginFactory } from '@hh/plugin-sdk';
@@ -18,13 +19,13 @@ export const channelPlugin: ChannelPluginFactory = {
   },
   async configure(value) {
     const config = schema.parse(value);
-    return {
+    return singleApplication({
       registration: {
         connectionId: config.connectionId,
         enabledByDefault: config.enabledByDefault,
         plugin: createMacosChannel(config),
       },
       async close() {},
-    };
+    });
   },
 };

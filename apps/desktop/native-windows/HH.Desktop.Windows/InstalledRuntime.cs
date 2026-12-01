@@ -42,8 +42,19 @@ internal sealed partial class InstalledRuntime : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
 
-    internal InstalledRuntime(string data, RuntimeLog log)
+    private readonly string? descriptor;
+    private readonly string? descriptorHash;
+    internal bool OwnsLocalRuntime => descriptor == null;
+    internal string? PairedDevice { get; private set; }
+    internal string? PairedConnection { get; private set; }
+    internal InstalledRuntime(string data, RuntimeLog log, string? descriptor, string? descriptorHash, JsonElement? connection)
     {
+        this.descriptor = descriptor;
+        this.descriptorHash = descriptorHash;
+        if (connection is JsonElement selected) {
+            if (selected.TryGetProperty("deviceId", out var device)) PairedDevice = device.GetString();
+            if (selected.TryGetProperty("connectionId", out var binding)) PairedConnection = binding.GetString();
+        }
         Data = data;
         Log = log;
         var preference = Path.Combine(Data, "desktop-language");
@@ -132,7 +143,10 @@ internal sealed partial class InstalledRuntime : IDisposable
         start.Environment["HH_WINDOWS_PIPE_KEY"] = Key;
         start.ArgumentList.Add("--import");
         start.ArgumentList.Add(new Uri(Path.Combine(Resources, "worker-gate.mjs")).AbsoluteUri);
-        foreach (var arg in new[] { Path.Combine(Resources, "installed-entry.mjs"), Data, Resources, pipe })
+        var entryArgs = descriptor == null
+            ? new[] { Path.Combine(Resources, "installed-entry.mjs"), Data, Resources, pipe }
+            : new[] { Path.Combine(Resources, "client-entry.mjs"), Data, pipe, descriptor, descriptorHash! };
+        foreach (var arg in entryArgs)
             start.ArgumentList.Add(arg);
         service = Process.Start(start) ?? throw new IOException("runtime_start_failed");
         service.ErrorDataReceived += (_, entry) => { if (entry.Data != null) Log.Write(entry.Data); };
@@ -148,7 +162,17 @@ internal sealed partial class InstalledRuntime : IDisposable
             Log.Event("runtime.invalid_ready_response");
             throw new IOException("runtime_not_ready");
         }
+        if (OwnsLocalRuntime) {
+            using var config = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Data, "ingestion.json")));
+            var windows = config.RootElement.GetProperty("windows");
+            PairedDevice = windows.GetProperty("deviceId").GetString();
+            PairedConnection = windows.TryGetProperty("connectionId", out var id) ? id.GetString() : "windows-local";
+        }
         Log.Event("runtime.ready");
+        if (descriptor != null) {
+            var preferences = PrivateStorage.PrepareWorkspace("desktop-connections", installed: true);
+            File.WriteAllText(Path.Combine(preferences, "last-connection"), descriptor);
+        }
         sessionFile = Path.Combine(Data, "account-" + ready[6..] + ".dpapi");
         if (File.Exists(sessionFile))
         {
@@ -159,7 +183,7 @@ internal sealed partial class InstalledRuntime : IDisposable
     }
 
     internal Task ApplyCodex(bool repair) => SendWorkerCommand(repair ? "{\"kind\":\"apply_codex_cli\",\"repair\":true}" : "{\"kind\":\"apply_codex_cli\",\"repair\":false}");
-    internal Task ApplyEmbedding() => SendWorkerCommand("{\"kind\":\"apply_embedding_settings\"}");
+    internal Task ApplyEmbedding() => !OwnsLocalRuntime ? Task.FromException(new InvalidOperationException("unavailable")) : SendWorkerCommand("{\"kind\":\"apply_embedding_settings\"}");
     private Task SendWorkerCommand(string command)
     {
         lock (inputLock) {

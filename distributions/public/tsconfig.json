@@ -43,6 +43,12 @@
     },
     {
       "path": "../../plugins/channels/windows-notifications"
+    },
+    {
+      "path": "../../plugins/channels/composio"
+    },
+    {
+      "path": "../local-host"
     }
   ]
 }

@@ -1,38 +1,41 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { desktopIdentity } from './account-client.js';
 import { t } from './locale.js';
 import { IconButton } from './components.js';
 import type { CodexCliStatus } from './harness-settings.js';
 import './codex-account.css';
 
-export function CodexLocalAccountChoice({
+export function CodexAccountButtons({
+  local,
+  signedIn,
+  localKey,
   disabled,
-  onUseLocal,
-  onBrowserSignIn,
-  onCancel,
+  onLocal,
+  onBrowser,
 }: {
+  local: boolean;
+  signedIn: boolean;
+  localKey: string | undefined;
   disabled: boolean;
-  onUseLocal(): void;
-  onBrowserSignIn(): void;
-  onCancel?(): void;
+  onLocal(key: string): void;
+  onBrowser(): void;
 }) {
   return (
-    <div className="cr-prompt">
-      <strong>{t('settings.codexAccount.useLocalQuestion')}</strong>
-      <p>{t('settings.codexAccount.useLocalNote')}</p>
-      <div className="cr-actions">
-        <button className="cr-button emph" disabled={disabled} onClick={onUseLocal}>
-          {t('settings.codexAccount.useLocal')}
-        </button>
-        <button className="cr-button" disabled={disabled} onClick={onBrowserSignIn}>
-          {t('settings.codexAccount.browserSignIn')}
-        </button>
-        {onCancel && (
-          <button className="cr-link" onClick={onCancel}>
-            {t('settings.codexAccount.cancel')}
-          </button>
+    <div className="cr-actions">
+      <button
+        className="cr-button"
+        disabled={disabled || local || !localKey}
+        onClick={() => localKey && onLocal(localKey)}
+      >
+        {t(local ? 'settings.onboarding.usingLocalAccount' : 'settings.codexAccount.useLocal')}
+      </button>
+      <button className="cr-button" disabled={disabled || (signedIn && !local)} onClick={onBrowser}>
+        {t(
+          signedIn && !local
+            ? 'settings.onboarding.otherAccountSignedIn'
+            : 'settings.onboarding.signInOtherAccount',
         )}
-      </div>
+      </button>
     </div>
   );
 }
@@ -52,8 +55,7 @@ export function CodexAccount({
   checking: boolean;
   manualRestart?: boolean;
 }) {
-  const [step, setStep] = useState<'idle' | 'choose' | 'logout' | 'browser' | 'saving'>('idle');
-  const [key, setKey] = useState('');
+  const [step, setStep] = useState<'idle' | 'logout' | 'browser' | 'saving'>('idle');
   const [error, setError] = useState(false);
   const cancelled = useRef(false);
   const local = status.loginStatus === 'localChatgpt';
@@ -66,6 +68,24 @@ export function CodexAccount({
     status.restartRequired ||
     status.cliAvailability !== 'available';
 
+  const attemptedLocal = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const key = status.localAccountKey;
+    if (
+      !key ||
+      !status.preferLocalAccount ||
+      signedIn ||
+      locked ||
+      waiting ||
+      step !== 'idle' ||
+      attemptedLocal.current === key ||
+      status.accountChangePending
+    )
+      return;
+    attemptedLocal.current = key;
+    void change('local');
+  }, [status, locked, signedIn, waiting, step]);
+
   async function change(mode: 'browser' | 'local' | 'logout') {
     setStep(mode === 'browser' ? 'browser' : 'saving');
     cancelled.current = false;
@@ -75,7 +95,8 @@ export function CodexAccount({
         method: 'changeCodexAccount',
         identity: desktopIdentity(),
         mode,
-        ...(mode === 'local' ? { key } : {}),
+        ...(!manualRestart ? { waitForActivation: true } : {}),
+        ...(mode === 'local' ? { key: status.localAccountKey } : {}),
       });
     } catch {
       if (!cancelled.current) setError(true);
@@ -121,20 +142,19 @@ export function CodexAccount({
               disabled={checking || busy}
               onClick={refresh}
             />
-            <button
-              className="settings-row-action"
-              disabled={locked}
-              onClick={() => {
-                setError(false);
-                if (signedIn) setStep('logout');
-                else if (status.localAccountKey) {
-                  setKey(status.localAccountKey);
-                  setStep('choose');
-                } else void change('browser');
-              }}
-            >
-              {t(signedIn ? 'settings.codexAccount.signOut' : 'settings.codexAccount.signIn')}
-            </button>
+            {signedIn && (
+              <button
+                type="button"
+                className="settings-row-action"
+                disabled={locked}
+                onClick={() => {
+                  setError(false);
+                  setStep('logout');
+                }}
+              >
+                {t('settings.codexAccount.signOut')}
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -168,13 +188,6 @@ export function CodexAccount({
             {t('settings.codexAccount.cancel')}
           </button>
         </div>
-      ) : step === 'choose' ? (
-        <CodexLocalAccountChoice
-          disabled={locked}
-          onUseLocal={() => void change('local')}
-          onBrowserSignIn={() => void change('browser')}
-          onCancel={() => setStep('idle')}
-        />
       ) : step === 'logout' ? (
         <div className="cr-prompt">
           <strong>{t('settings.codexAccount.exitQuestion')}</strong>
@@ -188,7 +201,16 @@ export function CodexAccount({
             </button>
           </div>
         </div>
-      ) : null}
+      ) : (
+        <CodexAccountButtons
+          local={local}
+          signedIn={signedIn}
+          localKey={status.localAccountKey}
+          disabled={locked}
+          onLocal={() => void change('local')}
+          onBrowser={() => void change('browser')}
+        />
+      )}
       {error && <p role="alert">{t('settings.codexAccount.failed')}</p>}
     </section>
   );

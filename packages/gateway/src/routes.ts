@@ -1,7 +1,14 @@
 import { withModelUsageSource } from '@hh/model-usage';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { ApplicationError, assertDataScope, ChannelError, type JsonValue } from '@hh/contracts';
+import {
+  ApplicationError,
+  assertDataScope,
+  ChannelError,
+  channelChangeSchema,
+  channelDiscoverySchema,
+  type JsonValue,
+} from '@hh/contracts';
 import { routeRuntime } from './runtime-routes.js';
 import { routeMemoryStore } from './memory-routes.js';
 import type { GatewayServices } from './ports.js';
@@ -41,7 +48,7 @@ export function createApplicationHandler(services: GatewayServices) {
       return;
     }
     const host = request.headers.host;
-    if (!host || !/^(127\.0\.0\.1|\[::1\]):\d+$/.test(host)) {
+    if (!host) {
       send(400, { error: 'invalid_host' });
       return;
     }
@@ -252,6 +259,62 @@ export function createApplicationHandler(services: GatewayServices) {
         });
         return;
       }
+      if (url.pathname === '/v1/channel-applications' && request.method === 'GET') {
+        const search = url.searchParams.get('search') ?? '';
+        const category = url.searchParams.get('category') ?? '';
+        const cursor = url.searchParams.get('cursor') ?? '';
+        if (search.length > 256 || category.length > 256 || cursor.length > 8192)
+          throw new ChannelError('invalid_input');
+        send(
+          200,
+          await services.channels.applications(context, {
+            search,
+            category,
+            ...(cursor ? { cursor } : {}),
+          }),
+        );
+        return;
+      }
+      if (url.pathname === '/v1/connections' && request.method === 'POST') {
+        const value = await body(request);
+        if (
+          !value ||
+          typeof value !== 'object' ||
+          Array.isArray(value) ||
+          !('pluginId' in value) ||
+          !('applicationId' in value) ||
+          typeof value.pluginId !== 'string' ||
+          typeof value.applicationId !== 'string' ||
+          value.applicationId.length > 256
+        )
+          throw new ChannelError('invalid_input');
+        send(201, await services.channels.add(context, value.pluginId, value.applicationId));
+        return;
+      }
+      if (
+        parts.length === 4 &&
+        parts[1] === 'connections' &&
+        parts[3] === 'capabilities' &&
+        request.method === 'POST'
+      ) {
+        const query = channelDiscoverySchema.safeParse(await body(request));
+        if (!query.success) throw new ChannelError('invalid_input');
+        send(200, await services.channels.discover(context, parts[2]!, query.data));
+        return;
+      }
+      if (parts.length === 4 && parts[1] === 'connections' && parts[3] === 'settings') {
+        if (request.method === 'GET') {
+          send(200, await services.channels.settings(context, parts[2]!));
+          return;
+        }
+        if (request.method === 'POST') {
+          const result = channelChangeSchema.safeParse(await body(request));
+          if (!result.success) throw new ChannelError('invalid_input');
+          await services.channels.configure(context, parts[2]!, result.data);
+          send(200, {});
+          return;
+        }
+      }
       if (request.method === 'GET' && url.pathname === '/v1/connections') {
         send(200, await services.channels.list(context));
         return;
@@ -268,9 +331,18 @@ export function createApplicationHandler(services: GatewayServices) {
       ) {
         const id = parts[2]!;
         switch (parts[3]) {
-          case 'start':
-            send(200, await services.channels.beginConnection(context, id));
+          case 'start': {
+            const input =
+              !request.headers['transfer-encoding'] && !Number(request.headers['content-length'])
+                ? {}
+                : await body(request);
+            const choice =
+              input && typeof input === 'object' && 'choice' in input ? input.choice : undefined;
+            if (choice !== undefined && (typeof choice !== 'string' || choice.length > 256))
+              throw new ChannelError('invalid_input');
+            send(200, await services.channels.beginConnection(context, id, choice));
             return;
+          }
           case 'connect':
             send(200, await services.channels.connect(context, id));
             return;

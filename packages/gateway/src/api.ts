@@ -9,7 +9,9 @@ import type { PluginHost } from '@hh/plugin-sdk';
 import type { AgentDirectory, AccountAuthentication } from '@hh/identity';
 
 export interface GatewayOptions {
-  host: '127.0.0.1' | '::1';
+  host: string;
+  publicUrl?: string;
+  tls?: { certFile: string; keyFile: string };
   port: number;
   allowedOrigins?: readonly string[];
   syncIntervalMs?: number;
@@ -64,6 +66,7 @@ export interface ExternalAccountLogin {
 
 export interface GatewayHandle {
   url: string;
+  nativeUrl: string;
   close(): Promise<void>;
 }
 

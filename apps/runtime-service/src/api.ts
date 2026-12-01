@@ -40,9 +40,10 @@ export interface ExecutionFactoryInput {
 }
 export interface RuntimeServiceDependencies {
   /** Desktop runs optional event index DDL in the visible post-ready upgrade stage. */
+  backgroundSubagentRecovery?: boolean;
   deferEventQueueIndexes?: boolean;
   embeddingTransport?: import('@hh/memory').EmbeddingTransport;
-  desktopEmbeddingSettings?: import('@hh/gateway').GatewayServices['desktopEmbeddingSettings'];
+  embeddingSettings?: import('@hh/gateway').GatewayServices['embeddingSettings'];
   resolvePetArchive?: import('@hh/gateway').GatewayDependencies['resolvePetArchive'];
   /**
    * Distribution-supplied relevance selection for Memory recall. Used unless
@@ -113,8 +114,6 @@ export interface RuntimeServiceDependencies {
   ignoreUnknownIngestionChannels?: boolean;
   /** Private installed-desktop tools made available to the built-in Codex profile. */
   localCodexTools?: { bin: string; skillWorkspace: string };
-  /** Installed desktop owns the built-in Codex startup and its passive directory view. */
-  desktopDefaultCodex?: boolean;
   /** Restore owned desktop runtimes before conversations resume. */
   startLocalRuntimes?(control: NonNullable<RuntimeServiceHandle['localRuntimes']>): Promise<void>;
   ingestion?: IngestionServiceOptions;
@@ -223,6 +222,12 @@ export interface HhConfigFile {
   memory?: Readonly<Record<string, JsonValue>>;
   eventMaxAgeSeconds?: number;
   selfCheck?: { enabled?: boolean; intervalSeconds?: number };
+  startup?: {
+    manageEmbedding?: boolean;
+    backgroundSubagentRecovery?: boolean;
+    deferEventQueueIndexes?: boolean;
+    ignoreUnknownIngestionChannels?: boolean;
+  };
   logLevel?: LogThreshold;
   gateway?: Partial<GatewayOptions>;
   databasePath?: string;
@@ -317,6 +322,7 @@ export interface IngestionServiceOptions {
   /** Omit both in capture-only mode; durable events remain queued for a future Decision. */
   provider?: DecisionProvider;
   snapshot?: DecisionSnapshot | ((context: RequestContext) => Promise<DecisionSnapshot>);
+  deployments?: readonly import('@hh/plugin-sdk').ChannelDeployment[];
   channels: readonly ChannelRegistration[];
   pollConnections?: readonly { connectionId: string; intervalMs: number }[];
   authorization?: GatewayAuthorization;

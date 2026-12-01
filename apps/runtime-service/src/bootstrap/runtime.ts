@@ -87,6 +87,7 @@ const schema = z.strictObject({
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('codex'),
+        requireConnection: z.boolean().optional(),
         scope: scope.optional(),
         cwd: filePath,
         codexHome: filePath.optional(),
@@ -160,7 +161,7 @@ export async function assembleRuntime(
     onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
     onTaskChanged?(context: RequestContext, taskId: string): Promise<void>;
     sharedProfiles?: boolean;
-    desktopDefaultCodex?: boolean;
+    backgroundSubagentRecovery?: boolean;
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
     createConversationIntegration?: import('../api.js').RuntimeServiceDependencies['createConversationIntegration'];
@@ -286,6 +287,7 @@ export async function assembleRuntime(
     if (profile.kind === 'codex')
       profiles.push({
         ...common,
+        requireConnection: profile.requireConnection === true,
         driver: {
           kind: 'codex',
           ...(profile.codexHistoryHome ? { historyHome: profile.codexHistoryHome } : {}),
@@ -572,7 +574,6 @@ export async function assembleRuntime(
   let subagentResults: ReturnType<typeof createSubagentResults>;
   const log = createLogger('runtime-host');
   const runtimes = createRuntimeHost({
-    desktopDefaultCodex: integration?.desktopDefaultCodex === true,
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
     get sidechatToolNames() {
@@ -914,7 +915,7 @@ export async function assembleRuntime(
         await bundle.conversations.resume(context);
         await outputs.resume(context);
         const recoveringSubagents = subagentResults.resume(context);
-        if (integration?.desktopDefaultCodex)
+        if (integration?.backgroundSubagentRecovery)
           void recoveringSubagents.catch(() => {
             log.warn('runtime.subagent_result_recovery_failed');
           });

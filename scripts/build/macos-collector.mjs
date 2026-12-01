@@ -1,26 +1,31 @@
-import { mkdir, mkdtemp, writeFile, access, cp, rm, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, access, cp, rm } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { resolve, join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { root } from '../dev/workspaces.mjs';
-import { distribution, distributionRoot } from '../dev/distribution.mjs';
-import { nativeBuild, editionSource } from './macos-distribution.mjs';
-import { petContentDigest, validatePetAtlas } from '@hh/plugin-sdk';
-import { readPackageAsset } from '@hh/fs';
-import { createHash } from 'node:crypto';
+import { distribution } from '../dev/distribution.mjs';
+import {
+  macOSAppIdentity,
+  nativeBuild,
+  editionSource,
+  nativeChannels,
+} from './macos-distribution.mjs';
 
-const [destination, identity, mode, devMode] = process.argv.slice(2);
+const [destination, identity, mode, devMode, webDirectory] = process.argv.slice(2);
+const web = resolve(webDirectory ?? join(root, 'apps/desktop/dist/web'));
 const development = mode === '--development';
 const collectorIdentifier =
   (development ? 'dev.hh.runtime-development' : 'dev.hh.collector') +
   (distribution.package === '@hh/distribution-public' ? '.public' : '');
 const devServer = devMode === '--dev-server';
+const standalone = devMode === '--client';
+const edition = macOSAppIdentity(distribution.package, false);
 if (
   process.platform !== 'darwin' ||
   !destination ||
   !identity ||
   (identity === '-' && !development) ||
-  (devMode !== undefined && (!development || !devServer))
+  (devMode !== undefined && devMode !== '--combined' && !standalone && (!development || !devServer))
 )
   throw new Error(
     'Usage: node scripts/build/macos-collector.mjs <stable .app path> <Apple signing identity | - --development [--dev-server]>',
@@ -28,7 +33,7 @@ if (
 const app = resolve(destination);
 if (!app.endsWith('.app')) throw new Error('Destination must be an application bundle');
 const contents = join(app, 'Contents');
-if (!devServer) await access(join(root, 'apps/desktop/dist/web/index.html'));
+if (!devServer) await access(join(web, 'index.html'));
 await mkdir(join(contents, 'Resources/companion'), { recursive: true });
 const run = (command, args) => {
   const result = spawnSync(command, args, { stdio: 'pipe' });
@@ -67,51 +72,19 @@ await cp(
   join(root, 'apps/desktop/public/hh-companion-still.png'),
   join(contents, 'Resources/companion/hh-companion-still.png'),
 );
-const catalogFile = join(distributionRoot, 'dist/plugin-catalog.json');
-const catalog = JSON.parse(await readFile(catalogFile, 'utf8'));
-const pet = catalog.plugins.find(
-  (entry) => entry.manifest.kind === 'pet' && entry.manifest.id === catalog.desktop?.defaultPetId,
-);
-if (!pet || petContentDigest(pet.manifest, pet.files) !== pet.contentDigest)
-  throw new Error('Missing or invalid distribution default Pet');
-const petRoot = join(contents, 'Resources/companion/default-pet');
-await rm(petRoot, { recursive: true, force: true });
-for (const file of pet.files) {
-  const bytes = await readPackageAsset(resolve(dirname(catalogFile), pet.assets), file.path);
-  if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
-    throw new Error('Default Pet integrity mismatch');
-  const grid = [pet.manifest.pet, ...(pet.manifest.pet.sheets ?? [])].find(
-    (g) => g.atlas === file.path,
-  );
-  validatePetAtlas(bytes, { ...pet.manifest.pet, ...grid });
-  await mkdir(dirname(join(petRoot, file.path)), { recursive: true });
-  await writeFile(join(petRoot, file.path), bytes);
-}
-await writeFile(
-  join(petRoot, 'pet.json'),
-  JSON.stringify({
-    id: pet.manifest.id,
-    name: pet.manifest.name,
-    version: pet.manifest.version,
-    description: pet.manifest.description,
-    localization: pet.manifest.localization,
-    translations: pet.manifest.translations,
-    contentDigest: pet.contentDigest,
-    status: 'available',
-    definition: pet.manifest.pet,
-    files: pet.files,
-  }),
-);
+const publicPet = join(root, 'apps/desktop/public/hh-default-pet');
+await cp(publicPet, join(contents, 'Resources/companion/default-pet'), { recursive: true });
 await rm(join(contents, 'Resources/web'), { recursive: true, force: true });
 if (!devServer)
-  await cp(join(root, 'apps/desktop/dist/web'), join(contents, 'Resources/web'), {
+  await cp(web, join(contents, 'Resources/web'), {
     recursive: true,
   });
 await mkdir(join(contents, 'MacOS'), { recursive: true });
 await writeFile(
   join(contents, 'Info.plist'),
   `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>${collectorIdentifier}</string><key>CFBundleName</key><string>hi harness Collector</string>
+<key>CFBundleIdentifier</key><string>${standalone ? edition.bundleIdentifier + '.client' : collectorIdentifier}</string><key>CFBundleName</key><string>${standalone ? 'hi harness Desktop' : 'hi harness Collector'}</string>
+<key>HHDataDirectoryName</key><string>${edition.dataDirectoryName} Desktop</string>
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string><key>LSUIElement</key><true/>
 <key>CFBundleIconFile</key><string>HH</string>
@@ -140,34 +113,59 @@ const sources = [
   'apps/desktop/native/DesktopAccounts.swift',
   'apps/desktop/native/DesktopSync.swift',
   'apps/desktop/native/DesktopLocation.swift',
+  'apps/desktop/native/DesktopCommand.swift',
   'apps/desktop/native/BundledRuntime.swift',
   'apps/desktop/native/RuntimeLog.swift',
   'apps/desktop/native/DesktopStorage.swift',
-  'apps/desktop/native/DingTalkConnector.swift',
   'apps/desktop/native/InstalledSetup.swift',
   'apps/desktop/native/DesktopUpdates.swift',
   'apps/desktop/native/EgoLiteInstaller.swift',
-].map((file) => join(root, file));
-sources.push(editionSource);
-for (const file of sources) await access(file);
-for (const [command, args] of [
-  [
-    'xcrun',
+]
+  .filter(
+    (file) =>
+      !standalone ||
+      !['BundledRuntime.swift', 'InstalledSetup.swift'].some((name) => file.endsWith('/' + name)),
+  )
+  .map((file) => join(root, file));
+const nativeRegistry = join(
+  await mkdtemp(join(tmpdir(), 'hh-channel-build-')),
+  'InstalledChannelActions.swift',
+);
+try {
+  await writeFile(
+    nativeRegistry,
+    `import Foundation
+typealias DesktopChannelAction = @MainActor (DesktopWindow, String, [String:Any]) async throws -> Any
+@MainActor func installedChannelActions(_ config: CollectorConfig) -> [String:DesktopChannelAction] {
+    [${nativeChannels.map((item) => JSON.stringify(item.id) + ': ' + item.factory + '(config)').join(', ') || ':'}]
+}
+`,
+  );
+  sources.push(editionSource, nativeRegistry, ...nativeChannels.map((item) => item.source));
+  for (const file of sources) await access(file);
+  for (const [command, args] of [
     [
-      'swiftc',
-      '-target',
-      process.arch === 'arm64' ? 'arm64-apple-macos14.0' : 'x86_64-apple-macos14.0',
-      ...(devServer ? ['-D', 'HH_DESKTOP_DEV', '-g', '-Onone'] : []),
-      ...sources,
-      '-o',
-      join(contents, 'MacOS/HHCollector'),
-      '-lsqlite3',
+      'xcrun',
+      [
+        'swiftc',
+        '-target',
+        process.arch === 'arm64' ? 'arm64-apple-macos14.0' : 'x86_64-apple-macos14.0',
+        ...(standalone ? ['-D', 'HH_STANDALONE_CLIENT'] : []),
+        ...(devServer ? ['-D', 'HH_DESKTOP_DEV', '-g', '-Onone'] : []),
+        ...sources,
+        '-o',
+        join(contents, 'MacOS/HHCollector'),
+        '-lsqlite3',
+      ],
     ],
-  ],
-  ['codesign', ['--force', '--options', 'runtime', '--sign', identity, app]],
-  ['codesign', ['--verify', '--strict', app]],
-]) {
-  const result = spawnSync(command, args, { stdio: 'inherit' });
-  if (result.status !== 0) process.exit(result.status ?? 1);
+    ['codesign', ['--force', '--options', 'runtime', '--sign', identity, app]],
+    ['codesign', ['--verify', '--strict', app]],
+  ]) {
+    const result = spawnSync(command, args, { stdio: 'inherit' });
+    if (result.status !== 0)
+      throw result.error ?? new Error(command + ' failed (' + result.status + ')');
+  }
+} finally {
+  await rm(dirname(nativeRegistry), { recursive: true, force: true });
 }
 console.info(`Signed desktop application: ${app}`);

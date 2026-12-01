@@ -21,6 +21,14 @@ import type {
   TaskPatch,
   TaskTimeInput,
   ChannelConnectionView,
+  ChannelConnection,
+  ChannelSettings,
+  ChannelChange,
+  ChannelCapability,
+  ChannelDiscovery,
+  ChannelApplication,
+  ChannelCatalogQuery,
+  ChannelApplicationPage,
   ChannelConnectResult,
   AuthorizationStatus,
   PluginCatalogEntry,
@@ -152,6 +160,14 @@ export function createChatClient(transport: ChatTransport) {
   const path = (id: string) => '/v1/chat/conversations/' + encodeURIComponent(id);
   const goalPath = (id: string) => '/v1/goals/' + encodeURIComponent(id);
   return {
+    goalDraft: (id: string) => request<{ text: string }>(goalPath(id) + '/edit-draft'),
+    goalAttentionDraft: (
+      id: string,
+      input: {
+        note: string;
+        eventReference: import('@hh/contracts').MessageEventReference;
+      },
+    ) => request<{ text: string; displayText: string }>(goalPath(id) + '/attention', 'POST', input),
     backgroundBudget: () =>
       request<import('@hh/contracts').BackgroundBudgetSnapshot>('/v1/background-budget'),
     saveBackgroundBudget: (input: import('@hh/contracts').BackgroundBudgetUpdate) =>
@@ -384,12 +400,35 @@ export function createChatClient(transport: ChatTransport) {
         body,
       );
     },
+    channelApplications: (query: ChannelCatalogQuery = {}) =>
+      request<ChannelApplicationPage & { unavailable: string[] }>(
+        '/v1/channel-applications' +
+          (query && Object.values(query).some(Boolean)
+            ? '?' +
+              new URLSearchParams(Object.entries(query).filter(([, value]) => !!value)).toString()
+            : ''),
+      ),
+    addChannel: (application: ChannelApplication) =>
+      request<ChannelConnection>('/v1/connections', 'POST', {
+        pluginId: application.pluginId,
+        applicationId: application.applicationId,
+      }),
+    channelSettings: (id: string) =>
+      request<ChannelSettings>('/v1/connections/' + encodeURIComponent(id) + '/settings'),
+    channelCapabilities: (id: string, query: ChannelDiscovery) =>
+      request<Page<ChannelCapability>>(
+        '/v1/connections/' + encodeURIComponent(id) + '/capabilities',
+        'POST',
+        query,
+      ),
+    configureChannel: (id: string, change: ChannelChange) =>
+      request('/v1/connections/' + encodeURIComponent(id) + '/settings', 'POST', change),
     connections: () => request<ChannelConnectionView[]>('/v1/connections/catalog'),
-    connectChannel: (id: string) =>
+    connectChannel: (id: string, choice?: string) =>
       request<ChannelConnectResult>(
         '/v1/connections/' + encodeURIComponent(id) + '/start',
         'POST',
-        {},
+        choice ? { choice } : {},
       ),
     disconnectChannel: (id: string, keepAuthorization = false) =>
       request(

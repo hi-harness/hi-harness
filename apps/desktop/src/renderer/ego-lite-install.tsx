@@ -53,8 +53,10 @@ export function WindowsEgoLiteNotice() {
   return (
     <div className="setup-channel-row">
       <img src="./ego-lite.png" alt="" />
-      <strong>{t('settings.egoLiteInstall.egoLiteBrowser')}</strong>
-      <span>{t('settings.egoLiteInstall.windowsSetup')}</span>
+      <span className="settings-list-copy">
+        <strong>{t('settings.egoLiteInstall.egoLiteBrowser')}</strong>
+        <small>{t('settings.egoLiteInstall.windowsSetup')}</small>
+      </span>
       <a className="pill" href="https://lite.ego.app/" target="_blank" rel="noreferrer">
         {t('settings.egoLiteInstall.windowsDownload')}
       </a>
@@ -222,11 +224,7 @@ export function EgoLiteInstall({ cache }: { cache?: EgoLiteStatusCache }) {
       />
       <OverlayPresence>
         {open && (
-          <Drawer
-            className="channel-drawer"
-            title={t('settings.connections.details')}
-            onClose={() => setOpen(false)}
-          >
+          <Drawer className="channel-drawer" title={name} onClose={() => setOpen(false)}>
             <div className="channel-detail-scroll">
               <div className="channel-detail-identity">
                 <span className="channel-logo">

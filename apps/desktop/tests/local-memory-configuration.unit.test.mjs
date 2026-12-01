@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { desktopMemoryConfiguration } from '../dist/host/memory-configuration.js';
+import { runtimeMemoryConfiguration } from '../../runtime-service/dist/launch/memory-configuration.js';
 
 const account = {
   endpoint: 'https://example.com/v1/embeddings',
@@ -35,7 +35,7 @@ test('new and upgraded installations default to local on supported hardware', as
     { mode: 0o600 },
   );
   for (const directory of [fresh, legacy]) {
-    const config = await desktopMemoryConfiguration(undefined, directory, account);
+    const config = await runtimeMemoryConfiguration(undefined, directory, account);
     assert.equal(config.memory.enabled, true);
     assert.equal(config.memory.embedding, undefined);
     const first = await config.settings.status(context);
@@ -50,7 +50,7 @@ test('new and upgraded installations default to local on supported hardware', as
     const chosen = await config.settings.update(context, { mode: 'keyword' });
     assert.equal(chosen.restartRequired, false);
     await config.close();
-    const restarted = await desktopMemoryConfiguration(undefined, directory, account);
+    const restarted = await runtimeMemoryConfiguration(undefined, directory, account);
     assert.equal((await restarted.settings.status(context)).selected, 'keyword');
     assert.equal(await restarted.startInitialDownload(), false);
     await restarted.close();
@@ -59,7 +59,7 @@ test('new and upgraded installations default to local on supported hardware', as
 
 test('local installation retries on the next launch while the component is missing', async (t) => {
   const directory = await fixture(t);
-  const config = await desktopMemoryConfiguration({}, directory);
+  const config = await runtimeMemoryConfiguration({}, directory);
   if (!(await config.settings.status(context)).localAvailable) {
     t.skip('requires a supported local embedding platform');
     return;
@@ -79,7 +79,7 @@ test('local installation retries on the next launch while the component is missi
   assert.ok(requests > 0);
   const attempted = requests;
   await config.close();
-  const restarted = await desktopMemoryConfiguration({}, directory);
+  const restarted = await runtimeMemoryConfiguration({}, directory);
   assert.equal(await restarted.startInitialDownload(), false);
   assert.ok(requests > attempted);
   assert.equal((await restarted.settings.status(context)).selected, 'local');
@@ -88,7 +88,7 @@ test('local installation retries on the next launch while the component is missi
     join(directory, 'auth', 'embedding.json'),
     JSON.stringify({ selection: JSON.stringify({ mode: 'local' }) }),
   );
-  const savedLocal = await desktopMemoryConfiguration({}, directory);
+  const savedLocal = await runtimeMemoryConfiguration({}, directory);
   const beforeRetry = requests;
   assert.equal(await savedLocal.startInitialDownload(), false);
   assert.ok(requests > beforeRetry);
@@ -101,9 +101,9 @@ test('an exhausted account embedding quota preserves the requested mode and veri
     Response.json({ error: { code: 'insufficient_quota' } }, { status: 402 }),
   );
   const quotaAccount = { ...account, headers: async () => ({}) };
-  const config = await desktopMemoryConfiguration({}, directory, quotaAccount);
+  const config = await runtimeMemoryConfiguration({}, directory, quotaAccount);
   await config.settings.update(context, { mode: 'keyword' });
-  const restarted = await desktopMemoryConfiguration({}, directory, quotaAccount);
+  const restarted = await runtimeMemoryConfiguration({}, directory, quotaAccount);
   await config.close();
   const unavailable = await restarted.settings.update(context, { mode: 'account', consent: true });
   assert.equal(unavailable.accountCheck, 'quota');
@@ -111,7 +111,7 @@ test('an exhausted account embedding quota preserves the requested mode and veri
   assert.equal(unavailable.active, 'keyword');
   assert.equal(unavailable.restartRequired, false);
   await restarted.close();
-  const restored = await desktopMemoryConfiguration({}, directory, quotaAccount);
+  const restored = await runtimeMemoryConfiguration({}, directory, quotaAccount);
   const status = await restored.settings.status(context);
   assert.equal(status.selected, 'account');
   assert.equal(status.active, 'keyword');
@@ -127,7 +127,7 @@ test('explicit Memory disable and custom API remain authoritative', async (t) =>
   const directory = await fixture(t);
   const disabled = { enabled: false, chunking: { strategy: 'window' } };
   assert.deepEqual(
-    (await desktopMemoryConfiguration(disabled, directory, account)).memory,
+    (await runtimeMemoryConfiguration(disabled, directory, account)).memory,
     disabled,
   );
   const custom = {
@@ -141,6 +141,6 @@ test('explicit Memory disable and custom API remain authoritative', async (t) =>
       dimensions: 768,
     },
   };
-  const chosen = (await desktopMemoryConfiguration(custom, directory, account)).memory;
+  const chosen = (await runtimeMemoryConfiguration(custom, directory, account)).memory;
   assert.deepEqual(chosen, custom);
 });

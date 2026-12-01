@@ -150,7 +150,7 @@ import Foundation
                 guard SHA256.hash(data: try Data(contentsOf: archive, options: .mappedIfSafe)).map({ String(format: "%02x", $0) }).joined() == checksum else {
                     throw BridgeError(code: "dingtalk_install_failed")
                 }
-                let extract = try await BundledRuntime.command("/usr/bin/tar", ["-xzf", archive.path, "-C", staging.path, "./dws"], env: env, cancellable: true)
+                let extract = try await DesktopCommand.command("/usr/bin/tar", ["-xzf", archive.path, "-C", staging.path, "./dws"], env: env, cancellable: true)
                 try Task.checkCancellation()
                 guard extract.code == 0 else { throw BridgeError(code: "dingtalk_install_failed") }
                 try files.moveItem(at: staging.appendingPathComponent("dws"), to: target)
@@ -168,5 +168,34 @@ import Foundation
             installWaiters.removeAll()
             for waiter in waiters.values { waiter.completion.resume(with: result.map { _ in true }) }
         }
+    }
+}
+
+@MainActor func dingTalkChannelActions(_ config: CollectorConfig) -> DesktopChannelAction {
+    let directory = config.channelDirectories?["dingtalk"].map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: config.queuePath).deletingLastPathComponent().appendingPathComponent("dingtalk")
+    var env = DesktopCommand.commandEnvironment(
+        resources: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources"),
+        shellPath: ProcessInfo.processInfo.environment["PATH"] ?? "")
+    #if !HH_STANDALONE_CLIENT
+    if let installed = CollectorApp.installed { env = installed.runtime.environment }
+    #endif
+    let dingTalk = DingTalkConnector(directory: directory, environment: env)
+    return { host, method, input in
+        let revision = host.identity.revision
+        guard let rawId = input["attemptId"] as? String, let id = UUID(uuidString: rawId) else {
+            throw BridgeError(code: "invalid_request")
+        }
+        if method == "cancelInstall" {
+            dingTalk.cancel(id: id, identity: revision)
+            return NSNull()
+        }
+        guard method == "install" else { throw BridgeError(code: "unsupported") }
+        let installed = try await dingTalk.install(id: id, identity: revision) { [weak host] progress in
+            var payload = progress.payload
+            payload["cancelId"] = rawId
+            host?.channelProgress(payload, connection: "dingtalk", revision: revision)
+        }
+        guard host.identity.revision == revision else { throw BridgeError(code: "identity_changed") }
+        return installed
     }
 }

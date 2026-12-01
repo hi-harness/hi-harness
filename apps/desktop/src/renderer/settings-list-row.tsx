@@ -24,7 +24,7 @@ export function SettingsListRow({
     <div className="settings-list-entry">
       <button type="button" className="settings-list-row" aria-haspopup="dialog" onClick={onOpen}>
         <span className="channel-logo">
-          <img src={logo} alt="" />
+          {logo ? <img src={logo} alt="" /> : <Icon name="apps" />}
         </span>
         <span className="settings-list-copy">
           <strong>{name}</strong>

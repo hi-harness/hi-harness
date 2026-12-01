@@ -75,7 +75,7 @@ type CodexUpdateProgress =
   | { phase: 'checking' | 'verifying' | 'installing' }
   | { phase: 'downloading'; receivedBytes: number; totalBytes: number };
 
-export type CodexCliAvailability = 'available' | 'unavailable' | 'unknown';
+import type { CodexLoginStatus, CodexCliAvailability } from '@hh/contracts';
 const loginMethods = [
   ['Logged in using ChatGPT', 'chatgpt'],
   ['Logged in using access token', 'accessToken'],
@@ -84,13 +84,6 @@ const loginMethods = [
   ['Logged in using Amazon Bedrock API key', 'bedrockApiKey'],
   ['Logged in using Amazon Bedrock AWS access keys', 'bedrockAwsKeys'],
 ] as const;
-export type CodexLoginStatus =
-  | (typeof loginMethods)[number][1]
-  | 'localChatgpt'
-  | 'apiKey'
-  | 'signedOut'
-  | 'unknown';
-
 export async function codexLoginStatus(
   path: string,
   home?: string,
@@ -801,6 +794,7 @@ export async function codexCliStatus(directory: string, runningPath: string) {
     runningPath,
     pendingPath: windows && restartRequired ? nextPath : undefined,
     accountManageable: settings.isolatedCodexHome === true,
+    preferLocalAccount: settings.reuseLocalCodexLogin === undefined,
     localAccountKey: local?.accountKey,
     accountChangePending: Boolean(
       await readLocalConfigText(join(directory, 'codex-account-change.json'), { optional: true }),

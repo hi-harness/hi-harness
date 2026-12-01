@@ -1,3 +1,44 @@
+.onboarding.onboarding-agent-select {
+  height: 100dvh;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+.onboarding-agent-select .onboarding-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  min-height: 0;
+}
+.onboarding-agent-select .setup-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.onboarding-agent-select .setup-form > :not(.harness-pick-list) {
+  flex-shrink: 0;
+}
+.onboarding-agent-select .harness-pick-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: start;
+  padding: 2px;
+  margin: -2px;
+}
+@media (max-height: 700px) {
+  .onboarding.onboarding-agent-select {
+    padding-block: 18px;
+  }
+  .onboarding-agent-select .onboarding-panel {
+    padding-block: 8px;
+  }
+  .onboarding-agent-select .onboarding-steps {
+    margin-bottom: 18px;
+  }
+}
+
 .harness-pick-list {
   display: grid;
   gap: 8px;
@@ -246,4 +287,11 @@
   color: var(--muted);
   font-size: 13px;
   line-height: 1.55;
+}
+
+.harness-pick-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
 }

@@ -175,11 +175,11 @@ export function AccountForm({
             </p>
           </div>
           <label>
-            {t('settings.accountForm.email')}
+            {t(register ? 'settings.accountForm.email' : 'settings.accountForm.emailOrUsername')}
             <input
               name="username"
               type={register ? 'email' : 'text'}
-              inputMode="email"
+              inputMode={register ? 'email' : 'text'}
               autoComplete="username"
               autoCapitalize="none"
               autoCorrect="off"
@@ -188,16 +188,9 @@ export function AccountForm({
               required
               maxLength={254}
               disabled={busy}
-              placeholder={
-                register ? 'you@example.com' : t('settings.accountForm.enterAnEmailOrLegacy')
-              }
+              placeholder={register ? 'you@example.com' : undefined}
               onChange={(event) => setUsername(event.target.value)}
             />
-            <small>
-              {register
-                ? t('settings.accountForm.usedForSigningInTo')
-                : t('settings.accountForm.youCanSignInTo')}
-            </small>
           </label>
           {register && (
             <label>
