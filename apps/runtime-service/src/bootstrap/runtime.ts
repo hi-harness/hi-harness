@@ -31,7 +31,12 @@ import { notifyGoal, createGoalUpdateService } from '@hh/notifications';
 import { createRuntimeConversationService } from '@hh/conversations';
 import { createPromptService } from '@hh/prompts';
 import type { SqliteStorageHandle } from '@hh/storage';
-import type { RequestContext, RuntimeSessionConfiguration } from '@hh/contracts';
+import type {
+  RequestContext,
+  RuntimeSessionConfiguration,
+  ToolInvocation,
+  ToolOrigin,
+} from '@hh/contracts';
 import { ApplicationError, allowsFreshBackgroundTool } from '@hh/contracts';
 import { createUnifiedOutput } from './unified-output.js';
 import { bindGoalTools } from './goal-tool-binding.js';
@@ -148,6 +153,7 @@ export async function assembleRuntime(
     onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
     onTaskChanged?(context: RequestContext, taskId: string): Promise<void>;
     sharedProfiles?: boolean;
+    desktopDefaultCodex?: boolean;
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
     createConversationIntegration?: import('../api.js').RuntimeServiceDependencies['createConversationIntegration'];
@@ -495,27 +501,34 @@ export async function assembleRuntime(
     list: (...args) => combined.list(...args),
     async invoke(request, invocation) {
       const origin = await runtimes.resolveToolOrigin(request, invocation.runId);
-      // Reconstruct the internal invocation: neither HTTP nor embedding callers supply origin.
-      if (origin?.freshBackground && !allowsFreshBackgroundTool(invocation.name))
-        return {
-          callId: invocation.callId,
-          isError: true,
-          output: { error: 'tool_not_available_in_fresh_session' },
-        };
-      return withModelUsageSource(request, modelUsageSourceForTrigger(origin?.trigger), () =>
-        combined.invoke(request, {
-          name: invocation.name,
-          callId: invocation.callId,
-          input: invocation.input,
-          runId: origin?.runId ?? invocation.runId,
-          ...(origin ? { origin } : {}),
-          // Only in-process trusted routes set this; the HTTP tool endpoint never forwards it.
-          ...(invocation.userTaskAction ? { userTaskAction: true as const } : {}),
-          ...(invocation.taskOwner ? { taskOwner: invocation.taskOwner } : {}),
-        }),
-      );
+      return invokeTool(request, invocation, origin);
     },
   };
+  async function invokeTool(
+    request: RequestContext,
+    invocation: ToolInvocation,
+    origin: ToolOrigin | null,
+  ) {
+    // Reconstruct the invocation with the origin resolved by the host.
+    if (origin?.freshBackground && !allowsFreshBackgroundTool(invocation.name))
+      return {
+        callId: invocation.callId,
+        isError: true,
+        output: { error: 'tool_not_available_in_fresh_session' },
+      };
+    return withModelUsageSource(request, modelUsageSourceForTrigger(origin?.trigger), () =>
+      combined.invoke(request, {
+        name: invocation.name,
+        callId: invocation.callId,
+        input: invocation.input,
+        runId: origin?.runId ?? invocation.runId,
+        ...(origin ? { origin } : {}),
+        // Only in-process trusted routes set this; the HTTP tool endpoint never forwards it.
+        ...(invocation.userTaskAction ? { userTaskAction: true as const } : {}),
+        ...(invocation.taskOwner ? { taskOwner: invocation.taskOwner } : {}),
+      }),
+    );
+  }
   const sourcePrompt = integration?.tools
     ? await createPromptService().render({ id: 'runtime.sources', version: '1.2.1', variables: {} })
     : undefined;
@@ -551,6 +564,7 @@ export async function assembleRuntime(
   let subagentResults: ReturnType<typeof createSubagentResults>;
   const log = createLogger('runtime-host');
   const runtimes = createRuntimeHost({
+    desktopDefaultCodex: integration?.desktopDefaultCodex === true,
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
     get sidechatToolNames() {
@@ -567,6 +581,7 @@ export async function assembleRuntime(
     ...(integration?.modelSettings ? { modelRegistry: integration.modelSettings.registry } : {}),
     profiles,
     tools,
+    invokeBoundTool: invokeTool,
     ...(integration?.shellEnvironment ? { shellEnvironment: integration.shellEnvironment } : {}),
     ...(integration?.registry ? { registry: integration.registry } : {}),
     systemPrompt,
@@ -826,6 +841,7 @@ export async function assembleRuntime(
   });
   const modelUpgrade = integration?.conversationModelUpgrade;
   const modelUpgrades = new Map<string, Promise<void>>();
+  const waitingForDesktopDefault = Symbol();
   function upgradeConversationModels(context: RequestContext) {
     if (!modelUpgrade) return;
     const scope = dataScopeKey(context.scope);
@@ -834,10 +850,20 @@ export async function assembleRuntime(
     const upgrade = bundle.conversations
       .upgradeModels(context, modelUpgrade, async (profileId) => {
         const profile = runtimes.list(context).find((item) => item.profileId === profileId);
-        if (profile)
-          return modelUpgrade.select(profile.kind, () => runtimes.models!(context, profileId));
+        if (!profile) return;
+        return modelUpgrade.select(profile.kind, async () => {
+          const status = runtimes.desktopDefaultStatus?.(context, profileId);
+          if (status && status.availability !== 'ready') throw waitingForDesktopDefault;
+          return runtimes.models!(context, profileId);
+        });
       })
       .catch((error: unknown) => {
+        if (error === waitingForDesktopDefault) {
+          // The account can resume while this optional migration waits for the
+          // desktop connection. Leave the stored migration eligible for a later read.
+          modelUpgrades.delete(scope);
+          return;
+        }
         log.warn('conversation_model_upgrade_failed', {
           errorType: error instanceof Error ? error.name : 'Unknown',
           ...(error instanceof ApplicationError ? { code: error.code } : {}),
@@ -866,7 +892,12 @@ export async function assembleRuntime(
         await upgradeConversationModels(context);
         await bundle.conversations.resume(context);
         await outputs.resume(context);
-        await subagentResults.resume(context);
+        const recoveringSubagents = subagentResults.resume(context);
+        if (integration?.desktopDefaultCodex)
+          void recoveringSubagents.catch(() => {
+            log.warn('runtime.subagent_result_recovery_failed');
+          });
+        else await recoveringSubagents;
         await conversationIntegration?.resume(context);
       },
     },

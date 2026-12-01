@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
     private var storagePreview: (id: String, revision: String, logs: [DesktopStorageFile], packages: [DesktopStorageFile])?
     var onCodexAccountChange: ((String, String?, @escaping () -> Bool) async throws -> Void)?
     var onCancelCodexLogin: (() -> Void)?
-    var onChooseCodexCli: ((String) async throws -> Void)?
+    var onChooseCodexCli: ((String, Bool) async throws -> Void)?
     var onApplyEmbeddingSettings: (() async throws -> Void)?
     var onSetCodexIsolation: ((Bool) async throws -> Void)?
     var codexIsolation: Bool?
@@ -31,8 +31,9 @@ import UniformTypeIdentifiers
     var onConnectorCliStatus: ((String, String, Bool) async throws -> [String: String])?
     var checkCodexConnection = false
     var onCheckCodexHealth: (() async throws -> Bool)?
+    var onOnboardingCodexStatus: (() async throws -> [String: Any])?
     var onCheckCodexReady: (() async throws -> Bool)?
-    var onUpdateCodexCli: ((String?) async throws -> Void)?
+    var onUpdateCodexCli: ((String?, Bool) async throws -> Void)?
     var codexWarning: CodexEnvironmentIssue?
     var onFirstDesktopPaint: (() -> Void)?
     var codexCliProgress: CodexCliProgress? { didSet { publishCodexCliProgress() } }
@@ -113,7 +114,7 @@ import UniformTypeIdentifiers
             return status
         }
         guard let configuration else { return }
-        onUpdateCodexCli = { [weak self] version in
+        onUpdateCodexCli = { [weak self] version, _ in
             guard let self else { throw BridgeError(code: "unavailable") }
             self.codexCliProgress = CodexCliProgress(phase: .checking)
             defer { self.codexCliProgress = nil }
@@ -651,7 +652,7 @@ import UniformTypeIdentifiers
                 throw BridgeError(code: "invalid_request")
             }
             let revision = identity.revision
-            try await onUpdateCodexCli(method == "repairCodexCli" ? nil : version)
+            try await onUpdateCodexCli(method == "repairCodexCli" ? nil : version, input["waitForActivation"] as? Bool == true)
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return NSNull()
         case "changeCodexAccount":
@@ -666,7 +667,8 @@ import UniformTypeIdentifiers
             panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.showsHiddenFiles = true
             guard await panel.beginSheetModal(for: window) == .OK, let path = panel.url?.path else { return NSNull() }
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            try await onChooseCodexCli(path)
+            try await onChooseCodexCli(path, input["waitForActivation"] as? Bool == true)
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return NSNull()
         case "applyEmbeddingSettings":
             guard let onApplyEmbeddingSettings else { throw BridgeError(code: "unavailable") }
@@ -902,16 +904,16 @@ import UniformTypeIdentifiers
         case "desktopStartupComposerPainted":
             if !startupComposerLogged, let duration = CollectorApp.startupElapsedTime() {
                 startupComposerLogged = true
-                NSLog("HH startup composer painted: %d ms", duration)
+                NSLog("hi harness startup composer painted: %d ms", duration)
             }
             return NSNull()
         case "desktopStartupReady":
             let duration = CollectorApp.takeStartupReadyTime()
             if let duration {
-                NSLog("HH startup UI ready: %d ms", duration)
+                NSLog("hi harness startup UI ready: %d ms", duration)
                 if let gates = input["gates"] as? [String: Int],
                    let avatar = gates["avatar"], let chat = gates["chat"], let plugins = gates["plugins"] {
-                    NSLog("HH WebView startup gates (navigation-relative ms): rail avatar=%d chat with avatar=%d plugins=%d",
+                    NSLog("hi harness WebView startup gates (navigation-relative ms): rail avatar=%d chat with avatar=%d plugins=%d",
                           avatar, chat, plugins)
                 }
             }
@@ -1014,6 +1016,9 @@ import UniformTypeIdentifiers
         case "detectHarnesses":
             guard let onDetectHarnesses else { throw BridgeError(code: "unavailable") }
             return try await onDetectHarnesses()
+        case "onboardingCodexStatus":
+            guard let onOnboardingCodexStatus else { throw BridgeError(code: "unavailable") }
+            return try await onOnboardingCodexStatus()
         case "checkCodexReady":
             guard let onCheckCodexReady else { throw BridgeError(code: "unavailable") }
             return try await onCheckCodexReady()
@@ -1216,7 +1221,7 @@ import UniformTypeIdentifiers
             return NSNull()
         case "chatRequest":
             guard let path = input["path"] as? String, path.count < 600,
-                  path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke))|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|runtime-profiles(?:/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?kind=(?:pi|codex|openclaw|opencode|claude-code))?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/storage-version|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions/create|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|chat/skills(?:/[a-z0-9][a-z0-9-]{0,63}(?:/(?:enabled|delete))?)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil,
+                  path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke))|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/storage-version|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions/create|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|chat/skills(?:/[a-z0-9][a-z0-9-]{0,63}(?:/(?:enabled|delete))?)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil,
                   let verb = input["verb"] as? String, ["GET", "POST"].contains(verb) else { throw BridgeError(code: "invalid_request") }
             if verb == "POST", path == "/v1/conversations/storage-version" {
                 let revision = identity.revision

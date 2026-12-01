@@ -181,10 +181,10 @@ export async function enabledSkills(
 }
 
 /**
- * Enabled skills change only through HH: switches, install, delete and source sync refresh this
+ * Enabled skills change only through hi harness: switches, install, delete and source sync refresh this
  * cache, so a turn reuses the last discovery without touching files. A refresh keeps serving the
  * previous result until the new one is ready and coalesces bursts into one rescan per workspace.
- * Edits made outside HH apply after restart.
+ * Edits made outside hi harness apply after restart.
  */
 interface EnabledEntry {
   current: Promise<Skill[]>;
@@ -244,7 +244,7 @@ function refreshEnabledSkills(workspace: string): Promise<void> {
   ).then(() => undefined);
 }
 
-/** Refresh cached skill state after HH changed a PA workspace outside this module. */
+/** Refresh cached skill state after hi harness changed a PA workspace outside this module. */
 export async function invalidateSkillCache(workspace: string): Promise<void> {
   catalogCache.delete(workspace);
   await refreshEnabledSkills(workspace);
@@ -542,7 +542,7 @@ export async function deleteSkill(
   });
 }
 
-/** Read an HH skill by name or a native skill by its absolute SKILL.md path. */
+/** Read a hi harness skill by name or a native skill by its absolute SKILL.md path. */
 interface SkillReadOptions {
   includeDisabled?: boolean;
   source?: Skill['source'];

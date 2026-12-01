@@ -163,7 +163,7 @@ export function UserQuestionPreview() {
   return (
     <main className="question-preview">
       <header>
-        <span className="question-preview-brand">hh</span>
+        <span className="question-preview-brand">hi harness</span>
         <nav aria-label={t('desktop.questionPreview.switchChat')}>
           {sessions.map((session) => (
             <button

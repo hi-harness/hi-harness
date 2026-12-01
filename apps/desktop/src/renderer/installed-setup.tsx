@@ -70,12 +70,13 @@ const failureText = (error: unknown) => {
   return /^[a-z_]+$/.test(message) ? accountErrorText(error) : message;
 };
 
-function EnvironmentProgress({ progress }: { progress: CodexCliProgress }) {
+export function EnvironmentProgress({ progress }: { progress: CodexCliProgress }) {
   const phase = {
     checking: 'settings.installedSetup.checkingTheCodexEnvironment',
     downloading: 'settings.harnessSettings.downloadingCodexCli',
     verifying: 'settings.harnessSettings.verifyingDownload',
     installing: 'settings.harnessSettings.installingAndCheckingCodexCli',
+    activating: 'settings.onboarding.activatingCodex',
   } as const;
   const label = t(phase[progress.phase]);
   const downloading = progress.phase === 'downloading' && progress.totalBytes > 0;
@@ -327,7 +328,7 @@ export function InstalledSetupView() {
     <main className="onboarding">
       <aside className="welcome-story">
         <div className="welcome-wordmark">
-          hh<span>{t('settings.installedSetup.yourPersonalAssistant')}</span>
+          hi harness<span>{t('settings.installedSetup.yourPersonalAssistant')}</span>
         </div>
         <div className="welcome-companion">
           <div className="welcome-orbit">

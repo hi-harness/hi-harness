@@ -58,6 +58,7 @@ Computer Use 应用授权的列表与撤销接口在完整应用和独立功能�
 GET /v1/notifications 在账号与 PA 认证后，通过 Notifications 包从已提交的会话变化更新提醒投影，包含持久游标、运行／排队数和提醒候选；不发送通知、不审批或重试。桌面以同作用域 WS 变化刷新它，通知权限、静音和原生交付属于桌面宿主。
 
 `GET /v1/runtime-profiles` 返回已授权执行器的连接状态，可用 `?kind=<runtimeKind>` 仅探测指定类型。
+桌面主聊已选定执行器时，使用 `?view=main&profileId=<profileId>` 只读取该 Profile。`view=main` 对内置 Codex 默认连接只返回当前状态。
 
 新建 Codex 项目旁聊时，`GET /v1/runtime-profiles/:profileId/sidechat-permission` 读取当前助手为该执行器保存的权限。空结果表示沿用原生配置。
 
@@ -91,7 +92,7 @@ POST /v1/goals/:goalId/rules 新增时传 append: true、text、expectedRevision
 
 判断设置使用 GET/POST /v1/decision-settings、GET /v1/decision-settings/providers 和 POST /v1/decision-settings/test，按当前认证账号/PA/主体隔离。test 只发送合成样例，不保存设置或创建事件；凭据不返回客户端。
 
-GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认证，写入通过 SidechatCommandSchema 校验。旧 codex-workspace、history-sessions/list 和 history-sessions/open 路由已移除；history-sessions/create 保留 HH 草稿创建。见 [旁聊 API](../../docs/api/sidechats.md)。
+GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认证，写入通过 SidechatCommandSchema 校验。旧 codex-workspace、history-sessions/list 和 history-sessions/open 路由已移除；history-sessions/create 保留 hi harness 草稿创建。见 [旁聊 API](../../docs/api/sidechats.md)。
 
 本地资源 Memory 使用 POST /v1/memories、POST /v1/memories/recall、GET /v1/memories/:id、POST /v1/memories/:id/delete 和 GET /v1/memory-store/status。仅在装配 memoryStore 时提供，共用账号/Agent 鉴权，不接受原生插件专用凭据。写入返回 202，删除返回墓碑版本；上限 128 KiB，错误返回安全的 code/message/requestId。现有 AGENT.md/USER.md 路由保持独立。见 [Memory Store](../../docs/api/memory-store.md)。
 

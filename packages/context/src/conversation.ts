@@ -167,9 +167,9 @@ export async function compileConversationContext(
       events: eventBatch?.events.length ?? 0,
     },
   );
-  const name = agent?.name ?? 'HH';
+  const name = agent?.name ?? 'hi bot';
   const workspace = agent?.workspace ?? '未配置';
-  // The main chat carries Hi's persona and user memory; Goal sessions use their own template.
+  // The main chat carries hi bot's persona and user memory; Goal sessions use their own template.
   const main = input.conversation.purpose !== 'goal';
   const memory = async (file: 'agent' | 'user') =>
     (agent ? (await ensureMemory(agent, file)).slice(0, memoryMaxChars).trim() : '') ||
@@ -443,7 +443,7 @@ export async function compileConversationContext(
         ? observeAction('compile.context_reminder', () =>
             createPromptService().render({
               id: 'conversation.context-updated',
-              version: '1.2.0',
+              version: '1.2.1',
               variables: {
                 reason: previous
                   ? '以下内容相对上次已发送快照发生变化，仅列出变化部分。'
@@ -469,7 +469,7 @@ export async function compileConversationContext(
           await observeAction('compile.task_board', () =>
             createPromptService().render({
               id: 'conversation.task-board',
-              version: '1.5.1',
+              version: '1.5.2',
               variables: {
                 own_total: String(board.own.length),
                 own_limit: String(mainTaskOwnLimit),
@@ -654,8 +654,8 @@ export async function compileConversationContext(
       default:
         sender =
           parts[0] === 'user-goal-edit'
-            ? '用户在目标页面直接操作（HH 状态通知）'
-            : 'HH 系统后台输入（非用户本人）';
+            ? '用户在目标页面直接操作（hi harness 状态通知）'
+            : 'hi harness 系统后台输入（非用户本人）';
     }
     const recipient = input.goalContext
       ? `Goal Session「${input.goalContext.goal.title}」 · Goal ID: ${input.goalContext.goal.goalId} · 会话 ID: ${input.conversation.conversationId}`
@@ -775,7 +775,7 @@ export async function compileConversationContext(
       goalChanges
         ? createPromptService().render({
             id: 'goal.delta',
-            version: '1.2.0',
+            version: '1.2.1',
             variables: {
               goal_title: goalSnapshot!.definition.title,
               goal_id: goalSnapshot!.goalId,
@@ -787,7 +787,7 @@ export async function compileConversationContext(
     const goalContinuation =
       goalChanges === undefined
         ? goalPrompt
-          ? `HH 系统当前状态快照：${input.trigger.steering ? '当前追加缺少可靠的差分基线，补发当前状态；不表示定义刚发生修改。' : '首轮或基线重建；不表示定义刚发生修改。'}\n${goalPrompt.text}`
+          ? `hi harness 系统当前状态快照：${input.trigger.steering ? '当前追加缺少可靠的差分基线，补发当前状态；不表示定义刚发生修改。' : '首轮或基线重建；不表示定义刚发生修改。'}\n${goalPrompt.text}`
           : undefined
         : delta?.text;
     return { goalPrompt, progressReminder, goalContinuation };
@@ -813,7 +813,7 @@ export async function compileConversationContext(
             await observeAction('compile.restored_prompt', () =>
               createPromptService().render({
                 id: 'conversation.restored',
-                version: input.truncatedHistory ? '1.2.0' : '1.1.0',
+                version: input.truncatedHistory ? '1.2.1' : '1.1.1',
                 variables: {
                   file: transcript,
                   history: [
@@ -883,7 +883,7 @@ async function goalUserMemory(agent: AgentDefinition | undefined): Promise<strin
   if (!agent) return '';
   const [text, blank] = await Promise.all([
     readOptionalTextFile(join(agent.workspace, memoryFiles.user)),
-    createPromptService().render({ id: 'memory.user', version: '1.0.0', variables: {} }),
+    createPromptService().render({ id: 'memory.user', version: '1.0.1', variables: {} }),
   ]);
   return text && text.trim() !== blank.text.trim() ? text.slice(0, memoryMaxChars).trim() : '';
 }

@@ -138,7 +138,8 @@ export const localAgentDefinePlugin: AgentDefineProviderPlugin = {
         return {
           scope: { ...context.scope },
           name:
-            override?.name ?? (agent.agentId === 'default' ? (parsed.name ?? 'HH') : agent.name),
+            override?.name ??
+            (agent.agentId === 'default' ? (parsed.name ?? 'hi bot') : agent.name),
           // Scope IDs never become path components (including valid IDs such as '..').
           workspace: path.resolve(
             baseDirectory,

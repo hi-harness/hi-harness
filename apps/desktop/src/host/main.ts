@@ -358,7 +358,7 @@ async function main(
         embeddingTransport: embedding.transport,
         desktopEmbeddingSettings: embedding.settings,
         monitoring,
-        ...(!setup ? { startLocalRuntimes: harnesses.restore } : {}),
+        ...(!setup ? { desktopDefaultCodex: true, startLocalRuntimes: harnesses.restore } : {}),
         diagnostics: {
           ...dependencies.diagnostics,
           logPath: join(directory, 'runtime.log'),

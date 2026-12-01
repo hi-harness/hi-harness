@@ -69,8 +69,9 @@ export function observeHttp(
     const route =
       request.routeTemplate ??
       (typeof request.route?.path === 'string' ? request.route.path : 'unmatched');
+    const connection = request.runtimeConnection;
     log.write({
-      level: status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info',
+      level: status >= 500 ? 'error' : status >= 400 || connection?.failureCode ? 'warn' : 'info',
       event: 'http.request',
       fields: {
         requestId: request.requestId,
@@ -79,6 +80,14 @@ export function observeHttp(
         route,
         status,
         aborted,
+        ...(request.httpErrorCode ? { errorCode: request.httpErrorCode } : {}),
+        ...(connection
+          ? {
+              connectionTrigger: connection.trigger,
+              connectionOutcome: connection.outcome,
+              ...(connection.failureCode ? { connectionFailure: connection.failureCode } : {}),
+            }
+          : {}),
         rtMs: Math.round((performance.now() - start) * 100) / 100,
         ...(scope
           ? { tenantId: scope.tenantId, accountId: scope.accountId, agentId: scope.agentId }
@@ -632,7 +641,7 @@ export class AccountController {
     ) {
       const verified = await deps.verifyAccountSession?.(request.context, account.providerId);
       if (verified === false) {
-        // The guard already authenticated this bearer. Retire only that HH session.
+        // The guard already authenticated this bearer. Retire only that hi harness session.
         await deps.accounts.logout(request.headers.authorization!.slice(7));
         throw new ApplicationError(
           'unauthenticated',

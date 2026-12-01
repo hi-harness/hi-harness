@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import { readConfig, startRuntimeService } from '../apps/runtime-service/dist/index.js';
 import { createGatewayClient } from '../packages/client-sdk/dist/index.js';
 
-test('a saved custom model reappears only in its owner’s settings after restarting HH', async (t) => {
+test('a saved custom model reappears only in its owner’s settings after restarting hi harness', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-account-model-'));
   const accounts = ['alice', 'bob'].map((accountId) => ({
     accountId,

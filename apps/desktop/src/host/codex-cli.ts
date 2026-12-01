@@ -24,7 +24,7 @@ import { prepareDesktop, readDesktopSettings, saveDetectedCodex } from './settin
 
 const exec = promisify(execFile);
 const artifact = 'codex-package-aarch64-apple-darwin.tar.gz';
-const helpers = ['codex-code-mode-host', 'codex-exec-server'];
+const helpers = ['codex-code-mode-host'];
 const supported = process.platform === 'darwin' && process.arch === 'arm64';
 const probeTimeout = 5_000;
 const installProbeTimeout = 30_000;

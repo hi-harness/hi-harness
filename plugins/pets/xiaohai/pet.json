@@ -1,7 +1,7 @@
 {
   "id": "xiaohai-companion",
   "kind": "pet",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "contractVersion": 1,
   "implementation": "implemented",
   "name": "小嗨",
@@ -9,7 +9,7 @@
     "defaultLocale": "zh-CN",
     "translations": {
       "en": {
-        "name": "hi"
+        "name": "hi bot"
       }
     }
   },

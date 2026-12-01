@@ -3,7 +3,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-// Compile the existing editable HH layers into the declarative Pet animation atlas.
+// Compile the existing editable hi harness layers into the declarative Pet animation atlas.
 guard CommandLine.arguments.count == 3 else {
     fatalError("Usage: swift render-classic-pet.swift <layers.png> <pet-package-directory>")
 }
@@ -11,7 +11,7 @@ let sourceURL = URL(fileURLWithPath: CommandLine.arguments[1])
 let output = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
 guard let source = CGImageSourceCreateWithURL(sourceURL as CFURL, nil),
       let layers = CGImageSourceCreateImageAtIndex(source, 0, nil), layers.width == 1774, layers.height == 887 else {
-    fatalError("Expected the original 1774 x 887 HH layer atlas")
+    fatalError("Expected the original 1774 x 887 hi harness layer atlas")
 }
 let body = layers.cropping(to: CGRect(x: 157, y: 34, width: 805, height: 840))!
 let leftEye = layers.cropping(to: CGRect(x: 1163, y: 187, width: 145, height: 185))!
@@ -107,10 +107,10 @@ CGImageDestinationAddImage(destination, atlas.makeImage()!, nil)
 guard CGImageDestinationFinalize(destination) else { fatalError("Cannot write atlas") }
 let file = output.appendingPathComponent("pet.json")
 var manifest = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as! [String: Any]
-manifest["version"] = "1.1.0"
-manifest["description"] = "经典 HH 伙伴，支持眨眼、招手、任务状态、拖动和鼠标注视。"
+manifest["version"] = "1.1.1"
+manifest["description"] = "经典 hi harness 伙伴，支持眨眼、招手、任务状态、拖动和鼠标注视。"
 manifest["pet"] = ["schemaVersion": 1, "renderer": "sprite-sheet", "atlas": "assets/spritesheet.png",
     "columns": columns, "rows": rows, "frameWidth": cell, "frameHeight": cell,
     "posterFrame": 0, "clips": clips, "lookDirections": lookDirections]
 try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]).write(to: file)
-print("HH classic: \(frames.count) frames, \(columns * cell)x\(rows * cell), \(try Data(contentsOf: asset).count) bytes")
+print("hi harness classic: \(frames.count) frames, \(columns * cell)x\(rows * cell), \(try Data(contentsOf: asset).count) bytes")

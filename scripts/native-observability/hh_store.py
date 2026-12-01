@@ -1,6 +1,6 @@
-"""Read HH ownership/session metadata, never login credentials or message bodies.
+"""Read hi harness ownership/session metadata, never login credentials or message bodies.
 
-The caller must supply the dataRoot of an already identified local HH process.
+The caller must supply the dataRoot of an already identified local hi harness process.
 This is local-storage evidence, not an authenticated HTTP identity.
 """
 from pathlib import Path
@@ -13,10 +13,10 @@ _SESSION_FIELDS = ('sessionId', 'nativeSessionId', 'kind', 'profileId', 'created
 def _read_metadata(connection):
     tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if 'records' not in tables:
-        raise ValueError('HH metadata requires records table')
+        raise ValueError('hi harness metadata requires records table')
     columns = {row[1] for row in connection.execute('PRAGMA table_info(records)')}
     if not {'tenant', 'account', 'agent', 'collection', 'id', 'value'} <= columns:
-        raise ValueError('Unsupported legacy HH records schema; no ownership guessing')
+        raise ValueError('Unsupported legacy hi harness records schema; no ownership guessing')
     accounts = {}
 
     def account(tenant, owner):
@@ -122,9 +122,9 @@ def discover_store(data_root):
         result['available'] = True
     except sqlite3.OperationalError as error:
         if 'locked' in str(error).lower() or 'busy' in str(error).lower():
-            result['warnings'].append('HH 数据库正在独占/忙碌，无法读取一致的元数据；未停止 HH，也未使用 immutable/nolock 忽略 WAL。')
+            result['warnings'].append('hi harness 数据库正在独占/忙碌，无法读取一致的元数据；未停止 hi harness，也未使用 immutable/nolock 忽略 WAL。')
         else:
-            result['warnings'].append('HH 只读元数据暂不可读：'+str(error))
+            result['warnings'].append('hi harness 只读元数据暂不可读：'+str(error))
     except ValueError as error:
         result['warnings'].append(str(error))
     finally:

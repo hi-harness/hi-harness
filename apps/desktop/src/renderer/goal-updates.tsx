@@ -126,12 +126,10 @@ export function GoalUpdatesPanel({
   feed,
   onGoal,
   onIdeas,
-  hidden,
 }: {
   feed: ReturnType<typeof useGoalUpdates>;
   onGoal(id: string): boolean;
   onIdeas(): void;
-  hidden: boolean;
 }) {
   const { items, cursor, loading, loadingMore, error, more } = feed;
   const [selected, setSelected] = useState<GoalUpdate>();
@@ -148,14 +146,7 @@ export function GoalUpdatesPanel({
     } else setGoalError(true);
   }
   return (
-    <section
-      className="items-pane items-progress"
-      aria-labelledby="items-progress-title"
-      hidden={hidden}
-    >
-      <header className="items-pane-header">
-        <h2 id="items-progress-title">{t('desktop.goal.progress')}</h2>
-      </header>
+    <div className="items-pane items-progress">
       <div className="items-pane-body">
         {error && (
           <p role="alert" className="followup-error">
@@ -258,7 +249,7 @@ export function GoalUpdatesPanel({
           )}
         </OverlayPresence>
       </div>
-    </section>
+    </div>
   );
 }
 function formatUpdateTime(value: string) {

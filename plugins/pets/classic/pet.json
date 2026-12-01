@@ -1,16 +1,16 @@
 {
   "contractVersion": 1,
-  "description": "经典 HH 伙伴，支持眨眼、招手、任务状态、拖动和鼠标注视。",
+  "description": "经典 hi harness 伙伴，支持眨眼、招手、任务状态、拖动和鼠标注视。",
   "id": "pet-classic",
   "implementation": "implemented",
   "kind": "pet",
-  "name": "HH 经典",
+  "name": "hi harness 经典",
   "localization": {
     "defaultLocale": "zh-CN",
     "translations": {
       "en": {
-        "name": "HH Classic",
-        "description": "The classic HH companion blinks, waves, reacts to tasks, and follows your pointer. You can also drag it around."
+        "name": "hi harness Classic",
+        "description": "The classic hi harness companion blinks, waves, reacts to tasks, and follows your pointer. You can also drag it around."
       }
     }
   },
@@ -73,5 +73,5 @@
     "rows": 18,
     "schemaVersion": 1
   },
-  "version": "1.1.0"
+  "version": "1.1.1"
 }

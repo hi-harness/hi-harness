@@ -168,9 +168,12 @@ const definitions = [
     defaultLocale: 'zh-CN',
     copy: {
       title: '还有什么值得跟进？',
-      description: '说说最近的工作，一起找找可以交给 hh 的事。',
+      description: '说说最近的工作，一起找找可以交给 hi harness 的事。',
       includes: [
-        ['值得关注的事', '从反复查看、等待反馈和持续准备的工作里，找到可以交给 hh 跟进的事。'],
+        [
+          '值得关注的事',
+          '从反复查看、等待反馈和持续准备的工作里，找到可以交给 hi harness 跟进的事。',
+        ],
         ['适合你的跟进方式', '一起明确想看到的结果，以及什么时候需要提醒。'],
       ],
       how: '从你最近关心的一件事聊起。我会结合你补充的背景提出建议，你再决定要跟进什么。',
@@ -205,7 +208,7 @@ export const builtInIdeas = (prompts = createPromptService()): PluginRegistratio
       version: '1.0.0',
       contractVersion: 1,
       implementation: 'implemented',
-      name: 'HH Ideas',
+      name: 'hi harness Ideas',
       capabilities: ['ideas:register'],
     },
     async create(api) {

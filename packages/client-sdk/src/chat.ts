@@ -300,8 +300,15 @@ export function createChatClient(transport: ChatTransport) {
       request<{ profileId: string; kind: import('@hh/contracts').RuntimeKind }[]>(
         '/v1/chat/history-sources',
       ),
-    profiles: (kind?: RuntimeKind) =>
-      request<ChatProfile[]>('/v1/runtime-profiles' + (kind ? '?kind=' + kind : '')),
+    profiles: (kind?: RuntimeKind, desktopMain?: boolean, profileId?: string) => {
+      const query = new URLSearchParams();
+      if (kind) query.set('kind', kind);
+      if (desktopMain) query.set('view', 'main');
+      if (profileId) query.set('profileId', profileId);
+      return request<ChatProfile[]>('/v1/runtime-profiles' + (query.size ? '?' + query : ''));
+    },
+    startDesktopDefault: (retry: boolean) =>
+      request<ChatProfile>('/v1/runtime-profiles/codex/default-connection', 'POST', { retry }),
     sidechatPermission: (profileId: string) =>
       request<{ permission?: import('@hh/contracts').RuntimePermission }>(
         '/v1/runtime-profiles/' + encodeURIComponent(profileId) + '/sidechat-permission',
@@ -606,7 +613,7 @@ export function createChatClient(transport: ChatTransport) {
           decision_result: { tag: DecisionTag; target: { type: 'main_session' | 'goal_session' } };
         }[];
       }>('/v1/events/batches/' + encodeURIComponent(batchId)),
-    /** 主聊记忆文件：agent 为 AGENT.md（关于 Hi），user 为 USER.md（Hi 眼中的我）。 */
+    /** 主聊记忆文件：agent 为 AGENT.md（关于小嗨），user 为 USER.md（小嗨眼中的我）。 */
     memory: (file: 'agent' | 'user') => request<MemoryDocument>('/v1/chat/memory/' + file),
     saveMemory: (file: 'agent' | 'user', text: string, expectedText?: string) =>
       request<MemoryDocument>('/v1/chat/memory/' + file, 'POST', { text, expectedText }),

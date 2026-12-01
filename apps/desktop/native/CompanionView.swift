@@ -98,7 +98,7 @@ struct CompanionSpeechView: View {
                             Text(DesktopLanguage.text("去看看", "View"))
                             Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .medium))
                         }.font(.system(size: 11, weight: .medium)).foregroundStyle(companionBlue)
-                    }.buttonStyle(.plain).accessibilityLabel(DesktopLanguage.text("去看看，打开 HH 并标为已读", "Open HH and mark as read"))
+                    }.buttonStyle(.plain).accessibilityLabel(DesktopLanguage.text("去看看，打开 hi harness 并标为已读", "Open hi harness and mark as read"))
                 }
                 .padding(.horizontal, 14).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -217,7 +217,7 @@ struct CompanionPanelView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     if !model.preview && !model.notificationsEnabled {
                         Button { model.setNotifications(true) } label: {
-                            Label(DesktopLanguage.text("开启系统通知，离开 HH 也能收到提醒", "Enable system notifications to receive reminders outside HH"), systemImage: "bell")
+                            Label(DesktopLanguage.text("开启系统通知，离开 hi harness 也能收到提醒", "Enable system notifications to receive reminders outside hi harness"), systemImage: "bell")
                                 .font(.system(size: 11)).foregroundStyle(companionBlue)
                         }.buttonStyle(.plain).padding(.bottom, 6)
                     }

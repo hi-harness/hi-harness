@@ -37,14 +37,14 @@ for (const { directory, manifest } of workspaces) {
     assert.equal(internal.length, 0, 'Harness SDK must not depend on other workspace packages');
     assert.ok(
       Object.keys(dependencies).every((name) => !name.startsWith('@hh/')),
-      'Harness SDK must not depend on HH packages',
+      'Harness SDK must not depend on hi harness packages',
     );
   }
   if (label.startsWith('@hh/harness-driver-'))
     assert.deepEqual(
       internal,
       ['@hh/harness-adapter'],
-      `${label}: Driver must depend only on the SDK within HH`,
+      `${label}: Driver must depend only on the SDK within hi harness`,
     );
   assert.ok(
     Object.keys({

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone HH pet exchange tooling. No HH service or repository required."""
+"""Standalone hi harness pet exchange tooling. No hi harness service or repository required."""
 import argparse
 import base64
 import json

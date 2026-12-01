@@ -68,11 +68,7 @@ import { PetAvatar as Avatar } from './pet-avatar.js';
 import { SkillsPanel } from './skills.js';
 import { DecisionSettingsPanel } from './decision-settings.js';
 import { CodexIsolationSettings } from './codex-isolation.js';
-import {
-  HarnessSettingsPanel,
-  useRuntimeSettingsPrewarm,
-  type CodexCliProgress,
-} from './harness-settings.js';
+import { HarnessSettingsPanel, type CodexCliProgress } from './harness-settings.js';
 import { ModelUsagePanel } from './model-usage.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { composePluginUi, PluginSurface, PluginTabs, usePluginUi } from './plugin-ui.js';
@@ -81,13 +77,16 @@ const navigation = [
   ['chat', t('settings.App.mainChat'), 'rail-chat'],
   ['ideas', t('settings.App.ideas'), 'rail-ideas'],
   ['goals', t('settings.App.goals'), 'goals'],
-  ['items', t('settings.App.tasks'), 'checklist'],
+  ['updates', t('settings.App.progress'), 'progress-feed'],
+  ['todo', t('settings.App.tasks'), 'checklist'],
   ...settingsNavigation,
 ] as const;
 type Page = string;
-const migratePiDefaultToCodex = true;
-const legacyItemsPages = ['tasks', 'todo', 'updates'];
-const itemsCompactQuery = '(max-width: 820px)';
+function normalizeAppPage(page: Page): Page {
+  if (page === 'items') return 'updates';
+  if (page === 'tasks') return 'todo';
+  return normalizeSettingsPage(page);
+}
 type ChatTarget =
   | { kind: 'main' }
   | { kind: 'goal'; goalId: string; title: string }
@@ -96,10 +95,9 @@ type ChatTarget =
       snapshot: ChatSnapshot;
     };
 const pageFromHash = (): Page => {
-  const value = normalizeSettingsPage(location.hash.slice(1));
+  const value = normalizeAppPage(location.hash.slice(1));
   return isModelUsagePage(value) ||
     navigation.some(([id]) => id === value) ||
-    legacyItemsPages.includes(value) ||
     value === 'memory' ||
     /^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/.test(value)
     ? value
@@ -463,6 +461,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       setAccount((current) => (current.avatarDataUrl ? current : { ...current, avatarDataUrl }));
   }, [session.account.avatarDataUrl]);
   const [harnessRevision, setHarnessRevision] = useState(0);
+  const [defaultConnectionRevision, setDefaultConnectionRevision] = useState(0);
   const scope = {
     tenantId: account.tenantId,
     accountId: account.accountId,
@@ -491,11 +490,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
   const goalsLoaded = !goalPage.loading;
   const [selectedPage, setPage] = useState<Page>(() => {
     const initialPage = pageFromHash();
-    return initialPage === 'memory' || isSettingsPage(initialPage)
-      ? 'chat'
-      : legacyItemsPages.includes(initialPage)
-        ? 'items'
-        : initialPage;
+    return initialPage === 'memory' || isSettingsPage(initialPage) ? 'chat' : initialPage;
   });
   const [archiveRequest, setArchiveRequest] = useState(() =>
     pageFromHash() === 'memory' ? { id: 1, manage: true } : undefined,
@@ -512,7 +507,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
   const settingsNavigationFrame = { host: settingsDetailHost, closeSettings };
   const ui = usePluginUi();
   const [startupReadyMs, setStartupReadyMs] = useState<number>();
-  const [startupPainted, setStartupPainted] = useState(false);
   const [chatStartupReady, setChatStartupReady] = useState(false);
   const [chatContentReady, setChatContentReady] = useState(false);
   const [railAvatarReady, setRailAvatarReady] = useState(false);
@@ -544,7 +538,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     );
   const startsOnChat = useRef(!isSettingsPage(pageFromHash()) && pageFromHash() === 'chat').current;
   const startupReady = startsOnChat && chatStartupReady && railAvatarReady && startupPluginsReady;
-  useLaunchContent(!startsOnChat || chatContentReady);
+  useLaunchContent(true);
   useEffect(() => {
     const now = Math.round(performance.now());
     const gates = startupGates.current;
@@ -597,7 +591,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
                 },
               })
               .then((duration) => {
-                setStartupPainted(true);
                 if (typeof duration === 'number') setStartupReadyMs(duration);
               })
               .catch(() => console.warn('无法读取 App 启动耗时'));
@@ -635,9 +628,20 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       return;
     // 每次页面启动只尝试一次；导航、插件刷新与 StrictMode 重执行不重复上报。
     startupReported.current = true;
-    void reporter.reportPage(client).catch(() => {
-      console.warn('页面启动埋点上报失败');
-    });
+    let conversation: ReturnType<typeof client.mainConversation> | undefined;
+    const mainConversation = () => (conversation ??= client.mainConversation());
+    void reporter
+      .reportPage({
+        mainConversation,
+        profiles: async () => {
+          const { runtimeProfileId } = await mainConversation();
+          return runtimeProfileId ? client.profiles(undefined, true, runtimeProfileId) : [];
+        },
+        pluginRequest: client.pluginRequest,
+      })
+      .catch(() => {
+        console.warn('页面启动埋点上报失败');
+      });
   }, [startsOnChat, startupReadyMs, workbenchEnabled, reporter]);
   const pages = composePluginUi(
     'app.navigation',
@@ -699,21 +703,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     goalIds: [],
   });
   const hasUnread = unread.main || unread.goalIds.length > 0;
-  const [itemsPane, setItemsPane] = useState<'todo' | 'progress'>(() =>
-    pageFromHash() === 'updates' ? 'progress' : 'todo',
-  );
-  const [compactItems, setCompactItems] = useState(() => matchMedia(itemsCompactQuery).matches);
-  useEffect(() => {
-    const media = matchMedia(itemsCompactQuery);
-    const resize = () => setCompactItems(media.matches);
-    media.addEventListener('change', resize);
-    resize();
-    return () => media.removeEventListener('change', resize);
-  }, []);
-  const goalUpdates = useGoalUpdates(
-    scope,
-    page === 'items' && (!compactItems || itemsPane === 'progress'),
-  );
+  const goalUpdates = useGoalUpdates(scope, page === 'updates');
   const [modelSettingsContainer, setModelSettingsContainer] = useState<HTMLDivElement | null>(null);
   const [modelSettingsRevision, setModelSettingsRevision] = useState(0);
   useEffect(() => {
@@ -765,19 +755,14 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     return () => window.removeEventListener('keydown', toggle);
   }, []);
   const [mainChatOpened, setMainChatOpened] = useState(page === 'chat');
-  const [settingsPrewarmReady, setSettingsPrewarmReady] = useState(false);
   const [chatTarget, setChatTarget] = useState<ChatTarget>({ kind: 'main' });
   const configuringGoalModel = page === 'chat' && chatTarget.kind === 'goal';
   const mainChatRequired =
     mainChatOpened ||
     settingsPage === 'runtime' ||
     (settingsPage === 'models' && !configuringGoalModel);
-  useRuntimeSettingsPrewarm(
-    scope,
-    (!startsOnChat || startupPainted) && (!mainChatRequired || settingsPrewarmReady),
-  );
 
-  const [itemsOpened, setItemsOpened] = useState(page === 'items');
+  const [itemsOpened, setItemsOpened] = useState(page === 'todo');
   const currentChatTarget = useRef(chatTarget);
   currentChatTarget.current = chatTarget;
   const [sessionQuery, setSessionQuery] = useState('');
@@ -856,26 +841,19 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     setAttentionOpenError('');
     setSettingsPage(null);
     setPage(next);
-    if (next === 'items') setItemsOpened(true);
+    if (next === 'todo') setItemsOpened(true);
     history.replaceState(null, '', '#' + next);
     setChatsOpen(next === 'chat' && chatsPinned && !compactChats);
     setSelectedId('');
   }
-  function openArchive(manage = false) {
-    navigate('chat');
-    setArchiveRequest((last) => ({ id: (last?.id ?? 0) + 1, manage }));
-  }
   function navigate(next: Page, message?: string, submit = true, contextText?: string) {
     if (!/^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?$/.test(next)) return;
-    next = normalizeSettingsPage(next);
+    next = normalizeAppPage(next);
     setOpenCodexRepair(false);
     if (next === 'memory') {
-      openArchive(true);
+      navigate('chat');
+      setArchiveRequest((last) => ({ id: (last?.id ?? 0) + 1, manage: true }));
       return;
-    }
-    if (legacyItemsPages.includes(next)) {
-      setItemsPane(next === 'updates' ? 'progress' : 'todo');
-      next = 'items';
     }
     if (isSettingsPage(next)) {
       attentionVersion.current++;
@@ -1162,7 +1140,8 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     <ChatView
       pluginChat={{ session, navigate, items: ui.items }}
       key="main"
-      onSettingsPrewarmReadyChange={setSettingsPrewarmReady}
+      desktopMain
+      defaultConnectionRevision={defaultConnectionRevision}
       onStartupReadyChange={setChatStartupReady}
       onLaunchContentReadyChange={setChatContentReady}
       deferModelCatalog={
@@ -1198,6 +1177,8 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
             modelSettingsRevision={modelSettingsRevision}
             onModelsChanged={() => setModelSettingsRevision((v) => v + 1)}
             onProfilesChanged={() => setHarnessRevision((v) => v + 1)}
+            defaultConnectionRevision={defaultConnectionRevision}
+            onDefaultConnectionChanged={() => setDefaultConnectionRevision((v) => v + 1)}
           />
         </SettingsDetailContext.Provider>
       )}
@@ -1214,11 +1195,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       }}
       composerAccessory={<InspirationMenu choices={(close) => ideaChoices('inspiration', close)} />}
       preferCodex={hasSetup(session.account.providerId)}
-      piDefaultMigrationKey={
-        migratePiDefaultToCodex && hasSetup(session.account.providerId)
-          ? 'hh-pi-default-codex:' + onboardingKey(session)
-          : undefined
-      }
       openingKey={
         readOnboarding(localStorage, onboardingKey(session)) === 'opening'
           ? onboardingKey(session)
@@ -1313,58 +1289,32 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
           onDraftConsumed={() => setGoalDraft({ text: '' })}
         />
       )}
+      {page === 'updates' && (
+        <section className="page items-page" aria-labelledby="updates-title">
+          <h1 id="updates-title">{t('settings.App.progress')}</h1>
+          <GoalUpdatesPanel
+            key={scopeKey}
+            feed={goalUpdates}
+            onIdeas={() => navigate('ideas')}
+            onGoal={(goalId) => {
+              setSelectedId(goalId);
+              return true;
+            }}
+          />
+        </section>
+      )}
       {itemsOpened && (
-        <section className="page items-page" hidden={page !== 'items'}>
-          <h1>{t('settings.App.tasks')}</h1>
-          {compactItems && (
-            <div
-              className="items-switch"
-              role="group"
-              aria-label={t('settings.App.taskCategories')}
-            >
-              <button
-                type="button"
-                aria-pressed={itemsPane === 'todo'}
-                onClick={() => setItemsPane('todo')}
-              >
-                {t('settings.App.tasks2')}
-              </button>
-              <button
-                type="button"
-                aria-pressed={itemsPane === 'progress'}
-                onClick={() => setItemsPane('progress')}
-              >
-                {t('settings.App.progress')}
-                {goalUpdates.hasUnread && (
-                  <span className="items-unread" aria-label={t('settings.App.unreadProgress')} />
-                )}
-              </button>
-            </div>
-          )}
-          <div className="items-grid">
-            <ItemsPage
-              key={dataScopeKey(scope)}
-              versions={versions}
-              scopeKey={dataScopeKey(scope)}
-              goals={goals}
-              onOpenGoal={setSelectedId}
-              onCompose={composeItemDraft}
-              active={page === 'items'}
-              hidden={compactItems && itemsPane !== 'todo'}
-            />
-            {page === 'items' && (
-              <GoalUpdatesPanel
-                key={dataScopeKey(scope)}
-                feed={goalUpdates}
-                onIdeas={() => navigate('ideas')}
-                hidden={compactItems && itemsPane !== 'progress'}
-                onGoal={(goalId) => {
-                  setSelectedId(goalId);
-                  return true;
-                }}
-              />
-            )}
-          </div>
+        <section className="page items-page" aria-labelledby="items-title" hidden={page !== 'todo'}>
+          <h1 id="items-title">{t('settings.App.tasks')}</h1>
+          <ItemsPage
+            key={scopeKey}
+            versions={versions}
+            scopeKey={scopeKey}
+            goals={goals}
+            onOpenGoal={setSelectedId}
+            onCompose={composeItemDraft}
+            active={page === 'todo'}
+          />
         </section>
       )}
       {page === 'goals' && (
@@ -1389,9 +1339,6 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       {settingsPage === 'about' && (
         <section className="page settings-general">
           <GeneralSettingsActions session={{ account, agent }} onAccountChange={setAccount} />
-          <button className="pill" type="button" onClick={() => openArchive()}>
-            {t('desktop.chat.partnerArchive', { agent: agentName })}
-          </button>
           <MainChatAppearanceSettings
             color={mainChatColor}
             onChange={(color) => {
@@ -1434,10 +1381,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
         <IngestionPanel
           goals={goals}
           onOpenMain={() => navigate('chat')}
-          onOpenProgress={() => {
-            setItemsPane('progress');
-            navigate('items');
-          }}
+          onOpenProgress={() => navigate('updates')}
         />
       )}
       {settingsPage === 'skills' && <SkillsPanel />}
@@ -1506,7 +1450,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
               const unreadLabel =
                 id === 'chat' && hasUnread
                   ? t('settings.App.unreadMessages')
-                  : id === 'items' && goalUpdates.hasUnread
+                  : id === 'updates' && goalUpdates.hasUnread
                     ? t('settings.App.unreadProgress2')
                     : '';
               if (id === 'chat') {
@@ -1556,10 +1500,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
                   title={label}
                   aria-label={label + unreadLabel}
                   aria-current={page === id ? 'page' : undefined}
-                  onClick={() => {
-                    navigate(id);
-                    if (id === 'items' && goalUpdates.hasUnread) setItemsPane('progress');
-                  }}
+                  onClick={() => navigate(id)}
                 >
                   <Icon name={navigation.find(([key]) => key === id)?.[2] ?? 'apps'} />
                   {unreadLabel && <span className="unread-dot" aria-hidden="true" />}

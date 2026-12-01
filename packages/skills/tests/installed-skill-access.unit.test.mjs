@@ -161,7 +161,7 @@ test('native catalog paths read plugin references and scripts as text, without e
   );
 });
 
-test('explicit native paths do not bypass a stopped HH skill or accept a non-skill file', async (t) => {
+test('explicit native paths do not bypass a stopped hi harness skill or accept a non-skill file', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'hh-native-skills-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const workspace = join(directory, 'pa');
