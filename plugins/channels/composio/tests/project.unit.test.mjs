@@ -8,6 +8,31 @@ import { join } from 'node:path';
 import { writePrivateTextFile, readOptionalTextFile } from '@hh/fs';
 import { projectAccess, readProject, projectRequest } from '../dist/project.js';
 
+test(
+  'a first connection reports the component download and can cancel it before authorization',
+  {
+    skip:
+      !['darwin', 'linux'].includes(process.platform) || !['arm64', 'x64'].includes(process.arch),
+  },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'hh-project-preparation-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const deployment = await channelPlugin.configure({}, { dataDirectory: root });
+    const context = { principalId: 'u', scope: { tenantId: 't', accountId: 'a', agentId: 'pa' } };
+    const connection = deployment.bind(context, 'example', 'connection');
+    const attempt = new AbortController();
+    const stages = [];
+    await assert.rejects(
+      connection.prepareConnection(attempt.signal, (progress) => {
+        stages.push(progress);
+        attempt.abort();
+      }),
+      { name: 'AbortError' },
+    );
+    assert.deepEqual(stages, [{ phase: 'downloading' }]);
+  },
+);
+
 test('selection stays within the login organization and two connections cannot replace an existing project', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-project-test-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -99,7 +124,9 @@ test('developer setup and enabled project configs are distinguished before openi
     });
   });
   const deployed = await channelPlugin.configure({}, { dataDirectory: root });
-  const flow = deployed.bind(context, 'example', 'example-connection').authorization;
+  const connection = deployed.bind(context, 'example', 'example-connection');
+  await connection.prepareConnection(new AbortController().signal, assert.fail);
+  const flow = connection.authorization;
   assert.equal((await flow.choices(context)).choices[0].id, 'setup');
   await flow.select(context, 'setup');
   const setup = await flow.begin(context, new AbortController().signal);
