@@ -41,11 +41,12 @@ internal sealed class CompanionWindow : Window
     private readonly StackPanel rows = new();
     private bool covered;
     internal bool Reading => panel.IsOpen;
-    private readonly DispatcherTimer click = new() { Interval = TimeSpan.FromMilliseconds(Forms.SystemInformation.DoubleClickTime) };
+    private HwndSource? panelSource;
     private JsonElement? snapshot;
     private PetAppearance? appearance;
     private PetAppearance.Frame[] clip = Array.Empty<PetAppearance.Frame>();
     private System.Drawing.Point press, lastClick;
+    private long? lastClickAt;
     private RectI initial;
     private sealed record Position(int X, int Y);
     private string state = "idle";
@@ -99,7 +100,6 @@ internal sealed class CompanionWindow : Window
         panel.PlacementTarget = grid;
         panel.Child = BuildPanel();
         panel.VerticalOffset = -8;
-        click.Tick += (_, _) => { click.Stop(); panel.IsOpen = !panel.IsOpen; };
         MouseEnter += (_, e) => { RefreshLabel(); FollowPointer(e.GetPosition(sprite)); };
         MouseLeave += (_, _) => { RefreshLabel(); ResetPointer(); };
         pets.Changed += RefreshAppearance;
@@ -110,12 +110,21 @@ internal sealed class CompanionWindow : Window
             Place();
         };
         DpiChanged += (_, _) => { if (!dragging) Dispatcher.BeginInvoke(Place); };
-        panel.Opened += (_, _) => { click.Stop(); RefreshLabel(); };
-        panel.Closed += (_, _) => RefreshLabel();
+        panel.Opened += (_, _) => {
+            panelSource = PresentationSource.FromVisual(panel.Child) as HwndSource;
+            panelSource?.AddHook(PanelMouse);
+            RefreshLabel();
+        };
+        panel.Closed += (_, _) => {
+            if (panelSource is { IsDisposed: false }) panelSource.RemoveHook(PanelMouse);
+            panelSource = null;
+            lastClickAt = null;
+            RefreshLabel();
+        };
         IsVisibleChanged += (_, _) => Restart();
         animation.Tick += (_, _) => Advance();
         SystemParameters.StaticPropertyChanged += SettingsChanged;
-        // Only the pet surface owns the single-click timer and drag capture.
+        // A press only becomes a click when it ends without dragging.
         grid.MouseLeftButtonDown += (_, e) => {
             if (!GetWindowRect(handle, out initial)) return;
             e.Handled = true;
@@ -131,7 +140,7 @@ internal sealed class CompanionWindow : Window
             if (!dragging && Math.Abs(dx) < Forms.SystemInformation.DragSize.Width / 2 &&
                 Math.Abs(dy) < Forms.SystemInformation.DragSize.Height / 2) return;
             dragging = true;
-            click.Stop();
+            lastClickAt = null;
             panel.IsOpen = false;
             Move(initial.Left + dx, initial.Top + dy, Forms.Screen.FromPoint(cursor));
         };
@@ -146,18 +155,39 @@ internal sealed class CompanionWindow : Window
                 saved = new(placed.Left, placed.Top);
                 File.WriteAllBytes(preference + ".tmp", JsonSerializer.SerializeToUtf8Bytes(saved));
                 File.Move(preference + ".tmp", preference, true);
-            } else if (click.IsEnabled && Math.Abs(press.X - lastClick.X) <= Forms.SystemInformation.DoubleClickSize.Width / 2 &&
-                Math.Abs(press.Y - lastClick.Y) <= Forms.SystemInformation.DoubleClickSize.Height / 2) {
-                click.Stop();
+            } else if (IsDoubleClick(press)) {
+                lastClickAt = null;
                 panel.IsOpen = false;
                 OpenMainWindow(PetPage.MainChat);
             } else {
                 lastClick = press;
-                click.Stop();
-                click.Start();
+                lastClickAt = Environment.TickCount64;
+                panel.IsOpen = !panel.IsOpen;
             }
             if (IsMouseOver) FollowPointer(e.GetPosition(sprite));
         };
+    }
+
+    private bool IsDoubleClick(System.Drawing.Point point) =>
+        lastClickAt is long previous &&
+        Environment.TickCount64 - previous <= Forms.SystemInformation.DoubleClickTime &&
+        Math.Abs(point.X - lastClick.X) <= Forms.SystemInformation.DoubleClickSize.Width / 2 &&
+        Math.Abs(point.Y - lastClick.Y) <= Forms.SystemInformation.DoubleClickSize.Height / 2;
+
+    private IntPtr PanelMouse(IntPtr hwnd, int message, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        // The open WPF popup captures the second press even when it lands on the pet.
+        const int leftButtonDown = 0x0201, leftButtonDoubleClick = 0x0203;
+        if (message is not (leftButtonDown or leftButtonDoubleClick)) return IntPtr.Zero;
+        var point = Forms.Cursor.Position;
+        if (GetAncestor(WindowFromPoint(point), 2) != handle || !IsDoubleClick(point)) return IntPtr.Zero;
+        handled = true;
+        lastClickAt = null;
+        Dispatcher.BeginInvoke(() => {
+            panel.IsOpen = false;
+            OpenMainWindow(PetPage.MainChat);
+        });
+        return IntPtr.Zero;
     }
 
     private Border BuildPanel()
@@ -336,7 +366,6 @@ internal sealed class CompanionWindow : Window
                 message.Margin = new Thickness(0, 0, 0, 6);
                 System.Windows.Automation.AutomationProperties.SetName(message, item.GetProperty("title").GetString()!);
                 message.Click += (_, _) => {
-                    click.Stop();
                     panel.IsOpen = false;
                     if (identity == null || identity != pets.Identity) return;
                     if (pets.MarkResultsRead([item])) Update(snapshot);
@@ -384,7 +413,7 @@ internal sealed class CompanionWindow : Window
         string? identity = null;
         bool resume = false;
         menu.Opened += (_, _) => {
-            click.Stop();
+            lastClickAt = null;
             if (!fromPanel) panel.IsOpen = false;
             identity = pets.Identity;
             resume = pets.IsMuted;
@@ -592,7 +621,7 @@ internal sealed class CompanionWindow : Window
     }
     protected override void OnClosed(EventArgs e)
     {
-        panel.IsOpen = false; click.Stop(); pets.Changed -= RefreshAppearance;
+        panel.IsOpen = false; pets.Changed -= RefreshAppearance;
         animation.Stop(); SystemParameters.StaticPropertyChanged -= SettingsChanged; base.OnClosed(e);
     }
 }

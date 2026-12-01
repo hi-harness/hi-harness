@@ -106,7 +106,7 @@ async function fixture(t) {
                 if (calls.runs === 1) {
                   await invoke(
                     'request_output',
-                    { content: { type: 'questionnaire', data: params } },
+                    { reason: 'direct_reply', content: { type: 'questionnaire', data: params } },
                     'card-call',
                   );
                   await gate;
@@ -114,7 +114,11 @@ async function fixture(t) {
                 const text = calls.steers[0]?.includes('方向甲')
                   ? '已选择方向甲。'
                   : '未收到选择。';
-                await invoke('request_output', { content: { type: 'text', text } }, 'reply');
+                await invoke(
+                  'request_output',
+                  { reason: 'direct_reply', content: { type: 'text', text } },
+                  'reply',
+                );
                 return { nativeId, text, status: 'completed' };
               },
             }),
