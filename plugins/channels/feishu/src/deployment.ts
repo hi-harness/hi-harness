@@ -43,6 +43,7 @@ export const channelPlugin: ChannelPluginFactory = {
         syncGroups: sources.map(({ id }) => ({ id, sourceIds: [id] })),
         plugin: {
           manifest,
+          toolExposure: 'direct',
           presentation: {
             name: '飞书',
             description: '消息与文档',

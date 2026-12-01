@@ -246,6 +246,8 @@ export type ChannelErrorCode =
 export interface AuthorizationFlow {
   flowId: string;
   authorizationUrl: string;
+  /** The installed plugin handles this authorization through its hosted browser flow. */
+  hosted?: true;
   expiresAt: string;
 }
 /** 'continue' finishes a setup step. A new user gesture begins the next authorization step. */

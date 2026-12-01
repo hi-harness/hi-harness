@@ -179,6 +179,110 @@ test('an unknown plugin discovers apps and independently manages connections thr
   assert.equal(await host.execute(context, docs, 'docs_read', {}), docs);
 });
 
+test('Direct keeps the registered schema and scopes execution to the selected active account', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-direct-'));
+  const storage = await openSqliteStorage({ dataRoot: root });
+  const context = { principalId: 'one', scope: { tenantId: 't', accountId: 'a', agentId: 'pa' } };
+  const tool = {
+    name: 'read_item',
+    description: 'Read an item.',
+    inputSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { key: { type: 'string' } },
+      required: ['key'],
+    },
+  };
+  const plugin = {
+    manifest,
+    tools: [tool],
+    toolExposure: 'direct',
+    async create() {
+      return {
+        capabilities: () => ({ ingress: [], outbound: false, resumable: false }),
+        async start() {},
+        async stop() {},
+        async invokeTool(name, args) {
+          return { name, args };
+        },
+        async configure() {},
+      };
+    },
+  };
+  const host = createChannelHost({
+    storage,
+    ingest: async () => {},
+    channels: [
+      ...['second', 'first'].map((connectionId) => ({ connectionId, principalId: 'one', plugin })),
+      { connectionId: 'separate', principalId: 'two', plugin },
+    ],
+  });
+  t.after(async () => {
+    await host.close();
+    await storage.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const service = createSourceToolService({}, host);
+  const definition = (ids) => ({
+    ...tool,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: {
+        ...tool.inputSchema.properties,
+        connectionId: {
+          type: 'string',
+          enum: ids,
+          description: 'Connected channel account to use.',
+        },
+      },
+      required: ['key', 'connectionId'],
+    },
+  });
+  const run = (name, input, who = context) => service.invoke(who, { name, input, callId: 'test' });
+  assert.deepEqual(
+    (await service.list(context, undefined, 'registered')).at(-1),
+    definition(['first', 'second']),
+  );
+  await host.connect(context, 'first');
+  assert.deepEqual((await service.list(context)).at(-1), definition(['first']));
+  assert.deepEqual((await run(tool.name, { key: 'item', connectionId: 'first' })).output, {
+    name: tool.name,
+    args: { key: 'item' },
+  });
+  assert.deepEqual(
+    (await run('connections_discover', { connectionId: 'first', kind: 'tools', id: tool.name }))
+      .output,
+    [],
+  );
+  assert.equal(
+    (
+      await run('connections_execute', {
+        connectionId: 'first',
+        id: tool.name,
+        arguments: { key: 'item' },
+      })
+    ).isError,
+    true,
+  );
+  assert.deepEqual(
+    (await host.discover(context, 'first', { kind: 'tools', id: tool.name })).items[0].parameters,
+    tool.inputSchema,
+  );
+  assert.equal(
+    (
+      await run('connections_subscribe', {
+        connectionId: 'first',
+        action: 'unsubscribe',
+        id: 'sub',
+      })
+    ).isError,
+    false,
+  );
+  assert.equal((await run(tool.name, { connectionId: 'separate', key: 'item' })).isError, true);
+  await host.disconnect(context, 'first');
+  assert.equal((await run(tool.name, { connectionId: 'first', key: 'item' })).isError, true);
+});
+
 test('the full runtime routes installed application catalogs without an ingestion configuration file', async (t) => {
   const { readConfig, startRuntimeService } = await import('../apps/runtime-service/dist/index.js');
   const { readFile } = await import('node:fs/promises');

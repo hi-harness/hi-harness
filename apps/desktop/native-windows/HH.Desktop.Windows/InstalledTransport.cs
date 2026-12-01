@@ -205,7 +205,8 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
             if (response.IsSuccessStatusCode && request.Method == HttpMethod.Post &&
                 Regex.IsMatch(path, @"^/hh-api/v1/connections/[a-zA-Z0-9_-]+/start$")) {
                 using var reply = JsonDocument.Parse(body);
-                if (reply.RootElement.TryGetProperty("flow", out var flow)) {
+                if (reply.RootElement.TryGetProperty("flow", out var flow) &&
+                    flow.TryGetProperty("hosted", out var hosted) && hosted.ValueKind == JsonValueKind.True) {
                     await runtime.RequireIdentity(request.Headers.GetValues("x-hh-identity").Single(), lifetime.Token);
                     if (!Uri.TryCreate(flow.GetProperty("authorizationUrl").GetString(), UriKind.Absolute, out var urlToOpen) ||
                         urlToOpen.Scheme != "https" || !urlToOpen.IsDefaultPort || urlToOpen.UserInfo.Length != 0)

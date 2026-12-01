@@ -4,6 +4,7 @@ import {
   Composio,
   ComposioToolInputRequiredError,
   ComposioInvalidToolArgumentsError,
+  type ToolRouterSessionExecuteResponse,
 } from '@composio/core';
 import { z } from 'zod';
 import {
@@ -76,6 +77,15 @@ async function pages<T>(
     cursor = page.nextCursor;
   } while (cursor);
   return result;
+}
+export function toolResult(result: ToolRouterSessionExecuteResponse): JsonValue {
+  if (result.resultType === 'blocked') throw new ChannelError('insufficient_scope');
+  if (result.resultType === 'failed') throw new ChannelError('unavailable');
+  return z.json().parse({
+    resultType: result.resultType,
+    data: result.data ?? null,
+    ...(result.logId ? { logId: result.logId } : {}),
+  }) as JsonValue;
 }
 function owner(context: RequestContext) {
   return createHash('sha256')
@@ -213,6 +223,7 @@ export const channelPlugin: ChannelPluginFactory = {
                   return {
                     flowId,
                     authorizationUrl: 'https://platform.composio.dev',
+                    hosted: true,
                     expiresAt: new Date(Date.now() + 600000).toISOString(),
                   };
                 }
@@ -227,7 +238,7 @@ export const channelPlugin: ChannelPluginFactory = {
                   },
                 );
                 flow = { id: login.flow.flowId, status: async () => status };
-                return login.flow;
+                return { ...login.flow, hosted: true };
               }
               const { project, sdk } = await client();
               const choices = await options(project);
@@ -248,6 +259,7 @@ export const channelPlugin: ChannelPluginFactory = {
                 return {
                   flowId,
                   authorizationUrl: 'https://dashboard.composio.dev/~/project/auth-configs',
+                  hosted: true,
                   expiresAt: new Date(Date.now() + 600000).toISOString(),
                 };
               }
@@ -309,6 +321,7 @@ export const channelPlugin: ChannelPluginFactory = {
               return {
                 flowId,
                 authorizationUrl: link.redirectUrl,
+                hosted: true,
                 expiresAt: new Date(Date.now() + 600000).toISOString(),
               };
             },
@@ -616,12 +629,7 @@ export const channelPlugin: ChannelPluginFactory = {
                       throw new ChannelError('invalid_input');
                     throw new ChannelError('unknown_outcome');
                   }
-                  return z.json().parse({
-                    resultType: result.resultType,
-                    data: result.data ?? null,
-                    ...(result.error ? { error: result.error } : {}),
-                    ...(result.logId ? { logId: result.logId } : {}),
-                  }) as JsonValue;
+                  return toolResult(result);
                 },
                 async deliver() {
                   throw new ChannelError('unsupported');

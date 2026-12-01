@@ -8471,40 +8471,6 @@ button .hh-loading {
   }
 }
 
-.settings-sidebar .cap-shortcuts {
-  margin: 0 0 4px 22px;
-  border-inline-start: 0.5px solid var(--line);
-  padding-inline-start: 6px;
-  max-height: 158px;
-  overflow: auto;
-}
-.settings-sidebar .cap-shortcuts:empty {
-  display: none;
-}
-.settings-sidebar .cap-shortcuts button {
-  width: 100%;
-  min-height: 29px;
-  padding: 4px 7px;
-  gap: 7px;
-  font-size: 12px;
-  justify-content: flex-start;
-}
-.settings-sidebar .cap-shortcuts button[aria-current] {
-  color: var(--ink);
-  background: var(--subtle);
-}
-.settings-sidebar .cap-shortcuts .channel-logo {
-  width: 19px;
-  height: 19px;
-  flex: 0 0 19px;
-  border-radius: 5px;
-}
-.settings-sidebar .cap-shortcuts button > span:last-child {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
 .cap-sources {
   margin-block: 20px;
 }

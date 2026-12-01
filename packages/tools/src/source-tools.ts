@@ -83,11 +83,27 @@ const discovery = z.object({
 const args = z.record(z.string(), z.json());
 export function createSourceToolService(
   events: Pick<EventService, 'search' | 'get'>,
-  channels?: Pick<ChannelHost, 'catalog' | 'discover' | 'execute' | 'configure' | 'settings'>,
+  channels?: Pick<
+    ChannelHost,
+    | 'catalog'
+    | 'discover'
+    | 'execute'
+    | 'configure'
+    | 'settings'
+    | 'listDirectTools'
+    | 'toolExposure'
+    | 'invokeTool'
+  >,
 ): ToolService {
   return {
-    async list() {
-      return channels ? [eventSearchTool, ...connectionTools] : [eventSearchTool];
+    async list(context, _runId, catalog) {
+      return channels
+        ? [
+            eventSearchTool,
+            ...connectionTools,
+            ...(await channels.listDirectTools(context, catalog)),
+          ]
+        : [eventSearchTool];
     },
     async invoke(context, invocation) {
       const result = (output: JsonValue, isError = false) => ({
@@ -120,6 +136,8 @@ export function createSourceToolService(
             return result({ items });
           }
           const { connectionId } = scoped.parse(q);
+          if (q.kind === 'tools' && channels.toolExposure(context, connectionId) === 'direct')
+            return result([]);
           if (q.kind === 'subscriptions')
             return result(z.json().parse(await channels.settings(context, connectionId)));
           return result(
@@ -136,6 +154,8 @@ export function createSourceToolService(
         }
         if (invocation.name === 'connections_execute') {
           const v = scoped.extend({ id: z.string().min(1), arguments: args }).parse(value);
+          if (channels.toolExposure(context, v.connectionId) === 'direct')
+            throw new ChannelError('unsupported');
           return result(await channels.execute(context, v.connectionId, v.id, v.arguments));
         }
         if (invocation.name === 'connections_subscribe') {
@@ -155,7 +175,10 @@ export function createSourceToolService(
           );
           return result({ updated: true });
         }
-        return result({ error: 'unknown_tool' }, true);
+        const { connectionId } = scoped.parse(value);
+        if (channels.toolExposure(context, connectionId) !== 'direct')
+          return result({ error: 'unknown_tool' }, true);
+        return result(await channels.invokeTool(context, invocation.name, value));
       } catch (error) {
         if (error instanceof z.ZodError) return result({ error: 'invalid_input' }, true);
         if (error instanceof ChannelError || error instanceof ApplicationError) {

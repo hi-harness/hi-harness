@@ -7,7 +7,7 @@ import { ApplicationPicker, ConnectionSettings } from './channel-settings.js';
 import { CapabilityDirectory } from './channel-capabilities.js';
 import { ConnectionState } from './connection-progress.js';
 import { desktopLanguage, t } from './locale.js';
-import { ConnectionShortcuts, SettingsListCount } from './settings.js';
+import { SettingsListCount } from './settings.js';
 import { SettingsListRow } from './settings-list-row.js';
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { useEffect, useState } from 'react';
@@ -564,32 +564,6 @@ export function ConnectionsPanel({
   }
   return (
     <section className="page channel-page">
-      <ConnectionShortcuts>
-        {accountRows
-          ?.filter((item) => item.state === 'connected' && !item.presentation.deviceCapability)
-          .map((item) => (
-            <button
-              key={item.connectionId}
-              title={[item.presentation.name, item.account].filter(Boolean).join(' / ')}
-              aria-current={selectedId === item.connectionId ? 'true' : undefined}
-              onClick={() => {
-                close();
-                setSelectedId(item.connectionId);
-                setMarketOpen(false);
-              }}
-            >
-              {logo(item)}
-              <span>
-                {item.presentation.name}
-                {accountRows.some(
-                  (other) => other !== item && other.applicationId === item.applicationId,
-                ) && item.account
-                  ? ' / ' + item.account
-                  : ''}
-              </span>
-            </button>
-          ))}
-      </ConnectionShortcuts>
       <SettingsListCount>
         <span className="channel-home-heading">
           {items && (

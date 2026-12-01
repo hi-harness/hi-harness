@@ -7,6 +7,7 @@ import type {
   ChannelSettings,
   ChannelChange,
   RequestContext,
+  ToolDefinition,
   ChannelConnection,
   ChannelDelivery,
   ChannelDeliveryReceipt,
@@ -26,6 +27,11 @@ export interface ChannelHost {
     query?: ChannelCatalogQuery,
   ): Promise<ChannelApplicationPage & { unavailable: readonly string[] }>;
   add(context: RequestContext, pluginId: string, applicationId: string): Promise<ChannelConnection>;
+  listDirectTools(
+    context: RequestContext,
+    catalog?: 'registered',
+  ): Promise<readonly ToolDefinition[]>;
+  toolExposure(context: RequestContext, id: string): 'direct' | 'discovery';
   discover(
     context: RequestContext,
     id: string,

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { channelPlugin } from '../dist/index.js';
+import { channelPlugin, toolResult } from '../dist/index.js';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { writePrivateTextFile, readOptionalTextFile } from '@hh/fs';
@@ -101,4 +101,16 @@ test('developer setup and enabled project configs are distinguished before openi
     (await flow.choices(context)).choices.map((c) => c.id),
     ['ac_first', 'ac_second'],
   );
+});
+
+test('a resolved tool failure is reported to the model as an error', () => {
+  for (const [resultType, code] of [
+    ['failed', 'unavailable'],
+    ['blocked', 'insufficient_scope'],
+  ]) {
+    assert.throws(
+      () => toolResult({ resultType, data: {}, error: 'upstream detail', logId: 'log' }),
+      { code },
+    );
+  }
 });

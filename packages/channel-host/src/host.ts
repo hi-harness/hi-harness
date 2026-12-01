@@ -779,6 +779,50 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         return connection;
       });
     },
+    async listDirectTools(context, catalog) {
+      await loadBindings(context);
+      const definitions = new Map<
+        string,
+        { pluginId: string; tool: ToolDefinition; ids: string[] }
+      >();
+      for (const [id, { plugin }] of registrations) {
+        if (
+          plugin.toolExposure !== 'direct' ||
+          !permitted(context, id) ||
+          (catalog !== 'registered' && !connected(context, id))
+        )
+          continue;
+        for (const tool of plugin.tools ?? []) {
+          const previous = definitions.get(tool.name);
+          if (previous && previous.pluginId !== plugin.manifest.id)
+            throw new Error('duplicate_channel_tool');
+          if (previous) previous.ids.push(id);
+          else definitions.set(tool.name, { pluginId: plugin.manifest.id, tool, ids: [id] });
+        }
+      }
+      return [...definitions.values()].map(({ tool, ids }) => {
+        const schema = tool.inputSchema as Record<string, JsonValue>;
+        return {
+          ...tool,
+          inputSchema: {
+            ...schema,
+            properties: {
+              ...(schema['properties'] as Record<string, JsonValue>),
+              connectionId: {
+                type: 'string',
+                enum: ids.sort(),
+                description: 'Connected channel account to use.',
+              },
+            },
+            required: [...((schema['required'] as string[] | undefined) ?? []), 'connectionId'],
+          },
+        };
+      });
+    },
+    toolExposure(context, id) {
+      if (!permitted(context, id)) throw new ChannelError('unauthorized');
+      return registrations.get(id)!.plugin.toolExposure ?? 'discovery';
+    },
     async discover(context, id, query) {
       const entry = requireActive(context, id);
       if (entry.adapter.discover)
@@ -1053,11 +1097,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       const plugin = registrations.get(connectionId)?.plugin;
       if (!plugin || !permitted(context, connectionId)) throw new ChannelError('unauthorized');
       if (!plugin.tools?.some((tool) => tool.name === name)) throw new ChannelError('unsupported');
-      const entry = requireActive(context, connectionId);
-      if (!entry.adapter.invokeTool) throw new ChannelError('unsupported');
-      // Sync may scan an entire mailbox. Interactive tools must not wait behind that scan.
-      const invoke = entry.adapter.invokeTool.bind(entry.adapter);
-      return interactive(context, entry, () => invoke(name, parameters));
+      return host.execute(context, connectionId, name, parameters);
     },
     async request(context, id, method, path, input) {
       if (!registrations.has(id) || !permitted(context, id)) throw new ChannelError('unauthorized');

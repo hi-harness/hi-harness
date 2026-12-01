@@ -54,6 +54,7 @@ export const channelPlugin: ChannelPluginFactory = {
         ],
         plugin: {
           manifest,
+          toolExposure: 'direct',
           tools,
           presentation: {
             nativeOnly: true,
