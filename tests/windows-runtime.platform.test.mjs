@@ -25,7 +25,7 @@ test('the native development service keeps its scope when its port changes', () 
 
 const gate = resolve('apps/desktop/dev/windows-worker-gate.mjs');
 
-test('the installed Windows proxy forwards desktop Runtime and grouped task requests', async (t) => {
+test('Windows client bridge forwards Runtime, grouped task and Goal draft requests', async (t) => {
   const start = async (handler) => {
     const server = createServer(handler).listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -66,6 +66,8 @@ test('the installed Windows proxy forwards desktop Runtime and grouped task requ
     ['GET', '/v1/tasks?limit=20&worker=human&section=closed&cursor=page%3D'],
     ['GET', '/v1/tasks?limit=20&view=needs_me&section=unfinished'],
     ['GET', '/v1/tasks/task-id'],
+    ['GET', '/v1/goals/goal-id/edit-draft'],
+    ['POST', '/v1/goals/goal-id/attention'],
   ]) {
     const response = await fetch(origin + '/hh-api' + route, {
       method,
@@ -79,6 +81,9 @@ test('the installed Windows proxy forwards desktop Runtime and grouped task requ
     '/v1/runtime-profiles?profileId=pi',
     '/v1/tasks?limit=20&section=unknown',
     '/v1/tasks?limit=20&view=needs_me&worker=agent',
+    '/v1/goals/goal-id/attention',
+    '/v1/chat/conversations/chat-id/edit-draft',
+    '/v1/chat/conversations/chat-id/attention',
   ]) {
     const rejected = await fetch(origin + '/hh-api' + route, { headers });
     assert.equal(rejected.status, 403, route);
@@ -106,7 +111,7 @@ test(
     const server = createServer((_, response) => response.end('{}'));
     server.listen(0, '127.0.0.1', () => {
       writeFileSync(join(data, 'desktop-ready.json'), JSON.stringify({
-        nonce, workerPid: process.pid, config: { url: 'http://127.0.0.1:' + server.address().port, token: 'persistent' }
+        nonce, hostPid: process.pid, workerPid: process.pid, config: { url: 'http://127.0.0.1:' + server.address().port, token: 'persistent' }
       }));
     });
     const commands = createInterface({ input: process.stdin });
@@ -296,5 +301,78 @@ test(
     await assert.rejects(store.read('another'), /windows_credential_unavailable/);
     await store.delete('another');
     assert.equal(await store.read('another'), null);
+  },
+);
+
+test(
+  'Windows client bridge authenticates with a standalone descriptor and never starts a Runtime',
+  { timeout: 15000 },
+  async (t) => {
+    const { createServer, request } = await import('node:http');
+    const { createHash } = await import('node:crypto');
+    const dir = await mkdtemp(
+      join(process.platform === 'win32' ? tmpdir() : '/tmp', 'hh-portable-'),
+    );
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    const token = randomBytes(32).toString('hex');
+    const service = createServer((req, res) => {
+      assert.equal(req.url, '/v1/auth/session?verifyProvider=1');
+      assert.equal(req.headers.authorization, 'Bearer ' + token);
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ account: { accountId: 'remote' } }));
+    });
+    service.listen(0, '127.0.0.1');
+    await once(service, 'listening');
+    t.after(() => service.close());
+    const bytes = JSON.stringify({ url: 'http://127.0.0.1:' + service.address().port, token });
+    const file = join(dir, 'connection.json');
+    await writeFile(file, bytes);
+    const name = 'hh-' + randomBytes(16).toString('hex');
+    const key = randomBytes(32).toString('hex');
+    const child = spawn(
+      process.execPath,
+      [
+        resolve('apps/desktop/native-windows/client-entry.mjs'),
+        dir,
+        name,
+        file,
+        createHash('sha256').update(bytes).digest('hex'),
+      ],
+      {
+        cwd: dir,
+        env: { ...process.env, HH_WINDOWS_PIPE_KEY: key },
+        stdio: ['pipe', 'pipe', 'pipe'],
+      },
+    );
+    t.after(() => child.kill());
+    const exit = once(child, 'exit');
+    const [line] = await Promise.race([
+      once(createInterface({ input: child.stdout }), 'line'),
+      exit.then(() => {
+        throw new Error('bridge exited before ready');
+      }),
+    ]);
+    assert.match(line, /^ready [a-f0-9]{64}$/);
+    const pipe = '\\\\.\\pipe\\' + name;
+    const body = await new Promise((resolve, reject) => {
+      request(
+        {
+          socketPath: process.platform === 'win32' ? pipe : join(dir, pipe),
+          path: '/hh-account/session',
+          headers: { host: 'hh-desktop.invalid', 'x-hh-host': key },
+        },
+        async (res) => {
+          const chunks = [];
+          for await (const chunk of res) chunks.push(chunk);
+          resolve(JSON.parse(Buffer.concat(chunks).toString()));
+        },
+      )
+        .on('error', reject)
+        .end();
+    });
+    assert.equal(body.session.account.accountId, 'remote');
+    child.stdin.end();
+    assert.equal((await exit)[0], 0);
+    assert.equal(service.listening, true);
   },
 );

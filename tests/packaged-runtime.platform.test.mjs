@@ -76,6 +76,13 @@ async function launchAndClose(t, installed, mode) {
     });
     assert.equal(response.status, 200);
     assert.ok((await response.json()).items.length >= 1);
+    if (mode === 'serve') {
+      const embedding = await fetch(ready.config.url + '/v1/memory-store/embedding/settings', {
+        headers: { authorization: 'Bearer ' + ready.config.token },
+      });
+      assert.equal(embedding.status, 200);
+      assert.equal((await embedding.json()).selected, 'disabled');
+    }
     child.stdin.end();
     assert.deepEqual(await closed, [0, null], stderr);
   } finally {
@@ -113,6 +120,10 @@ test(
       JSON.stringify({ settings, token: 'synthetic-offline-model-token', completeFirstRun: true }),
     );
     await configure;
+    const configFile = join(directory, 'hh.json');
+    const config = JSON.parse(await readFile(configFile, 'utf8'));
+    config.memory = { enabled: false };
+    await writeFile(configFile, JSON.stringify(config));
     await launchAndClose(t, installed, 'serve');
     await launchAndClose(t, installed, 'serve');
   },

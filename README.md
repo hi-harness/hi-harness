@@ -81,3 +81,11 @@ For distribution, configure a Developer ID signing identity, run `pnpm package:m
 ## Contributing
 
 A first contribution could add a field to the [example plugin](docs/developers/plugin.md), improve an [illustrated guide](docs/README.md) or extend a [runtime driver](docs/developers/adapter.md). Run `pnpm check` and the tests that cover your change. In the merge request, describe what a user can now do and how a reviewer can try it. [Contribution guide](docs/developers/contribute.md)
+
+### Independent components
+
+`pnpm build:desktop` produces `.runtime/products/hi harness Desktop.app`. Open the app and choose a private JSON connection file containing the service `url` and account `token`. To collect notifications, include the paired macOS channel’s `connectionId` and `deviceId`. The standalone macOS app runs without a local Node installation. On Windows x64, the same command builds a portable WPF Desktop in `.runtime/products/windows-desktop/`. Launch `HH.Desktop.Windows.exe`, choose the connection file, or pass `--connection <file>`. The Windows product includes Node for its private WebView transport and Pet renderer.
+
+`pnpm build:runtime` produces `.runtime/products/runtime/`. Copy the whole directory, preserving symbolic links, to a machine with the same OS and architecture. The product includes Node.js, its selected Harness plugins, and the edition’s runtime resources. Launch `HH_CONFIG=/absolute/path/hh.json ./hh-runtime` from that directory. On Windows, set `HH_CONFIG` and run `hh-runtime.cmd`. Configure server-side Harness profiles and authentication for the deployment. For direct HTTPS, set `gateway.host` to the listen IP, `gateway.port` to the server port, `gateway.publicUrl` to the HTTPS origin, and `gateway.tls.certFile` and `gateway.tls.keyFile` to certificate and key paths. Provide explicit account credentials. The Desktop uses the operating system’s certificate trust.
+
+The existing Mac packaging command builds both components, includes the local startup host and bundled Node, and produces the usual DMG and checksum.

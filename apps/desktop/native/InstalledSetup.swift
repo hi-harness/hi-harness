@@ -599,7 +599,6 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             try await runtime.chooseCodex(path, waitForActivation: waitForActivation)
         }
         window.onCodexCliStatus = { [runtime] in try await runtime.codexCliStatus() }
-        window.onConnectorCliStatus = { [runtime] tenant, account, refresh in try await runtime.connectorCliStatus(tenant: tenant, account: account, refresh: refresh) }
         window.checkCodexConnection = runtime.usesManagedCodex
         window.onCheckCodexHealth = { [runtime] in try await runtime.runningCodexHealth() }
         window.onOnboardingCodexStatus = { [runtime] in

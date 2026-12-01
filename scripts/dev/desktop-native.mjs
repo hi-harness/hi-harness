@@ -49,6 +49,7 @@ const nativeSources = [
   'apps/desktop/native/DesktopAccounts.swift',
   'apps/desktop/native/DesktopSync.swift',
   'apps/desktop/native/DesktopLocation.swift',
+  'apps/desktop/native/DesktopCommand.swift',
   'apps/desktop/native/BundledRuntime.swift',
   'apps/desktop/native/RuntimeLog.swift',
   'apps/desktop/native/DesktopStorage.swift',

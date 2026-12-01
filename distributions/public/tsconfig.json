@@ -46,6 +46,9 @@
     },
     {
       "path": "../../plugins/channels/composio"
+    },
+    {
+      "path": "../local-host"
     }
   ]
 }

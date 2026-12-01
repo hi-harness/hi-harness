@@ -6,7 +6,10 @@ import { pathToFileURL } from 'node:url';
 import { findWorkspaces } from '../dev/workspaces.mjs';
 
 /** Inspect the deployed files, including source maps, rather than trusting package declarations. */
-export async function auditDistribution(directory, { excludeOfflineEmbedding = false } = {}) {
+export async function auditDistribution(
+  directory,
+  { excludeOfflineEmbedding = false, additionalPackages = [] } = {},
+) {
   const root = await realpath(directory);
   const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   const workspaces = new Map((await findWorkspaces()).map((item) => [item.manifest.name, item]));
@@ -23,6 +26,7 @@ export async function auditDistribution(directory, { excludeOfflineEmbedding = f
       if (dependency.startsWith('@hh/')) visit(dependency);
   }
   visit(manifest.name);
+  for (const name of additionalPackages) visit(name);
   const found = new Set();
   let files = 0;
   async function inspect(path) {
@@ -30,8 +34,8 @@ export async function auditDistribution(directory, { excludeOfflineEmbedding = f
       const file = join(path, entry.name);
       if (excludeOfflineEmbedding)
         assert.doesNotMatch(
-          '/' + relative(root, file).split(sep).join('/'),
-          /\/node_modules\/(?:@[^/]+\/)?transformers$|\/(?:@huggingface\+transformers@|transformers\.node|onnxruntime[-_.])|\.onnx$/i,
+          relative(root, file).split(sep).join('/'),
+          /(?:^|\/)(?:@huggingface(?:\+transformers@|\/transformers$)|transformers\.node|onnxruntime[-_.])|\.onnx$/i,
           'Offline embedding asset in default deployment: ' + relative(root, file),
         );
       if (entry.isSymbolicLink()) {
@@ -49,6 +53,12 @@ export async function auditDistribution(directory, { excludeOfflineEmbedding = f
       files++;
       if (entry.name === 'package.json') {
         const pkg = JSON.parse(await readFile(file, 'utf8'));
+        if (excludeOfflineEmbedding)
+          assert.notEqual(
+            pkg.name,
+            '@huggingface/transformers',
+            'Offline embedding package in default deployment',
+          );
         if (pkg.name?.startsWith('@hh/')) {
           assert.ok(allowed.has(pkg.name), 'Unexpected workspace in deployment: ' + pkg.name);
           found.add(pkg.name);

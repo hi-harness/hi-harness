@@ -150,7 +150,7 @@ import Foundation
                 guard SHA256.hash(data: try Data(contentsOf: archive, options: .mappedIfSafe)).map({ String(format: "%02x", $0) }).joined() == checksum else {
                     throw BridgeError(code: "dingtalk_install_failed")
                 }
-                let extract = try await BundledRuntime.command("/usr/bin/tar", ["-xzf", archive.path, "-C", staging.path, "./dws"], env: env, cancellable: true)
+                let extract = try await DesktopCommand.command("/usr/bin/tar", ["-xzf", archive.path, "-C", staging.path, "./dws"], env: env, cancellable: true)
                 try Task.checkCancellation()
                 guard extract.code == 0 else { throw BridgeError(code: "dingtalk_install_failed") }
                 try files.moveItem(at: staging.appendingPathComponent("dws"), to: target)
@@ -173,9 +173,12 @@ import Foundation
 
 @MainActor func dingTalkChannelActions(_ config: CollectorConfig) -> DesktopChannelAction {
     let directory = config.channelDirectories?["dingtalk"].map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: config.queuePath).deletingLastPathComponent().appendingPathComponent("dingtalk")
-    let env = CollectorApp.installed?.runtime.environment ?? BundledRuntime.commandEnvironment(
+    var env = DesktopCommand.commandEnvironment(
         resources: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources"),
         shellPath: ProcessInfo.processInfo.environment["PATH"] ?? "")
+    #if !HH_STANDALONE_CLIENT
+    if let installed = CollectorApp.installed { env = installed.runtime.environment }
+    #endif
     let dingTalk = DingTalkConnector(directory: directory, environment: env)
     return { host, method, input in
         let revision = host.identity.revision

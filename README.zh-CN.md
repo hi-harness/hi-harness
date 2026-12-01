@@ -81,3 +81,11 @@ pnpm dev
 ## 参与贡献
 
 第一次贡献，可以给[示例插件](docs/zh/developers/plugin.md)加一个返回字段，改进一篇[图文指南](docs/zh/guides/first-goal.md)，或扩展一个[运行时驱动](docs/zh/developers/adapter.md)。提交前运行 `pnpm check` 和覆盖本次改动的测试。在合并请求里写明用户现在可以做什么，以及审阅者怎样复现。[贡献指南](docs/zh/developers/contribute.md)
+
+### 独立构建
+
+在目标操作系统和架构上运行 `pnpm build:runtime`，服务产物位于 `.runtime/products/runtime/`，包含 Node、选定的 Harness 插件和发行资源。用 `HH_CONFIG` 指定服务配置，再运行产物中的 `hh-runtime`（Windows 使用 `hh-runtime.cmd`）。直接对外提供 HTTPS 时，配置监听地址和端口、`gateway.publicUrl`、证书和私钥，并设置账号凭据。
+
+运行 `pnpm build:desktop` 构建桌面客户端。macOS 产物为 `.runtime/products/hi harness Desktop.app`，Windows 产物为 `.runtime/products/windows-desktop/`。在客户端选择含服务地址 `url` 和账号令牌 `token` 的私有连接文件。macOS 通知采集还需配对后的 `connectionId` 和 `deviceId`。
+
+原有 macOS 打包命令会构建两个组件，加入本地启动器，并生成 DMG 和校验文件。

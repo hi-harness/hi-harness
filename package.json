@@ -40,7 +40,9 @@
     "package:win": "node scripts/build/windows-app.mjs",
     "package:win:exe": "node scripts/build/windows-app.mjs --exe",
     "docs:build": "node docs/site/build.mjs",
-    "site:build": "pnpm docs:build && node website/build.mjs"
+    "site:build": "pnpm docs:build && node website/build.mjs",
+    "build:runtime": "node scripts/build/runtime.mjs",
+    "build:desktop": "node scripts/build/desktop.mjs"
   },
   "devDependencies": {
     "@hh/runtime-service": "workspace:*",

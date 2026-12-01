@@ -9,7 +9,7 @@ import { ConnectionState } from './connection-progress.js';
 import { desktopLanguage, t } from './locale.js';
 import { SettingsListCount } from './settings.js';
 import { SettingsListRow } from './settings-list-row.js';
-import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
+import { installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { useEffect, useState } from 'react';
 import type {
   AccountSessionView,
@@ -31,36 +31,27 @@ import {
   type DesktopStatus,
 } from './native-channels.js';
 
-type ConnectorCliStatus =
-  | { state: 'notInstalled' | 'unknown' }
-  | { state: 'installed'; version?: string; login?: 'signedIn' | 'signedOut' | 'account' };
+import type { CliState } from '../setup-api.js';
 
-export function useConnectorCliStatus(accountId: string | undefined) {
-  const [status, setStatus] = useState<ConnectorCliStatus>();
+export function useConnectorCliStatus(connectionScope: string | undefined) {
+  const [status, setStatus] = useState<CliState['status']>();
   const [check, setCheck] = useState(0);
   useEffect(() => {
     let active = true;
     setStatus(undefined);
-    const bridge = desktopBridge();
-    if (!bridge || !accountId) return;
-    void bridge
-      .postMessage({
-        method: 'connectorCliStatus',
-        identity: desktopIdentity(),
-        refresh: check > 0,
-      })
-      .then(
-        (result) => {
-          if (active) setStatus(result as ConnectorCliStatus);
-        },
-        () => {
-          if (active) setStatus({ state: 'unknown' });
-        },
-      );
+    if (!presentation?.readCliStatus || !connectionScope) return;
+    void presentation.readCliStatus(client, check > 0).then(
+      (result) => {
+        if (active) setStatus(result);
+      },
+      () => {
+        if (active) setStatus({ state: 'unknown' });
+      },
+    );
     return () => {
       active = false;
     };
-  }, [accountId, check]);
+  }, [connectionScope, check]);
   return {
     status,
     needsAttention:

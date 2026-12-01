@@ -2,6 +2,23 @@ import Foundation
 import CryptoKit
 import Darwin
 
+// Portable connection descriptors contain service identity and optional device pairing.
+struct RuntimeConnection: Decodable {
+    let url: String
+    let token: String
+    var agentId: String?
+    var connectionId: String?
+    var deviceId: String?
+
+    func directories(in directory: URL) -> (endpoint: URL, local: URL) {
+        let key = SHA256.hash(data: Data([url, agentId ?? "default", connectionId ?? "", deviceId ?? ""].joined(separator: "\n").utf8)).map { String(format: "%02x", $0) }.joined()
+        let endpoint = directory.appendingPathComponent(key, isDirectory: true)
+        let credentialKey = SHA256.hash(data: Data(token.utf8)).map { String(format: "%02x", $0) }.joined()
+        let local = endpoint.appendingPathComponent(credentialKey, isDirectory: true)
+        return (endpoint, local)
+    }
+}
+
 struct DesktopCredential {
     let token: String
     let agentId: String

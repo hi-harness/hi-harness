@@ -2,45 +2,49 @@ import { fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createLogger } from '@hh/observability';
-import { prepareAgentWorkspace } from '@hh/fs';
+import { prepareAgentWorkspace, writePrivateTextFile } from '@hh/fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
+import { z } from 'zod';
+import {
+  databaseBusyExitCode,
+  configurationRestartExitCode,
+  embeddingRestartExitCode,
+  type RuntimeReady,
+} from '@hh/runtime-service/launch-control';
+import { breadcrumbBatchSchema } from './breadcrumbs.js';
+import type { prepareLocalLaunch } from './launch.js';
 
 // Keep the deadline outside the Runtime: synchronous SQLite/plugin work can block its event loop.
 const shutdownMs = 10_000;
 const databaseWaitMs = 12_000;
-export const databaseBusyExitCode = 75;
-export const codexRestartExitCode = 76;
-export const embeddingRestartExitCode = 77;
-
 export type DesktopMonitorWorker = URL | { entry: URL; signalsReady: true };
-export async function superviseRuntime(
-  args: string[],
-  monitoringWorker?: DesktopMonitorWorker,
-): Promise<number> {
+export async function superviseRuntime(options: {
+  entry: string;
+  directory: string;
+  resources: string;
+  setup: boolean;
+  monitoringWorker?: DesktopMonitorWorker | undefined;
+  prepare(detectedCodex: string | undefined): ReturnType<typeof prepareLocalLaunch>;
+}): Promise<number> {
+  const { entry, directory, resources, monitoringWorker } = options;
   const log = createLogger('desktop-supervisor');
-  const installed = args.length >= 4 && ['serve-worker', 'serve-setup-worker'].includes(args[1]!);
   let reports: string | undefined;
-  if (installed) {
-    process.umask(0o077);
-    try {
-      reports = join(args[2]!, 'monitoring', 'node-reports');
-      await prepareAgentWorkspace(reports);
-    } catch {
-      reports = undefined;
-      log.warn('monitoring.crash_directory_unavailable');
-    }
+  process.umask(0o077);
+  try {
+    reports = join(directory, 'monitoring', 'node-reports');
+    await prepareAgentWorkspace(reports);
+  } catch {
+    reports = undefined;
+    log.warn('monitoring.crash_directory_unavailable');
   }
-  const monitor = installed
-    ? fork(
-        (monitoringWorker instanceof URL ? monitoringWorker : monitoringWorker?.entry) ??
-          new URL('./monitoring-worker.js', import.meta.url),
-        [args[2]!, args[3]!, String(process.ppid)],
-        { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] },
-      )
-    : undefined;
-  // Node 会缓存尚无监听器的 IPC 消息。内置监控器安装好收尾监听后才可断开。
+  const monitor = fork(
+    (monitoringWorker instanceof URL ? monitoringWorker : monitoringWorker?.entry) ??
+      new URL('./monitoring-worker.js', import.meta.url),
+    [directory, resources, String(process.ppid)],
+    { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] },
+  );
   const monitorReady =
     monitor && !(monitoringWorker instanceof URL)
       ? new Promise<void>((resolve) => {
@@ -76,7 +80,7 @@ export async function superviseRuntime(
   let deadline: ReturnType<typeof setTimeout> | undefined;
   const killGroup = (pid: number) => {
     try {
-      process.kill(-pid, 'SIGKILL');
+      process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL');
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error;
     }
@@ -97,33 +101,55 @@ export async function superviseRuntime(
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   process.stdin.once('end', stop);
-  const forward = (data: Buffer | string) => {
-    if (!stopping) child?.stdin?.write(data, () => {});
-  };
-  // 原生账号切换直接通知采集进程，即使 Runtime 正在重启也能撤销旧会话。
-  const commands = installed
-    ? createInterface({ input: process.stdin, crlfDelay: Infinity })
-    : undefined;
-  if (commands) {
-    commands.on('line', (line) => {
-      if (!line.startsWith('hh.diagnostic-session ')) {
-        forward(line + '\n');
-        return;
-      }
-      if (stopping || line.length > 8192) return;
-      try {
+  let currentLaunch: Awaited<ReturnType<typeof prepareLocalLaunch>> | undefined;
+  const commands = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  commands.on('line', (line) => {
+    if (stopping || line.length > 8192) return;
+    void (async () => {
+      if (line.startsWith('hh.diagnostic-session ')) {
         const { url, agentId, token } = JSON.parse(line.slice('hh.diagnostic-session '.length));
         report({ kind: 'diagnostic_session', url, agentId, token }, true);
-      } catch {
-        log.warn('monitoring.invalid_session_command');
+        return;
       }
-    });
-  } else process.stdin.on('data', forward);
+      const value = JSON.parse(line);
+      const target = child;
+      if (value?.kind === 'apply_codex_cli') {
+        if (
+          (value.repair === true || (await currentLaunch?.needsCliRestart())) &&
+          target === child &&
+          target?.connected
+        )
+          target.send({ type: 'hh.restart' }, () => {});
+      } else if (value?.kind === 'apply_embedding_settings' && target?.connected) {
+        target.send({ type: 'hh.applyEmbedding' }, () => {});
+      } else if (breadcrumbBatchSchema.safeParse(value).success) {
+        report(value);
+      } else if (
+        z
+          .object({
+            kind: z.literal('native_incident'),
+            code: z.string().max(100),
+            message: z.string().max(1000),
+            stack: z.string().max(4000).optional(),
+          })
+          .safeParse(value).success
+      ) {
+        report(value);
+      } else if (target?.connected) target.send({ type: 'hh.connect', request: value }, () => {});
+    })().catch(() => log.warn('runtime.invalid_control_message'));
+  });
   process.stdin.resume();
   let expires = Date.now() + databaseWaitMs;
   const env = { ...process.env };
   try {
     while (!stopping) {
+      const launch = await options.prepare(env.HH_DESKTOP_DETECTED_CODEX);
+      if (stopping) return 0;
+      currentLaunch = launch;
+      for (const warning of launch.warnings)
+        log.warn('desktop.feature_unavailable', { reason: warning });
+      if (launch.memoryCommand) env.HH_MEMORY_CODEX_COMMAND = launch.memoryCommand;
+      else delete env.HH_MEMORY_CODEX_COMMAND;
       const id = randomUUID();
       const startedAt = new Date().toISOString();
       const diagnosticFile = 'runtime-' + id + '.json';
@@ -153,19 +179,21 @@ export async function superviseRuntime(
                 '--report-filename=' + diagnosticFile,
               ]
             : []),
-          ...args,
+          entry,
+          '--supervised',
         ],
         {
-          env,
-          detached: true,
-          stdio: monitor ? ['pipe', 'inherit', 'pipe', 'ipc'] : ['pipe', 'inherit', 'inherit'],
+          env: { ...env, HH_CONFIG: launch.input.env.HH_CONFIG },
+          detached: process.platform !== 'win32',
+          windowsHide: true,
+          stdio: ['pipe', 'inherit', 'pipe', 'ipc'],
         },
       );
-      if (installed)
-        log.info('desktop.startup_phase', {
-          phase: 'worker_spawn',
-          supervisorElapsedMs: Math.round(process.uptime() * 1000),
-        });
+      child.send({ type: 'hh.launch', input: launch.input }, () => {});
+      log.info('desktop.startup_phase', {
+        phase: 'worker_spawn',
+        supervisorElapsedMs: Math.round(process.uptime() * 1000),
+      });
       child.stderr?.on('data', (chunk: Buffer) => {
         process.stderr.write(chunk);
         pendingLine += chunk.toString('utf8');
@@ -186,7 +214,37 @@ export async function superviseRuntime(
       const contextTimer = monitor
         ? setInterval(() => report({ kind: 'runtime_context', id, stderrTail }), 15_000)
         : undefined;
+      const worker = child;
+      let readiness: Promise<void> | undefined;
       child.on('message', (value: unknown) => {
+        if (!value || typeof value !== 'object' || !('type' in value)) return;
+        if (
+          value.type === 'hh.ready' &&
+          'ready' in value &&
+          worker.pid &&
+          !stopping &&
+          !readiness
+        ) {
+          const ready = value.ready as RuntimeReady;
+          report({ kind: 'diagnostic_service', url: ready.url }, true);
+          readiness = launch.ready(ready, worker.pid).catch(() => {
+            log.error('desktop.ready_publication_failed');
+            worker.stdin?.end();
+          });
+          return;
+        }
+        if (
+          value.type === 'hh.connected' &&
+          'id' in value &&
+          z.string().uuid().safeParse(value.id).success &&
+          'result' in value
+        ) {
+          void writePrivateTextFile(
+            join(directory, 'collector', 'harness-' + value.id + '.json'),
+            JSON.stringify(value.result),
+          ).catch(() => log.warn('runtime.control_reply_failed'));
+          return;
+        }
         if (
           value &&
           typeof value === 'object' &&
@@ -203,14 +261,15 @@ export async function superviseRuntime(
           );
       });
       const [code, signal] = (await once(child, 'exit')) as [number | null, string | null];
+      await readiness;
       clearInterval(contextTimer);
-      if (child.pid) killGroup(child.pid);
+      if (child.pid && process.platform !== 'win32') killGroup(child.pid);
       if (child.stderr && !child.stderr.readableEnded)
         await Promise.race([once(child.stderr, 'end'), delay(100)]);
       if (pendingLine) remember(pendingLine);
       const restarting =
-        args[1] === 'serve-worker' &&
-        (code === codexRestartExitCode || code === embeddingRestartExitCode);
+        !options.setup &&
+        (code === configurationRestartExitCode || code === embeddingRestartExitCode);
       report(
         {
           kind: 'runtime_stopped',
@@ -228,14 +287,16 @@ export async function superviseRuntime(
       );
       child = undefined;
       if (stopping) return forced || restarting ? 0 : (code ?? 1);
+      // The Windows owner must rebind the account pipe before publishing a new worker.
+      if (process.platform === 'win32' && restarting) return code!;
       if (restarting) {
-        if (code === codexRestartExitCode) {
+        if (code === configurationRestartExitCode) {
           // The new worker must use the saved repair path even if startup discovered another CLI.
           delete env.HH_DESKTOP_DETECTED_CODEX;
         }
         expires = Date.now() + databaseWaitMs;
         log.info(
-          code === codexRestartExitCode
+          code === configurationRestartExitCode
             ? 'runtime.restarting_for_codex_update'
             : 'runtime.restarting_for_local_embedding',
         );
@@ -262,7 +323,6 @@ export async function superviseRuntime(
     process.off('SIGINT', stop);
     process.stdin.off('end', stop);
     commands?.close();
-    process.stdin.off('data', forward);
     process.stdin.destroy();
   }
 }

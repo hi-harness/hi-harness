@@ -61,7 +61,7 @@ internal static class RuntimeWorker
         start.Environment.Remove("NODE_PATH");
         start.ArgumentList.Add("--import");
         start.ArgumentList.Add(new Uri(Path.GetFullPath(gate)).AbsoluteUri);
-        foreach (var arg in new[] { entry, "serve-worker", data, resources, nonce })
+        foreach (var arg in new[] { entry, "serve", data, resources, nonce })
             start.ArgumentList.Add(arg);
         using var worker = Process.Start(start) ?? throw new InvalidOperationException("worker_start_failed");
         try

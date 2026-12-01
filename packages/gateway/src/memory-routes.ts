@@ -18,7 +18,7 @@ export async function routeMemoryStore(
     response.end(JSON.stringify(value));
   };
   try {
-    const embedding = services.desktopEmbeddingSettings;
+    const embedding = services.embeddingSettings;
     if (embedding && url.pathname === '/v1/memory-store/embedding/settings') {
       if (request.method === 'GET') {
         send(200, await embedding.status(context));

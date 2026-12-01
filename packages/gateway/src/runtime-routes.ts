@@ -528,6 +528,31 @@ export async function routeRuntime(
   const goals = goalPath
     ? (services.desktopGoals?.(context) ?? legacyDesktopGoals(services, context))
     : undefined;
+  if (parts.length === 4 && parts[0] === 'v1' && parts[1] === 'goals') {
+    const goalId = parts[2]!;
+    if (parts[3] === 'edit-draft' && request.method === 'GET' && services.goalDraft) {
+      send(await services.goalDraft(context, goalId));
+      return true;
+    }
+    if (parts[3] === 'attention' && request.method === 'POST' && services.goalAttentionDraft) {
+      const v = await input();
+      const event = MessageEventReferenceSchema.safeParse(v.eventReference);
+      if (
+        !event.success ||
+        !event.data.decisionBatchId ||
+        typeof v.note !== 'string' ||
+        v.note.length > 16000
+      )
+        throw new ChannelError('invalid_input');
+      send(
+        await services.goalAttentionDraft(context, goalId, {
+          note: v.note,
+          eventReference: event.data,
+        }),
+      );
+      return true;
+    }
+  }
   const goalCountPath =
     parts.length === 5 && parts[1] === 'goals' && parts[3] === 'tasks' && parts[4] === 'counts';
   if (

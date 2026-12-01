@@ -4,10 +4,9 @@ import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { distributionRoot } from '../dev/distribution.mjs';
-import { petGrids, petManifestSchema } from '@hh/contracts';
-import { petContentDigest, validatePetAtlas } from '@hh/plugin-sdk';
-import { readPackageAsset } from '@hh/fs';
-import { root as workspaceRoot } from '../dev/workspaces.mjs';
+import { prepareDefaultPet, readEditionPet } from './desktop-assets.mjs';
+
+const runtimeOnly = process.argv[2] === '--runtime';
 
 const app = distributionRoot;
 const composition = JSON.parse(await readFile(join(app, 'plugin-packages.json'), 'utf8'));
@@ -18,32 +17,7 @@ for (const entry of composition.packages) {
   const root = join(app, 'node_modules', entry.module);
   const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   if (entry.kind === 'pet') {
-    const exported = pkg.exports[entry.manifestExport];
-    if (
-      pkg.hhPlugin?.kind !== 'pet' ||
-      typeof exported !== 'string' ||
-      !/^\.\/[a-zA-Z0-9_-]+\.json$/.test(exported)
-    )
-      throw new Error('Pet requires a public JSON manifest export');
-    const manifest = petManifestSchema.parse(
-      JSON.parse(
-        await readPackageAsset(root, exported.slice(2)).then((bytes) =>
-          Buffer.from(bytes).toString('utf8'),
-        ),
-      ),
-    );
-    const files = [];
-    for (const grid of petGrids(manifest.pet)) {
-      const bytes = await readPackageAsset(root, grid.atlas);
-      validatePetAtlas(bytes, { ...manifest.pet, ...grid });
-      files.push({ path: grid.atlas, sha256: createHash('sha256').update(bytes).digest('hex') });
-    }
-    plugins.push({
-      manifest,
-      assets: '../node_modules/' + entry.module,
-      files,
-      contentDigest: petContentDigest(manifest, files),
-    });
+    plugins.push(await readEditionPet(entry));
     continue;
   }
   const declaredUi = pkg.hhPlugin?.ui;
@@ -132,6 +106,7 @@ for (const entry of composition.packages) {
 if (new Set(plugins.map((entry) => entry.manifest.id)).size !== plugins.length)
   throw new Error('Duplicate installed plugin ID');
 if (
+  (!runtimeOnly || composition.desktop?.defaultPetId) &&
   !plugins.some(
     (entry) =>
       entry.manifest.kind === 'pet' && entry.manifest.id === composition.desktop?.defaultPetId,
@@ -139,36 +114,9 @@ if (
 )
   throw new Error('Distribution must select a valid default Pet');
 await writeFile(
-  join(app, 'dist/plugin-catalog.json'),
+  runtimeOnly ? process.argv[3] : join(app, 'dist/plugin-catalog.json'),
   JSON.stringify({ version: 1, desktop: composition.desktop, plugins }, null, 2) + '\n',
 );
 console.info('Installed plugin catalog built: ' + plugins.length);
 
-// The login page can show only the distribution's public default, before account auth.
-// Build it from the same validated entry used by the native companion bundle.
-const defaultPet = plugins.find((entry) => entry.manifest.id === composition.desktop.defaultPetId);
-const { id, name, version, description, localization, translations, pet } = defaultPet.manifest;
-const publicPet = join(workspaceRoot, 'apps/desktop/public/hh-default-pet');
-await rm(publicPet, { recursive: true, force: true });
-for (const file of defaultPet.files) {
-  const bytes = await readPackageAsset(join(app, 'dist', defaultPet.assets), file.path);
-  if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
-    throw new Error('Default Pet changed during build');
-  await mkdir(dirname(join(publicPet, file.path)), { recursive: true });
-  await writeFile(join(publicPet, file.path), bytes);
-}
-await writeFile(
-  join(publicPet, 'pet.json'),
-  JSON.stringify({
-    id,
-    name,
-    version,
-    description,
-    localization,
-    translations,
-    definition: pet,
-    status: 'available',
-    files: defaultPet.files,
-    contentDigest: defaultPet.contentDigest,
-  }) + '\n',
-);
+if (!runtimeOnly) await prepareDefaultPet(plugins);

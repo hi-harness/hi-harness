@@ -66,8 +66,9 @@ import CryptoKit
                 let key = try JSONSerialization.data(withJSONObject: [config.url, tenantId, accountId, agentId, config.connectionId, config.deviceId])
                 let owner = SHA256.hash(data: key).map { String(format: "%02x", $0) }.joined()
                 // The configured local account already has a durable queue; retain that exact path.
-                let legacy = credential.local && agentId == (config.agentId ?? "default")
-                let path = legacy ? directory : directory.appendingPathComponent("accounts/" + owner)
+                let legacy = config.portableCollectorRoot == nil && credential.local && agentId == (config.agentId ?? "default")
+                let root = config.portableCollectorRoot.map { URL(fileURLWithPath: $0) } ?? directory
+                let path = legacy ? directory : root.appendingPathComponent("accounts/" + owner)
                 let selected = CollectorConfig(url: config.url, token: credential.token, connectionId: config.connectionId, deviceId: config.deviceId,
                     queuePath: legacy ? config.queuePath : path.appendingPathComponent("queue.sqlite").path,
                     statusPath: legacy ? config.statusPath : path.appendingPathComponent("status.json").path,

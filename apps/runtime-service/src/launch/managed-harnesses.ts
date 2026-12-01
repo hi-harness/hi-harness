@@ -14,7 +14,7 @@ import {
   writePrivateTextFile,
 } from '@hh/fs';
 import { createLogger } from '@hh/observability';
-import type { RuntimeServiceDependencies } from '@hh/runtime-service';
+import type { RuntimeServiceDependencies } from '../api.js';
 import { z } from 'zod';
 
 import { findHarnessTool } from './harness-tools.js';
@@ -69,13 +69,20 @@ async function waitReady(harness: Harness, child: ChildProcess, token: string) {
     })
       .then(async (response) => (response.ok ? await response.json() : null))
       .catch(() => null);
-    if (openCode ? result?.healthy === true : result?.ready === true) return;
+    if (
+      result &&
+      typeof result === 'object' &&
+      (openCode
+        ? 'healthy' in result && result.healthy === true
+        : 'ready' in result && result.ready === true)
+    )
+      return;
     await delay(200);
   }
   throw new Error('harness_start_timeout');
 }
 
-export function createDesktopHarnesses(directory: string, resources: string) {
+export function createManagedHarnesses(directory: string, resources: string) {
   const file = join(directory, 'desktop-harnesses.json');
   const children = new Map<string, ChildProcess>();
   const registered = new Set<string>();
@@ -291,6 +298,9 @@ export function createDesktopHarnesses(directory: string, resources: string) {
   }
 
   return {
+    close() {
+      for (const child of children.values()) child.kill();
+    },
     async restore(control: Control) {
       const saved = await readLocalConfigText(file, { optional: true });
       if (!saved) return;

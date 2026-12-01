@@ -135,3 +135,15 @@ test('HTTP and WS scope isolation, validation and Origin checks', async (t) => {
   });
   assert.equal(response.status, 403);
 });
+
+test('gateway rejects a non-loopback listener without explicit TLS and service authentication', async () => {
+  await assert.rejects(startGateway({ host: '0.0.0.0', port: 0 }), /requires TLS/);
+  await assert.rejects(
+    startGateway({ host: '0.0.0.0', port: 0, publicUrl: 'http://127.0.0.1', tls: {} }),
+    /HTTPS origin/,
+  );
+  await assert.rejects(
+    startGateway({ host: '0.0.0.0', port: 0, publicUrl: 'https://localhost', tls: {} }),
+    /authentication/,
+  );
+});
