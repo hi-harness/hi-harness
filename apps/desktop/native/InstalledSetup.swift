@@ -292,7 +292,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             guard let self else { throw BridgeError(code: "unavailable") }
             try await self.quitForUpdate()
         }
-        DesktopWindow.installMenu(updates: updates)
+        DesktopWindow.installMenu(updates: updates, logDirectory: runtime.directory)
     }
     func application(_ application: NSApplication, open urls: [URL]) {
         CollectorApp.petAppLink?.application(application, open: urls)

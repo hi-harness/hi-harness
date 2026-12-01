@@ -54,8 +54,20 @@
 .setup-permission small {
   color: var(--muted);
 }
-.setup-permission small.ready {
-  color: #2f8f5b;
+.setup-permission small::before {
+  content: '';
+  display: inline-block;
+  inline-size: 9px;
+  block-size: 9px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.setup-permission small[data-state='on']::before {
+  background: #18834b;
+}
+.setup-permission small[data-state='off']::before {
+  background: #c53c3c;
 }
 .setup-followup-scroll {
   overflow-y: auto;

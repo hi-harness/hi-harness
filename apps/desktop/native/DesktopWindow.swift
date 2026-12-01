@@ -156,7 +156,16 @@ import UserNotifications
     }
     #endif
 
-    static func installMenu(updates: DesktopUpdates?, window: DesktopWindow? = nil) {
+    @objc private static func showRuntimeLog(_ sender: NSMenuItem) {
+        guard let file = sender.representedObject as? URL else { return }
+        if FileManager.default.fileExists(atPath: file.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([file])
+        } else {
+            NSWorkspace.shared.open(file.deletingLastPathComponent())
+        }
+    }
+
+    static func installMenu(updates: DesktopUpdates?, window: DesktopWindow? = nil, logDirectory: URL? = nil) {
         let menu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
@@ -165,6 +174,11 @@ import UserNotifications
         if let window {
             let companion = appMenu.addItem(withTitle: DesktopLanguage.text("桌面伙伴…", "Companion…"), action: #selector(showCompanion), keyEquivalent: "")
             companion.target = window
+        }
+        if let directory = logDirectory ?? window?.storageDirectory {
+            let log = appMenu.addItem(withTitle: DesktopLanguage.text("运行日志", "Runtime Log"), action: #selector(showRuntimeLog(_:)), keyEquivalent: "")
+            log.representedObject = directory.appendingPathComponent("runtime.log")
+            log.target = DesktopWindow.self
         }
         if let updates {
             let check = appMenu.addItem(withTitle: DesktopLanguage.text("检查更新…", "Check for Updates…"), action: #selector(DesktopUpdates.checkManually), keyEquivalent: "")
@@ -1071,12 +1085,10 @@ import UserNotifications
             default: return "unknown"
             }
         case "requestNotificationAuthorization":
-            let center = UNUserNotificationCenter.current()
-            if await center.notificationSettings().authorizationStatus == .denied {
-                guard NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) else { throw BridgeError(code: "unavailable") }
-            } else {
-                _ = try await center.requestAuthorization(options: [.alert, .sound])
-            }
+            _ = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            return NSNull()
+        case "openNotificationSettings":
+            guard NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension")!) else { throw BridgeError(code: "unavailable") }
             return NSNull()
         case "openPermissions":
             guard NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!) else { throw BridgeError(code: "unavailable") }; return NSNull()

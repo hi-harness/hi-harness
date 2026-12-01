@@ -64,80 +64,64 @@ function NotificationAccess() {
       window.removeEventListener('focus', focus);
     };
   }, [revision]);
-  const allowed = notifications === 'authorized' || notifications === 'provisional';
+  const rows = [
+    {
+      icon: 'storage' as const,
+      title: t('setup.disk'),
+      hint: t('setup.readHint'),
+      enabled: disk === 'readable',
+      off: disk === 'permissionOrDatabaseUnavailable',
+      pending: !disk,
+      unavailable:
+        disk === 'unsupportedSchema' ? t('settings.connections.unsupported') : t('setup.unknown'),
+      offLabel: t('setup.cannotRead'),
+      open: openNotificationPermissions,
+    },
+    {
+      icon: 'bell' as const,
+      title: t('setup.alerts'),
+      hint: t('setup.alertHint'),
+      enabled: notifications === 'authorized' || notifications === 'provisional',
+      off: notifications === 'denied' || notifications === 'notDetermined',
+      pending: !notifications,
+      unavailable: t('setup.unknown'),
+      offLabel: t('setup.permissionOff'),
+      open: () => permission('openNotificationSettings'),
+    },
+  ];
   return (
     <section className="setup-suite">
       <h2>{t('setup.permissionTitle')}</h2>
-      <div className="setup-permission">
-        <span className="permission-icon">
-          <Icon name="storage" />
-        </span>
-        <div>
-          <strong>{t('setup.disk')}</strong>
-          <p>{t('setup.readHint')}</p>
-        </div>
-        <small role="status" className={disk === 'readable' ? 'ready' : ''}>
-          {t(
-            !disk
-              ? 'setup.checking'
-              : disk === 'readable'
-                ? 'setup.canRead'
-                : disk === 'unsupportedSchema'
-                  ? 'settings.connections.unsupported'
-                  : disk === 'permissionOrDatabaseUnavailable'
-                    ? 'setup.cannotRead'
-                    : 'setup.unknown',
-          )}
-        </small>
-        {disk && disk !== 'readable' && (
+      {rows.map((row) => (
+        <div className="setup-permission" key={row.icon}>
+          <span className="permission-icon">
+            <Icon name={row.icon} />
+          </span>
+          <div>
+            <strong>{row.title}</strong>
+            <p>{row.hint}</p>
+          </div>
+          <small role="status" data-state={row.enabled ? 'on' : row.off ? 'off' : 'unknown'}>
+            {row.enabled
+              ? t('setup.permissionOn')
+              : row.off
+                ? row.offLabel
+                : row.pending
+                  ? t('settings.onboarding.checking')
+                  : row.unavailable}
+          </small>
           <button
             className="pill"
-            aria-label={t('setup.disk') + ' · ' + t('setup.settings')}
-            onClick={() => void openNotificationPermissions().catch(() => setError(true))}
+            aria-label={row.title + ' · ' + t('setup.settings')}
+            onClick={() => {
+              setError(false);
+              void row.open().catch(() => setError(true));
+            }}
           >
             {t('setup.settings')}
           </button>
-        )}
-      </div>
-      <div className="setup-permission">
-        <span className="permission-icon">
-          <Icon name="bell" />
-        </span>
-        <div>
-          <strong>{t('setup.alerts')}</strong>
-          <p>{t('setup.alertHint')}</p>
         </div>
-        <small role="status" className={allowed ? 'ready' : ''}>
-          {t(
-            !notifications
-              ? 'setup.checking'
-              : allowed
-                ? 'setup.allowed'
-                : notifications === 'denied'
-                  ? 'setup.denied'
-                  : notifications === 'notDetermined'
-                    ? 'setup.notRequested'
-                    : 'setup.unknown',
-          )}
-        </small>
-        {notifications && !allowed && (
-          <button
-            className="pill"
-            aria-label={
-              t('setup.alerts') +
-              ' · ' +
-              t(notifications === 'denied' ? 'setup.settings' : 'setup.request')
-            }
-            onClick={() =>
-              void permission('requestNotificationAuthorization')
-                .then(() => refresh((n) => n + 1))
-                .catch(() => setError(true))
-            }
-          >
-            {t(notifications === 'denied' ? 'setup.settings' : 'setup.request')}
-          </button>
-        )}
-      </div>
+      ))}
       {error && <p role="alert">{t('setup.permissionError')}</p>}
     </section>
   );
