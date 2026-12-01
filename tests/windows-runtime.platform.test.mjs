@@ -25,7 +25,7 @@ test('the native development service keeps its scope when its port changes', () 
 
 const gate = resolve('apps/desktop/dev/windows-worker-gate.mjs');
 
-test('the installed Windows proxy forwards desktop Runtime and grouped task requests', async (t) => {
+test('Windows client bridge forwards Runtime, grouped task and Goal draft requests', async (t) => {
   const start = async (handler) => {
     const server = createServer(handler).listen(0, '127.0.0.1');
     await once(server, 'listening');
@@ -66,6 +66,8 @@ test('the installed Windows proxy forwards desktop Runtime and grouped task requ
     ['GET', '/v1/tasks?limit=20&worker=human&section=closed&cursor=page%3D'],
     ['GET', '/v1/tasks?limit=20&view=needs_me&section=unfinished'],
     ['GET', '/v1/tasks/task-id'],
+    ['GET', '/v1/goals/goal-id/edit-draft'],
+    ['POST', '/v1/goals/goal-id/attention'],
   ]) {
     const response = await fetch(origin + '/hh-api' + route, {
       method,
@@ -79,6 +81,9 @@ test('the installed Windows proxy forwards desktop Runtime and grouped task requ
     '/v1/runtime-profiles?profileId=pi',
     '/v1/tasks?limit=20&section=unknown',
     '/v1/tasks?limit=20&view=needs_me&worker=agent',
+    '/v1/goals/goal-id/attention',
+    '/v1/chat/conversations/chat-id/edit-draft',
+    '/v1/chat/conversations/chat-id/attention',
   ]) {
     const rejected = await fetch(origin + '/hh-api' + route, { headers });
     assert.equal(rejected.status, 403, route);
