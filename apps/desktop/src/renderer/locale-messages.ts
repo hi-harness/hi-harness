@@ -1099,7 +1099,7 @@ export const zhCN = {
   'settings.storageSpace.switching': '正在切换…',
   'settings.storageSpace.indexProgress': '正在创建索引，已完成 {completed}/{total}',
   'settings.storageSpace.eventIndexProgress': '正在升级事件索引，已完成 {completed}/{total}',
-  'settings.storageSpace.eventUpgradeFailed': '事件存储升级未完成，请重启重试。',
+  'settings.storageSpace.eventUpgradeFailed': '存储索引升级失败，请点击「重新连接」重试。',
   'settings.storageSpace.historyProgress': '正在转换会话历史…',
   'settings.storageSpace.switchVersion': '切换存储版本',
   'settings.storageSpace.confirmNew': '将当前助手的聊天记录切换到新版存储？',
@@ -3708,7 +3708,7 @@ export const en = {
   'settings.storageSpace.eventIndexProgress':
     'Upgrading event indexes, {completed}/{total} complete',
   'settings.storageSpace.eventUpgradeFailed':
-    'Event storage upgrade is incomplete. Restart to retry.',
+    'Storage index upgrade failed. Select Reconnect to try again.',
   'settings.storageSpace.historyProgress': 'Converting conversation history…',
   'settings.storageSpace.switchVersion': 'Switch storage version',
   'settings.storageSpace.confirmNew':

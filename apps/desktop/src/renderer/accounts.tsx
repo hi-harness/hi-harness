@@ -150,8 +150,13 @@ export function AccountGate({
                 return undefined;
               });
               if (!active || desktopIdentity() !== value.revision) return;
-              if (actual?.eventQueueIndexesReady !== true || actual.storageResumePending !== false)
-                throw new Error(t('settings.storageSpace.eventUpgradeFailed'));
+              if (
+                actual?.eventQueueIndexesReady !== true ||
+                actual.storageResumePending !== false
+              ) {
+                setError(t('settings.storageSpace.eventUpgradeFailed'));
+                return;
+              }
               if (actual.version === 'old')
                 setStorageNotice(t('settings.storageSpace.startupKeptOld'));
             }
