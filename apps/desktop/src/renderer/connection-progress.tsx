@@ -1,70 +1,51 @@
-import { useEffect, useState } from 'react';
-import { t } from './locale.js';
+import type { ReactNode } from 'react';
+import type { ChannelPresentation } from '@hh/contracts';
+import { Icon, type IconName } from './components.js';
+import { LoadingSpinner } from './loading.js';
 
-type ProgressProps = {
-  label: string;
-  startedAt: number;
-  percent?: number | undefined;
-  limit?: number | undefined;
-  help?: string | undefined;
-  cancelling?: boolean;
-  onCancel?: (() => void) | undefined;
-};
-
-export function ConnectionProgress({
-  label,
-  startedAt,
+export function ConnectionState({
+  app,
+  title,
+  description,
+  tone,
   percent,
-  limit,
-  help,
-  cancelling,
-  onCancel,
-}: ProgressProps) {
-  const [now, setNow] = useState(Date.now);
-  const indeterminate = percent === undefined;
-  useEffect(() => {
-    if (!indeterminate) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [indeterminate, startedAt]);
-  const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
-  return (
-    <div className="connection-progress">
-      <p role="status">{cancelling ? t('settings.connections.cancelling') : label}</p>
-      {help && !cancelling && <p>{help}</p>}
-      <div className="connection-progress-line">
-        <progress aria-label={label} max={100} value={percent} />
-        <span>
-          {percent !== undefined
-            ? percent + '%'
-            : limit === undefined
-              ? t('settings.connections.elapsed', { seconds })
-              : t('settings.connections.elapsedLimit', { seconds, limit })}
-        </span>
-        {onCancel && (
-          <button disabled={cancelling} onClick={onCancel}>
-            {t('settings.connections.cancelConnection')}
-          </button>
-        )}
-      </div>
-    </div>
-  );
-}
-
-export function ConnectionFailure({
-  message,
-  retry,
+  icon = 'apps',
+  compact = false,
+  children,
 }: {
-  message: string;
-  retry?: (() => void) | undefined;
+  app?: ChannelPresentation;
+  title: string;
+  description?: string;
+  tone?: 'busy' | 'success' | 'error' | 'cancelled';
+  percent?: number | undefined;
+  icon?: IconName;
+  compact?: boolean;
+  children?: ReactNode;
 }) {
   return (
-    <div className="connection-progress">
-      <p role="alert" className="ingestion-error">
-        {message}
-      </p>
-      {retry && <button onClick={retry}>{t('settings.connections.retry')}</button>}
-    </div>
+    <section className={'connection-state' + (compact ? ' compact' : '')} data-tone={tone}>
+      <div className="connection-state-mark" aria-hidden="true">
+        {app?.logo ? <img src={app.logo} alt="" /> : <Icon name={icon} />}
+        {tone && (
+          <span className="connection-state-badge">
+            {tone === 'busy' ? (
+              <LoadingSpinner />
+            ) : (
+              <Icon
+                name={
+                  tone === 'success' ? 'check' : tone === 'cancelled' ? 'close' : 'shield-alert'
+                }
+              />
+            )}
+          </span>
+        )}
+      </div>
+      <div className="connection-state-copy" role={tone === 'error' ? 'alert' : 'status'}>
+        <h2>{title}</h2>
+        {description && <p>{description}</p>}
+      </div>
+      {percent !== undefined && <progress value={percent} max={100} aria-label={title} />}
+      {children && <div className="connection-state-actions">{children}</div>}
+    </section>
   );
 }

@@ -3,7 +3,7 @@ export type * from './ports.js';
 export { createPluginHost } from './host.js';
 export { createAgentDefineProvider } from './agent-definitions.js';
 export type * from './authorization.js';
-export type * from './channel-deployment.js';
+export * from './channel-deployment.js';
 export { boundedDecisionRequest, createDecisionHttpClient } from './decision-http.js';
 export { createChannelWorker, serveChannelWorker } from './channel-worker.js';
 export type { ChannelWorker, ChannelWorkerContext } from './channel-worker.js';

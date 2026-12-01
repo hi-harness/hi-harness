@@ -44,6 +44,8 @@ const routes: Record<string, readonly string[]> = {
     '/v1/delivery',
     '/v1/connections',
     '/v1/connections/catalog',
+    '/v1/channel-applications',
+    '/v1/connections/:connectionId/settings',
     '/v1/authorization/:flowId',
     '/v1/events',
     '/v1/events/:eventId',
@@ -113,7 +115,8 @@ const routes: Record<string, readonly string[]> = {
     '/v1/conversations/:conversationId/approvals',
     '/v1/conversations/:conversationId/user-input',
     '/v1/goals/:goalId/conversation',
-    ...['start', 'connect', 'disconnect', 'sync', 'ingest', 'authorize', 'revoke'].map(
+    '/v1/connections',
+    ...['settings', 'start', 'connect', 'disconnect', 'sync', 'ingest', 'authorize', 'revoke'].map(
       (action) => '/v1/connections/:connectionId/' + action,
     ),
     '/v1/events/:eventId/deliver',

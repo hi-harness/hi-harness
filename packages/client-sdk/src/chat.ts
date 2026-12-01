@@ -21,6 +21,12 @@ import type {
   TaskPatch,
   TaskTimeInput,
   ChannelConnectionView,
+  ChannelConnection,
+  ChannelSettings,
+  ChannelChange,
+  ChannelApplication,
+  ChannelCatalogQuery,
+  ChannelApplicationPage,
   ChannelConnectResult,
   AuthorizationStatus,
   PluginCatalogEntry,
@@ -382,12 +388,29 @@ export function createChatClient(transport: ChatTransport) {
         body,
       );
     },
+    channelApplications: (query: ChannelCatalogQuery = {}) =>
+      request<ChannelApplicationPage & { unavailable: string[] }>(
+        '/v1/channel-applications' +
+          (query && Object.values(query).some(Boolean)
+            ? '?' +
+              new URLSearchParams(Object.entries(query).filter(([, value]) => !!value)).toString()
+            : ''),
+      ),
+    addChannel: (application: ChannelApplication) =>
+      request<ChannelConnection>('/v1/connections', 'POST', {
+        pluginId: application.pluginId,
+        applicationId: application.applicationId,
+      }),
+    channelSettings: (id: string) =>
+      request<ChannelSettings>('/v1/connections/' + encodeURIComponent(id) + '/settings'),
+    configureChannel: (id: string, change: ChannelChange) =>
+      request('/v1/connections/' + encodeURIComponent(id) + '/settings', 'POST', change),
     connections: () => request<ChannelConnectionView[]>('/v1/connections/catalog'),
-    connectChannel: (id: string) =>
+    connectChannel: (id: string, choice?: string) =>
       request<ChannelConnectResult>(
         '/v1/connections/' + encodeURIComponent(id) + '/start',
         'POST',
-        {},
+        choice ? { choice } : {},
       ),
     disconnectChannel: (id: string, keepAuthorization = false) =>
       request(

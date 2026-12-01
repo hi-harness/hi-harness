@@ -578,6 +578,8 @@ async function startWithProvider(
     },
   });
   let ingestion: Awaited<ReturnType<typeof assembleIngestion>> | undefined;
+  const discoveredDeployments: import('@hh/plugin-sdk').ChannelDeployment[] = [];
+  const closeDiscoveredDeployments = () => Promise.all(discoveredDeployments.map((d) => d.close()));
   let processing: ReturnType<typeof startEventProcessing> | undefined;
   let decisionEnabled: ((context: RequestContext) => Promise<boolean>) | undefined;
   let initializeDefaultSchedules: ReturnType<typeof createDefaultSchedules> | undefined;
@@ -2002,6 +2004,54 @@ async function startWithProvider(
       // Raw event memory is independent of Decision/JEV and must start with ingestion.
       // Keep this loop alive even when an optional plugin or native agent is still pending.
       if (!storageUpgradePending) memoryProcessing?.resume(dependencies.ingestion.context);
+    } else {
+      // Installations without a static ingestion file still contribute their application catalogs.
+      const account = config.accounts[0];
+      const scope = config.ingestionScope ?? {
+        tenantId: account?.tenantId ?? 'default',
+        accountId: account?.accountId ?? 'local-user',
+        agentId: 'default',
+      };
+      for (const factory of dependencies.installedPlugins!.channels()) {
+        if (
+          !factory.configurationOptional ||
+          registry.policy(factory.pluginId ?? factory.id)?.enabled === false
+        )
+          continue;
+        try {
+          discoveredDeployments.push(
+            await factory.configure(
+              {},
+              {
+                baseDirectory: config.agent.baseDirectory,
+                dataDirectory: config.storage.dataRoot,
+                request: {
+                  scope,
+                  principalId: scope.accountId,
+                  requestId: randomUUID(),
+                  traceId: randomUUID(),
+                },
+              },
+            ),
+          );
+        } catch {
+          log.warn('channel.installation.unavailable', {
+            pluginId: factory.pluginId ?? factory.id,
+          });
+        }
+      }
+      if (discoveredDeployments.length)
+        ingestion = await assembleIngestion(
+          hookedStorage,
+          {
+            deployments: discoveredDeployments,
+            channels: discoveredDeployments.flatMap((d) =>
+              d.registration ? [d.registration] : [],
+            ),
+          },
+          processing.events,
+          registry,
+        );
     }
     sourceTools = createSourceToolService(processing.events, ingestion?.channels);
     registry.validateConfiguration();
@@ -2344,6 +2394,7 @@ async function startWithProvider(
             ['gateway', () => gateway!.close()],
             ['diagnostic_reports', () => diagnosticReports?.close()],
             ['ingestion', () => ingestion?.close()],
+            ['channel_deployments', closeDiscoveredDeployments],
             ['goal_default_schedules', () => goalDefaultSchedules?.close()],
             ['processing', () => processing?.close()],
             ['task_nudge', () => taskNudge?.close()],
@@ -2388,6 +2439,7 @@ async function startWithProvider(
       () => gateway?.close(),
       () => diagnosticReports?.close(),
       () => ingestion?.close(),
+      closeDiscoveredDeployments,
       () => goalDefaultSchedules?.close(),
       () => processing?.close(),
       () => taskNudge?.close(),

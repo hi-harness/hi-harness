@@ -1,3 +1,4 @@
+import { singleApplication } from '@hh/plugin-sdk';
 import { join, resolve } from 'node:path';
 import { ChannelError, type PluginManifest } from '@hh/contracts';
 import { listDirectories } from '@hh/fs';
@@ -39,7 +40,7 @@ export const channelPlugin: ChannelPluginFactory = {
   async configure(value, { baseDirectory }) {
     const directory = resolve(baseDirectory, config.parse(value).directory);
     const accounts = desktopDingTalkAccounts(directory);
-    return {
+    return singleApplication({
       registration: {
         connectionId: 'dingtalk',
         managementHttp: { path: '/accounts', handle: accounts.handle },
@@ -55,6 +56,7 @@ export const channelPlugin: ChannelPluginFactory = {
           manifest,
           tools,
           presentation: {
+            nativeOnly: true,
             name: manifest.name,
             description: manifest.description,
             summary: manifest.description,
@@ -135,8 +137,7 @@ export const channelPlugin: ChannelPluginFactory = {
           },
         },
       },
-      poll: false,
       close: accounts.close,
-    };
+    });
   },
 };

@@ -1,3 +1,4 @@
+import { singleApplication } from '@hh/plugin-sdk';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { readTextFile } from '@hh/fs';
@@ -48,7 +49,7 @@ export const channelPlugin: ChannelPluginFactory = {
         initialAfter: config.initialAfter,
         labelId: config.labelId,
       });
-    return {
+    return singleApplication({
       registration: {
         connectionId: config.connectionId,
         syncGroups: [{ id: 'default', sourceIds: ['gmail'] }],
@@ -69,6 +70,6 @@ export const channelPlugin: ChannelPluginFactory = {
         },
       },
       close: () => broker.close(),
-    };
+    });
   },
 };

@@ -218,13 +218,17 @@ export async function startIngestionService(options: IngestionServiceOptions) {
 
 export async function assembleIngestion(
   storage: import('@hh/storage').StorageService,
-  options: IngestionServiceOptions,
+  options: Pick<
+    IngestionServiceOptions,
+    'channels' | 'deployments' | 'authorization' | 'pollConnections'
+  > & { context?: RequestContext },
   events: EventService,
   registry?: import('@hh/plugin-sdk').PluginRegistry,
 ) {
   const channels = createChannelHost({
     storage,
     channels: options.channels,
+    ...(options.deployments ? { deployments: options.deployments } : {}),
     ...(typeof registry !== 'undefined' ? { registry } : {}),
     ingest: events.ingest,
     ingestBatch: events.ingestBatch,
@@ -293,7 +297,7 @@ export async function assembleIngestion(
     }
     await owner.ready;
   }
-  await resume(options.context);
+  if (options.context) await resume(options.context);
   return {
     channels,
     resume,

@@ -10,3 +10,22 @@ export const nativeBuild = manifest.hhMacOSBuild
 export const editionSource =
   nativeBuild?.editionSource ??
   join(import.meta.dirname, '../../apps/desktop/native/DesktopEdition.swift');
+
+const composition = JSON.parse(
+  await readFile(join(distributionRoot, 'plugin-packages.json'), 'utf8'),
+);
+export const nativeChannels = [];
+for (const entry of composition.packages.filter((item) => item.manifest)) {
+  const directory = join(distributionRoot, 'node_modules', entry.module);
+  const pkg = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'));
+  const native = pkg.hhPlugin?.macOS;
+  if (!native) continue;
+  const id = native.pluginId;
+  if (
+    !/^[a-z][a-z0-9-]*$/.test(id) ||
+    !/^native\/[A-Za-z][A-Za-z0-9]+\.swift$/.test(native.source) ||
+    !/^[A-Za-z][A-Za-z0-9]+$/.test(native.factory)
+  )
+    throw Error('Invalid native channel contribution');
+  nativeChannels.push({ id, source: join(directory, native.source), factory: native.factory });
+}

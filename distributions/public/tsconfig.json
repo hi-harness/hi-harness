@@ -43,6 +43,9 @@
     },
     {
       "path": "../../plugins/channels/windows-notifications"
+    },
+    {
+      "path": "../../plugins/channels/composio"
     }
   ]
 }
