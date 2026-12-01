@@ -163,9 +163,6 @@ export function SettingsDialog({
                 ? t(pageLabel)
                 : (extraPages.find((item) => item.id === page)?.label ?? t('settings.extension'))}
             </h2>
-            {page === 'runtime' && (
-              <small className="runtime-heading-note">{t('desktop.chat.runtimeAppliesNext')}</small>
-            )}
             <span
               className="settings-list-count"
               ref={page === 'runtime' ? runtimeCountRef : setHeadingSlot}

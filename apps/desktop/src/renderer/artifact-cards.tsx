@@ -5,7 +5,7 @@ import { attachmentRequest } from './attachments.js';
 import { useEffect, useState } from 'react';
 import type { ArtifactPreview, ChatMessage, ConversationArtifact } from '@hh/contracts';
 import { ArtifactMenu } from './artifact-menu.js';
-import { Drawer, Icon } from './components.js';
+import { IconButton, Drawer, Icon } from './components.js';
 import { MessageMarkdown } from './message-markdown.js';
 
 /** Prefer the Run's last reply; until one arrives, keep deliverables with its query. */
@@ -184,9 +184,11 @@ export function ArtifactPreviewPanel({
     <section className="artifact-preview" aria-label={t('desktop.artifacts.preview')}>
       <header>
         <span>{(artifact.subtype || artifact.type).toUpperCase()}</span>
-        <button type="button" className="pill" onClick={() => setRevision((value) => value + 1)}>
-          {t('desktop.artifacts.refreshPreview')}
-        </button>
+        <IconButton
+          icon="refresh"
+          label={t('desktop.artifacts.refreshPreview')}
+          onClick={() => setRevision((value) => value + 1)}
+        />
       </header>
       <div className="artifact-preview-body">
         {artifact.summary && <p className="artifact-summary">{artifact.summary}</p>}

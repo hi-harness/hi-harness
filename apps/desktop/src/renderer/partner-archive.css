@@ -7,16 +7,6 @@
   left: calc(100% - min(160px, calc((100vw - var(--desktop-rail-width)) / 2)));
 }
 
-.runs-panel.archive-capable .runs-tabs {
-  border-radius: 24px;
-}
-
-.runs-panel.archive-capable .runs-tabs button {
-  border-radius: 20px;
-  min-width: 0;
-  white-space: normal;
-}
-
 .runs-panel:has(.archive-detail) > :is(.runs-tabs, .runs-persona-space, .runs-close),
 .chat-persona.in-panel:has(~ .runs-panel .archive-detail) {
   display: none;
@@ -34,8 +24,7 @@
 
 .archive-heading,
 .archive-detail-nav,
-.archive-edit-actions,
-.archive-document-actions {
+.archive-edit-actions {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -68,8 +57,8 @@
   text-align: start;
 }
 
-.archive-memory-card:hover {
-  background: var(--subtle);
+.archive-memory-card:is(:hover, :focus-visible):enabled {
+  background: var(--list-row-hover);
 }
 
 .archive-memory-icon {
@@ -113,7 +102,8 @@
   margin: 0 0 16px;
   padding: 0 10px;
   border-radius: 14px;
-  background: var(--subtle);
+  border: 1px solid var(--line);
+  background: var(--white);
 }
 
 .archive-row {
@@ -128,8 +118,11 @@
   text-align: start;
 }
 
-.archive-row:hover {
-  background-color: var(--hover);
+.archive-row:is(:hover, :focus-visible):enabled {
+  background: var(--list-row-hover);
+}
+.archive-row:disabled {
+  background: transparent;
 }
 
 .archive-settings .archive-row {
@@ -179,14 +172,12 @@
   border-bottom: 1px solid var(--line);
 }
 
-.archive-name label,
-.archive-manual-label {
+.archive-name label {
   display: grid;
   gap: 6px;
 }
 
-.archive-name input,
-.archive-document textarea {
+.archive-name input {
   box-sizing: border-box;
   width: 100%;
   color: var(--ink);
@@ -197,9 +188,29 @@
   font: inherit;
 }
 
-.archive-document textarea {
-  min-height: 132px;
-  resize: vertical;
+dialog.archive-editor-dialog {
+  width: min(680px, calc(100vw - 32px));
+}
+.archive-editor-dialog .settings-form-body textarea.archive-edit-text {
+  height: clamp(160px, 38dvh, 340px);
+  min-height: 0;
+  padding: 12px 14px;
+  font-size: 14px;
+  line-height: 1.65;
+  resize: none;
+}
+.archive-editor-dialog .settings-form-actions {
+  flex-wrap: wrap;
+}
+.archive-editor-dialog .archive-discuss {
+  margin-inline-end: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.archive-discuss svg {
+  width: 15px;
+  height: 15px;
 }
 
 .archive-edit-actions {
@@ -207,18 +218,9 @@
   margin-top: 10px;
 }
 
-.archive-document-toggle {
+.archive-document-trigger {
   min-height: 61px;
   padding: 10px 8px;
-}
-
-.archive-document-toggle[aria-expanded='true'] {
-  min-height: 47px;
-  background: var(--subtle);
-}
-
-.archive-document-toggle[aria-expanded='true'] svg {
-  transform: none;
 }
 
 .archive-document-label {
@@ -235,46 +237,82 @@
   white-space: nowrap;
 }
 
-.archive-document-body {
-  padding: 2px 8px 12px;
+.archive-reading {
+  font-size: 13px;
   overflow-wrap: anywhere;
 }
 
-.archive-document-body > p {
-  margin: 2px 0 0;
+.archive-reading summary {
+  cursor: pointer;
   color: var(--muted);
 }
 
-.archive-document-actions {
-  flex-wrap: wrap;
-  gap: 12px;
-  margin-top: 8px;
+.archive-appearance .archive-heading {
+  margin-bottom: 12px;
 }
-
-.archive-document-actions button,
-.archive-correction {
-  min-height: 24px;
-  padding: 0 4px;
+.archive-appearance .archive-heading > div {
+  min-width: 0;
+}
+.archive-appearance .archive-heading span {
   font-size: 12px;
+  line-height: 1.6;
   color: var(--muted);
 }
-
-.archive-document-actions button:hover,
-.archive-correction:not(:disabled):hover {
-  color: var(--ink);
-}
-
-.archive-correction {
-  margin-inline-end: auto;
-}
-
-.archive-appearance .archive-heading > span {
+.archive-change-appearance {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  color: var(--muted);
   font-size: 12px;
-  color: var(--muted);
+}
+.archive-change-appearance svg {
+  width: 13px;
+  height: 13px;
+  transform: rotate(-90deg);
 }
 .archive-appearance .pet-preview-stage {
-  --pet-preview-height: 160px;
+  --pet-preview-height: clamp(120px, 22dvh, 172px);
+  margin: 0 0 12px;
 }
-.archive-appearance > .pill {
-  margin-top: 12px;
+.archive-preview-action,
+.archive-appearance .pet-look {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 0;
+}
+.archive-appearance .pet-look {
+  border-top: 1px solid var(--line);
+}
+.archive-appearance :is(.archive-preview-action, .pet-look) .ui-select-field {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.archive-appearance :is(.archive-preview-action, .pet-look) .ui-select-field-trigger {
+  width: auto;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 7px;
+  border: none;
+  border-radius: 6px;
+  background: var(--subtle);
+}
+.archive-preview-action .icon-button {
+  width: 30px;
+  height: 30px;
+  padding: 6px;
+}
+.archive-appearance .pet-hint {
+  margin-block: 10px 0;
 }

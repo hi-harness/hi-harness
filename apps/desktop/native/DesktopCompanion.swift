@@ -151,7 +151,7 @@ private final class CompanionSpeechPanel: NSPanel {
         menu.addItem(withTitle: DesktopLanguage.text("打开 hi harness", "Open hi harness"), action: #selector(openHH), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: DesktopLanguage.text("打开伙伴面板", "Open companion panel"), action: #selector(togglePanel), keyEquivalent: "")
-        menu.addItem(withTitle: DesktopLanguage.text("管理 Pet…", "Manage pets…"), action: #selector(managePets), keyEquivalent: "")
+        menu.addItem(withTitle: DesktopLanguage.text("管理宠物…", "Manage pets…"), action: #selector(managePets), keyEquivalent: "")
         menu.addItem(withTitle: petVisibilityMenuTitle, action: #selector(togglePetVisibility), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: DesktopLanguage.text("退出 hi harness", "Quit hi harness"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

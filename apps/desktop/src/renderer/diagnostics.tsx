@@ -2,7 +2,7 @@ import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridg
 import { t } from './locale.js';
 import { useEffect, useState } from 'react';
 import type { DiagnosticUploadStatus } from '@hh/contracts';
-import { Drawer } from './components.js';
+import { IconButton, Drawer } from './components.js';
 import { desktopIdentity } from './account-client.js';
 import { client } from './chat-client.js';
 import { UiSelect } from './ui-select.js';
@@ -304,16 +304,14 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
         {error && (
           <>
             <p role="alert">{error}</p>
-            <button
-              className="pill"
-              type="button"
+            <IconButton
+              icon="refresh"
+              label={t('settings.diagnostics.refreshStatus')}
               onClick={() => {
                 setError('');
                 setRefresh((value) => value + 1);
               }}
-            >
-              {t('settings.diagnostics.refreshStatus')}
-            </button>
+            />
           </>
         )}
         {saved && (

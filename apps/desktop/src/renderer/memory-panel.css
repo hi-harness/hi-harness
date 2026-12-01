@@ -403,8 +403,8 @@
   text-align: left;
   background: var(--white);
 }
-.memory-library-item:hover {
-  background: var(--subtle);
+.memory-library-item:is(:hover, :focus-visible):enabled {
+  background: var(--list-row-hover);
 }
 .memory-library-item > div {
   display: flex;

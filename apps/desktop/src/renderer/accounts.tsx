@@ -1,5 +1,6 @@
 import { SetupProgress, WelcomeStory } from './setup-frame.js';
 import { desktopBridge } from './desktop-bridge.js';
+import { Toast, useResultToast } from './result-toast.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopAgentName, t } from './locale.js';
@@ -19,6 +20,7 @@ import {
 } from './account-client.js';
 import { client } from './chat-client.js';
 import { Drawer, Icon } from './components.js';
+import { SettingsFormDialog } from './settings-form-dialog.js';
 import { AccountAvatar, accountDisplayName, prepareAccountAvatar } from './account-avatar.js';
 import { PetAvatar as Avatar } from './pet-avatar.js';
 
@@ -56,13 +58,7 @@ async function changeIdentity(
   reloadIdentity();
 }
 
-function SignInForm({
-  welcome = false,
-  ...props
-}: {
-  welcome?: boolean;
-  onBusyChange?(busy: boolean): void;
-}) {
+function SignInPage() {
   const [providers, setProviders] = useState<AccountLoginProvider[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -93,10 +89,7 @@ function SignInForm({
       <AccountForm
         providers={providers}
         onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
-        onBusyChange={(value) => {
-          setBusy(value);
-          props.onBusyChange?.(value);
-        }}
+        onBusyChange={setBusy}
         onSubmit={({ action, input }) => changeIdentity(action, input)}
       >
         {error && (
@@ -106,7 +99,6 @@ function SignInForm({
         )}
       </AccountForm>
     );
-  if (!welcome) return form;
   const language = <LanguageSettings login disabled={busy} />;
   if (desktopBridge() && !presentation)
     return (
@@ -127,8 +119,8 @@ function SignInForm({
     );
   return (
     <main className="account-welcome">
+      {language}
       <div className="account-card">
-        {language}
         <Avatar />
         {form}
       </div>
@@ -142,7 +134,6 @@ export function AccountGate({
   children: (session: AccountSessionView) => ReactNode;
 }) {
   const [status, setStatus] = useState<DesktopAccountStatus>();
-  const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState('');
   const [storageNotice, setStorageNotice] = useState('');
   const [retry, setRetry] = useState(0);
@@ -232,20 +223,22 @@ export function AccountGate({
       <>
         {children(status.session)}
         {storageNotice && (
-          <div className="toast" role="status">
-            {storageNotice}{' '}
-            <button type="button" onClick={() => setStorageNotice('')}>
-              {t('desktop.chat.close')}
-            </button>
+          <div className="storage-toast-region" role="status">
+            <Toast>
+              <span>{storageNotice}</span>
+              <button type="button" onClick={() => setStorageNotice('')}>
+                {t('desktop.chat.close')}
+              </button>
+            </Toast>
           </div>
         )}
       </>
     );
-  if (status && !error) return <SignInForm welcome onBusyChange={setSigningIn} />;
+  if (status && !error) return <SignInPage />;
   return (
     <main className="account-welcome">
+      <LanguageSettings login />
       <div className="account-card">
-        <LanguageSettings login disabled={signingIn} />
         <Avatar />
         {error ? (
           <>
@@ -266,26 +259,28 @@ export function AccountGate({
 
 export function AccountPanel({
   session,
-  initialSignIn = false,
   onAccountChange,
+  onAgentChange,
   onClose,
 }: {
   session: AccountSessionView;
-  initialSignIn?: boolean;
   onAccountChange(account: AccountView): void;
+  onAgentChange(agent: AgentView): void;
   onClose(): void;
 }) {
   const [agents, setAgents] = useState<AgentView[]>([]);
   const [name, setName] = useState('');
-  const [creationKey, setCreationKey] = useState(() => crypto.randomUUID());
+  const creationAttempt = useRef<{ name: string; key: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [signIn, setSignIn] = useState(initialSignIn);
-  const [displayName, setDisplayName] = useState(session.account.displayName);
-  const [profileResult, setProfileResult] = useState('');
-  const [avatarResult, setAvatarResult] = useState('');
-  const [avatarError, setAvatarError] = useState('');
-  const avatarInput = useRef<HTMLInputElement>(null);
+  const [editingName, setEditingName] = useState<string>();
+  const [draftName, setDraftName] = useState('');
+  const [nameError, setNameError] = useState('');
+  const nameTrigger = useRef<HTMLButtonElement | null>(null);
+  const { toast, showToast } = useResultToast();
+  const [profileError, setProfileError] = useState('');
+  const [dialog, setDialog] = useState<'create-agent' | 'password' | null>(null);
+  const [createError, setCreateError] = useState('');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
@@ -314,6 +309,213 @@ export function AccountPanel({
       setBusy(false);
     }
   }
+  function finishName() {
+    setEditingName(undefined);
+    setNameError('');
+    requestAnimationFrame(() => nameTrigger.current?.focus());
+  }
+  function nameField(agent?: AgentView) {
+    const id = agent ? agent.agentId : 'account';
+    const value = agent ? desktopAgentName(agent) : session.account.displayName;
+    const label = agent ? value : accountDisplayName(value);
+    const editing = editingName === id;
+    const editLabel = t(
+      agent ? 'settings.accounts.editAgentName' : 'settings.accounts.editNickname',
+    );
+    const saveLabel = t(agent ? 'settings.accounts.saveName' : 'settings.accounts.saveNickname');
+    const next = draftName.trim();
+    const canSave = !busy && Boolean(next) && next !== value;
+    return (
+      <>
+        <button
+          type="button"
+          className="account-edit-name"
+          title={editLabel}
+          aria-label={label + ' · ' + editLabel}
+          disabled={busy || (editingName !== undefined && !editing)}
+          hidden={editing}
+          onClick={(event) => {
+            nameTrigger.current = event.currentTarget;
+            setDraftName(value);
+            setNameError('');
+            setEditingName(id);
+          }}
+        >
+          <span>{label}</span>
+          <Icon name="edit" />
+        </button>
+        {editing && (
+          <div className="account-name-editing">
+            <form
+              className="account-nickname-editor"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                if (!canSave) return;
+                setBusy(true);
+                setNameError('');
+                try {
+                  if (agent) {
+                    const renamed = await client.renameAgent(agent.agentId, next);
+                    setAgents((items) =>
+                      items.map((item) => (item.agentId === renamed.agentId ? renamed : item)),
+                    );
+                    if (renamed.agentId === session.agent.agentId) onAgentChange(renamed);
+                  } else {
+                    const updated = await accountRequest('updateProfile', { displayName: next });
+                    onAccountChange(updated.account);
+                  }
+                  showToast(
+                    t(
+                      agent
+                        ? 'settings.accounts.agentNameSaved'
+                        : 'settings.accounts.nicknameSaved',
+                    ),
+                  );
+                  finishName();
+                } catch {
+                  setNameError(
+                    t(
+                      agent
+                        ? 'settings.accounts.couldNotSaveTheName'
+                        : 'settings.accounts.couldNotSaveTheNickname',
+                    ),
+                  );
+                } finally {
+                  setBusy(false);
+                }
+              }}
+              onKeyDownCapture={(event) => {
+                if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (!busy) finishName();
+                }
+                if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault();
+              }}
+            >
+              <input
+                autoFocus
+                aria-label={t(
+                  agent ? 'settings.accounts.newPaName' : 'settings.accounts.displayNickname',
+                )}
+                name={agent ? 'agentName' : 'displayName'}
+                autoComplete={agent ? 'off' : 'nickname'}
+                required
+                maxLength={agent ? 120 : 80}
+                disabled={busy}
+                value={draftName}
+                onChange={(event) => {
+                  setDraftName(event.target.value);
+                  setNameError('');
+                }}
+              />
+              <button
+                className="icon-button"
+                type="submit"
+                aria-label={saveLabel}
+                title={saveLabel}
+                disabled={!canSave}
+              >
+                <Icon name="check" />
+              </button>
+              <button
+                className="icon-button"
+                type="button"
+                aria-label={t('desktop.action.cancel')}
+                title={t('desktop.action.cancel')}
+                disabled={busy}
+                onClick={finishName}
+              >
+                <Icon name="close" />
+              </button>
+            </form>
+            {nameError && (
+              <p className="runtime-error" role="alert">
+                {nameError}
+              </p>
+            )}
+          </div>
+        )}
+      </>
+    );
+  }
+  async function uploadAvatar(file: File) {
+    const identity = desktopIdentity();
+    setBusy(true);
+    setProfileError('');
+    let avatarDataUrl: string;
+    try {
+      avatarDataUrl = await prepareAccountAvatar(file);
+    } catch {
+      setProfileError(t('settings.accounts.avatarInvalid'));
+      setBusy(false);
+      return;
+    }
+    try {
+      if (identity !== desktopIdentity()) return;
+      const updated = await accountRequest('updateProfile', { avatarDataUrl });
+      if (identity !== desktopIdentity()) return;
+      onAccountChange(updated.account);
+      showToast(t('settings.accounts.avatarSaved'));
+    } catch {
+      setProfileError(t('settings.accounts.avatarSaveFailed'));
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function createAgent() {
+    setBusy(true);
+    setCreateError('');
+    try {
+      const agentName = name.trim();
+      if (creationAttempt.current?.name !== agentName)
+        creationAttempt.current = { name: agentName, key: crypto.randomUUID() };
+      const agent = await client.createAgent(agentName, creationAttempt.current.key);
+      setAgents((current) =>
+        current.some((item) => item.agentId === agent.agentId) ? current : [...current, agent],
+      );
+      setName('');
+      creationAttempt.current = null;
+      setDialog(null);
+      await select(agent.agentId);
+    } catch (failure) {
+      setCreateError(
+        t(
+          failure instanceof Error && failure.message === 'invalid_request'
+            ? 'settings.accounts.invalidAgentName'
+            : 'settings.accounts.createAgentFailed',
+        ),
+      );
+      setBusy(false);
+    }
+  }
+  async function changePassword() {
+    if (newPassword !== confirmation) {
+      setPasswordError(t('settings.accounts.theNewPasswordsDoNot'));
+      return;
+    }
+    if (new TextEncoder().encode(newPassword).length > 256) {
+      setPasswordError(t('settings.accounts.theNewPasswordCanBe'));
+      return;
+    }
+    setBusy(true);
+    setPasswordError('');
+    try {
+      await changeIdentity('changePassword', { currentPassword, newPassword });
+    } catch (failure) {
+      setPasswordError(errorText(failure) + ' ' + t('settings.accounts.ifTheUpdateIsUnconfirmed'));
+      setBusy(false);
+    }
+  }
+  const accountIdLabel = t(
+    session.account.kind === 'registered'
+      ? session.account.username.includes('@')
+        ? 'settings.accounts.signInEmail'
+        : 'settings.accounts.signInAccount'
+      : session.account.kind === 'external'
+        ? 'settings.accounts.signInId'
+        : 'settings.accounts.localAccount',
+  );
   return (
     <Drawer
       title={t('settings.accounts.accountAndPa')}
@@ -322,322 +524,107 @@ export function AccountPanel({
         if (!busy) onClose();
       }}
     >
-      <p className="account-hint">
-        {session.account.kind === 'local'
-          ? t('settings.accounts.existingLocalAccount')
-          : t('settings.accounts.signedInAccount')}
-        {t('settings.accounts.eachPaHasItsOwn')}
-      </p>
       <section
         className="account-settings-section"
         aria-label={t('settings.accounts.accountSettings')}
       >
         <div className="account-avatar-editor">
+          <div className="account-avatar-upload">
+            <AccountAvatar account={session.account} />
+            <span className="account-avatar-pencil" aria-hidden="true">
+              <Icon name="edit" />
+            </span>
+            <input
+              type="file"
+              disabled={busy}
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              aria-label={t('settings.accounts.uploadAvatar')}
+              title={
+                t('settings.accounts.uploadAvatar') + ' · ' + t('settings.accounts.avatarHint')
+              }
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = '';
+                if (file) void uploadAvatar(file);
+              }}
+            />
+          </div>
+          <div className="account-profile-text">
+            {nameField()}
+            <p className="account-login-id">
+              <span className="visually-hidden">{accountIdLabel} </span>
+              {session.account.username}
+            </p>
+          </div>
+        </div>
+        {toast}
+        {profileError && (
+          <p className="runtime-error" role="alert">
+            {profileError}
+          </p>
+        )}
+      </section>
+      <section className="account-agent-section" aria-label={t('settings.accounts.personalAgents')}>
+        <header>
+          <h3>{t('settings.accounts.personalAgents')}</h3>
+          <button
+            className="pill account-add-agent"
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setCreateError('');
+              setDialog('create-agent');
+            }}
+          >
+            <Icon name="plus" />
+            {t('settings.accounts.createPa')}
+          </button>
+        </header>
+        <div className="pa-list">
+          {agents.map((agent) => (
+            <div
+              className={'pa-option' + (agent.agentId === session.agent.agentId ? ' selected' : '')}
+              key={agent.agentId}
+            >
+              {nameField(agent)}
+              {agent.agentId === session.agent.agentId ? (
+                <small>
+                  <Icon name="check" />
+                  {t('settings.accounts.currentPa')}
+                </small>
+              ) : (
+                <button
+                  className="account-switch-agent"
+                  type="button"
+                  disabled={busy}
+                  aria-label={t('settings.accounts.switchToAgent', {
+                    name: desktopAgentName(agent),
+                  })}
+                  onClick={() => void select(agent.agentId)}
+                >
+                  {t('settings.accounts.switch')}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </section>
+      <section className="account-actions" aria-label={t('settings.accounts.accountOptions')}>
+        {session.account.kind === 'registered' && (
           <button
             type="button"
             disabled={busy}
-            className="account-avatar-upload"
-            aria-label={t('settings.accounts.uploadAvatar')}
-            title={t('settings.accounts.uploadAvatar')}
-            onClick={() => avatarInput.current?.click()}
-          >
-            <AccountAvatar account={session.account} />
-            <span className="account-avatar-edit-icon">
-              <Icon name="plus" />
-            </span>
-          </button>
-          <div>
-            <h3>{accountDisplayName(session.account.displayName)}</h3>
-            <button
-              type="button"
-              className="account-link"
-              disabled={busy}
-              onClick={() => avatarInput.current?.click()}
-            >
-              {t('settings.accounts.uploadAvatar')}
-            </button>
-            <p className="account-hint">{t('settings.accounts.avatarHint')}</p>
-          </div>
-          <input
-            ref={avatarInput}
-            type="file"
-            hidden
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            onChange={async (event) => {
-              const file = event.target.files?.[0];
-              event.target.value = '';
-              if (!file) return;
-              const identity = desktopIdentity();
-              setBusy(true);
-              setAvatarResult('');
-              setAvatarError('');
-              let avatarDataUrl: string;
-              try {
-                avatarDataUrl = await prepareAccountAvatar(file);
-              } catch {
-                setAvatarError(t('settings.accounts.avatarInvalid'));
-                setBusy(false);
-                return;
-              }
-              if (identity !== desktopIdentity()) {
-                setBusy(false);
-                return;
-              }
-              try {
-                const updated = await accountRequest('updateProfile', { avatarDataUrl });
-                if (identity !== desktopIdentity()) return;
-                onAccountChange(updated.account);
-                setAvatarResult(t('settings.accounts.avatarSaved'));
-              } catch {
-                setAvatarError(t('settings.accounts.avatarSaveFailed'));
-              } finally {
-                setBusy(false);
-              }
+            onClick={() => {
+              setPasswordError('');
+              setDialog('password');
             }}
-          />
-        </div>
-        {avatarResult && <p role="status">{avatarResult}</p>}
-        {avatarError && (
-          <p className="runtime-error" role="alert">
-            {avatarError}
-          </p>
+          >
+            {t('settings.accounts.changePassword')}
+            <Icon name="chevron" />
+          </button>
         )}
-        <details className="settings-fold account-identity">
-          <summary>{t('settings.accounts.accountSettings')}</summary>
-          <p className="account-hint">
-            {session.account.kind === 'registered'
-              ? session.account.username.includes('@')
-                ? t('settings.accounts.signInEmail')
-                : t('settings.accounts.signInAccount')
-              : session.account.kind === 'external'
-                ? t('settings.accounts.signInId')
-                : t('settings.accounts.localAccount')}
-            : {session.account.username}
-          </p>
-          <form
-            className="account-form"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setBusy(true);
-              setProfileResult('');
-              void accountRequest('updateProfile', { displayName: displayName.trim() })
-                .then((updated) => {
-                  onAccountChange(updated.account);
-                  setDisplayName(updated.account.displayName);
-                  setProfileResult(t('settings.accounts.nicknameSaved'));
-                })
-                .catch(() => setProfileResult(t('settings.accounts.couldNotSaveTheNickname')))
-                .finally(() => setBusy(false));
-            }}
-          >
-            <label>
-              {t('settings.accounts.displayNickname')}
-              <input
-                name="displayName"
-                autoComplete="nickname"
-                value={displayName}
-                required
-                maxLength={80}
-                disabled={busy}
-                onChange={(event) => {
-                  setDisplayName(event.target.value);
-                  setProfileResult('');
-                }}
-              />
-            </label>
-            <button
-              className="pill"
-              type="submit"
-              disabled={
-                busy || !displayName.trim() || displayName.trim() === session.account.displayName
-              }
-            >
-              {t('settings.accounts.saveNickname')}
-            </button>
-            {profileResult && <p role="status">{profileResult}</p>}
-          </form>
-          {session.account.kind === 'registered' ? (
-            <details className="account-password">
-              <summary>{t('settings.accounts.changePassword')}</summary>
-              <form
-                className="account-form"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  if (newPassword !== confirmation) {
-                    setPasswordError(t('settings.accounts.theNewPasswordsDoNot'));
-                    return;
-                  }
-                  if (new TextEncoder().encode(newPassword).length > 256) {
-                    setPasswordError(t('settings.accounts.theNewPasswordCanBe'));
-                    return;
-                  }
-                  setBusy(true);
-                  setPasswordError('');
-                  void changeIdentity('changePassword', { currentPassword, newPassword }).catch(
-                    (failure) => {
-                      setPasswordError(
-                        errorText(failure) + t('settings.accounts.ifTheUpdateIsUnconfirmed'),
-                      );
-                      setBusy(false);
-                    },
-                  );
-                }}
-              >
-                <input
-                  type="text"
-                  name="username"
-                  autoComplete="username"
-                  value={session.account.username}
-                  readOnly
-                  hidden
-                />
-                <label>
-                  {t('settings.accounts.currentPassword')}
-                  <input
-                    name="currentPassword"
-                    type="password"
-                    autoComplete="current-password"
-                    required
-                    maxLength={256}
-                    disabled={busy}
-                    value={currentPassword}
-                    onChange={(event) => setCurrentPassword(event.target.value)}
-                  />
-                </label>
-                <label>
-                  {t('settings.accounts.newPassword')}
-                  <input
-                    name="newPassword"
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    minLength={10}
-                    maxLength={256}
-                    disabled={busy}
-                    value={newPassword}
-                    onChange={(event) => setNewPassword(event.target.value)}
-                  />
-                </label>
-                <label>
-                  {t('settings.accounts.confirmNewPassword')}
-                  <input
-                    name="confirmNewPassword"
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    minLength={10}
-                    maxLength={256}
-                    disabled={busy}
-                    value={confirmation}
-                    onChange={(event) => setConfirmation(event.target.value)}
-                  />
-                </label>
-                <p className="account-hint">{t('settings.accounts.useAtLeast10Characters')}</p>
-                <button
-                  className="pill"
-                  type="submit"
-                  disabled={busy || !currentPassword || !newPassword || !confirmation}
-                >
-                  {busy ? (
-                    <LoadingLabel>{t('settings.accounts.saving')}</LoadingLabel>
-                  ) : (
-                    t('settings.accounts.updatePassword')
-                  )}
-                </button>
-                {passwordError && (
-                  <p role="alert" className="runtime-error">
-                    {passwordError}
-                  </p>
-                )}
-              </form>
-            </details>
-          ) : (
-            <p className="account-hint">
-              {session.account.kind === 'external'
-                ? t('settings.accounts.thisAccountUsesAnExternal')
-                : t('settings.accounts.thisLocalAccountSignsIn')}
-            </p>
-          )}
-        </details>
-      </section>
-      <h3>{t('settings.accounts.personalAgents')}</h3>
-      <div className="pa-list">
-        {agents.map((agent) => (
-          <button
-            className={'pa-option' + (agent.agentId === session.agent.agentId ? ' selected' : '')}
-            disabled={busy || agent.agentId === session.agent.agentId}
-            key={agent.agentId}
-            onClick={() => void select(agent.agentId)}
-          >
-            <strong>{desktopAgentName(agent)}</strong>
-            <small>
-              {agent.agentId === session.agent.agentId
-                ? t('settings.accounts.currentPa')
-                : t('settings.accounts.switch')}
-            </small>
-          </button>
-        ))}
-      </div>
-      <details className="settings-fold">
-        <summary>{t('settings.accounts.createPa')}</summary>
-        <form
-          className="account-form"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setBusy(true);
-            setError('');
-            void client
-              .createAgent(name.trim(), creationKey)
-              .then(async (agent) => {
-                setAgents((current) =>
-                  current.some((item) => item.agentId === agent.agentId)
-                    ? current
-                    : [...current, agent],
-                );
-                setName('');
-                setCreationKey(crypto.randomUUID());
-                await select(agent.agentId);
-              })
-              .catch((failure) => {
-                setError(errorText(failure));
-                setBusy(false);
-              });
-          }}
-        >
-          <label>
-            {t('settings.accounts.newPaName')}
-            <input
-              name="agentName"
-              placeholder={t('settings.accounts.forExampleWorkAssistantOr')}
-              required
-              maxLength={120}
-              disabled={busy}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-            />
-          </label>
-          <button className="pill primary" disabled={busy || !name.trim()} type="submit">
-            {busy ? (
-              <LoadingLabel>{t('settings.accounts.working')}</LoadingLabel>
-            ) : (
-              t('settings.accounts.createPa')
-            )}
-          </button>
-        </form>
-      </details>
-      {error && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="account-actions">
-        <button className="pill" disabled={busy} onClick={() => setSignIn(!signIn)}>
-          {signIn
-            ? t('settings.accounts.hideSignIn')
-            : t('settings.accounts.signInToAnotherAccount')}
-        </button>
         <button
-          className="pill"
+          type="button"
           disabled={busy}
           onClick={() => {
             setBusy(true);
@@ -648,9 +635,129 @@ export function AccountPanel({
           }}
         >
           {t('settings.accounts.signOut')}
+          <Icon name="logout" />
         </button>
-      </div>
-      {signIn && <SignInForm onBusyChange={setBusy} />}
+      </section>
+      {error && (
+        <p className="runtime-error" role="alert">
+          {error}
+        </p>
+      )}
+      {dialog === 'create-agent' && (
+        <SettingsFormDialog
+          title={t('settings.accounts.createPa')}
+          onClose={() => {
+            setName('');
+            setCreateError('');
+            setDialog(null);
+          }}
+          onSubmit={createAgent}
+          submitLabel={t('settings.accounts.createPa')}
+          submitDisabled={!name.trim()}
+          busy={busy}
+        >
+          <label className="settings-form-field">
+            {t('settings.accounts.newPaName')}
+            <input
+              name="agentName"
+              placeholder={t('settings.accounts.forExampleWorkAssistantOr')}
+              required
+              maxLength={120}
+              disabled={busy}
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                setCreateError('');
+              }}
+            />
+          </label>
+          {createError && (
+            <p className="runtime-error" role="alert">
+              {createError}
+            </p>
+          )}
+        </SettingsFormDialog>
+      )}
+      {dialog === 'password' && (
+        <SettingsFormDialog
+          title={t('settings.accounts.changePassword')}
+          onClose={() => {
+            setDialog(null);
+            setCurrentPassword('');
+            setNewPassword('');
+            setConfirmation('');
+          }}
+          onSubmit={changePassword}
+          submitLabel={t('settings.accounts.updatePassword')}
+          submitDisabled={!currentPassword || !newPassword || !confirmation}
+          busy={busy}
+        >
+          <input
+            type="text"
+            name="username"
+            autoComplete="username"
+            value={session.account.username}
+            readOnly
+            hidden
+          />
+          <label className="settings-form-field">
+            {t('settings.accounts.currentPassword')}
+            <input
+              name="currentPassword"
+              type="password"
+              autoComplete="current-password"
+              required
+              maxLength={256}
+              disabled={busy}
+              value={currentPassword}
+              onChange={(event) => {
+                setCurrentPassword(event.target.value);
+                setPasswordError('');
+              }}
+            />
+          </label>
+          <label className="settings-form-field">
+            {t('settings.accounts.newPassword')}
+            <input
+              name="newPassword"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={10}
+              maxLength={256}
+              disabled={busy}
+              value={newPassword}
+              onChange={(event) => {
+                setNewPassword(event.target.value);
+                setPasswordError('');
+              }}
+            />
+          </label>
+          <label className="settings-form-field">
+            {t('settings.accounts.confirmNewPassword')}
+            <input
+              name="confirmNewPassword"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={10}
+              maxLength={256}
+              disabled={busy}
+              value={confirmation}
+              onChange={(event) => {
+                setConfirmation(event.target.value);
+                setPasswordError('');
+              }}
+            />
+          </label>
+          <p className="account-hint">{t('settings.accounts.useAtLeast10Characters')}</p>
+          {passwordError && (
+            <p className="runtime-error" role="alert">
+              {passwordError}
+            </p>
+          )}
+        </SettingsFormDialog>
+      )}
     </Drawer>
   );
 }

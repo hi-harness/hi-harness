@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { GptImportCredential, RuntimeModelConfiguration } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { t } from './locale.js';
+import { SettingsFormDialog } from './settings-form-dialog.js';
 import { LoadingLabel } from './loading.js';
 
 const openAiBaseUrl = 'https://api.openai.com/v1';
@@ -74,18 +75,23 @@ export function GptModelImport({
     }
   }
   return (
-    <form
-      className="account-form model-settings-form gpt-import-form"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
+    <SettingsFormDialog
+      title={t('settings.modelSettings.importGpt')}
+      onClose={onCancel}
+      onSubmit={submit}
+      submitLabel={
+        saving
+          ? t('settings.modelSettings.saving')
+          : t('settings.modelSettings.gptImportSelected', { count: selected.length })
+      }
+      submitDisabled={!selected.length}
+      busy={saving}
     >
       <p className="gpt-import-endpoint">
         <span>{t('settings.modelSettings.gptRequestUrl')}</span>
         <code dir="ltr">{openAiBaseUrl}/models</code>
       </p>
-      <label>
+      <label className="settings-form-field">
         API Key
         <input
           type="password"
@@ -139,23 +145,11 @@ export function GptModelImport({
           <p role="status">{t('settings.modelSettings.gptEmpty')}</p>
         ))}
       {error && <p role="alert">{error}</p>}
-      <div className="model-settings-actions">
-        {error && !models && (
-          <button className="pill" type="button" onClick={() => setAttempt(attempt + 1)}>
-            {t('settings.modelSettings.gptRetry')}
-          </button>
-        )}
-        <button className="pill" disabled={saving || !selected.length} type="submit">
-          {saving ? (
-            <LoadingLabel>{t('settings.modelSettings.saving')}</LoadingLabel>
-          ) : (
-            t('settings.modelSettings.gptImportSelected', { count: selected.length })
-          )}
+      {error && !models && (
+        <button className="pill" type="button" onClick={() => setAttempt(attempt + 1)}>
+          {t('settings.modelSettings.gptRetry')}
         </button>
-        <button className="pill" disabled={saving} type="button" onClick={onCancel}>
-          {t('settings.modelSettings.cancel')}
-        </button>
-      </div>
-    </form>
+      )}
+    </SettingsFormDialog>
   );
 }

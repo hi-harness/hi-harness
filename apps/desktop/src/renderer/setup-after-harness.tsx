@@ -7,7 +7,7 @@ import type { AccountSessionView, RuntimeModel, RuntimeModelSelection } from '@h
 import { client } from './chat-client.js';
 import { ConnectionsPanel, useChannelAuthorization, useConnectorCliStatus } from './connections.js';
 import { usePluginUi } from './plugin-ui.js';
-import { DecisionSettingsPanel } from './decision-settings.js';
+import { OnboardingDecisionSettings } from './onboarding-decision-settings.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { notificationStatus, openNotificationPermissions } from './native-channels.js';
 import { modelKey } from './model-catalog.js';
@@ -258,7 +258,7 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
           )}
         </section>
         <div ref={decision} className="setup-suite">
-          <DecisionSettingsPanel
+          <OnboardingDecisionSettings
             onboarding
             onChange={() => setDecisionDirty(true)}
             onBusy={setDecisionBusy}

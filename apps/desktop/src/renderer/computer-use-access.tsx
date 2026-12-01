@@ -76,7 +76,7 @@ export function ComputerUseAccessPanel() {
                 </div>
                 <button
                   type="button"
-                  className="pill"
+                  className="settings-row-action"
                   aria-label={t('settings.computerUseAccess.revokeApp', { app: grant.appName })}
                   disabled={Boolean(revoking)}
                   onClick={() => void revoke(grant.id)}

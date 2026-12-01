@@ -1558,7 +1558,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         return selected;
       });
     },
-    async selectProfile(context, id, profileId, model, permission) {
+    async selectProfile(context, id, profileId, model, permission, sidechatDefault) {
       identifier(profileId);
       await transaction(context, async (state) => {
         const stored = await requireConversation(state, id);
@@ -1570,7 +1570,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         if (sidechat) {
           const selected =
             model === undefined && view.runtimeProfileId === profileId
-              ? view.runtimeModel
+              ? (view.runtimeModel ?? sidechatDefault)
               : (model ?? undefined);
           const level = await selectRuntimePermission(state.tx, view, profileId, permission);
           if (

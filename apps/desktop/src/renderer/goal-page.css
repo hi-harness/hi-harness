@@ -7,20 +7,16 @@
   margin: 16px auto;
   padding: 0 clamp(8px, 3vw, 28px) 52px;
 }
-.goal-page .goal-page-content h1 {
-  margin: 0 0 24px;
-  font-size: 28px;
-}
-.goal-page-section > header {
+.goal-page-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 0;
+  gap: 12px;
+  margin-bottom: 16px;
 }
-.goal-page-section h2 {
+.goal-page .goal-page-heading h1 {
   margin: 0;
-  font-size: 15px;
-  color: #6473cf;
+  font-size: 28px;
 }
 .goal-page-list {
   margin: 0;
@@ -31,20 +27,24 @@
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  border-top: 1px solid var(--line);
-  padding: 6px 0;
+  padding: 2px 0;
 }
 .goal-page-row {
   display: flex;
   flex: 1;
   align-items: flex-start;
   gap: 12px;
-  padding: 14px 4px;
+  padding: 14px 12px;
   min-width: 0;
   text-align: left;
-  border-radius: 8px;
+  border-radius: 16px;
 }
-.goal-page-row:hover,
+.goal-page-row:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
+}
+.goal-page-row:is(:hover, :focus-visible) strong {
+  color: var(--blue);
+}
 .goal-more:hover,
 .goal-action-list button:hover {
   background: var(--hover);
@@ -88,16 +88,6 @@
 .goal-page-group summary span {
   color: var(--muted);
   font-size: 13px;
-}
-.goal-page-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  border-top: 1px solid var(--line);
-  min-height: 80px;
-  color: var(--muted);
 }
 .goal-page-group {
   margin-top: 16px;
@@ -209,8 +199,7 @@
   width: 18px;
   height: 18px;
 }
-.goal-modal-continue svg:last-child,
-.goal-starters button > svg:last-child {
+.goal-modal-continue svg:last-child {
   width: 16px;
   height: 16px;
   transform: rotate(-90deg);
@@ -281,21 +270,10 @@
   font-weight: 550;
   color: var(--muted);
 }
-.goal-starters button {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 12px 4px;
-  border-top: 1px solid var(--line);
-  text-align: left;
-}
-.goal-starters strong {
+.goal-starters .idea-row > strong {
   flex: 1;
-  font-weight: 550;
-}
-.goal-starters button > svg:last-child {
-  color: var(--muted);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .goal-create-form {

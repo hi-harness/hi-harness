@@ -10,7 +10,7 @@ import { client } from './chat-client.js';
 import { desktopIdentity } from './account-client.js';
 import { petBridge, type PetState } from './pet-client.js';
 import { desktopBridge, installedWindows } from './desktop-bridge.js';
-import { Drawer, Icon } from './components.js';
+import { IconButton, Drawer, Icon } from './components.js';
 import { PetPreview } from './pet-preview.js';
 import {
   exportPetArchive,
@@ -304,7 +304,6 @@ export function usePetLibraryTools({
         )}
         <button
           className="pet-icon-button"
-          title={t('settings.petLibraryTools.importPet')}
           aria-label={t('settings.petLibraryTools.importPet')}
           disabled={blocked}
           onClick={() => file.current?.click()}
@@ -324,7 +323,6 @@ export function usePetLibraryTools({
         />
         <button
           className="pet-icon-button"
-          title={t('settings.petLibraryTools.importFolder')}
           aria-label={t('settings.petLibraryTools.importFolder')}
           disabled={blocked}
           onClick={() => folder.current?.click()}
@@ -347,7 +345,6 @@ export function usePetLibraryTools({
         {selected && selected.id !== state?.catalog?.defaultPetId && (
           <button
             className="pet-icon-button"
-            title={t('settings.petLibraryTools.exportSelectedPet')}
             aria-label={t('settings.petLibraryTools.exportSelectedPet')}
             disabled={blocked || !selected || selected.status !== 'available'}
             onClick={() => void exportPet()}
@@ -437,8 +434,9 @@ export function usePetLibraryTools({
           </div>
         )}
         {uncertain && (
-          <button
-            className="pill"
+          <IconButton
+            icon="refresh"
+            label={t('settings.petLibraryTools.refreshCatalog')}
             disabled={busy}
             onClick={async () => {
               setBusy(true);
@@ -453,9 +451,7 @@ export function usePetLibraryTools({
                 setBusy(false);
               }
             }}
-          >
-            {t('settings.petLibraryTools.refreshCatalog')}
-          </button>
+          />
         )}
         <OverlayPresence>
           {pending && (

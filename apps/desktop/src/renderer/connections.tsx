@@ -385,6 +385,36 @@ export function ConnectionsPanel({
       authorization.busyId === item.connectionId ||
       authorization.continueId === item.connectionId,
   );
+  const accountRow = (item: ChannelConnectionView) => (
+    <SettingsListRow
+      key={item.connectionId}
+      name={
+        <>
+          {item.presentation.name}
+          {presentation &&
+            item.pluginId === presentation.channelId &&
+            connectorCli.needsAttention && (
+              <span
+                className="unread-dot connector-status-dot"
+                role="img"
+                aria-label={presentation.cliAttention(setupHost())}
+              />
+            )}
+        </>
+      }
+      logo={item.presentation.logo}
+      description={
+        onboarding ? [item.account, label(item)].filter(Boolean).join(' · ') : (item.account ?? '')
+      }
+      ready={connected(item)}
+      status={label(item)}
+      action={(!signedIn(item) || needsPermission(item)) && connectButton(item)}
+      onOpen={() => {
+        setSelectedId(item.connectionId);
+        setConfirmDisconnect(false);
+      }}
+    />
+  );
   const matches = (app: ChannelApplication) =>
     visibleItems?.filter(
       (item) =>
@@ -605,7 +635,7 @@ export function ConnectionsPanel({
     );
   }
   return (
-    <section className="page channel-page">
+    <section className="page channel-page grouped-settings">
       <SettingsListCount>
         <span className="channel-home-heading">
           {items && (
@@ -692,7 +722,8 @@ export function ConnectionsPanel({
           />
         )
       )}
-      <div className="channel-account-list">
+      <div className={onboarding ? 'channel-account-list' : 'settings-group connection-list'}>
+        {onboarding && accountRows?.filter(localDevice).map(accountRow)}
         {onboarding && suggestionsFailed && !catalogError && (
           <button className="pill" onClick={() => setRevision((n) => n + 1)}>
             {t('market.retry')}
@@ -736,38 +767,7 @@ export function ConnectionsPanel({
                 />
               );
             })}
-        {accountRows?.map((item) => (
-          <SettingsListRow
-            key={item.connectionId}
-            name={
-              <>
-                {item.presentation.name}
-                {presentation &&
-                  item.pluginId === presentation.channelId &&
-                  connectorCli.needsAttention && (
-                    <span
-                      className="unread-dot connector-status-dot"
-                      role="img"
-                      aria-label={presentation.cliAttention(setupHost())}
-                    />
-                  )}
-              </>
-            }
-            logo={item.presentation.logo}
-            description={
-              onboarding
-                ? [item.account, label(item)].filter(Boolean).join(' · ')
-                : (item.account ?? '')
-            }
-            ready={connected(item)}
-            status={label(item)}
-            action={(!signedIn(item) || needsPermission(item)) && connectButton(item)}
-            onOpen={() => {
-              setSelectedId(item.connectionId);
-              setConfirmDisconnect(false);
-            }}
-          />
-        ))}
+        {accountRows?.filter((item) => !onboarding || !localDevice(item)).map(accountRow)}
         {onboarding && (
           <SettingsListRow
             name="Composio"

@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { desktopIdentity } from './account-client.js';
 import { t } from './locale.js';
+import { IconButton } from './components.js';
 import type { CodexCliStatus } from './harness-settings.js';
 import './codex-account.css';
 
@@ -44,12 +45,14 @@ export function CodexAccount({
   status,
   busy,
   refresh,
+  checking,
   manualRestart = false,
 }: {
   bridge: NonNullable<NonNullable<NonNullable<Window['webkit']>['messageHandlers']>['hh']>;
   status: CodexCliStatus;
   busy: boolean;
   refresh(): void;
+  checking: boolean;
   manualRestart?: boolean;
 }) {
   const [step, setStep] = useState<'idle' | 'logout' | 'browser' | 'saving'>('idle');
@@ -58,6 +61,7 @@ export function CodexAccount({
   const local = status.loginStatus === 'localChatgpt';
   const signedIn = local || status.loginStatus === 'chatgpt' || status.loginStatus === 'apiKey';
   const waiting = step === 'browser' || status.browserLoginPending;
+  const idle = step === 'idle' && !waiting && !status.accountChangePending;
   const locked =
     busy ||
     (!manualRestart && !status.canApplyCodex) ||
@@ -103,29 +107,55 @@ export function CodexAccount({
   }
   return (
     <section className="cr-section" aria-labelledby="codex-account-heading">
-      <h3 id="codex-account-heading">{t('settings.codexAccount.account')}</h3>
       <div className="cr-row">
-        <strong role="status">
-          {t(
-            signedIn
-              ? 'settings.codexAccount.signedIn'
-              : status.loginStatus === 'unknown'
-                ? 'settings.codex.loginUnknown'
-                : 'settings.codexAccount.signedOut',
-          )}
-        </strong>
-        {step === 'idle' && !waiting && !status.accountChangePending && (
-          <button
-            className="cr-link"
-            disabled={locked}
-            onClick={() => {
-              setError(false);
-              if (signedIn) setStep('logout');
-              else void change(status.localAccountKey ? 'local' : 'browser');
-            }}
-          >
-            {t(signedIn ? 'settings.codexAccount.signOut' : 'settings.codexAccount.signIn')}
-          </button>
+        <div className="cr-copy">
+          <h3 id="codex-account-heading">{t('settings.codexAccount.account')}</h3>
+          <p role="status">
+            {t(
+              signedIn
+                ? 'settings.codexAccount.signedIn'
+                : status.loginStatus === 'unknown'
+                  ? 'settings.codex.loginUnknown'
+                  : 'settings.codexAccount.signedOut',
+            )}
+            {idle && (
+              <>
+                {' · '}
+                {t(
+                  local
+                    ? 'settings.codexAccount.localInNote'
+                    : signedIn
+                      ? 'settings.codexAccount.browserInNote'
+                      : status.loginStatus === 'unknown'
+                        ? 'settings.codexAccount.unknownNote'
+                        : 'settings.codexAccount.outNote',
+                )}
+              </>
+            )}
+          </p>
+        </div>
+        {idle && (
+          <div className="cr-row-actions">
+            <IconButton
+              icon="refresh"
+              label={t('settings.codexAccount.recheck')}
+              disabled={checking || busy}
+              onClick={refresh}
+            />
+            {signedIn && (
+              <button
+                type="button"
+                className="settings-row-action"
+                disabled={locked}
+                onClick={() => {
+                  setError(false);
+                  setStep('logout');
+                }}
+              >
+                {t('settings.codexAccount.signOut')}
+              </button>
+            )}
+          </div>
         )}
       </div>
       {status.accountChangePending || step === 'saving' ? (
@@ -172,30 +202,14 @@ export function CodexAccount({
           </div>
         </div>
       ) : (
-        <>
-          <p>
-            {t(
-              local
-                ? 'settings.codexAccount.localInNote'
-                : signedIn
-                  ? 'settings.codexAccount.browserInNote'
-                  : status.loginStatus === 'unknown'
-                    ? 'settings.codexAccount.unknownNote'
-                    : 'settings.codexAccount.outNote',
-            )}
-          </p>
-          <CodexAccountButtons
-            local={local}
-            signedIn={signedIn}
-            localKey={status.localAccountKey}
-            disabled={locked}
-            onLocal={() => void change('local')}
-            onBrowser={() => void change('browser')}
-          />
-          <button className="cr-link" onClick={refresh}>
-            {t('settings.codexAccount.recheck')}
-          </button>
-        </>
+        <CodexAccountButtons
+          local={local}
+          signedIn={signedIn}
+          localKey={status.localAccountKey}
+          disabled={locked}
+          onLocal={() => void change('local')}
+          onBrowser={() => void change('browser')}
+        />
       )}
       {error && <p role="alert">{t('settings.codexAccount.failed')}</p>}
     </section>

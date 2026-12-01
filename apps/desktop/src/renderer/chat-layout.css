@@ -151,19 +151,6 @@
   width: 100%;
   cursor: zoom-in;
 }
-.composer .send.stop-execution {
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  color: var(--ink);
-}
-.composer .send.stop-execution:hover:not(:disabled) {
-  background: var(--blue);
-  filter: brightness(0.96);
-}
-.composer .send.stop-execution:disabled {
-  opacity: 0.6;
-}
 .execution-stopped {
   color: var(--muted);
   font-size: 12px;

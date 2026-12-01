@@ -992,6 +992,7 @@ export class CodexDriver implements DriverPort {
         updatedAt: Date.parse(result.updatedAt),
         ...(result.cwd ? { cwd: result.cwd } : {}),
       },
+      ...(result.model ? { model: result.model } : {}),
       messages: result.messages,
     };
   }

@@ -1,9 +1,10 @@
 import { localizePluginDisplay } from '@hh/plugin-sdk/browser';
 import { desktopLanguage, t } from './locale.js';
-import { Icon } from './components.js';
+import { SettingsFormDialog } from './settings-form-dialog.js';
+import { HoverPopover, useRowPopover } from './hover-popover.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useState } from 'react';
-import type { PluginCatalogEntry, PluginView } from '@hh/contracts';
+import type { JsonValue, PluginCatalogEntry, PluginView } from '@hh/contracts';
 import { client } from './chat-client.js';
 
 const stateNames = {
@@ -28,6 +29,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
   const [error, setError] = useState('');
   const [editing, setEditing] = useState('');
   const [draft, setDraft] = useState('');
+  const detailsFor = useRowPopover();
   async function refresh() {
     const [list, views] = await Promise.all([client.pluginCatalog(), client.plugins()]);
     setCatalog(list);
@@ -54,8 +56,10 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
     setError('');
     try {
       await run();
+      return true;
     } catch {
       setError(t('plugins.actionUnconfirmed'));
+      return false;
     } finally {
       try {
         await refresh();
@@ -66,12 +70,34 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
       setBusy('');
     }
   }
+  function closeEditor() {
+    setEditing('');
+    setDraft('');
+  }
+  async function saveConfig() {
+    let config: unknown;
+    try {
+      config = JSON.parse(draft);
+      if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error();
+    } catch {
+      setError(t('plugins.invalidConfig'));
+      return;
+    }
+    const saved = await action(editing, () =>
+      client.configurePlugin(editing, config as Record<string, JsonValue>),
+    );
+    if (saved) closeEditor();
+  }
+  const groups = new Map<keyof typeof kinds, PluginCatalogEntry[]>();
+  for (const entry of catalog ?? []) {
+    const kind = entry.manifest.kind;
+    const entries = groups.get(kind);
+    if (entries) entries.push(entry);
+    else groups.set(kind, [entry]);
+  }
   return (
-    <section className="page plugin-manager">
-      <div className="page-top">
-        <p>{t('plugins.description')}</p>
-      </div>
-      {error && (
+    <section className="page plugin-manager grouped-settings">
+      {error && !editing && (
         <p className="runtime-error" role="alert">
           {error}
         </p>
@@ -81,129 +107,147 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
           <LoadingLabel>{t('plugins.loading')}</LoadingLabel>
         </p>
       )}
-      {catalog?.map((entry) => {
-        const manifest = localizePluginDisplay(entry.manifest, desktopLanguage());
-        const view = instances.find((item) => item.manifest.id === manifest.id);
-        const locked = view?.configurationSource === 'file';
-        return (
-          <details className="plugin-item" key={manifest.id}>
-            <summary className="plugin-item-heading">
-              <div>
-                <h2>{manifest.name ?? manifest.id}</h2>
-                <p>
-                  {t(kinds[manifest.kind])} · {manifest.version}
-                  {manifest.ui && <> · {t('plugins.hasInterface')}</>}
-                </p>
-              </div>
-              <span
-                className={
-                  'plugin-state ' +
-                  (view?.state === 'error' || entry.installation?.state === 'error' ? 'danger' : '')
-                }
-              >
-                {view
-                  ? t(stateNames[view.state])
-                  : entry.installation?.state === 'error'
-                    ? t('plugins.state.unavailable')
-                    : t('plugins.state.installed')}
-              </span>
-              <Icon name="chevron" />
-            </summary>
-            <div className="plugin-item-body">
-              {manifest.description && <p>{manifest.description}</p>}
-              {(view?.error || entry.installation?.error) && (
-                <p className="runtime-error">{t('plugins.issue')}</p>
-              )}
-              {locked && <p className="plugin-note">{t('plugins.fileManaged')}</p>}
-              {!locked && view && (view.desiredEnabled || view.state === 'enabled') && (
-                <p className="plugin-note">{t('plugins.disableToEdit')}</p>
-              )}
-              {view && (
-                <div className="plugin-actions">
-                  <button
-                    className={'pill ' + (view.state === 'enabled' ? '' : 'primary')}
-                    disabled={Boolean(busy) || locked || manifest.implementation === 'scaffold'}
-                    onClick={() =>
-                      void action(manifest.id, () =>
-                        client.setPluginEnabled(
-                          manifest.id,
-                          !view.desiredEnabled && view.state !== 'enabled',
-                        ),
-                      )
+      {Array.from(groups, ([kind, entries]) => (
+        <section
+          className="plugin-group settings-group"
+          key={kind}
+          aria-labelledby={`plugins-kind-${kind}`}
+        >
+          <h2 id={`plugins-kind-${kind}`}>{t(kinds[kind])}</h2>
+          <ul className="plugin-list">
+            {entries.map((entry) => {
+              const manifest = localizePluginDisplay(entry.manifest, desktopLanguage());
+              const view = instances.find((item) => item.manifest.id === manifest.id);
+              const locked = view?.configurationSource === 'file';
+              const enabled = view?.desiredEnabled || view?.state === 'enabled';
+              const name = manifest.name ?? manifest.id;
+              const issue = Boolean(view?.error || entry.installation?.error);
+              const note = locked
+                ? t('plugins.fileManaged')
+                : enabled
+                  ? t('plugins.disableToEdit')
+                  : !view && manifest.kind !== 'channel'
+                    ? t('plugins.serviceManaged')
+                    : null;
+              return (
+                <li className="plugin-item" key={manifest.id}>
+                  <HoverPopover
+                    {...detailsFor(manifest.id)}
+                    kind="description"
+                    className="plugin-details"
+                    trigger={
+                      <button type="button" className="plugin-identity">
+                        <strong>{name}</strong>
+                        <small>
+                          {manifest.version}
+                          {manifest.ui && <> · {t('plugins.hasInterface')}</>}
+                        </small>
+                      </button>
                     }
                   >
-                    {busy === manifest.id ? (
-                      <LoadingLabel>{t('plugins.working')}</LoadingLabel>
-                    ) : view.desiredEnabled || view.state === 'enabled' ? (
-                      t('plugins.disable')
+                    <p>{manifest.description || manifest.id}</p>
+                    {issue && <p className="runtime-error">{t('plugins.issue')}</p>}
+                    {note && <p className="plugin-note">{note}</p>}
+                  </HoverPopover>
+                  <div className="plugin-actions">
+                    <span
+                      className={
+                        'plugin-state' +
+                        (view?.state === 'error' || entry.installation?.state === 'error'
+                          ? ' danger'
+                          : '')
+                      }
+                    >
+                      {view
+                        ? t(stateNames[view.state])
+                        : entry.installation?.state === 'error'
+                          ? t('plugins.state.unavailable')
+                          : t('plugins.state.installed')}
+                    </span>
+                    {view ? (
+                      <>
+                        <button
+                          type="button"
+                          className="settings-row-action"
+                          disabled={
+                            Boolean(busy) || locked || manifest.implementation === 'scaffold'
+                          }
+                          onClick={() =>
+                            void action(manifest.id, () =>
+                              client.setPluginEnabled(manifest.id, !enabled),
+                            )
+                          }
+                        >
+                          {busy === manifest.id ? (
+                            <LoadingLabel>{t('plugins.working')}</LoadingLabel>
+                          ) : (
+                            t(enabled ? 'plugins.disable' : 'plugins.enable')
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className="settings-row-action"
+                          disabled={Boolean(busy) || locked || enabled}
+                          onClick={() => {
+                            setError('');
+                            setDraft(JSON.stringify(view.config, null, 2));
+                            setEditing(manifest.id);
+                          }}
+                        >
+                          {t('plugins.configure')}
+                        </button>
+                      </>
                     ) : (
-                      t('plugins.enable')
+                      manifest.kind === 'channel' && (
+                        <button
+                          type="button"
+                          className="settings-row-action"
+                          onClick={onConnections}
+                        >
+                          {t('plugins.manageConnections')}
+                        </button>
+                      )
                     )}
-                  </button>
-                  <button
-                    className="pill"
-                    disabled={
-                      Boolean(busy) || locked || view.desiredEnabled || view.state === 'enabled'
-                    }
-                    onClick={() => {
-                      setEditing(editing === manifest.id ? '' : manifest.id);
-                      setDraft(JSON.stringify(view.config, null, 2));
-                    }}
-                  >
-                    {t('plugins.configure')}
-                  </button>
-                </div>
-              )}
-              {!view &&
-                (manifest.kind === 'channel' ? (
-                  <button className="pill" onClick={onConnections}>
-                    {t('plugins.manageConnections')}
-                  </button>
-                ) : (
-                  <p className="plugin-note">{t('plugins.serviceManaged')}</p>
-                ))}
-              {editing === manifest.id && view && (
-                <form
-                  className="plugin-config"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    let config: unknown;
-                    try {
-                      config = JSON.parse(draft);
-                      if (!config || typeof config !== 'object' || Array.isArray(config))
-                        throw new Error();
-                    } catch {
-                      setError(t('plugins.invalidConfig'));
-                      return;
-                    }
-                    void action(manifest.id, async () => {
-                      await client.configurePlugin(
-                        manifest.id,
-                        config as Record<string, import('@hh/contracts').JsonValue>,
-                      );
-                      setEditing('');
-                    });
-                  }}
-                >
-                  <label>
-                    {t('plugins.configLabel')}
-                    <textarea
-                      value={draft}
-                      onChange={(event) => setDraft(event.target.value)}
-                      rows={6}
-                      spellCheck={false}
-                    />
-                  </label>
-                  <p className="plugin-note">{t('plugins.credentialsHelp')}</p>
-                  <button className="pill primary" disabled={Boolean(busy)}>
-                    {t('plugins.saveConfig')}
-                  </button>
-                </form>
-              )}
-            </div>
-          </details>
-        );
-      })}
+                  </div>
+                  {editing === manifest.id && view && (
+                    <SettingsFormDialog
+                      title={t('plugins.configureName', { name })}
+                      onClose={() => {
+                        setError('');
+                        closeEditor();
+                      }}
+                      onSubmit={saveConfig}
+                      submitLabel={t('plugins.saveConfig')}
+                      busy={Boolean(busy)}
+                    >
+                      <label className="settings-form-field">
+                        {t('plugins.configLabel')}
+                        <textarea
+                          className="plugin-config-input"
+                          value={draft}
+                          onChange={(event) => {
+                            setDraft(event.target.value);
+                            setError('');
+                          }}
+                          rows={6}
+                          disabled={Boolean(busy)}
+                          spellCheck={false}
+                        />
+                      </label>
+                      <p className="plugin-note">{t('plugins.credentialsHelp')}</p>
+                      {error && (
+                        <p className="runtime-error" role="alert">
+                          {error}
+                        </p>
+                      )}
+                    </SettingsFormDialog>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
     </section>
   );
 }

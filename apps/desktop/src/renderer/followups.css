@@ -1,14 +1,25 @@
 .followup-page {
   overflow-y: auto;
 }
-.ideas-surface {
+.page.ideas-page {
   width: min(100%, 840px);
-  margin: 32px auto;
+}
+.ideas-surface {
+  margin: 16px auto 32px;
   padding: 0 28px 40px;
 }
-.ideas-surface h1 {
+.ideas-heading {
+  margin: 0 14px 22px;
+}
+.ideas-surface .ideas-heading h1 {
+  margin: 0 0 8px;
   font-size: 30px;
-  margin: 0 0 24px;
+}
+.ideas-heading p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.55;
 }
 .updates-filter {
   display: inline-flex;
@@ -56,9 +67,6 @@
 }
 .idea-list {
   border-top: 1px solid var(--line);
-}
-.ideas-surface {
-  margin-top: 16px;
 }
 .idea-list .idea-row {
   display: flex;
@@ -125,21 +133,14 @@
   color: #b5483c;
   line-height: 1.7;
 }
-.updates-empty {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 16px 0;
-  color: var(--muted);
-}
 .goal-update {
   display: flex;
   align-items: flex-start;
   gap: 12px;
   padding: 17px 0;
-  border-bottom: 1px solid var(--line);
+}
+.goal-update + .goal-update {
+  border-top: 1px solid var(--line);
 }
 .update-kind {
   flex: 0 0 26px;
@@ -321,8 +322,39 @@
 .idea-list .idea-row + .idea-row {
   border-top: 0;
 }
-.idea-list .idea-row:hover {
-  background: var(--hover);
+:is(.ideas-surface, .goal-starters) .idea-list {
+  display: grid;
+  gap: 4px;
+  border: 0;
+}
+:is(.ideas-surface, .goal-starters) .idea-row {
+  gap: 16px;
+  padding: 15px 14px;
+  border: 0;
+  border-radius: 16px;
+}
+:is(.ideas-surface, .goal-starters) .idea-row strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.idea-list .idea-row:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
+}
+.idea-list .idea-row:is(:hover, :focus-visible) strong {
+  color: var(--blue);
+}
+.goal-starters .idea-row > strong {
+  font-size: 15px;
+}
+.ideas-surface .idea-copy {
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+:is(.ideas-surface, .goal-starters) .idea-row > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  transform: rotate(-90deg);
 }
 .idea-icon-meetings {
   background: #edf5fd;
@@ -420,6 +452,21 @@
   border-bottom: 0;
   border-radius: 8px;
 }
+.inspiration-popover .idea-row > svg:last-child {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  opacity: 0;
+  transform: rotate(-90deg);
+}
+.inspiration-popover .idea-row:is(:hover, :focus-visible) > svg:last-child {
+  opacity: 1;
+}
+.inspiration-popover .idea-row:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: -2px;
+}
 .inspiration-popover .idea-icon {
   width: 26px;
   flex-basis: 26px;
@@ -436,6 +483,7 @@
   line-height: 1.4;
 }
 .inspiration-popover .idea-copy strong {
+  color: var(--ink);
   font-size: 13px;
   font-weight: 550;
   line-height: 18px;
@@ -449,7 +497,15 @@
 }
 
 .prd-dialog.idea-detail-dialog.drawer {
-  width: min(640px, calc(100vw - 32px));
+  width: min(600px, calc(100vw - 32px));
+  border-radius: 24px;
+}
+.idea-detail-dialog .detail-head .icon-button {
+  background: var(--white);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 10%);
+}
+.idea-detail-dialog .detail-head .icon-button:is(:hover, :focus-visible) {
+  background: var(--subtle);
 }
 .idea-detail-dialog .detail-head {
   margin-bottom: 18px;
@@ -519,15 +575,14 @@
   width: 100%;
   min-height: 48px;
   border-radius: 999px;
-  color: white;
-  background: #5355d0;
+  color: var(--white);
+  background: var(--blue);
   font-weight: 600;
 }
-.idea-detail-start:hover {
-  background: #4648bb;
+.idea-detail-start:is(:hover, :focus-visible):not(:disabled) {
+  background: color-mix(in srgb, var(--blue) 87%, black);
 }
-.idea-detail-start svg {
-  width: 16px;
-  height: 16px;
-  transform: rotate(-90deg);
+.idea-detail-start > svg {
+  width: 18px;
+  height: 18px;
 }
