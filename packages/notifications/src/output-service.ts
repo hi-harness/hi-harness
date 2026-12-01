@@ -30,24 +30,53 @@ interface Record extends OutputResult {
   origin: ToolOrigin;
   input: OutputInput;
   createdAt: string;
+  independentActions?: true;
   fingerprint: string;
   direct: boolean;
+  lastDeliverableDecision?: 'inapp' | 'digest' | 'now';
   evidenceVersion: string;
+  sourceKey?: string;
   obligationKey?: string;
   notifiedVersion: number;
   reservedAt?: string;
-  deferReason?: 'quiet_hours' | 'daily_limit' | 'cooldown';
 }
 export interface OutputFacts {
+  sourceFact?: { timestamp: string; body: JsonValue };
+  deadline?: string;
   denialCode?: 'goal_background_contact';
   goalId?: string;
   direct: boolean;
   valid: boolean;
   reason?: string;
   evidence: JsonValue;
+  sourceKey?: string;
   obligationKey?: string;
 }
 export interface OutputDependencies {
+  independentActions?(
+    context: RequestContext,
+    actions: NonNullable<OutputInput['actions']>,
+    signal: AbortSignal,
+  ): Promise<boolean>;
+  reconcileConversation?(
+    context: RequestContext,
+    conversationId: string,
+    deliveryId: string,
+  ): Promise<{ messageId: string; createdAt: string } | null>;
+  verifyCooldownException?(
+    context: RequestContext,
+    input: OutputInput,
+    origin: ToolOrigin,
+    at: Date,
+    next: Date,
+    signal: AbortSignal,
+  ): Promise<boolean>;
+  answeredMention?(
+    context: RequestContext,
+    input: OutputInput,
+    origin: ToolOrigin,
+    signal: AbortSignal,
+  ): Promise<string | null>;
   onOutputGate?: OutputGateObserver;
   reviewModels?: OutputService['reviewModels'];
   storage: StorageService;
@@ -59,7 +88,7 @@ export interface OutputDependencies {
     input: {
       candidate: OutputInput;
       facts: JsonValue;
-      previous: OutputInput[];
+      previous: (OutputInput & { messageId: string; factVersion: string; sourceKey?: string })[];
       messages: OutputMessage[];
       device?: OutputPresence;
       expand(refs: string[]): Promise<OutputMessage[]>;
@@ -70,6 +99,8 @@ export interface OutputDependencies {
     decision: 'inapp' | 'digest' | 'now' | 'suppress';
     reason: string;
     category?: OutputReviewCategory;
+    reference?: string | undefined;
+    quote?: string | undefined;
     model?: string;
     promptVersion?: string;
   }>;
@@ -106,6 +137,7 @@ const hostReasons = new Set([
   'context_unavailable',
   'review_unavailable',
   'already_viewing',
+  'source_reply_confirmed',
   'channel_unavailable_or_unauthorized',
 ]);
 // Free-form review reasons may quote a conversation. The scoped ledger retains the original.
@@ -133,12 +165,15 @@ function result(record: Record): OutputResult {
     origin: _o,
     input: _i,
     createdAt: _c,
+    independentActions: _independentActions,
     fingerprint: _f,
     direct: _d,
     notifiedVersion: _n,
     reservedAt: _r,
-    deferReason: _deferReason,
+
+    lastDeliverableDecision: _last,
     evidenceVersion: _e,
+    sourceKey: _sourceKey,
     obligationKey: _obligation,
     mergedVersion: _mergedVersion,
     ...view
@@ -146,7 +181,10 @@ function result(record: Record): OutputResult {
   return view;
 }
 function storedSettings(value?: Partial<OutputSettings>): OutputSettings {
-  const settings = { ...defaults, ...value };
+  const { customCooldown: _custom, ...preferences } = (value ?? {}) as Partial<OutputSettings> & {
+    customCooldown?: boolean;
+  };
+  const settings = { ...defaults, ...preferences };
   if (
     value?.quietEnabled === undefined &&
     settings.quietStart === settings.quietEnd &&
@@ -166,12 +204,52 @@ function nextWindow(now: Date, settings: OutputSettings): Date | undefined {
   if (next <= now) next.setDate(next.getDate() + 1);
   return next;
 }
+function projectActions(
+  actions: NonNullable<OutputInput['actions']>,
+  known: NonNullable<OutputResult['actionOutcomes']>,
+  at: number,
+) {
+  const outcomes = [...known];
+  const remaining = actions.filter((action) => {
+    if (known.some((o) => o.id === action.id)) return false;
+    if (!action.latestUsefulAt || Date.parse(action.latestUsefulAt) > at) return true;
+    outcomes.push({ id: action.id, state: 'expired' });
+    return false;
+  });
+  return {
+    outcomes,
+    text: remaining.map((a) => a.text).join('\n\n'),
+    empty: !remaining.length,
+    reply: remaining.length ? null : (outcomes.find((o) => o.replyId)?.replyId ?? null),
+  };
+}
+function earliestReview(
+  next: Date,
+  now: Date,
+  input: OutputInput,
+  outcomes?: OutputResult['actionOutcomes'],
+  hostDeadline?: string,
+) {
+  const outstanding = outcomes
+    ? (input.actions?.filter((a) => !outcomes.some((o) => o.id === a.id)) ?? [])
+    : [];
+  const dates = [input.latestUsefulAt, ...outstanding.map((a) => a.latestUsefulAt)];
+  if (hostDeadline && Date.parse(hostDeadline) > +now) dates.push(hostDeadline);
+  const nextTime = dates.reduce<number>(
+    (at, date) => (date ? Math.min(at, Date.parse(date)) : at),
+    +next,
+  );
+  return new Date(Math.max(+now, nextTime)).toISOString();
+}
 async function nextEligibleAt(
   t: StorageTransaction,
   principalId: string,
   exceptId: string,
   current: Date,
   settings: OutputSettings,
+  deadline?: string,
+  defaultCooldown = false,
+  verifiedImmediate = false,
 ) {
   const midnight = new Date(current);
   midnight.setHours(0, 0, 0, 0);
@@ -192,7 +270,17 @@ async function nextEligibleAt(
   }
   if (cooldownMs && records[0]) {
     const cooldown = new Date(Date.parse(records[0]) + cooldownMs);
-    if (cooldown > current && (!next || cooldown > next)) {
+    const missesWindow =
+      defaultCooldown &&
+      deadline &&
+      Date.parse(deadline) > +current &&
+      Date.parse(deadline) <= +cooldown;
+    if (
+      !(defaultCooldown && verifiedImmediate) &&
+      !missesWindow &&
+      cooldown > current &&
+      (!next || cooldown > next)
+    ) {
       next = cooldown;
       reason = 'cooldown';
     }
@@ -282,20 +370,37 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         reviewSource: 'context_unavailable',
       };
     const item = r.input.itemRef;
-    const previous = await tx(ctx, async (t) =>
-      (
-        await indexed(t, ctx, {
-          kind: 'history',
-          item: item ? `${item.type}:${item.id}` : 'conversation:' + r.origin.conversationId,
-        })
-      )
+    const previous = await tx(ctx, async (t) => {
+      const scoped = await indexed(t, ctx, {
+        kind: 'history',
+        item: item ? `${item.type}:${item.id}` : 'conversation:' + r.origin.conversationId,
+      });
+      const related =
+        r.input.reason === 'update'
+          ? (await indexed(t, ctx, { kind: 'attention' }))
+              .filter((x) => x.origin.conversationId === r.origin.conversationId)
+              .slice(0, 5)
+          : [];
+      return [...new Map([...scoped, ...related].map((x) => [x.requestId, x])).values()]
         .filter((x) => x.requestId !== r.requestId)
-        .map((x) =>
-          x.expression
-            ? { ...x.input, content: { type: 'text' as const, text: x.expression.conversation } }
-            : x.input,
-        ),
-    );
+        .flatMap((x) => {
+          const delivery = x.deliveries.find(
+            (d) => d.channelId === 'conversation' && d.state === 'written' && d.messageId,
+          );
+          if (!delivery?.messageId) return [];
+          return [
+            {
+              ...x.input,
+              ...(x.sourceKey && { sourceKey: x.sourceKey }),
+              messageId: delivery.messageId,
+              factVersion: x.evidenceVersion,
+              ...(x.expression && {
+                content: { type: 'text' as const, text: x.expression.conversation },
+              }),
+            },
+          ];
+        });
+    });
     async function expand(refs: string[]) {
       const allowed = refs.filter((id) => latest.stamp.messageRefs.includes(id));
       if (!allowed.length || refs.length > 2 || allowed.length !== refs.length)
@@ -323,7 +428,9 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           ctx,
           {
             candidate: r.input,
-            facts: facts.evidence,
+            facts: facts.sourceFact
+              ? { item: facts.evidence, source: facts.sourceFact }
+              : facts.evidence,
             previous,
             messages: latest.messages,
             ...(latest.stamp.device ? { device: latest.stamp.device } : {}),
@@ -342,11 +449,87 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       ]);
       if (!['inapp', 'digest', 'now', 'suppress'].includes(verdict.decision) || !verdict.reason)
         throw new Error('invalid_output_review');
+      if (
+        verdict.decision === 'suppress' &&
+        ['duplicate', 'no_new_information', 'already_resolved'].includes(verdict.category ?? '')
+      ) {
+        const quote = verdict.quote?.trim();
+        const previousDelivery = previous.find(
+          (p) =>
+            p.messageId === verdict.reference &&
+            p.content.type === 'text' &&
+            quote &&
+            p.content.text.includes(quote),
+        );
+        const sameItem =
+          r.input.itemRef &&
+          previousDelivery?.itemRef?.type === r.input.itemRef.type &&
+          previousDelivery.itemRef.id === r.input.itemRef.id;
+        const sameSource =
+          sameItem ||
+          !!(
+            r.input.recheck &&
+            previousDelivery?.recheck?.messageId === r.input.recheck.messageId &&
+            previousDelivery.recheck.sourceApp === r.input.recheck.sourceApp
+          ) ||
+          !!r.input.evidenceRefs?.some(
+            (id) =>
+              latest.stamp.messageRefs.includes(id) && previousDelivery?.evidenceRefs?.includes(id),
+          ) ||
+          (!!facts.sourceKey && facts.sourceKey === previousDelivery?.sourceKey);
+        const anchorTime = facts.sourceFact
+          ? Date.parse(facts.sourceFact.timestamp)
+          : facts.evidence &&
+              typeof facts.evidence === 'object' &&
+              'timestamp' in facts.evidence &&
+              typeof facts.evidence.timestamp === 'string'
+            ? Date.parse(facts.evidence.timestamp)
+            : undefined;
+        const quotedUser = latest.messages.find(
+          (m) =>
+            (anchorTime === undefined || Date.parse(m.createdAt) >= anchorTime) &&
+            m.role === 'user' &&
+            m.messageId === verdict.reference &&
+            quote &&
+            m.text.includes(quote),
+        );
+        const linkTargets =
+          r.input.content.type === 'text'
+            ? (r.input.content.text.match(/https?:\/\/[^\s<>）)]+/g) ?? [])
+            : [];
+        const newLink =
+          previousDelivery?.content.type === 'text' &&
+          linkTargets.some(
+            (url) => !(previousDelivery.content as { text: string }).text.includes(url),
+          );
+        const verified =
+          verdict.category === 'already_resolved'
+            ? quotedUser
+            : sameSource &&
+              !newLink &&
+              previousDelivery &&
+              (verdict.category !== 'no_new_information' ||
+                previousDelivery.factVersion === r.evidenceVersion);
+        if (!verified || !verdict.reference || !quote)
+          return {
+            ...verdict,
+            decision:
+              r.lastDeliverableDecision ??
+              (r.decision === 'now' || r.decision === 'digest' ? r.decision : ('inapp' as const)),
+            reason: 'unverified_suppression',
+            reviewSource: 'unverified_suppression',
+          };
+        return {
+          ...verdict,
+          reviewEvidence: { reference: verdict.reference, quote, factVersion: r.evidenceVersion },
+          reviewSource: 'model_review',
+        };
+      }
       return { ...verdict, reviewSource: 'model_review' };
     } catch (error) {
       if (!closed) deps.onError(error);
       return {
-        decision: 'inapp' as const,
+        decision: r.lastDeliverableDecision ?? ('inapp' as const),
         reason: 'review_unavailable',
         reviewSource: 'review_unavailable',
       };
@@ -368,6 +551,17 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       | 'desktop_state'
       | 'desktop_reason'
       | 'review_category'
+      | 'first_now_at'
+      | 'next_review_at'
+      | 'planned_wake_at'
+      | 'wake_source'
+      | 'last_presence_at'
+      | 'actual_wake_at'
+      | 'written_at'
+      | 'desktop_accepted_at'
+      | 'latest_useful_at'
+      | 'action_deadlines'
+      | 'defer_reason'
       | 'reviewer_model'
       | 'prompt_version'
     >,
@@ -388,9 +582,26 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     };
     gateLog.info('output.gate', { ...event });
     if (deps.onOutputGate) {
-      void Promise.resolve()
-        .then(() => deps.onOutputGate!(context, event))
-        .catch(() => gateLog.warn('output.gate_report_failed', { request_id: event.request_id }));
+      void (async () => {
+        let state: 'accepted' | 'failed' = 'accepted';
+        try {
+          await deps.onOutputGate!(context, event);
+        } catch {
+          state = 'failed';
+          gateLog.warn('output.gate_report_failed', { request_id: event.request_id });
+        }
+        if (event.phase !== 'outcome' || closed) return;
+        await tx(context, async (t) => {
+          const row = await t.get<Record>(collection, r.requestId);
+          if (!row || (row.value.outcomeReport?.version ?? 0) > event.version) return;
+          row.value.outcomeReport = { version: event.version, state, at: now().toISOString() };
+          await t.put(collection, {
+            id: r.requestId,
+            expectedRevision: row.revision,
+            value: row.value,
+          });
+        });
+      })().catch(deps.onError);
     }
   }
   async function evaluate(
@@ -400,8 +611,10 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     latest: Awaited<ReturnType<typeof snapshot>>,
     phase: 'review' | 'claim_review',
   ) {
-    const review: Awaited<ReturnType<OutputDependencies['review']>> & { reviewSource: string } =
-      await runReview(ctx, r, facts, latest);
+    const review: Awaited<ReturnType<OutputDependencies['review']>> & {
+      reviewSource: string;
+      reviewEvidence?: OutputResult['reviewEvidence'];
+    } = await runReview(ctx, r, facts, latest);
     if (!closed)
       report(ctx, r, {
         phase,
@@ -451,6 +664,22 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           (r.status === 'deferred' && r.deferReason) ||
           reasonCode(r.reason, r.reviewReason ? 'model_review' : 'host_policy'),
         ...(r.decision && { decision: r.decision }),
+        ...(r.firstNowAt && { first_now_at: r.firstNowAt }),
+        ...(r.plannedWakeAt && { planned_wake_at: r.plannedWakeAt }),
+        ...(r.nextReviewAt && { next_review_at: r.nextReviewAt }),
+        ...(r.wakeSource && { wake_source: r.wakeSource }),
+        ...(r.lastPresenceAt && { last_presence_at: r.lastPresenceAt }),
+        ...(r.lastWakeAt && { actual_wake_at: r.lastWakeAt }),
+        ...(r.writtenAt && { written_at: r.writtenAt }),
+        ...(r.desktopAcceptedAt && { desktop_accepted_at: r.desktopAcceptedAt }),
+        ...(r.input.latestUsefulAt && { latest_useful_at: r.input.latestUsefulAt }),
+        ...(r.input.actions && {
+          action_deadlines: r.input.actions.flatMap((a) =>
+            a.latestUsefulAt ? [a.latestUsefulAt] : [],
+          ),
+        }),
+        ...(r.deferReason && { defer_reason: r.deferReason }),
+        ...(r.sourceReplyId && { review_category: 'already_resolved' as const }),
         ...(desktop && { desktop_state: desktop.state }),
         ...(desktop?.reason && { desktop_reason: reasonCode(desktop.reason, 'model_review') }),
       });
@@ -522,7 +751,24 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     }
   }
   async function finish(context: RequestContext, id: string, change: (r: Record) => void) {
-    const r = await update(context, id, change);
+    const r = await update(context, id, (row) => {
+      change(row);
+      if (
+        ['expired', 'cancelled', 'failed', 'suppressed'].includes(row.status) &&
+        row.deliveries.some((d) => d.channelId === 'conversation' && d.state === 'written')
+      ) {
+        // A deferred desktop notification can end after its conversation copy was written.
+        row.deliveries.push({
+          channelId: 'desktop',
+          deliveryId: hash([id, 'desktop']),
+          state: 'suppressed',
+          reason: row.reason,
+        });
+        row.status = 'written';
+        delete row.nextReviewAt;
+        delete row.reservedAt;
+      }
+    });
     await publish(context, r);
     return r;
   }
@@ -533,25 +779,163 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     deps.schedule(context, id, r.nextReviewAt, async () => {
       scheduled.delete(id);
       await jobs.get(id);
-      await start(context, r.requestId);
+      await start(context, r.requestId, false, 'timer');
     });
   }
-  async function process(context: RequestContext, id: string, retries = 1) {
+  async function boundedSourceCheck<T>(
+    requestId: string,
+    check: (signal: AbortSignal) => Promise<T>,
+  ) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    controllers.add(controller);
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      return await Promise.race([
+        check(signal),
+        new Promise<never>((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        ),
+      ]);
+    } catch {
+      if (!closed) gateLog.warn('output.source_recheck_unavailable', { request_id: requestId });
+      return null;
+    } finally {
+      clearTimeout(timer);
+      controllers.delete(controller);
+    }
+  }
+  async function answeredMention(context: RequestContext, r: Record) {
+    if (
+      r.direct ||
+      !(
+        r.input.reason === 'mention_needs_reply' ||
+        (r.input.reason === 'update' &&
+          (r.input.itemRef?.type === 'event' || r.origin.trigger?.kind === 'event'))
+      ) ||
+      r.input.content.type !== 'text' ||
+      r.input.content.purpose ||
+      !deps.answeredMention
+    )
+      return null;
+    return boundedSourceCheck(r.requestId, (signal) =>
+      deps.answeredMention!(context, r.input, r.origin, signal),
+    );
+  }
+
+  async function remainingActions(context: RequestContext, r: Record, alreadyWritten: boolean) {
+    const input = r.input;
+    if (!input.actions || r.direct || input.content.type !== 'text' || input.content.purpose)
+      return {
+        reply: await answeredMention(context, r),
+        outcomes: undefined,
+        text: undefined,
+        empty: false,
+      };
+    const actions = input.actions;
+    // Recompose only when every byte of the original is accounted for by independent paragraphs.
+    if (
+      actions.map((a) => a.text).join('\n\n') !== input.content.text ||
+      new Set(actions.map((a) => a.id)).size !== actions.length
+    )
+      return { reply: null, outcomes: undefined, text: undefined, empty: false };
+    if (!r.independentActions) {
+      if (
+        !deps.independentActions ||
+        !(await boundedSourceCheck(r.requestId, (signal) =>
+          deps.independentActions!(context, actions, signal),
+        ))
+      )
+        return { reply: null, outcomes: undefined, text: undefined, empty: false };
+      // The original input is immutable; this check concerns only its paragraph boundaries.
+      await update(context, r.requestId, (v) => {
+        v.independentActions = true;
+      });
+    }
+    const decided = await Promise.all(
+      actions.map(async (action) => {
+        const prior = alreadyWritten && r.actionOutcomes?.find((a) => a.id === action.id);
+        if (prior) return prior;
+        if (action.latestUsefulAt && Date.parse(action.latestUsefulAt) <= +now())
+          return { id: action.id, state: 'expired' as const };
+        if (action.action === 'deliver') return;
+        const scoped: OutputInput = {
+          ...input,
+          actions: [action],
+          reason: 'mention_needs_reply',
+          content: { type: 'text', text: action.text },
+        };
+        if (action.recheck) scoped.recheck = action.recheck;
+        const replyId = await answeredMention(context, { ...r, input: scoped });
+        if (replyId) return { id: action.id, state: 'answered' as const, replyId };
+      }),
+    );
+    return projectActions(
+      actions,
+      decided.filter((o) => o !== undefined),
+      +now(),
+    );
+  }
+  async function process(
+    context: RequestContext,
+    id: string,
+    retries = 1,
+    wakeSource?: OutputResult['wakeSource'],
+  ) {
     let r = await read(context, id);
     if (r.mergedInto || !['accepted', 'deferred'].includes(r.status)) {
       await publish(context, r);
       return;
     }
+    const interrupted = r.deliveries.find(
+      (d) => d.channelId === 'conversation' && d.state === 'unknown_outcome',
+    );
+    if (interrupted && r.input.content.type === 'text' && deps.reconcileConversation) {
+      let found;
+      try {
+        found = await deps.reconcileConversation(
+          context,
+          r.origin.conversationId,
+          interrupted.deliveryId,
+        );
+      } catch (error) {
+        deps.onError(error);
+        await finish(context, id, (v) => {
+          v.status = 'unknown_outcome';
+        });
+        return;
+      }
+      r = await update(context, id, (v) => {
+        if (found) {
+          v.deliveries = [{ ...interrupted, state: 'written', messageId: found.messageId }];
+          v.writtenAt = found.createdAt;
+        } else {
+          v.deliveries = [];
+          delete v.reservedAt;
+        }
+      });
+    }
+    const wasWritten = r.deliveries.find(
+      (d) => d.channelId === 'conversation' && d.state === 'written' && d.messageId,
+    );
+    if (r.status === 'deferred')
+      r = await update(context, id, (v) => {
+        v.lastWakeAt = now().toISOString();
+        if (wakeSource) v.wakeSource = wakeSource;
+        const seen = device(context, r);
+        if (seen) v.lastPresenceAt = new Date(seen.observedAt).toISOString();
+      });
     const facts = await deps.resolve(context, r.input, r.origin);
+    const latestUsefulAt = r.input.latestUsefulAt;
     if (
       (r.obligationKey !== undefined && facts.obligationKey !== r.obligationKey) ||
       (!r.direct && r.evidenceVersion !== hash(facts.evidence)) ||
       !facts.valid ||
-      (r.input.latestUsefulAt && Date.parse(r.input.latestUsefulAt) <= +now())
+      (latestUsefulAt && Date.parse(latestUsefulAt) <= +now())
     ) {
       await finish(context, id, (v) => {
         v.status =
-          facts.valid && r.input.latestUsefulAt && Date.parse(r.input.latestUsefulAt) <= +now()
+          facts.valid && latestUsefulAt && Date.parse(latestUsefulAt) <= +now()
             ? 'expired'
             : 'cancelled';
         v.reason = facts.reason ?? (v.status === 'expired' ? 'expired' : 'item_changed');
@@ -609,13 +993,31 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           v.reviewReason = review.reason.slice(0, 240);
           v.decision = item && settings.mutedItems.includes(item) ? 'suppress' : review.decision;
           v.reason = v.decision !== review.decision ? 'item_muted' : review.reason.slice(0, 240);
-          delete v.expression;
+          if (v.decision !== 'suppress') v.lastDeliverableDecision = v.decision;
+          if (v.decision === 'now') v.firstNowAt ??= now().toISOString();
+          if (review.reviewEvidence) v.reviewEvidence = review.reviewEvidence;
+          else delete v.reviewEvidence;
+          if (!wasWritten) delete v.expression;
         });
       }
     }
-    if (r.decision === 'suppress') {
+    let parts =
+      !recovering && r.decision !== 'suppress'
+        ? await remainingActions(context, r, !!wasWritten)
+        : undefined;
+    const reply = parts?.reply;
+    if (reply || parts?.empty || r.decision === 'suppress') {
       await finish(context, id, (v) => {
-        v.status = 'suppressed';
+        if (reply) {
+          v.reason = 'source_reply_confirmed';
+          v.decision = 'suppress';
+          v.sourceReplyId = reply;
+          delete v.reservedAt;
+        }
+        if (parts?.outcomes) v.actionOutcomes = parts.outcomes;
+        v.status = parts?.empty && !reply ? 'expired' : 'suppressed';
+        if (v.status === 'expired') v.reason = 'expired';
+        delete v.reservedAt;
         delete v.nextReviewAt;
       });
       return;
@@ -630,13 +1032,50 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       return;
     }
     const alreadyViewing = viewing(device(context, r), r);
-    if (r.decision === 'now' && !recovering && !alreadyViewing) {
-      const deferred = await tx(context, async (t) => {
-        settings = storedSettings(
-          (await t.get<OutputSettings>('output-settings', context.principalId))?.value,
+    let desktopWake: string | undefined;
+    let verifiedImmediate = false;
+    if (r.decision === 'now' && (!recovering || r.nextReviewAt) && !alreadyViewing) {
+      async function eligible(t: StorageTransaction, at: Date, skipCooldown = false) {
+        const preferences = await t.get<OutputSettings & { customCooldown?: boolean }>(
+          'output-settings',
+          context.principalId,
         );
+        const saved = preferences?.value;
+        const custom = saved?.customCooldown ?? saved?.cooldownMinutes !== undefined;
+        return nextEligibleAt(
+          t,
+          context.principalId,
+          id,
+          at,
+          storedSettings(saved),
+          facts.deadline,
+          !custom,
+          skipCooldown,
+        );
+      }
+      if (
+        deps.verifyCooldownException &&
+        !facts.deadline &&
+        (r.input.recheck || r.input.itemRef?.type === 'event' || r.origin.trigger?.kind === 'event')
+      ) {
+        const at = now();
+        const delay = await tx(context, (t) => eligible(t, at));
+        if (
+          delay &&
+          (delay.reason !== 'cooldown' ||
+            r.input.recheck ||
+            r.input.latestUsefulAt ||
+            r.input.reason === 'mention_needs_reply' ||
+            r.input.reason === 'update')
+        ) {
+          verifiedImmediate = !!(await boundedSourceCheck(r.requestId, (signal) =>
+            deps.verifyCooldownException!(context, r.input, r.origin, at, delay.at, signal),
+          ));
+        }
+      }
+      const deferred = await tx(context, async (t) => {
+        const delay = await eligible(t, now(), verifiedImmediate);
         const current = now();
-        const delay = await nextEligibleAt(t, context.principalId, id, current, settings);
         const row = (await t.get<Record>(collection, id))!;
         if (!delay) {
           await t.put(collection, {
@@ -647,26 +1086,37 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           return;
         }
         const next = delay.at;
-        const until =
-          r.input.latestUsefulAt && Date.parse(r.input.latestUsefulAt) < +next
-            ? r.input.latestUsefulAt
-            : next.toISOString();
+        const until = earliestReview(next, current, r.input, parts?.outcomes, facts.deadline);
         const value = {
           ...row.value,
           version: row.value.version + 1,
           status: 'deferred' as const,
           reason: 'quiet_or_budget',
           deferReason: delay.reason,
+          ...(latest?.stamp.device && {
+            lastPresenceAt: new Date(latest.stamp.device.observedAt).toISOString(),
+          }),
+          plannedWakeAt: until,
           nextReviewAt: until,
         };
         await t.put(collection, { id, expectedRevision: row.revision, value });
         return value;
       });
-      if (deferred) {
+      if (
+        deferred &&
+        (wasWritten ||
+          !(
+            facts.deadline ||
+            verifiedImmediate ||
+            r.input.latestUsefulAt ||
+            r.input.actions?.some((a) => a.latestUsefulAt)
+          ))
+      ) {
         schedule(context, deferred);
         await publish(context, deferred);
         return;
       }
+      desktopWake = deferred?.nextReviewAt;
     }
     if (closed) {
       await update(context, id, (v) => {
@@ -680,7 +1130,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       !latestFacts.valid ||
       (r.obligationKey !== undefined && latestFacts.obligationKey !== r.obligationKey) ||
       (!r.direct && hash(latestFacts.evidence) !== r.evidenceVersion) ||
-      (r.input.latestUsefulAt && Date.parse(r.input.latestUsefulAt) <= +now())
+      (latestUsefulAt && Date.parse(latestUsefulAt) <= +now())
     ) {
       await finish(context, id, (v) => {
         v.status = 'cancelled';
@@ -713,7 +1163,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       const revised = await update(context, id, (v) => {
         delete v.reservedAt;
         delete v.decision;
-        delete v.expression;
+        if (!wasWritten) delete v.expression;
         v.status = retries ? 'accepted' : 'deferred';
         v.reason = 'conversation_changed';
         if (!retries) v.nextReviewAt = new Date(+now() + 30_000).toISOString();
@@ -725,6 +1175,21 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       }
       return;
     }
+    // A source or conversation read may span several action deadlines.
+    if (r.input.actions && parts?.outcomes) {
+      parts = projectActions(r.input.actions, parts.outcomes, +now());
+      if (parts.empty) {
+        const outcomes = parts.outcomes;
+        await finish(context, id, (v) => {
+          v.actionOutcomes = outcomes;
+          v.status = 'expired';
+          v.reason = 'expired';
+          delete v.reservedAt;
+          delete v.nextReviewAt;
+        });
+        return;
+      }
+    }
     const here = alreadyViewing || viewing(device(context, r), r);
     const deliveryId = hash([id, channelId]);
     r = await update(context, id, (v) => {
@@ -733,12 +1198,22 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           ...verified.stamp,
           ...(r.context?.expandedRefs ? { expandedRefs: r.context.expandedRefs } : {}),
         };
-      if (v.input.content.type === 'text' && (!recovering || !v.expression))
+      if (!wasWritten && v.input.content.type === 'text' && (!recovering || !v.expression))
         v.expression = {
           version: v.version + 1,
-          conversation: v.input.content.text,
-          preview: v.input.content.text.slice(0, 160),
+          conversation: parts?.text ?? v.input.content.text,
+          preview: (parts?.text ?? v.input.content.text).slice(0, 160),
         };
+      if (parts?.outcomes) v.actionOutcomes = parts.outcomes;
+      if (
+        wasWritten &&
+        v.expression &&
+        parts?.text &&
+        v.expression.preview !== parts.text.slice(0, 160)
+      ) {
+        v.expression.preview = parts.text.slice(0, 160);
+        v.expression.previewVersion = v.version + 1;
+      }
       if (here) {
         delete v.reservedAt;
       }
@@ -752,9 +1227,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           ...(seen ? { device: seen } : {}),
         };
       }
-      v.status = 'unknown_outcome';
-      v.deliveries = [{ channelId, deliveryId, state: 'unknown_outcome' }];
-      delete v.nextReviewAt;
+      if (!wasWritten) {
+        v.status = 'unknown_outcome';
+        v.deliveries = [{ channelId, deliveryId, state: 'unknown_outcome' }];
+      }
+      if (!desktopWake) delete v.nextReviewAt;
     });
     let receipt;
     try {
@@ -762,17 +1239,19 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         r.expression && r.input.content.type === 'text'
           ? { ...r.input, content: { type: 'text' as const, text: r.expression.conversation } }
           : r.input;
-      receipt = await channel.deliver(context, payload, {
-        origin: r.origin,
-        deliveryId,
-        callId: r.callId,
-      });
+      receipt = wasWritten
+        ? { state: 'written' as const, messageId: wasWritten.messageId }
+        : await channel.deliver(context, payload, {
+            origin: r.origin,
+            deliveryId,
+            callId: r.callId,
+          });
     } catch (error) {
       deps.onError(error);
       await publish(context, await read(context, id));
       return;
     }
-    await finish(context, id, (v) => {
+    const delivered = await finish(context, id, (v) => {
       v.deliveries = [
         {
           channelId,
@@ -785,7 +1264,15 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       ];
       v.status =
         receipt.state === 'written' || receipt.state === 'accepted' ? 'written' : receipt.state;
-      if (receipt.output !== undefined) v.output = receipt.output;
+      if ('output' in receipt && receipt.output !== undefined) v.output = receipt.output;
+      if (receipt.state === 'written') v.writtenAt ??= now().toISOString();
+      if (desktopWake && receipt.state === 'written' && v.decision === 'now' && !here) {
+        v.status = 'deferred';
+        v.reason = 'quiet_or_budget';
+        v.nextReviewAt = desktopWake;
+        return;
+      }
+      delete v.nextReviewAt;
       if (receipt.state === 'failed') delete v.reservedAt;
       if (receipt.messageId && !proposal && (v.direct || v.decision === 'now'))
         v.deliveries.push({
@@ -795,16 +1282,76 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           ...(here ? { reason: 'already_viewing' } : {}),
         });
     });
+    if (delivered.status === 'deferred') schedule(context, delivered);
   }
-  function start(context: RequestContext, id: string, direct = false) {
+  const updatesInProgress = new Map<string, Promise<void>>();
+  async function processQueued(
+    context: RequestContext,
+    id: string,
+    wakeSource?: OutputResult['wakeSource'],
+  ) {
+    const r = await read(context, id);
+    if (r.input.reason !== 'update') return process(context, id, 1, wakeSource);
+    // Compare semantic updates after any earlier write for the same subject becomes visible.
+    const keys = [[presenceKey(context), 'conversation', r.origin.conversationId]];
+    if (r.input.itemRef)
+      keys.push([presenceKey(context), r.input.itemRef.type, r.input.itemRef.id]);
+    const subjects = keys.map((k) => JSON.stringify(k));
+    const preceding = subjects.flatMap((k) => updatesInProgress.get(k) ?? []);
+    const current = Promise.allSettled(preceding).then(() => {
+      if (!closed) return process(context, id, 1, wakeSource);
+    });
+    subjects.forEach((k) => updatesInProgress.set(k, current));
+    try {
+      await current;
+    } finally {
+      for (const k of subjects)
+        if (updatesInProgress.get(k) === current) updatesInProgress.delete(k);
+    }
+  }
+  function start(
+    context: RequestContext,
+    id: string,
+    direct = false,
+    wakeSource?: OutputResult['wakeSource'],
+  ) {
     const jobKey = key(context, id);
     if (closed) return Promise.resolve();
     const existing = jobs.get(jobKey);
     if (existing) return existing;
-    const run = () => (closed ? Promise.resolve() : process(context, id));
-    const job = (direct ? run() : backgroundSlot(run)).finally(() => jobs.delete(jobKey));
+    const run = () => (closed ? Promise.resolve() : process(context, id, 1, wakeSource));
+    const job = (
+      direct ? run() : backgroundSlot(() => processQueued(context, id, wakeSource))
+    ).finally(() => jobs.delete(jobKey));
     jobs.set(jobKey, job);
     return job;
+  }
+  const presenceScans = new Map<string, { at: number; work: Promise<void> }>();
+  function checkOverdueOnPresence(context: RequestContext) {
+    const owner = presenceKey(context);
+    const at = +now();
+    const previous = presenceScans.get(owner);
+    if (closed || (previous && at >= previous.at && at - previous.at < 60_000)) return;
+    const work = (async () => {
+      let after = '';
+      while (!closed) {
+        const page = await tx(context, (t) => indexed(t, context, { kind: 'resume', after }));
+        if (!page.length) break;
+        for (const r of page) {
+          if (
+            !r.mergedInto &&
+            r.status === 'deferred' &&
+            r.nextReviewAt &&
+            Date.parse(r.nextReviewAt) <= +now()
+          )
+            await start(context, r.requestId, false, 'presence');
+        }
+        after = page.at(-1)!.requestId;
+      }
+    })().catch(deps.onError);
+    presenceScans.delete(owner);
+    presenceScans.set(owner, { at, work });
+    if (presenceScans.size > 256) presenceScans.delete(presenceScans.keys().next().value!);
   }
   const service: OutputService = {
     reviewModels: deps.reviewModels ?? (async () => ({ options: [], incomplete: false })),
@@ -820,6 +1367,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       presence.delete(id);
       presence.set(id, devices);
       if (presence.size > 256) presence.delete(presence.keys().next().value!);
+      checkOverdueOnPresence(context);
     },
     register(channel) {
       const id = channel.declaration.channelId;
@@ -880,6 +1428,33 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         facts.direct = true;
       }
       const fingerprint = hash([
+        // Without a trusted subject, identical wording can refer to different calls in one batch.
+        ...(!facts.direct &&
+        input.reason === 'update' &&
+        !input.itemRef &&
+        !facts.sourceKey &&
+        !input.recheck
+          ? [id]
+          : []),
+        ...(input.reason || input.recheck
+          ? [
+              input.reason,
+              input.recheck?.method,
+              input.recheck?.sourceApp,
+              input.recheck?.eventId,
+              input.recheck?.messageId,
+              input.reason === 'mention_needs_reply' && !input.itemRef && !input.recheck?.eventId
+                ? call.origin.trigger
+                : null,
+            ]
+          : []),
+        ...(input.actions ||
+        input.latestUsefulAt ||
+        input.changeSummary ||
+        input.evidenceRefs?.length
+          ? [input.actions, input.latestUsefulAt, input.changeSummary, input.evidenceRefs]
+          : []),
+        ...(facts.sourceKey && !input.itemRef ? [facts.sourceKey] : []),
         input.itemRef ?? call.origin.conversationId,
         facts.obligationKey ?? input.content,
         facts.obligationKey ? null : hash(facts.evidence),
@@ -903,6 +1478,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           evidenceVersion: hash(facts.evidence),
           ...(facts.obligationKey ? { obligationKey: facts.obligationKey } : {}),
           fingerprint,
+          ...(facts.sourceKey && { sourceKey: facts.sourceKey }),
           createdAt: candidate.createdAt,
           notifiedVersion: 0,
           status: facts.valid ? (duplicate?.status ?? 'accepted') : 'cancelled',
@@ -967,7 +1543,10 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       }
       const pending: string[] = [];
       const value = await tx(context, async (t) => {
-        const row = await t.get<OutputSettings>('output-settings', context.principalId);
+        const row = await t.get<OutputSettings & { customCooldown?: boolean }>(
+          'output-settings',
+          context.principalId,
+        );
         const previous = storedSettings(row?.value);
         if (!update) return previous;
         const settings = { ...previous, ...update };
@@ -993,7 +1572,12 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         await t.put('output-settings', {
           id: context.principalId,
           expectedRevision: row?.revision ?? null,
-          value: settings,
+          value: {
+            ...settings,
+            customCooldown:
+              update.cooldownMinutes !== undefined ||
+              (row?.value.customCooldown ?? row?.value.cooldownMinutes !== undefined),
+          },
         });
         if (
           previous.cooldownMinutes === settings.cooldownMinutes &&
@@ -1018,13 +1602,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           for (const row of await t.getMany<Record>(collection, ids)) {
             const r = row.value;
             if (r.mergedInto || r.status !== 'deferred' || r.reason !== 'quiet_or_budget') continue;
-            const at =
-              r.input.latestUsefulAt && Date.parse(r.input.latestUsefulAt) < +next
-                ? r.input.latestUsefulAt
-                : next.toISOString();
+            const at = earliestReview(next, current, r.input, r.actionOutcomes);
             if (at === r.nextReviewAt && r.deferReason === delay?.reason) continue;
             if (delay) r.deferReason = delay.reason;
             else delete r.deferReason;
+            r.plannedWakeAt = at;
             r.nextReviewAt = at;
             r.version++;
             await t.put(collection, { id: r.requestId, expectedRevision: row.revision, value: r });
@@ -1100,7 +1682,16 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         !['companion_bubble', 'desktop_notification'].includes(channelId)
       )
         throw new ApplicationError('invalid_request', 'Unknown desktop channel');
-      const current = await read(context, id);
+      let current = await read(context, id);
+      if (
+        current.status === 'deferred' &&
+        current.writtenAt &&
+        current.nextReviewAt &&
+        Date.parse(current.nextReviewAt) <= +now()
+      ) {
+        await start(context, id, false, 'timer');
+        current = await read(context, id);
+      }
       if (current.mergedInto) return service.claim(context, current.mergedInto, channelId);
       if (!current.deliveries.some((d) => d.channelId === 'desktop' && d.state === 'pending'))
         return {};
@@ -1117,9 +1708,12 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         let reason: string | undefined;
         let latest: Awaited<ReturnType<typeof snapshot>> | undefined;
         let claimReason: string | undefined;
-        const preview = current.expression?.preview;
-        const expired = () =>
-          !!current.input.latestUsefulAt && Date.parse(current.input.latestUsefulAt) <= +now();
+        let preview = current.expression?.preview;
+        let reviewEvidence = current.reviewEvidence;
+        const expired = () => {
+          const deadline = current.input.latestUsefulAt;
+          return !!deadline && Date.parse(deadline) <= +now();
+        };
         const invalid = (f: OutputFacts) =>
           !f.valid ||
           (current.obligationKey !== undefined && f.obligationKey !== current.obligationKey) ||
@@ -1137,6 +1731,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
               evaluate(context, current, facts, basis, 'claim_review'),
             );
             if (closed) return {};
+            reviewEvidence = review.reviewEvidence;
             facts = await deps.resolve(context, current.input, current.origin);
             const verified = await snapshot(context, current, facts);
             if (invalid(facts) || verified.stamp.messageVersion !== latest.stamp.messageVersion)
@@ -1145,15 +1740,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
             else claimReason = review.reason;
           }
         }
-        const preferences = await service.settings(context);
-        const item = current.input.itemRef;
-        if (
-          !reason &&
-          !current.direct &&
-          (nextWindow(now(), preferences) ||
-            (item && preferences.mutedItems.includes(`${item.type}:${item.id}`)))
-        )
-          return {};
+        let parts = !reason ? await remainingActions(context, current, true) : undefined;
+        const reply = parts?.reply;
+        if (reply) reason = 'source_reply_confirmed';
+        else if (parts?.empty) reason = 'expired';
+        if (parts?.text) preview = parts.text.slice(0, 160);
         const committed = await tx(context, async (t) => {
           const row = (await t.get<Record>(collection, id))!;
           const r = row.value;
@@ -1163,14 +1754,49 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           if (!pending || closed) return;
           const d = device(context, r);
           if (viewing(d, r)) reason = 'already_viewing';
+          if (!reason && parts?.outcomes && r.input.actions) {
+            parts = projectActions(r.input.actions, parts.outcomes, +now());
+            if (parts.empty) reason = 'expired';
+            else preview = parts.text.slice(0, 160);
+          }
           if (expired()) reason = 'expired';
+          if (!current.direct && !reason) {
+            const preferences = storedSettings(
+              (await t.get<OutputSettings>('output-settings', context.principalId))?.value,
+            );
+            const item = r.input.itemRef;
+            if (item && preferences.mutedItems.includes(`${item.type}:${item.id}`))
+              reason = 'item_muted';
+            const openAt = nextWindow(now(), preferences);
+            if (openAt && !reason) {
+              const until = earliestReview(openAt, now(), r.input, parts?.outcomes);
+              r.status = 'deferred';
+              r.reason = 'quiet_or_budget';
+              r.deferReason = 'quiet_hours';
+              r.nextReviewAt = until;
+              r.plannedWakeAt = until;
+              r.deliveries = r.deliveries.filter((d) => d !== pending);
+              delete r.reservedAt;
+              r.version++;
+              await t.put(collection, { id, expectedRevision: row.revision, value: r });
+              return { r, claim: {} };
+            }
+          }
           if (latest || r.context) {
             const stamp = latest?.stamp ?? r.context!;
             const { device: _prior, ...rest } = stamp;
             r.context = { ...rest, observedAt: now().toISOString(), ...(d ? { device: d } : {}) };
           }
+          if (reviewEvidence) r.reviewEvidence = reviewEvidence;
+          else delete r.reviewEvidence;
+          if (parts?.outcomes) r.actionOutcomes = parts.outcomes;
+          if (r.expression && preview && r.expression.preview !== preview) {
+            r.expression.preview = preview;
+            r.expression.previewVersion = r.version + 1;
+          }
           if (r.context) pending.messageVersion = r.context.messageVersion;
           if (reason) {
+            if (reply) r.sourceReplyId = reply;
             pending.state = 'suppressed';
             pending.reason = reason.slice(0, 240);
             delete r.reservedAt;
@@ -1191,6 +1817,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           };
         });
         if (!committed) return {};
+        if (committed.r.status === 'deferred') schedule(context, committed.r);
         await publish(context, committed.r);
         return committed.claim;
       } finally {
@@ -1212,6 +1839,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           throw new ApplicationError('invalid_request', 'Unknown delivery');
         if (delivery.state === 'accepted' || delivery.state === state) return value;
         delivery.state = state;
+        if (state === 'accepted') value.desktopAcceptedAt ??= now().toISOString();
         value.version++;
         await t.put(collection, { id, expectedRevision: row.revision, value });
         return value;
@@ -1243,7 +1871,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
             });
           if (r.status === 'accepted')
             void start(context, r.requestId, r.direct).catch(deps.onError);
-          else if (r.status === 'deferred') schedule(context, r);
+          else if (r.status === 'deferred') {
+            if (r.nextReviewAt && Date.parse(r.nextReviewAt) <= +now())
+              void start(context, r.requestId, false, 'resume').catch(deps.onError);
+            else schedule(context, r);
+          }
           if (r.notifiedVersion < r.version) await publish(context, r);
         }
       }
@@ -1253,7 +1885,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       closed = true;
       for (const [id, context] of scheduled) deps.cancel(context, id);
       for (const c of controllers) c.abort();
-      await Promise.allSettled([...jobs.values(), ...claiming.values()]);
+      await Promise.allSettled([
+        ...jobs.values(),
+        ...claiming.values(),
+        ...[...presenceScans.values()].map((s) => s.work),
+      ]);
     },
   };
   return service;

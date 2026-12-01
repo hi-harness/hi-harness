@@ -234,6 +234,11 @@ export interface ConversationService {
     turnId: string,
     result: ConversationRunUpdate,
   ): Promise<void>;
+  findExternalMessage(
+    context: RequestContext,
+    conversationId: string,
+    messageKey: string,
+  ): Promise<Pick<MessageView, 'messageId' | 'createdAt'> | null>;
   appendExternalMessage(
     context: RequestContext,
     input: ExternalMessageInput,

@@ -20,6 +20,12 @@ export interface ChannelHost {
   authorize(context: RequestContext, connectionId: string): Promise<AuthorizationFlow>;
   authorizationStatus(context: RequestContext, flowId: string): Promise<AuthorizationStatus>;
   revoke(context: RequestContext, connectionId: string): Promise<void>;
+  readOutputReplies(
+    context: RequestContext,
+    event: import('@hh/contracts').Event,
+    messageId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<import('@hh/contracts').OutputReplyEvidence | null>;
   listTools(context: RequestContext, catalog?: 'registered'): readonly ToolDefinition[];
   invokeTool(context: RequestContext, name: string, input: JsonValue): Promise<JsonValue>;
   request(
