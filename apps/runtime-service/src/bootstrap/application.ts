@@ -542,7 +542,8 @@ async function startWithProvider(
     usage: attachModelUsageSqlite(storage),
   });
   const canStartBackground = async (context: RequestContext): Promise<BackgroundAdmission> => {
-    if (storageUpgradePending) return { allowed: false, reason: 'storage_upgrade_pending' };
+    if (storageUpgradePending || deferredAgents.has(dataScopeKey(context.scope)))
+      return { allowed: false, reason: 'storage_upgrade_pending' };
     try {
       return await backgroundBudget.checkAdmission(context);
     } catch {

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { readConfig, startRuntimeService } from '../apps/runtime-service/dist/index.js';
+import { createGatewayClient, createMemoryClient } from '../packages/client-sdk/dist/index.js';
 import { openSqliteStorage } from '../packages/storage/dist/index.js';
 
 const context = {
@@ -96,22 +98,33 @@ test('DDL failure rolls back only its index and preserves event records and comm
 });
 
 test(
-  'desktop upgrade shares in-flight recovery and retries only deferred scopes that failed',
+  'desktop upgrade shares in-flight recovery and pauses background work only for deferred scopes',
   { timeout: 15000 },
   async (t) => {
     const dataRoot = await mkdtemp(join(tmpdir(), 'hh-event-index-runtime-'));
     const options = { dataRoot, deferEventQueueIndexes: true };
     const resumeStarted = Promise.withResolvers();
     const releaseResume = Promise.withResolvers();
+    const graphModel = createServer((request, response) => {
+      request.resume();
+      response.setHeader('Content-Type', 'application/json');
+      response.end(
+        JSON.stringify({
+          choices: [{ message: { content: JSON.stringify({ entities: [], facts: [] }) } }],
+        }),
+      );
+    });
     let runtime;
     t.after(async () => {
       releaseResume.resolve();
       try {
         await runtime?.stop();
       } finally {
+        await new Promise((resolve) => graphModel.close(resolve));
         await rm(dataRoot, { recursive: true, force: true });
       }
     });
+    await new Promise((resolve) => graphModel.listen(0, '127.0.0.1', resolve));
     const storage = await openSqliteStorage(options);
     await storage.close();
     const runtimeConfigPath = join(dataRoot, 'runtime-profiles.json');
@@ -131,6 +144,17 @@ test(
           storage: { dataRoot },
           accounts: [alice, bob],
           agent: { config: { workspaceRoot: join(dataRoot, 'agents') } },
+          memory: {
+            enabled: true,
+            graph: {
+              enabled: true,
+              llm: {
+                provider: 'openai-compatible',
+                endpoint: 'http://127.0.0.1:' + graphModel.address().port + '/completions',
+                model: 'fixture',
+              },
+            },
+          },
           runtimeConfigPath,
         },
       ),
@@ -180,6 +204,26 @@ test(
     async function frames(response) {
       return (await response.text()).trim().split('\n').map(JSON.parse);
     }
+    async function graphJob(account, operationId, expectedRevision = null) {
+      const gateway = createGatewayClient({ baseUrl: runtime.url, token: account.token });
+      await gateway.request('POST', '/v1/background-budget', { limit: null });
+      const memory = createMemoryClient({
+        request: (path, method = 'GET', body) => gateway.request(method, path, body),
+      });
+      const saved = await memory.upsert({
+        memoryId: 'sample',
+        operationId,
+        expectedRevision,
+        content: 'An isolated memory to index: ' + operationId,
+        format: 'text',
+        source: { kind: 'document', id: 'isolated-note' },
+      });
+      return {
+        revision: saved.revision,
+        read: async () => (await memory.get(saved.memoryId)).index.graph,
+        wake: () => memory.setGraphEnabled({ enabled: true }),
+      };
+    }
     assert.deepEqual(await version(), {
       version: 'new',
       eventQueueIndexesReady: false,
@@ -192,6 +236,14 @@ test(
     const overlapping = await upgrade();
     const pending = { version: 'new', eventQueueIndexesReady: true, storageResumePending: true };
     assert.deepEqual(await version(), pending);
+    const aliceJob = await graphJob(alice, 'during-recovery');
+    const expectStoragePause = (job) =>
+      t.waitFor(async () => {
+        const graph = await job.read();
+        assert.equal(graph.state, 'pending');
+        assert.equal(graph.reason, 'storage_upgrade_pending');
+      });
+    await expectStoragePause(aliceJob);
     releaseResume.resolve();
 
     const [firstFrames, overlappingFrames] = await Promise.all([
@@ -208,15 +260,23 @@ test(
     assert.deepEqual(await version(), pending);
     assert.deepEqual(attempted, ['alice', 'bob']);
     assert.deepEqual(resumed, ['bob']);
+    const bobJob = await graphJob(bob, 'recovery-succeeded');
+    await t.waitFor(async () => assert.equal((await bobJob.read()).state, 'ready'));
+    const failedScopeJob = await graphJob(alice, 'recovery-failed', aliceJob.revision);
+    await expectStoragePause(failedScopeJob);
 
+    const attemptsBeforeRetry = attempted.length;
+    const resumesBeforeRetry = resumed.length;
     failAlice = false;
     assert.deepEqual((await frames(await upgrade())).at(-1), {
       phase: 'committed',
       version: 'new',
     });
-    assert.deepEqual(attempted, ['alice', 'bob', 'alice']);
-    assert.deepEqual(resumed, ['bob', 'alice']);
+    assert.deepEqual(attempted.slice(attemptsBeforeRetry), ['alice']);
+    assert.deepEqual(resumed.slice(resumesBeforeRetry), ['alice']);
     assert.deepEqual(await version(), { ...pending, storageResumePending: false });
+    await failedScopeJob.wake();
+    await t.waitFor(async () => assert.equal((await failedScopeJob.read()).state, 'ready'));
 
     await runtime.stop();
     const reopened = await openSqliteStorage(options);

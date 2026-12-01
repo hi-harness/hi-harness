@@ -344,11 +344,20 @@ test('automatic turns preserve pause reasons and user turns can still run', asyn
     async () => (await turns()).find((t) => t.turnId === human.turn.turnId)?.state === 'succeeded',
   );
   assert.equal(runtimes.calls.length, 1);
+  const pausedCursor = await bundle.conversations.syncCursor(owner);
   admission = { allowed: true };
   await eventually(
     async () =>
       (await turns()).find((t) => t.turnId === original.turn.turnId)?.state === 'succeeded',
   );
+  const { changes } = await bundle.conversations.changes(owner, pausedCursor);
+  const resumed = changes.find(
+    ({ type, turn }) =>
+      type === 'turn.updated' && turn.turnId === original.turn.turnId && turn.state === 'queued',
+  );
+  assert.ok(resumed);
+  assert.equal(Object.hasOwn(resumed.turn, 'reason'), false);
+  assert.equal(Object.hasOwn(resumed.turn, 'backgroundPause'), false);
   assert.equal((await read()).backgroundPause, undefined);
   assert.equal(runtimes.calls.length, 2);
   const task = { taskType: 'conversation', taskId: original.turn.turnId };

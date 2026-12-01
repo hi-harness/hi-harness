@@ -58,6 +58,27 @@ test('the paused notice shows the denied usage snapshot and its local cycle rese
   assert.doesNotMatch(storage, /预算已用尽/);
 });
 
+test('the paused notice shows the reset in UTC when the budget timezone is unsupported', () => {
+  const html = renderToStaticMarkup(
+    <BackgroundBudgetNotice
+      pause={{
+        reason: 'background_budget_exhausted',
+        budget: {
+          limit: 10_000_000,
+          usedTokens: 11_032_800,
+          cycleStart: '2026-11-30T00:00:00.000Z',
+          cycleEnd: '2026-12-01T00:00:00.000Z',
+          observedAt: '2026-11-30T09:00:00.000Z',
+          timezone: 'not/a/zone',
+        },
+      }}
+    />,
+  );
+  assert.match(html, /11,032,800 \/ 10,000,000 Token/);
+  assert.match(html, /00:00:00（UTC）/);
+  assert.match(html, /href="#background-budget"/);
+});
+
 test('the English notice formats a midnight reset as 00:00 in the budget timezone', () => {
   language = 'en';
   initializeLanguage();

@@ -241,6 +241,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
   }
   async function update(state: State, work: Work, patch: Partial<TurnView>) {
     work.view = { ...work.view, ...patch, updatedAt: now() };
+    if (work.view.reason === '') delete work.view.reason;
     if (work.view.state !== 'queued' || work.view.backgroundPause?.reason !== work.view.reason)
       delete work.view.backgroundPause;
     await change(state, { type: 'turn.updated', turn: { ...work.view } });
