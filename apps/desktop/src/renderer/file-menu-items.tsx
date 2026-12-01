@@ -1,19 +1,22 @@
+import { desktopBridge, installedWindows } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { attachmentRequest } from './attachments.js';
 
 /** Shared local-file actions for message bubbles and artifact cards. */
 export function FileMenuItems({
   path,
+  conversationId,
   onAddFile,
   onDismiss,
   onError,
 }: {
   path: string;
+  conversationId?: string | undefined;
   onAddFile?: ((path: string) => void) | undefined;
   onDismiss(): void;
   onError(message: string): void;
 }) {
-  if (typeof window === 'undefined' || !window.webkit?.messageHandlers?.hh) return null;
+  if (!desktopBridge() && !installedWindows()) return null;
   return (
     <>
       {(
@@ -27,7 +30,7 @@ export function FileMenuItems({
           type="button"
           role="menuitem"
           onClick={() => {
-            void attachmentRequest(method, { path }).catch(() =>
+            void attachmentRequest(method, { path, conversationId }).catch(() =>
               onError(t('desktop.files.openFailed')),
             );
             onDismiss();

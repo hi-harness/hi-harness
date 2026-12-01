@@ -281,7 +281,7 @@ export interface RuntimeServiceConfig {
 }
 export interface LoadConfigOptions {
   cwd?: string;
-  /** Trusted desktop host may supply only explicitly referenced model secrets, separate from HH controls. */
+  /** Trusted desktop host may supply only explicitly referenced model secrets, separate from hi harness controls. */
   memoryEnvironment?: Readonly<Record<string, string | undefined>>;
 }
 

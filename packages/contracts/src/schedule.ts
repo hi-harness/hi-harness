@@ -20,7 +20,7 @@ export const ScheduleFieldsSchema = z.strictObject({
     .describe('Self-contained reminder and relevant task/material references.'),
   missedFirePolicy: z.enum(['once', 'skip']).default('once'),
   target: ScheduleTargetSchema.nullish().describe(
-    'Omitted or null uses the original initiating conversation. decision delegates to Event/Decision routing and cannot guarantee precise delivery; requires an enabled Decision pipeline. main_session.id is an HH conversationId; goal_session.id is a goalSessionId, not a goalId.',
+    'Omitted or null uses the original initiating conversation. decision delegates to Event/Decision routing and cannot guarantee precise delivery; requires an enabled Decision pipeline. main_session.id is a hi harness conversationId; goal_session.id is a goalSessionId, not a goalId.',
   ),
   sessionPolicy: z
     .enum(['reuse', 'fresh'])

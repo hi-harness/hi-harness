@@ -8,6 +8,7 @@ import type {
   MemoryServiceStatus,
 } from '@hh/contracts';
 import { memoryClient } from './chat-client.js';
+import { Icon } from './components.js';
 import {
   fitGraphView,
   graphCenter,
@@ -960,21 +961,21 @@ export function MemoryPanel({
   const graphVisible = graphOnly || mode === 'graph';
   const graphStatus = status?.graph;
   const hasBuiltGraph = (graphStatus?.readyDocuments ?? 0) > 0 || !!data?.graph.nodes.length;
+  const graphReadOnly = hasBuiltGraph && graphStatus?.state === 'unavailable';
   const graphStateLabel =
     graphStatus?.configuredEnabled === false
       ? t('desktop.graph.off')
-      : hasBuiltGraph && graphStatus?.state === 'unavailable'
+      : graphReadOnly
         ? t('desktop.graph.readOnly')
-        : hasBuiltGraph
-          ? t('desktop.graph.available')
-          : graphStatus && indexNames[graphStatus.state];
-  const emptyGraph =
-    query.trim() || type !== 'all'
-      ? { title: t('desktop.graph.noMatches'), description: t('desktop.graph.adjustSearch') }
-      : (!hasBuiltGraph && graphStatus && emptyGraphMessages[graphStatus.state]) || {
-          title: t('desktop.graph.noRelationships'),
-          description: t('desktop.graph.noRelationshipsHint'),
-        };
+        : graphStatus && indexNames[graphStatus.state];
+  const filteredGraph = Boolean(query.trim()) || type !== 'all';
+  const buildEmptyState = !hasBuiltGraph && graphStatus && emptyGraphMessages[graphStatus.state];
+  const emptyGraph = filteredGraph
+    ? { title: t('desktop.graph.noMatches'), description: t('desktop.graph.adjustSearch') }
+    : buildEmptyState || {
+        title: t('desktop.graph.noRelationships'),
+        description: t('desktop.graph.noRelationshipsHint'),
+      };
 
   const waitingForStatus = loadError === 'not_found' && !status && !statusError;
   if (loadError && !loading && !waitingForStatus) {
@@ -1015,15 +1016,17 @@ export function MemoryPanel({
   return (
     <section className="memory-panel" aria-label={t('desktop.graph.localMemory')}>
       <div className="memory-toolbar">
-        <input
-          className="memory-graph-search"
-          aria-label={t('desktop.memory.search')}
-          type="search"
-          placeholder={t('desktop.graph.searchPlaceholder')}
-          maxLength={200}
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-        />
+        <div className="memory-search-field memory-graph-search">
+          <Icon name="search" />
+          <input
+            aria-label={t('desktop.graph.search')}
+            type="search"
+            placeholder={t('desktop.graph.search')}
+            maxLength={200}
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+          />
+        </div>
         <div className="memory-toolbar-actions">
           <UiSelect
             label={t('desktop.memory.filter')}
@@ -1065,7 +1068,7 @@ export function MemoryPanel({
               </button>
             </div>
           )}
-          <span className="memory-agent">Agent · {agentName}</span>
+          {!graphOnly && <span className="memory-agent">Agent · {agentName}</span>}
         </div>
       </div>
       {error && (
@@ -1097,14 +1100,23 @@ export function MemoryPanel({
           <>
             {status && (
               <div className="memory-capabilities">
-                <span>
-                  {t('desktop.graph.localVector')}
-                  {indexNames[status.embedding.state]}
+                <span className="memory-capability" data-ready={status.embedding.state === 'ready'}>
+                  <span>{t('desktop.graph.localVector')}</span>
+                  <strong>{indexNames[status.embedding.state]}</strong>
                   {status.embedding.model ? ' · ' + status.embedding.model : ''}
                 </span>
-                <span>
-                  {t('desktop.graph.statusPrefix')}
-                  {graphStateLabel}
+                <span
+                  className="memory-capability"
+                  data-ready={status.graph.configuredEnabled && status.graph.state === 'ready'}
+                >
+                  <span>
+                    {t(
+                      graphReadOnly
+                        ? 'desktop.graph.statusPrefix'
+                        : 'desktop.graph.buildStatusPrefix',
+                    )}
+                  </span>
+                  <strong>{graphStateLabel}</strong>
                 </span>
                 {status.graph.configuredEnabled && !!status.graph.pendingJobs && (
                   <span>
@@ -1148,9 +1160,19 @@ export function MemoryPanel({
                     </details>
                   </div>
                 ) : !data.graph.nodes.length ? (
-                  <div className="memory-empty">
+                  <div className="memory-empty memory-result-empty memory-graph-empty">
+                    <Icon name="graph" />
                     <strong>{emptyGraph.title}</strong>
                     <p>{emptyGraph.description}</p>
+                    {onBackToLibrary && !filteredGraph && !buildEmptyState && (
+                      <button
+                        type="button"
+                        className="memory-toolbar-button"
+                        onClick={onBackToLibrary}
+                      >
+                        {t('desktop.graph.backToLibrary')}
+                      </button>
+                    )}
                   </div>
                 ) : (
                   <div className={'memory-graph-workspace' + (selected ? ' with-detail' : '')}>

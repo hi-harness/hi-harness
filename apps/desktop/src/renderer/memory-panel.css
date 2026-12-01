@@ -49,8 +49,29 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px 16px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
+}
+.memory-capability {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  overflow-wrap: anywhere;
+}
+.memory-capability::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.memory-capability[data-ready='true']::before {
+  background: var(--green);
+}
+.memory-capability strong {
+  color: var(--ink);
+  font-weight: 550;
 }
 .memory-graph-log {
   border: 1px solid var(--line);
@@ -137,6 +158,19 @@
 .memory-empty details {
   text-align: left;
   max-width: 500px;
+}
+.memory-empty.memory-graph-empty {
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  min-height: 210px;
+  padding: 20px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--subtle) 42%, var(--white));
+}
+.memory-graph-empty > button {
+  background: var(--white);
+  color: var(--ink);
 }
 .memory-graph-load-state {
   padding: 16px;

@@ -1,5 +1,6 @@
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopIdentity } from './account-client.js';
+import { companionContextBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useMemo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -95,7 +96,6 @@ export function ItemsPage({
   onOpenGoal,
   onCompose,
   active,
-  hidden,
 }: {
   goals: readonly GoalSummary[];
   versions?: { goalsVersion: string; tasksVersion: string } | undefined;
@@ -103,7 +103,6 @@ export function ItemsPage({
   onOpenGoal(goalId: string): void;
   onCompose(text: string, goalId: Task['goalId']): void;
   active: boolean;
-  hidden: boolean;
 }) {
   const [selectedId, setSelectedId] = useState<string>();
   const [filter, setFilter] = useState<TaskFilter>('needs_me');
@@ -116,8 +115,7 @@ export function ItemsPage({
   const [notice, setNotice] = useState('');
   const [savingIds, setSavingIds] = useState<readonly string[]>([]);
   const save = useRef({ active: false });
-  const visible = active && !hidden;
-  const reading = visible && savingIds.length === 0;
+  const reading = active && savingIds.length === 0;
   const open = useItemGroup('open', filter, versions?.tasksVersion, reading && expanded.open);
   const done = useItemGroup(
     'done',
@@ -137,12 +135,12 @@ export function ItemsPage({
     [open.items, done.items, closed.items],
   );
   const readCounts = useCallback(() => client.taskCounts(), [scopeKey]);
-  const totals = useGoalPages(readCounts, versions?.tasksVersion, visible);
+  const totals = useGoalPages(readCounts, versions?.tasksVersion, active);
   const counts = totals.loading || totals.failed ? undefined : totals.items;
   const [titles, setTitles] = useState<Record<string, string>>({});
   useEffect(() => {
     let live = true;
-    if (!visible) return;
+    if (!active) return;
     const ids = [
       ...new Set(
         allItems
@@ -161,7 +159,7 @@ export function ItemsPage({
     return () => {
       live = false;
     };
-  }, [allItems, goals, versions?.goalsVersion, visible]);
+  }, [allItems, goals, versions?.goalsVersion, active]);
   const filteredItems = allItems.filter((item) => matchesTaskFilter(item, filter));
 
   useEffect(() => {
@@ -176,7 +174,7 @@ export function ItemsPage({
   const checked = actionable.filter((item) => checkedIds.has(item.taskId));
   const [selectedDetail, setSelectedDetail] = useState<Task>();
   useEffect(() => {
-    if (!visible || !selectedId) return;
+    if (!active || !selectedId) return;
     let live = true;
     void client
       .task(selectedId)
@@ -189,7 +187,7 @@ export function ItemsPage({
     return () => {
       live = false;
     };
-  }, [selectedId, visible, versions?.tasksVersion]);
+  }, [selectedId, active, versions?.tasksVersion]);
   const row = allItems.find((item) => item.taskId === selectedId);
   const selected =
     selectedDetail &&
@@ -197,10 +195,10 @@ export function ItemsPage({
     (!row || selectedDetail.revision >= row.revision)
       ? selectedDetail
       : row;
-  const visibleTask = visible ? selected?.taskId : undefined;
+  const visibleTask = active ? selected?.taskId : undefined;
   useEffect(() => {
     if (!visibleTask) return;
-    const native = window.webkit?.messageHandlers?.hh;
+    const native = companionContextBridge();
     const identity = desktopIdentity();
     const report = (taskId: string | null) =>
       void native
@@ -346,11 +344,10 @@ export function ItemsPage({
       if (bottom > viewport.top && bottom <= viewport.bottom + 1) void page.more();
     }
   }
-  if (!visible) return null;
+  if (!active) return null;
   return (
-    <section className="items-pane items-todo" aria-labelledby="items-todo-title">
-      <header className="items-pane-header items-task-header">
-        <h2 id="items-todo-title">{t('desktop.task.title')}</h2>
+    <div className="items-pane items-todo">
+      <header className="items-task-header">
         <div
           className="task-filter-options"
           role="group"
@@ -589,6 +586,6 @@ export function ItemsPage({
           </Drawer>
         )}
       </OverlayPresence>
-    </section>
+    </div>
   );
 }

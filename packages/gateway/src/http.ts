@@ -641,7 +641,7 @@ export class AccountController {
     ) {
       const verified = await deps.verifyAccountSession?.(request.context, account.providerId);
       if (verified === false) {
-        // The guard already authenticated this bearer. Retire only that HH session.
+        // The guard already authenticated this bearer. Retire only that hi harness session.
         await deps.accounts.logout(request.headers.authorization!.slice(7));
         throw new ApplicationError(
           'unauthenticated',

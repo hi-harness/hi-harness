@@ -1,8 +1,6 @@
+import { testDirectory } from './support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { openSqliteStorage } from '../packages/storage/dist/index.js';
 
 const scope = { tenantId: 'default', accountId: 'workspace-a', agentId: 'default' };
@@ -17,8 +15,8 @@ const input = {
   rules: ['Read only'],
 };
 async function fixture(t) {
-  const root = await mkdtemp(path.join(tmpdir(), 'hh-goals-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await testDirectory('hh-goals-');
+
   return root;
 }
 function edit(goal, changes = {}) {

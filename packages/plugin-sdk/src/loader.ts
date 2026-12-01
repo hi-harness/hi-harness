@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { dirname, extname, resolve } from 'node:path';
+import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readLocalConfigText, readPackageAsset } from '@hh/fs';
 import {
@@ -244,7 +244,7 @@ export async function loadInstalledPlugins(
     let value = urls.get(entry.manifest.id);
     if (!value) {
       value =
-        entry.module.startsWith('.') || entry.module.startsWith('/')
+        entry.module.startsWith('.') || isAbsolute(entry.module)
           ? pathToFileURL(resolve(dirname(filename), entry.module)).href
           : resolvePackage(entry.module);
       if (new URL(value).protocol !== 'file:')

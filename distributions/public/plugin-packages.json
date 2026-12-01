@@ -50,7 +50,9 @@
       "module": "@hh/channel-dingtalk",
       "export": "settingsPlugin",
       "grants": ["channels:manage", "http:register"],
-      "defaults": { "enabled": true }
+      "defaults": {
+        "enabled": true
+      }
     },
     {
       "kind": "pet",
@@ -83,6 +85,11 @@
       "defaults": {
         "enabled": true
       }
+    },
+    {
+      "module": "@hh/channel-windows-notifications",
+      "export": "channelPlugin",
+      "manifest": "manifest"
     }
   ],
   "desktop": {

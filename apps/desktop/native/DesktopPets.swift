@@ -31,7 +31,7 @@ private struct PetPreference: Codable { let desiredPetId: String }
         do {
             guard let bundle else { throw PetError.unavailable }
             bundled = try PetResource.bundled(at: bundle)
-        } catch { bundled = nil; notice = DesktopLanguage.text("默认 Pet 无法加载，请重新安装客户端。", "Could not load the default pet. Reinstall HH.") }
+        } catch { bundled = nil; notice = DesktopLanguage.text("默认 Pet 无法加载，请重新安装客户端。", "Could not load the default pet. Reinstall hi harness.") }
         resource = bundled
         if let directory, FileManager.default.fileExists(atPath: directory.appendingPathComponent("selection.json").path) {
             do { desiredPetId = try JSONDecoder().decode(PetPreference.self, from: Data(contentsOf: directory.appendingPathComponent("selection.json"))).desiredPetId }
@@ -146,7 +146,7 @@ private struct PetPreference: Codable { let desiredPetId: String }
         } catch {
             // A failed cache write falls back to the bundled Pet next launch.
             try? FileManager.default.removeItem(at: file)
-            NSLog("HH startup Pet cache could not be saved: %@", error.localizedDescription)
+            NSLog("hi harness startup Pet cache could not be saved: %@", error.localizedDescription)
         }
     }
 

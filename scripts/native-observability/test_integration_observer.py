@@ -1,5 +1,6 @@
 import hashlib
 import json
+from contextlib import closing
 import sqlite3
 import tempfile
 import unittest
@@ -23,7 +24,7 @@ class ObserverTests(unittest.TestCase):
                 )
                 + "\n"
             )
-            with sqlite3.connect(h / "state_5.sqlite") as c:
+            with closing(sqlite3.connect(h / "state_5.sqlite")) as c, c:
                 c.executescript(
                     "CREATE TABLE threads(id TEXT,rollout_path TEXT,cwd TEXT,updated_at INTEGER,history_mode TEXT);CREATE TABLE thread_dynamic_tools(thread_id TEXT,position INTEGER,name TEXT,description TEXT,input_schema TEXT);"
                 )
@@ -31,7 +32,7 @@ class ObserverTests(unittest.TestCase):
                     "INSERT INTO threads VALUES(?,?,?,?,?)",
                     ("a", str(roll), root, 1, "paginated"),
                 )
-            with sqlite3.connect(h / "thread_history_1.sqlite") as c:
+            with closing(sqlite3.connect(h / "thread_history_1.sqlite")) as c, c:
                 c.executescript(
                     "CREATE TABLE thread_items(thread_id TEXT,turn_id TEXT,item_id TEXT,rollout_ordinal INTEGER,created_at_ms INTEGER,item_type TEXT,item_json TEXT);CREATE TABLE thread_turns(thread_id TEXT,turn_id TEXT,status TEXT,started_at INTEGER,completed_at INTEGER,duration_ms INTEGER,rollout_ordinal INTEGER);"
                 )
@@ -79,4 +80,4 @@ class ObserverTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 i.load(p / "auth.json")
             with self.assertRaises(ValueError):
-                i.load("/etc/passwd")
+                i.load(Path(__file__).resolve())

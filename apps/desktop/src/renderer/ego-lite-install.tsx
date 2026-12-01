@@ -1,3 +1,4 @@
+import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { t } from './locale.js';
 import { useEffect, useRef, useState } from 'react';
@@ -14,7 +15,12 @@ type Snapshot =
 export type EgoLiteStatusCache = { egoLite?: { state: State } };
 
 async function egoLite(method: Method) {
-  return window.webkit!.messageHandlers!.hh!.postMessage({
+  if (installedWindows()) {
+    const response = await windowsRequest(method);
+    if (response === null) throw new Error('invalid_response');
+    return JSON.parse(response) as Snapshot;
+  }
+  return desktopBridge()!.postMessage({
     method,
     identity: desktopIdentity(),
   }) as Promise<Snapshot>;
@@ -42,6 +48,19 @@ const statuses = {
   needsOpen: t('settings.egoLiteInstall.installedOpenTheBrowserTo'),
   ready: t('settings.egoLiteInstall.ready'),
 };
+
+export function WindowsEgoLiteNotice() {
+  return (
+    <div className="setup-channel-row">
+      <img src="./ego-lite.png" alt="" />
+      <strong>{t('settings.egoLiteInstall.egoLiteBrowser')}</strong>
+      <span>{t('settings.egoLiteInstall.windowsSetup')}</span>
+      <a className="pill" href="https://lite.ego.app/" target="_blank" rel="noreferrer">
+        {t('settings.egoLiteInstall.windowsDownload')}
+      </a>
+    </div>
+  );
+}
 
 export function EgoLiteInstall({ cache }: { cache?: EgoLiteStatusCache }) {
   const [open, setOpen] = useState(false);
@@ -155,7 +174,11 @@ export function EgoLiteInstall({ cache }: { cache?: EgoLiteStatusCache }) {
     pending === 'egoLiteOpen' && state === 'needsSetup'
       ? t('settings.egoLiteInstall.selectOpenIfMacosAsks')
       : state && !installing
-        ? statuses[state]
+        ? installedWindows() && state === 'notInstalled'
+          ? t('settings.egoLiteInstall.windowsInstallNote')
+          : installedWindows() && state === 'needsOpen'
+            ? t('settings.egoLiteInstall.windowsSetup')
+            : statuses[state]
         : '';
   const name = t('settings.egoLiteInstall.egoLiteBrowser');
   const description = t('settings.egoLiteInstall.letHhBrowseFindInformation');

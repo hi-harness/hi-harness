@@ -7,6 +7,18 @@ import { fileModifiedAt, isLocalExecutableFile } from '@hh/fs';
 const exec = promisify(execFile);
 
 export async function findHarnessTool(directory: string, kind: 'openclaw' | 'opencode') {
+  if (process.platform === 'win32') {
+    // npm 的 .cmd 包装器依赖命令解释器。使用安装包的实际入口并直接传递参数。
+    for (const dir of new Set((process.env.PATH ?? '').split(delimiter).filter(isAbsolute))) {
+      const exe = join(dir, kind + '.exe');
+      if (await isLocalExecutableFile(exe)) return { command: exe, args: [] };
+      if (kind === 'openclaw') {
+        const entry = join(dir, 'node_modules', 'openclaw', 'openclaw.mjs');
+        if (await isLocalExecutableFile(entry)) return { command: process.execPath, args: [entry] };
+      }
+    }
+    return;
+  }
   const binaries = join(directory, 'harnesses', 'tools');
   const openClaw = join(binaries, 'openclaw-2026.10.9');
   const managed =

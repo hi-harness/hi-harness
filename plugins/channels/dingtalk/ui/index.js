@@ -16,7 +16,7 @@ export function mount(element, context) {
   element.replaceChildren(form, status);
   let active = true;
   let selectedAccount;
-  function show(data) {
+  function show(data, restoreFocus = false) {
     form.replaceChildren();
     if (data.connected === false) {
       status.textContent = local('连接钉钉后可修改设置。', 'Connect DingTalk to change settings.');
@@ -27,21 +27,79 @@ export function mount(element, context) {
       const choice = data.accounts.find((a) => a.account === selectedAccount) || data.accounts[0];
       selectedAccount = choice.account;
       if (data.accounts.length > 1) {
-        const label = document.createElement('label');
-        label.textContent = local('连接账号 ', 'Connected account ');
-        const selector = document.createElement('select');
+        const picker = document.createElement('div');
+        picker.className = 'dingtalk-account-picker';
+        const label = document.createElement('span');
+        label.textContent = local('连接账号', 'Connected account');
+        const trigger = document.createElement('button');
+        trigger.type = 'button';
+        trigger.className = 'dingtalk-account-trigger';
+        const menu = document.createElement('div');
+        menu.className = 'dingtalk-account-menu';
+        menu.setAttribute('role', 'group');
+        menu.setAttribute('aria-label', label.textContent);
+        menu.hidden = true;
+        function close() {
+          menu.hidden = true;
+          trigger.setAttribute('aria-expanded', 'false');
+        }
+        close();
+        let current;
         for (const a of data.accounts) {
           const organization =
             a.organization || local('组织名称未知', 'Organization name unavailable');
-          selector.add(new Option(a.name + ' · ' + organization, a.account));
+          const name = a.name + ' · ' + organization;
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.textContent = name;
+          option.setAttribute('aria-pressed', String(a.account === selectedAccount));
+          option.onpointerdown = (event) => event.preventDefault();
+          option.onclick = () => {
+            selectedAccount = a.account;
+            show(data, true);
+          };
+          menu.append(option);
+          if (a.account === selectedAccount) {
+            current = option;
+            trigger.textContent = name;
+            trigger.setAttribute('aria-label', label.textContent + ' · ' + name);
+          }
         }
-        selector.value = selectedAccount;
-        selector.onchange = () => {
-          selectedAccount = selector.value;
-          show(data);
+        trigger.onclick = () => {
+          if (!menu.hidden) {
+            close();
+            return;
+          }
+          menu.hidden = false;
+          trigger.setAttribute('aria-expanded', 'true');
+          current.focus();
         };
-        label.append(selector);
-        form.append(label);
+        picker.onfocusout = (event) => {
+          if (!picker.contains(event.relatedTarget)) close();
+        };
+        picker.onkeydown = (event) => {
+          if (!['ArrowDown', 'ArrowUp', 'Escape'].includes(event.key)) return;
+          if (menu.hidden && event.key === 'Escape') return;
+          event.preventDefault();
+          event.stopPropagation();
+          if (event.key === 'Escape') {
+            close();
+            trigger.focus();
+          } else if (menu.hidden) {
+            trigger.click();
+          } else {
+            const options = [...menu.children];
+            const index = options.indexOf(event.target);
+            const offset = event.key === 'ArrowDown' ? 1 : -1;
+            options[(index + offset + options.length) % options.length].focus();
+          }
+        };
+        const control = document.createElement('div');
+        control.className = 'dingtalk-account-control';
+        control.append(trigger, menu);
+        picker.append(label, control);
+        form.append(picker);
+        if (restoreFocus) trigger.focus();
       }
       draw(choice);
       return;
@@ -64,7 +122,7 @@ export function mount(element, context) {
         fieldset.append(label);
         input.onchange = async () => {
           const enabled = input.checked;
-          const fields = form.querySelectorAll('fieldset,select');
+          const fields = form.querySelectorAll('fieldset,.dingtalk-account-trigger');
           fields.forEach((field) => (field.disabled = true));
           status.textContent = local('正在保存…', 'Saving…');
           try {

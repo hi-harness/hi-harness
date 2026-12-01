@@ -44,7 +44,7 @@ enum CodexEnvironmentIssue: LocalizedError, Equatable {
 }
 
 struct CodexCliProgress: Decodable {
-    enum Phase: String, Decodable { case checking, downloading, verifying, installing }
+    enum Phase: String, Decodable { case checking, downloading, verifying, installing, activating }
     let phase: Phase
     var receivedBytes: Int? = nil
     var totalBytes: Int? = nil
@@ -93,7 +93,7 @@ struct CodexCliProgress: Decodable {
                 path.hasPrefix(directory.appendingPathComponent("HH Helper/codex-cli").path + "/"),
               FileManager.default.isExecutableFile(atPath: path) else { return nil }
         let bin = URL(fileURLWithPath: path).deletingLastPathComponent()
-        guard ["codex-code-mode-host", "codex-exec-server"].allSatisfy({ FileManager.default.isExecutableFile(atPath: bin.appendingPathComponent($0).path) }),
+        guard FileManager.default.isExecutableFile(atPath: bin.appendingPathComponent("codex-code-mode-host").path),
               let data = try? Data(contentsOf: bin.deletingLastPathComponent().appendingPathComponent("codex-package.json")),
               let manifest = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               manifest["target"] as? String == "aarch64-apple-darwin" else { return nil }
@@ -123,7 +123,7 @@ struct CodexCliProgress: Decodable {
         return await preferredCodex(in: candidates)
     }
     private func discoverCodexCandidates() async -> [String] {
-        // The saved path is checked by start(); a fresh install prefers HH's complete bundle.
+        // The saved path is checked by start(); a fresh install prefers hi harness's complete bundle.
         var candidates: [String] = [resources.appendingPathComponent("codex-cli/bin/codex").path]
         do {
             let result = try await Self.command("/bin/zsh", ["-lic", "printf '__HH_PATH__%s\\n' \"$PATH\"; printf '__HH_CODEX__'; command -v codex"], env: environment, timeoutSeconds: 5)
@@ -166,7 +166,7 @@ struct CodexCliProgress: Decodable {
     func decisionProviders() throws -> Any {
         let data = try Data(contentsOf: resources.appendingPathComponent("desktop-defaults.json"))
         guard let value = try JSONSerialization.jsonObject(with: data) as? [String: Any], let providers = value["decisionProviders"] as? [[String: Any]] else {
-            throw InstalledError.message(DesktopLanguage.text("安装包缺少判断服务目录，请重新安装。", "The installer is missing decision service files. Reinstall HH."))
+            throw InstalledError.message(DesktopLanguage.text("安装包缺少判断服务目录，请重新安装。", "The installer is missing decision service files. Reinstall hi harness."))
         }
         return providers
     }
@@ -203,7 +203,7 @@ struct CodexCliProgress: Decodable {
     private func codexHelperFailures(_ path: String) async throws -> [String] {
         try JSONDecoder().decode([String].self, from: await host("codex-cli-helpers", input: JSONEncoder().encode(path)))
     }
-    func installCodexCli(version: String? = nil, setup: Bool = false) async throws -> String {
+    func installCodexCli(version: String? = nil, setup: Bool = false, waitForActivation: Bool = false) async throws -> String {
         struct Result: Decodable { let path: String }
         struct RepairRequest: Encodable { let setup: Bool; let localCandidates: [String] }
         codexCliProgress = CodexCliProgress(phase: .checking)
@@ -223,17 +223,25 @@ struct CodexCliProgress: Decodable {
             }
         })
         let path = try JSONDecoder().decode(Result.self, from: data).path
-        if !setup { try await activateCodex(path, repair: version == nil) }
+        if !setup {
+            if waitForActivation { codexCliProgress = CodexCliProgress(phase: .activating) }
+            try await activateCodex(path, repair: version == nil, waitForActivation: waitForActivation)
+        }
         return path
     }
-    private func activateCodex(_ path: String, repair: Bool) async throws {
+    private func activateCodex(_ path: String, repair: Bool, waitForActivation: Bool = false) async throws {
         guard let running = runningRuntime(), running.canApplyCodex == true,
-              repair || running.codexPath != path, codexActivation == nil else { return }
+              repair || running.codexPath != path, codexActivation == nil else {
+            if waitForActivation { throw HarnessSetupError(code: "codex_activation_failed") }
+            return
+        }
         let request = try JSONSerialization.data(withJSONObject: ["kind": "apply_codex_cli", "repair": repair])
         try await writeCommand(request + Data([10]))
-        codexActivation = Task { [weak self] in
+        let deadline = ContinuousClock.now + .seconds(60)
+        let activation = Task { [weak self] in
             defer { self?.codexActivation = nil }
             while !Task.isCancelled, let self, self.child?.isRunning == true {
+                if waitForActivation && ContinuousClock.now >= deadline { return }
                 if let state = self.runningRuntime(), state.codexPath == path, state.workerPid != running.workerPid {
                     let settings = try? self.readSettings()
                     let issue = if let settings { await self.codexIssue(path, settings: settings) }
@@ -242,6 +250,13 @@ struct CodexCliProgress: Decodable {
                     return
                 }
                 try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+        }
+        codexActivation = activation
+        if waitForActivation {
+            await activation.value
+            guard let state = runningRuntime(), state.codexPath == path, state.workerPid != running.workerPid else {
+                throw HarnessSetupError(code: "codex_activation_failed")
             }
         }
     }
@@ -298,7 +313,7 @@ struct CodexCliProgress: Decodable {
         try process.run()
         while process.isRunning { try await Task.sleep(nanoseconds: 250_000_000) }
         guard process.terminationStatus == 0 else {
-            throw InstalledError.message(isolated ? DesktopLanguage.text("登录未完成，请在 HH 中重试。", "Sign-in did not finish. Try again in HH.") : DesktopLanguage.text("登录未完成。可重试，或先在终端运行 codex login，返回 HH 后会自动检查。", "Sign-in did not finish. Try again or run codex login, then return to HH so it can check."))
+            throw InstalledError.message(isolated ? DesktopLanguage.text("登录未完成，请在 hi harness 中重试。", "Sign-in did not finish. Try again in hi harness.") : DesktopLanguage.text("登录未完成。可重试，或先在终端运行 codex login，返回 hi harness 后会自动检查。", "Sign-in did not finish. Try again or run codex login, then return to hi harness so it can check."))
         }
     }
     func changeCodexAccount(_ mode: String, key: String?, stillCurrent: () -> Bool) async throws {
@@ -333,11 +348,13 @@ struct CodexCliProgress: Decodable {
         try await activateCodex(path, repair: true)
     }
 
-    func chooseCodex(_ path: String) async throws {
+    func chooseCodex(_ path: String, waitForActivation: Bool) async throws {
         guard codexActivation == nil else { throw HarnessSetupError(code: "conflict") }
         _ = try await checkCodex(path, isolated: true, includeLogin: false)
         _ = try await host("select-codex-cli", input: JSONEncoder().encode(path))
-        try await activateCodex(path, repair: false)
+        if activeCodexPath != path {
+            try await activateCodex(path, repair: false, waitForActivation: waitForActivation)
+        }
     }
     func cancelLogin() { if let loginProcess, loginProcess.isRunning { loginProcess.terminate() } }
     func canReuseCodexLogin() async throws -> Bool {
@@ -360,15 +377,17 @@ struct CodexCliProgress: Decodable {
         try JSONDecoder().decode(InstalledSettings.self, from: Data(contentsOf: settingsFile))
     }
     func codexIssue(_ path: String, settings: InstalledSettings) async -> CodexEnvironmentIssue? {
+        await inspectCodex(path, settings: settings).issue
+    }
+    func inspectCodex(_ path: String, settings: InstalledSettings) async -> (issue: CodexEnvironmentIssue?, version: String?) {
         do {
-            let (_, loginStatus) = try await checkCodex(path, isolated: settings.isolatedCodexHome == true, includeLogin: !usesManagedCodex)
-            if usesManagedCodex { return nil }
-            if loginStatus == "chatgpt" { return nil }
+            let (version, loginStatus) = try await checkCodex(path, isolated: settings.isolatedCodexHome == true, includeLogin: !usesManagedCodex)
+            if usesManagedCodex || loginStatus == "chatgpt" { return (nil, version) }
             if settings.isolatedCodexHome == true, settings.reuseLocalCodexLogin == true,
-               try await canReuseCodexLogin() { return nil }
-            return .loginRequired
-        } catch let issue as CodexEnvironmentIssue { return issue }
-        catch { return .invalid }
+               try await canReuseCodexLogin() { return (nil, version) }
+            return (.loginRequired, version)
+        } catch let issue as CodexEnvironmentIssue { return (issue, nil) }
+        catch { return (.invalid, nil) }
     }
     var activeCodexPath: String { runningRuntime()?.codexPath ?? "" }
 
@@ -432,19 +451,17 @@ struct CodexCliProgress: Decodable {
         }
         struct Distribution: Decodable {
             let mode: String
-            let fallbackURLs: [String]?
         }
         let metadata = resources.appendingPathComponent("codex-distribution.json")
         let distribution = hasDistribution ? try JSONDecoder().decode(Distribution.self, from: Data(contentsOf: metadata)) : nil
-        let downloading = distribution?.mode == "download"
-        let timeout = downloading ? 2_150 + 630 * (distribution?.fallbackURLs?.count ?? 0) : 240
+        // Download-configured distributions are installed only after an explicit action.
+        guard distribution?.mode != "download" else { return nil }
         if let codexPreparation { return try await codexPreparation.value }
         let pending = Task { @MainActor [self] () throws -> String? in
             struct BootstrapResult: Decodable { let path: String? }
             codexCliProgress = CodexCliProgress(phase: .checking)
             defer { codexCliProgress = nil }
-            let candidates = downloading ? await discoverCodexCandidates() : []
-            let data = try await host("codex-cli-bootstrap", input: JSONEncoder().encode(candidates), timeoutSeconds: timeout, onOutputLine: { [weak self] line in
+            let data = try await host("codex-cli-bootstrap", input: JSONEncoder().encode([String]()), timeoutSeconds: 240, onOutputLine: { [weak self] line in
                 if let progress = try? JSONDecoder().decode(CodexCliProgress.self, from: Data(line.utf8)) {
                     self?.codexCliProgress = progress
                 }
@@ -482,7 +499,7 @@ struct CodexCliProgress: Decodable {
             for _ in 0..<360 {
                 guard process.isRunning else {
                     if process.terminationStatus == 75 {
-                        throw InstalledError.message(DesktopLanguage.text("HH 数据仍被另一个运行中的实例占用，请先退出该实例再重试。账号和历史数据已保留。", "Another HH instance is using this data. Quit it and try again. Your accounts and history are still saved."), reason: "runtime_storage_busy")
+                        throw InstalledError.message(DesktopLanguage.text("hi harness 数据仍被另一个运行中的实例占用，请先退出该实例再重试。账号和历史数据已保留。", "Another hi harness instance is using this data. Quit it and try again. Your accounts and history are still saved."), reason: "runtime_storage_busy")
                     }
                     throw InstalledError.message(DesktopLanguage.text("Runtime Service 启动失败，请打开运行日志查看原因。", "The runtime service could not start. Open the runtime log for details."), reason: "runtime_startup_process_exited")
                 }

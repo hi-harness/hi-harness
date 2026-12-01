@@ -6,14 +6,32 @@ import { installPrivateDirectory, hashLocalFile, isLocalExecutableFile } from '@
 import type { ChannelDesktopSetup } from '@hh/plugin-sdk';
 
 const exec = promisify(execFile);
-// 公共桌面发行版使用 Apple Silicon 归档。
-const archive = 'lark-cli-1.0.100-darwin-arm64.tar.gz';
-const sha256 = 'd068a27f608335016a8a7fb1b3cd1fccfb96bda92075a027e2bf1c4c23134e30';
+const windows = process.platform === 'win32';
+const executable = windows ? 'lark-cli.exe' : 'lark-cli';
+const version = '1.0.100';
+const assets: Record<string, readonly [string, string]> = {
+  'win32-x64': [
+    'windows-amd64.zip',
+    '93118ca1992b4e5f1a40c14301f6fbde703d5e9160a9113099e409b4bd1c1d8d',
+  ],
+  'win32-arm64': [
+    'windows-arm64.zip',
+    '69bdaad4925567165086109b2ee02352dc81dc6b90e994095b14638e5cb8709e',
+  ],
+  'darwin-arm64': [
+    'darwin-arm64.tar.gz',
+    'd068a27f608335016a8a7fb1b3cd1fccfb96bda92075a027e2bf1c4c23134e30',
+  ],
+  'darwin-x64': [
+    'darwin-amd64.tar.gz',
+    '7f5d442e5da3ae62b03a5b552880b651637b16b2eed91b588afaca6d72a6643a',
+  ],
+};
 
 const installations = new Map<string, Promise<void>>();
 
 export function managedCliPath(directory: string) {
-  return join(directory, 'tools', 'feishu', '1.0.100', 'lark-cli');
+  return join(directory, 'tools', 'feishu', version, executable);
 }
 
 export async function prepareFeishuCli(
@@ -28,11 +46,17 @@ export async function prepareFeishuCli(
       signal.throwIfAborted();
       if (await isLocalExecutableFile(binary)) return;
       try {
+        const asset = assets[`${process.platform}-${process.arch}`];
+        if (!asset || (windows && !process.env.SystemRoot))
+          throw new ChannelError('cli_install_failed');
+        const [suffix, sha256] = asset;
+        const archive = `lark-cli-${version}-${suffix}`;
+        const systemBin = windows ? join(process.env.SystemRoot!, 'System32') : '/usr/bin';
         await installPrivateDirectory(dirname(binary), async (target, scratch) => {
           const download = join(scratch, archive);
           report({ phase: 'downloading' });
           const transfer = exec(
-            '/usr/bin/curl',
+            join(systemBin, windows ? 'curl.exe' : 'curl'),
             [
               '--fail',
               '--progress-bar',
@@ -46,9 +70,9 @@ export async function prepareFeishuCli(
               '75',
               '--output',
               download,
-              'https://github.com/larksuite/cli/releases/download/v1.0.100/' + archive,
+              `https://github.com/larksuite/cli/releases/download/v${version}/${archive}`,
             ],
-            { signal },
+            { signal, windowsHide: true },
           );
           let line = '';
           transfer.child.stderr?.on('data', (chunk: Buffer) => {
@@ -64,10 +88,16 @@ export async function prepareFeishuCli(
           report({ phase: 'installing' });
           if ((await hashLocalFile(download, 'sha256', 'hex')) !== sha256)
             throw new Error('feishu_cli_checksum_mismatch');
-          await exec('/usr/bin/tar', ['-xzf', download, '-C', target, 'lark-cli', 'LICENSE'], {
-            signal,
-          });
-          if (!(await isLocalExecutableFile(join(target, 'lark-cli'))))
+          await exec(
+            join(systemBin, windows ? 'tar.exe' : 'tar'),
+            ['-xf', download, '-C', target, executable, 'LICENSE'],
+            {
+              signal,
+              timeout: 30_000,
+              windowsHide: true,
+            },
+          );
+          if (!(await isLocalExecutableFile(join(target, executable))))
             throw new Error('feishu_cli_missing');
           signal.throwIfAborted();
         });

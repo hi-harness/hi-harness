@@ -184,6 +184,7 @@ export async function assembleRuntime(
         'scheduler' | 'extensionEnabled' | 'legacy'
       >,
     ) => ReturnType<typeof import('./followups.js').createRuntimeFollowups>;
+    readOutputReplies?: import('@hh/channel-host').ChannelHost['readOutputReplies'];
     outputChannels?: import('@hh/plugin-sdk').PluginHost['outputs'];
     scheduler?(): import('@hh/scheduler').SchedulerService | undefined;
     registry?: import('@hh/plugin-sdk').PluginRegistry;
@@ -838,6 +839,7 @@ export async function assembleRuntime(
     ...(integration?.reviewModelPriority
       ? { reviewModelPriority: integration.reviewModelPriority }
       : {}),
+    ...(integration?.readOutputReplies && { readOutputReplies: integration.readOutputReplies }),
     ...(integration?.outputChannels ? { channels: integration.outputChannels } : {}),
     storage,
     conversations: bundle.conversations,

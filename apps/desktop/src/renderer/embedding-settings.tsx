@@ -5,6 +5,7 @@ import type {
   DesktopEmbeddingMode,
   DesktopEmbeddingStatus,
 } from '@hh/contracts';
+import { installedWindows, windowsRequest } from './desktop-bridge.js';
 import { desktopIdentity } from './account-client.js';
 import { memoryClient } from './chat-client.js';
 import { t } from './locale.js';
@@ -36,9 +37,15 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
         },
       );
     };
+    const host = window.chrome?.webview;
+    const onReady = (event: Event) => {
+      if ((event as MessageEvent).data?.embeddingReady) refresh();
+    };
+    host?.addEventListener('message', onReady);
     refresh();
     const timer = polling ? window.setInterval(refresh, 1000) : undefined;
     return () => {
+      host?.removeEventListener('message', onReady);
       mounted = false;
       if (timer !== undefined) window.clearInterval(timer);
     };
@@ -64,6 +71,12 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
 
   async function apply() {
     try {
+      if (installedWindows()) {
+        const identity = desktopIdentity();
+        if (!identity) throw new Error('identity_changed');
+        await windowsRequest('applyEmbeddingSettings', identity);
+        return;
+      }
       const bridge = window.webkit?.messageHandlers?.hh;
       if (!bridge) throw new Error('unavailable');
       await bridge.postMessage({ method: 'applyEmbeddingSettings', identity: desktopIdentity() });

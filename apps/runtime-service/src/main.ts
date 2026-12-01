@@ -24,6 +24,13 @@ async function main(dependencies: RuntimeServiceDependencies): Promise<void> {
   };
   process.once('SIGINT', () => stop('SIGINT'));
   process.once('SIGTERM', () => stop('SIGTERM'));
+  if (process.platform === 'win32' && process.send) {
+    if (!process.connected) stop('disconnect');
+    else {
+      process.once('disconnect', () => stop('disconnect'));
+      process.channel?.unref();
+    }
+  }
 }
 
 function errorMessage(error: unknown): string {

@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { readConfig, startRuntimeService } from '../apps/runtime-service/dist/index.js';
 import { createGatewayClient, createMemoryClient } from '../packages/client-sdk/dist/index.js';
 import { openSqliteStorage } from '../packages/storage/dist/index.js';
+import { testDirectory } from './support/test-directory.mjs';
 
 const context = {
   scope: { tenantId: 'local', accountId: 'alice', agentId: 'default' },
@@ -16,14 +16,13 @@ const context = {
   traceId: 'test',
 };
 const names = ['records_inbox_target_time', 'records_inbox_event', 'records_delivery_target'];
-async function fixture(t) {
-  const dataRoot = await mkdtemp(join(tmpdir(), 'hh-event-index-'));
-  t.after(() => rm(dataRoot, { recursive: true, force: true }));
+async function fixture() {
+  const dataRoot = await testDirectory('hh-event-index-');
   return { dataRoot, deferEventQueueIndexes: true };
 }
 
 test('deferred indexes survive interruption and retry missing indexes even at current schema version', async (t) => {
-  const options = await fixture(t);
+  const options = await fixture();
   let storage = await openSqliteStorage(options);
   t.after(() => storage.close());
   assert.equal(storage.schemaVersion, 34);
@@ -60,7 +59,7 @@ test('deferred indexes survive interruption and retry missing indexes even at cu
 });
 
 test('DDL failure rolls back only its index and preserves event records and committed indexes', async (t) => {
-  const storage = await openSqliteStorage(await fixture(t));
+  const storage = await openSqliteStorage(await fixture());
   t.after(() => storage.close());
   const event = {
     target: { type: 'goal_session', id: 'goal-1' },
@@ -101,7 +100,7 @@ test(
   'desktop upgrade shares in-flight recovery and pauses background work only for deferred scopes',
   { timeout: 15000 },
   async (t) => {
-    const dataRoot = await mkdtemp(join(tmpdir(), 'hh-event-index-runtime-'));
+    const dataRoot = await testDirectory('hh-event-index-runtime-');
     const options = { dataRoot, deferEventQueueIndexes: true };
     const resumeStarted = Promise.withResolvers();
     const releaseResume = Promise.withResolvers();
@@ -121,7 +120,6 @@ test(
         await runtime?.stop();
       } finally {
         await new Promise((resolve) => graphModel.close(resolve));
-        await rm(dataRoot, { recursive: true, force: true });
       }
     });
     await new Promise((resolve) => graphModel.listen(0, '127.0.0.1', resolve));

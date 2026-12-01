@@ -1,12 +1,11 @@
-import { createHash } from 'node:crypto';
-import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { ChannelError, type PluginManifest } from '@hh/contracts';
-import { isLocalExecutableFile, listDirectories } from '@hh/fs';
+import { listDirectories } from '@hh/fs';
 import type { ChannelPluginFactory } from '@hh/plugin-sdk';
 import { z } from 'zod';
 import { tools } from './tools.js';
 import { multiAccountAdapter } from './accounts.js';
+import { desktopDingTalkAccounts, dwsSession, findDws } from './desktop-accounts.js';
 export { settingsPlugin } from './settings-plugin.js';
 const config = z.strictObject({ directory: z.string().min(1) });
 export const manifest = {
@@ -29,19 +28,6 @@ export const manifest = {
   implementation: 'experimental',
 } as const satisfies PluginManifest;
 
-async function executable(directory: string) {
-  const dirs = [
-    join(directory, 'bin'),
-    join(homedir(), '.local/bin'),
-    ...(process.env.PATH ?? '').split(delimiter).filter(isAbsolute),
-  ];
-  for (const dir of dirs) {
-    const path = join(dir, 'dws');
-    if (await isLocalExecutableFile(path)) return path;
-  }
-  throw new ChannelError('not_connected');
-}
-
 export const channelPlugin: ChannelPluginFactory = {
   id: manifest.id,
   desktop: {
@@ -52,9 +38,11 @@ export const channelPlugin: ChannelPluginFactory = {
   },
   async configure(value, { baseDirectory }) {
     const directory = resolve(baseDirectory, config.parse(value).directory);
+    const accounts = desktopDingTalkAccounts(directory);
     return {
       registration: {
         connectionId: 'dingtalk',
+        managementHttp: { path: '/accounts', handle: accounts.handle },
         enabledByDefault: true,
         syncGroups: [
           { id: 'messages', sourceIds: ['dingtalk.im'] },
@@ -136,50 +124,19 @@ export const channelPlugin: ChannelPluginFactory = {
             },
           },
           async create(host) {
-            const { request } = host;
-
-            const { tenantId, accountId, agentId } = request.scope;
-            // macOS 的 JSONEncoder 默认转义斜杠，两端须按相同字节计算账号目录。
-            const identity = JSON.stringify([tenantId, accountId, agentId]).replaceAll('/', '\\/');
-            const session = join(
-              directory,
-              'accounts',
-              createHash('sha256').update(identity).digest('hex'),
-            );
-            // 只继承系统运行环境；DWS 的身份、配置与密钥目录由当前连接独占。
-            const env: NodeJS.ProcessEnv = {};
-            for (const key of [
-              'HOME',
-              'PATH',
-              'USER',
-              'LOGNAME',
-              'TMPDIR',
-              'LANG',
-              'LC_ALL',
-              'HTTPS_PROXY',
-              'HTTP_PROXY',
-              'NO_PROXY',
-              'ALL_PROXY',
-              'https_proxy',
-              'http_proxy',
-              'all_proxy',
-              'no_proxy',
-              'SSL_CERT_DIR',
-              'SSL_CERT_FILE',
-            ])
-              if (process.env[key] !== undefined) env[key] = process.env[key];
-            env.DWS_CONFIG_DIR = join(session, 'config');
-            env.DWS_KEYCHAIN_DIR = join(session, 'credentials');
+            const { session, env } = dwsSession(directory, host.request.scope);
             return multiAccountAdapter(host, env, async () => {
               if (!(await listDirectories(session)).includes('config'))
                 throw new ChannelError('not_connected');
-              return executable(directory);
+              const cli = await findDws(directory, env, host.signal).catch(() => undefined);
+              if (!cli) throw new ChannelError('not_connected');
+              return cli;
             });
           },
         },
       },
       poll: false,
-      async close() {},
+      close: accounts.close,
     };
   },
 };

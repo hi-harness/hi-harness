@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, cp, chmod, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, cp, writeFile, rm } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+import { cliFixture, cliName } from './support/cli-fixture.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -14,9 +16,14 @@ test('an authorized Feishu watch publishes a changed document for the selected a
     await service?.stop();
     await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   });
-  const cliPath = join(directory, 'cli.mjs');
-  await cp(new URL('./fixtures/feishu-cli.mjs', import.meta.url), cliPath);
-  await chmod(cliPath, 0o700);
+  const script = join(directory, 'cli.mjs');
+  const cliPath = join(directory, cliName('lark-cli'));
+  await cp(new URL('./fixtures/feishu-cli.mjs', import.meta.url), script);
+  await writeFile(
+    cliPath,
+    await cliFixture(`import(${JSON.stringify(pathToFileURL(script).href)})`),
+    { mode: 0o700 },
+  );
   const scenario = (state) => writeFile(join(directory, 'scenario.json'), JSON.stringify(state));
   await scenario({});
   await writeFile(join(directory, 'ingestion.json'), JSON.stringify({ feishu: { cliPath } }));

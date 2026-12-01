@@ -615,7 +615,7 @@ export function createChatClient(transport: ChatTransport) {
           decision_result: { tag: DecisionTag; target: { type: 'main_session' | 'goal_session' } };
         }[];
       }>('/v1/events/batches/' + encodeURIComponent(batchId)),
-    /** 主聊记忆文件：agent 为 AGENT.md（关于 Hi），user 为 USER.md（Hi 眼中的我）。 */
+    /** 主聊记忆文件：agent 为 AGENT.md（关于小嗨），user 为 USER.md（小嗨眼中的我）。 */
     memory: (file: 'agent' | 'user') => request<MemoryDocument>('/v1/chat/memory/' + file),
     saveMemory: (file: 'agent' | 'user', text: string, expectedText?: string) =>
       request<MemoryDocument>('/v1/chat/memory/' + file, 'POST', { text, expectedText }),

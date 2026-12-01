@@ -82,7 +82,17 @@ async function downloadAsset(
 }
 
 export async function desktopEmbeddingComponent(directory: string) {
-  const runtimeText = await readPackageText(runtimeManifest);
+  let runtimeText = await readPackageText(runtimeManifest);
+  const windowsX64 = process.platform === 'win32' && process.arch === 'x64';
+  if (windowsX64) {
+    const common = Object.entries(JSON.parse(runtimeText)).filter(
+      ([file]) => !file.includes('/bin/napi-v3/'),
+    );
+    const native = JSON.parse(
+      await readPackageText(new URL('./embedding-windows.json', import.meta.url)),
+    );
+    runtimeText = JSON.stringify({ ...Object.fromEntries(common), ...native });
+  }
   const modelText = await readPackageText(modelManifest);
   const runtimeAssets = JSON.parse(runtimeText) as Record<string, Asset>;
   const model = JSON.parse(modelText) as {
@@ -125,7 +135,7 @@ export async function desktopEmbeddingComponent(directory: string) {
     return true;
   }
   return {
-    supported: process.platform === 'darwin' && process.arch === 'arm64',
+    supported: windowsX64 || (process.platform === 'darwin' && process.arch === 'arm64'),
     runtime: pathToFileURL(join(installed, runtimeEntry)),
     artifactPath: join(installed, 'model'),
     model: model.model,

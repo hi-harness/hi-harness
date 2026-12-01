@@ -1,4 +1,4 @@
-# HH 公版 macOS 安装与更新
+# hi harness 公版 macOS 安装与更新
 
 支持 Apple Silicon Mac 和 macOS 14 或更新版本。打开 DMG，将应用拖入「应用程序」，推出磁盘映像后从「应用程序」启动。
 

@@ -1,16 +1,56 @@
+import { assertPrivatePermissions } from './support/private-permissions.mjs';
+import { testDirectory } from './support/test-directory.mjs';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { testFileSymlink } from './support/file-symlink.mjs';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 import { createFileSecretStore } from '../packages/credentials/dist/index.js';
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'hh-file-secrets-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await testDirectory('hh-file-secrets-');
   return join(root, 'auth', 'provider.json');
 }
+
+test(
+  'a Windows reader can briefly hold the old credential file during an atomic update',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const file = await fixture(t);
+    const store = createFileSecretStore(file);
+    await store.write('key', 'old');
+    const reader = spawn(
+      join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'),
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "$ErrorActionPreference = 'Stop'; $stream = [IO.File]::Open($env:HH_FIXTURE_FILE, 'Open', 'Read', 'Read'); try { [Console]::WriteLine('locked'); [void][Console]::ReadLine() } finally { $stream.Dispose() }",
+      ],
+      { windowsHide: true, env: { ...process.env, HH_FIXTURE_FILE: file } },
+    );
+    const closed = once(reader, 'close');
+    try {
+      const locked = await Promise.race([
+        once(reader.stdout, 'data').then(([chunk]) => chunk.toString().trim()),
+        closed.then(() => 'reader exited before locking'),
+      ]);
+      assert.equal(locked, 'locked');
+      const release = setTimeout(() => reader.stdin.end('\n'), 500);
+      try {
+        await store.write('key', 'new');
+        assert.equal(await store.read('key'), 'new');
+      } finally {
+        clearTimeout(release);
+      }
+    } finally {
+      if (!reader.stdin.writableEnded) reader.stdin.end('\n');
+      assert.equal((await closed)[0], 0);
+    }
+  },
+);
 
 test('parallel instances and processes do not overwrite other credential records', async (t) => {
   const file = await fixture(t);
@@ -57,7 +97,8 @@ test('a stale lock can recover after a crashed writer; updates reject symbolic l
   await createFileSecretStore(file).write('key', 'saved');
   assert.equal(await createFileSecretStore(file).read('key'), 'saved');
   const linked = file + '.linked';
-  await symlink(file, linked);
-  await assert.rejects(createFileSecretStore(linked).write('key', 'replaced'), /regular file/);
-  assert.equal(await createFileSecretStore(file).read('key'), 'saved');
+  await testFileSymlink(t, file, linked, async () => {
+    await assert.rejects(createFileSecretStore(linked).write('key', 'replaced'), /regular file/);
+    assert.equal(await createFileSecretStore(file).read('key'), 'saved');
+  });
 });

@@ -182,7 +182,7 @@ import os
         var values = URLResourceValues()
         values.quarantineProperties = [
             kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload,
-            kLSQuarantineAgentNameKey as String: "HH",
+            kLSQuarantineAgentNameKey as String: "hi harness",
         ]
         try quarantinedApp.setResourceValues(values)
         try verify(stagedApp)

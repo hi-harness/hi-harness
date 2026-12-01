@@ -1,4 +1,5 @@
 import { OverlayPresence } from './overlay-presence.js';
+import { desktopBridge, installedWindows, windowsHost } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hh/contracts';
@@ -118,6 +119,7 @@ export function QuoteBlock({
 
 export function QuotableMessage({
   message,
+  conversationId,
   agentName,
   enabled,
   onQuote,
@@ -127,6 +129,7 @@ export function QuotableMessage({
   children,
 }: {
   message: ChatMessage;
+  conversationId?: string | undefined;
   agentName: string;
   enabled: boolean;
   onQuote: (quote: MessageQuoteInput) => void;
@@ -179,7 +182,7 @@ export function QuotableMessage({
   }, [copyState]);
   async function copy() {
     try {
-      const bridge = window.webkit?.messageHandlers?.hh;
+      const bridge = desktopBridge();
       if (bridge)
         await bridge.postMessage({
           method: 'copyText',
@@ -222,9 +225,7 @@ export function QuotableMessage({
         onContextMenu={(event) => {
           if (!enabled) return;
           event.preventDefault();
-          const image = (event.target as HTMLElement).closest<HTMLElement>(
-            '[data-image-path]',
-          )?.dataset;
+          const image = (event.target as HTMLElement).closest<HTMLElement>('[data-image-path]');
           const file = (event.target as HTMLElement).closest<HTMLElement>('[data-file-path]')
             ?.dataset.filePath;
           setFileError('');
@@ -234,8 +235,11 @@ export function QuotableMessage({
               8,
               Math.min(event.clientY, window.innerHeight - (file ? 240 : image ? 190 : 150)),
             ),
-            image: image?.imagePath
-              ? { path: image.imagePath, messageImage: image.messageImage === 'true' }
+            image: image?.dataset.imagePath
+              ? {
+                  path: image.dataset.imagePath,
+                  messageImage: image.dataset.messageImage === 'true',
+                }
               : undefined,
             file,
           });
@@ -308,13 +312,13 @@ export function QuotableMessage({
       <OverlayPresence>
         {menu && (
           <div
-            ref={contextMenu}
             data-overlay-surface
+            ref={contextMenu}
             className="message-context-menu"
             role="menu"
             style={{ left: menu.x, top: menu.y }}
           >
-            {menu.file && window.webkit?.messageHandlers?.hh && (
+            {menu.file && (desktopBridge() || installedWindows()) && (
               <>
                 {(
                   [
@@ -327,8 +331,8 @@ export function QuotableMessage({
                     type="button"
                     role="menuitem"
                     onClick={() => {
-                      void attachmentRequest(method, { path: menu.file }).catch(() =>
-                        setFileError(t('desktop.quotes.openFailed')),
+                      void attachmentRequest(method, { path: menu.file, conversationId }).catch(
+                        () => setFileError(t('desktop.quotes.openFailed')),
                       );
                       setMenu(undefined);
                     }}
@@ -339,7 +343,7 @@ export function QuotableMessage({
                 ))}
               </>
             )}
-            {(menu.file || menu.image) && onAddFile && window.webkit?.messageHandlers?.hh && (
+            {(menu.file || menu.image) && onAddFile && (desktopBridge() || windowsHost()) && (
               <button
                 type="button"
                 role="menuitem"
@@ -369,6 +373,7 @@ export function QuotableMessage({
                     menu.image.messageImage ? 'copyMessageImage' : 'copyImage',
                     {
                       path: menu.image.path,
+                      conversationId,
                     },
                   ).then(
                     () => setCopyState('copied'),
@@ -388,10 +393,17 @@ export function QuotableMessage({
                 onClick={() => {
                   const image = menu.image;
                   if (!image) return;
-                  void attachmentRequest(
-                    image.messageImage ? 'previewMessageImage' : 'previewImage',
-                    { path: image.path },
-                  ).catch(() => setCopyState('failed'));
+                  if (windowsHost())
+                    body.current
+                      ?.querySelector<HTMLButtonElement>(
+                        `button[data-image-path="${CSS.escape(image.path)}"]`,
+                      )
+                      ?.click();
+                  else
+                    void attachmentRequest(
+                      image.messageImage ? 'previewMessageImage' : 'previewImage',
+                      { path: image.path, conversationId },
+                    ).catch(() => setCopyState('failed'));
                   setMenu(undefined);
                 }}
               >

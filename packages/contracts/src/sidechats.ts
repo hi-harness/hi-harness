@@ -4,7 +4,7 @@ import type { RuntimeKind } from './runtime.js';
 const id = z.string().min(1).max(200);
 const name = z.string().trim().min(1).max(120);
 
-/** HH folders organize conversations; they are unrelated to native projects or directories. */
+/** hi harness folders organize conversations; they are unrelated to native projects or directories. */
 export const SidechatCommandSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('folder-create'),

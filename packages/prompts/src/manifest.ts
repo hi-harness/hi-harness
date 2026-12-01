@@ -166,10 +166,24 @@ export const promptManifest = [
   },
   {
     id: 'conversation.task-board',
+    version: '1.5.2',
+    status: 'draft',
+    templatePath: 'templates/conversation/task-board.v1.5.2.md',
+    variables: ['own_total', 'own_limit', 'own', 'human_total', 'human_limit', 'human', 'goal_due'],
+  },
+  {
+    id: 'conversation.task-board',
     version: '1.5.1',
     status: 'draft',
     templatePath: 'templates/conversation/task-board.v1.5.1.md',
     variables: ['own_total', 'own_limit', 'own', 'human_total', 'human_limit', 'human', 'goal_due'],
+  },
+  {
+    id: 'conversation.task-due',
+    version: '1.6.2',
+    status: 'draft',
+    templatePath: 'templates/conversation/task-due.v1.6.2.md',
+    variables: ['tasks', 'handoff'],
   },
   {
     id: 'conversation.task-due',
@@ -405,6 +419,13 @@ export const promptManifest = [
   },
   {
     id: 'goal.delta',
+    version: '1.2.1',
+    status: 'draft',
+    templatePath: 'templates/goal/delta.v1.2.1.md',
+    variables: ['goal_title', 'goal_id', 'changes'],
+  },
+  {
+    id: 'goal.delta',
     version: '1.2.0',
     status: 'draft',
     templatePath: 'templates/goal/delta.v1.2.md',
@@ -475,6 +496,13 @@ export const promptManifest = [
     status: 'draft',
     templatePath: 'templates/conversation/goal-report.v1.2.md',
     variables: ['source', 'report'],
+  },
+  {
+    id: 'conversation.context-updated',
+    version: '1.2.1',
+    status: 'draft',
+    templatePath: 'templates/conversation/context-updated.v1.2.1.md',
+    variables: ['reason', 'sections'],
   },
   {
     id: 'conversation.context-updated',
@@ -635,6 +663,13 @@ export const promptManifest = [
   },
   {
     id: 'decision.role',
+    version: '1.1.1',
+    status: 'draft',
+    templatePath: 'templates/decision/role.v1.1.1.md',
+    variables: [],
+  },
+  {
+    id: 'decision.role',
     version: '1.1.0',
     status: 'draft',
     templatePath: 'templates/decision/role.v1.1.md',
@@ -679,9 +714,23 @@ export const promptManifest = [
 
   {
     id: 'conversation.restored',
+    version: '1.2.1',
+    status: 'draft',
+    templatePath: 'templates/conversation/restored.v1.2.1.md',
+    variables: ['file', 'history'],
+  },
+  {
+    id: 'conversation.restored',
     version: '1.2.0',
     status: 'draft',
     templatePath: 'templates/conversation/restored.v1.2.md',
+    variables: ['file', 'history'],
+  },
+  {
+    id: 'conversation.restored',
+    version: '1.1.1',
+    status: 'draft',
+    templatePath: 'templates/conversation/restored.v1.1.1.md',
     variables: ['file', 'history'],
   },
   {
@@ -696,6 +745,13 @@ export const promptManifest = [
     version: '1.2.1',
     status: 'draft',
     templatePath: 'templates/runtime/sources.v1.2.1.md',
+    variables: [],
+  },
+  {
+    id: 'memory.user',
+    version: '1.0.1',
+    status: 'draft',
+    templatePath: 'templates/memory/user.v1.0.1.md',
     variables: [],
   },
   {
@@ -777,6 +833,27 @@ export const promptManifest = [
     variables: ['evidence'],
   },
   {
+    id: 'output.mention-recheck',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/output/mention-recheck.v1.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.mention-recheck',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/output/mention-recheck.v1.1.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.review',
+    version: '1.3.1',
+    status: 'draft',
+    templatePath: 'templates/output/review.v1.3.1.md',
+    variables: ['evidence'],
+  },
+  {
     id: 'output.review',
     version: '1.3.0',
     status: 'draft',
@@ -785,9 +862,37 @@ export const promptManifest = [
   },
   {
     id: 'output.review',
+    version: '1.4.0',
+    status: 'draft',
+    templatePath: 'templates/output/review.v1.4.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.review',
     version: '1.1.0',
     status: 'draft',
     templatePath: 'templates/output/review.v1.1.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.suppression-proof',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/output/suppression-proof.v1.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.independent-actions',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/output/independent-actions.v1.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.action-window',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/output/action-window.v1.md',
     variables: ['evidence'],
   },
   {

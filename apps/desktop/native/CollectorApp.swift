@@ -247,7 +247,7 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         app.setActivationPolicy(.accessory)
         let configPath = index.flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil } ?? UserDefaults.standard.string(forKey: "desktopConfigPath")
         guard let configPath else {
-            let alert = NSAlert(); alert.messageText = DesktopLanguage.text("hh 尚未配置", "HH setup required"); alert.informativeText = DesktopLanguage.text("请先按启动说明配置本地服务，并使用 desktop 启动命令打开应用。", "Configure the local service using the setup instructions, then open HH with the desktop launch command."); alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close")); alert.runModal(); return
+            let alert = NSAlert(); alert.messageText = DesktopLanguage.text("hi harness 尚未配置", "hi harness setup required"); alert.informativeText = DesktopLanguage.text("请先按启动说明配置本地服务，并使用 desktop 启动命令打开应用。", "Configure the local service using the setup instructions, then open hi harness with the desktop launch command."); alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close")); alert.runModal(); return
         }
         let chatOnly = arguments.contains("--chat-only")
         let showUI = chatOnly || arguments.contains("--ui") || index == nil
@@ -367,7 +367,7 @@ struct Receipt: Decodable { let eventId: String; let status: String }
     static func notify() async throws {
         let center = UNUserNotificationCenter.current()
         guard try await center.requestAuthorization(options: [.alert, .sound]) else { throw CollectorError.notificationPermissionDenied }
-        let content = UNMutableNotificationContent(); content.title = "HH Collector verification"; content.body = "Synthetic notification for the local Channel acceptance test."
+        let content = UNMutableNotificationContent(); content.title = "hi harness Collector verification"; content.body = "Synthetic notification for the local Channel acceptance test."
         try await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 3, repeats: false)))
     }
 }

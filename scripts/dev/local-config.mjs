@@ -70,5 +70,5 @@ export async function prepareLocalConfig() {
     )}\n`,
     { mode: 0o600, flag: 'wx' },
   );
-  console.info('[hh] 已准备本地配置；在桌面连接页查看并授权本版本支持的来源。');
+  console.info('[hi harness] 已准备本地配置；在桌面连接页查看并授权本版本支持的来源。');
 }

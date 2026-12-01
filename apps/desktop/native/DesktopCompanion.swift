@@ -131,7 +131,7 @@ private final class CompanionSpeechPanel: NSPanel {
         guard !isClosed else { return }
         guard pet == nil else { return }
         let pet = CompanionPanel(contentRect: NSRect(origin: .zero, size: petWindowSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        pet.title = DesktopLanguage.text("HH 桌宠", "HH pet")
+        pet.title = DesktopLanguage.text("hi harness 桌宠", "hi harness pet")
         pet.isOpaque = false; pet.backgroundColor = .clear; pet.hasShadow = false
         pet.level = .floating; pet.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         pet.acceptsMouseMovedEvents = true
@@ -148,13 +148,13 @@ private final class CompanionSpeechPanel: NSPanel {
         petVisible = true
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
-        menu.addItem(withTitle: DesktopLanguage.text("打开 HH", "Open HH"), action: #selector(openHH), keyEquivalent: "")
+        menu.addItem(withTitle: DesktopLanguage.text("打开 hi harness", "Open hi harness"), action: #selector(openHH), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: DesktopLanguage.text("打开伙伴面板", "Open companion panel"), action: #selector(togglePanel), keyEquivalent: "")
         menu.addItem(withTitle: DesktopLanguage.text("管理 Pet…", "Manage pets…"), action: #selector(managePets), keyEquivalent: "")
         menu.addItem(withTitle: petVisibilityMenuTitle, action: #selector(togglePetVisibility), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: DesktopLanguage.text("退出 HH", "Quit HH"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: DesktopLanguage.text("退出 hi harness", "Quit hi harness"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         for item in menu.items where item.action != #selector(NSApplication.terminate(_:)) { item.target = self }
         status.menu = menu; statusItem = status; updateStatusItem()
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: pet, queue: .main) { [weak self] _ in
@@ -175,7 +175,7 @@ private final class CompanionSpeechPanel: NSPanel {
     private func updateStatusItem() {
         guard let button = statusItem?.button else { return }
         let count = unreadCount
-        let label = count > 0 ? DesktopLanguage.text("HH，\(count) 条未读消息", "HH, \(count) unread messages") : DesktopLanguage.text("HH，没有未读消息", "HH, no unread messages")
+        let label = count > 0 ? DesktopLanguage.text("hi harness，\(count) 条未读消息", "hi harness, \(count) unread messages") : DesktopLanguage.text("hi harness，没有未读消息", "hi harness, no unread messages")
         button.toolTip = label
         button.setAccessibilityLabel(label)
         button.image = Self.statusIcon
@@ -344,7 +344,7 @@ private final class CompanionSpeechPanel: NSPanel {
                     return keys.contains { !unseen.contains($0) }
                 }.map { $0.request.identifier }
                 let ownCount = notifications.filter { $0.request.content.userInfo["scope"] as? String == scope }.count
-                if ownCount > 0 { NSLog("HH notification store: current=%ld removed=%ld", ownCount, expired.count) }
+                if ownCount > 0 { NSLog("hi harness notification store: current=%ld removed=%ld", ownCount, expired.count) }
                 UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: expired)
             }
         }
@@ -409,11 +409,11 @@ private final class CompanionSpeechPanel: NSPanel {
     private func noticeText(_ candidates: [CompanionItem]) -> (String, String) {
         let item = candidates[0]
         if candidates.count > 1 {
-            return (item.requiresAction ? DesktopLanguage.text("有 \(candidates.count) 件事需要你处理", "\(candidates.count) items need your attention") : DesktopLanguage.text("有 \(candidates.count) 项回复已准备好", "\(candidates.count) replies are ready"), DesktopLanguage.text("打开 HH 查看全部事项。", "Open HH to view all tasks."))
+            return (item.requiresAction ? DesktopLanguage.text("有 \(candidates.count) 件事需要你处理", "\(candidates.count) items need your attention") : DesktopLanguage.text("有 \(candidates.count) 项回复已准备好", "\(candidates.count) replies are ready"), DesktopLanguage.text("打开 hi harness 查看全部事项。", "Open hi harness to view all tasks."))
         }
         if showNotificationPreviews { return (item.title, String(item.summary.prefix(160))) }
         let titles = ["approval": DesktopLanguage.text("有一项请求等待你确认", "A request needs your confirmation"), "unknown": DesktopLanguage.text("有一项执行结果需要核对", "A run result needs review"), "failed": DesktopLanguage.text("有一项请求未能完成", "A request did not complete"), "result": DesktopLanguage.text("你等待的回复已准备好", "The reply you’re waiting for is ready")]
-        return (titles[item.kind]!, DesktopLanguage.text("打开 HH 查看详情。", "Open HH for details."))
+        return (titles[item.kind]!, DesktopLanguage.text("打开 hi harness 查看详情。", "Open hi harness for details."))
     }
     // Claim is durable before presenting. A lost acknowledgement remains unknown, never retried as a new send.
     private func claimOutputs(_ items: [CompanionItem], channel: String, generation current: UUID) async -> [(CompanionItem, String?)] {
@@ -492,7 +492,7 @@ private final class CompanionSpeechPanel: NSPanel {
         let settings = await center.notificationSettings()
         guard generation == current, !isMuted, notificationsEnabled, isForeground?() != true else { return }
         guard settings.authorizationStatus == .authorized else {
-            notificationError = DesktopLanguage.text("系统通知未允许，请到系统设置 → 通知中检查当前 HH 应用。", "System notifications aren’t allowed. Check HH in System Settings → Notifications.")
+            notificationError = DesktopLanguage.text("系统通知未允许，请到系统设置 → 通知中检查当前 hi harness 应用。", "System notifications aren’t allowed. Check hi harness in System Settings → Notifications.")
             return
         }
         // Permission queries yield. Recheck reading/focus so a late answer cannot cause
@@ -546,7 +546,7 @@ private final class CompanionSpeechPanel: NSPanel {
                     let settings = await center.notificationSettings()
                     guard self.generation == current else { return }
                     if settings.authorizationStatus == .denied {
-                        self.notificationError = DesktopLanguage.text("系统通知已关闭，请到系统设置 → 通知中允许当前 HH 应用。", "System notifications are off. Allow notifications for HH in System Settings.")
+                        self.notificationError = DesktopLanguage.text("系统通知已关闭，请到系统设置 → 通知中允许当前 hi harness 应用。", "System notifications are off. Allow notifications for hi harness in System Settings.")
                         return
                     }
                     let allowed = try await center.requestAuthorization(options: [.alert])
@@ -558,10 +558,10 @@ private final class CompanionSpeechPanel: NSPanel {
                 if !self.scopeKey.isEmpty { self.defaults.set(enabled, forKey: self.scopeKey + ".enabled") }
             } catch {
                 let error = error as NSError
-                NSLog("HH notification authorization failed: %@ (%ld)", error.domain, error.code)
+                NSLog("hi harness notification authorization failed: %@ (%ld)", error.domain, error.code)
                 if self.generation == current {
                     self.notificationError = error.domain == UNErrorDomain && error.code == UNError.Code.notificationsNotAllowed.rawValue
-                        ? DesktopLanguage.text("系统未允许通知，请到系统设置 → 通知中允许当前 HH 应用。", "Allow HH notifications in System Settings → Notifications.")
+                        ? DesktopLanguage.text("系统未允许通知，请到系统设置 → 通知中允许当前 hi harness 应用。", "Allow hi harness notifications in System Settings → Notifications.")
                         : DesktopLanguage.text("暂时无法开启系统通知，请稍后重试。", "Could not enable system notifications. Try again later.")
                 }
             }
@@ -607,7 +607,7 @@ private final class CompanionSpeechPanel: NSPanel {
         if panel?.isVisible == true { dismissPanel(); return }
         if panel == nil {
             let panel = CompanionPanel(contentRect: NSRect(x: 0, y: 0, width: 352, height: 380), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            panel.title = DesktopLanguage.text("HH 桌面伙伴", "HH companion")
+            panel.title = DesktopLanguage.text("hi harness 桌面伙伴", "hi harness companion")
             panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
             panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.hidesOnDeactivate = false; panel.isMovableByWindowBackground = true
@@ -658,7 +658,7 @@ private final class CompanionSpeechPanel: NSPanel {
         speech = next
         if speechPanel == nil {
             let bubble = CompanionSpeechPanel(contentRect: NSRect(x: 0, y: 0, width: 248, height: 148), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            bubble.title = DesktopLanguage.text("HH 桌宠提醒", "HH pet reminder")
+            bubble.title = DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder")
             bubble.isOpaque = false; bubble.backgroundColor = .clear; bubble.hasShadow = false
             bubble.level = .floating; bubble.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             bubble.hidesOnDeactivate = false

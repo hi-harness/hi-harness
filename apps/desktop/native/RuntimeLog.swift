@@ -78,7 +78,7 @@ final class RuntimeLog: @unchecked Sendable {
             if count < 0 {
                 if errno == EINTR { continue }
                 if errno != EAGAIN {
-                    NSLog("HH runtime log pipe read failed: %@", runtimeLogError().localizedDescription)
+                    NSLog("hi harness runtime log pipe read failed: %@", runtimeLogError().localizedDescription)
                     source.cancel()
                 }
                 return
@@ -89,7 +89,7 @@ final class RuntimeLog: @unchecked Sendable {
             } catch {
                 // Keep draining on disk failure so logging cannot break the running service.
                 if !reportedWriteError {
-                    NSLog("HH runtime log write failed: %@", error.localizedDescription)
+                    NSLog("hi harness runtime log write failed: %@", error.localizedDescription)
                     reportedWriteError = true
                 }
             }

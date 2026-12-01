@@ -1843,7 +1843,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         }
         const view = await requireConversation(state, input.conversationId);
         if (view.purpose !== 'history' || view.sidechatOrigin !== 'hh')
-          throw new ApplicationError('not_found', 'HH sidechat not found');
+          throw new ApplicationError('not_found', 'hi harness sidechat not found');
         if (input.action === 'rename') view.title = input.name;
         if (input.action === 'move') {
           if (input.folderId) {
@@ -2872,6 +2872,20 @@ export function createConversationService(deps: ConversationDependencies): Conve
           await change(state, { type: 'message.updated', message: structuredClone(message) });
           return message;
         });
+      });
+    },
+    findExternalMessage(context, conversationId, messageKey) {
+      return transaction(context, async (state) => {
+        await requireConversation(state, conversationId);
+        const entry = await state.get(
+          'conversation-external',
+          digest([conversationId, messageKey]),
+        );
+        if (!entry) return null;
+        const message = await state.message(conversationId, entry.messageId);
+        if (!message)
+          throw new ApplicationError('unavailable', 'External message record incomplete');
+        return { messageId: message.messageId, createdAt: message.createdAt };
       });
     },
     appendExternalMessage(context, input) {

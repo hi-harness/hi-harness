@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process';
 import { watch, watchFile, unwatchFile } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { parseEnv } from 'node:util';
 import { findWorkspaces, root } from './workspaces.mjs';
+import { distributionRoot } from './distribution.mjs';
 import { resolveServicePaths, resolveIngestionDataRoot } from '@hh/runtime-service/config-paths';
 
 export function startProcess(command, args, options = {}) {
@@ -13,6 +14,15 @@ export function startProcess(command, args, options = {}) {
     child.once('exit', (code, signal) => resolve({ code, signal }));
   });
   void exited.catch(() => {});
+  if (process.platform === 'win32' && child.channel) {
+    return {
+      child,
+      exited,
+      stop: () => {
+        if (child.connected) child.disconnect();
+      },
+    };
+  }
   return { child, exited };
 }
 
@@ -117,6 +127,36 @@ export function createRestartLoop({
     },
   };
 }
+
+export async function buildRuntime(directory) {
+  if (!(await runCommand(process.execPath, ['scripts/build/harness-adapter.mjs', '--compile'])))
+    return false;
+  if (
+    !(await runCommand(process.execPath, [
+      join(root, 'node_modules/typescript/bin/tsc'),
+      '--build',
+      directory,
+    ]))
+  )
+    return false;
+  return runCommand(process.execPath, ['scripts/build/copy-assets.mjs']);
+}
+
+const edition = JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8'));
+const presentationFiles = new Set(
+  [edition.hhDesktopPresentation, edition.hhDesktopMessages]
+    .filter(Boolean)
+    .map((file) => resolve(distributionRoot, file)),
+);
+const rendererDirectories = [join(root, 'apps/desktop'), distributionRoot].map(
+  (directory) => join(directory, 'src', 'renderer') + sep,
+);
+export const runtimeSource = (file) =>
+  !presentationFiles.has(file) &&
+  !rendererDirectories.some((directory) => file.startsWith(directory)) &&
+  /\/(?:src\/.*\.(?:ts|tsx|js|json)|(?:templates|ui)\/.*|(?:package|tsconfig)\.json)$/.test(
+    file.split(sep).join('/'),
+  );
 
 export function watchSources(directories, changed, accept = () => true) {
   const watchers = directories.map((directory) =>
@@ -242,4 +282,11 @@ export function handleShutdown(close) {
   // the coordinator before it can close its children (including the macOS app).
   process.on('SIGINT', stop);
   process.on('SIGTERM', stop);
+  if (process.platform === 'win32' && process.send) {
+    if (!process.connected) stop();
+    else {
+      process.once('disconnect', stop);
+      process.channel?.unref();
+    }
+  }
 }

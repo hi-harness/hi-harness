@@ -835,6 +835,19 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         };
       });
     },
+    async readOutputReplies(context, event, messageId, signal) {
+      const { connection_id: id, plugin_id: pluginId } = event.client.detail;
+      if (
+        typeof id !== 'string' ||
+        !permitted(context, id) ||
+        !pluginId ||
+        registrations.get(id)?.manifest.id !== pluginId
+      )
+        return null;
+      const entry = requireActive(context, id);
+      const read = entry.adapter.readOutputReplies?.bind(entry.adapter);
+      return read ? interactive(context, entry, () => read(event, messageId, signal)) : null;
+    },
     async invokeTool(context, name, input) {
       if (!input || typeof input !== 'object' || Array.isArray(input))
         throw new ChannelError('invalid_input');
@@ -851,6 +864,9 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     },
     async request(context, id, method, path, input) {
       if (!registrations.has(id) || !permitted(context, id)) throw new ChannelError('unauthorized');
+      const management = deps.channels.find((entry) => entry.connectionId === id)?.managementHttp;
+      if (method === 'POST' && management?.path === path)
+        return management.handle({ ...input, context });
       const entry = active.get(key(context, id));
       if (method === 'GET' && entry?.adapter.queryHttp) {
         requireActive(context, id);

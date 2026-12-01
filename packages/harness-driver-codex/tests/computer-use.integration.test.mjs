@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, writeFile, chmod, rm } from 'node:fs/promises';
+import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { Harness } from '@hh/harness-adapter';
 import { CodexDriver } from '@hh/harness-driver-codex';
@@ -10,8 +10,7 @@ async function fixture(t, computerUseAllowed) {
   const command = root + '/codex.mjs';
   await writeFile(
     command,
-    `#!${process.execPath}
-import {createInterface} from 'node:readline';
+    `import {createInterface} from 'node:readline';
 const send=m=>process.stdout.write(JSON.stringify(m)+'\\n');
 let turn=0, call=0, answers=[];
 const notify=(method,params)=>send({method,params:{threadId:'thread',turnId:'turn-'+turn,...params}});
@@ -40,10 +39,10 @@ createInterface({input:process.stdin}).on('line',line=>{
 });
 `,
   );
-  await chmod(command, 0o700);
   const harness = new Harness(
     new CodexDriver({
-      command,
+      command: process.execPath,
+      commandArgs: [command],
       cwd: root,
       timeoutMs: 2000,
       computerUseAllowed,

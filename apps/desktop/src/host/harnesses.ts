@@ -2,7 +2,7 @@ import { selectedHarnesses } from '@hh/harness-adapter';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createServer, type AddressInfo } from 'node:net';
-import { dirname, join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { dataScopeKey, type DataScope } from '@hh/contracts';
@@ -125,6 +125,13 @@ export function createDesktopHarnesses(directory: string, resources: string) {
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       HOME: root,
+      ...(process.platform === 'win32'
+        ? {
+            USERPROFILE: root,
+            APPDATA: join(root, 'AppData/Roaming'),
+            LOCALAPPDATA: join(root, 'AppData/Local'),
+          }
+        : {}),
       HH_RUNTIME_CONNECTION_FILE: connection,
     };
     let profile: Parameters<Control['register']>[0];
@@ -243,7 +250,10 @@ export function createDesktopHarnesses(directory: string, resources: string) {
     try {
       child = spawn(command, [...args, ...runtime.args], {
         cwd: runtime.workspace,
-        env: { ...runtime.env, PATH: dirname(command) + ':' + (runtime.env.PATH ?? '') },
+        env: {
+          ...runtime.env,
+          PATH: [dirname(command), process.env.PATH].filter(Boolean).join(delimiter),
+        },
         stdio: ['ignore', output.fd, output.fd],
       });
       child.on('error', () => {});

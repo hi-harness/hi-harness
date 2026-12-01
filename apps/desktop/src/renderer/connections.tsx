@@ -2,6 +2,7 @@ export { useChannelAuthorization } from './channel-authorization.js';
 import { connectionFailure as failure, useChannelAuthorization } from './channel-authorization.js';
 import { presentation, hasSetup, setupHost } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
+import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
 import { ConnectionFailure, ConnectionProgress } from './connection-progress.js';
 import { desktopLanguage, t } from './locale.js';
@@ -9,7 +10,11 @@ import { useDingTalkConnection, type DingTalkStatusCache } from './dingtalk-conn
 import { SettingsListCount } from './settings.js';
 import { SettingsListRow } from './settings-list-row.js';
 import { ComputerUseAccessPanel } from './computer-use-access.js';
-import { EgoLiteInstall, type EgoLiteStatusCache } from './ego-lite-install.js';
+import {
+  EgoLiteInstall,
+  WindowsEgoLiteNotice,
+  type EgoLiteStatusCache,
+} from './ego-lite-install.js';
 import { useEffect, useRef, useState } from 'react';
 import type {
   AccountSessionView,
@@ -25,6 +30,7 @@ import { NotificationApplicationList } from './notification-subscriptions.js';
 import {
   nativeDesktop,
   notificationStatus,
+  notificationSourcePicker,
   openNotificationPermissions,
   type DesktopStatus,
 } from './native-channels.js';
@@ -39,7 +45,7 @@ export function useConnectorCliStatus(accountId: string | undefined) {
   useEffect(() => {
     let active = true;
     setStatus(undefined);
-    const bridge = window.webkit?.messageHandlers?.hh;
+    const bridge = desktopBridge();
     if (!bridge || !accountId) return;
     void bridge
       .postMessage({
@@ -149,6 +155,17 @@ export function ConnectionsPanel({
         }));
         setItems(cache.items);
         if (
+          installedWindows() &&
+          catalog.some((item) => item.pluginId === 'windows-notifications')
+        ) {
+          const status = JSON.parse(
+            (await windowsRequest('windowsNotificationStatus', desktopIdentity() ?? ''))!,
+          );
+          if (stopped) return;
+          cache.device = { state: status.state, selectedApplications: status.count };
+          setDevice(cache.device);
+        }
+        if (
           nativeDesktop &&
           catalog.some((item) => item.presentation.deviceCapability === 'system-notifications')
         ) {
@@ -177,7 +194,10 @@ export function ConnectionsPanel({
       clearTimeout(timer);
     };
   }, [authorization.version, authorization.busyId, authorization.authorizing, revision, cache]);
-  const visibleItems = items?.filter((item) => nativeDesktop || item.pluginId !== 'dingtalk');
+  const windows = Boolean(windowsHost());
+  const visibleItems = items?.filter(
+    (item) => nativeDesktop || windows || item.pluginId !== 'dingtalk',
+  );
   const dingTalk = useDingTalkConnection(
     cache,
     Boolean(visibleItems?.some((item) => item.pluginId === 'dingtalk')),
@@ -208,6 +228,8 @@ export function ConnectionsPanel({
     plugins,
     desktopLanguage(),
   );
+  const picker = notificationSourcePicker();
+  const windowsDevice = (item: ChannelConnectionView) => item.pluginId === picker?.pluginId;
   const localDevice = (item: ChannelConnectionView) =>
     nativeDesktop && item.presentation.deviceCapability === 'system-notifications';
   const needsPermission = (item: ChannelConnectionView) =>
@@ -216,13 +238,16 @@ export function ConnectionsPanel({
     (item.pluginId === 'dingtalk' ? dingTalk.state : item.state) === 'connected';
   const connected = (item: ChannelConnectionView) =>
     signedIn(item) &&
-    (!localDevice(item) || (device?.state === 'ready' && device.selectedApplications > 0));
+    (!(localDevice(item) || windowsDevice(item)) ||
+      (device?.state === 'ready' && device.selectedApplications > 0));
+  const canDisconnect =
+    selected && (windowsDevice(selected) ? signedIn(selected) : connected(selected));
   const label = (item: ChannelConnectionView) => {
     if (item.pluginId === 'dingtalk') return dingTalk.statusLabel;
     if (authorization.busyId === item.connectionId) return t('settings.connections.connecting');
     if (authorization.continueId === item.connectionId && !signedIn(item))
       return t('settings.connections.continueAuthorization');
-    if (localDevice(item)) {
+    if (localDevice(item) || (windowsDevice(item) && signedIn(item))) {
       if (deviceState === 'unsupported') return t('settings.connections.unsupported');
       if (deviceState === 'permission') return t('settings.connections.permissionCheckNeeded');
       if (deviceState === 'unknown') return t('settings.connections.checking');
@@ -246,7 +271,7 @@ export function ConnectionsPanel({
         await dingTalk.runAction('dingtalkConnect');
       return;
     }
-    if (item.presentation.deviceCapability) {
+    if (item.presentation.deviceCapability && !windowsDevice(item)) {
       if (!nativeDesktop || deviceState === 'unsupported' || deviceState === 'unknown') return;
       if (needsPermission(item)) {
         await openNotificationPermissions();
@@ -320,6 +345,7 @@ export function ConnectionsPanel({
         (item.pluginId === 'dingtalk' && ['connecting', 'checking'].includes(dingTalk.state)) ||
         Boolean(authorization.busyId) ||
         (Boolean(item.presentation.deviceCapability) &&
+          !windowsDevice(item) &&
           (!nativeDesktop || deviceState === 'unsupported' || deviceState === 'unknown'))
       }
       onClick={() => void connect(item).catch((error) => setError(failure(error)))}
@@ -345,7 +371,7 @@ export function ConnectionsPanel({
       {!items && !error && (
         <p className="page-description">{t('settings.connections.loadingConnectionStatus')}</p>
       )}
-      {visibleItems?.length === 0 && !nativeDesktop && (
+      {visibleItems?.length === 0 && !nativeDesktop && !windowsHost() && (
         <p className="page-description">{t('settings.connections.noAppsAreAvailableTo')}</p>
       )}
       <div>
@@ -377,7 +403,8 @@ export function ConnectionsPanel({
             }}
           />
         ))}
-        {nativeDesktop && <EgoLiteInstall cache={cache} />}
+        {(nativeDesktop || installedWindows()) && <EgoLiteInstall cache={cache} />}
+        {windowsHost() && !installedWindows() && <WindowsEgoLiteNotice />}
       </div>
       <ComputerUseAccessPanel />
       <OverlayPresence>
@@ -461,6 +488,30 @@ export function ConnectionsPanel({
                 }
               >
                 <p>{selected.presentation.summary}</p>
+                {picker && selected.pluginId === picker.pluginId && signedIn(selected) && (
+                  <section>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void picker
+                          .open()
+                          .then(() => setRevision((value) => value + 1))
+                          .catch(() =>
+                            setError(t('settings.connections.couldNotLoadConnectionStatus')),
+                          );
+                      }}
+                    >
+                      {t('settings.windowsNotifications.sources')}
+                    </button>
+                    <p role="status">
+                      {device?.state === 'permission'
+                        ? t('settings.windowsNotifications.permission')
+                        : t('settings.windowsNotifications.selected', {
+                            count: device?.selectedApplications ?? 0,
+                          })}
+                    </p>
+                  </section>
+                )}
                 {localDevice(selected) && (
                   <NotificationApplicationList
                     onSaved={(count) => {
@@ -639,9 +690,11 @@ export function ConnectionsPanel({
                     ))}
                   </section>
                 )}
-                {selected.presentation.deviceCapability && !nativeDesktop && (
-                  <p>{t('settings.connections.manageLocalNotificationPermissionsIn')}</p>
-                )}
+                {selected.presentation.deviceCapability &&
+                  !nativeDesktop &&
+                  !windowsDevice(selected) && (
+                    <p>{t('settings.connections.manageLocalNotificationPermissionsIn')}</p>
+                  )}
                 {localDevice(selected) && deviceState === 'unsupported' && (
                   <p role="status">{t('settings.connections.thisSystemUsesAnUnsupported')}</p>
                 )}
@@ -697,7 +750,7 @@ export function ConnectionsPanel({
                 >
                   {t('settings.dingtalk.addAccount')}
                 </button>
-              ) : confirmDisconnect && connected(selected) ? (
+              ) : confirmDisconnect && canDisconnect ? (
                 <div>
                   <p>
                     {confirmDisconnect === 'revoke'
@@ -720,7 +773,7 @@ export function ConnectionsPanel({
                     </button>
                   </div>
                 </div>
-              ) : connected(selected) ? (
+              ) : canDisconnect ? (
                 <button
                   onClick={() => setConfirmDisconnect('disconnect')}
                   disabled={busy || Boolean(authorization.busyId)}

@@ -1,11 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
+  buildRuntime,
   createRestartLoop,
   dependencyDirectories,
   devSettings,
   handleShutdown,
   runCommand,
+  runtimeSource,
   startProcess,
   watchFiles,
   watchSources,
@@ -39,11 +41,11 @@ async function watchedPackages() {
     ...drivers.map((kind) => '@hh/harness-driver-' + kind),
   );
 }
-const runtimeSource = (file) =>
-  /\/(?:src\/.*\.(?:ts|tsx|js|json)|(?:templates|ui)\/.*|(?:package|tsconfig)\.json)$/.test(file);
 const loop = createRestartLoop({
   log,
-  onExit: (result) => process.send?.({ event: 'runtime.dev.exited', ...result }),
+  onExit: (result) => {
+    if (process.connected) process.send?.({ event: 'runtime.dev.exited', ...result });
+  },
   async build() {
     // Re-read .env/hh.json on every cycle, including changes to referenced paths.
     // Keep the previous watch set if the configuration is temporarily invalid.
@@ -63,21 +65,18 @@ const loop = createRestartLoop({
       !(await runCommand(process.execPath, [tsc, '--build', '--clean', distribution.directory]))
     )
       return false;
-    if (!(await runCommand(process.execPath, ['scripts/build/harness-adapter.mjs', '--compile'])))
-      return false;
-    if (!(await runCommand(process.execPath, [tsc, '--build', distribution.directory])))
-      return false;
-    if (!(await runCommand(process.execPath, ['scripts/build/copy-assets.mjs']))) return false;
+    if (!(await buildRuntime(distribution.directory))) return false;
     initialBuild = false;
     return true;
   },
   start() {
-    process.send?.({ event: 'runtime.dev.starting' });
+    if (process.connected) process.send?.({ event: 'runtime.dev.starting' });
     log('启动 Runtime Service；修改源码、Prompt 或配置后自动重启。');
-    return startProcess(process.execPath, [
-      '--enable-source-maps',
-      join(distribution.directory, 'dist/runtime.js'),
-    ]);
+    return startProcess(
+      process.execPath,
+      ['--enable-source-maps', join(distribution.directory, 'dist/runtime.js')],
+      process.platform === 'win32' ? { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] } : {},
+    );
   },
 });
 // Install baseline watches even if the first configuration is malformed.

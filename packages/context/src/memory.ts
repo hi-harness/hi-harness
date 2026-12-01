@@ -10,7 +10,7 @@ import {
 import { createPromptService } from '@hh/prompts';
 import { ApplicationError, type AgentDefinition } from '@hh/contracts';
 
-/** Main-chat memory files in the PA workspace: Hi's persona and what Hi knows about the user. */
+/** Main-chat memory files in the PA workspace: hi bot's persona and what hi bot knows about the user. */
 export const memoryFiles = { agent: 'AGENT.md', user: 'USER.md' } as const;
 export type MemoryFile = keyof typeof memoryFiles;
 /** Injected into every main-chat Run; keep them short. */

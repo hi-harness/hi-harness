@@ -520,17 +520,17 @@
           </h2>
           <p data-lang="zh">
             业务服务从包根导入 <code>Harness</code>；接入原生 Harness 的开发者使用
-            <a data-peer href="driver-api.html">Driver 协议页</a>。Adapter 不依赖 HH
-            Runtime，可以在其他服务中独立使用。HH 的业务调用方从已授权 Profile 获取实例，
+            <a data-peer href="driver-api.html">Driver 协议页</a>。Adapter 不依赖 hi harness
+            Runtime，可以在其他服务中独立使用。hi harness 的业务调用方从已授权 Profile 获取实例，
             其他服务可通过已构建的 Adapter 创建自己的 Harness 实例。构建从所选 Driver
             生成配置类型，供业务方从 <code>@hh/harness-adapter/harness/&lt;kind&gt;</code> 导入。
           </p>
           <p data-lang="en">
             Business services import <code>Harness</code> from the package root. Implementers of a
             native Harness use the <a data-peer href="driver-api.html">Driver protocol</a>. The
-            Adapter is independent of the HH Runtime. HH consumers obtain the instance through an
-            authorized Profile. Other services create their own Harness through the configured
-            Adapter. The build exposes each selected Driver’s configuration types at
+            Adapter is independent of the hi harness Runtime. hi harness consumers obtain the
+            instance through an authorized Profile. Other services create their own Harness through
+            the configured Adapter. The build exposes each selected Driver’s configuration types at
             <code>@hh/harness-adapter/harness/&lt;kind&gt;</code>.
           </p>
           <pre><code>import { createHarness } from '@hh/harness-adapter';
@@ -596,12 +596,13 @@ try {
             </table>
           </div>
           <p data-lang="zh">
-            Session receipt 是 Adapter 管理的原生会话句柄，不是 HH 产品会话。Runtime 的
+            Session receipt 是 Adapter 管理的原生会话句柄，不是 hi harness 产品会话。Runtime 的
             bindConversation 只建立业务关联，不恢复原生上下文，也不启动执行。
           </p>
           <p data-lang="en">
-            A Session receipt is an Adapter-managed native handle, not an HH product conversation. A
-            Runtime business binding does not restore native context or start execution.
+            A Session receipt is an Adapter-managed native handle, not a hi harness product
+            conversation. A Runtime business binding does not restore native context or start
+            execution.
           </p>
         </section>
         <section class="doc-section" id="availability">
@@ -780,15 +781,15 @@ await adapter.readReference(nativeId) → HistoryReferenceContent</code></pre>
               项，保留不透明游标；读取收集全部用户 / 助手消息，并返回原有“用户：/ 助手：”文本
               content。结果包含 id、title、可选 cwd / projectId / updatedAt（ISO）与 metadata
               原生来源事实。Runtime 在输出列表或详情前按 metadata 执行产品来源和权限过滤；Adapter
-              不内置 HH 来源规则。没有创建、恢复或运行原生会话的副作用。
+              不内置 hi harness 来源规则。没有创建、恢复或运行原生会话的副作用。
             </p>
             <p data-lang="en">
               References reuse history.search / history.read. Search defaults to 10 items and
               preserves opaque cursors. Reads collect every user/assistant page and return the
               existing Chinese role-labelled content string. Results contain id, title, optional cwd
               / projectId / updatedAt (ISO), and native provenance metadata. Runtime filters product
-              sources and permissions before exposing lists or details. Adapter embeds no
-              HH-specific source rules and never creates, resumes or runs a conversation here.
+              sources and permissions before exposing lists or details. Adapter embeds no hi
+              harness-specific source rules and never creates, resumes or runs a conversation here.
             </p>
           </div>
           <pre><code>const page = await adapter.searchHistory({ query: &#x27;Design&#x27;, limit: 20 });
@@ -809,13 +810,13 @@ for (const item of page.items) {
             </p>
           </div>
           <p data-lang="zh">
-            HH 旁聊列表与标题由产品 Conversations 管理；Adapter / Driver
+            hi harness 旁聊列表与标题由产品 Conversations 管理；Adapter / Driver
             历史接口只读取已绑定会话的原生消息，不负责导入产品旁聊或同步其文件夹。
           </p>
           <p data-lang="en">
-            Conversations owns the HH sidechat list and titles. Adapter / Driver history APIs read
-            native messages for bound sessions; they do not import product chats or synchronize
-            folders.
+            Conversations owns the hi harness sidechat list and titles. Adapter / Driver history
+            APIs read native messages for bound sessions; they do not import product chats or
+            synchronize folders.
           </p>
         </section>
         <section class="doc-section" id="workspace">

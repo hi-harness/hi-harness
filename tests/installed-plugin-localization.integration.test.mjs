@@ -1,7 +1,7 @@
+import { testDirectory } from './support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { composePluginUi, localizePluginDisplay } from '../packages/plugin-sdk/dist/browser.js';
@@ -19,8 +19,7 @@ const manifest = {
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'hh-plugin-loader-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await testDirectory('hh-plugin-loader-');
   await mkdir(join(root, 'ui'));
   const text = 'export function mount() {}';
   await writeFile(join(root, 'ui', 'index.js'), text);

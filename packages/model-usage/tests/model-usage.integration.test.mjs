@@ -1,3 +1,4 @@
+import { testDirectory } from '../../../tests/support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -132,8 +133,7 @@ test('tenant/account/agent isolation and local calendar boundaries are applied b
 });
 
 test('v29 migration preserves historical counts and marks their unsupported source unknown', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'hh-usage-source-upgrade-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await testDirectory('hh-usage-source-upgrade-');
   let storage = await openSqliteStorage({ dataRoot: root });
   const path = storage.databasePath;
   const usage = createModelUsageService({

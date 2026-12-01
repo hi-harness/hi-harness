@@ -9,7 +9,7 @@ import type {
 import type { BridgeConnection, ExtensionBridge } from '@hh/harness-adapter/driver';
 
 export interface OpenCodeOptions {
-  /** Registers HH-owned providers on a host-owned server; credentials use native auth storage. */
+  /** Registers hi harness-owned providers on a host-owned server; credentials use native auth storage. */
   customModels?: readonly CustomModel[];
   /** Host-owned OpenCode server; authentication remains host supplied. */
   baseUrl: string;

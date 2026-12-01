@@ -182,7 +182,7 @@ export function AccountGate({
     }
     const verify = () => void check(false, true);
     const focus = () => void check();
-    // A feature can reject its own authorization while the HH account is still signed in.
+    // A feature can reject its own authorization while the hi harness account is still signed in.
     window.addEventListener('hh-session-expired', verify);
     window.addEventListener('hh-verify-provider-session', verify);
     window.addEventListener('focus', focus);

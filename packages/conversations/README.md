@@ -58,7 +58,7 @@ Run 正文（run、session、events）存于 conversation-run-details，原生�
 
 会话历史与回复投影只提交成功 Run 的最终回答；人工、事件和会话任务触发的回答均保留在所属会话，过程文本保留在 Run 详情。Goal 的最终回答不自动通知主聊，主聊通知由 goals_notify 单独发出。核对恢复的完整回答先持久化，再结清 Run；重复核对不会追加第二条回复或重复过程事件。
 
-旁聊快照合并原生历史时，按角色和原生 Run 标识去重，匹配到 HH 执行记录的原生消息携带对应 Run 标识，供桌面打开执行详情。
+旁聊快照合并原生历史时，按角色和原生 Run 标识去重，匹配到 hi harness 执行记录的原生消息携带对应 Run 标识，供桌面打开执行详情。
 
 快照补齐旧 Run 的最终回答时使用其完成时间，与已有消息按时间稳定排列；不会把旧回答追加到最新回复之后，同一时间保留原有顺序。
 
@@ -122,7 +122,7 @@ ConversationRun 的 starting 保留排队接纳与原生开始的区别；业务
 异常 scene 为字符串，按阶段标识 conversation.initialize / prepare / dispatch / reconcile / schedule / steer、tool.execute 或 runtime.execute，不限制调用方扩展其他场景。
 
 执行失败告警保留会话、产品 Run、原生会话和原生 Run 标识，并通过 Error cause 传递 原生回执中已脱敏的 failureDetails。原生错误缺失时只保留分类与定位信息，不推测原因；重试中、恢复成功和取消不触发失败告警。
-HH 的 Codex 会话使用 RuntimeHost 提供的默认 `auto`（替我审批），Main 与 Goal、人工与后台触发共用该默认值。用户已保存的 `ask`/`auto`/`full` 优先，其次是可信 Context 的显式 permission；未选择时才采用 Profile 的 defaultPermission，清除会话覆盖后恢复默认。生效值随请求冻结并投影到 ChatSnapshot，已接纳的执行不被修改。Profile 显式配置 `approvalPolicy=never` 时，Host 不提供默认覆盖，保留原生策略；界面显示“执行器配置”，不冒充 ask/auto/full。`auto` 将可审查的请求交给原生自动审批，保留 Profile 的 sandbox；它不等于只读沙箱，来源查阅的只读业务规则由产品指令约束。可在空闲会话中选择 `ask` 回到人工审批。
+hi harness 的 Codex 会话使用 RuntimeHost 提供的默认 `auto`（替我审批），Main 与 Goal、人工与后台触发共用该默认值。用户已保存的 `ask`/`auto`/`full` 优先，其次是可信 Context 的显式 permission；未选择时才采用 Profile 的 defaultPermission，清除会话覆盖后恢复默认。生效值随请求冻结并投影到 ChatSnapshot，已接纳的执行不被修改。Profile 显式配置 `approvalPolicy=never` 时，Host 不提供默认覆盖，保留原生策略；界面显示“执行器配置”，不冒充 ask/auto/full。`auto` 将可审查的请求交给原生自动审批，保留 Profile 的 sandbox；它不等于只读沙箱，来源查阅的只读业务规则由产品指令约束。可在空闲会话中选择 `ask` 回到人工审批。
 
 消息可保存 references 展示元数据（来源、标题、图标和引用 ID），与正文/展示文案一起参与幂等核对并投影到历史；可选 sourceUrl 按用户要求保留原始分享链接，仅供复制，不注入模型材料；不包含快照路径或正文。
 
@@ -140,21 +140,21 @@ followupDraftIds 与可压缩的动态上下文基线分离：候选草稿随 Ru
 
 `onQuery(context, query)` 在首次持久接纳输入后异步通知，覆盖 deliver、send 与显式 steer；重复消息不再通知，模型重试不新增计数。卡片提交、原生问答及空闲会话的 wake=next 材料不计入。用户输入优先使用 displayText，否则使用 text；后台输入使用本次消息正文，事件正文由宿主从原始批次补齐。所有来源均只传前 500 个 Unicode 码点。queryId 使用持久消息 ID，保留输入自身来源及事件批次标识，运行中的追问不沿用原 Run 来源。观察器失败不改变业务结果；通知为尽力而为，不承诺崩溃恢复后补报。
 
-chat.append / steer 接收当前会话的可选 quote，整条引用从授权后的历史读取，选区使用显式选中文字。服务端与桌面端共用消息引用资格判断，尚未完成的当前轮回复不可引用，已有 Codex 历史回复无需绑定 HH Run 即可引用。引用冻结后经版本化 Prompt 与新正文进入既有交付链，quote / displayText 沿消息账本保存，旁聊合并原生历史时也沿用已保存的正文与引用。幂等身份包含引用，旧键换引用拒绝；未知结果不重发。
+chat.append / steer 接收当前会话的可选 quote，整条引用从授权后的历史读取，选区使用显式选中文字。服务端与桌面端共用消息引用资格判断，尚未完成的当前轮回复不可引用，已有 Codex 历史回复无需绑定 hi harness Run 即可引用。引用冻结后经版本化 Prompt 与新正文进入既有交付链，quote / displayText 沿消息账本保存，旁聊合并原生历史时也沿用已保存的正文与引用。幂等身份包含引用，旧键换引用拒绝；未知结果不重发。
 
 内部回执可用空 displayText 隐去 ChatSnapshot 中的气泡；完整正文仍留在会话账本与模型输入，不影响唤醒、来源和去重。非空 displayText 仍提供展示文案。
 
 目标页面变更提醒由发送方显式设置 displayText=""，与其它内部回执共用隐藏约定；system/platform 仅表示消息来源，空闲暂存或活动 Run 的 steer 均不自动决定可见性。聊天投影不按来源标识或 system-reminder 正文过滤。旧记录未设置空 displayText 时仍按原展示规则读取，不批量重写历史。
 
-旁聊列表只读取 HH 创建的会话，不导入或同步原生历史列表。已绑定的 Codex 旁聊在同一 provider 上续用原线程。切换 provider 时，下一轮从当前绑定线程 fork，保留原线程的消息并将新线程绑定到同一旁聊。HH 只派发本轮输入。用户调整的权限从下一轮生效。检测到外部写入者时暂停输入，释放后恢复。
+旁聊列表只读取 hi harness 创建的会话，不导入或同步原生历史列表。已绑定的 Codex 旁聊在同一 provider 上续用原线程。切换 provider 时，下一轮从当前绑定线程 fork，保留原线程的消息并将新线程绑定到同一旁聊。hi harness 只派发本轮输入。用户调整的权限从下一轮生效。检测到外部写入者时暂停输入，释放后恢复。
 
-Pi 旁聊复用同一 history 草稿、原生绑定与消息账本。新草稿优先保存当前 PA 在同一 Pi Profile 上已选择的可用模型，否则使用既有默认模型；之后各旁聊独立选模，不改变 Main/Goal。缺少模型时保留草稿，等待用户选择。旁聊保留 nativeInstruction/systemContext 的产品注入，不附加 Main/Goal 职责或 HH 工具；新建 Pi 或 Codex 旁聊时，复制当前助手为同一执行器保存的权限。之后在旁聊里改动只对这一条的后续轮次生效。没有显式选择时，Pi 默认询问，Codex 沿用原生设置。
+Pi 旁聊复用同一 history 草稿、原生绑定与消息账本。新草稿优先保存当前 PA 在同一 Pi Profile 上已选择的可用模型，否则使用既有默认模型；之后各旁聊独立选模，不改变 Main/Goal。缺少模型时保留草稿，等待用户选择。旁聊保留 nativeInstruction/systemContext 的产品注入，不附加 Main/Goal 职责或 hi harness 工具；新建 Pi 或 Codex 旁聊时，复制当前助手为同一执行器保存的权限。之后在旁聊里改动只对这一条的后续轮次生效。没有显式选择时，Pi 默认询问，Codex 沿用原生设置。
 
-Pi 续聊只发送本轮输入，历史和压缩上下文由原生 SessionManager 恢复；nativeRunId 与 HH 执行回执对应，合并原生消息时不重复气泡。与 Codex 一样，Pi 旁聊在已知成功、失败或取消后释放原生会话，避免上下文变化后重复 attach 活跃绑定；结果未知时仍保留原绑定。未发送草稿保存在 HH；首轮尚未向 Pi 提交就停止时可能没有原生文件，后续恢复明确报错并保留已取消消息，不自动重建或重发。
+Pi 续聊只发送本轮输入，历史和压缩上下文由原生 SessionManager 恢复；nativeRunId 与 hi harness 执行回执对应，合并原生消息时不重复气泡。与 Codex 一样，Pi 旁聊在已知成功、失败或取消后释放原生会话，避免上下文变化后重复 attach 活跃绑定；结果未知时仍保留原绑定。未发送草稿保存在 hi harness；首轮尚未向 Pi 提交就停止时可能没有原生文件，后续恢复明确报错并保留已取消消息，不自动重建或重发。
 
-ChatService.sidechats / manageSidechats 管理当前账号和 Agent 的 HH 旁聊、名称、逻辑文件夹与归档状态。不同 Runtime 的会话可进入同一文件夹；文件夹支持嵌套和移动，事务内验证父级存在及无循环。操作只写 HH 存储，不创建目录、不修改底层 Runtime 项目。删除文件夹保留直接包含的会话和子文件夹并上移一级，归档不取消执行。来源识别、迁移和接口见 [旁聊 API](../../docs/api/sidechats.md)。
+ChatService.sidechats / manageSidechats 管理当前账号和 Agent 的 hi harness 旁聊、名称、逻辑文件夹与归档状态。不同 Runtime 的会话可进入同一文件夹；文件夹支持嵌套和移动，事务内验证父级存在及无循环。操作只写 hi harness 存储，不创建目录、不修改底层 Runtime 项目。删除文件夹保留直接包含的会话和子文件夹并上移一级，归档不取消执行。来源识别、迁移和接口见 [旁聊 API](../../docs/api/sidechats.md)。
 
-新建旁聊先保存 HH 草稿及来源标记，首条消息创建并绑定原生会话。首条用户正文生成本地标题，之后保留手动名称；底层 Runtime 标题不覆盖 HH 名称。未发送草稿可跨重启保留。
+新建旁聊先保存 hi harness 草稿及来源标记，首条消息创建并绑定原生会话。首条用户正文生成本地标题，之后保留手动名称；底层 Runtime 标题不覆盖 hi harness 名称。未发送草稿可跨重启保留。
 
 旁聊使用宿主提供的 ContextPack.nativeInstruction（如记忆与事件通知）；未提供时沿用原始输入。新建和续接同一原生会话均保留该文本，聊天消息仍保存用户原文。
 

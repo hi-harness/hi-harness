@@ -1,0 +1,23 @@
+# Choose a runtime and model
+
+A runtime executes the agent and its tools. A model supplies its responses. Both need to be available before a chat can complete.
+
+## Pick a starting point
+
+| Your setup                             | First action                                                                       | Check                                            |
+| -------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------ |
+| You already use Codex on this Mac      | Select Codex in the runtime settings and check the local installation and sign-in. | A model is available to the conversation.        |
+| You want to use the included runtime   | Choose Pi and add a model service you can access.                                  | The configured model appears as a choice.        |
+| You have an OpenClaw or OpenCode setup | Configure its runtime connection before choosing it for a conversation.            | The target runtime reports that it is available. |
+
+## Add a custom model
+
+Open model settings and choose **Add model**. Enter the provider’s base URL, protocol, and exact model identifier. Use the credentials issued for that provider if required. Give the entry a recognizable display name. In the example below the display name is **Release assistant** and the model identifier is **release-assistant**. The example domain is illustrative.
+
+![Custom models shows Release assistant, its model ID, Chat Completions protocol and a sample provider address.](../assets/model/example.png)
+
+_Check the model ID and protocol on the saved row. A saved row alone does not test connectivity._
+
+## Verify the selection
+
+Select the model for the conversation. In the main chat, send “Reply with the word ready.” After a reply, continue to [Track your first goal](first-goal.md). If it stalls, check [My assistant does not reply](../troubleshooting/no-reply.md) before changing connector permissions.

@@ -51,8 +51,8 @@ test('a short write rolls back to the last complete JSON line before retry', asy
   const proto = Object.getPrototypeOf(handle);
   await handle.close();
   const write = proto.write;
-  const partial = t.mock.method(proto, 'write', function (bytes) {
-    return write.call(this, bytes.subarray(0, 3));
+  const partial = t.mock.method(proto, 'write', function (bytes, offset, length, position) {
+    return write.call(this, bytes, offset, Math.min(length, 3), position);
   });
   try {
     await assert.rejects(archive([a, b], [1, 1]), /Incomplete transcript append/);

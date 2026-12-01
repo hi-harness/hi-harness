@@ -14,6 +14,7 @@ export {
 export { readTextFile } from './read-text.js';
 export {
   canonicalWorkspaceRoot,
+  resolveWorkspaceFile,
   readWorkspaceText,
   readWorkspaceBytes,
   WorkspaceReadError,
@@ -47,6 +48,7 @@ export { readPackageAsset } from './package-asset.js';
 export {
   copyInstallPayload,
   hashLocalFile,
+  createPrivateTempDirectory,
   installPrivateDirectory,
   openPrivateAppendFile,
   withPrivateTempDirectory,

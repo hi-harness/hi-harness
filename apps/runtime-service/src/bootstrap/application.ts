@@ -37,8 +37,8 @@ import { createDesktopDiagnosticReports } from './desktop-diagnostic-reports.js'
 import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import { assembleRuntime, runtimeToken } from './runtime.js';
 import { createRuntimeModelSettings } from '@hh/runtime';
+import { createRuntimeSecretStore, prepareIsolatedCodexLogin } from '@hh/credentials';
 import { createLocalCodexInference } from '../native-inference.js';
-import { createFileSecretStore, prepareIsolatedCodexLogin } from '@hh/credentials';
 import { upgradeEventStorage } from '@hh/events';
 import {
   createScheduledConversationRouting,
@@ -570,7 +570,7 @@ async function startWithProvider(
   const modelSettings = createRuntimeModelSettings({
     storage,
     modelUsage,
-    secrets: createFileSecretStore(join(config.storage.dataRoot, 'auth', 'runtime-models.json')),
+    secrets: createRuntimeSecretStore(join(config.storage.dataRoot, 'auth', 'runtime-models.json')),
     providers: dependencies.accountModelProviders ?? [],
     async assertUnused(context, id) {
       if (!nativeRuntime) return;
@@ -853,6 +853,8 @@ async function startWithProvider(
           ...(compiler ? { context: compiler } : {}),
           goalTasks,
           ...goalHooks,
+          readOutputReplies: (context, event, id, signal) =>
+            ingestion!.channels.readOutputReplies(context, event, id, signal),
           outputChannels: (context) => plugins.outputs(context),
           scheduler: () => processing?.scheduler,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
@@ -1106,7 +1108,9 @@ async function startWithProvider(
     const decisionSettings = createDecisionModelSettings({
       modelUsage,
       storage,
-      secrets: createFileSecretStore(join(config.storage.dataRoot, 'auth', 'decision-models.json')),
+      secrets: createRuntimeSecretStore(
+        join(config.storage.dataRoot, 'auth', 'decision-models.json'),
+      ),
       installed: dependencies.installedPlugins!,
       configuration: config.plugins,
       ...(config.decision ? { defaults: config.decision } : {}),
@@ -1244,7 +1248,7 @@ async function startWithProvider(
       dependencies.desktopEmbeddingSettings && dependencies.memoryDecisionReranker;
     const generationSettings = createMemoryGenerationSettings({
       storage,
-      secrets: createFileSecretStore(
+      secrets: createRuntimeSecretStore(
         join(config.storage.dataRoot, 'auth', 'memory-generation.json'),
       ),
       ...(decisionReranker

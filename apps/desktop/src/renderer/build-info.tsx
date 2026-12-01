@@ -119,7 +119,11 @@ export function BuildInfo() {
                   disabled={busy}
                   onClick={() => void act('desktopDownloadUpdate')}
                 >
-                  {t('settings.version.download')}
+                  {t(
+                    update.manualWindows
+                      ? 'settings.version.windowsManual'
+                      : 'settings.version.download',
+                  )}
                 </button>
               )}
               {available && update.canInstall && (
@@ -180,7 +184,7 @@ export function BuildInfo() {
                 <span className="muted">
                   {t('settings.version.lastChecked')}{' '}
                   <time
-                    dateTime={update.checkedAt}
+                    dateTime={update.checkedAt ?? undefined}
                     title={checkedAt.toLocaleString(desktopLanguage())}
                   >
                     {checkedAt.toLocaleTimeString(desktopLanguage(), {

@@ -16,7 +16,7 @@ import UniformTypeIdentifiers
     private var storagePreview: (id: String, revision: String, logs: [DesktopStorageFile], packages: [DesktopStorageFile])?
     var onCodexAccountChange: ((String, String?, @escaping () -> Bool) async throws -> Void)?
     var onCancelCodexLogin: (() -> Void)?
-    var onChooseCodexCli: ((String) async throws -> Void)?
+    var onChooseCodexCli: ((String, Bool) async throws -> Void)?
     var onApplyEmbeddingSettings: (() async throws -> Void)?
     var onSetCodexIsolation: ((Bool) async throws -> Void)?
     var codexIsolation: Bool?
@@ -31,8 +31,9 @@ import UniformTypeIdentifiers
     var onConnectorCliStatus: ((String, String, Bool) async throws -> [String: String])?
     var checkCodexConnection = false
     var onCheckCodexHealth: (() async throws -> Bool)?
+    var onOnboardingCodexStatus: (() async throws -> [String: Any])?
     var onCheckCodexReady: (() async throws -> Bool)?
-    var onUpdateCodexCli: ((String?) async throws -> Void)?
+    var onUpdateCodexCli: ((String?, Bool) async throws -> Void)?
     var codexWarning: CodexEnvironmentIssue?
     var onFirstDesktopPaint: (() -> Void)?
     var codexCliProgress: CodexCliProgress? { didSet { publishCodexCliProgress() } }
@@ -113,7 +114,7 @@ import UniformTypeIdentifiers
             return status
         }
         guard let configuration else { return }
-        onUpdateCodexCli = { [weak self] version in
+        onUpdateCodexCli = { [weak self] version, _ in
             guard let self else { throw BridgeError(code: "unavailable") }
             self.codexCliProgress = CodexCliProgress(phase: .checking)
             defer { self.codexCliProgress = nil }
@@ -651,7 +652,7 @@ import UniformTypeIdentifiers
                 throw BridgeError(code: "invalid_request")
             }
             let revision = identity.revision
-            try await onUpdateCodexCli(method == "repairCodexCli" ? nil : version)
+            try await onUpdateCodexCli(method == "repairCodexCli" ? nil : version, input["waitForActivation"] as? Bool == true)
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return NSNull()
         case "changeCodexAccount":
@@ -666,7 +667,8 @@ import UniformTypeIdentifiers
             panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.showsHiddenFiles = true
             guard await panel.beginSheetModal(for: window) == .OK, let path = panel.url?.path else { return NSNull() }
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            try await onChooseCodexCli(path)
+            try await onChooseCodexCli(path, input["waitForActivation"] as? Bool == true)
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return NSNull()
         case "applyEmbeddingSettings":
             guard let onApplyEmbeddingSettings else { throw BridgeError(code: "unavailable") }
@@ -803,30 +805,24 @@ import UniformTypeIdentifiers
             guard try identity.current() != nil else { throw BridgeError(code: "unauthenticated") }
             guard input["identity"] as? String == identity.revision else { throw BridgeError(code: "identity_changed") }
         }
-        if let action = DingTalkConnector.Action(rawValue: method) {
+        if method == "dingtalkInstallCli" || method == "dingtalkCancelInstall" {
             let revision = identity.revision
-            guard let session = try await request("/v1/auth/session") as? [String: Any],
-                  let account = session["account"] as? [String: Any], let tenant = account["tenantId"] as? String,
-                  let accountId = account["accountId"] as? String, let agent = session["agent"] as? [String: Any],
-                  let agentId = agent["agentId"] as? String else { throw BridgeError(code: "invalid_response") }
-            guard identity.revision == revision else { throw BridgeError(code: "identity_changed") }
-            let scope = try dingTalk.session(tenant: tenant, account: accountId, agent: agentId)
-            let status = try await dingTalk.perform(action, session: scope, profile: input["profile"] as? String, cancelId: input["cancelId"] as? String, onProgress: { [weak self] progress, cancelId in
+            guard let rawId = input["attemptId"] as? String, let id = UUID(uuidString: rawId) else {
+                throw BridgeError(code: "invalid_request")
+            }
+            if method == "dingtalkCancelInstall" {
+                dingTalk.cancel(id: id, identity: revision)
+                return NSNull()
+            }
+            let installed = try await dingTalk.install(id: id, identity: revision) { [weak self] progress in
                 guard let self, self.identity.revision == revision, let web = self.webView, self.location.allows(web.url) else { return }
                 var payload = progress.payload
-                payload["cancelId"] = cancelId
+                payload["cancelId"] = rawId
                 web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-dingtalk-progress', {detail: {identity, progress}}))",
                                         arguments: ["identity": revision, "progress": payload], in: nil, in: .page, completionHandler: nil)
-            }, setConnected: { connected in
-                guard self.identity.revision == revision else { throw BridgeError(code: "identity_changed") }
-                let operation = connected ? "connect" : "disconnect"
-                do {
-                    _ = try await self.request("/v1/connections/dingtalk/" + operation, post: true)
-                }
-                catch { throw BridgeError(code: "dingtalk_channel_failed") }
-            }) { self.identity.revision == revision }
+            }
             guard identity.revision == revision else { throw BridgeError(code: "identity_changed") }
-            return status.payload
+            return installed
         }
         switch method {
         case "connectorCliStatus":
@@ -902,16 +898,16 @@ import UniformTypeIdentifiers
         case "desktopStartupComposerPainted":
             if !startupComposerLogged, let duration = CollectorApp.startupElapsedTime() {
                 startupComposerLogged = true
-                NSLog("HH startup composer painted: %d ms", duration)
+                NSLog("hi harness startup composer painted: %d ms", duration)
             }
             return NSNull()
         case "desktopStartupReady":
             let duration = CollectorApp.takeStartupReadyTime()
             if let duration {
-                NSLog("HH startup UI ready: %d ms", duration)
+                NSLog("hi harness startup UI ready: %d ms", duration)
                 if let gates = input["gates"] as? [String: Int],
                    let avatar = gates["avatar"], let chat = gates["chat"], let plugins = gates["plugins"] {
-                    NSLog("HH WebView startup gates (navigation-relative ms): rail avatar=%d chat with avatar=%d plugins=%d",
+                    NSLog("hi harness WebView startup gates (navigation-relative ms): rail avatar=%d chat with avatar=%d plugins=%d",
                           avatar, chat, plugins)
                 }
             }
@@ -1014,6 +1010,9 @@ import UniformTypeIdentifiers
         case "detectHarnesses":
             guard let onDetectHarnesses else { throw BridgeError(code: "unavailable") }
             return try await onDetectHarnesses()
+        case "onboardingCodexStatus":
+            guard let onOnboardingCodexStatus else { throw BridgeError(code: "unavailable") }
+            return try await onOnboardingCodexStatus()
         case "checkCodexReady":
             guard let onCheckCodexReady else { throw BridgeError(code: "unavailable") }
             return try await onCheckCodexReady()

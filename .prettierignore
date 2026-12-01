@@ -16,3 +16,6 @@ scripts/native-observability/vendor/
 .zcode/
 
 scripts/build/dmg-layout/.build/
+
+apps/desktop/native-windows/**/bin/
+apps/desktop/native-windows/**/obj/

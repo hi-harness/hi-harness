@@ -1,7 +1,6 @@
+import { testDirectory } from './support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createPluginHost } from '../packages/plugin-sdk/dist/index.js';
@@ -22,8 +21,8 @@ async function eventually(check) {
   throw new Error('Expected state was not reached');
 }
 async function directory(t) {
-  const directory = await mkdtemp(path.join(tmpdir(), 'hh-plugins-'));
-  t.after(() => rm(directory, { recursive: true, force: true }));
+  const directory = await testDirectory('hh-plugins-');
+
   return path.join(directory, 'state.sqlite');
 }
 async function fixture(t, registrations) {

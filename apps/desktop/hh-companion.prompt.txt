@@ -1,11 +1,11 @@
-HH companion icon
+hi harness companion icon
 Generated with the built-in imagegen tool on 2026-11-01.
 Final asset: public/hh-companion.png
 
 Initial generation prompt
 
 Use case: logo-brand
-Asset type: original HH personal AI companion product icon and chat avatar, a single production-ready square image.
+Asset type: original hi harness personal AI companion product icon and chat avatar, a single production-ready square image.
 Primary request: Design a cute, rounded, lively, minimalist, gently futuristic icon for a personal assistant that stays with its user over time, understands their context and helps them move toward meaningful goals. It should feel like a little companion with a personality and quiet initiative.
 Subject: one original compact living pebble character. One generously rounded, softly asymmetric bean-like body, near circular in overall proportions, leaning forward very slightly with an attentive expression. Two clearly spaced dark midnight-blue pill-shaped eyes with a tiny restrained glint and a very small curved smile. A tiny rounded hand-like bump on one side gently raised in hello, integrated directly into the single clean silhouette. The eyes should have an engaged gaze and slight organic asymmetry rather than a rigid mechanical grid. No legs or separate head. Keep the character strongly distinctive from common blue antenna blobs and existing software mascots.
 Style/medium: exceptionally clean premium icon design, sculptural simplicity, a softly inflated satin surface, restrained 2.5D volume with broad gradients, crisp silhouette. Cute and friendly but mature enough for a serious productivity tool. A minimalist brand mark, not a detailed toy rendering.
@@ -17,7 +17,7 @@ Constraints: original design; just this single finished icon; no text, no letter
 Final refinement prompt
 
 Use case: precise-object-edit
-Asset type: minimalist HH personal AI companion product icon.
+Asset type: minimalist hi harness personal AI companion product icon.
 Edit target: the supplied generated blue waving pebble companion.
 Refine ONLY the rendering/material and edge quality. Preserve the same single character identity, soft round asymmetric silhouette, raised tiny hand, attentive tilted face, two pill eyes, small friendly smile, blue/periwinkle color family, square centered framing.
 Make this much more like a polished minimalist product logo: matte satin finish, broad simple tonal transitions, no grain, no toy-like glass highlights, no translucent jelly material. The eyes should be mostly solid deep indigo with just one tiny glint each, without glossy blue bottom reflections or eye rims. Keep the facial features bold and clearly readable at 24–48px.
@@ -27,7 +27,7 @@ The result should feel warm, alive, cute, rounded and gently technological, with
 Animation layer generation prompt (2026-11-01)
 
 Use case: precise-object-edit
-Asset type: production animation cutout atlas for the supplied HH blue companion, to support slow waving and occasional blinking.
+Asset type: production animation cutout atlas for the supplied hi harness blue companion, to support slow waving and occasional blinking.
 Keep the EXACT same companion identity as the reference: rounded asymmetric blue/periwinkle body, tiny curved smile, two dark indigo pill eyes with one small white glint in each, cute matte satin finish.
 Create FOUR separated pieces on one wide transparent canvas, no labels or borders:
 1. LEFT HALF, dominant: the complete MAIN BODY with its little curved smile, but WITHOUT the raised right arm and WITHOUT either eye. Reconstruct the smooth continuous blue satin gradient where the eyes and arm used to be. Keep the exact body proportions, tilt, lighting and mouth position. It must have no eyes at all, just the smile; the removed eyes become separate animation parts.

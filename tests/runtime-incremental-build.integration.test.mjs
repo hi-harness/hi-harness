@@ -16,6 +16,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
+import { requestRuntimeStop } from './support/runtime-process.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -33,7 +34,7 @@ test(
       exited,
       output = '';
     t.after(async () => {
-      child?.kill('SIGTERM');
+      if (child && child.exitCode === null && child.signalCode === null) requestRuntimeStop(child);
       await exited;
       await rm(directory, { recursive: true, force: true });
     });
@@ -106,20 +107,24 @@ test(
     await symlink(
       join(directory, 'apps/runtime-service'),
       join(directory, 'node_modules/@hh/runtime-service'),
-      'dir',
+      process.platform === 'win32' ? 'junction' : 'dir',
     );
     await symlink(
       join(directory, 'packages/fixture'),
       join(directory, 'node_modules/@hh/build-fixture'),
-      'dir',
+      process.platform === 'win32' ? 'junction' : 'dir',
     );
     await symlink(
       join(root, 'node_modules/typescript'),
       join(directory, 'node_modules/typescript'),
-      'dir',
+      process.platform === 'win32' ? 'junction' : 'dir',
     );
     const main = (name) =>
-      `import { ${name} } from '@hh/build-fixture';\nconsole.log('fixture-ready:' + ${name});\nsetInterval(() => {}, 1000);\n`;
+      `import { ${name} } from '@hh/build-fixture';
+declare const process: { once(event: string, listener: () => void): void };
+console.log('fixture-ready:' + ${name});
+const timer = setInterval(() => {}, 1000);
+process.once('disconnect', () => clearInterval(timer));\n`;
     await write('packages/fixture/src/index.ts', 'export const legacy = "legacy";');
     await write('apps/runtime-service/src/runtime.ts', main('legacy'));
     const build = () =>
@@ -194,7 +199,7 @@ test(
     assert.equal(child.exitCode, null, 'The service-only watcher remains available for a fix');
     await write('apps/runtime-service/src/runtime.ts', main('current'));
     await until(() => output.split('fixture-ready:changed').length === 3);
-    child.kill('SIGTERM');
+    requestRuntimeStop(child);
     assert.deepEqual(await exited, { code: 0, signal: null });
   },
 );
