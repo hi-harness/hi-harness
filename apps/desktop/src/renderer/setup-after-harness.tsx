@@ -17,44 +17,16 @@ import './setup-after-harness.css';
 
 function NotificationAccess() {
   const [disk, setDisk] = useState('');
-  const [notifications, setNotifications] = useState('');
   const [error, setError] = useState(false);
   const [revision, refresh] = useState(0);
-  const prompted = useRef(false);
-  const opened = useRef(false);
-  async function permission(method: string) {
-    return desktopBridge()!.postMessage({ method, identity: desktopIdentity() });
-  }
   useEffect(() => {
     let active = true;
     async function check() {
-      const [db, auth] = await Promise.all([
-        notificationStatus()
-          .then((s) => s.notificationDatabase)
-          .catch(() => 'unknown'),
-        permission('notificationAuthorization')
-          .then((v) => (typeof v === 'string' ? v : 'unknown'))
-          .catch(() => 'unknown'),
-      ]);
+      const db = await notificationStatus()
+        .then((s) => s.notificationDatabase)
+        .catch(() => 'unknown');
       if (!active) return;
       setDisk(db);
-      setNotifications(auth);
-      if (auth === 'notDetermined' && !prompted.current) {
-        prompted.current = true;
-        try {
-          await permission('requestNotificationAuthorization');
-        } catch {
-          if (active) setError(true);
-        }
-        if (active) refresh((n) => n + 1);
-      } else if (db === 'permissionOrDatabaseUnavailable' && !opened.current) {
-        opened.current = true;
-        try {
-          await openNotificationPermissions();
-        } catch {
-          if (active) setError(true);
-        }
-      }
     }
     void check();
     const focus = () => refresh((n) => n + 1);
@@ -64,64 +36,43 @@ function NotificationAccess() {
       window.removeEventListener('focus', focus);
     };
   }, [revision]);
-  const rows = [
-    {
-      icon: 'storage' as const,
-      title: t('setup.disk'),
-      hint: t('setup.readHint'),
-      enabled: disk === 'readable',
-      off: disk === 'permissionOrDatabaseUnavailable',
-      pending: !disk,
-      unavailable:
-        disk === 'unsupportedSchema' ? t('settings.connections.unsupported') : t('setup.unknown'),
-      offLabel: t('setup.cannotRead'),
-      open: openNotificationPermissions,
-    },
-    {
-      icon: 'bell' as const,
-      title: t('setup.alerts'),
-      hint: t('setup.alertHint'),
-      enabled: notifications === 'authorized' || notifications === 'provisional',
-      off: notifications === 'denied' || notifications === 'notDetermined',
-      pending: !notifications,
-      unavailable: t('setup.unknown'),
-      offLabel: t('setup.permissionOff'),
-      open: () => permission('openNotificationSettings'),
-    },
-  ];
+  const readable = disk === 'readable';
+  const unavailable = disk === 'permissionOrDatabaseUnavailable';
   return (
     <section className="setup-suite">
       <h2>{t('setup.permissionTitle')}</h2>
-      {rows.map((row) => (
-        <div className="setup-permission" key={row.icon}>
-          <span className="permission-icon">
-            <Icon name={row.icon} />
-          </span>
-          <div>
-            <strong>{row.title}</strong>
-            <p>{row.hint}</p>
-          </div>
-          <small role="status" data-state={row.enabled ? 'on' : row.off ? 'off' : 'unknown'}>
-            {row.enabled
-              ? t('setup.permissionOn')
-              : row.off
-                ? row.offLabel
-                : row.pending
-                  ? t('settings.onboarding.checking')
-                  : row.unavailable}
-          </small>
-          <button
-            className="pill"
-            aria-label={row.title + ' · ' + t('setup.settings')}
-            onClick={() => {
-              setError(false);
-              void row.open().catch(() => setError(true));
-            }}
-          >
-            {t('setup.settings')}
-          </button>
+      <div className="setup-permission">
+        <span className="permission-icon">
+          <Icon name="storage" />
+        </span>
+        <div>
+          <strong>{t('setup.disk')}</strong>
+          <p>{t('setup.readHint')}</p>
         </div>
-      ))}
+        <small role="status" data-state={readable ? 'on' : unavailable ? 'off' : 'unknown'}>
+          {t(
+            readable
+              ? 'setup.canRead'
+              : unavailable
+                ? 'setup.cannotRead'
+                : !disk
+                  ? 'settings.onboarding.checking'
+                  : disk === 'unsupportedSchema'
+                    ? 'settings.connections.unsupported'
+                    : 'setup.unknown',
+          )}
+        </small>
+        <button
+          className="pill"
+          aria-label={t('setup.disk') + ' · ' + t('setup.settings')}
+          onClick={() => {
+            setError(false);
+            void openNotificationPermissions().catch(() => setError(true));
+          }}
+        >
+          {t('setup.settings')}
+        </button>
+      </div>
       {error && <p role="alert">{t('setup.permissionError')}</p>}
     </section>
   );
