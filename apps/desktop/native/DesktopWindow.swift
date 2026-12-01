@@ -1066,7 +1066,7 @@ import UniformTypeIdentifiers
                   let enabled = input["enabled"] as? Bool else { throw BridgeError(code: "invalid_request") }
             return try await collector.setSubscription(appId: appId, enabled: enabled)
         case "openPermissions":
-            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!); return NSNull()
+            guard NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!) else { throw BridgeError(code: "unavailable") }; return NSNull()
         case "testNotification": try await CollectorApp.notify(); return NSNull()
         case "copyReferenceLink":
             guard let value = input["url"] as? String, value.count <= 8192,

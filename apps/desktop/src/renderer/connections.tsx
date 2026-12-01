@@ -105,10 +105,12 @@ export function ConnectionsPanel({
   cache,
   authorization,
   connectorCli,
+  onboarding = false,
   session,
   plugins,
   navigate,
 }: {
+  onboarding?: boolean;
   cache: ConnectionStatusCache;
   authorization: ReturnType<typeof useChannelAuthorization>;
   connectorCli: ReturnType<typeof useConnectorCliStatus>;
@@ -117,6 +119,8 @@ export function ConnectionsPanel({
   navigate(pageId: string): void;
 }) {
   const [items, setItems] = useState(cache.items);
+  const [suggestedApps, setSuggestedApps] = useState<ChannelApplication[]>([]);
+  const [suggestionsFailed, setSuggestionsFailed] = useState(false);
   const [device, setDevice] = useState(cache.device);
   const deviceState = device?.state ?? 'unknown';
   const [selectedId, setSelectedId] = useState('');
@@ -186,6 +190,25 @@ export function ConnectionsPanel({
       clearTimeout(timer);
     };
   }, [authorization.version, authorization.busyId, authorization.authorizing, revision, cache]);
+  useEffect(() => {
+    if (!onboarding) return;
+    let active = true;
+    void client.channelApplications().then(
+      (page) => {
+        if (!active) return;
+        setSuggestionsFailed(false);
+        setSuggestedApps(
+          page.applications.filter((app) => ['dingtalk', 'feishu'].includes(app.pluginId)),
+        );
+      },
+      () => {
+        if (active) setSuggestionsFailed(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [onboarding, revision]);
   const visibleItems = items?.filter(
     (item) => nativeDesktop || Boolean(windowsHost()) || !item.presentation.nativeOnly,
   );
@@ -328,6 +351,7 @@ export function ConnectionsPanel({
   );
   const accountRows = visibleItems?.filter(
     (item) =>
+      (onboarding && (['dingtalk', 'feishu'].includes(item.pluginId) || localDevice(item))) ||
       item.state !== 'disconnected' ||
       (authorization.error && authorization.errorId === item.connectionId) ||
       item.account ||
@@ -570,7 +594,7 @@ export function ConnectionsPanel({
             onClick={() => setMarketOpen(true)}
           >
             <Icon name="plus" />
-            {t('market.browse')}
+            {t(onboarding ? 'setup.moreApps' : 'market.browse')}
           </button>
         </span>
       </SettingsListCount>
@@ -639,6 +663,49 @@ export function ConnectionsPanel({
         )
       )}
       <div className="channel-account-list">
+        {onboarding && suggestionsFailed && (
+          <button className="pill" onClick={() => setRevision((n) => n + 1)}>
+            {t('market.retry')}
+          </button>
+        )}
+        {items &&
+          suggestedApps
+            .filter((app) => !matches(app).length)
+            .map((app) => {
+              const view = localizeChannelPresentation(app.presentation, desktopLanguage());
+              async function start() {
+                setBusy(true);
+                try {
+                  await addAccount(app);
+                } catch (cause) {
+                  setError(failure(cause));
+                } finally {
+                  setBusy(false);
+                }
+              }
+              return (
+                <SettingsListRow
+                  key={app.pluginId}
+                  name={view.name}
+                  logo={view.logo}
+                  description={view.description}
+                  ready={false}
+                  status=""
+                  action={
+                    <button
+                      className="channel-connect"
+                      disabled={busy || !!authorization.busyId}
+                      onClick={() => void start()}
+                    >
+                      {t('settings.connections.connect')}
+                    </button>
+                  }
+                  onOpen={() => {
+                    if (!busy && !authorization.busyId) void start();
+                  }}
+                />
+              );
+            })}
         {accountRows?.map((item) => (
           <SettingsListRow
             key={item.connectionId}

@@ -1,0 +1,83 @@
+.setup-followup {
+  height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse 360px 300px at 42% 40%, #eaf3fc, transparent),
+    radial-gradient(ellipse 390px 300px at 59% 51%, #fff1e4, transparent), var(--app);
+}
+.setup-followup > header {
+  padding: 20px clamp(20px, 4vw, 58px) 0;
+}
+.setup-followup > header img {
+  width: 154px;
+  mix-blend-mode: multiply;
+}
+.setup-followup-content {
+  width: min(100%, 680px);
+  padding: 16px 24px 24px;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.setup-followup-content nav,
+.setup-followup-content footer {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+.setup-followup-content nav {
+  color: var(--muted);
+  font-size: 13px;
+}
+.setup-followup-content nav [aria-current='step'] {
+  color: var(--blue);
+}
+.setup-followup-content h1 {
+  text-align: center;
+  margin: 12px 0 20px;
+  font-size: 32px;
+}
+.setup-followup-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+.setup-suite {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--white);
+  padding: 16px 20px;
+  margin-bottom: 12px;
+}
+.setup-suite h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.setup-suite p,
+.setup-suite label {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.setup-suite select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 8px;
+}
+.setup-suite .channel-page {
+  padding: 0;
+  min-height: 0;
+}
+.setup-followup-content footer {
+  padding: 10px 0 0;
+}
+.setup-followup-content footer .primary {
+  min-width: 140px;
+}

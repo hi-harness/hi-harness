@@ -1,4 +1,21 @@
 export const zhCN = {
+  'setup.skip': '跳过',
+  'setup.moreApps': '更多应用 · Composio',
+  'setup.permissions': 'macOS 系统通知',
+  'setup.checking': '正在检查读取权限…',
+  'setup.readable': '可以读取通知数据库。请在系统通知连接器中选择订阅的应用。',
+  'setup.diskHint':
+    '在系统设置中给 hi harness 开启完全磁盘访问权限。缺少读取权限时，无法获取系统通知。',
+  'setup.openDisk': '打开完全磁盘访问权限',
+  'setup.mainModel': '主聊模型',
+  'setup.modelFor': '当前 harness · {profile}',
+  'setup.eventHint': '未配置事件判断模型时，收到的事件无法触发主动响应。',
+  'setup.saveFailed': '主聊模型保存失败，请重试。',
+  'setup.saveEnter': '保存并进入',
+  'setup.progress': '初始化进度',
+  'setup.harness': '选择 harness',
+  'setup.access': '权限与连接器',
+  'setup.models': '模型配置',
   'cap.events': '选择事件',
   'cap.tools': '工具目录',
   'cap.add': '添加订阅',
@@ -2603,6 +2620,25 @@ export const zhCN = {
 export type MessageKey = keyof typeof zhCN;
 
 export const en = {
+  'setup.skip': 'Skip',
+  'setup.moreApps': 'More apps · Composio',
+  'setup.permissions': 'macOS notification access',
+  'setup.checking': 'Checking read access…',
+  'setup.readable':
+    'Notification database is readable. Choose apps to follow in the system notification connector.',
+  'setup.diskHint':
+    'Allow Full Disk Access for hi harness in System Settings to read system notifications.',
+  'setup.openDisk': 'Open Full Disk Access',
+  'setup.mainModel': 'Main chat model',
+  'setup.modelFor': 'Current harness · {profile}',
+  'setup.eventHint':
+    'Configure an event decision model to enable proactive responses to incoming events.',
+  'setup.saveFailed': 'Could not save the main chat model. Try again.',
+  'setup.saveEnter': 'Save and enter',
+  'setup.progress': 'Setup progress',
+  'setup.harness': 'Choose a harness',
+  'setup.access': 'Permissions and connections',
+  'setup.models': 'Model setup',
   'cap.events': 'Choose an event',
   'cap.tools': 'Tool directory',
   'cap.add': 'Add subscription',

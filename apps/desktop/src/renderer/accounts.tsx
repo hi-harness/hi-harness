@@ -31,11 +31,12 @@ async function changeIdentity(
   input?: unknown,
 ) {
   await accountRequest(action, input);
-  if (action === 'externalLogin') {
+  if (action === 'externalLogin' || action === 'register') {
     const { session } = await accountRequest('session');
-    if (session && hasSetup(session.account.providerId)) {
+    if (session && (action === 'register' || hasSetup(session.account.providerId))) {
       const key = onboardingKey(session);
-      if (!readOnboarding(localStorage, key)) localStorage.setItem(key, 'connectors');
+      if (!readOnboarding(localStorage, key))
+        localStorage.setItem(key, hasSetup(session.account.providerId) ? 'connectors' : 'agent');
     }
   }
   client.close();

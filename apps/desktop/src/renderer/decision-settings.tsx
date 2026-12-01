@@ -36,7 +36,19 @@ function testFailure(result: { reason?: string; httpStatus?: number }, account: 
   return t('settings.decisionSettings.theDecisionServiceIsUnavailable');
 }
 
-export function DecisionSettingsPanel() {
+export function DecisionSettingsPanel({
+  onboarding = false,
+  onSaved,
+  onChange,
+  onBusy,
+  onSaveFailed,
+}: {
+  onboarding?: boolean;
+  onSaved?(): void;
+  onChange?(): void;
+  onBusy?(busy: boolean): void;
+  onSaveFailed?(): void;
+} = {}) {
   const [saved, setSaved] = useState<DecisionModelConfiguration>();
   const [draft, setDraft] = useState<SaveDecisionModelConfiguration>();
   const [providers, setProviders] = useState<readonly DesktopDecisionContribution[]>([]);
@@ -47,6 +59,9 @@ export function DecisionSettingsPanel() {
     message: string;
     role: 'alert' | 'status';
   }>();
+  useEffect(() => {
+    onBusy?.(busy);
+  }, [busy, onBusy]);
   function load(value: DecisionModelConfiguration) {
     setSaved(value);
     setDraft({
@@ -69,7 +84,21 @@ export function DecisionSettingsPanel() {
       ]);
       setProviders(items);
       load(value);
+      if (onboarding && value.inherited && !value.enabled) {
+        const jev = items.find((item) => item.providerId === 'jev');
+        if (jev)
+          setDraft(
+            (current) =>
+              current && {
+                ...current,
+                provider: jev.providerId,
+                endpoint: jev.defaultEndpoint ?? '',
+                model: jev.defaultModel,
+              },
+          );
+      }
     } catch (error) {
+      onSaveFailed?.();
       setFeedback({ message: failure(error), role: 'alert' });
     } finally {
       setBusy(false);
@@ -79,6 +108,7 @@ export function DecisionSettingsPanel() {
     void refresh();
   }, []);
   function update(value: Partial<SaveDecisionModelConfiguration>) {
+    onChange?.();
     setDraft((current) => current && { ...current, ...value });
     setFeedback(undefined);
   }
@@ -91,6 +121,7 @@ export function DecisionSettingsPanel() {
   async function submit(test: boolean) {
     if (!draft) return;
     if (!account && !deployment && !useSavedKey && !key.trim()) {
+      onSaveFailed?.();
       setFeedback({ role: 'alert', message: t('settings.decisionSettings.enterAnApiKey') });
       return;
     }
@@ -119,12 +150,14 @@ export function DecisionSettingsPanel() {
         }
       } else {
         load(await client.saveDecisionSettings(input));
+        onSaved?.();
         setFeedback({
           role: 'status',
           message: t('settings.decisionSettings.savedTheNextEventWill'),
         });
       }
     } catch (error) {
+      onSaveFailed?.();
       setFeedback({ role: 'alert', message: failure(error) });
     } finally {
       setBusy(false);
@@ -217,6 +250,7 @@ export function DecisionSettingsPanel() {
                     if (useSavedKey) e.currentTarget.select();
                   }}
                   onChange={(e) => {
+                    onChange?.();
                     setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
                     setEditingKey(true);
                     setFeedback(undefined);

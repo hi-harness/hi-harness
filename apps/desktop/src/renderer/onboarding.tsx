@@ -21,6 +21,8 @@ import { onboardingKey, readOnboarding } from './onboarding-state.js';
 import './onboarding.css';
 import { FirstLogin, FirstConnectors } from './desktop-presentation.js';
 
+import { SetupAfterHarness } from './setup-after-harness.js';
+
 const codexInstallSelection = Symbol('codex-install-selection');
 
 export function OnboardingGate({
@@ -55,16 +57,15 @@ export function OnboardingGate({
       />
     );
   }
+  function advance(next: 'agent' | 'access' | 'models' | 'guide') {
+    localStorage.setItem(key, next);
+    setStage(next);
+  }
+  if (stage === 'access' || stage === 'models')
+    return <SetupAfterHarness session={session} stage={stage} advance={advance} />;
   if (stage !== 'agent') return children;
   return (
-    <AgentSelection
-      agentName={desktopAgentName(session.agent)}
-      onEnter={(settings = false) => {
-        localStorage.setItem(key, 'guide');
-        if (settings) location.hash = '#runtime';
-        setStage('guide');
-      }}
-    />
+    <AgentSelection agentName={desktopAgentName(session.agent)} onEnter={() => advance('access')} />
   );
 }
 
@@ -694,7 +695,7 @@ function AgentSelection({
             {busy === 'enter' ? (
               <LoadingLabel>{t('settings.onboarding.savingSelection')}</LoadingLabel>
             ) : (
-              t('settings.onboarding.openHh')
+              t('settings.accountForm.next')
             )}
           </button>
           <div className="setup-help-actions">
@@ -705,11 +706,9 @@ function AgentSelection({
             >
               {t('settings.onboarding.checkAgain')}
             </button>
-            {(loading || !selected || error) && (
-              <button className="account-link" disabled={!!busy} onClick={() => onEnter()}>
-                {t('settings.onboarding.openHhAndSetUp')}
-              </button>
-            )}
+            <button className="account-link" disabled={!!busy} onClick={() => onEnter()}>
+              {t('setup.skip')}
+            </button>
           </div>
         </div>
       </section>
