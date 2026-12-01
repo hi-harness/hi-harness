@@ -14,7 +14,7 @@ import UniformTypeIdentifiers
     var storageDirectory: URL?
     private var storageBusy = false
     private var storagePreview: (id: String, revision: String, logs: [DesktopStorageFile], packages: [DesktopStorageFile])?
-    var onCodexAccountChange: ((String, String?, @escaping () -> Bool) async throws -> Void)?
+    var onCodexAccountChange: ((String, String?, Bool, @escaping () -> Bool) async throws -> Void)?
     var onCancelCodexLogin: (() -> Void)?
     var onChooseCodexCli: ((String, Bool) async throws -> Void)?
     var onApplyEmbeddingSettings: (() async throws -> Void)?
@@ -661,7 +661,8 @@ import UniformTypeIdentifiers
         case "changeCodexAccount":
             guard let onCodexAccountChange, let mode = input["mode"] as? String else { throw BridgeError(code: "unavailable") }
             let revision = identity.revision
-            try await onCodexAccountChange(mode, input["key"] as? String, { [weak self] in self?.identity.revision == revision })
+            try await onCodexAccountChange(mode, input["key"] as? String, input["waitForActivation"] as? Bool == true, { [weak self] in self?.identity.revision == revision })
+            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return NSNull()
         case "chooseCodexCli":
             guard let onChooseCodexCli else { throw BridgeError(code: "unavailable") }

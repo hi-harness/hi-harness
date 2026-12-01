@@ -4,6 +4,38 @@ import { t } from './locale.js';
 import type { CodexCliStatus } from './harness-settings.js';
 import './codex-account.css';
 
+export function CodexLocalAccountChoice({
+  disabled,
+  onUseLocal,
+  onBrowserSignIn,
+  onCancel,
+}: {
+  disabled: boolean;
+  onUseLocal(): void;
+  onBrowserSignIn(): void;
+  onCancel?(): void;
+}) {
+  return (
+    <div className="cr-prompt">
+      <strong>{t('settings.codexAccount.useLocalQuestion')}</strong>
+      <p>{t('settings.codexAccount.useLocalNote')}</p>
+      <div className="cr-actions">
+        <button className="cr-button emph" disabled={disabled} onClick={onUseLocal}>
+          {t('settings.codexAccount.useLocal')}
+        </button>
+        <button className="cr-button" disabled={disabled} onClick={onBrowserSignIn}>
+          {t('settings.codexAccount.browserSignIn')}
+        </button>
+        {onCancel && (
+          <button className="cr-link" onClick={onCancel}>
+            {t('settings.codexAccount.cancel')}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function CodexAccount({
   bridge,
   status,
@@ -108,42 +140,20 @@ export function CodexAccount({
             {t('settings.codexAccount.cancel')}
           </button>
         </div>
-      ) : step === 'choose' || step === 'logout' ? (
+      ) : step === 'choose' ? (
+        <CodexLocalAccountChoice
+          disabled={locked}
+          onUseLocal={() => void change('local')}
+          onBrowserSignIn={() => void change('browser')}
+          onCancel={() => setStep('idle')}
+        />
+      ) : step === 'logout' ? (
         <div className="cr-prompt">
-          <strong>
-            {t(
-              step === 'choose'
-                ? 'settings.codexAccount.useLocalQuestion'
-                : 'settings.codexAccount.exitQuestion',
-            )}
-          </strong>
-          <p>
-            {t(
-              step === 'choose'
-                ? 'settings.codexAccount.useLocalNote'
-                : 'settings.codexAccount.exitNote',
-            )}
-          </p>
+          <strong>{t('settings.codexAccount.exitQuestion')}</strong>
+          <p>{t('settings.codexAccount.exitNote')}</p>
           <div className="cr-actions">
-            {step === 'choose' && (
-              <button
-                className="cr-button emph"
-                disabled={locked}
-                onClick={() => void change('local')}
-              >
-                {t('settings.codexAccount.useLocal')}
-              </button>
-            )}
-            <button
-              className="cr-button"
-              disabled={locked}
-              onClick={() => void change(step === 'choose' ? 'browser' : 'logout')}
-            >
-              {t(
-                step === 'choose'
-                  ? 'settings.codexAccount.browserSignIn'
-                  : 'settings.codexAccount.signOut',
-              )}
+            <button className="cr-button" disabled={locked} onClick={() => void change('logout')}>
+              {t('settings.codexAccount.signOut')}
             </button>
             <button className="cr-link" onClick={() => setStep('idle')}>
               {t('settings.codexAccount.cancel')}

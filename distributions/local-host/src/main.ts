@@ -126,7 +126,8 @@ async function main(
     await queueCodexAccountChange(directory, await input());
     process.stdout.write('{}\n');
   } else if (command === 'codex-auth-status') {
-    process.stdout.write(JSON.stringify({ reusable: Boolean(await readLocalCodexLogin()) }) + '\n');
+    const local = await readLocalCodexLogin();
+    process.stdout.write(JSON.stringify({ localAccountKey: local?.accountKey }) + '\n');
   } else if (command === 'detect-harnesses') {
     const [openclaw, opencode] = await Promise.all([
       findHarnessTool(directory, 'openclaw'),

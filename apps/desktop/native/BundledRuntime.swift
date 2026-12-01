@@ -8,7 +8,7 @@ struct InstalledSettings: Codable {
         var enabled: Bool; var provider: String; var endpoint: String; var model: String
         var tokenEnv: String; var headers: [String: String]?; var timeoutMs: Int?; var maxOutputTokens: Int?
     }
-    var version: Int; var codexPath: String; var isolatedCodexHome: Bool?; var reuseLocalCodexLogin: Bool?; var firstRunSetupPending: Bool?; var decision: Decision
+    var version: Int; var codexPath: String; var isolatedCodexHome: Bool?; var reuseLocalCodexLogin: Bool?; var localCodexAccountKey: String?; var firstRunSetupPending: Bool?; var decision: Decision
 }
 struct DesktopLaunchSettings: Decodable {
     let version: Int
@@ -275,7 +275,7 @@ enum InstalledError: LocalizedError {
             throw InstalledError.message(isolated ? DesktopLanguage.text("登录未完成，请在 hi harness 中重试。", "Sign-in did not finish. Try again in hi harness.") : DesktopLanguage.text("登录未完成。可重试，或先在终端运行 codex login，返回 hi harness 后会自动检查。", "Sign-in did not finish. Try again or run codex login, then return to hi harness so it can check."))
         }
     }
-    func changeCodexAccount(_ mode: String, key: String?, stillCurrent: () -> Bool) async throws {
+    func changeCodexAccount(_ mode: String, key: String?, waitForActivation: Bool, stillCurrent: () -> Bool) async throws {
         guard try readSettings().isolatedCodexHome == true, let running = runningRuntime(),
               running.canApplyCodex == true, let path = running.codexPath, !path.isEmpty,
               codexActivation == nil else { throw HarnessSetupError(code: "unavailable") }
@@ -304,7 +304,7 @@ enum InstalledError: LocalizedError {
         }
         guard stillCurrent() else { throw HarnessSetupError(code: "identity_changed") }
         _ = try await host("queue-codex-account", input: JSONEncoder().encode(request))
-        try await activateCodex(path, repair: true)
+        try await activateCodex(path, repair: true, waitForActivation: waitForActivation)
     }
 
     func chooseCodex(_ path: String, waitForActivation: Bool) async throws {
@@ -316,9 +316,12 @@ enum InstalledError: LocalizedError {
         }
     }
     func cancelLogin() { if let loginProcess, loginProcess.isRunning { loginProcess.terminate() } }
+    func localCodexAccountKey() async throws -> String? {
+        struct Status: Decodable { let localAccountKey: String? }
+        return try JSONDecoder().decode(Status.self, from: await host("codex-auth-status")).localAccountKey
+    }
     func canReuseCodexLogin() async throws -> Bool {
-        struct Status: Decodable { let reusable: Bool }
-        return try JSONDecoder().decode(Status.self, from: await host("codex-auth-status")).reusable
+        try await localCodexAccountKey() != nil
     }
     private var settingsFile: URL { directory.appendingPathComponent("desktop-settings.json") }
 
@@ -338,15 +341,20 @@ enum InstalledError: LocalizedError {
     func codexIssue(_ path: String, settings: InstalledSettings) async -> CodexEnvironmentIssue? {
         await inspectCodex(path, settings: settings).issue
     }
-    func inspectCodex(_ path: String, settings: InstalledSettings) async -> (issue: CodexEnvironmentIssue?, version: String?) {
+    func inspectCodex(_ path: String, settings: InstalledSettings) async -> (issue: CodexEnvironmentIssue?, version: String?, usingLocalAccount: Bool) {
         do {
             let (version, loginStatus) = try await checkCodex(path, isolated: settings.isolatedCodexHome == true, includeLogin: !usesManagedCodex)
-            if usesManagedCodex || loginStatus == "chatgpt" { return (nil, version) }
-            if settings.isolatedCodexHome == true, settings.reuseLocalCodexLogin == true,
-               try await canReuseCodexLogin() { return (nil, version) }
-            return (.loginRequired, version)
-        } catch let issue as CodexEnvironmentIssue { return (issue, nil) }
-        catch { return (.invalid, nil) }
+            if usesManagedCodex { return (nil, version, false) }
+            if settings.isolatedCodexHome == true, settings.reuseLocalCodexLogin == true {
+                if let key = try? await localCodexAccountKey(),
+                   settings.localCodexAccountKey == nil || settings.localCodexAccountKey == key {
+                    return (nil, version, true)
+                }
+                return (.loginRequired, version, false)
+            }
+            return (loginStatus == "chatgpt" ? nil : .loginRequired, version, false)
+        } catch let issue as CodexEnvironmentIssue { return (issue, nil, false) }
+        catch { return (.invalid, nil, false) }
     }
     var activeCodexPath: String { runningRuntime()?.codexPath ?? "" }
 
