@@ -237,8 +237,11 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         if index == nil, let resources = Bundle.main.resourceURL,
            FileManager.default.fileExists(atPath: resources.appendingPathComponent("app/dist/desktop.js").path) {
             let override = CommandLine.arguments.firstIndex(of: "--data-directory").flatMap { CommandLine.arguments.count > $0 + 1 ? CommandLine.arguments[$0 + 1] : nil }
-            let appName = Bundle.main.bundleIdentifier == "dev.hh.desktop.sit" ? "HH SIT" : "HH"
-            let directory = override.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(appName)")
+            guard let name = Bundle.main.object(forInfoDictionaryKey: "HHDataDirectoryName") as? String, !name.isEmpty else {
+                NSLog("Missing HHDataDirectoryName in installed desktop bundle")
+                exit(1)
+            }
+            let directory = override.map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(name)")
             app.setActivationPolicy(.regular)
             DeviceEnvironmentSnapshot.publish(to: directory.appendingPathComponent(".runtime/desktop-environment.json"))
             let controller = InstalledApplication(resources: resources, directory: directory); installed = controller

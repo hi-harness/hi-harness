@@ -11,11 +11,12 @@ namespace HH.Desktop.Windows;
 
 internal sealed record WindowsLink(Guid? PetId, Guid? ReleaseId, string? LocalPath = null)
 {
+    internal const string Scheme = WindowsEdition.Workspace == "public" ? "hiharness-public" : "hiharness";
     private const int MaxLinkBytes = 8192;
     internal static WindowsLink? Parse(string text)
     {
-        if (text == "hiharness://chat" || text == "hiharness://chat/") return new(null, null);
-        const string prefix = "hiharness://pets/import?";
+        if (text == Scheme + "://chat" || text == Scheme + "://chat/") return new(null, null);
+        const string prefix = Scheme + "://pets/import?";
         if (text.Length > MaxLinkBytes || !text.StartsWith(prefix, StringComparison.Ordinal)) return null;
         var query = text[prefix.Length..];
         if (query.StartsWith("path=", StringComparison.Ordinal) && query.IndexOfAny(['&', '#']) < 0)

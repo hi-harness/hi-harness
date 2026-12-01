@@ -8,13 +8,20 @@ namespace HH.Desktop.Windows;
 
 internal static class PrivateStorage
 {
+    internal static string Root(bool installed)
+    {
+        var name = WindowsEdition.Workspace == "public" ? "hiharness" : "HH";
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            installed ? name : name + "-Development");
+    }
+
     public static string PrepareWorkspace(string profile, bool installed = false)
     {
-        var parent = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        foreach (var name in new[] { installed ? "HH" : "HH-Development", "workspaces" })
+        var root = Root(installed);
+        var parent = Path.Combine(root, "workspaces");
+        foreach (var path in new[] { root, parent })
         {
-            parent = Path.Combine(parent, name);
-            var info = Directory.CreateDirectory(parent);
+            var info = Directory.CreateDirectory(path);
             if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
                 throw new IOException("workspace_reparse_point");
         }

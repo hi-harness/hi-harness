@@ -239,7 +239,7 @@ internal sealed class WindowsNotifications : IDisposable
                 if (!owner.PetVisible && !pets.IsMuted && !owner.IsMainForeground && !owner.PetReading &&
                     ToastEnabled && notifier.Setting == NotificationSetting.Enabled) {
                     var xml = new global::Windows.Data.Xml.Dom.XmlDocument();
-                    xml.LoadXml("<toast activationType='protocol' launch='hiharness://chat'><visual><binding template='ToastGeneric'><text>hi harness</text><text/></binding></visual></toast>");
+                    xml.LoadXml($"<toast activationType='protocol' launch='{WindowsLink.Scheme}://chat'><visual><binding template='ToastGeneric'><text>hi harness</text><text/></binding></visual></toast>");
                     xml.GetElementsByTagName("text")[1].InnerText = runtime.Text("pet.result");
                     notifier.Show(new ToastNotification(xml) { Tag = id[..16], Group = toastGroup, ExpirationTime = DateTimeOffset.Now.AddMinutes(2) });
                     state = "accepted";

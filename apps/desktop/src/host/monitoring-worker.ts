@@ -401,6 +401,7 @@ export async function runMonitoringWorker(
         await removeDirectory(join(nodeDirectory, name));
     }
     // Only hi harness's own native reports; never collect unrelated Node or other applications' crashes.
+    if (typeof build?.bundleIdentifier !== 'string') return;
     const path = join(homedir(), 'Library/Logs/DiagnosticReports');
     for (const name of (await listRegularFiles(path))
       .filter((n) => /^HHCollector[-_].*\.ips$/.test(n))
@@ -410,7 +411,7 @@ export async function runMonitoringWorker(
       const header = JSON.parse(text!.slice(0, first));
       const capturedAt = Date.parse(header.timestamp);
       if (
-        header.bundleID !== 'dev.hh.desktop' ||
+        header.bundleID !== build.bundleIdentifier ||
         !Number.isFinite(capturedAt) ||
         capturedAt < Date.now() - 7 * day
       )

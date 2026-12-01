@@ -98,7 +98,7 @@ test(
   },
   async (t) => {
     const scope = randomBytes(32).toString('hex');
-    const expected = join(process.env.LOCALAPPDATA, 'HH-Development', 'workspaces', scope);
+    const expected = join(process.env.LOCALAPPDATA, 'hiharness-Development', 'workspaces', scope);
     t.after(() => rmdir(expected));
     const host = resolve(
       'apps/desktop/native-windows/HH.Desktop.Windows/bin/Release/net10.0-windows10.0.19041.0/win-x64/HH.Desktop.Windows.exe',

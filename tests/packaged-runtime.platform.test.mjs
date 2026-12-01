@@ -2,13 +2,13 @@ import assert from 'node:assert/strict';
 import { spawn, execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
 
-import { desktopConfigRoot, distributionRoot } from '../scripts/dev/distribution.mjs';
+import { desktopConfigRoot, distribution, distributionRoot } from '../scripts/dev/distribution.mjs';
 
 const execute = promisify(execFile);
 const mac = { skip: process.platform !== 'darwin', timeout: 90_000 };
@@ -115,5 +115,53 @@ test(
     await configure;
     await launchAndClose(t, installed, 'serve');
     await launchAndClose(t, installed, 'serve');
+  },
+);
+
+test(
+  'a public app launched without arguments uses its own Application Support directory',
+  {
+    skip:
+      process.platform !== 'darwin' ||
+      !process.env.HH_TEST_DESKTOP_APP ||
+      distribution.package !== '@hh/distribution-public',
+    timeout: 90_000,
+  },
+  async (t) => {
+    const candidate = process.env.HH_TEST_DESKTOP_APP;
+    const { directory: home, options, resources } = await installation(t, candidate);
+    const release = JSON.parse(await readFile(join(resources, 'release-config.json'), 'utf8'));
+    const support = join(home, 'Library', 'Application Support');
+    const employee = join(support, release.testVersion ? 'HH SIT' : 'HH');
+    const expected = join(support, release.testVersion ? 'hiharness-sit' : 'hiharness');
+    await mkdir(employee, { recursive: true });
+    await writeFile(join(employee, 'desktop-settings.json'), 'employee settings sentinel');
+    const child = spawn(resolve(candidate, 'Contents/MacOS/HHCollector'), [], {
+      ...options,
+      stdio: 'ignore',
+    });
+    const closed = once(child, 'close');
+    try {
+      await t.waitFor(
+        async () => {
+          if (child.exitCode !== null || child.signalCode !== null)
+            throw new Error('desktop exited');
+          const ready = JSON.parse(await readFile(join(expected, 'desktop-ready.json'), 'utf8'));
+          const response = await fetch(ready.config.url + '/v1/agents', {
+            headers: { authorization: 'Bearer ' + ready.config.token },
+          });
+          assert.equal(response.status, 200);
+        },
+        { timeout: 45_000, interval: 120 },
+      );
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) child.kill();
+      await closed;
+    }
+    assert.deepEqual(await readdir(employee), ['desktop-settings.json']);
+    assert.equal(
+      await readFile(join(employee, 'desktop-settings.json'), 'utf8'),
+      'employee settings sentinel',
+    );
   },
 );
