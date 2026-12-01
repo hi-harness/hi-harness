@@ -54,6 +54,7 @@ const descriptions = {
 type LocalHarness = 'openclaw' | 'opencode';
 export type CodexCliStatus = {
   accountManageable?: boolean;
+  preferLocalAccount?: boolean;
   localAccountKey?: string;
   accountChangePending?: boolean;
   browserLoginPending?: boolean;
@@ -167,7 +168,7 @@ export function HarnessSettingsPanel({
   defaultConnectionRevision?: number;
   onDefaultConnectionChanged?(): void;
 }) {
-  const bridge = desktopBridge();
+  const bridge = useRef(desktopBridge()).current;
   const windows = Boolean(windowsHost());
   const hasWindowsCodex = windows && (installedWindows() || window.__hhWindowsCodex === true);
   const codexBridge = bridge ?? (hasWindowsCodex ? windowsCodexBridge : undefined);
@@ -726,7 +727,7 @@ export function HarnessSettingsPanel({
                         void updateCodex();
                       }}
                     >
-                      {t('settings.harnessSettings.installCodex')}
+                      {t('settings.version.downloadNow')}
                     </button>
                   ) : !ready && result && kind === 'pi' ? (
                     <button className="channel-connect" onClick={onConfigureModel}>
@@ -814,7 +815,7 @@ export function HarnessSettingsPanel({
                       )}
                       {kind === 'codex' && codexBridge && (
                         <>
-                          {codex?.accountManageable && (
+                          {codex?.accountManageable && codex.cliAvailability === 'available' && (
                             <CodexAccount
                               bridge={codexBridge}
                               status={codex}
@@ -927,6 +928,38 @@ export function HarnessSettingsPanel({
                                 ))}
                               {codex?.recommendedVersion && <> · {codexReleaseLabel(codex)}</>}
                             </p>
+                            {codexBridge && (settingsAvailable || hasWindowsCodex) && (
+                              <button
+                                className="cr-link"
+                                disabled={
+                                  codexBusy ||
+                                  readingCodex ||
+                                  (codex?.restartRequired && !hasWindowsCodex) ||
+                                  codex?.accountChangePending
+                                }
+                                onClick={async () => {
+                                  setCodexUpdateError('');
+                                  try {
+                                    await codexBridge.postMessage({
+                                      method: 'chooseCodexCli',
+                                      ...(!hasWindowsCodex ? { waitForActivation: true } : {}),
+                                      identity: desktopIdentity(),
+                                    });
+                                    setCodexCheck((v) => v + 1);
+                                  } catch {
+                                    setCodexUpdateError(
+                                      t(
+                                        hasWindowsCodex
+                                          ? 'settings.codexAccount.chooseFailed'
+                                          : 'settings.harnessSettings.couldNotOpenLocalConfiguration',
+                                      ),
+                                    );
+                                  }
+                                }}
+                              >
+                                {t('settings.onboarding.chooseCodexCli')}
+                              </button>
+                            )}
                             {codex && (codex.canRepair || codex.canUpdate || codexBusy) && (
                               <button
                                 type="button"
@@ -938,7 +971,7 @@ export function HarnessSettingsPanel({
                                   ? codexBusy
                                     ? t('settings.harnessSettings.installing')
                                     : codex.currentVersion === null
-                                      ? t('settings.harnessSettings.installCodex')
+                                      ? t('settings.version.downloadNow')
                                       : t('settings.harnessSettings.repairOrReinstallCodex')
                                   : codexBusy
                                     ? t('settings.harnessSettings.updating')
@@ -1021,37 +1054,6 @@ export function HarnessSettingsPanel({
                                 <p>{t('settings.codexAccount.nextCliPath')}</p>
                                 <code>{codex.pendingPath}</code>
                               </>
-                            )}
-                            {codexBridge && (settingsAvailable || hasWindowsCodex) && (
-                              <button
-                                className="cr-link"
-                                disabled={
-                                  codexBusy ||
-                                  readingCodex ||
-                                  (codex?.restartRequired && !hasWindowsCodex) ||
-                                  codex?.accountChangePending
-                                }
-                                onClick={async () => {
-                                  setCodexUpdateError('');
-                                  try {
-                                    await codexBridge.postMessage({
-                                      method: 'chooseCodexCli',
-                                      identity: desktopIdentity(),
-                                    });
-                                    setCodexCheck((v) => v + 1);
-                                  } catch {
-                                    setCodexUpdateError(
-                                      t(
-                                        hasWindowsCodex
-                                          ? 'settings.codexAccount.chooseFailed'
-                                          : 'settings.harnessSettings.couldNotOpenLocalConfiguration',
-                                      ),
-                                    );
-                                  }
-                                }}
-                              >
-                                {t('settings.installedSetup.selectAnExistingCodexInstallation')}
-                              </button>
                             )}
                           </details>
                         </>

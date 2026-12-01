@@ -50,7 +50,7 @@ enum InstalledError: LocalizedError {
     private var ready = false
     private var shellPath = ""
     private var codexPathInUse = ""
-    private var codexChecks: [String: String] = [:]
+    private var pathRecovery: Task<String, Error>?
     let usesManagedCodex: Bool
 
     init(resources: URL, directory: URL, usesManagedCodex: Bool = Bundle.main.object(forInfoDictionaryKey: "HHManagedCodex") as? Bool == true) {
@@ -71,13 +71,30 @@ enum InstalledError: LocalizedError {
     }
 
     var environment: [String: String] { DesktopCommand.commandEnvironment(resources: resources, shellPath: shellPath) }
-    func discoverCodex() async -> String? {
-        let candidates = await discoverCodexCandidates()
-        return await preferredCodex(in: candidates)
+    func resolveCodexPath(_ saved: String) async -> String? {
+        if await usableCodex(saved) { return saved }
+        for path in await discoverCodexCandidates() where path != saved {
+            if await usableCodex(path) { return path }
+        }
+        return nil
     }
+
+    private func usableCodex(_ path: String) async -> Bool {
+        guard path.hasPrefix("/"), FileManager.default.isExecutableFile(atPath: path) else { return false }
+        return (try? await checkCodex(path, isolated: true, includeLogin: false)) != nil
+    }
+
     private func discoverCodexCandidates() async -> [String] {
-        // The saved path is checked by start(); a fresh install prefers hi harness's complete bundle.
+        // The saved path is checked by start(); a fresh install prefers HH's complete bundle.
         var candidates: [String] = [resources.appendingPathComponent("codex-cli/bin/codex").path]
+        for root in ["codex-cli", "HH Helper/codex-cli"] {
+            let installs = directory.appendingPathComponent(root)
+            let versions = (try? FileManager.default.contentsOfDirectory(atPath: installs.path)) ?? []
+            for version in versions.sorted(by: { $0.compare($1, options: .numeric) == .orderedDescending })
+                where version.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil {
+                candidates.append(installs.appendingPathComponent(version + "/bin/codex").path)
+            }
+        }
         do {
             let result = try await DesktopCommand.command("/bin/zsh", ["-lic", "printf '__HH_PATH__%s\\n' \"$PATH\"; printf '__HH_CODEX__'; command -v codex"], env: environment, timeoutSeconds: 5)
             let lines = result.output.split(separator: "\n").map(String.init)
@@ -96,21 +113,6 @@ enum InstalledError: LocalizedError {
         candidates += applications.compactMap { $0 }.compactMap { Self.embeddedCodex(in: $0) }
         var seen = Set<String>()
         return candidates.filter { seen.insert($0).inserted && FileManager.default.isExecutableFile(atPath: $0) }
-    }
-    func preferredCodex(in candidates: [String]) async -> String? {
-        var seen: Set<String> = []
-        var firstInstalled: String?
-        for path in candidates where seen.insert(path).inserted && FileManager.default.isExecutableFile(atPath: path) {
-            if firstInstalled == nil { firstInstalled = path }
-            do {
-                // A PATH entry can be an incomplete old installation. Login is checked later;
-                // here an intact CLI remains selectable even when it still needs login.
-                _ = try await checkCodex(path, isolated: true, includeLogin: !usesManagedCodex)
-                return path
-            } catch { /* Continue to the other installed candidates after a failed preflight. */ }
-        }
-        // Keep the installed path so setup can report its failure and offer repair.
-        return firstInstalled
     }
     nonisolated static func embeddedCodex(in application: URL) -> String? {
         let path = application.appendingPathComponent("Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex").path
@@ -133,7 +135,34 @@ enum InstalledError: LocalizedError {
               state.nonce == launchNonce else { return nil }
         return state
     }
+    func checkedRuntimeCodexPath() async throws -> String {
+        if let pathRecovery { return try await pathRecovery.value }
+        let task = Task { @MainActor [self] () throws -> String in
+            let saved = try readSettings().codexPath
+            guard let running = runningRuntime(), running.canApplyCodex == true,
+                  codexActivation == nil, codexCliProgress == nil else { return activeCodexPath }
+            let active = running.codexPath ?? ""
+            if await usableCodex(active) {
+                if saved != active, !(await usableCodex(saved)), try readSettings().codexPath == saved {
+                    _ = try await host("configure-codex", input: JSONEncoder().encode(active))
+                }
+                return active
+            }
+            guard let found = await resolveCodexPath(saved), runningRuntime()?.workerPid == running.workerPid,
+                  try readSettings().codexPath == saved, codexActivation == nil else { return activeCodexPath }
+            if saved != found {
+                _ = try await host("configure-codex", input: JSONEncoder().encode(found))
+            }
+            if found != active { try await activateCodex(found, repair: false, waitForActivation: true) }
+            return activeCodexPath
+        }
+        pathRecovery = task
+        defer { pathRecovery = nil }
+        return try await task.value
+    }
+
     func codexCliStatus() async throws -> Any {
+        _ = try await checkedRuntimeCodexPath()
         let running = runningRuntime()
         let data = try await host("codex-cli-status", input: JSONEncoder().encode(running?.codexPath ?? codexPathInUse))
         guard var status = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -227,10 +256,6 @@ enum InstalledError: LocalizedError {
             throw CodexEnvironmentIssue.missing
         }
         guard FileManager.default.isExecutableFile(atPath: path) else { throw CodexEnvironmentIssue.invalid }
-        if !includeLogin {
-            if let version = distributedCodexVersion(path) { return ("codex-cli " + version, nil) }
-            if let version = codexChecks[path] { return (version, nil) }
-        }
         var env = codexEnvironment(isolated: isolated)
         let bin = URL(fileURLWithPath: path).deletingLastPathComponent()
         env["PATH"] = bin.path + ":" + (env["PATH"] ?? "")
@@ -244,7 +269,6 @@ enum InstalledError: LocalizedError {
         guard server.code == 0 else { throw CodexEnvironmentIssue.appServer }
         let failures = try await codexHelperFailures(path)
         if !failures.isEmpty { throw CodexEnvironmentIssue.incomplete(failures) }
-        codexChecks[path] = String(line)
         if !includeLogin { return (String(line), nil) }
         let input = try JSONSerialization.data(withJSONObject: ["path": path, "isolated": isolated])
         let data = try await host("codex-cli-login-status", input: input)
@@ -264,6 +288,14 @@ enum InstalledError: LocalizedError {
         loginProcess = process
         defer { loginProcess = nil }
         try process.run()
+        let deadline = ContinuousClock.now.advanced(by: .seconds(300))
+        while process.isRunning {
+            if ContinuousClock.now >= deadline {
+                process.terminate()
+                break
+            }
+            try await Task.sleep(nanoseconds: 250_000_000)
+        }
         while process.isRunning { try await Task.sleep(nanoseconds: 250_000_000) }
         guard process.terminationStatus == 0 else {
             throw InstalledError.message(isolated ? DesktopLanguage.text("登录未完成，请在 hi harness 中重试。", "Sign-in did not finish. Try again in hi harness.") : DesktopLanguage.text("登录未完成。可重试，或先在终端运行 codex login，返回 hi harness 后会自动检查。", "Sign-in did not finish. Try again or run codex login, then return to hi harness so it can check."))
@@ -437,7 +469,13 @@ enum InstalledError: LocalizedError {
         guard child == nil else { throw InstalledError.message(DesktopLanguage.text("Runtime Service 已启动。", "The runtime service is already running.")) }
         // The worker prepares settings, but its cwd and log directory must exist before launch.
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        if !setup { codexPathInUse = try launchSettings()?.codexPath ?? "" }
+        if !setup {
+            let saved = try launchSettings()?.codexPath ?? ""
+            if let found = await resolveCodexPath(saved), found != saved {
+                _ = try await host("configure-codex", input: JSONEncoder().encode(found))
+                codexPathInUse = found
+            } else { codexPathInUse = saved }
+        }
         stopping = false
         ready = false
         let nonce = UUID().uuidString
