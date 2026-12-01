@@ -40,26 +40,30 @@ export function ComputerUseAccessPanel() {
     }
   }
   return (
-    <section className="computer-use-access">
-      <h2>{t('settings.computerUseAccess.computerUseAppPermissions')}</h2>
-      <p>{t('settings.computerUseAccess.theseAppsAreAlwaysAllowed')}</p>
+    <section className="computer-use-access settings-group">
+      <header>
+        <h3>{t('settings.computerUseAccess.computerUseAppPermissions')}</h3>
+        <p>
+          {t(
+            loaded && !grants.length
+              ? 'settings.computerUseAccess.noPersistentPermissionsSelectAlways'
+              : 'settings.computerUseAccess.theseAppsAreAlwaysAllowed',
+          )}
+        </p>
+      </header>
       {error && (
         <p className="runtime-error" role="alert">
           {error}
         </p>
       )}
-      {loaded && !grants.length && (
-        <p>{t('settings.computerUseAccess.noPersistentPermissionsSelectAlways')}</p>
-      )}
       {grants.map((grant) => (
-        <div className="surface" key={grant.id}>
-          <strong>{grant.appName}</strong>
-          <p>
-            {t('settings.computerUseAccess.runtime')}
-            {grant.profileId}
-          </p>
+        <div className="access-grant-row" key={grant.id}>
+          <div>
+            <strong>{grant.appName}</strong>
+            <p>{t('settings.computerUseAccess.runtime', { profile: grant.profileId })}</p>
+          </div>
           <button
-            className="pill"
+            className="settings-row-action"
             disabled={Boolean(revoking)}
             onClick={() => void revoke(grant.id)}
           >

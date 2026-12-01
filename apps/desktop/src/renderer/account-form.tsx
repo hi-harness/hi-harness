@@ -32,7 +32,7 @@ export const accountErrorText = (error: unknown) => {
   );
 };
 
-/** Shared by installed onboarding and the desktop's existing account switcher. */
+/** Shared by installed onboarding and the signed-out desktop. */
 export function AccountForm({
   initialMode = 'login',
   onSubmit,

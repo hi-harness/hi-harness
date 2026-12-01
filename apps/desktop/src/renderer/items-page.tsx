@@ -90,6 +90,7 @@ function useItemGroup(
 }
 
 export function ItemsPage({
+  agentName,
   versions,
   goals,
   scopeKey,
@@ -97,6 +98,7 @@ export function ItemsPage({
   onCompose,
   active,
 }: {
+  agentName: string;
   goals: readonly GoalSummary[];
   versions?: { goalsVersion: string; tasksVersion: string } | undefined;
   scopeKey: string;
@@ -280,51 +282,50 @@ export function ItemsPage({
                 item.worker === 'human' && (item.state === 'open' || item.state === 'in_progress');
               return (
                 <li className="item-row" key={item.taskId}>
-                  {canComplete ? (
-                    <input
-                      type="checkbox"
-                      className="item-checkbox"
-                      aria-label={t('desktop.items.select') + item.title}
-                      checked={checkedIds.has(item.taskId)}
-                      disabled={disableChanges}
-                      onChange={(event) => {
-                        const checked = event.currentTarget.checked;
-                        setCheckedIds((current) => {
-                          const next = new Set(current);
-                          if (checked) next.add(item.taskId);
-                          else next.delete(item.taskId);
-                          return next;
-                        });
-                      }}
-                    />
-                  ) : (
-                    <span className="item-row-marker" aria-hidden="true">
-                      ·
-                    </span>
+                  {canComplete && (
+                    <label className="item-selection-control">
+                      <input
+                        type="checkbox"
+                        className="item-checkbox"
+                        aria-label={t('desktop.items.select') + item.title}
+                        checked={checkedIds.has(item.taskId)}
+                        disabled={disableChanges}
+                        onChange={(event) => {
+                          const checked = event.currentTarget.checked;
+                          setCheckedIds((current) => {
+                            const next = new Set(current);
+                            if (checked) next.add(item.taskId);
+                            else next.delete(item.taskId);
+                            return next;
+                          });
+                        }}
+                      />
+                    </label>
                   )}
-                  <div className="item-copy">
-                    <button className="item-title" onClick={() => setSelectedId(item.taskId)}>
-                      {item.title}
-                    </button>
-                    <span className="item-meta">
-                      <TaskStatus state={item.state} />
-                      <span>
-                        {item.worker === 'agent'
-                          ? t('desktop.task.assistant')
-                          : t('desktop.task.mine')}
+                  <button
+                    type="button"
+                    className="item-open"
+                    aria-haspopup="dialog"
+                    aria-label={item.title}
+                    aria-describedby={`item-meta-${item.taskId}`}
+                    onClick={(event) => {
+                      event.currentTarget.focus({ preventScroll: true });
+                      setSelectedId(item.taskId);
+                    }}
+                  >
+                    <span className="item-copy">
+                      <span className="item-title">{item.title}</span>
+                      <span className="item-meta" id={`item-meta-${item.taskId}`}>
+                        <TaskStatus state={item.state} />
+                        <span>
+                          {item.worker === 'agent'
+                            ? t('desktop.task.assistant')
+                            : t('desktop.task.mine')}
+                        </span>
                       </span>
                     </span>
-                  </div>
-                  {canComplete && (
-                    <button
-                      className="item-link item-assist"
-                      aria-label={t('desktop.items.handoffLabel') + item.title}
-                      onClick={() => compose(item)}
-                    >
-                      {t('desktop.items.handoff')}
-                      <Icon name="chevron" />
-                    </button>
-                  )}
+                    <Icon name="chevron" />
+                  </button>
                 </li>
               );
             })}
@@ -348,16 +349,16 @@ export function ItemsPage({
   return (
     <div className="items-pane items-todo">
       <header className="items-task-header">
-        <div
-          className="task-filter-options"
-          role="group"
-          aria-label={t('desktop.items.quickFilters')}
-        >
+        <div className="panel-scope-tabs" role="group" aria-label={t('desktop.items.quickFilters')}>
           {taskFilters.map((option) => (
             <button
               key={option.id}
               type="button"
               aria-pressed={filter === option.id}
+              onFocus={({ currentTarget }) => {
+                if (currentTarget.matches(':focus-visible'))
+                  currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' });
+              }}
               onClick={() => {
                 setFilter(option.id);
                 setCheckedIds(new Set());
@@ -566,7 +567,7 @@ export function ItemsPage({
                       {t('desktop.items.complete')}
                     </button>
                     <button className="pill primary" onClick={() => compose(selected)}>
-                      {t('desktop.items.handoff')}
+                      {t('desktop.items.askForHelp', { name: agentName })}
                     </button>
                   </>
                 )}

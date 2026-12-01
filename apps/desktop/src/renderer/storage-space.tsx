@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { desktopIdentity } from './account-client.js';
 import { client } from './chat-client.js';
 import { Drawer } from './components.js';
+import { SettingsFormDialog } from './settings-form-dialog.js';
 import './storage-space.css';
 
 const categories = [
@@ -256,7 +257,7 @@ function StorageVersionSetting() {
 }
 
 export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useStorageSpace> }) {
-  const [confirm, setConfirm] = useState<CleanupKind>();
+  const [confirm, setConfirm] = useState<{ kind: CleanupKind; snapshotId: string }>();
   const { snapshot, busy } = storage;
   const rows = snapshot
     ? categories.map(([key, label]) => ({ key, label, bytes: snapshot.usage[key] }))
@@ -270,10 +271,8 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
       offset += (bytes / total) * 100;
       return `var(--storage-${key}) ${start}% ${offset}%`;
     });
-  const cleanupScale = Math.max(
-    1,
-    snapshot?.cleanable.logs ?? 0,
-    snapshot?.cleanable.packages ?? 0,
+  const cleanupKinds = (Object.keys(cleanups) as CleanupKind[]).filter(
+    (kind) => snapshot && snapshot.cleanable[kind] > 0 && (kind === 'logs' || !installedWindows()),
   );
   return (
     <>
@@ -306,82 +305,67 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
                 ))}
               </ul>
             </div>
-            <section className="storage-cleanup" aria-labelledby="storage-cleanup-title">
-              <h3 id="storage-cleanup-title">{t('settings.storageSpace.cleanUp')}</h3>
-              {(installedWindows()
-                ? (['logs'] as const)
-                : (Object.keys(cleanups) as CleanupKind[])
-              ).map((kind) => (
-                <div className="storage-cleanup-row" key={kind}>
-                  <div>
-                    <strong>{cleanups[kind].label}</strong>
-                    <p>{cleanups[kind].detail}</p>
-                  </div>
-                  <div className="storage-cleanup-size">
-                    <span>
-                      {snapshot.cleanable[kind]
-                        ? size(snapshot.cleanable[kind])
-                        : t('settings.storageSpace.noFilesToRemove')}
-                    </span>
-                    <div className="storage-cleanup-track" aria-hidden="true">
-                      <i style={{ width: `${(snapshot.cleanable[kind] / cleanupScale) * 100}%` }} />
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="pill"
-                    aria-label={t('settings.storageSpace.cleanUp2', {
-                      label: cleanups[kind].label,
-                    })}
-                    disabled={Boolean(busy) || !storage.previewValid || !snapshot.cleanable[kind]}
-                    onClick={() => setConfirm(kind)}
-                  >
-                    {busy === kind ? (
-                      <LoadingLabel>{t('settings.storageSpace.cleaningUp')}</LoadingLabel>
-                    ) : (
-                      t('settings.storageSpace.cleanUp')
-                    )}
-                  </button>
+            <section
+              className="storage-cleanup grouped-settings"
+              aria-labelledby="storage-cleanup-title"
+            >
+              <div className="settings-group">
+                <div className="storage-cleanup-heading">
+                  <h3 id="storage-cleanup-title">{t('settings.storageSpace.cleanUp')}</h3>
+                  {!cleanupKinds.length && (
+                    <span>{t('settings.storageSpace.noFilesToRemove')}</span>
+                  )}
                 </div>
-              ))}
+                {cleanupKinds.map((kind) => (
+                  <div className="storage-cleanup-row" key={kind}>
+                    <div>
+                      <strong>{cleanups[kind].label}</strong>
+                      <p>{cleanups[kind].detail}</p>
+                    </div>
+                    <span className="storage-cleanup-size">{size(snapshot.cleanable[kind])}</span>
+                    <button
+                      type="button"
+                      className="storage-cleanup-action"
+                      aria-label={t('settings.storageSpace.cleanUp2', {
+                        label: cleanups[kind].label,
+                      })}
+                      aria-haspopup="dialog"
+                      disabled={Boolean(busy) || !storage.previewValid}
+                      onClick={() => setConfirm({ kind, snapshotId: snapshot.id })}
+                    >
+                      {busy === kind ? (
+                        <LoadingLabel>{t('settings.storageSpace.cleaningUp')}</LoadingLabel>
+                      ) : (
+                        t('settings.storageSpace.cleanUp')
+                      )}
+                    </button>
+                  </div>
+                ))}
+              </div>
             </section>
           </>
         )}
         {storage.notice && <p role="status">{storage.notice}</p>}
         {storage.error && <p role="alert">{storage.error}</p>}
       </div>
-      <OverlayPresence>
-        {confirm && snapshot && (
-          <Drawer
-            title={t('settings.storageSpace.cleanUp3', { label: cleanups[confirm].label })}
-            className="storage-confirm"
-            onClose={() => setConfirm(undefined)}
-          >
-            <div className="storage-space">
-              <p>
-                {t('settings.storageSpace.cleanupSize', {
-                  size: size(snapshot.cleanable[confirm]),
-                })}
-              </p>
-              <div className="storage-confirm-actions">
-                <button type="button" className="pill" onClick={() => setConfirm(undefined)}>
-                  {t('settings.storageSpace.cancel')}
-                </button>
-                <button
-                  type="button"
-                  className="pill"
-                  onClick={() => {
-                    setConfirm(undefined);
-                    storage.clean(confirm);
-                  }}
-                >
-                  {t('settings.storageSpace.confirmCleanup')}
-                </button>
-              </div>
-            </div>
-          </Drawer>
-        )}
-      </OverlayPresence>
+      {confirm && snapshot?.id === confirm.snapshotId && storage.previewValid && (
+        <SettingsFormDialog
+          title={t('settings.storageSpace.cleanUp3', { label: cleanups[confirm.kind].label })}
+          onClose={() => setConfirm(undefined)}
+          submitLabel={t('settings.storageSpace.confirmCleanup')}
+          onSubmit={() => {
+            setConfirm(undefined);
+            storage.clean(confirm.kind);
+          }}
+        >
+          <p>
+            {t('settings.storageSpace.cleanupSize', {
+              size: size(snapshot.cleanable[confirm.kind]),
+            })}
+          </p>
+          <p className="run-muted">{cleanups[confirm.kind].detail}</p>
+        </SettingsFormDialog>
+      )}
     </>
   );
 }

@@ -8,7 +8,7 @@ import type {
   MemoryServiceStatus,
 } from '@hh/contracts';
 import { memoryClient } from './chat-client.js';
-import { Icon } from './components.js';
+import { IconButton, Icon } from './components.js';
 import {
   fitGraphView,
   graphCenter,
@@ -1003,9 +1003,11 @@ export function MemoryPanel({
               </button>
             )}
             {!moduleUnavailable && (
-              <button type="button" className="pill primary" onClick={refreshGraph}>
-                {t('desktop.graph.refresh')}
-              </button>
+              <IconButton
+                icon="refresh"
+                label={t('desktop.graph.refreshMemory')}
+                onClick={refreshGraph}
+              />
             )}
           </div>
         </div>
@@ -1035,15 +1037,12 @@ export function MemoryPanel({
             options={memoryTypeFilterOptions}
             onChange={(value) => setType(value as MemoryTypeFilter)}
           />
-          <button
-            type="button"
-            className="memory-toolbar-button"
-            aria-label={t('desktop.graph.refreshMemory')}
+          <IconButton
+            icon="refresh"
+            label={t('desktop.graph.refreshMemory')}
             disabled={loading || retryState === 'submitting' || graphSetting === 'saving'}
             onClick={refreshGraph}
-          >
-            {t('desktop.graph.refresh')}
-          </button>
+          />
           {graphVisible && data && status && (
             <span className="memory-graph-toggle">
               {t('desktop.graph.toggle')}

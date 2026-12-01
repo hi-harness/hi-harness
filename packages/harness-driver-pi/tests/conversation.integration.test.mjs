@@ -203,6 +203,7 @@ test('Pi native history persists run identities and resumes through a fresh SDK 
   assert.equal(history.items.length, 1);
   assert.equal(history.items[0].nativeSessionId, session.nativeId);
   assert.equal(history.items[0].title, 'Remember release 42.');
+  assert.deepEqual((await sdk.readConversation(session.nativeId)).model, selection);
   driver.expectSessionVersion(session.nativeId, history.items[0].nativeSessionVersion);
   assert.throws(
     () => driver.expectSessionVersion(session.nativeId, 'different'),

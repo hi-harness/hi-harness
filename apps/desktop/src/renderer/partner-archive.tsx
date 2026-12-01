@@ -10,6 +10,7 @@ import { MessageMarkdown } from './message-markdown.js';
 import { useCompanionAppearance } from './pet-avatar.js';
 import { PetPreview } from './pet-preview.js';
 import { petText } from './pet-text.js';
+import { SettingsFormDialog } from './settings-form-dialog.js';
 import './partner-archive.css';
 
 type MemoryFile = 'agent' | 'user';
@@ -32,10 +33,7 @@ export function PartnerArchive({
 }) {
   const agentName = desktopAgentName(agent);
   const [detail, setDetail] = useState<Detail>();
-  const [expanded, setExpanded] = useState<MemoryFile>();
-  const [library, setLibrary] = useState<'all' | 'preferences' | undefined>(
-    initiallyManage ? 'all' : undefined,
-  );
+  const [libraryOpen, setLibraryOpen] = useState(initiallyManage);
   const memoryButton = useRef<HTMLButtonElement>(null);
   const appearanceButton = useRef<HTMLButtonElement>(null);
   const nameButton = useRef<HTMLButtonElement>(null);
@@ -64,7 +62,7 @@ export function PartnerArchive({
           aria-label={t('desktop.memory.title')}
           aria-haspopup="dialog"
           ref={memoryButton}
-          onClick={() => setLibrary('all')}
+          onClick={() => setLibraryOpen(true)}
         >
           <span className="archive-memory-icon">
             <Icon name="memory" />
@@ -101,18 +99,13 @@ export function PartnerArchive({
         <ArchiveDocument
           file="agent"
           title={t('settings.memory.agentTitle', { agent: agentName })}
-          expanded={expanded === 'agent'}
-          onToggle={() => setExpanded(expanded === 'agent' ? undefined : 'agent')}
           onDiscuss={onDiscuss}
         />
         <ArchiveDocument
           file="user"
           title={t('settings.memory.userTitle', { agent: agentName })}
-          expanded={expanded === 'user'}
-          onToggle={() => setExpanded(expanded === 'user' ? undefined : 'user')}
           onDiscuss={onDiscuss}
-          refresh={Boolean(library)}
-          onCorrect={() => setLibrary('preferences')}
+          refresh={libraryOpen}
         />
       </div>
       {detail && (
@@ -136,13 +129,12 @@ export function PartnerArchive({
           {detail === 'appearance' && <ArchiveAppearance onManage={onManageAppearance} />}
         </section>
       )}
-      {library && (
+      {libraryOpen && (
         <MemoryLibraryDialog
           agentName={agentName}
-          initiallyPreferences={library === 'preferences'}
           trigger={memoryButton.current}
           onClose={() => {
-            setLibrary(undefined);
+            setLibraryOpen(false);
             requestAnimationFrame(() => memoryButton.current?.focus({ preventScroll: true }));
           }}
         />
@@ -222,10 +214,17 @@ function ArchiveAppearance({ onManage }: { onManage(): void }) {
   return appearance ? (
     <div className="archive-appearance">
       <div className="archive-heading">
-        <h3>{petText(appearance.item).name}</h3>
-        <span>{t('settings.pets.currentlyInUse')}</span>
+        <div>
+          <h3>{petText(appearance.item).name}</h3>
+          <span>{t('settings.pets.currentlyInUse')}</span>
+        </div>
+        <button type="button" className="archive-change-appearance" onClick={onManage}>
+          {t('desktop.chat.changeAppearance')}
+          <Icon name="chevron" />
+        </button>
       </div>
       <PetPreview
+        compact
         key={appearance.source}
         item={appearance.item}
         source={appearance.source}
@@ -234,9 +233,6 @@ function ArchiveAppearance({ onManage }: { onManage(): void }) {
       {failedSource === appearance.source && (
         <p role="alert">{t('settings.pets.couldNotLoadThePreview')}</p>
       )}
-      <button type="button" className="pill" onClick={onManage}>
-        {t('settings.pets.petSettings')}
-      </button>
     </div>
   ) : (
     <p role="status">{t('settings.pets.loadingInstalledPets')}</p>
@@ -246,24 +242,17 @@ function ArchiveAppearance({ onManage }: { onManage(): void }) {
 function ArchiveDocument({
   file,
   title,
-  expanded,
-  onToggle,
   onDiscuss,
   refresh,
-  onCorrect,
 }: {
   file: MemoryFile;
   title: string;
-  expanded: boolean;
-  onToggle(): void;
   onDiscuss(text: string): void;
   refresh?: boolean;
-  onCorrect?: () => void;
 }) {
   const [doc, setDoc] = useState<Awaited<ReturnType<typeof client.memory>>>();
   const [unavailable, setUnavailable] = useState(false);
-  const id = useId();
-  const sectionToggle = useRef<HTMLButtonElement>(null);
+  const [editing, setEditing] = useState(false);
   useEffect(() => {
     if (refresh) return;
     let active = true;
@@ -282,12 +271,7 @@ function ArchiveDocument({
     };
   }, [file, refresh]);
 
-  const text = doc?.text ?? '';
-  const { readable, summary, manual, managed } = archiveDocumentContent(
-    file,
-    text,
-    userMemoryTemplate,
-  );
+  const { summary } = archiveDocumentContent(file, doc?.text ?? '', userMemoryTemplate);
   const status = t(
     unavailable
       ? 'settings.memory.unavailable'
@@ -300,128 +284,74 @@ function ArchiveDocument({
     <section className="archive-document">
       <button
         type="button"
-        className="archive-row archive-document-toggle"
-        ref={sectionToggle}
-        aria-expanded={expanded}
-        aria-controls={id}
-        onClick={onToggle}
+        className="archive-row archive-document-trigger"
+        aria-haspopup="dialog"
+        disabled={!doc}
+        onClick={() => setEditing(true)}
       >
         <span className="archive-document-label">
           <strong>{title}</strong>
-          {!expanded && <span className="archive-summary">{summary || status}</span>}
+          <span className="archive-summary">{summary || status}</span>
         </span>
         <Icon name="chevron" />
       </button>
-      <div id={id} hidden={!expanded}>
-        {expanded &&
-          (doc ? (
-            <ArchiveDocumentBody
-              file={file}
-              title={title}
-              text={text}
-              readable={readable}
-              manual={manual}
-              managed={managed}
-              onCorrect={onCorrect}
-              configuredSoul={doc.configuredSoul}
-              onDocumentChange={(updated) => setDoc((previous) => ({ ...previous, ...updated }))}
-              onFinishEdit={() => {
-                sectionToggle.current?.focus({ preventScroll: true });
-                sectionToggle.current?.scrollIntoView({ block: 'nearest' });
-              }}
-              onDiscuss={() =>
-                onDiscuss(
-                  t('desktop.chat.archiveDiscussionDraft', {
-                    file: file === 'agent' ? 'AGENT.md' : 'USER.md',
-                  }),
-                )
-              }
-            />
-          ) : (
-            <p role={unavailable ? 'alert' : 'status'}>{status}</p>
-          ))}
-      </div>
+      {editing && doc && (
+        <ArchiveDocumentEditor
+          file={file}
+          title={title}
+          doc={doc}
+          onDiscuss={() =>
+            onDiscuss(
+              t('desktop.chat.archiveDiscussionDraft', {
+                file: file === 'agent' ? 'AGENT.md' : 'USER.md',
+              }),
+            )
+          }
+          onDocumentChange={(updated) => setDoc((previous) => ({ ...previous, ...updated }))}
+          onClose={() => setEditing(false)}
+        />
+      )}
     </section>
   );
 }
 
-function ArchiveDocumentBody({
+function ArchiveDocumentEditor({
   file,
   title,
-  text,
-  readable,
-  configuredSoul,
-  manual,
-  managed,
-  onCorrect,
-  onDocumentChange,
-  onFinishEdit,
+  doc,
   onDiscuss,
+  onDocumentChange,
+  onClose,
 }: {
   file: MemoryFile;
   title: string;
-  text: string;
-  readable: string;
-  configuredSoul?: string | undefined;
-  manual: string;
-  managed?: string | undefined;
-  onCorrect?: (() => void) | undefined;
-  onDocumentChange(doc: Awaited<ReturnType<typeof client.memory>>): void;
-  onFinishEdit(): void;
+  doc: Awaited<ReturnType<typeof client.memory>>;
   onDiscuss(): void;
+  onDocumentChange(doc: Awaited<ReturnType<typeof client.memory>>): void;
+  onClose(): void;
 }) {
+  const { manual, managed, preferences } = archiveDocumentContent(
+    file,
+    doc.text,
+    userMemoryTemplate,
+  );
   const [draft, setDraft] = useState<{
     text: string;
     base: string;
     original: string;
     managed?: string | undefined;
-    latestManual?: string | undefined;
-  }>();
+    replacesNewerText?: boolean;
+  }>({ text: manual, base: doc.text, original: manual, managed });
   const [error, setError] = useState<
     'settings.memory.saveFailed' | 'settings.memory.saveConflict' | 'settings.memory.reloadFailed'
   >();
   const [busy, setBusy] = useState(false);
   const editor = useRef<HTMLTextAreaElement>(null);
   const errorId = useId();
-  const editing = draft !== undefined;
-  useEffect(() => {
-    if (editing) editor.current?.focus();
-  }, [editing]);
 
-  function finish() {
-    setError(undefined);
-    setDraft(undefined);
-    requestAnimationFrame(onFinishEdit);
-  }
-
-  if (!draft) {
-    return (
-      <div className="archive-document-body">
-        {readable ? <MessageMarkdown text={readable} /> : <p>{t('settings.memory.empty')}</p>}
-        {configuredSoul && (
-          <details className="archive-soul">
-            <summary>{t('desktop.chat.configuredSoul')}</summary>
-            <MessageMarkdown text={configuredSoul} />
-          </details>
-        )}
-        <div className="archive-document-actions">
-          <button
-            type="button"
-            onClick={() => setDraft({ text: manual, base: text, original: manual, managed })}
-          >
-            {t('settings.memory.edit')}
-          </button>
-          <button type="button" onClick={onDiscuss}>
-            {t('desktop.chat.discussArchiveSection')}
-          </button>
-        </div>
-      </div>
-    );
-  }
   const needsReload = error !== undefined && error !== 'settings.memory.saveFailed';
   const dirty = draft.text !== draft.original;
   const canSave = !busy && !needsReload && dirty;
-  const showLatest = draft.latestManual !== undefined;
 
   const reloadLatest = async () => {
     setBusy(true);
@@ -433,7 +363,7 @@ function ArchiveDocumentBody({
         base: latest.text,
         original: updated.manual,
         managed: updated.managed,
-        latestManual: updated.manual !== draft.original || showLatest ? updated.manual : undefined,
+        replacesNewerText: updated.manual !== draft.original || Boolean(draft.replacesNewerText),
       });
       onDocumentChange(latest);
       setError(undefined);
@@ -446,10 +376,30 @@ function ArchiveDocumentBody({
   };
 
   return (
-    <form
-      className="archive-document-body"
-      onSubmit={async (event) => {
-        event.preventDefault();
+    <SettingsFormDialog
+      className="archive-editor-dialog"
+      title={t('desktop.chat.editArchiveDocument', { title })}
+      leadingAction={
+        <button
+          type="button"
+          className="archive-discuss"
+          disabled={busy || dirty}
+          onClick={() => {
+            onClose();
+            onDiscuss();
+          }}
+        >
+          <Icon name="chat" />
+          {t('desktop.chat.discussArchiveSection')}
+        </button>
+      }
+      busy={busy}
+      submitDisabled={!canSave}
+      submitLabel={t(
+        draft.replacesNewerText && dirty ? 'settings.memory.saveDraft' : 'settings.memory.save',
+      )}
+      onClose={onClose}
+      onSubmit={async () => {
         if (!canSave) return;
         setError(undefined);
         setBusy(true);
@@ -462,7 +412,7 @@ function ArchiveDocumentBody({
             draft.base,
           );
           onDocumentChange(updated);
-          finish();
+          onClose();
         } catch (cause) {
           setError(
             cause instanceof Error && cause.message === 'conflict'
@@ -474,9 +424,11 @@ function ArchiveDocumentBody({
         }
       }}
     >
-      <label className="archive-manual-label">
+      <label className="settings-form-field">
         {file === 'user' && t('desktop.chat.editManualProfile')}
         <textarea
+          className="archive-edit-text"
+          rows={12}
           aria-label={title}
           aria-describedby={error ? errorId : undefined}
           ref={editor}
@@ -489,38 +441,18 @@ function ArchiveDocumentBody({
           }}
         />
       </label>
-      {showLatest && (
-        <details open className="archive-soul">
-          <summary>{t('settings.memory.latestManual')}</summary>
-          {draft.latestManual ? (
-            <MessageMarkdown text={draft.latestManual} />
-          ) : (
-            <p>{t('settings.memory.empty')}</p>
-          )}
+      {preferences && (
+        <details className="archive-reading">
+          <summary>{t('desktop.chat.archiveLearnedPreferences')}</summary>
+          <MessageMarkdown text={preferences} />
         </details>
       )}
-      <div className="archive-edit-actions">
-        {onCorrect && (
-          <button
-            type="button"
-            className="archive-correction"
-            disabled={busy || dirty}
-            onClick={() => {
-              setDraft(undefined);
-              setError(undefined);
-              onCorrect();
-            }}
-          >
-            {t('desktop.chat.correctMemory')}
-          </button>
-        )}
-        <button type="button" className="pill" disabled={busy} onClick={finish}>
-          {t('settings.memory.cancel')}
-        </button>
-        <button type="submit" className="pill primary" disabled={!canSave}>
-          {t(showLatest && dirty ? 'settings.memory.saveDraft' : 'settings.memory.save')}
-        </button>
-      </div>
+      {doc.configuredSoul && (
+        <details className="archive-reading">
+          <summary>{t('desktop.chat.configuredSoul')}</summary>
+          <MessageMarkdown text={doc.configuredSoul} />
+        </details>
+      )}
       {error && (
         <p role="alert" id={errorId}>
           {t(error)}
@@ -531,6 +463,6 @@ function ArchiveDocumentBody({
           {t('settings.memory.reloadLatest')}
         </button>
       )}
-    </form>
+    </SettingsFormDialog>
   );
 }

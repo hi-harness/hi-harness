@@ -61,6 +61,12 @@ test(
     const original = await harness.readConversation(source.nativeId);
     await harness.dispose();
     harness = connect();
+    await t.waitFor(async () => {
+      assert.deepEqual((await harness.readConversation(source.nativeId)).model, {
+        id: 'shared-model',
+        provider: 'first',
+      });
+    });
     const scope = { tenantId: 'test', accountId: 'test', agentId: 'test' };
     const { adapter } = await createHarnessRuntime({
       harness,

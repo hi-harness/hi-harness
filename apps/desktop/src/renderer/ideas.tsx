@@ -34,7 +34,7 @@ export function IdeaChoice({
 }) {
   const copy = localizedIdea(idea);
   return (
-    <button type="button" className={starter ? undefined : 'idea-row'} onClick={onChoose}>
+    <button type="button" className="idea-row" aria-haspopup="dialog" onClick={onChoose}>
       <span className={'idea-icon idea-icon-' + idea.id}>
         <Icon name={idea.icon} />
       </span>
@@ -128,9 +128,11 @@ export function IdeaDialog({
         {preparing ? (
           <LoadingLabel>{t('desktop.ideas.preparingDraft')}</LoadingLabel>
         ) : (
-          t('desktop.ideas.startFollowup')
-        )}{' '}
-        <Icon name="chevron" />
+          <>
+            <Icon name="wand" />
+            {t('desktop.goal.reviewInMainChat')}
+          </>
+        )}
       </button>
     </Drawer>
   );
@@ -138,9 +140,12 @@ export function IdeaDialog({
 
 export function IdeasPanel({ children }: { children: ReactNode }) {
   return (
-    <section className="page followup-page">
+    <section className="page ideas-page">
       <div className="ideas-surface">
-        <h1>{t('desktop.ideas.title')}</h1>
+        <header className="ideas-heading">
+          <h1>{t('desktop.ideas.title')}</h1>
+          <p>{t('desktop.ideas.guidance')}</p>
+        </header>
         <div className="idea-list">{children}</div>
       </div>
     </section>

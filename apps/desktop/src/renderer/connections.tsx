@@ -24,7 +24,7 @@ import type {
 } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { desktopIdentity } from './account-client.js';
-import { Drawer, Icon, type IconName } from './components.js';
+import { IconButton, Drawer, Icon, type IconName } from './components.js';
 import { composePluginUi, PluginTabs } from './plugin-ui.js';
 import { NotificationApplicationList } from './notification-subscriptions.js';
 import {
@@ -355,7 +355,7 @@ export function ConnectionsPanel({
     </button>
   );
   return (
-    <section className="page channel-page">
+    <section className="page channel-page grouped-settings">
       {items && (
         <SettingsListCount>
           {t('settings.connections.connectedCount', {
@@ -374,7 +374,7 @@ export function ConnectionsPanel({
       {visibleItems?.length === 0 && !nativeDesktop && !windowsHost() && (
         <p className="page-description">{t('settings.connections.noAppsAreAvailableTo')}</p>
       )}
-      <div>
+      <div className="settings-group connection-list">
         {visibleItems?.map((item) => (
           <SettingsListRow
             key={item.connectionId}
@@ -582,13 +582,12 @@ export function ConnectionsPanel({
                                     : 'settings.dingtalk.expiryUnknown',
                                 )}
                           </span>
-                          <button
-                            className="dingtalk-account-refresh"
+                          <IconButton
+                            icon="refresh"
+                            label={t('settings.dingtalk.refreshAccount')}
                             disabled={!canManageDingTalkAccounts}
                             onClick={() => void dingTalk.runAction('dingtalkRefreshAccount', a.id)}
-                          >
-                            {t('settings.dingtalk.refreshAccount')}
-                          </button>
+                          />
                         </small>
                       </div>
                     ))}

@@ -28,6 +28,7 @@ import { MessageMarkdown } from './message-markdown.js';
 import { UiSelect } from './ui-select.js';
 import { goalAttentionMessage } from '@hh/prompts/goal-drafts';
 import { LoadingLabel } from './loading.js';
+import { HoverPopover, useRowPopover } from './hover-popover.js';
 
 type ActivityClient = Pick<
   IngestionClient,
@@ -85,6 +86,7 @@ export function IngestionPanel({
   const [catalog, setCatalog] = useState<ChannelConnectionView[]>([]);
   const [desktop, setDesktop] = useState<DesktopStatus>();
   const [records, setRecords] = useState<EventRecord[]>([]);
+  const menuFor = useRowPopover();
   const [loaded, setLoaded] = useState(false);
   const recordsRef = useRef(records);
   const [cursor, setCursor] = useState<string>();
@@ -287,22 +289,25 @@ export function IngestionPanel({
   const displayError = error || refreshError;
   const displayNotice = notice;
   return (
-    <section className="page ingestion-page">
-      <div className="page-top">
-        <h1>{t('settings.ingestion.activity')}</h1>
-      </div>
+    <section
+      className="page ingestion-page grouped-settings"
+      aria-label={t('settings.ingestion.activity')}
+    >
       {!supportsActivity && (
-        <div className="surface">
-          <h2>{t('settings.ingestion.viewActivityInTheDesktop')}</h2>
-          <p>{t('settings.ingestion.receivedMessagesAndEventsAre')}</p>
+        <div className="settings-group activity-empty">
+          <Icon name="clock" />
+          <div>
+            <h2>{t('settings.ingestion.viewActivityInTheDesktop')}</h2>
+            <p>{t('settings.ingestion.receivedMessagesAndEventsAre')}</p>
+          </div>
         </div>
       )}
       {loaded && (!decisionReady || !deliveryReady || desktop?.verification) && (
-        <p className="page-description">
-          {!decisionReady ? t('settings.ingestion.automaticDecisionsAreDisabled') : ''}
-          {!deliveryReady || desktop?.verification
-            ? t('settings.ingestion.theGoalExecutionServiceIs')
-            : ''}
+        <p className="activity-availability">
+          {!decisionReady && <span>{t('settings.ingestion.automaticDecisionsAreDisabled')}</span>}
+          {(!deliveryReady || desktop?.verification) && (
+            <span>{t('settings.ingestion.theGoalExecutionServiceIs')}</span>
+          )}
         </p>
       )}
       {displayError && (
@@ -315,17 +320,19 @@ export function IngestionPanel({
           {displayNotice}
         </p>
       )}
-      <div className="event-list">
+      <div className="event-list settings-group">
         {supportsActivity && !loaded && !displayError && (
           <p role="status">
             <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
           </p>
         )}
         {loaded && !displayError && records.length === 0 && (
-          <div className="empty-state">
+          <div className="activity-empty">
             <Icon name="clock" />
-            <h2>{t('settings.ingestion.noActivityYet')}</h2>
-            <p>{t('settings.ingestion.incomingMailMessagesAndOther')}</p>
+            <div>
+              <h2>{t('settings.ingestion.noActivityYet')}</h2>
+              <p>{t('settings.ingestion.incomingMailMessagesAndOther')}</p>
+            </div>
           </div>
         )}
         {records.map((record) => {
@@ -339,60 +346,88 @@ export function IngestionPanel({
                 ? t('settings.ingestion.waitForMoreInformation')
                 : t('settings.ingestion.skipNotification')
             : stateLabel(record);
+          const actionsLabel = t('settings.ingestion.activityActions', { title: item.title });
           return (
-            <details className="event-row" key={record.eventId}>
-              <summary className="event-summary">
-                <span className="event-timeline-node" aria-hidden="true" />
-                <span className="event-summary-text">
-                  <span className="event-meta">
-                    {item.sender && item.sender !== sourceName(record) && (
-                      <span>{item.sender}</span>
-                    )}
-                    <span className="event-source">{sourceName(record)}</span>
-                    <time dateTime={record.received.event.timestamp}>
-                      {formatTime(record.received.event.timestamp)}
-                    </time>
-                  </span>
-                  <strong className="event-heading">{item.title}</strong>
-                </span>
-                <span
-                  className={
-                    'event-status-value ' +
-                    (decisions?.some((decision) => decision.tag === 'do') ? 'active' : '')
-                  }
-                >
-                  {judgment}
-                </span>
-                <Icon name="chevron" />
-              </summary>
-              <div className="event-expanded">
-                <p className="event-preview">{item.text.slice(0, 400)}</p>
-                <div className="event-actions">
-                  <button
-                    className="request-link"
-                    disabled={busy}
-                    onClick={() =>
-                      void act(async () => setSelected(await activity.event(record.eventId)))
-                    }
-                  >
-                    {t('settings.refinement.details')}
-                  </button>
-                  {record.evaluation && (
-                    <button
-                      className="request-link"
-                      onClick={() => setRequestEventId(record.eventId)}
-                    >
-                      <Icon name="file" />
-                      {t('settings.ingestion.originalRequest')}
-                    </button>
-                  )}
-                  <button className="request-link" onClick={() => openAttention(record)}>
-                    <Icon name="bell" />
-                    {t('settings.ingestion.followThis')}
-                  </button>
+            <article className="event-row" key={record.eventId}>
+              <span className="event-timeline-node" aria-hidden="true" />
+              <div className="event-summary-text">
+                <div className="event-meta">
+                  {item.sender && item.sender !== sourceName(record) && <span>{item.sender}</span>}
+                  <span className="event-source">{sourceName(record)}</span>
+                  <time dateTime={record.received.event.timestamp}>
+                    {formatTime(record.received.event.timestamp)}
+                  </time>
                 </div>
+                <strong className="event-heading">{item.title}</strong>
+                {item.text && item.text !== item.title && (
+                  <span className="event-preview">{item.text.slice(0, 400)}</span>
+                )}
               </div>
-            </details>
+              <span
+                className={
+                  'event-status-value ' +
+                  (decisions?.some((decision) => decision.tag === 'do') ? 'active' : '')
+                }
+              >
+                {judgment}
+              </span>
+              <HoverPopover
+                {...menuFor(record.eventId)}
+                kind="menu"
+                label={actionsLabel}
+                className="activity-actions-popover"
+                trigger={
+                  <button
+                    className="icon-button event-menu-trigger"
+                    type="button"
+                    aria-label={actionsLabel}
+                  >
+                    <Icon name="more" />
+                  </button>
+                }
+              >
+                {(close) => (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={busy}
+                      onClick={() => {
+                        close();
+                        void act(async () => setSelected(await activity.event(record.eventId)));
+                      }}
+                    >
+                      <Icon name="list" />
+                      {t('settings.refinement.details')}
+                    </button>
+                    {record.evaluation && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          close();
+                          setRequestEventId(record.eventId);
+                        }}
+                      >
+                        <Icon name="file" />
+                        {t('settings.ingestion.originalRequest')}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        close();
+                        openAttention(record);
+                      }}
+                    >
+                      <Icon name="bell" />
+                      {t('settings.ingestion.followThis')}
+                    </button>
+                  </>
+                )}
+              </HoverPopover>
+            </article>
           );
         })}
         {cursor && (

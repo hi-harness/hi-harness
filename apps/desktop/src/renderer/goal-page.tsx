@@ -2,7 +2,7 @@ import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useId, useState, type ReactNode } from 'react';
 import type { GoalSummary } from '@hh/contracts';
-import { Drawer, Icon, IconButton } from './components.js';
+import { Drawer, Icon, IconButton, PageEmptyPrompt } from './components.js';
 import './goal-page.css';
 
 export const goalStatus = {
@@ -151,7 +151,15 @@ export function GoalPage({
   return (
     <section className="page goal-page">
       <div className="goal-page-content">
-        <h1>{t('desktop.goal.title')}</h1>
+        <header className="goal-page-heading">
+          <h1>{t('desktop.goal.title')}</h1>
+          <IconButton
+            label={t('desktop.goal.new')}
+            icon="plus"
+            disabled={!onCreate}
+            onClick={() => onCreate?.()}
+          />
+        </header>
         {error && (
           <p className="runtime-error" role="alert">
             {error}
@@ -163,30 +171,13 @@ export function GoalPage({
           </p>
         )}
         <section className="goal-page-section" aria-label={t('desktop.goal.title')}>
-          <header>
-            <h2>{t('desktop.goal.title')}</h2>
-            <IconButton
-              label={t('desktop.goal.new')}
-              icon="plus"
-              disabled={!onCreate}
-              onClick={() => onCreate?.()}
-            />
-          </header>
           {rows(current)}
           {loaded && !current.length && (
-            <div className="goal-page-empty">
-              <span>{t('desktop.goal.empty')}</span>
-              {onIdeas && (
-                <button className="pill" onClick={onIdeas}>
-                  {t('desktop.goal.browseIdeas')}
-                </button>
-              )}
-              {!onIdeas && (
-                <button className="pill" disabled={!onCreate} onClick={onCreate}>
-                  {t('desktop.goal.create')}
-                </button>
-              )}
-            </div>
+            <PageEmptyPrompt
+              message={t('desktop.goal.empty')}
+              action={t(onIdeas ? 'desktop.goal.browseIdeas' : 'desktop.goal.create')}
+              onAction={onIdeas ?? onCreate}
+            />
           )}
         </section>
         {ended.length > 0 && (
@@ -209,7 +200,7 @@ export function GoalPage({
         {starters && (
           <section className="goal-starters" aria-label={t('desktop.goal.create')}>
             <h2>{t('desktop.goal.create')}</h2>
-            {starters}
+            <div className="idea-list">{starters}</div>
           </section>
         )}
       </div>
@@ -269,7 +260,7 @@ export function CreateGoalDialog({
             className="pill primary"
             disabled={preparing || !title.trim() || !description.trim()}
           >
-            {t('desktop.goal.create')}
+            {t('desktop.goal.reviewInMainChat')}
           </button>
         </footer>
       </form>

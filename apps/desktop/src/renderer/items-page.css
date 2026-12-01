@@ -1,14 +1,8 @@
-.app-main:has(> .items-page:not([hidden])) > .app-header {
-  height: 60px;
-}
-.app-main:has(> .items-page:not([hidden])) > .app-header .persona {
-  display: none;
-}
 .page.items-page {
   display: flex;
   flex-direction: column;
   width: min(920px, calc(100% - clamp(32px, 6vw, 96px)));
-  padding: 60px 0 24px;
+  padding-bottom: 24px;
   overflow: hidden;
 }
 .page.items-page[hidden] {
@@ -23,9 +17,6 @@
   min-width: 0;
   min-height: 0;
   max-height: 100%;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--white);
 }
 .items-selection {
   display: flex;
@@ -46,7 +37,7 @@
 .items-pane-body {
   min-height: 0;
   overflow-y: auto;
-  padding: 0 18px 14px;
+  padding-block-end: 14px;
 }
 .todo-group + .todo-group {
   margin-top: 14px;
@@ -107,50 +98,60 @@
   list-style: none;
 }
 .item-row {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 12px;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line);
+  position: relative;
 }
-.item-row svg,
-.item-link svg {
+.item-open {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px 10px 36px;
+  border-radius: 12px;
+  text-align: left;
+}
+.item-open:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
+}
+.item-open:is(:hover, :focus-visible) .item-title {
+  color: var(--blue);
+}
+.item-open > svg {
+  flex: none;
   width: 14px;
   height: 14px;
-  flex-shrink: 0;
-}
-.item-row-marker {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
   color: var(--muted);
+  transform: rotate(-90deg);
+}
+.item-selection-control {
+  position: absolute;
+  z-index: 1;
+  inset: 4px auto auto 0;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  cursor: pointer;
 }
 .item-checkbox {
   width: 16px;
   height: 16px;
-  margin: 3px 0 0 2px;
+  margin: 0;
   accent-color: var(--blue);
-  cursor: pointer;
-}
-.item-checkbox:disabled {
-  cursor: default;
 }
 .item-copy {
+  min-width: 0;
   display: grid;
-  gap: 4px;
+  gap: 7px;
 }
 .item-title {
-  justify-self: start;
-  padding: 0;
-  font-weight: 600;
-  font-size: 14px;
+  color: var(--muted);
+  font-weight: 400;
+  font-size: 13px;
   line-height: 1.5;
-  text-align: left;
   overflow-wrap: anywhere;
 }
-.item-title:hover,
 .item-link:hover:not(:disabled) {
   text-decoration: underline;
 }
@@ -183,16 +184,8 @@
   text-align: left;
   color: var(--blue);
 }
-.item-assist {
-  margin-top: 2px;
-  white-space: nowrap;
-  font-size: 12px;
-}
-.item-assist svg {
-  transform: rotate(-90deg);
-}
-.items-group {
-  border-bottom: 1px solid var(--line);
+.items-group + .items-group {
+  border-top: 1px solid var(--line);
 }
 .items-group:first-of-type {
   margin-top: 10px;
@@ -213,20 +206,6 @@
 }
 .items-group .todo-group-toggle {
   min-height: 28px;
-}
-.items-group .item-row {
-  padding-block: 7px;
-}
-.items-group .item-row:last-child {
-  border-bottom: 0;
-}
-.items-group .item-copy {
-  grid-column: 2;
-}
-.items-group .item-title {
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 400;
 }
 .items-empty,
 .items-error {
@@ -266,6 +245,14 @@
   align-items: center;
   margin-top: 22px;
 }
+.item-actions .pill.primary {
+  max-width: 100%;
+  height: auto;
+  min-height: 30px;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .item-ignore {
   margin-right: auto;
   color: var(--muted);
@@ -275,13 +262,6 @@
 @media (max-width: 480px) {
   .page.items-page {
     width: calc(100% - 24px);
-  }
-  .item-row {
-    grid-template-columns: 20px minmax(0, 1fr);
-  }
-  .item-assist {
-    grid-column: 2;
-    justify-self: start;
   }
 }
 
@@ -320,7 +300,7 @@
   color: inherit;
 }
 
-.task-state-group:not(.task-state-done):not(.task-state-closed) .item-title {
+.task-state-open .item-title {
   color: var(--ink);
   font-size: 14px;
   font-weight: 600;
@@ -328,40 +308,20 @@
 .task-state-group .item-meta {
   margin: 0;
 }
-/* Use the same quiet capsules and status dots as hi harness goal surfaces. */
 .items-task-header {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  min-height: 52px;
-  padding: 10px 18px;
-  border-bottom: 1px solid var(--line);
+  flex: none;
+  margin-block-start: 4px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.items-task-header .panel-scope-tabs {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
 }
 .items-selection-bar {
-  padding: 8px 18px;
+  padding-block: 8px;
   border-bottom: 1px solid var(--line);
-}
-.task-filter-options {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.task-filter-options button {
-  white-space: nowrap;
-  border: 0;
-  border-radius: 20px;
-  padding: 6px 12px;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 18px;
-}
-.task-filter-options button:hover {
-  background: var(--subtle);
-}
-.task-filter-options button[aria-pressed='true'] {
-  color: var(--blue);
-  background: color-mix(in srgb, var(--blue) 8%, var(--white));
-  font-weight: 600;
 }
 .task-color-open {
   --task-color: #737373;
@@ -417,18 +377,6 @@
 .task-state-group:not([open]) > summary > svg {
   transform: rotate(-90deg);
 }
-.task-state-group .item-row {
-  padding-block: 10px;
-}
-.task-state-group .item-copy {
-  gap: 7px;
-}
 .task-state-group .item-meta {
   gap: 8px;
-}
-
-@media (max-width: 480px) {
-  .task-filter-options button {
-    padding-inline: 8px;
-  }
 }

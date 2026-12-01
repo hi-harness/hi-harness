@@ -15,7 +15,7 @@ import { client } from './chat-client.js';
 import { harnessLabels, runtimeIcons, type CodexCliProgress } from './harness-settings.js';
 import { PetAvatar as Avatar } from './pet-avatar.js';
 import { EnvironmentProgress } from './installed-setup.js';
-import { Icon } from './components.js';
+import { Icon, type IconName } from './components.js';
 import { useLaunchContent } from './launch-content.js';
 import { onboardingKey, readOnboarding } from './onboarding-state.js';
 import './onboarding.css';
@@ -628,6 +628,41 @@ function AgentSelection({
   );
 }
 
+function WelcomeAction({
+  title,
+  description,
+  action,
+  icon,
+  completed,
+  onClick,
+}: {
+  title: string;
+  description: string;
+  action: string;
+  icon: IconName;
+  completed?: string | undefined;
+  onClick(): void;
+}) {
+  return (
+    <li>
+      <button type="button" className="welcome-action" onClick={onClick}>
+        <span className={'welcome-action-icon' + (completed ? ' done' : '')}>
+          <Icon name={completed ? 'check' : icon} />
+        </span>
+        <span className="welcome-action-copy">
+          <strong>{title}</strong>
+          <span>{description}</span>
+          {completed && <small>{completed}</small>}
+        </span>
+        <span className="welcome-action-link">
+          {action}
+          <Icon name="arrow" />
+        </span>
+      </button>
+    </li>
+  );
+}
+
 export function OnboardingCard({
   session,
   active,
@@ -669,48 +704,36 @@ export function OnboardingCard({
   return (
     <section className="onboarding-card" aria-label={t('settings.onboarding.getStarted')}>
       <p className="onboarding-intro">
-        {t('settings.onboarding.hiIM')}
-        {desktopAgentName(session.agent)}。<br />
+        {t('settings.onboarding.welcomeGreeting', { name: desktopAgentName(session.agent) })}
+        <br />
         {t('settings.onboarding.youCanTryTheseNow')}
       </p>
       <ul>
-        <li className={connected ? 'done' : ''}>
-          <Icon name={connected ? 'check' : 'apps'} />
-          <div>
-            <strong>{t('settings.onboarding.connectSource')}</strong>
-            <span>{t('settings.onboarding.connectWorkSources')}</span>
-            {connected && <small>{t('settings.onboarding.connected')}</small>}
-          </div>
-          <button className="pill" onClick={() => onNavigate('connections')}>
-            {connected ? t('settings.onboarding.view') : t('settings.onboarding.connect2')}
-          </button>
-        </li>
-        <li>
-          <Icon name="chat" />
-          <div>
-            <strong>{t('settings.onboarding.tellMeWhatYouRe')}</strong>
-            <span>{t('settings.onboarding.shareYourPrioritiesUpcomingPlans')}</span>
-          </div>
-          <button
-            className="pill"
-            onClick={() =>
-              onCompose('我最近主要在忙：\n接下来最重要的是：\n希望 hi harness 帮我：')
-            }
-          >
-            {t('settings.onboarding.startAConversation')}
-          </button>
-        </li>
-        <li className={hasGoal ? 'done' : ''}>
-          <Icon name={hasGoal ? 'check' : 'goals'} />
-          <div>
-            <strong>{t('settings.onboarding.giveMeAFirstTask')}</strong>
-            <span>{t('settings.onboarding.pickSomethingToFollowOver')}</span>
-            {hasGoal && <small>{t('settings.onboarding.goalCreated')}</small>}
-          </div>
-          <button className="pill" onClick={onGoal}>
-            {hasGoal ? t('settings.onboarding.viewGoals') : t('settings.onboarding.seeIdeas')}
-          </button>
-        </li>
+        <WelcomeAction
+          title={t('settings.onboarding.connectSource')}
+          description={t('settings.onboarding.connectWorkSources')}
+          icon="apps"
+          action={t(
+            connected ? 'settings.onboarding.viewConnections' : 'settings.onboarding.connect2',
+          )}
+          completed={connected ? t('settings.onboarding.connected') : undefined}
+          onClick={() => onNavigate('connections')}
+        />
+        <WelcomeAction
+          title={t('settings.onboarding.tellMeWhatYouRe')}
+          description={t('settings.onboarding.shareYourPrioritiesUpcomingPlans')}
+          icon="chat"
+          action={t('settings.onboarding.writeUpdate')}
+          onClick={() => onCompose('我最近主要在忙：\n接下来最重要的是：\n希望 hi harness 帮我：')}
+        />
+        <WelcomeAction
+          title={t('settings.onboarding.giveMeAFirstTask')}
+          description={t('settings.onboarding.pickSomethingToFollowOver')}
+          icon="goals"
+          action={t(hasGoal ? 'settings.onboarding.viewGoals' : 'settings.onboarding.seeIdeas')}
+          completed={hasGoal ? t('settings.onboarding.goalCreated') : undefined}
+          onClick={onGoal}
+        />
       </ul>
       {error && (
         <p className="run-muted" role="status">

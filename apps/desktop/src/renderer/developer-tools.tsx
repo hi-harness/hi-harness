@@ -1,3 +1,4 @@
+import { IconButton } from './components.js';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type {
@@ -561,9 +562,11 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
             </option>
           ))}
         </select>
-        <button onClick={() => setRevision((value) => value + 1)}>
-          {t('settings.modelUsage.refresh')}
-        </button>
+        <IconButton
+          icon="refresh"
+          label={t('settings.modelUsage.refreshModelUsage')}
+          onClick={() => setRevision((value) => value + 1)}
+        />
       </div>
       {error && (
         <p role="alert" className="developer-note">

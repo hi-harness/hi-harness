@@ -404,12 +404,15 @@ function GoalRuntimeDetail({
 }
 
 function GeneralSettingsActions(
-  props: Pick<React.ComponentProps<typeof AccountPanel>, 'session' | 'onAccountChange'>,
+  props: Pick<
+    React.ComponentProps<typeof AccountPanel>,
+    'session' | 'onAccountChange' | 'onAgentChange'
+  >,
 ) {
   const [detail, setDetail] = useState<'account' | 'feedback' | null>(null);
   return (
     <>
-      <div className="settings-general-actions">
+      <div className="settings-general-group settings-general-actions">
         <button className="settings-profile-link" onClick={() => setDetail('account')}>
           <AccountAvatar account={props.session.account} />
           <span>
@@ -419,7 +422,9 @@ function GeneralSettingsActions(
           <Icon name="chevron" />
         </button>
         <button className="settings-feedback-link" onClick={() => setDetail('feedback')}>
-          {t('settings.general.feedback')}
+          <Icon name="chat" />
+          <span>{t('settings.general.feedback')}</span>
+          <Icon name="chevron" />
         </button>
       </div>
       <OverlayPresence>
@@ -501,7 +506,6 @@ function PersonalAgentApp({
     accountId: account.accountId,
     agentId: agent.agentId,
   };
-  const [signInOpen, setSignInOpen] = useState(false);
   const channelAuthorization = useChannelAuthorization();
   const connectorCli = useConnectorCliStatus(
     hasSetup(account.providerId) ? account.accountId : undefined,
@@ -1346,6 +1350,7 @@ function PersonalAgentApp({
           <h1 id="items-title">{t('settings.App.tasks')}</h1>
           <ItemsPage
             key={scopeKey}
+            agentName={agentName}
             versions={versions}
             scopeKey={scopeKey}
             goals={goals}
@@ -1376,7 +1381,11 @@ function PersonalAgentApp({
     <>
       {settingsPage === 'about' && (
         <section className="page settings-general">
-          <GeneralSettingsActions session={{ account, agent }} onAccountChange={setAccount} />
+          <GeneralSettingsActions
+            session={{ account, agent }}
+            onAccountChange={setAccount}
+            onAgentChange={setAgent}
+          />
           <MainChatAppearanceSettings
             color={mainChatColor}
             onChange={(color) => {
@@ -1387,8 +1396,10 @@ function PersonalAgentApp({
             agentName={agentName}
             message={mainReplyPreview || t('chat.greeting', { agent: agentName })}
           />
-          <BuildInfo />
-          <LanguageSettings />
+          <div className="settings-general-group settings-preferences">
+            <LanguageSettings />
+            <BuildInfo />
+          </div>
         </section>
       )}
       {settingsPage === 'storage-space' &&
@@ -1426,7 +1437,7 @@ function PersonalAgentApp({
       {settingsPage === 'skills' && <SkillsPanel />}
       {settingsPage === 'pets' && <PetsPanel />}
       {settingsPage === 'runtime' && (
-        <section className="page runtime-settings">
+        <section className="page runtime-settings grouped-settings">
           <div ref={setRuntimeSettingsContainer} />
           {!hasSetup(session.account.providerId) &&
             !workbenchEnabled &&
@@ -1437,7 +1448,7 @@ function PersonalAgentApp({
                 archiveAvailable={installedStatus.codexArchiveAvailable === true}
               />
             ) : (
-              <div className="runtime-isolation-unavailable">
+              <div className="runtime-isolation-unavailable settings-group">
                 <strong>{t('settings.App.codexDirectoryIsolation')}</strong>
                 <p>{t('settings.App.thisLaunchModeDoesNot')}</p>
               </div>
@@ -1445,32 +1456,15 @@ function PersonalAgentApp({
         </section>
       )}
       {settingsPage === 'models' && (
-        <section className="page unified-model-settings">
-          <div className="settings-runtime-model-summary">
-            <strong>
-              {configuringGoalModel
-                ? t('settings.App.goalModelTitle', {
-                    title: chatGoal?.title ?? chatTarget.title,
-                  })
-                : t('settings.App.runtimeModel')}
-            </strong>
-            <small>
-              {configuringGoalModel
-                ? t('settings.App.goalModelSummary')
-                : t('settings.App.mainModelSummary')}
-            </small>
-          </div>
+        <section className="page unified-model-settings grouped-settings">
+          <div ref={setModelSettingsContainer} />
           <div className="pa-model-settings">
-            <div ref={setModelSettingsContainer} />
             <ModelSettingsPanel
               protocols={['responses', 'chat-completions']}
               onChanged={() => setModelSettingsRevision((value) => value + 1)}
             />
           </div>
-          <details className="decision-settings-details">
-            <summary>{t('settings.App.eventDecisionModel')}</summary>
-            <DecisionSettingsPanel />
-          </details>
+          <DecisionSettingsPanel />
         </section>
       )}
       {settingsPage === 'plugins' && <PluginsPanel onConnections={() => navigate('connections')} />}
@@ -1482,11 +1476,7 @@ function PersonalAgentApp({
     <div
       className="desktop-app"
       data-hh-releasable={
-        page === 'chat' &&
-        chatTarget.kind === 'main' &&
-        !settingsPage &&
-        !signInOpen &&
-        !goalUpdating
+        page === 'chat' && chatTarget.kind === 'main' && !settingsPage && !goalUpdating
           ? 'true'
           : undefined
       }
@@ -1750,11 +1740,11 @@ function PersonalAgentApp({
                         : t('settings.App.refreshStorage')
                     }
                     aria-busy={storageSpace.busy === 'refresh'}
-                    title={t('settings.App.refresh')}
+                    title={t('settings.App.refreshStorage')}
                     disabled={Boolean(storageSpace.busy)}
                     onClick={storageSpace.refresh}
                   >
-                    <Icon name="reset" />
+                    <Icon name="refresh" />
                   </button>
                 )
               }
@@ -1878,16 +1868,6 @@ function PersonalAgentApp({
               </button>
             </div>
           </Drawer>
-        )}
-      </OverlayPresence>
-      <OverlayPresence>
-        {signInOpen && (
-          <AccountPanel
-            session={{ account, agent }}
-            initialSignIn
-            onAccountChange={setAccount}
-            onClose={() => setSignInOpen(false)}
-          />
         )}
       </OverlayPresence>
     </div>

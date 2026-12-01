@@ -4,7 +4,7 @@ import { CodexAccount } from './codex-account.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-import { Fragment, startTransition, useEffect, useRef, useState } from 'react';
+import { Fragment, startTransition, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   dataScopeKey,
   runtimeKinds,
@@ -15,9 +15,10 @@ import {
 } from '@hh/contracts';
 import { desktopIdentity } from './account-client.js';
 import { client } from './chat-client.js';
-import { Drawer } from './components.js';
+import { Drawer, Icon } from './components.js';
 import { createPortal } from 'react-dom';
 import { RuntimeModelList } from './runtime-models.js';
+import { SettingsFormDialog } from './settings-form-dialog.js';
 import { SettingsListRow } from './settings-list-row.js';
 import type { CodexCliAvailability, CodexLoginStatus } from '../host/codex-cli.js';
 import { codexReleaseLabel, codexStatusSummary } from './codex-status.js';
@@ -140,6 +141,37 @@ export type RuntimeSelection = {
   onSelectProfile(profile: ChatProfile, checkReady: () => Promise<boolean>): void;
 };
 
+function RuntimeModelCatalog({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="cr-catalog"
+        aria-haspopup="dialog"
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setOpen(true);
+        }}
+      >
+        <span>{t('settings.codexAccount.list')}</span>
+        <Icon name="chevron" />
+      </button>
+      <OverlayPresence>
+        {open && (
+          <SettingsFormDialog
+            title={t('settings.codexAccount.models')}
+            className="cr-model-dialog"
+            onClose={() => setOpen(false)}
+          >
+            {children}
+          </SettingsFormDialog>
+        )}
+      </OverlayPresence>
+    </>
+  );
+}
+
 export function HarnessSettingsPanel({
   scope,
   codexWarning,
@@ -245,6 +277,11 @@ export function HarnessSettingsPanel({
   const codexBusy =
     updatingCodex ||
     Boolean(codexProgress || codex?.accountChangePending || codex?.browserLoginPending);
+  function recheckCodex() {
+    setReadingCodex(true);
+    setCodexUpdateError('');
+    setCodexCheck((value) => value + 1);
+  }
   const lastKnownVersion = codex === null ? cache.codex.value?.currentVersion : undefined;
   const codexDescription = !codexBridge
     ? t(windows ? 'settings.codex.windowsDevStatus' : 'settings.codex.desktopStatus')
@@ -567,16 +604,6 @@ export function HarnessSettingsPanel({
       className="harness-settings"
       aria-label={t('settings.harnessSettings.runtimeConnections')}
     >
-      {!codexBridge && (
-        <p className="run-muted">
-          {t(
-            platformName
-              ? 'settings.harnessSettings.platformSetupUnavailable'
-              : 'settings.harnessSettings.externalSetupUnavailable',
-            { platform: platformName ?? '' },
-          )}
-        </p>
-      )}
       {countSlot &&
         runtimeKinds.every((kind) => profiles[kind] != null && !profileErrors[kind]) &&
         createPortal(
@@ -587,13 +614,32 @@ export function HarnessSettingsPanel({
           }),
           countSlot,
         )}
-      <div>
+      <div className="settings-group connection-list">
         {runtimeKinds.map((kind) => {
           const result = profiles[kind];
           const configured = result ?? [];
           if (kind === 'claude-code' && !configured.length) return null;
           const readyProfiles = configured.filter((profile) => profile.availability === 'ready');
           const ready = readyProfiles.length > 0;
+          const catalog = ready && !profileErrors[kind] && (
+            <RuntimeModelCatalog>
+              {readyProfiles.map((profile) => {
+                const current = profile.profileId === selection.currentProfileId;
+                return (
+                  <RuntimeModelList
+                    key={profile.profileId}
+                    revision={modelSettingsRevision}
+                    profileId={profile.profileId}
+                    showProfileName={configured.length > 1}
+                    current={current}
+                    selected={current ? selection.currentModel : undefined}
+                    showUnlistedSelection={kind !== 'codex'}
+                    showSavedConfigurations={kind === 'pi'}
+                  />
+                );
+              })}
+            </RuntimeModelCatalog>
+          );
           const recovering = configured.some((profile) => profile.recovering);
           const pendingDefault = selection.desktopMain
             ? configured.find(
@@ -813,138 +859,129 @@ export function HarnessSettingsPanel({
                         </ul>
                       )}
                       {kind === 'codex' && codexBridge && (
-                        <>
-                          {codex?.accountManageable && (
-                            <CodexAccount
-                              bridge={codexBridge}
-                              status={codex}
-                              busy={codexBusy || selection.selectionLocked}
-                              refresh={() => setCodexCheck((v) => v + 1)}
-                              manualRestart={hasWindowsCodex && !codex.canApplyCodex}
-                            />
-                          )}
-                          {ready && !profileErrors[kind] && (
-                            <details className="cr-catalog">
-                              <summary>{t('settings.codexAccount.list')}</summary>
-                              {readyProfiles.map((profile) => (
-                                <RuntimeModelList
-                                  key={profile.profileId}
-                                  profileId={profile.profileId}
-                                  revision={modelSettingsRevision}
-                                  showProfileName={configured.length > 1}
-                                  selected={selection.currentModel}
-                                  current={profile.profileId === selection.currentProfileId}
-                                  showUnlistedSelection={false}
-                                />
-                              ))}
-                            </details>
-                          )}
-                          {hasWindowsCodex && !codex?.accountManageable && loggingIn && (
-                            <button
-                              onClick={() => {
-                                cancelledWindowsLogin.current = true;
-                                void windowsCodexBridge
-                                  .postMessage({
-                                    method: 'cancelCodexLogin',
-                                    identity: desktopIdentity(),
-                                  })
-                                  .catch(() =>
-                                    setCodexUpdateError(t('settings.codex.windowsLoginFailed')),
-                                  );
-                              }}
-                            >
-                              {t('settings.codexAccount.cancel')}
-                            </button>
-                          )}
-                          {hasWindowsCodex &&
-                            !codex?.accountManageable &&
-                            !loggingIn &&
-                            codex?.cliAvailability === 'available' && (
-                              <button
-                                disabled={loggingIn || codexBusy}
-                                onClick={async () => {
-                                  setLoggingIn(true);
-                                  cancelledWindowsLogin.current = false;
-                                  setCodexUpdateError('');
-                                  try {
-                                    await windowsCodexBridge.postMessage({
-                                      method: 'loginCodex',
-                                      identity: desktopIdentity(),
-                                    });
-                                  } catch {
-                                    if (!cancelledWindowsLogin.current)
-                                      setCodexUpdateError(t('settings.codex.windowsLoginFailed'));
-                                  } finally {
-                                    setLoggingIn(false);
-                                    setCodexCheck((v) => v + 1);
-                                  }
-                                }}
-                              >
-                                {t('settings.codex.windowsLogin')}
-                              </button>
+                        <div className="grouped-settings cr-groups">
+                          <div className="settings-group cr-account-group">
+                            {codex?.accountManageable && (
+                              <CodexAccount
+                                bridge={codexBridge}
+                                status={codex}
+                                busy={codexBusy || selection.selectionLocked}
+                                checking={readingCodex}
+                                refresh={recheckCodex}
+                                manualRestart={hasWindowsCodex && !codex.canApplyCodex}
+                              />
                             )}
-                          <section className="cr-section cr-release">
-                            <div className="cr-row">
-                              <h3>{t('settings.codexAccount.cli')}</h3>
+                            {catalog}
+                            {hasWindowsCodex && !codex?.accountManageable && loggingIn && (
                               <button
-                                className="cr-link"
-                                disabled={readingCodex || codexBusy}
+                                className="settings-row-action cr-windows-login"
                                 onClick={() => {
-                                  setReadingCodex(true);
-                                  setCodexUpdateError('');
-                                  setCodexCheck((v) => v + 1);
+                                  cancelledWindowsLogin.current = true;
+                                  void windowsCodexBridge
+                                    .postMessage({
+                                      method: 'cancelCodexLogin',
+                                      identity: desktopIdentity(),
+                                    })
+                                    .catch(() =>
+                                      setCodexUpdateError(t('settings.codex.windowsLoginFailed')),
+                                    );
                                 }}
                               >
-                                {t(
-                                  readingCodex
-                                    ? 'settings.version.checkingUpdate'
-                                    : 'settings.version.check',
-                                )}
-                              </button>
-                            </div>
-                            <p>
-                              {t(
-                                lastKnownVersion
-                                  ? 'settings.codex.lastKnownVersion'
-                                  : codex?.devCodexRestartPending
-                                    ? 'settings.codex.installedVersion'
-                                    : 'settings.harnessSettings.currentVersion',
-                              )}{' '}
-                              {lastKnownVersion ??
-                                codex?.currentVersion ??
-                                (codex?.currentVersion === null ? (
-                                  t(
-                                    codex.pendingPath
-                                      ? 'settings.codexAccount.pendingRestart'
-                                      : 'settings.harnessSettings.notInstalled',
-                                  )
-                                ) : codex === undefined ? (
-                                  <LoadingLabel>
-                                    {t('settings.harnessSettings.loading2')}
-                                  </LoadingLabel>
-                                ) : (
-                                  t('settings.harnessSettings.unavailable2')
-                                ))}
-                              {codex?.recommendedVersion && <> · {codexReleaseLabel(codex)}</>}
-                            </p>
-                            {codex && (codex.canRepair || codex.canUpdate || codexBusy) && (
-                              <button
-                                type="button"
-                                className="pill primary"
-                                disabled={codexBusy || readingCodex}
-                                onClick={() => void updateCodex()}
-                              >
-                                {codex.canRepair
-                                  ? codexBusy
-                                    ? t('settings.harnessSettings.installing')
-                                    : codex.currentVersion === null
-                                      ? t('settings.harnessSettings.installCodex')
-                                      : t('settings.harnessSettings.repairOrReinstallCodex')
-                                  : codexBusy
-                                    ? t('settings.harnessSettings.updating')
-                                    : t('settings.harnessSettings.updateNow')}
+                                {t('settings.codexAccount.cancel')}
                               </button>
                             )}
+                            {hasWindowsCodex &&
+                              !codex?.accountManageable &&
+                              !loggingIn &&
+                              codex?.cliAvailability === 'available' && (
+                                <button
+                                  className="settings-row-action cr-windows-login"
+                                  disabled={loggingIn || codexBusy}
+                                  onClick={async () => {
+                                    setLoggingIn(true);
+                                    cancelledWindowsLogin.current = false;
+                                    setCodexUpdateError('');
+                                    try {
+                                      await windowsCodexBridge.postMessage({
+                                        method: 'loginCodex',
+                                        identity: desktopIdentity(),
+                                      });
+                                    } catch {
+                                      if (!cancelledWindowsLogin.current)
+                                        setCodexUpdateError(t('settings.codex.windowsLoginFailed'));
+                                    } finally {
+                                      setLoggingIn(false);
+                                      setCodexCheck((v) => v + 1);
+                                    }
+                                  }}
+                                >
+                                  {t('settings.codex.windowsLogin')}
+                                </button>
+                              )}
+                          </div>
+                          <section className="settings-group cr-section cr-release">
+                            <div className="cr-row">
+                              <div className="cr-copy">
+                                <h3>{t('settings.codexAccount.cli')}</h3>
+                                <p>
+                                  {t(
+                                    lastKnownVersion
+                                      ? 'settings.codex.lastKnownVersion'
+                                      : codex?.devCodexRestartPending
+                                        ? 'settings.codex.installedVersion'
+                                        : 'settings.harnessSettings.currentVersion',
+                                  )}{' '}
+                                  {lastKnownVersion ??
+                                    codex?.currentVersion ??
+                                    (codex?.currentVersion === null ? (
+                                      t(
+                                        codex.pendingPath
+                                          ? 'settings.codexAccount.pendingRestart'
+                                          : 'settings.harnessSettings.notInstalled',
+                                      )
+                                    ) : codex === undefined ? (
+                                      <LoadingLabel>
+                                        {t('settings.harnessSettings.loading2')}
+                                      </LoadingLabel>
+                                    ) : (
+                                      t('settings.harnessSettings.unavailable2')
+                                    ))}
+                                  {codex?.recommendedVersion && <> · {codexReleaseLabel(codex)}</>}
+                                </p>
+                              </div>
+                              <div className="cr-row-actions">
+                                <button
+                                  type="button"
+                                  className="settings-row-action"
+                                  disabled={readingCodex || codexBusy}
+                                  onClick={recheckCodex}
+                                >
+                                  {t(
+                                    readingCodex
+                                      ? 'settings.version.checkingUpdate'
+                                      : 'settings.version.check',
+                                  )}
+                                </button>
+                                {codex && (codex.canRepair || codex.canUpdate || codexBusy) && (
+                                  <button
+                                    type="button"
+                                    className="settings-row-action"
+                                    disabled={codexBusy || readingCodex}
+                                    onClick={() => void updateCodex()}
+                                  >
+                                    {codex.canRepair
+                                      ? codexBusy
+                                        ? t('settings.harnessSettings.installing')
+                                        : codex.currentVersion === null
+                                          ? t('settings.harnessSettings.installCodex')
+                                          : t('settings.harnessSettings.repairOrReinstallCodex')
+                                      : codexBusy
+                                        ? t('settings.harnessSettings.updating')
+                                        : t('settings.harnessSettings.updateNow')}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
                             {codex?.devCodexRestartPending && (
                               <p role="status">{t('settings.codex.devRestartPending')}</p>
                             )}
@@ -1009,52 +1046,61 @@ export function HarnessSettingsPanel({
                             {codexUpdateError && <p role="alert">{codexUpdateError}</p>}
                           </section>
                           <details
-                            className="cr-advanced"
+                            className="settings-group cr-advanced"
                             open={advancedCodex}
                             onToggle={(event) => setAdvancedCodex(event.currentTarget.open)}
                           >
-                            <summary>{t('settings.codexAccount.advanced')}</summary>
-                            <p>{t('settings.codexAccount.cliPath')}</p>
-                            <code>{codex?.runningPath || '—'}</code>
-                            {codex?.pendingPath && (
-                              <>
-                                <p>{t('settings.codexAccount.nextCliPath')}</p>
-                                <code>{codex.pendingPath}</code>
-                              </>
-                            )}
-                            {codexBridge && (settingsAvailable || hasWindowsCodex) && (
-                              <button
-                                className="cr-link"
-                                disabled={
-                                  codexBusy ||
-                                  readingCodex ||
-                                  (codex?.restartRequired && !hasWindowsCodex) ||
-                                  codex?.accountChangePending
-                                }
-                                onClick={async () => {
-                                  setCodexUpdateError('');
-                                  try {
-                                    await codexBridge.postMessage({
-                                      method: 'chooseCodexCli',
-                                      identity: desktopIdentity(),
-                                    });
-                                    setCodexCheck((v) => v + 1);
-                                  } catch {
-                                    setCodexUpdateError(
-                                      t(
-                                        hasWindowsCodex
-                                          ? 'settings.codexAccount.chooseFailed'
-                                          : 'settings.harnessSettings.couldNotOpenLocalConfiguration',
-                                      ),
-                                    );
+                            <summary>
+                              <span>{t('settings.codexAccount.advanced')}</span>
+                              <Icon name="chevron" />
+                            </summary>
+                            <div className="cr-row cr-path">
+                              <div className="cr-copy">
+                                <span>{t('settings.codexAccount.cliPath')}</span>
+                                <code>{codex?.runningPath || '—'}</code>
+                              </div>
+                              {codexBridge && (settingsAvailable || hasWindowsCodex) && (
+                                <button
+                                  className="settings-row-action"
+                                  disabled={
+                                    codexBusy ||
+                                    readingCodex ||
+                                    (codex?.restartRequired && !hasWindowsCodex) ||
+                                    codex?.accountChangePending
                                   }
-                                }}
-                              >
-                                {t('settings.installedSetup.selectAnExistingCodexInstallation')}
-                              </button>
+                                  onClick={async () => {
+                                    setCodexUpdateError('');
+                                    try {
+                                      await codexBridge.postMessage({
+                                        method: 'chooseCodexCli',
+                                        identity: desktopIdentity(),
+                                      });
+                                      setCodexCheck((v) => v + 1);
+                                    } catch {
+                                      setCodexUpdateError(
+                                        t(
+                                          hasWindowsCodex
+                                            ? 'settings.codexAccount.chooseFailed'
+                                            : 'settings.harnessSettings.couldNotOpenLocalConfiguration',
+                                        ),
+                                      );
+                                    }
+                                  }}
+                                >
+                                  {t('settings.installedSetup.selectAnExistingCodexInstallation')}
+                                </button>
+                              )}
+                            </div>
+                            {codex?.pendingPath && (
+                              <div className="cr-row cr-path">
+                                <div className="cr-copy">
+                                  <span>{t('settings.codexAccount.nextCliPath')}</span>
+                                  <code>{codex.pendingPath}</code>
+                                </div>
+                              </div>
                             )}
                           </details>
-                        </>
+                        </div>
                       )}
                       {local && bridge && !activity && (
                         <p>
@@ -1085,26 +1131,10 @@ export function HarnessSettingsPanel({
                           onChanged={onModelsChanged}
                         />
                       )}
-                      {(kind !== 'codex' || !bridge) && ready && !profileErrors[kind] && (
-                        <section className="runtime-models">
-                          {kind !== 'pi' && <h3>{t('settings.runtimeModels.configured')}</h3>}
-
-                          {readyProfiles.map((profile) => {
-                            const current = profile.profileId === selection.currentProfileId;
-                            return (
-                              <RuntimeModelList
-                                key={profile.profileId}
-                                revision={modelSettingsRevision}
-                                profileId={profile.profileId}
-                                showProfileName={configured.length > 1}
-                                current={current}
-                                selected={current ? selection.currentModel : undefined}
-                                showUnlistedSelection={kind !== 'codex'}
-                                showSavedConfigurations={kind === 'pi'}
-                              />
-                            );
-                          })}
-                        </section>
+                      {(kind !== 'codex' || !codexBridge) && catalog && (
+                        <div className="grouped-settings cr-groups">
+                          <div className="settings-group cr-account-group">{catalog}</div>
+                        </div>
                       )}
                     </div>
                     <footer className="channel-detail-footer">{connectAction}</footer>
@@ -1114,11 +1144,29 @@ export function HarnessSettingsPanel({
             </Fragment>
           );
         })}
+        {bridge && settingsAvailable && (
+          <button
+            className="runtime-local-configuration"
+            type="button"
+            onClick={openLocalConfiguration}
+            aria-label={t('settings.harnessSettings.configureLocalRuntime')}
+          >
+            <Icon name="sliders" />
+            <span>{t('settings.harnessSettings.localSettings')}</span>
+            <span className="configuration-link">{t('settings.harnessSettings.configure')}</span>
+          </button>
+        )}
       </div>
-      {bridge && settingsAvailable && (
-        <button className="pill harness-configure" onClick={openLocalConfiguration}>
-          {t('settings.harnessSettings.configureLocalRuntime')}
-        </button>
+      <p className="runtime-help">{t('desktop.chat.runtimeAppliesNext')}</p>
+      {!codexBridge && (
+        <p className="runtime-help">
+          {t(
+            platformName
+              ? 'settings.harnessSettings.platformSetupUnavailable'
+              : 'settings.harnessSettings.externalSetupUnavailable',
+            { platform: platformName ?? '' },
+          )}
+        </p>
       )}
       {configError && <p role="alert">{configError}</p>}
     </section>

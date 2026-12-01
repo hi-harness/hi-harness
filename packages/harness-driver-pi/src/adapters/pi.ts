@@ -146,13 +146,16 @@ export class PiDriver implements DriverPort {
     const messages: Awaited<ReturnType<NonNullable<DriverPort['readHistorySession']>>>['messages'] =
       [];
     let nativeRunId: string | undefined;
+    let model: ModelSelection | undefined;
     for (const entry of manager.getBranch()) {
+      if (entry.type === 'model_change') model = { id: entry.modelId, provider: entry.provider };
       if (entry.type === 'custom' && entry.customType === 'harness-run') {
         if (typeof entry.data !== 'string') throw new Error('Invalid Pi run identity');
         nativeRunId = entry.data;
       }
       if (entry.type !== 'message') continue;
       const message = entry.message;
+      if (message.role === 'assistant') model = { id: message.model, provider: message.provider };
       if (message.role !== 'user' && message.role !== 'assistant') continue;
       const text =
         typeof message.content === 'string'
@@ -171,6 +174,7 @@ export class PiDriver implements DriverPort {
         });
     }
     return {
+      ...(model ? { model } : {}),
       session: {
         nativeSessionId: nativeId,
         nativeSessionVersion: nativeId,

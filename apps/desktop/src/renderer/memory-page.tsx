@@ -83,12 +83,10 @@ function MemoryDialog({
 
 export function MemoryLibraryDialog({
   agentName,
-  initiallyPreferences,
   trigger,
   onClose,
 }: {
   agentName: string;
-  initiallyPreferences: boolean;
   trigger: HTMLButtonElement | null;
   onClose(): void;
 }) {
@@ -121,7 +119,7 @@ export function MemoryLibraryDialog({
           </div>
           <IconButton icon="close" label={t('desktop.memory.close')} onClick={onClose} />
         </header>
-        <MemoryEntries hidden={view !== 'list'} initiallyPreferences={initiallyPreferences} />
+        <MemoryEntries hidden={view !== 'list'} />
         {view === 'graph' && (
           <div className="memory-graph-scroll">
             <MemoryPanel
@@ -139,20 +137,12 @@ export function MemoryLibraryDialog({
   );
 }
 
-function MemoryEntries({
-  hidden,
-  initiallyPreferences,
-}: {
-  hidden: boolean;
-  initiallyPreferences: boolean;
-}) {
+function MemoryEntries({ hidden }: { hidden: boolean }) {
   const [entries, setEntries] = useState<MemoryEntryCard[]>([]);
   const [page, setPage] = useState(0);
   const [typeCounts, setTypeCounts] = useState<Record<MemoryEntry['type'], number>>();
   const [total, setTotal] = useState(0);
-  const [typeFilter, setTypeFilter] = useState<MemoryTypeFilter>(
-    initiallyPreferences ? 'user' : 'all',
-  );
+  const [typeFilter, setTypeFilter] = useState<MemoryTypeFilter>('all');
   const [mode, setMode] = useState<SearchMode>('text');
   const [query, setQuery] = useState('');
   const [listedSearch, setListedSearch] = useState<{ text: string; mode: SearchMode }>({
