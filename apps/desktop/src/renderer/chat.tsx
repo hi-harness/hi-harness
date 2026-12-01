@@ -1771,7 +1771,6 @@ export function ChatView({
     }
   }
 
-  const queuedShortcut = useRef<{ text: string; guide: string }>(undefined);
   const beforeSubmit = useRef<(() => Promise<void>) | undefined>(undefined);
   const [openingDone, setOpeningDone] = useState('');
   const openingItem =
@@ -1790,20 +1789,17 @@ export function ChatView({
       void send(text, undefined, guide);
       return;
     }
-    queuedShortcut.current = { text, guide };
-    setDraft(text);
+    invalidatePendingSubmit();
+    drafts.set(key, { ...readDraft(), text, shortcut: { text, guide } });
     setError(t('desktop.chat.selectModelFirst'));
     composerInput.current?.focus();
   }
   async function send(
     text = draft,
     clientMessageId?: string,
-    contextText = text === queuedShortcut.current?.text
-      ? queuedShortcut.current.guide
-      : composer.contextText,
+    contextText = text === composer.shortcut?.text ? composer.shortcut.guide : composer.contextText,
   ) {
     if (stopRequested.current) return;
-    if (text !== queuedShortcut.current?.text) queuedShortcut.current = undefined;
     const visibleText = [text.trim(), ...attachments.map(attachmentMarkdown)]
       .filter(Boolean)
       .join('\n\n');
@@ -1918,7 +1914,6 @@ export function ChatView({
       );
       if (mounted.current && historyKind) window.dispatchEvent(new Event('hh-sidechats-changed'));
       if (!current()) return;
-      queuedShortcut.current = undefined;
       const confirmed = result.messages.find((message) => message.clientMessageId === submittedId);
       setSubmittedMessages((previous) =>
         confirmed
@@ -2717,6 +2712,7 @@ export function ChatView({
       data-hh-retain={
         initialDraft ||
         composer.contextText ||
+        composer.shortcut ||
         composingText ||
         attachments.length ||
         quote ||

@@ -6,6 +6,7 @@ export type ComposerDraft = {
   attachments: Attachment[];
   references: PreparedSessionReference[];
   contextText?: string | undefined;
+  shortcut?: { text: string; guide: string } | undefined;
 };
 
 export const emptyComposerDraft: ComposerDraft = { text: '', attachments: [], references: [] };
@@ -30,6 +31,7 @@ export function applyPrefill(draft: ComposerDraft, prefill: DraftPrefill): Compo
       ? appendDraftText(draft.contextText ?? '', prefill.contextText ?? '') || undefined
       : prefill.contextText,
     references: prefill.replace ? [] : draft.references,
+    shortcut: prefill.replace ? undefined : draft.shortcut,
   };
 }
 
@@ -47,8 +49,13 @@ export class ConversationDrafts {
   }
 
   set(id: string, draft: ComposerDraft) {
-    if (draft.text || draft.contextText || draft.attachments.length || draft.references.length) {
-      this.entries.set(id, draft);
+    if (draft.text || draft.attachments.length || draft.references.length) {
+      // A cleared message must not lend its hidden material to the next one.
+      const clearContext = !draft.text.trim() && (draft.contextText || draft.shortcut);
+      this.entries.set(
+        id,
+        clearContext ? { ...draft, contextText: undefined, shortcut: undefined } : draft,
+      );
     } else if (!this.entries.delete(id)) return;
     for (const notify of this.listeners) notify();
   }

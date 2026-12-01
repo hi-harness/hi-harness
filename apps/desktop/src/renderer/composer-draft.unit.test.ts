@@ -48,3 +48,36 @@ test('prefills keep the context of retained text and drop the context of cleared
   assert.equal(applyPrefill({ ...first, text: '' }, second).contextText, 'context B');
   assert.equal(applyPrefill(first, { ...second, replace: true }).contextText, 'context B');
 });
+
+test('clearing the text drops its hidden material even when attachments or whitespace remain', () => {
+  const drafts = new ConversationDrafts();
+  const attachment = { kind: 'image' as const, name: 'photo.png', path: '/photo.png' };
+  const prefill = applyPrefill(emptyComposerDraft, {
+    text: 'summarize',
+    contextText: 'meeting notes',
+  });
+  drafts.set('A', { ...prefill, text: 'summarize briefly', attachments: [attachment] });
+  assert.equal(drafts.get('A').contextText, 'meeting notes');
+  drafts.set('A', { ...drafts.get('A'), text: ' \t' });
+  assert.equal(drafts.get('A').contextText, undefined);
+  assert.deepEqual(drafts.get('A').attachments, [attachment]);
+  drafts.set('A', { ...drafts.get('A'), text: 'new question' });
+  assert.equal(drafts.get('A').contextText, undefined);
+  drafts.set('A', { ...prefill, text: '' });
+  assert.equal(drafts.get('A'), emptyComposerDraft);
+});
+
+test('a deferred shortcut belongs to its conversation and ends when cleared or replaced', () => {
+  const drafts = new ConversationDrafts();
+  const shortcut = { text: 'review tasks', guide: 'task instructions' };
+  drafts.set('A', { ...emptyComposerDraft, text: shortcut.text, shortcut });
+  assert.equal(drafts.get('B').shortcut, undefined);
+  assert.equal(drafts.get('A').shortcut, shortcut);
+  assert.equal(
+    applyPrefill(drafts.get('A'), { text: shortcut.text, replace: true }).shortcut,
+    undefined,
+  );
+  drafts.set('A', { ...drafts.get('A'), text: ' ' });
+  drafts.set('A', { ...drafts.get('A'), text: shortcut.text });
+  assert.equal(drafts.get('A').shortcut, undefined);
+});
