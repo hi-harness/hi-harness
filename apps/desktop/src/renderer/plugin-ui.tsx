@@ -1,3 +1,4 @@
+import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { desktopLanguage } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -23,8 +24,7 @@ function pluginAssetUrl(plugin: PluginUiView, path: string, identity = desktopId
     '/' +
     plugin.activationId +
     '/';
-  return new URL(base + path, window.webkit?.messageHandlers?.hh ? 'hh://app/' : location.href)
-    .href;
+  return new URL(base + path, desktopBridge() ? 'hh://app/' : location.href).href;
 }
 
 export function PluginIcon({ item }: { item: PluginUiItem }) {

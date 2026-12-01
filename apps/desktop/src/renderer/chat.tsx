@@ -1,4 +1,5 @@
 import './chat-run-attachments.css';
+import { companionContextBridge, desktopBridge, snapshotWindowsChat } from './desktop-bridge.js';
 import { ScrollLoader } from './scroll-loader.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { BackgroundBudgetNotice } from './background-budget.js';
@@ -12,6 +13,7 @@ import { skillName, toolFailure, runToolNotice } from './tool-diagnostics.js';
 import {
   ChatImage,
   attachmentMarkdown,
+  chooseChatFiles,
   attachmentRequest,
   savePastedFiles,
   type Attachment,
@@ -867,6 +869,14 @@ export function ChatView({
     [runConversation, setRunConversation] = useState(''),
     [heldBatch, setHeldBatch] = useState(''),
     [run, setRun] = useState<ConversationRun>();
+  useLayoutEffect(() => {
+    if (!window.__hhInstalledWindows || goal || initialChat || hidden) return;
+    const revision = desktopIdentity();
+    window.__hhWindowsChatDraft = () => snapshotWindowsChat(document, revision, draft);
+    return () => {
+      delete window.__hhWindowsChatDraft;
+    };
+  }, [draft, goal, initialChat, hidden]);
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -954,7 +964,7 @@ export function ChatView({
         const identity = desktopIdentity();
         const healthy = await withinSwitchLimit(
           Promise.resolve(
-            window.webkit?.messageHandlers?.hh?.postMessage({
+            desktopBridge()?.postMessage({
               method: 'checkCodexHealth',
               identity,
             }),
@@ -1617,7 +1627,7 @@ export function ChatView({
     const conversation = chat.conversationId;
     setAttachmentBusy(true);
     try {
-      const files = await attachmentRequest<Attachment[]>('chooseAttachments');
+      const files = await chooseChatFiles();
       if (mounted.current && attachmentConversation.current === conversation) addAttachments(files);
     } catch {
       if (mounted.current && attachmentConversation.current === conversation)
@@ -1631,7 +1641,10 @@ export function ChatView({
     const conversation = chat.conversationId;
     setAttachmentBusy(true);
     try {
-      const files = await attachmentRequest<Attachment[]>('addFileAttachment', { path });
+      const files = await attachmentRequest<Attachment[]>('addFileAttachment', {
+        path,
+        conversationId: conversation,
+      });
       if (mounted.current && attachmentConversation.current === conversation) {
         addAttachments(files);
         composerInput.current?.focus();
@@ -2171,7 +2184,7 @@ export function ChatView({
   }, [attention, hidden, onAttentionHandled, run]);
 
   useEffect(() => {
-    const native = window.webkit?.messageHandlers?.hh;
+    const native = companionContextBridge();
     if (!native || hidden || attention || !chat?.conversationId) return;
     const send = (conversationId: string | null) => {
       void native
@@ -2569,6 +2582,25 @@ export function ChatView({
   );
   return (
     <section
+      data-hh-retain={
+        initialDraft.contextText ||
+        initialDraft.submitId ||
+        attachments.length ||
+        quote ||
+        attachmentBusy ||
+        switching ||
+        profileSidebar ||
+        selectedArtifact ||
+        sendPending ||
+        submittedMessages.length ||
+        fullConfirm ||
+        stopping ||
+        pendingInput.current ||
+        sessionRefs.preparing ||
+        sessionRefs.references.length
+          ? 'true'
+          : undefined
+      }
       ref={chatSection}
       className={
         'chat-view' +
@@ -2765,6 +2797,7 @@ export function ChatView({
               {message.source?.kind !== 'goal' && (
                 <div className={'bubble ' + message.role}>
                   <QuotableMessage
+                    conversationId={chat?.conversationId}
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
@@ -2832,6 +2865,7 @@ export function ChatView({
               )}
               {artifactRows.has(message.id) && (
                 <ArtifactCards
+                  conversationId={chat?.conversationId}
                   artifacts={artifactRows.get(message.id)!}
                   onOpen={openArtifact}
                   onQuote={

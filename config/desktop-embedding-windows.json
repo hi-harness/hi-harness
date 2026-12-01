@@ -1,0 +1,17 @@
+{
+  "node_modules/onnxruntime-node/bin/napi-v3/win32/x64/onnxruntime_binding.node": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/bin/napi-v3/win32/x64/onnxruntime_binding.node",
+    "bytes": 280632,
+    "sha256": "05c102e658b33f0d8294b11ded5a53d4c3266182cf27eee60742e42ddf5c9462"
+  },
+  "node_modules/onnxruntime-node/bin/napi-v3/win32/x64/onnxruntime.dll": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/bin/napi-v3/win32/x64/onnxruntime.dll",
+    "bytes": 16021504,
+    "sha256": "cf96b2b7de5328adafe79f9b1d818abdc04931cbcb39c6a6c9ae2ddc872ef63b"
+  },
+  "node_modules/onnxruntime-node/bin/napi-v3/win32/x64/DirectML.dll": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/bin/napi-v3/win32/x64/DirectML.dll",
+    "bytes": 18527776,
+    "sha256": "9c9e6d822561c6c41b90e6994b3e8857cf1d66dbfb1e0c4c799c7c89b4e92da1"
+  }
+}

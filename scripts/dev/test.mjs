@@ -50,10 +50,13 @@ function run(command, args) {
 for (const layer of requested) {
   if (!files[layer].length) throw Error('No JavaScript tests in layer: ' + layer);
   console.log('Running ' + layer + ' tests');
+  if (layer === 'platform' && process.platform === 'win32') {
+    run('dotnet', ['build', 'apps/desktop/native-windows/HH.Desktop.Windows', '-c', 'Release']);
+  }
   const bootstrap = layer === 'unit' ? [] : ['--import', './scripts/dev/distribution.mjs'];
   run(process.execPath, [...bootstrap, '--test', '--test-concurrency=2', ...files[layer]]);
   for (const directory of python[layer]) {
-    run('python3', [
+    run(process.platform === 'win32' ? 'python' : 'python3', [
       '-m',
       'unittest',
       'discover',

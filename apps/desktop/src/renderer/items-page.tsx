@@ -1,5 +1,6 @@
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopIdentity } from './account-client.js';
+import { companionContextBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useMemo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -197,7 +198,7 @@ export function ItemsPage({
   const visibleTask = active ? selected?.taskId : undefined;
   useEffect(() => {
     if (!visibleTask) return;
-    const native = window.webkit?.messageHandlers?.hh;
+    const native = companionContextBridge();
     const identity = desktopIdentity();
     const report = (taskId: string | null) =>
       void native

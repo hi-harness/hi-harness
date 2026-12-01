@@ -1,3 +1,4 @@
+import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { OverlayPresence } from './overlay-presence.js';
 import type { ConversationStorageProgress } from '@hh/contracts';
 import { t } from './locale.js';
@@ -43,10 +44,19 @@ function size(bytes: number) {
   return bytes + ' B';
 }
 
-async function request<T>(method: string, payload?: { kind: CleanupKind; id: string }) {
-  const bridge = window.webkit?.messageHandlers?.hh;
+async function request<T>(
+  method: 'storageSpace' | 'cleanStorageSpace',
+  payload?: { kind: CleanupKind; id: string },
+) {
+  const input = { method, identity: desktopIdentity(), ...payload };
+  const bridge = desktopBridge();
+  if (installedWindows()) {
+    const response = await windowsRequest(method, JSON.stringify(input));
+    if (response === null) throw new Error('invalid_response');
+    return JSON.parse(response) as T;
+  }
   if (!bridge) throw new Error('unavailable');
-  return (await bridge.postMessage({ method, identity: desktopIdentity(), ...payload })) as T;
+  return (await bridge.postMessage(input)) as T;
 }
 
 export function useStorageSpace(active: boolean) {
@@ -298,7 +308,10 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
             </div>
             <section className="storage-cleanup" aria-labelledby="storage-cleanup-title">
               <h3 id="storage-cleanup-title">{t('settings.storageSpace.cleanUp')}</h3>
-              {(Object.keys(cleanups) as CleanupKind[]).map((kind) => (
+              {(installedWindows()
+                ? (['logs'] as const)
+                : (Object.keys(cleanups) as CleanupKind[])
+              ).map((kind) => (
                 <div className="storage-cleanup-row" key={kind}>
                   <div>
                     <strong>{cleanups[kind].label}</strong>

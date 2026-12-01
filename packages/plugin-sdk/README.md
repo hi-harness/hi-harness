@@ -1,5 +1,7 @@
 # @hh/plugin-sdk
 
+渠道注册可通过 `managementHttp` 声明一个独立的 POST 管理入口。该入口经具备 `channels:manage` 的插件调用，接收宿主解析的当前账号和 Agent 上下文，可在渠道适配器连接前完成授权准备。渠道负责按身份隔离在途操作并在部署关闭时取消。
+
 Channel Worker 直接由渠道插件创建。插件通过 `start({ intervalMs, timing, input }, context)` 声明周期与同步任务输入，`sync()` 加入当前周期槽，`run()` 处理可并行的后台读取。SDK 在启动前登记任务，用正常定时器保证原节奏、独立检查补起漏启动；执行无进展 90 秒或超过插件声明的整轮期限时取消，5 秒未退出则强制终止。恢复总等待预算为 30 秒，确认旧线程退出后重建；不等待旧父侧回调。若平台未确认线程退出，则按时报告终止超时，收到退出后恢复，不能同时运行两代线程。
 
 Worker 的周期和后台状态通过 `reportSyncStatus(status, kind)` 进入 Host 现有诊断。`syncGroups` 只映射采集组与展示来源，Host 不读取插件周期；旧 `pollingGroups` 仍服务未迁移的适配器，不能和 `syncGroups` 混用。已接入 SDK 的插件不再声明 Runtime 轮询。

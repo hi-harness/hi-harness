@@ -1,3 +1,4 @@
+import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { t } from './locale.js';
 import Markdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
 import { createContext, memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
@@ -12,6 +13,7 @@ declare global {
   }
 }
 
+const windowsDrivePath = /^[A-Za-z]:\//;
 const localPetImport = /^hiharness:\/\/pets\/import\?path=[^&#]+$/;
 
 const MarkdownLink = createContext(false);
@@ -82,7 +84,7 @@ function FileReference({
   children: ReactNode;
   conversationId?: string | undefined;
 }) {
-  const native = typeof window !== 'undefined' && Boolean(window.webkit?.messageHandlers?.hh);
+  const native = typeof window !== 'undefined' && Boolean(desktopBridge());
   const [status, setStatus] = useState('');
   async function activate() {
     try {
@@ -94,13 +96,17 @@ function FileReference({
       setStatus(
         code === 'not_found'
           ? t('desktop.markdown.fileMissing')
-          : native
+          : native || installedWindows()
             ? t('desktop.markdown.revealFailed')
             : t('desktop.markdown.copyPathFailed'),
       );
     }
   }
-  const action = native ? t('desktop.markdown.revealInFinder') : t('desktop.markdown.copyPath');
+  const action = installedWindows()
+    ? t('desktop.markdown.revealInExplorer')
+    : native
+      ? t('desktop.markdown.revealInFinder')
+      : t('desktop.markdown.copyPath');
   const [downloadStatus, setDownloadStatus] = useState('');
   return (
     <span>
@@ -193,9 +199,24 @@ function componentsFor(
       }
       const label = <MarkdownLink.Provider value={true}>{children}</MarkdownLink.Provider>;
       if (chatPetImport && href && localPetImport.test(href)) {
+        if (installedWindows())
+          return (
+            <a
+              href={href}
+              onClick={(event) => {
+                event.preventDefault();
+                void windowsRequest('openLocalPetLink', href).catch(() => {});
+              }}
+            >
+              {label}
+            </a>
+          );
         return <a href={href}>{label}</a>;
       }
-      if (href?.startsWith('/') && !href.startsWith('//')) {
+      if (
+        href &&
+        ((href.startsWith('/') && !href.startsWith('//')) || windowsDrivePath.test(href))
+      ) {
         try {
           const path = decodeURIComponent(href);
           if (!path.startsWith('//') && !/[\u0000-\u001f\u007f]/.test(path))
@@ -225,7 +246,7 @@ function componentsFor(
     },
     img: function MarkdownImage({ src, alt }) {
       const linked = useContext(MarkdownLink);
-      if (src?.startsWith('/') && !src.startsWith('//')) {
+      if (src && ((src.startsWith('/') && !src.startsWith('//')) || windowsDrivePath.test(src))) {
         try {
           return (
             <ChatImage
@@ -283,7 +304,8 @@ export const MessageMarkdown = memo(function MessageMarkdown({
             }),
         }}
         urlTransform={(url, key) =>
-          chatPetImport && key === 'href' && localPetImport.test(url)
+          (chatPetImport && key === 'href' && localPetImport.test(url)) ||
+          windowsDrivePath.test(url)
             ? url
             : defaultUrlTransform(url)
         }
@@ -302,7 +324,7 @@ export function UserMessage({ text }: { text: string }) {
   return (
     <>
       {lines.map((line, index) => {
-        const match = /^(!?)\[((?:\\.|[^\]\\])*)\]\(<(\/[^>\r\n]+)>\)$/.exec(line);
+        const match = /^(!?)\[((?:\\.|[^\]\\])*)\]\(<((?:\/|[A-Za-z]:\/)[^>\r\n]+)>\)$/.exec(line);
         if (!match || !match[3]!.includes('/.hh-attachments/')) return line;
         // Stored attachment labels escape only brackets and backslashes. Render their literal name.
         const name = match[2]!.replace(/\\([\[\]\\])/g, '$1');

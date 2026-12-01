@@ -1,7 +1,6 @@
+import { testDirectory } from './support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../packages/storage/dist/index.js';
@@ -17,8 +16,8 @@ const owner = {
 };
 const profile = { profileId: 'codex', kind: 'codex', hostId: 'local', defaultPermission: 'auto' };
 async function directory(t) {
-  const root = await mkdtemp(join(tmpdir(), 'hh-runtime-integration-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await testDirectory('hh-runtime-integration-');
+
   return root;
 }
 async function eventually(check, timeoutMs = 5000) {

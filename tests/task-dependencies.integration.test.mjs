@@ -1,8 +1,6 @@
+import { testDirectory } from './support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { openSqliteStorage } from '../packages/storage/dist/index.js';
 
 const goalInput = {
@@ -15,8 +13,7 @@ const goalInput = {
   doneWhen: ['Production is live'],
 };
 async function fixture(t) {
-  const root = await mkdtemp(path.join(tmpdir(), 'hh-goal-work-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await testDirectory('hh-goal-work-');
   const storage = await openSqliteStorage({ dataRoot: root });
   t.after(() => storage.close());
   return { root, storage };

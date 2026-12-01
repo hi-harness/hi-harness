@@ -30,12 +30,8 @@ export async function readWorkspaceText(root: string, relativePath: string): Pro
   }
 }
 
-/** Bounded binary read for host-authorized artifact previews. */
-export async function readWorkspaceBytes(
-  root: string,
-  relativePath: string,
-  limit: number,
-): Promise<Uint8Array> {
+/** Resolve a regular local file below an authorized root, without following child links. */
+export async function resolveWorkspaceFile(root: string, relativePath: string): Promise<string> {
   if (
     !path.isAbsolute(root) ||
     path.isAbsolute(relativePath) ||
@@ -51,7 +47,31 @@ export async function readWorkspaceBytes(
       if ((await lstat(filePath)).isSymbolicLink()) throw new WorkspaceReadError('invalid_path');
     }
     const resolved = await realpath(filePath);
-    if (!resolved.startsWith(base + path.sep)) throw new WorkspaceReadError('invalid_path');
+    const relative = path.relative(base, resolved);
+    if (
+      !relative ||
+      relative === '..' ||
+      relative.startsWith('..' + path.sep) ||
+      path.isAbsolute(relative) ||
+      !(await lstat(resolved)).isFile()
+    )
+      throw new WorkspaceReadError('invalid_path');
+    return resolved;
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? ''))
+      throw new WorkspaceReadError('not_found');
+    throw error;
+  }
+}
+
+/** Bounded binary read for host-authorized artifact previews. */
+export async function readWorkspaceBytes(
+  root: string,
+  relativePath: string,
+  limit: number,
+): Promise<Uint8Array> {
+  const resolved = await resolveWorkspaceFile(root, relativePath);
+  try {
     const file = await open(
       resolved,
       constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW,

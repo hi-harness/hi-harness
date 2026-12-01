@@ -8,7 +8,7 @@ import { createGoalDefaultSchedules, type GoalDefaultSchedules } from './goal-de
 import { writePrivateTextFile } from '@hh/fs';
 import { join, resolve } from 'node:path';
 import { createRuntimeModelSettings } from '@hh/runtime';
-import { createFileSecretStore } from '@hh/credentials';
+import { createRuntimeSecretStore } from '@hh/credentials';
 import { openSqliteStorage } from '@hh/storage';
 import { upgradeEventStorage, type EventService } from '@hh/events';
 import {
@@ -40,7 +40,7 @@ export async function startIngestionService(options: IngestionServiceOptions) {
   let goalDefaultSchedules: GoalDefaultSchedules | undefined;
   const modelSettings = createRuntimeModelSettings({
     storage,
-    secrets: createFileSecretStore(resolve(options.dataDirectory, 'auth/runtime-models.json')),
+    secrets: createRuntimeSecretStore(resolve(options.dataDirectory, 'auth/runtime-models.json')),
     providers: options.accountModelProviders ?? [],
     async assertUnused(context, id) {
       if (!runtime) return;
@@ -91,7 +91,9 @@ export async function startIngestionService(options: IngestionServiceOptions) {
       });
     const decisionSettings = createDecisionModelSettings({
       storage,
-      secrets: createFileSecretStore(resolve(options.dataDirectory, 'auth/decision-models.json')),
+      secrets: createRuntimeSecretStore(
+        resolve(options.dataDirectory, 'auth/decision-models.json'),
+      ),
       installed: options.installedPlugins ?? (await installedPlugins()),
       ...(options.pluginConfiguration ? { configuration: options.pluginConfiguration } : {}),
       ...(options.decisionDefaults ? { defaults: options.decisionDefaults } : {}),

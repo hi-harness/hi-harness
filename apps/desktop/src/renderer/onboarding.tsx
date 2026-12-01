@@ -1,4 +1,5 @@
 import { hasSetup } from './desktop-presentation.js';
+import { desktopBridge } from './desktop-bridge.js';
 import { desktopAgentName, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -74,7 +75,7 @@ function AgentSelection({
   onEnter(settings?: boolean): void;
 }) {
   useLaunchContent(true);
-  const bridge = window.webkit?.messageHandlers?.hh;
+  const bridge = desktopBridge();
   const [profiles, setProfiles] = useState<ChatProfile[]>([]);
   const [installed, setInstalled] = useState<Record<string, boolean>>({});
   const [codex, setCodex] = useState<{

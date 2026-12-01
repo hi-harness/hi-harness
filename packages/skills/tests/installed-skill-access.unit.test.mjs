@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { testFileSymlink } from '../../../tests/support/file-symlink.mjs';
 import test from 'node:test';
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -184,13 +185,30 @@ test('placing skills replaces the target with copies and drops links', async (t)
   const workspace = await mkdtemp(join(tmpdir(), 'hh-skills-'));
   t.after(() => rm(workspace, { recursive: true, force: true }));
   await skill(workspace, 'notes');
-  await symlink('/etc/hosts', join(workspace, 'skills', 'notes', 'hosts'));
+  const outside = join(workspace, 'outside');
+  await mkdir(outside);
+  await writeFile(join(outside, 'file'), 'external');
+  await symlink(
+    outside,
+    join(workspace, 'skills', 'notes', 'directory-link'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
   const target = join(workspace, 'cwd', '.agents', 'skills');
   await mkdir(join(target, 'stale'), { recursive: true });
   await placeSkills(target, await enabledSkills(workspace));
   assert.match(await readFile(join(target, 'hh-goal', 'SKILL.md'), 'utf8'), /name: hh-goal/);
   await placedNames(target, ['hh-goal', 'notes']);
   assert.deepEqual(await readdir(join(target, 'notes')), ['SKILL.md']);
+  await testFileSymlink(
+    t,
+    join(outside, 'file'),
+    join(workspace, 'skills', 'notes', 'file-link'),
+    async () => {
+      const second = join(workspace, 'other-placement');
+      await placeSkills(second, await enabledSkills(workspace));
+      assert.deepEqual(await readdir(join(second, 'notes')), ['SKILL.md']);
+    },
+  );
 });
 
 test('install, toggle, override and delete a workspace skill', async (t) => {

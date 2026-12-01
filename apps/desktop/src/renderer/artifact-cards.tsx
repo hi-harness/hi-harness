@@ -1,10 +1,11 @@
+import { desktopBridge, windowsHost } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { attachmentRequest } from './attachments.js';
 import { useEffect, useState } from 'react';
 import type { ArtifactPreview, ChatMessage, ConversationArtifact } from '@hh/contracts';
 import { ArtifactMenu } from './artifact-menu.js';
-import { Icon } from './components.js';
+import { Drawer, Icon } from './components.js';
 import { MessageMarkdown } from './message-markdown.js';
 
 /** Prefer the Run's last reply; until one arrives, keep deliverables with its query. */
@@ -28,11 +29,13 @@ export function artifactsByMessage(
 
 export function ArtifactCards({
   artifacts,
+  conversationId,
   onOpen,
   onQuote,
   onAddFile,
 }: {
   artifacts: readonly ConversationArtifact[];
+  conversationId?: string | undefined;
   onOpen(artifact: ConversationArtifact): void;
   onQuote?: (() => void) | undefined;
   onAddFile?: ((path: string) => void) | undefined;
@@ -44,6 +47,7 @@ export function ArtifactCards({
         <ArtifactMenu
           key={artifact.id}
           artifact={artifact}
+          conversationId={conversationId}
           onPreview={() => onOpen(artifact)}
           onQuote={onQuote}
           onAddFile={onAddFile}
@@ -138,10 +142,12 @@ export function ArtifactPreviewPanel({
 }) {
   const [preview, setPreview] = useState<ArtifactPreview>();
   const [error, setError] = useState('');
+  const [expandedImage, setExpandedImage] = useState(false);
   const [openError, setOpenError] = useState('');
   const [revision, setRevision] = useState(0);
   useEffect(() => {
     let active = true;
+    setExpandedImage(false);
     setPreview(undefined);
     setError('');
     setOpenError('');
@@ -160,8 +166,12 @@ export function ArtifactPreviewPanel({
     };
   }, [conversationId, artifact.id, revision]);
   const openImage =
-    preview?.kind === 'image' && window.webkit?.messageHandlers?.hh
+    preview?.kind === 'image' && (desktopBridge() || windowsHost())
       ? () => {
+          if (windowsHost()) {
+            setExpandedImage(true);
+            return;
+          }
           setOpenError('');
           void attachmentRequest('previewArtifactImage', {
             name: artifact.path?.split('/').pop() || t('desktop.artifacts.image'),
@@ -193,6 +203,11 @@ export function ArtifactPreviewPanel({
           <p className="artifact-location">
             {t('desktop.artifacts.appId', { code: artifact.appCode })}
           </p>
+        )}
+        {expandedImage && preview?.kind === 'image' && (
+          <Drawer title={artifact.title} onClose={() => setExpandedImage(false)}>
+            <ArtifactPreviewContent preview={preview} title={artifact.title} />
+          </Drawer>
         )}
         {openError && <p role="alert">{openError}</p>}
         {error ? (

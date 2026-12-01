@@ -32,6 +32,10 @@ export const zhCN = {
   'desktop.sidechats.save': '保存',
   'desktop.sidechats.saving': '保存中…',
   'desktop.sidechats.saveUnconfirmed': '操作结果未确认，请关闭后刷新列表核对，勿重复提交。',
+
+  'settings.windowsNotifications.sources': '授权并选择通知来源',
+  'settings.windowsNotifications.permission': '需要 Windows 通知访问权限。',
+  'settings.windowsNotifications.selected': '已订阅 {count} 个应用。',
   'desktop.timeline.start': '请求',
   'desktop.timeline.reply': '发送回复',
   'desktop.timeline.text': '过程说明',
@@ -182,8 +186,12 @@ export const zhCN = {
     '本地存储 · {days} 天 · 全机最多 {totalMiB} MiB / 200 条 · 超过 {captureKiB} KiB 的单条跳过 · 仅手动导出',
   'settings.codexAccount.advanced': '高级选项',
   'settings.codexAccount.cliPath': '当前 CLI 路径',
+  'settings.codexAccount.nextCliPath': '重启后使用的 CLI 路径',
+  'settings.codexAccount.pendingRestart': '已检测到 CLI，重启后生效',
   'settings.codexAccount.account': 'Codex 账号',
   'settings.codexAccount.applying': '正在更新登录状态，当前任务完成后生效。',
+  'settings.codexAccount.windowsRestart':
+    '账号变更已准备好。任务结束后，请从托盘退出并重新打开 HH。',
   'settings.codexAccount.failed': '操作未完成，请重新检测登录状态。',
   'settings.codexAccount.localInNote': '已使用本机 Codex 账号。',
   'settings.codexAccount.browserInNote': '已通过浏览器登录 Codex。',
@@ -316,6 +324,12 @@ export const zhCN = {
   'settings.version.lastChecked': '上次检查',
   'settings.version.checking': '正在检查…',
   'settings.version.check': '检查更新',
+  'settings.codexAccount.chooseFailed': '无法使用所选 Codex。请确认 CLI 及配套工具完整后重试。',
+  'settings.version.windowsManual': '下载 Windows 安装包',
+  'settings.egoLiteInstall.windowsSetup': '下载安装后，打开 Ego Lite 完成首次设置。',
+  'settings.egoLiteInstall.windowsDownload': '前往官网下载',
+  'settings.egoLiteInstall.windowsInstallNote':
+    'HH 会下载安装包、校验签名并启动安装器。请按提示确认。',
   'settings.version.download': '仅下载',
   'settings.version.autoDownload': '自动预下载更新',
   'settings.version.autoDownloadSaveFailed': '暂时无法保存自动预下载设置',
@@ -392,6 +406,7 @@ export const zhCN = {
   'settings.pets.showDesktopPet': '展示宠物',
   'settings.pets.visibilityUnconfirmed': '未能确认宠物的显示状态，请重新打开 Pet 设置。',
   'settings.pets.useThisPet': '使用此 Pet',
+  'settings.pets.windowsPngOnly': 'Windows 原生桌宠目前支持 PNG 图集。',
   'settings.pets.previewHereAndApplyYour': '请在桌面客户端应用。浏览器中可以预览。',
   'settings.petPreview.idle': '空闲',
   'settings.petPreview.working': '工作',
@@ -526,6 +541,8 @@ export const zhCN = {
   'settings.connections.missingPermissionSources':
     '{sources} 的读取权限尚未开通。请确认服务方或管理员已批准所需权限，然后重新连接。',
   'settings.connections.unsupported': '暂不支持',
+  'settings.dingtalk.windowsCliRequired':
+    '请安装钉钉 DWS CLI 1.0.68 或更高版本，并将 dws.exe 加入 PATH。',
   'settings.connections.permissionCheckNeeded': '需要检查权限',
   'settings.connections.checking': '正在检查',
   'settings.connections.chooseAnApp': '未选择应用',
@@ -585,11 +602,15 @@ export const zhCN = {
   'settings.codex.signedInBedrockApiKey': '已通过 Amazon Bedrock API Key 认证',
   'settings.codex.signedInBedrockAwsKeys': '已通过 Amazon Bedrock AWS 访问密钥认证',
   'settings.codex.signedOut': '未登录',
+  'settings.codex.windowsLogin': '登录 Codex',
+  'settings.codex.windowsLoginFailed': 'Codex 登录未完成，请重新检查登录状态。',
   'settings.codex.loginUnknown': '登录状态未知',
   'settings.codex.statusSummary': '{cli} · {login}',
   'settings.codex.statusAndUpdates': '{status} · 版本与更新',
   'settings.codex.checkingStatus': '正在检测本机 Codex…',
   'settings.codex.desktopStatus': '请在桌面客户端查看本机 Codex 状态。',
+  'settings.codex.windowsDevStatus':
+    '当前窗口连接外部 Runtime，请在该 Runtime 所在的环境查看 Codex CLI 状态。',
   'settings.codex.upToDate': '已是最新稳定版',
   'settings.codex.installedVersion': '已安装版本：',
   'settings.codex.devRestartPending':
@@ -626,7 +647,9 @@ export const zhCN = {
   'settings.harnessSettings.couldNotConnectTo': '暂时无法接入',
   'settings.harnessSettings.reopenRuntimeSettingsAndTry': '，请重新打开 Runtime 设置核对后再试。',
   'settings.harnessSettings.runtimeConnections': 'Runtime 连接',
-  'settings.harnessSettings.useTheHhMacosApp': '请在 hi harness macOS 客户端使用一键接入。',
+  'settings.harnessSettings.platformSetupUnavailable':
+    '当前 {platform} 环境暂不支持一键接入外部 Runtime。',
+  'settings.harnessSettings.externalSetupUnavailable': '当前环境暂不支持一键接入外部 Runtime。',
   'settings.harnessSettings.connecting': '正在连接',
   'settings.harnessSettings.unavailable': '暂不可用',
   'settings.harnessSettings.unknown': '状态未知',
@@ -1325,6 +1348,8 @@ export const zhCN = {
   'settings.diagnostics.working': '正在处理…',
   'settings.diagnostics.workingInTheBackground': '正在后台处理…',
   'settings.diagnostics.uploadFeedback': '上传反馈',
+  'settings.diagnostics.openLogs': '打开日志目录',
+  'settings.diagnostics.couldNotOpenLogs': '无法打开日志目录。',
   'settings.diagnostics.exportArchive': '导出压缩包',
   'settings.diagnostics.collectingAndCompressingLogs': '正在收集并压缩日志…',
   'settings.diagnostics.confirmingUploadResult': '正在确认上传结果…',
@@ -2164,6 +2189,8 @@ export const zhCN = {
   'settings.runtimeModels.configured': '已配置模型',
   'settings.runtimeModels.inUse': '正在使用',
   'settings.runtimeModels.empty': '暂无已配置模型',
+  'settings.runtimeModels.showingSavedConfigurations':
+    '运行时模型列表暂不可用。下方显示已保存的模型配置。',
   'settings.runtimeModels.noSelection': '当前会话未指定模型。',
   'settings.harnessSettings.currentRuntime': '当前 Runtime',
   'settings.harnessSettings.setRuntime': '设为 Runtime',
@@ -2260,7 +2287,7 @@ export const zhCN = {
   'desktop.artifacts.copyPath': '复制文件路径',
   'desktop.artifacts.copyLink': '复制链接',
   'desktop.artifacts.copyAppId': '复制应用标识',
-  'desktop.attachments.nativeRequired': '请在 macOS App 中添加或查看本地文件。',
+  'desktop.attachments.nativeRequired': '当前客户端无法添加或查看此本地文件。',
   'desktop.attachments.imageMarker': '[图片]',
   'desktop.attachments.fileMarker': '[文件]',
   'desktop.attachments.imageUnavailable': '图片暂时无法读取',
@@ -2279,6 +2306,7 @@ export const zhCN = {
   'desktop.markdown.fileMissing': '文件不存在，请核对路径。',
   'desktop.markdown.revealFailed': '暂时无法在 Finder 中显示文件。',
   'desktop.markdown.copyPathFailed': '复制失败，请手动复制路径。',
+  'desktop.markdown.revealInExplorer': '在文件资源管理器中显示',
   'desktop.markdown.revealInFinder': '在 Finder 中显示',
   'desktop.markdown.copyPath': '复制文件路径',
   'desktop.markdown.downloadTitle': '下载文件：{name}',
@@ -2551,6 +2579,10 @@ export const en = {
   'desktop.sidechats.saving': 'Saving…',
   'desktop.sidechats.saveUnconfirmed':
     'The result could not be confirmed. Close and refresh the list before trying again.',
+
+  'settings.windowsNotifications.sources': 'Allow access and select notification sources',
+  'settings.windowsNotifications.permission': 'Windows notification access is required.',
+  'settings.windowsNotifications.selected': '{count} apps subscribed.',
   'desktop.timeline.start': 'Request',
   'desktop.timeline.reply': 'Send a reply',
   'desktop.timeline.text': 'Notes',
@@ -2708,8 +2740,12 @@ export const en = {
     'Local · {days} days · {totalMiB} MiB / 200 captures across accounts · skips captures over {captureKiB} KiB · manual export',
   'settings.codexAccount.advanced': 'Advanced options',
   'settings.codexAccount.cliPath': 'Current CLI path',
+  'settings.codexAccount.nextCliPath': 'CLI path after restart',
+  'settings.codexAccount.pendingRestart': 'CLI detected, restart to apply',
   'settings.codexAccount.account': 'Codex account',
   'settings.codexAccount.applying': 'Updating sign-in after active tasks finish.',
+  'settings.codexAccount.windowsRestart':
+    'Account change is ready. After active tasks finish, quit HH from the tray and reopen it.',
   'settings.codexAccount.failed': 'The change did not finish. Check sign-in status again.',
   'settings.codexAccount.localInNote': 'Using the local Codex account.',
   'settings.codexAccount.browserInNote': 'Signed in to Codex through the browser.',
@@ -2853,6 +2889,13 @@ export const en = {
   'settings.version.lastChecked': 'Last checked',
   'settings.version.checking': 'Checking…',
   'settings.version.check': 'Check for updates',
+  'settings.codexAccount.chooseFailed':
+    'Could not use the selected Codex CLI. Check that the CLI and its companion tools are installed, then try again.',
+  'settings.version.windowsManual': 'Download Windows installer',
+  'settings.egoLiteInstall.windowsSetup': 'After installing, open Ego Lite to finish setup.',
+  'settings.egoLiteInstall.windowsDownload': 'Download from Ego Lite',
+  'settings.egoLiteInstall.windowsInstallNote':
+    'HH downloads and verifies the installer before opening it. Follow the prompts to confirm.',
   'settings.version.download': 'Download only',
   'settings.version.autoDownload': 'Auto-download updates',
   'settings.version.autoDownloadSaveFailed': 'Could not save automatic download settings.',
@@ -2939,6 +2982,7 @@ export const en = {
   'settings.pets.visibilityUnconfirmed':
     'Could not confirm pet visibility. Reopen Pet settings to check.',
   'settings.pets.useThisPet': 'Use this pet',
+  'settings.pets.windowsPngOnly': 'The native Windows pet currently supports PNG sprite sheets.',
   'settings.pets.previewHereAndApplyYour':
     'Preview here and apply your selection in the desktop app.',
   'settings.petPreview.idle': 'Idle',
@@ -3094,6 +3138,8 @@ export const en = {
   'settings.connections.missingPermissionSources':
     'Read access is missing for {sources}. Confirm the required permissions with your provider or administrator, then reconnect.',
   'settings.connections.unsupported': 'Unsupported',
+  'settings.dingtalk.windowsCliRequired':
+    'Install DingTalk DWS CLI 1.0.68 or later and add dws.exe to PATH.',
   'settings.connections.permissionCheckNeeded': 'Permission check needed',
   'settings.connections.checking': 'Checking',
   'settings.connections.chooseAnApp': 'Choose an app',
@@ -3155,11 +3201,16 @@ export const en = {
   'settings.codex.signedInBedrockApiKey': 'Authenticated with an Amazon Bedrock API key',
   'settings.codex.signedInBedrockAwsKeys': 'Authenticated with Amazon Bedrock AWS access keys',
   'settings.codex.signedOut': 'Signed out',
+  'settings.codex.windowsLogin': 'Sign in to Codex',
+  'settings.codex.windowsLoginFailed':
+    'Codex sign-in did not complete. Check your sign-in status again.',
   'settings.codex.loginUnknown': 'Sign-in status unknown',
   'settings.codex.statusSummary': '{cli} · {login}',
   'settings.codex.statusAndUpdates': '{status} · Version and updates',
   'settings.codex.checkingStatus': 'Checking local Codex…',
   'settings.codex.desktopStatus': 'Open the desktop app to check local Codex status.',
+  'settings.codex.windowsDevStatus':
+    'This window connects to an external Runtime. Check Codex CLI status in that Runtime’s environment.',
   'settings.codex.upToDate': 'On the latest stable release',
   'settings.codex.installedVersion': 'Installed version:',
   'settings.codex.devRestartPending':
@@ -3203,7 +3254,10 @@ export const en = {
   'settings.harnessSettings.reopenRuntimeSettingsAndTry':
     '. Reopen Runtime settings and try again.',
   'settings.harnessSettings.runtimeConnections': 'Runtime connections',
-  'settings.harnessSettings.useTheHhMacosApp': 'Use the hi harness macOS app to connect.',
+  'settings.harnessSettings.platformSetupUnavailable':
+    'One-click setup for external runtimes is unavailable in this {platform} environment.',
+  'settings.harnessSettings.externalSetupUnavailable':
+    'One-click setup for external runtimes is unavailable in this environment.',
   'settings.harnessSettings.connecting': 'Connecting',
   'settings.harnessSettings.unavailable': 'Unavailable',
   'settings.harnessSettings.unknown': 'Unknown',
@@ -3979,6 +4033,8 @@ export const en = {
   'settings.diagnostics.working': 'Working…',
   'settings.diagnostics.workingInTheBackground': 'Working in the background…',
   'settings.diagnostics.uploadFeedback': 'Upload feedback',
+  'settings.diagnostics.openLogs': 'Open log folder',
+  'settings.diagnostics.couldNotOpenLogs': 'Could not open the log folder.',
   'settings.diagnostics.exportArchive': 'Export archive',
   'settings.diagnostics.collectingAndCompressingLogs': 'Collecting and compressing logs…',
   'settings.diagnostics.confirmingUploadResult': 'Confirming upload result…',
@@ -4893,6 +4949,8 @@ export const en = {
   'settings.runtimeModels.configured': 'Configured models',
   'settings.runtimeModels.inUse': 'In use',
   'settings.runtimeModels.empty': 'No models configured',
+  'settings.runtimeModels.showingSavedConfigurations':
+    'The runtime model list is temporarily unavailable. Saved model configurations are shown below.',
   'settings.runtimeModels.noSelection': 'No model specified for the current chat.',
   'settings.harnessSettings.currentRuntime': 'Current Runtime',
   'settings.harnessSettings.setRuntime': 'Set as Runtime',
@@ -4997,7 +5055,7 @@ export const en = {
   'desktop.artifacts.copyPath': 'Copy file path',
   'desktop.artifacts.copyLink': 'Copy link',
   'desktop.artifacts.copyAppId': 'Copy app ID',
-  'desktop.attachments.nativeRequired': 'Use the macOS app to add or view local files.',
+  'desktop.attachments.nativeRequired': 'This client cannot add or view this local file.',
   'desktop.attachments.imageMarker': '[Image]',
   'desktop.attachments.fileMarker': '[File]',
   'desktop.attachments.imageUnavailable': 'Image is unavailable',
@@ -5016,6 +5074,7 @@ export const en = {
   'desktop.markdown.fileMissing': 'File not found. Check the path.',
   'desktop.markdown.revealFailed': 'Could not show the file in Finder.',
   'desktop.markdown.copyPathFailed': 'Copy failed. Copy the path manually.',
+  'desktop.markdown.revealInExplorer': 'Show in File Explorer',
   'desktop.markdown.revealInFinder': 'Show in Finder',
   'desktop.markdown.copyPath': 'Copy file path',
   'desktop.markdown.downloadTitle': 'Download file: {name}',

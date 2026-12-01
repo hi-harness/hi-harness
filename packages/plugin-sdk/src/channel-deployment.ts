@@ -7,6 +7,8 @@ import type {
   DataScope,
   RequestContext,
   JsonValue,
+  PluginHttpRequest,
+  PluginHttpResponse,
 } from '@hh/contracts';
 import type { ChannelPluginDefinition } from './api.js';
 
@@ -31,6 +33,11 @@ export interface ChannelRegistration {
     report: (progress: ChannelPreparationProgress) => void,
   ): Promise<void>;
   authorization?: ChannelAuthorization;
+  /** A settings operation that can run before an adapter has connected. */
+  managementHttp?: {
+    path: string;
+    handle(request: PluginHttpRequest): Promise<PluginHttpResponse>;
+  };
   /** Worker-managed collectors. Routing and presentation only; scheduling belongs to the plugin. */
   syncGroups?: readonly {
     id: string;

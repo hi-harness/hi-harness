@@ -299,15 +299,19 @@ export async function writeLaunchConfiguration(
   directory: string,
   resources: string,
   setup = false,
-  detectedCodexPath?: string,
+  detectedCodexPath?: string | ((configured: string) => Promise<string>),
 ) {
   const settings = await prepareDesktop(directory, resources);
   if (!setup) await applyCodexAccountChange(directory, settings);
+  const detected =
+    !setup && typeof detectedCodexPath === 'function'
+      ? await detectedCodexPath(settings.codexPath)
+      : detectedCodexPath;
   const codexPath = setup
     ? ''
-    : detectedCodexPath === undefined
+    : detected === undefined
       ? settings.codexPath
-      : settingsSchema.shape.codexPath.parse(detectedCodexPath);
+      : settingsSchema.shape.codexPath.parse(detected);
   if (codexPath && codexPath !== settings.codexPath) {
     await writeJson(join(directory, 'desktop-settings.json'), { ...settings, codexPath });
   }

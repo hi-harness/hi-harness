@@ -11,6 +11,8 @@ export interface CliState {
 }
 export interface DesktopSetupHost {
   nativeDesktop: boolean;
+  windowsHost?: boolean;
+  notificationSourcePicker?: { pluginId: string; open(): Promise<void> } | undefined;
   desktopLanguage(): 'zh-CN' | 'en';
   connections(): Promise<ChannelConnectionView[]>;
   EgoLiteInstall: ComponentType;

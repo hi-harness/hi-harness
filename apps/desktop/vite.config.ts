@@ -34,7 +34,11 @@ if (connection) {
   )
     throw new Error('invalid_runtime_connection');
 }
-const accounts = connection ? desktopAccounts(connection, file) : undefined;
+const accounts = connection
+  ? desktopAccounts(connection, file, {
+      persistentGateway: process.env['HH_DESKTOP_NATIVE_DEV'] === 'windows',
+    })
+  : undefined;
 const syncProxy = connection ? desktopSyncProxy(connection, accounts!.resolve) : undefined;
 const checkout = fileURLToPath(new URL('../..', import.meta.url));
 const hasGitMetadata = existsSync(resolve(checkout, '.git'));
@@ -43,20 +47,19 @@ const git = (...args: string[]) =>
     cwd: checkout,
     encoding: 'utf8',
   }).trim();
+const assembledSource = resolve(checkout, 'build-source.json');
 const buildInfo = {
   version: process.env.HH_PACKAGED_DESKTOP_VERSION ?? desktopVersion,
   branch: hasGitMetadata ? git('rev-parse', '--abbrev-ref', 'HEAD') : 'unknown',
   revision: hasGitMetadata ? git('rev-parse', 'HEAD') : 'unknown',
   dirty: hasGitMetadata && Boolean(git('status', '--porcelain')),
+  ...(existsSync(assembledSource) ? JSON.parse(readFileSync(assembledSource, 'utf8')) : {}),
   builtAt: new Date().toISOString(),
 };
 export default defineConfig({
   // Login needs the public distribution default before an authenticated bridge exists.
   // Compile its validated metadata into JS: bundled WebViews disallow fetch via CSP.
   define: {
-    __HH_EDITION_MESSAGES__: hhDesktopMessages
-      ? readFileSync(resolve(distributionRoot, hhDesktopMessages), 'utf8')
-      : '{}',
     __HH_BUILD_INFO__: JSON.stringify(buildInfo),
     __HH_DEFAULT_PET__: readFileSync(
       new URL('./public/hh-default-pet/pet.json', import.meta.url),
@@ -69,6 +72,12 @@ export default defineConfig({
       name: 'hh-distribution-presentation',
       enforce: 'pre',
       resolveId(source, importer) {
+        if (
+          source === './default-edition-messages.js' &&
+          importer?.endsWith('/renderer/locale.ts') &&
+          hhDesktopMessages
+        )
+          return resolve(distributionRoot, hhDesktopMessages);
         if (
           source === './default-presentation.js' &&
           importer?.endsWith('/renderer/desktop-presentation.tsx') &&
@@ -97,7 +106,7 @@ export default defineConfig({
             configureServer(server) {
               server.watcher.add(file!);
               const restart = (changed: string) => {
-                if (changed === file) {
+                if (resolve(changed) === file) {
                   // Retire the old scope immediately, even if the replacement file is invalid.
                   accounts!.deactivate();
                   syncProxy?.closeBundle();
@@ -123,6 +132,8 @@ export default defineConfig({
         '.env.*',
         '*.{crt,pem}',
         '**/.git/**',
+        '**/desktop-connection.json',
+        ...(file ? [file.replaceAll('\\', '/')] : []),
         '**/hh.json',
         '**/hh.local.json',
         '**/.runtime/**',

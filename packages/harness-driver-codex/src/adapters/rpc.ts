@@ -212,7 +212,8 @@ export class Rpc {
   private async disposeChild(): Promise<void> {
     if (!this.child.pid || this.child.exitCode !== null || this.child.signalCode) return;
     this.fail('宿主主动释放连接', 'host_close');
-    this.child.kill('SIGTERM');
+    if (process.platform === 'win32') this.child.stdin.end();
+    else this.child.kill('SIGTERM');
     await new Promise<void>((resolve) => {
       const force = setTimeout(() => {
         this.child.kill('SIGKILL');

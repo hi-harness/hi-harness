@@ -61,7 +61,7 @@ test('local installation retries on the next launch while the component is missi
   const directory = await fixture(t);
   const config = await desktopMemoryConfiguration({}, directory);
   if (!(await config.settings.status(context)).localAvailable) {
-    t.skip('requires Apple Silicon');
+    t.skip('requires a supported local embedding platform');
     return;
   }
   const fetchBefore = globalThis.fetch;

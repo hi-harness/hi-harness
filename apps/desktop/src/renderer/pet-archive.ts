@@ -1,5 +1,6 @@
 import { petAssetsMaxBytes, petZipMaxBytes, type PetCatalogItem } from '@hh/contracts';
 import { desktopIdentity } from './account-client.js';
+import { installedWindows, windowsRequest } from './desktop-bridge.js';
 
 export type PetArchivePreview = { item: PetCatalogItem; images: ReadonlyMap<string, Blob> };
 
@@ -26,6 +27,23 @@ async function transfer(path: string, body?: Uint8Array<ArrayBuffer> | string, e
 }
 
 export async function readLinkedPetArchive() {
+  if (installedWindows()) {
+    const identity = desktopIdentity();
+    if (!identity) return;
+    const reference = await windowsRequest('takePetLink', identity);
+    if (!reference || identity !== desktopIdentity()) return;
+    const response = (JSON.parse(reference) as { local?: boolean }).local
+      ? await transfer('link')
+      : await transfer('resolve', reference);
+    if (response.status === 204) return;
+    const zip = new Uint8Array(await response.arrayBuffer());
+    if (
+      response.headers.get('content-type')?.split(';')[0] !== 'application/zip' ||
+      zip.byteLength > petZipMaxBytes
+    )
+      throw new Error('invalid_pet_archive');
+    return zip;
+  }
   const response = await transfer('link');
   return response.status === 204 ? undefined : new Uint8Array(await response.arrayBuffer());
 }

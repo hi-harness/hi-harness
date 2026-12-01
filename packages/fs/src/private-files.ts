@@ -5,6 +5,7 @@ import lockfile from 'proper-lockfile';
 import { readLocalFileChunks } from './private-stream.js';
 import { constants } from 'node:fs';
 import { fileRevision, localFileRevision, readLocalConfigText } from './local.js';
+import { renameAfterUnlock } from './rename.js';
 
 type MeasureWrite = <T>(stage: string, work: () => Promise<T>) => Promise<T>;
 const directWrite: MeasureWrite = (_stage, work) => work();
@@ -38,12 +39,15 @@ async function replacePrivateFile(
     try {
       await measure('full.write', () => file.writeFile(content));
       await measure('full.fsync', () => file.sync());
-      await rename(temporary, path);
-      const directory = await open(dirname(path), 'r');
-      try {
-        await measure('full.directory_fsync', () => directory.sync());
-      } finally {
-        await directory.close();
+      await renameAfterUnlock(temporary, path);
+      // Windows 的普通目录句柄无法执行 fsync；文件内容已在同目录替换前同步。
+      if (process.platform !== 'win32') {
+        const directory = await open(dirname(path), 'r');
+        try {
+          await measure('full.directory_fsync', () => directory.sync());
+        } finally {
+          await directory.close();
+        }
       }
       return trackRevision ? fileRevision(await file.stat({ bigint: true })) : undefined;
     } finally {
@@ -73,7 +77,10 @@ export async function publishPrivateTextSnapshot(
     if (append && (await localFileRevision(target)) === append.revision) {
       const file = await open(
         target,
-        constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+        constants.O_WRONLY |
+          (process.platform === 'win32' ? 0 : constants.O_APPEND) |
+          constants.O_NOFOLLOW |
+          constants.O_NONBLOCK,
       ).catch((error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT' || error.code === 'ELOOP') return undefined;
         throw error;
@@ -85,10 +92,13 @@ export async function publishPrivateTextSnapshot(
             try {
               await measure('append.write', async () => {
                 const suffix = append.suffix();
+                // Windows append-only handles cannot truncate on rollback. The lock protects this offset.
+                let position = Number(before.size);
                 for (const bytes of typeof suffix === 'string' ? [Buffer.from(suffix)] : suffix) {
-                  const { bytesWritten } = await file.write(bytes);
+                  const { bytesWritten } = await file.write(bytes, 0, bytes.length, position);
                   if (bytesWritten !== bytes.length)
                     throw new Error('Incomplete transcript append');
+                  position += bytesWritten;
                 }
               });
               await measure('append.fsync', () => file.sync());

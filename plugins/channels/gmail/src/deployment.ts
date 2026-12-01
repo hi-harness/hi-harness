@@ -1,7 +1,7 @@
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { readTextFile } from '@hh/fs';
-import { createCredentialBroker, createFileSecretStore } from '@hh/credentials';
+import { createCredentialBroker, createRuntimeSecretStore } from '@hh/credentials';
 import type { ChannelPluginFactory } from '@hh/plugin-sdk';
 import { createGmailChannel } from './channel.js';
 import { createGoogleOAuthProvider, parseGoogleDesktopClient } from './oauth.js';
@@ -33,7 +33,7 @@ export const channelPlugin: ChannelPluginFactory = {
       throw new Error('cannot_load_google_desktop_client');
     }
     const broker = createCredentialBroker({
-      secrets: createFileSecretStore(resolve(baseDirectory, 'auth/gmail.json')),
+      secrets: createRuntimeSecretStore(resolve(baseDirectory, 'auth/gmail.json')),
       providers: [createGoogleOAuthProvider(client)],
     });
     const forOwner = (context: typeof request) =>

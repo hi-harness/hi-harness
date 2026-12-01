@@ -1,4 +1,5 @@
 import { hasSetup, presentation } from './desktop-presentation.js';
+import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { AccountAvatar, accountDisplayName } from './account-avatar.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { isModelUsagePage } from './model-usage-navigation.js';
@@ -116,7 +117,7 @@ interface InstalledDesktopStatus {
 
 function useInstalledStatus(runtimeOpen: boolean) {
   const [status, setStatus] = useState<InstalledDesktopStatus>();
-  const bridge = window.webkit?.messageHandlers?.hh;
+  const bridge = desktopBridge();
   useEffect(() => {
     if (!bridge) return;
     let active = true;
@@ -437,14 +438,47 @@ export function App() {
       {(session) => (
         <DesktopUpdateProvider>
           <OnboardingGate key={onboardingKey(session)} session={session}>
-            <PersonalAgentApp session={session} />
+            <RestoreDesktopChat session={session} />
           </OnboardingGate>
         </DesktopUpdateProvider>
       )}
     </AccountGate>
   );
 }
-function PersonalAgentApp({ session }: { session: AccountSessionView }) {
+function RestoreDesktopChat({ session }: { session: AccountSessionView }) {
+  const [draft, setDraft] = useState<string | null>(
+    installedWindows() && window.__hhHasMainDraft ? null : '',
+  );
+  const request = useRef<Promise<string | null> | null>(null);
+  useEffect(() => {
+    if (draft !== null) return;
+    let active = true;
+    request.current ??= windowsRequest('restoreMainDraft', desktopIdentity() ?? '');
+    void request.current.then(
+      (value) => {
+        if (active) {
+          delete window.__hhHasMainDraft;
+          setDraft(value ?? '');
+        }
+      },
+      () => {
+        if (active) setDraft('');
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [draft]);
+  return draft === null ? null : <PersonalAgentApp session={session} restoredDraft={draft} />;
+}
+
+function PersonalAgentApp({
+  session,
+  restoredDraft,
+}: {
+  session: AccountSessionView;
+  restoredDraft: string;
+}) {
   const [showOnboarding, setShowOnboarding] = useState(
     () => readOnboarding(localStorage, onboardingKey(session)) === 'guide',
   );
@@ -499,7 +533,8 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     isSettingsPage(pageFromHash()) ? pageFromHash() : null,
   );
   const installedStatus = useInstalledStatus(settingsPage === 'runtime');
-  const storageSpaceAvailable = installedStatus?.storageSpaceAvailable === true;
+  const storageSpaceAvailable =
+    installedWindows() || installedStatus?.storageSpaceAvailable === true;
   const showStorageSpace = settingsPage === 'storage-space' && storageSpaceAvailable;
   const storageSpace = useStorageSpace(showStorageSpace);
   const [openCodexRepair, setOpenCodexRepair] = useState(false);
@@ -547,7 +582,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     gates.plugins = startupPluginsReady ? (gates.plugins ?? now) : undefined;
   }, [railAvatarReady, chatStartupReady, startupPluginsReady]);
   useEffect(() => {
-    const native = window.webkit?.messageHandlers?.hh;
+    const native = desktopBridge();
     if (!native) return;
     const frame = requestAnimationFrame(() => {
       void native
@@ -558,7 +593,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
   }, []);
   useEffect(() => {
     if (!startupReady) return;
-    const native = window.webkit?.messageHandlers?.hh;
+    const native = desktopBridge();
     if (!native) return;
     let cancelled = false;
     let frame = 0;
@@ -623,7 +658,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       startupReported.current ||
       !reporter ||
       !workbenchEnabled ||
-      (startsOnChat && window.webkit?.messageHandlers?.hh && startupReadyMs === undefined)
+      (startsOnChat && desktopBridge() && startupReadyMs === undefined)
     )
       return;
     // 每次页面启动只尝试一次；导航、插件刷新与 StrictMode 重执行不重复上报。
@@ -732,7 +767,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     text: string;
     submitId?: string;
     contextText?: string;
-  }>({ text: '' });
+  }>({ text: restoredDraft });
   const [mainDraftAddition, setMainDraftAddition] = useState<{ text: string }>();
   const [goalDraft, setGoalDraft] = useState({ text: '' });
   const mainMessageListeners = useRef(new Set<() => void>());
@@ -1018,7 +1053,10 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     }
   }
   useEffect(() => {
-    const native = window.webkit?.messageHandlers?.hh;
+    const native = desktopBridge();
+    if (!native && !windowsHost()) return;
+    const openMain = () => navigate('chat');
+    window.addEventListener('hh-pet-open-main', openMain);
     const receiveUnread = (event: Event) => {
       const value = (event as CustomEvent).detail;
       if (
@@ -1117,6 +1155,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
     const openPets = () => navigate('pets');
     window.addEventListener('hh-open-pets', openPets);
     window.addEventListener('hh-open-attention', open);
+    if (windowsHost()) void windowsRequest('petLinkReady').catch(() => {});
     window.addEventListener('hh-unread-changed', receiveUnread);
     void native
       ?.postMessage({ method: 'companionReady', identity: desktopIdentity() })
@@ -1125,6 +1164,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       attentionVersion.current++;
       window.removeEventListener('hh-open-pets', openPets);
       window.removeEventListener('hh-open-attention', open);
+      window.removeEventListener('hh-pet-open-main', openMain);
       window.removeEventListener('hh-unread-changed', receiveUnread);
     };
   }, []);
@@ -1144,9 +1184,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       defaultConnectionRevision={defaultConnectionRevision}
       onStartupReadyChange={setChatStartupReady}
       onLaunchContentReadyChange={setChatContentReady}
-      deferModelCatalog={
-        startsOnChat && Boolean(window.webkit?.messageHandlers?.hh) && !chatContentReady
-      }
+      deferModelCatalog={startsOnChat && Boolean(desktopBridge()) && !chatContentReady}
       {...attentionProps}
       agentName={agentName}
       archiveRequest={archiveRequest}
@@ -1379,6 +1417,7 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
       {settingsPage === 'memory-store' && <MemorySettingsPage />}
       {settingsPage === 'activity' && (
         <IngestionPanel
+          key={connectionScope}
           goals={goals}
           onOpenMain={() => navigate('chat')}
           onOpenProgress={() => navigate('updates')}
@@ -1440,7 +1479,18 @@ function PersonalAgentApp({ session }: { session: AccountSessionView }) {
   const settingsPlugin = pages.items.find((item) => item.id === settingsPage && item.plugin);
 
   return (
-    <div className="desktop-app">
+    <div
+      className="desktop-app"
+      data-hh-releasable={
+        page === 'chat' &&
+        chatTarget.kind === 'main' &&
+        !settingsPage &&
+        !signInOpen &&
+        !goalUpdating
+          ? 'true'
+          : undefined
+      }
+    >
       <aside className="rail" aria-label={t('settings.App.mainNavigation')}>
         <nav>
           {pages.items

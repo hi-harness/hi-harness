@@ -1,3 +1,4 @@
+import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useState } from 'react';
@@ -19,7 +20,7 @@ export function ReferencePreview({
   async function copyLink() {
     if (!reference.sourceUrl) return;
     try {
-      const native = window.webkit?.messageHandlers?.hh;
+      const native = desktopBridge();
       if (native)
         await native.postMessage({
           method: 'copyReferenceLink',

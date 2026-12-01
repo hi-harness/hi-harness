@@ -1,18 +1,18 @@
 import { ScrollLoader } from './scroll-loader.js';
 import { OverlayPresence } from './overlay-presence.js';
+import { desktopBridge, windowsHost } from './desktop-bridge.js';
 import { desktopLanguage, t } from './locale.js';
 import { useEffect, useRef, useState } from 'react';
 import type {
   ChannelConnectionView,
-  DecisionRequest,
   EventRecord,
   GoalSummary,
   MessageEventReference,
-  Page,
 } from '@hh/contracts';
-import { client } from './chat-client.js';
+import type { IngestionClient } from '@hh/client-sdk';
+import { client, ingestionClient } from './chat-client.js';
 import { recordMonitoringView } from './monitoring.js';
-import { nativeDesktop, type DesktopStatus } from './native-channels.js';
+import { nativeDesktop, notificationStatus, type DesktopStatus } from './native-channels.js';
 import { desktopIdentity } from './account-client.js';
 import {
   compareEvents,
@@ -27,27 +27,30 @@ import { copyRequest } from './event-reference.js';
 import { MessageMarkdown } from './message-markdown.js';
 import { UiSelect } from './ui-select.js';
 import { goalAttentionMessage } from '@hh/prompts/goal-drafts';
+import { LoadingLabel } from './loading.js';
 
-type NativeMethods = {
-  desktopStatus: DesktopStatus;
-  deliveryStatus: { configured: boolean; decisionConfigured?: boolean };
-  events: Page<EventRecord>;
-  event: EventRecord;
-  eventRequest: DecisionRequest | null;
-  retry: EventRecord;
-  deliver: EventRecord;
-};
-function call<K extends keyof NativeMethods>(
-  method: K,
-  input: { id?: string; cursor?: string } = {},
-): Promise<NativeMethods[K]> {
-  const bridge = window.webkit?.messageHandlers?.hh;
-  if (!bridge) return Promise.reject(new Error('native_required'));
-  return bridge.postMessage({ method, ...input, identity: desktopIdentity() }) as Promise<
-    NativeMethods[K]
-  >;
+type ActivityClient = Pick<
+  IngestionClient,
+  'events' | 'event' | 'eventRequest' | 'deliveryStatus' | 'retry' | 'deliver'
+>;
+function nativeCall<T>(method: keyof ActivityClient, input?: { id?: string; cursor?: string }) {
+  return desktopBridge()!.postMessage({
+    method,
+    ...input,
+    identity: desktopIdentity(),
+  }) as Promise<T>;
 }
-const loadEventRequest = (id: string) => call('eventRequest', { id });
+const activity: ActivityClient = nativeDesktop
+  ? {
+      events: ({ cursor }) => nativeCall('events', cursor ? { cursor } : undefined),
+      event: (id) => nativeCall('event', { id }),
+      eventRequest: (id) => nativeCall('eventRequest', { id }),
+      deliveryStatus: () => nativeCall('deliveryStatus'),
+      retry: (id) => nativeCall('retry', { id }),
+      deliver: (id) => nativeCall('deliver', { id }),
+    }
+  : ingestionClient;
+const supportsActivity = nativeDesktop || Boolean(windowsHost());
 const errors: Record<string, string> = {
   native_required: t('settings.ingestion.openHhOnYourDesktop'),
   service_unavailable: t('settings.ingestion.startTheLocalServiceTo'),
@@ -82,6 +85,7 @@ export function IngestionPanel({
   const [catalog, setCatalog] = useState<ChannelConnectionView[]>([]);
   const [desktop, setDesktop] = useState<DesktopStatus>();
   const [records, setRecords] = useState<EventRecord[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const recordsRef = useRef(records);
   const [cursor, setCursor] = useState<string>();
   const [deliveryReady, setDeliveryReady] = useState(false);
@@ -183,18 +187,18 @@ export function IngestionPanel({
   }, [goalVersions]);
 
   async function refresh() {
-    if (!nativeDesktop) return;
+    if (!supportsActivity) return;
     let nativeError = '';
     try {
-      setDesktop(await call('desktopStatus'));
+      if (nativeDesktop) setDesktop(await notificationStatus());
     } catch (error) {
       nativeError = errorText(error);
     }
     try {
       const id = selectedId.current;
       const [page, delivery, catalog] = await Promise.all([
-        call('events'),
-        call('deliveryStatus'),
+        activity.events({ limit: 50 }),
+        activity.deliveryStatus(),
         client.connections(),
       ]);
       const latestIds = new Set(page.items.map((record) => record.eventId));
@@ -212,7 +216,7 @@ export function IngestionPanel({
           .map((record) => record.eventId),
       );
       if (id) refreshIds.add(id);
-      const details = await Promise.all([...refreshIds].map((id) => call('event', { id })));
+      const details = await Promise.all([...refreshIds].map((id) => activity.event(id)));
       const updates = [...page.items, ...details];
       setRecords((current) =>
         [
@@ -225,6 +229,7 @@ export function IngestionPanel({
       setCatalog(catalog);
       setDeliveryReady(delivery.configured);
       setDecisionReady(delivery.decisionConfigured !== false);
+      setLoaded(true);
       setRefreshError(nativeError);
     } catch (error) {
       setRefreshError(errorText(error));
@@ -235,7 +240,7 @@ export function IngestionPanel({
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
       await refresh();
-      if (!stopped && nativeDesktop) timer = setTimeout(() => void poll(), 4000);
+      if (!stopped && supportsActivity) timer = setTimeout(() => void poll(), 4000);
     }
     void poll();
     return () => {
@@ -286,13 +291,13 @@ export function IngestionPanel({
       <div className="page-top">
         <h1>{t('settings.ingestion.activity')}</h1>
       </div>
-      {!nativeDesktop && (
+      {!supportsActivity && (
         <div className="surface">
           <h2>{t('settings.ingestion.viewActivityInTheDesktop')}</h2>
           <p>{t('settings.ingestion.receivedMessagesAndEventsAre')}</p>
         </div>
       )}
-      {nativeDesktop && (!decisionReady || !deliveryReady || desktop?.verification) && (
+      {loaded && (!decisionReady || !deliveryReady || desktop?.verification) && (
         <p className="page-description">
           {!decisionReady ? t('settings.ingestion.automaticDecisionsAreDisabled') : ''}
           {!deliveryReady || desktop?.verification
@@ -311,7 +316,12 @@ export function IngestionPanel({
         </p>
       )}
       <div className="event-list">
-        {records.length === 0 && (
+        {supportsActivity && !loaded && !displayError && (
+          <p role="status">
+            <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
+          </p>
+        )}
+        {loaded && !displayError && records.length === 0 && (
           <div className="empty-state">
             <Icon name="clock" />
             <h2>{t('settings.ingestion.noActivityYet')}</h2>
@@ -335,6 +345,9 @@ export function IngestionPanel({
                 <span className="event-timeline-node" aria-hidden="true" />
                 <span className="event-summary-text">
                   <span className="event-meta">
+                    {item.sender && item.sender !== sourceName(record) && (
+                      <span>{item.sender}</span>
+                    )}
                     <span className="event-source">{sourceName(record)}</span>
                     <time dateTime={record.received.event.timestamp}>
                       {formatTime(record.received.event.timestamp)}
@@ -359,7 +372,7 @@ export function IngestionPanel({
                     className="request-link"
                     disabled={busy}
                     onClick={() =>
-                      void act(async () => setSelected(await call('event', { id: record.eventId })))
+                      void act(async () => setSelected(await activity.event(record.eventId)))
                     }
                   >
                     {t('settings.refinement.details')}
@@ -391,7 +404,8 @@ export function IngestionPanel({
               loadingPage.current = true;
               setPageBusy(true);
               setPageError(false);
-              void call('events', { cursor })
+              void activity
+                .events({ limit: 50, cursor })
                 .then((page) => {
                   loadedMore.current = true;
                   setRecords((current) =>
@@ -420,7 +434,7 @@ export function IngestionPanel({
         {requestEventId && (
           <DecisionRequestDrawer
             eventId={requestEventId}
-            load={loadEventRequest}
+            load={activity.eventRequest}
             copyOriginal={copyRequest}
             onClose={() => setRequestEventId(undefined)}
           />
@@ -583,7 +597,7 @@ export function IngestionPanel({
                 className="pill"
                 disabled={busy || !decisionReady}
                 onClick={() =>
-                  void act(async () => setSelected(await call('retry', { id: selected.eventId })))
+                  void act(async () => setSelected(await activity.retry(selected.eventId)))
                 }
               >
                 {t('settings.ingestion.makeDecisionAgain')}
@@ -596,9 +610,7 @@ export function IngestionPanel({
                   className="pill"
                   disabled={busy || !deliveryReady || desktop?.verification || receiptNeedsReview}
                   onClick={() =>
-                    void act(async () =>
-                      setSelected(await call('deliver', { id: selected.eventId })),
-                    )
+                    void act(async () => setSelected(await activity.deliver(selected.eventId)))
                   }
                 >
                   {t('settings.ingestion.scheduleAgain')}

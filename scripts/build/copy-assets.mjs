@@ -31,6 +31,10 @@ for (const entry of await readdir(desktopHost)) {
 const { memoryModelManifest } = await import('./memory-model.mjs');
 await Promise.all([
   cp(
+    path.join(root, 'config/desktop-embedding-windows.json'),
+    path.join(desktopHost, 'embedding-windows.json'),
+  ),
+  cp(
     path.join(root, 'config/desktop-embedding-runtime.json'),
     path.join(desktopHost, 'embedding-runtime.json'),
   ),

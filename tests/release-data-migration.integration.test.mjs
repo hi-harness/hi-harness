@@ -1,8 +1,8 @@
+import { testDirectory } from './support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { openSqliteStorage } from '../packages/storage/dist/sqlite/index.js';
 import { createConversationService } from '../packages/conversations/dist/index.js';
@@ -10,8 +10,8 @@ import { createConversationService } from '../packages/conversations/dist/index.
 const scope = { tenantId: 'tenant', accountId: 'account', agentId: 'agent' };
 const context = { scope, principalId: 'owner', requestId: 'migration', traceId: 'migration' };
 async function directory(t) {
-  const root = await mkdtemp(join(tmpdir(), 'hh-merged-storage-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
+  const root = await testDirectory('hh-merged-storage-');
+
   return root;
 }
 async function legacy(t) {

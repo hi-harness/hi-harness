@@ -4,6 +4,8 @@ Gmail 授权、增量采集、发送和事件适配。
 
 等待 Google 授权时，可在 Gmail 详情底部点击「取消连接」。hi harness 会关闭本次授权的本机回调入口，保留已有凭据。再次连接会生成新的授权链接。
 
+Windows 桌面版在系统默认浏览器中打开 Google 授权页。
+
 已实现 createGmailChannel：通过宿主注入的 OAuth 凭据读取 Gmail，初次按日期/标签同步，之后按 historyId 增量采集；持久接收成功后才推进游标。gmail_search / gmail_read / gmail_send 复用相同客户端，发送需要 gmail.send scope，未知结果不自动重发。OAuth 与凭据生命周期由宿主及 credentials 包负责，不在 import 时启动连接。
 
 采集和 gmail_read 共用 MIME 正文解析。Gmail full payload 的 base64url 正文可能已转为 UTF-8，但仍保留原始 GBK 等 Content-Type；对可验证的 UTF-8 字节优先使用 UTF-8，其他字节按声明字符集解码。UTF-16 和 ISO-2022-JP 保留各自的原始编码规则。非法字节明确报错，不用替换字符静默保存乱码。纯文本、HTML 和外置正文附件使用同一规则。修正解析不会自动重投已入库的旧事件，历史内容修复必须保留原判定、投递回执与冻结批次。
