@@ -33,7 +33,7 @@ export const zhCN = {
   'market.findCategory': '查找分类',
   'market.noCategory': '没有匹配的分类',
   'market.noAccounts': '还没有连接账号',
-  'market.deviceSettings': '本机设置',
+  'settings.general.localTools': '本机工具与权限',
   'market.account': '账号',
   'market.currentAccount': '当前账号',
   'market.anotherAccount': '连接其他账号',
@@ -842,16 +842,18 @@ export const zhCN = {
   'settings.notificationSubscriptions.addApp': '添加应用',
   'settings.notificationSubscriptions.removeSelectedApps': '移除所选应用',
   'settings.computerUseAccess.couldNotLoadAppPermissions': '暂时无法读取应用授权。',
-  'settings.computerUseAccess.revocationIsUnconfirmedReopenConnections':
-    '撤销结果未确认，请重新打开连接页核对。',
-  'settings.computerUseAccess.computerUseAppPermissions': 'Computer Use 应用授权',
+  'settings.computerUseAccess.revocationUnconfirmed':
+    '暂时无法确认撤销结果，请重新打开通用设置查看。',
+  'settings.computerUseAccess.computerUseAppPermissions': '本机应用权限',
   'settings.computerUseAccess.theseAppsAreAlwaysAllowed':
-    '这里是当前 Agent 始终允许访问的应用。撤销后，新的执行将重新请求授权；已开始的执行不受影响。',
+    'Agent 可直接操作以下应用。撤销后，新的操作需要再次授权。',
   'settings.computerUseAccess.noPersistentPermissionsSelectAlways':
-    '暂无长期授权。首次使用应用时，可选择“始终允许此应用”。',
-  'settings.computerUseAccess.runtime': '执行器：',
+    '暂无长期授权。使用应用时选择“始终允许此应用”即可在这里管理。',
+  'settings.computerUseAccess.runtime': '执行器 {profile}',
   'settings.computerUseAccess.revoking': '正在撤销…',
   'settings.computerUseAccess.revokeAccess': '撤销授权',
+  'settings.computerUseAccess.revokeApp': '撤销对 {app} 的授权',
+  'settings.computerUseAccess.loading': '正在读取应用权限',
   'settings.embedding.retrievalMode': '检索方式',
   'settings.embedding.detail.account': '检索用的记忆片段和搜索词将由账号提供的模型服务处理。',
   'settings.embedding.detail.local': '在这台设备上搜索记忆，免费，下载后可离线使用。',
@@ -2596,7 +2598,7 @@ export const en = {
   'market.findCategory': 'Find a category',
   'market.noCategory': 'No matching categories',
   'market.noAccounts': 'No connected accounts yet',
-  'market.deviceSettings': 'Device settings',
+  'settings.general.localTools': 'Local tools and permissions',
   'market.account': 'Account',
   'market.currentAccount': 'Current account',
   'market.anotherAccount': 'Connect another account',
@@ -3483,16 +3485,18 @@ export const en = {
   'settings.notificationSubscriptions.addApp': 'Add app',
   'settings.notificationSubscriptions.removeSelectedApps': 'Remove selected apps',
   'settings.computerUseAccess.couldNotLoadAppPermissions': 'Could not load app permissions.',
-  'settings.computerUseAccess.revocationIsUnconfirmedReopenConnections':
-    'Revocation is unconfirmed. Reopen Connections to check.',
-  'settings.computerUseAccess.computerUseAppPermissions': 'Computer Use app permissions',
+  'settings.computerUseAccess.revocationUnconfirmed':
+    'Could not confirm the change. Reopen General settings to check.',
+  'settings.computerUseAccess.computerUseAppPermissions': 'Local app permissions',
   'settings.computerUseAccess.theseAppsAreAlwaysAllowed':
-    'These apps are always allowed for this agent. Revoking access requires approval for future runs. Current runs continue.',
+    'Your agent can operate these apps. Revoking access prompts for approval on future runs.',
   'settings.computerUseAccess.noPersistentPermissionsSelectAlways':
     'No persistent permissions. Select Always allow this app when you first use an app.',
-  'settings.computerUseAccess.runtime': 'Runtime:',
+  'settings.computerUseAccess.runtime': 'Runtime: {profile}',
   'settings.computerUseAccess.revoking': 'Revoking…',
   'settings.computerUseAccess.revokeAccess': 'Revoke access',
+  'settings.computerUseAccess.revokeApp': 'Revoke access to {app}',
+  'settings.computerUseAccess.loading': 'Loading app permissions',
   'settings.embedding.retrievalMode': 'Search mode',
   'settings.embedding.detail.account':
     'Your account provider processes memory excerpts and search terms.',

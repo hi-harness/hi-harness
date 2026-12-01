@@ -142,7 +142,7 @@ macOS 原生开发（需要 Xcode Command Line Tools）：配置好本地 Runtim
 
 原生 dev 允许 Web Inspector；开发启动失败不会降级为生产包或连接其他服务。只有以 `--development --dev-server` 编译的二进制接受 `--dev-url http://127.0.0.1:4318`，导航和桥接均限制在该 origin，正式包仍只信任 hh://app。更换 Xcode 工具链后可删除开发缓存再启动。
 
-macOS 原生端的「连接」页提供 ego lite 安装入口，识别 `/Applications` 和 `~/Applications` 的已有安装。下载时显示进度，校验和安装期间显示安装状态，打开按钮与浏览器名称同行。Codex 推荐版本查不到时显示上一次成功查到的版本，安装时重新确认发布信息。安装版的操作步骤见 [macOS 安装说明](../../distributions/public/macos-install.md)。
+macOS 原生端在「设置 → 通用 → 本机工具与权限」提供 ego lite 安装入口，识别 `/Applications` 和 `~/Applications` 的已有安装。下载时显示进度，校验和安装期间显示安装状态，打开按钮与浏览器名称同行。Codex 推荐版本查不到时显示上一次成功查到的版本，安装时重新确认发布信息。安装版的操作步骤见 [macOS 安装说明](../../distributions/public/macos-install.md)。
 
 Apple Silicon DMG 随包提供 Node 与 Runtime Service。首次启动和更新方式见[公版安装说明](../../distributions/public/macos-install.md)，发行构建入口见[构建说明](../../distributions/public/BUILD.md)。退出时仅停止应用自有服务。
 
@@ -206,7 +206,7 @@ Windows 开发版和安装版的「设置 → 活动记录」按当前账号和 
 
 切页同步的原生界面复现：已有 `.runtime/desktop-dev/HHDevelopment.app` 后，运行 `node scripts/dev/chat-sync-ui-acceptance.mjs --before`（旧行为）或不带参数（修复后）。在隔离窗口从运行中的主聊进入测试 Goal，向脚本输出的 controlUrl 发 POST /finish，确认后台 succeeded 后返回主聊。旧行为仍转圈；修复后自动显示 SYNC_UI_DONE、移除 loading。使用真实 WebView/Gateway/SQLite 和受控 Runtime，不调用模型或改真实账号数据；Ctrl+C 关闭本次验收进程。
 
-Codex CLI 请求 Computer Use 应用访问时，聊天显示应用名称、“仅本次允许”“始终允许此应用”和“拒绝”。本次允许在执行结束后失效；始终允许按当前账号、Agent、执行器和具体应用保存，重启保留，可在连接页的 Computer Use 应用授权中撤销。撤销影响新执行，不中断已经开始的执行。此处是应用访问授权，不能代替目标中的业务审批范围；源应用或组织策略拒绝仍由原生 Computer Use 执行。桌面总开关已打开不代表 hi harness 的独立 CLI 会话已经收到授权答复。
+Codex CLI 请求 Computer Use 应用访问时，聊天显示应用名称、“仅本次允许”“始终允许此应用”和“拒绝”。本次允许在执行结束后失效；始终允许按当前账号、Agent、执行器和具体应用保存，重启保留，可在「设置 → 通用 → 本机应用权限」中撤销。撤销影响新执行，不中断已经开始的执行。此处是应用访问授权，不能代替目标中的业务审批范围；源应用或组织策略拒绝仍由原生 Computer Use 执行。桌面总开关已打开不代表 hi harness 的独立 CLI 会话已经收到授权答复。
 
 资源审批（`kind=resource`）卡片只展示待执行的工具调用原文，以及“拒绝”和“授权并继续”按钮；不显示原因、资源列表、工作目录和重复的等待提示。命令中服务端附加的旧授权说明仅在展示时移除，不解析命令或 JSON 参数，不修改原始审批数据、授权范围及继续执行行为；授权仍可能在当前会话和设备下复用。其他类型的审批沿用原有展示。渲染测试覆盖命令展示、旧说明移除和转义。
 

@@ -8,13 +8,7 @@ import { ConnectionState } from './connection-progress.js';
 import { desktopLanguage, t } from './locale.js';
 import { SettingsListCount } from './settings.js';
 import { SettingsListRow } from './settings-list-row.js';
-import { ComputerUseAccessPanel } from './computer-use-access.js';
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
-import {
-  EgoLiteInstall,
-  WindowsEgoLiteNotice,
-  type EgoLiteStatusCache,
-} from './ego-lite-install.js';
 import { useEffect, useState } from 'react';
 import type {
   AccountSessionView,
@@ -110,7 +104,7 @@ function notificationDeviceState(desktop?: DesktopStatus) {
           : 'offline';
 }
 
-export type ConnectionStatusCache = EgoLiteStatusCache & {
+export type ConnectionStatusCache = {
   items?: ChannelConnectionView[];
   device?: { state: ReturnType<typeof notificationDeviceState>; selectedApplications: number };
 };
@@ -655,12 +649,6 @@ export function ConnectionsPanel({
           />
         ))}
       </div>
-      <details className="channel-device-settings">
-        <summary>{t('market.deviceSettings')}</summary>
-        {(nativeDesktop || installedWindows()) && <EgoLiteInstall cache={cache} />}
-        {windowsHost() && !installedWindows() && <WindowsEgoLiteNotice />}
-        <ComputerUseAccessPanel />
-      </details>
       <OverlayPresence>
         {selected && (
           <Drawer

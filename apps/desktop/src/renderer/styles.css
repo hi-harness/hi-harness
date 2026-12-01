@@ -4768,14 +4768,99 @@ button .hh-loading {
   min-width: 24px;
   accent-color: var(--ink);
 }
-.computer-use-access {
-  margin-top: 24px;
-  min-width: 0;
-  max-width: 100%;
+/* Browser setup and per-app grants share a list in General settings. */
+.general-local-tools {
+  margin-block: 20px;
 }
-.computer-use-access p {
-  white-space: normal;
+.general-local-tools > h2 {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+}
+.general-local-list {
+  border: 0.5px solid var(--line);
+  border-radius: 12px;
+}
+.general-local-list > .settings-list-entry {
+  padding-inline: 14px;
+  border: 0;
+  border-radius: 12px 12px 0 0;
+}
+.general-local-list > .settings-list-entry > .channel-connect {
+  background: var(--subtle);
+  padding-inline: 12px;
+}
+.general-local-list > .settings-list-entry:has(> .channel-connect) > svg {
+  display: none;
+}
+.general-local-list > .setup-channel-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 14px;
+}
+.general-local-list > .setup-channel-row img {
+  width: 32px;
+  height: 32px;
+}
+.computer-use-access {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: 14px;
+}
+.general-local-list > * + .computer-use-access {
+  border-top: 0.5px solid var(--line);
+}
+.local-access-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  color: var(--muted);
+  background: var(--subtle);
+}
+.local-access-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.local-access-content h3 {
+  font-size: 14px;
+  font-weight: 500;
+  margin: 0;
+}
+.local-access-hint {
+  margin: 2px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.local-access-grants {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.local-access-grants li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  border-top: 0.5px solid var(--line);
+  padding: 10px 0;
   overflow-wrap: anywhere;
+}
+.local-access-grants li:last-child {
+  padding-bottom: 0;
+}
+.local-access-grants .settings-list-copy {
+  flex: 1 1 9em;
+}
+.local-access-grants .pill {
+  margin-left: auto;
 }
 .skills-add {
   margin-left: auto;
@@ -7386,15 +7471,6 @@ button .hh-loading {
   padding: 4px 9px;
   border-radius: 20px;
   background: color-mix(in srgb, var(--green) 8%, transparent);
-}
-.channel-device-settings {
-  margin-top: 24px;
-}
-.channel-device-settings summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-size: 13px;
-  padding: 6px 0;
 }
 .settings-subpage-body.connector-market > .detail-panel {
   width: min(100%, 960px);

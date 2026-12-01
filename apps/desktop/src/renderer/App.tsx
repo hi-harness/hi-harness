@@ -1,5 +1,11 @@
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
+import {
+  EgoLiteInstall,
+  WindowsEgoLiteNotice,
+  type EgoLiteStatusCache,
+} from './ego-lite-install.js';
+import { ComputerUseAccessPanel } from './computer-use-access.js';
 import { AccountAvatar, accountDisplayName } from './account-avatar.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { isModelUsagePage } from './model-usage-navigation.js';
@@ -512,7 +518,10 @@ function PersonalAgentApp({
     agent.agentId,
     desktopIdentity(),
   ]);
-  const connectionCache = useMemo<ConnectionStatusCache>(() => ({}), [connectionScope]);
+  const desktopSettingsCache = useMemo<ConnectionStatusCache & EgoLiteStatusCache>(
+    () => ({}),
+    [connectionScope],
+  );
   const versions = useGoalVersions(connectionScope);
   const readGoals = useCallback((cursor?: string) => client.goals(cursor, 20), [connectionScope]);
   const goalPage = useGoalPages(readGoals, versions?.goalsVersion);
@@ -1377,6 +1386,16 @@ function PersonalAgentApp({
       {settingsPage === 'about' && (
         <section className="page settings-general">
           <GeneralSettingsActions session={{ account, agent }} onAccountChange={setAccount} />
+          <section className="general-local-tools" aria-labelledby="general-local-tools-title">
+            <h2 id="general-local-tools-title">{t('settings.general.localTools')}</h2>
+            <div className="general-local-list">
+              {(desktopBridge() || installedWindows()) && (
+                <EgoLiteInstall cache={desktopSettingsCache} />
+              )}
+              {windowsHost() && !installedWindows() && <WindowsEgoLiteNotice />}
+              <ComputerUseAccessPanel key={connectionScope} />
+            </div>
+          </section>
           <MainChatAppearanceSettings
             color={mainChatColor}
             onChange={(color) => {
@@ -1401,7 +1420,7 @@ function PersonalAgentApp({
         <PluginTabs {...tabs} session={{ account, agent }} navigate={navigate}>
           <ConnectionsPanel
             key={connectionScope}
-            cache={connectionCache}
+            cache={desktopSettingsCache}
             authorization={channelAuthorization}
             connectorCli={connectorCli}
             session={{ account, agent }}
