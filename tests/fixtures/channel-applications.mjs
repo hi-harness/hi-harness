@@ -45,16 +45,27 @@ export const channelPlugin = {
                 account: () => app + ' account',
                 async start() {},
                 async stop() {},
-                async discover({ kind, id, query = '' }) {
+                async discover({ kind, id, query = '', cursor, limit = 12 }) {
                   const items = (
-                    kind === 'tools' ? [app + '_read'] : app === 'calendar' ? ['changed'] : []
+                    kind === 'tools'
+                      ? [app + '_read', app + '_search']
+                      : app === 'calendar'
+                        ? ['changed']
+                        : []
                   ).filter((name) => (id ? name === id : name.includes(query)));
-                  return items.map((name) => ({
-                    id: name,
-                    name,
-                    description: name,
-                    ...(id ? { parameters: schema } : {}),
-                  }));
+                  return {
+                    ...(Number(cursor ?? 0) + limit < items.length
+                      ? { nextCursor: String(Number(cursor ?? 0) + limit) }
+                      : {}),
+                    items: items
+                      .slice(Number(cursor ?? 0), Number(cursor ?? 0) + limit)
+                      .map((name) => ({
+                        id: name,
+                        name,
+                        description: name,
+                        ...(id ? { parameters: schema } : {}),
+                      })),
+                  };
                 },
                 async settings() {
                   return { subscriptions, listener: subscriptions.length ? 'waiting' : 'idle' };

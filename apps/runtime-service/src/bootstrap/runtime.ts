@@ -140,7 +140,10 @@ export async function assembleRuntime(
   storage: SqliteStorageHandle,
   context: RequestContext,
   configurationPath: string,
-  integration?: {
+  integration?: Pick<
+    import('@hh/conversations').RuntimeConversationOptions,
+    'ensureEventQueueIndexes' | 'eventQueueIndexesReady' | 'resumeAfterStorageUpgrade'
+  > & {
     storage: import('@hh/storage').StorageService;
     goalTasks?: GoalTaskService;
     deviceEnvironmentFile?: string;
@@ -604,6 +607,15 @@ export async function assembleRuntime(
       supportsIncrementalHistory: true,
     });
   const bundle = createRuntimeConversationService({
+    ...(integration?.ensureEventQueueIndexes && {
+      ensureEventQueueIndexes: integration.ensureEventQueueIndexes,
+    }),
+    ...(integration?.eventQueueIndexesReady && {
+      eventQueueIndexesReady: integration.eventQueueIndexesReady,
+    }),
+    ...(integration?.resumeAfterStorageUpgrade && {
+      resumeAfterStorageUpgrade: integration.resumeAfterStorageUpgrade,
+    }),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }
       : {}),

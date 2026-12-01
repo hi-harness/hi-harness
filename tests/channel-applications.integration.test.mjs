@@ -100,6 +100,24 @@ test('an unknown plugin discovers apps and independently manages connections thr
     other = await connect('calendar'),
     docs = await connect('docs');
   const settings = 'connections/' + calendar + '/settings';
+  const route = 'connections/' + calendar + '/capabilities';
+  const first = await request(route, { kind: 'tools', limit: 1 });
+  assert.deepEqual(
+    first.items.map((t) => t.id),
+    ['calendar_read'],
+  );
+  assert.ok(first.nextCursor);
+  const next = await request(route, { kind: 'tools', limit: 1, cursor: first.nextCursor });
+  assert.deepEqual(
+    next.items.map((t) => t.id),
+    ['calendar_search'],
+  );
+  assert.equal(next.nextCursor, undefined);
+  assert.equal(
+    (await request('connections/' + calendar + '/capabilities', { kind: 'events', id: 'changed' }))
+      .items[0].parameters.properties.folder.type,
+    'string',
+  );
   const service = createSourceToolService({}, host);
   assert.deepEqual(
     (await service.list(context)).map((t) => t.name),

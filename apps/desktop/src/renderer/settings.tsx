@@ -5,6 +5,7 @@ import type { MessageKey } from './locale-messages.js';
 import { createPortal } from 'react-dom';
 import {
   createContext,
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -38,6 +39,12 @@ export const isSettingsPage = (page: string) =>
 
 const SettingsHeadingSlot = createContext<HTMLSpanElement | null>(null);
 
+const ConnectionNavSlot = createContext<HTMLDivElement | null>(null);
+export function ConnectionShortcuts({ children }: { children: ReactNode }) {
+  const slot = useContext(ConnectionNavSlot);
+  return slot ? createPortal(children, slot) : null;
+}
+
 export function SettingsListCount({ children }: { children: ReactNode }) {
   const slot = useContext(SettingsHeadingSlot);
   return slot ? createPortal(children, slot) : <small>{children}</small>;
@@ -67,6 +74,7 @@ export function SettingsDialog({
   runtimeCountRef(slot: HTMLSpanElement | null): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [connectionSlot, setConnectionSlot] = useState<HTMLDivElement | null>(null);
   const [headingSlot, setHeadingSlot] = useState<HTMLSpanElement | null>(null);
   useEffect(() => {
     const previous = document.activeElement;
@@ -128,21 +136,25 @@ export function SettingsDialog({
             {settingsNavigation
               .filter(([id]) => id !== 'storage-space' || storageSpaceAvailable)
               .map(([id, label, icon]) => (
-                <button
-                  key={id}
-                  aria-current={category === id ? 'page' : undefined}
-                  onClick={() => selectCategory(id)}
-                >
-                  <Icon name={icon} />
-                  {t(label)}
-                  {id === 'connections' && connectionsNeedAttention && (
-                    <span
-                      className="unread-dot"
-                      role="img"
-                      aria-label={t('settings.nav.connectorAttention')}
-                    />
+                <Fragment key={id}>
+                  <button
+                    aria-current={category === id ? 'page' : undefined}
+                    onClick={() => selectCategory(id)}
+                  >
+                    <Icon name={icon} />
+                    {t(label)}
+                    {id === 'connections' && connectionsNeedAttention && (
+                      <span
+                        className="unread-dot"
+                        role="img"
+                        aria-label={t('settings.nav.connectorAttention')}
+                      />
+                    )}
+                  </button>
+                  {id === 'connections' && category === id && (
+                    <div className="cap-shortcuts" ref={setConnectionSlot} />
                   )}
-                </button>
+                </Fragment>
               ))}
             {extraPages.map((item) => (
               <button
@@ -177,7 +189,9 @@ export function SettingsDialog({
           </header>
           <div className="settings-body" key={category}>
             <SettingsHeadingSlot.Provider value={headingSlot}>
-              {children}
+              <ConnectionNavSlot.Provider value={connectionSlot}>
+                {children}
+              </ConnectionNavSlot.Provider>
             </SettingsHeadingSlot.Provider>
           </div>
           <div className="settings-detail-host" ref={detailHostRef} />

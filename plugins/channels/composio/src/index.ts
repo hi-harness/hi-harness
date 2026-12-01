@@ -494,46 +494,58 @@ export const channelPlugin: ChannelPluginFactory = {
                   await Promise.allSettled(writes);
                 },
                 async discover(q) {
+                  const limit = q.limit ?? 12;
                   if (q.kind === 'tools') {
                     if (q.id) {
                       const t = await getTool(q.id);
-                      return [
+                      return {
+                        items: [
+                          {
+                            id: t.slug,
+                            name: t.name,
+                            description: t.description,
+                            parameters: t.input_parameters,
+                          },
+                        ],
+                      };
+                    }
+                    const params = new URLSearchParams({
+                      toolkit_slug: id,
+                      limit: String(limit),
+                      ...(q.cursor ? { cursor: q.cursor } : {}),
+                      ...(q.query ? { query: q.query } : {}),
+                    });
+                    const page = z
+                      .object({ items: z.array(remoteTool), next_cursor: z.string().nullish() })
+                      .parse(await projectRequest(directory, project, '/api/v3.1/tools?' + params));
+                    return {
+                      ...(page.next_cursor ? { nextCursor: page.next_cursor } : {}),
+                      items: page.items
+                        .filter((t) => t.toolkit.slug.toLowerCase() === id)
+                        .map((t) => ({
+                          id: t.slug,
+                          name: t.name,
+                          description: t.description.slice(0, 600),
+                        })),
+                    };
+                  }
+                  if (!linked) return { items: [] };
+                  if (q.id) {
+                    const t = await getEvent(q.id);
+                    return {
+                      items: [
                         {
                           id: t.slug,
                           name: t.name,
                           description: t.description,
-                          parameters: t.input_parameters,
+                          parameters: jsonObject.parse(t.config),
                         },
-                      ];
-                    }
-                    const params = new URLSearchParams({
-                      toolkit_slug: id,
-                      limit: '12',
-                      ...(q.query ? { query: q.query } : {}),
-                    });
-                    const page = z
-                      .object({ items: z.array(remoteTool) })
-                      .parse(await projectRequest(directory, project, '/api/v3.1/tools?' + params));
-                    return page.items
-                      .filter((t) => t.toolkit.slug.toLowerCase() === id)
-                      .map((t) => ({
-                        id: t.slug,
-                        name: t.name,
-                        description: t.description.slice(0, 600),
-                      }));
+                      ],
+                    };
                   }
-                  if (!linked) return [];
-                  if (q.id) {
-                    const t = await getEvent(q.id);
-                    return [
-                      {
-                        id: t.slug,
-                        name: t.name,
-                        description: t.description,
-                        parameters: jsonObject.parse(t.config),
-                      },
-                    ];
-                  }
+                  const offset = Number(q.cursor ?? 0);
+                  if (!Number.isSafeInteger(offset) || offset < 0)
+                    throw new ChannelError('invalid_input');
                   const results: ChannelCapability[] = [];
                   const terms = (q.query ?? '').toLowerCase().split(/\s+/).filter(Boolean);
                   let cursor: string | undefined;
@@ -553,8 +565,13 @@ export const channelPlugin: ChannelPluginFactory = {
                         });
                     }
                     cursor = page.nextCursor ?? undefined;
-                  } while (cursor && results.length < 12);
-                  return results.slice(0, 12);
+                  } while (cursor && results.length <= offset + limit);
+                  return {
+                    items: results.slice(offset, offset + limit),
+                    ...(results.length > offset + limit
+                      ? { nextCursor: String(offset + limit) }
+                      : {}),
+                  };
                 },
                 async settings() {
                   return {

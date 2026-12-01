@@ -290,6 +290,20 @@ export function multiAccountAdapter(
       choices()
         .map((a) => a.name + ' · ' + a.organization)
         .join('、'),
+    async settings() {
+      return {
+        listener: 'idle',
+        subscriptions: [...entries.values()].flatMap(({ account, adapter }) =>
+          adapter.enabledSubscriptions().map((s) => ({
+            id: account.profile + '/' + s.id,
+            label: s.label,
+            scope: [account.userName || account.userId, account.corpName]
+              .filter(Boolean)
+              .join(' / '),
+          })),
+        ),
+      };
+    },
     refreshAccounts: refresh,
     async start(value) {
       connection = value;

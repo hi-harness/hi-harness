@@ -93,6 +93,9 @@ importers:
         version: link:../../apps/runtime-service
   apps/desktop:
     dependencies:
+      '@cfworker/json-schema':
+        specifier: 4.1.7
+        version: 4.1.7
       "@hh/client-sdk":
         specifier: workspace:*
         version: link:../../packages/client-sdk

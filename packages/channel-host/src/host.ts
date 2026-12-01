@@ -783,22 +783,26 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       const entry = requireActive(context, id);
       if (entry.adapter.discover)
         return interactive(context, entry, () => entry.adapter.discover!(query));
-      if (query.kind === 'events') return [];
+      if (query.kind === 'events') return { items: [] };
       const tools = registrations.get(id)!.plugin.tools ?? [];
       const text = query.query?.toLowerCase() ?? '';
-      return tools
-        .filter((tool) =>
-          query.id
-            ? tool.name === query.id
-            : (tool.name + ' ' + tool.description).toLowerCase().includes(text),
-        )
-        .slice(0, 12)
-        .map((tool) => ({
+      const offset = Number(query.cursor ?? 0);
+      if (!Number.isSafeInteger(offset) || offset < 0) throw new ChannelError('invalid_input');
+      const limit = query.limit ?? 12;
+      const matches = tools.filter((tool) =>
+        query.id
+          ? tool.name === query.id
+          : (tool.name + ' ' + tool.description).toLowerCase().includes(text),
+      );
+      return {
+        ...(offset + limit < matches.length ? { nextCursor: String(offset + limit) } : {}),
+        items: matches.slice(offset, offset + limit).map((tool) => ({
           id: tool.name,
           name: tool.name,
           description: tool.description,
           ...(query.id ? { parameters: tool.inputSchema as Record<string, JsonValue> } : {}),
-        }));
+        })),
+      };
     },
     async execute(context, id, name, args) {
       const entry = requireActive(context, id);
@@ -862,6 +866,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                 }),
               );
               const identity = key(context, connection.connectionId);
+              const adapter = active.get(identity)?.adapter;
               const preparation = Array.from(startingConnections.values()).find(
                 (entry) => entry.identity === identity && entry.preparation,
               )?.preparation;
@@ -870,9 +875,13 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                 ...(!deployments.get(connection.pluginId)!.registration
                   ? { supportsAdditionalAccounts: true }
                   : {}),
-                ...(active.get(key(context, connection.connectionId))?.adapter.settings
-                  ? { subscriptionsSupported: true }
+                ...(adapter &&
+                (adapter.discover ||
+                  registrations.get(connection.connectionId)?.plugin.tools?.length)
+                  ? { toolsSupported: true }
                   : {}),
+                ...(adapter?.discover && adapter.configure ? { canSubscribe: true } : {}),
+                ...(adapter?.settings ? { subscriptionsSupported: true } : {}),
                 ...(preparation ? { preparation } : {}),
                 presentation,
                 ...(account ? { account } : {}),

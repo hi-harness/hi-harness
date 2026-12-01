@@ -6,6 +6,7 @@ import {
   assertDataScope,
   ChannelError,
   channelChangeSchema,
+  channelDiscoverySchema,
   type JsonValue,
 } from '@hh/contracts';
 import { routeRuntime } from './runtime-routes.js';
@@ -288,6 +289,17 @@ export function createApplicationHandler(services: GatewayServices) {
         )
           throw new ChannelError('invalid_input');
         send(201, await services.channels.add(context, value.pluginId, value.applicationId));
+        return;
+      }
+      if (
+        parts.length === 4 &&
+        parts[1] === 'connections' &&
+        parts[3] === 'capabilities' &&
+        request.method === 'POST'
+      ) {
+        const query = channelDiscoverySchema.safeParse(await body(request));
+        if (!query.success) throw new ChannelError('invalid_input');
+        send(200, await services.channels.discover(context, parts[2]!, query.data));
         return;
       }
       if (parts.length === 4 && parts[1] === 'connections' && parts[3] === 'settings') {

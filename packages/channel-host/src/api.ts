@@ -2,6 +2,7 @@ import type {
   ChannelApplicationPage,
   ChannelCatalogQuery,
   ChannelDiscovery,
+  Page,
   ChannelCapability,
   ChannelSettings,
   ChannelChange,
@@ -29,7 +30,7 @@ export interface ChannelHost {
     context: RequestContext,
     id: string,
     query: ChannelDiscovery,
-  ): Promise<readonly ChannelCapability[]>;
+  ): Promise<Page<ChannelCapability>>;
   execute(
     context: RequestContext,
     id: string,

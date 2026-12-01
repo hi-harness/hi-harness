@@ -24,6 +24,8 @@ import type {
   ChannelConnection,
   ChannelSettings,
   ChannelChange,
+  ChannelCapability,
+  ChannelDiscovery,
   ChannelApplication,
   ChannelCatalogQuery,
   ChannelApplicationPage,
@@ -403,6 +405,12 @@ export function createChatClient(transport: ChatTransport) {
       }),
     channelSettings: (id: string) =>
       request<ChannelSettings>('/v1/connections/' + encodeURIComponent(id) + '/settings'),
+    channelCapabilities: (id: string, query: ChannelDiscovery) =>
+      request<Page<ChannelCapability>>(
+        '/v1/connections/' + encodeURIComponent(id) + '/capabilities',
+        'POST',
+        query,
+      ),
     configureChannel: (id: string, change: ChannelChange) =>
       request('/v1/connections/' + encodeURIComponent(id) + '/settings', 'POST', change),
     connections: () => request<ChannelConnectionView[]>('/v1/connections/catalog'),

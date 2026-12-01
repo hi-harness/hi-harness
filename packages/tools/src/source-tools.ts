@@ -124,11 +124,13 @@ export function createSourceToolService(
             return result(z.json().parse(await channels.settings(context, connectionId)));
           return result(
             z.json().parse(
-              await channels.discover(context, connectionId, {
-                kind: q.kind,
-                ...(q.id ? { id: q.id } : {}),
-                ...(q.query ? { query: q.query } : {}),
-              }),
+              (
+                await channels.discover(context, connectionId, {
+                  kind: q.kind,
+                  ...(q.id ? { id: q.id } : {}),
+                  ...(q.query ? { query: q.query } : {}),
+                })
+              ).items,
             ),
           );
         }

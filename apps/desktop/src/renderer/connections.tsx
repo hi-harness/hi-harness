@@ -4,9 +4,10 @@ import { presentation, hasSetup, setupHost } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
 import { ApplicationPicker, ConnectionSettings } from './channel-settings.js';
+import { CapabilityDirectory } from './channel-capabilities.js';
 import { ConnectionState } from './connection-progress.js';
 import { desktopLanguage, t } from './locale.js';
-import { SettingsListCount } from './settings.js';
+import { ConnectionShortcuts, SettingsListCount } from './settings.js';
 import { SettingsListRow } from './settings-list-row.js';
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { useEffect, useState } from 'react';
@@ -128,6 +129,10 @@ export function ConnectionsPanel({
   const [device, setDevice] = useState(cache.device);
   const deviceState = device?.state ?? 'unknown';
   const [selectedId, setSelectedId] = useState('');
+  const [directory, setDirectory] = useState<'events' | 'tools'>();
+  const [pluginPage, setPluginPage] = useState('');
+  const [subscriptionRevision, setSubscriptionRevision] = useState(0);
+  const [createdNotice, setCreatedNotice] = useState(false);
   const [marketOpen, setMarketOpen] = useState(false);
   const [marketApp, setMarketApp] = useState<ChannelApplication>();
   const [error, setError] = useState('');
@@ -290,6 +295,9 @@ export function ConnectionsPanel({
   }
   const close = () => {
     setSelectedId('');
+    setDirectory(undefined);
+    setPluginPage('');
+    setCreatedNotice(false);
     setMarketApp(undefined);
     authorization.dismissResult();
     authorization.clearError();
@@ -534,8 +542,54 @@ export function ConnectionsPanel({
     }
   }
   const statePage = selected && connectionPage(selected);
+  const connectedApp = selected?.state === 'connected' && !selected.presentation.deviceCapability;
+  const contributions = [
+    ...(management ? [management] : []),
+    ...detailTabs.items.filter((item) => item.plugin && item.id !== 'core.connection'),
+  ];
+  const currentPanel = contributions.find((item) => item.id === pluginPage);
+  function entry(title: string, open: () => void, icon: IconName = 'apps', description?: string) {
+    return (
+      <button key={title} className="cap-entry" onClick={open}>
+        <span className="cap-tile">
+          <Icon name={icon} />
+        </span>
+        <span>
+          <strong>{title}</strong>
+          {description && <small>{description}</small>}
+        </span>
+        <Icon name="back" />
+      </button>
+    );
+  }
   return (
     <section className="page channel-page">
+      <ConnectionShortcuts>
+        {accountRows
+          ?.filter((item) => item.state === 'connected' && !item.presentation.deviceCapability)
+          .map((item) => (
+            <button
+              key={item.connectionId}
+              title={[item.presentation.name, item.account].filter(Boolean).join(' / ')}
+              aria-current={selectedId === item.connectionId ? 'true' : undefined}
+              onClick={() => {
+                close();
+                setSelectedId(item.connectionId);
+                setMarketOpen(false);
+              }}
+            >
+              {logo(item)}
+              <span>
+                {item.presentation.name}
+                {accountRows.some(
+                  (other) => other !== item && other.applicationId === item.applicationId,
+                ) && item.account
+                  ? ' / ' + item.account
+                  : ''}
+              </span>
+            </button>
+          ))}
+      </ConnectionShortcuts>
       <SettingsListCount>
         <span className="channel-home-heading">
           {items && (
@@ -650,286 +704,364 @@ export function ConnectionsPanel({
         ))}
       </div>
       <OverlayPresence>
-        {selected && (
-          <Drawer
-            title={t(marketApp ? 'market.title' : 'settings.nav.connections')}
-            onClose={close}
-            className="channel-drawer"
-          >
-            {statePage || (
-              <>
-                <div className="channel-detail-scroll">
-                  <div className="channel-detail-identity">
-                    {logo(selected)}
-                    <div>
-                      <h2>{selected.presentation.name}</h2>
+        {selected &&
+          (connectedApp && directory ? (
+            <CapabilityDirectory
+              connection={selected}
+              kind={directory}
+              close={() => setDirectory(undefined)}
+              created={() => {
+                setDirectory(undefined);
+                setSubscriptionRevision((n) => n + 1);
+                setCreatedNotice(true);
+              }}
+            />
+          ) : connectedApp && currentPanel ? (
+            <Drawer
+              className="cap-plugin-page"
+              title={currentPanel.label}
+              onClose={() => setPluginPage('')}
+            >
+              <PluginSurface
+                item={currentPanel}
+                session={session}
+                navigate={navigate}
+                connectionId={selected.connectionId}
+              />
+            </Drawer>
+          ) : (
+            <Drawer
+              title={t(marketApp ? 'market.title' : 'settings.nav.connections')}
+              onClose={close}
+              className="channel-drawer"
+            >
+              {statePage || (
+                <>
+                  <div className={'channel-detail-scroll' + (connectedApp ? ' cap-detail' : '')}>
+                    <div className="channel-detail-identity">
+                      {logo(selected)}
+                      <div>
+                        <h2>{selected.presentation.name}</h2>
+                        {connectedApp && account && (
+                          <div className="cap-identity-account">
+                            <Icon name="person" />
+                            {account}
+                          </div>
+                        )}
+                      </div>
                       <span className={`channel-status ${connected(selected) ? 'connected' : ''}`}>
                         <i />
                         {label(selected)}
                       </span>
                     </div>
-                  </div>
-                  <PluginTabs
-                    key={selected.connectionId}
-                    {...detailTabs}
-                    session={session}
-                    navigate={navigate}
-                    connectionId={selected.connectionId}
-                    unavailableContent={
-                      presentation &&
-                      selected.pluginId === presentation.channelId &&
-                      selected.state !== 'connected' ? (
-                        <p role="status">
-                          {presentation.connectionFailure(selected, false, setupHost())}
-                        </p>
-                      ) : undefined
-                    }
-                  >
-                    {selected.presentation.summary && <p>{selected.presentation.summary}</p>}
-                    {!management && connected(selected) && account && (
-                      <section className="market-account">
-                        <div className="market-section-heading">
-                          <h3>{t('market.account')}</h3>
-                          {marketApp && selected.supportsAdditionalAccounts && (
-                            <button
-                              className="market-another-account"
-                              disabled={busy || Boolean(authorization.busyId)}
-                              onClick={async () => {
-                                setBusy(true);
-                                try {
-                                  await addAccount(marketApp);
-                                } catch (cause) {
-                                  setError(failure(cause));
-                                } finally {
-                                  setBusy(false);
-                                }
-                              }}
-                            >
-                              {t('market.anotherAccount')}
-                            </button>
-                          )}
-                        </div>
-                        {account && (
-                          <div className="channel-account">
-                            <span>{t('market.currentAccount')}</span>
-                            <strong>{account}</strong>
-                          </div>
-                        )}
-                      </section>
-                    )}
-                    {selected.state === 'connected' && selected.subscriptionsSupported && (
-                      <ConnectionSettings key={selected.connectionId} id={selected.connectionId} />
-                    )}
-                    {picker && selected.pluginId === picker.pluginId && signedIn(selected) && (
-                      <section>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            void picker
-                              .open()
-                              .then(() => setRevision((value) => value + 1))
-                              .catch(() =>
-                                setError(t('settings.connections.couldNotLoadConnectionStatus')),
-                              );
-                          }}
-                        >
-                          {t('settings.windowsNotifications.sources')}
-                        </button>
-                        <p role="status">
-                          {device?.state === 'permission'
-                            ? t('settings.windowsNotifications.permission')
-                            : t('settings.windowsNotifications.selected', {
-                                count: device?.selectedApplications ?? 0,
-                              })}
-                        </p>
-                      </section>
-                    )}
-                    {localDevice(selected) && (
-                      <NotificationApplicationList
-                        onSaved={(count) => {
-                          if (cache.device) {
-                            cache.device = { ...cache.device, selectedApplications: count };
-                            setDevice(cache.device);
+                    <PluginTabs
+                      key={selected.connectionId}
+                      {...detailTabs}
+                      {...(connectedApp
+                        ? {
+                            items: detailTabs.items.filter((item) => item.id === 'core.connection'),
                           }
-                          setRevision((value) => value + 1);
-                        }}
-                      />
-                    )}
-                    {management && (
-                      <PluginSurface
-                        item={management}
-                        session={session}
-                        navigate={navigate}
-                        connectionId={selected.connectionId}
-                      />
-                    )}
-                    {nativeDesktop &&
-                      hasSetup(session.account.providerId) &&
-                      presentation &&
-                      selected.pluginId === presentation.channelId && (
-                        <presentation.Cli host={setupHost()} cli={connectorCli} />
+                        : {})}
+                      session={session}
+                      navigate={navigate}
+                      connectionId={selected.connectionId}
+                      unavailableContent={
+                        presentation &&
+                        selected.pluginId === presentation.channelId &&
+                        selected.state !== 'connected' ? (
+                          <p role="status">
+                            {presentation.connectionFailure(selected, false, setupHost())}
+                          </p>
+                        ) : undefined
+                      }
+                    >
+                      {!connectedApp && selected.presentation.summary && (
+                        <p>{selected.presentation.summary}</p>
                       )}
-                    {selected.presentation.sources.length > 0 && (
-                      <section>
-                        <h3>{t('settings.connections.informationReceived')}</h3>
-                        {selected.presentation.sources.map((source) => {
-                          const polling = selected.sourcePolling?.[source.id];
-                          const lastSuccessAt = polling?.lastSuccessAt;
-                          const lastEventAt = selected.sourceLatestEventAt?.[source.id];
-                          return (
-                            <div className="channel-feature channel-source" key={source.id}>
-                              <Icon name={sourceIcons[source.icon]} />
-                              <span>{source.name}</span>
-                              {(polling || source.eventApp) && (
-                                <dl className="channel-source-times">
-                                  {polling && (
-                                    <div>
-                                      <dt>{t('settings.connections.lastFetch')}</dt>
-                                      <dd>
-                                        {lastSuccessAt ? (
-                                          <time dateTime={lastSuccessAt} title={lastSuccessAt}>
-                                            {sourceTime(lastSuccessAt)}
-                                          </time>
-                                        ) : (
-                                          t('settings.connections.noSuccessfulFetchYet')
-                                        )}
-                                      </dd>
-                                    </div>
-                                  )}
-                                  {source.eventApp && (
-                                    <div>
-                                      <dt>{t('settings.connections.latestEvent')}</dt>
-                                      <dd>
-                                        {lastEventAt ? (
-                                          <time dateTime={lastEventAt} title={lastEventAt}>
-                                            {sourceTime(lastEventAt)}
-                                          </time>
-                                        ) : (
-                                          t('settings.connections.noEventsYet')
-                                        )}
-                                      </dd>
-                                    </div>
-                                  )}
-                                </dl>
+                      {!management &&
+                        connected(selected) &&
+                        marketApp &&
+                        selected.supportsAdditionalAccounts && (
+                          <section className="market-account">
+                            <div className="market-section-heading">
+                              <h3>{t('market.account')}</h3>
+                              {marketApp && selected.supportsAdditionalAccounts && (
+                                <button
+                                  className="market-another-account"
+                                  disabled={busy || Boolean(authorization.busyId)}
+                                  onClick={async () => {
+                                    setBusy(true);
+                                    try {
+                                      await addAccount(marketApp);
+                                    } catch (cause) {
+                                      setError(failure(cause));
+                                    } finally {
+                                      setBusy(false);
+                                    }
+                                  }}
+                                >
+                                  {t('market.anotherAccount')}
+                                </button>
                               )}
                             </div>
-                          );
-                        })}
-                      </section>
-                    )}
-                    {selected.presentation.abilities.length > 0 && (
-                      <section>
-                        <h3>{t('settings.connections.whatHhCanDo')}</h3>
-                        {selected.presentation.abilities.map((ability) => (
-                          <div className="channel-feature" key={ability}>
-                            <Icon name="check" />
-                            <span>{ability}</span>
-                          </div>
-                        ))}
-                      </section>
-                    )}
-                    {selected.presentation.permissions.length > 0 && (
-                      <section>
-                        <h3>{t('settings.connections.requiredPermissions')}</h3>
-                        {selected.presentation.permissions.map((permission) => (
-                          <p key={permission}>{permission}</p>
-                        ))}
-                      </section>
-                    )}
-                    {selected.presentation.deviceCapability &&
-                      !nativeDesktop &&
-                      !windowsDevice(selected) && (
-                        <p>{t('settings.connections.manageLocalNotificationPermissionsIn')}</p>
+                          </section>
+                        )}
+                      {selected.state === 'connected' && selected.subscriptionsSupported && (
+                        <ConnectionSettings
+                          key={selected.connectionId + ':' + subscriptionRevision}
+                          id={selected.connectionId}
+                          editable={!!selected.canSubscribe}
+                          {...(selected.canSubscribe
+                            ? {
+                                onAdd: () => {
+                                  setCreatedNotice(false);
+                                  setDirectory('events');
+                                },
+                              }
+                            : {})}
+                        />
                       )}
-                    {localDevice(selected) && deviceState === 'unsupported' && (
-                      <p role="status">{t('settings.connections.thisSystemUsesAnUnsupported')}</p>
-                    )}
-                    {localDevice(selected) &&
-                      deviceState === 'offline' &&
-                      selected.state === 'connected' && (
-                        <p role="status">
-                          {t('settings.connections.notificationCollectionIsInactiveReopen')}
+                      {picker && selected.pluginId === picker.pluginId && signedIn(selected) && (
+                        <section>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void picker
+                                .open()
+                                .then(() => setRevision((value) => value + 1))
+                                .catch(() =>
+                                  setError(t('settings.connections.couldNotLoadConnectionStatus')),
+                                );
+                            }}
+                          >
+                            {t('settings.windowsNotifications.sources')}
+                          </button>
+                          <p role="status">
+                            {device?.state === 'permission'
+                              ? t('settings.windowsNotifications.permission')
+                              : t('settings.windowsNotifications.selected', {
+                                  count: device?.selectedApplications ?? 0,
+                                })}
+                          </p>
+                        </section>
+                      )}
+                      {localDevice(selected) && (
+                        <NotificationApplicationList
+                          onSaved={(count) => {
+                            if (cache.device) {
+                              cache.device = { ...cache.device, selectedApplications: count };
+                              setDevice(cache.device);
+                            }
+                            setRevision((value) => value + 1);
+                          }}
+                        />
+                      )}
+                      {!connectedApp && management && (
+                        <PluginSurface
+                          item={management}
+                          session={session}
+                          navigate={navigate}
+                          connectionId={selected.connectionId}
+                        />
+                      )}
+                      {nativeDesktop &&
+                        hasSetup(session.account.providerId) &&
+                        presentation &&
+                        selected.pluginId === presentation.channelId && (
+                          <presentation.Cli host={setupHost()} cli={connectorCli} />
+                        )}
+                      {selected.presentation.sources.length > 0 && (
+                        <details
+                          className="cap-sources"
+                          open={!connectedApp || !selected.subscriptionsSupported}
+                        >
+                          <summary>
+                            {t(
+                              connectedApp
+                                ? 'cap.receiving'
+                                : 'settings.connections.informationReceived',
+                            )}
+                          </summary>
+                          {selected.presentation.sources.map((source) => {
+                            const polling = selected.sourcePolling?.[source.id];
+                            const lastSuccessAt = polling?.lastSuccessAt;
+                            const lastEventAt = selected.sourceLatestEventAt?.[source.id];
+                            return (
+                              <div className="channel-feature channel-source" key={source.id}>
+                                <Icon name={sourceIcons[source.icon]} />
+                                <span>{source.name}</span>
+                                {(polling || source.eventApp) && (
+                                  <dl className="channel-source-times">
+                                    {polling && (
+                                      <div>
+                                        <dt>{t('settings.connections.lastFetch')}</dt>
+                                        <dd>
+                                          {lastSuccessAt ? (
+                                            <time dateTime={lastSuccessAt} title={lastSuccessAt}>
+                                              {sourceTime(lastSuccessAt)}
+                                            </time>
+                                          ) : (
+                                            t('settings.connections.noSuccessfulFetchYet')
+                                          )}
+                                        </dd>
+                                      </div>
+                                    )}
+                                    {source.eventApp && (
+                                      <div>
+                                        <dt>{t('settings.connections.latestEvent')}</dt>
+                                        <dd>
+                                          {lastEventAt ? (
+                                            <time dateTime={lastEventAt} title={lastEventAt}>
+                                              {sourceTime(lastEventAt)}
+                                            </time>
+                                          ) : (
+                                            t('settings.connections.noEventsYet')
+                                          )}
+                                        </dd>
+                                      </div>
+                                    )}
+                                  </dl>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </details>
+                      )}
+                      {createdNotice && (
+                        <p role="status" className="cap-notice">
+                          {t('cap.created')}
                         </p>
                       )}
-                    {needsPermission(selected) && (
-                      <p role="status">
-                        {t('settings.connections.couldNotReadSystemNotifications')}
-                      </p>
-                    )}
-                    {selected.lastError && (
-                      <p role="status">
-                        {selected.lastError === 'insufficient_scope'
-                          ? t('settings.connections.missingPermissionSources', {
-                              sources: selected.presentation.sources
-                                .filter(
-                                  (source) =>
-                                    !selected.missingPermissionSources?.length ||
-                                    selected.missingPermissionSources.includes(source.id),
-                                )
-                                .map((source) => source.name)
-                                .join(' / '),
-                            })
-                          : selected.state === 'reauthorization_required'
-                            ? t('settings.connections.authorizationExpiredReconnectToContinue')
-                            : t('settings.connections.theLatestSyncDidNot')}
-                      </p>
-                    )}
-                    {error && (
-                      <p role="alert" className="connection-inline-error">
-                        {error}
-                      </p>
-                    )}
-                  </PluginTabs>
-                </div>
-                <footer className="channel-detail-footer">
-                  {management ? null : confirmDisconnect && canDisconnect ? (
-                    <div>
-                      <p>
-                        {confirmDisconnect === 'revoke'
-                          ? t('settings.connections.revokeAffectsAccount')
-                          : t('settings.connections.disconnectingStopsHhFromReceiving')}
-                      </p>
-                      {confirmDisconnect === 'revoke' && affectedAgents.length > 0 && (
-                        <p>{new Intl.ListFormat(desktopLanguage()).format(affectedAgents)}</p>
+                      {connectedApp && (selected.toolsSupported || contributions.length > 0) && (
+                        <section className="cap-abilities">
+                          <h3>{t('cap.abilities')}</h3>
+                          <div className="cap-entry-list">
+                            {selected.toolsSupported &&
+                              entry(
+                                t('cap.tools'),
+                                () => setDirectory('tools'),
+                                'list',
+                                t('cap.toolHelp'),
+                              )}
+                            {contributions.map((item) =>
+                              entry(item.label, () => setPluginPage(item.id)),
+                            )}
+                          </div>
+                        </section>
                       )}
-                      <div className="detail-actions">
-                        <button disabled={busy} onClick={() => setConfirmDisconnect(false)}>
-                          {t('settings.connections.cancel')}
-                        </button>
-                        <button disabled={busy} onClick={() => void disconnect(selected)}>
-                          {t(
-                            confirmDisconnect === 'revoke'
-                              ? 'settings.connections.revokeAuthorization'
-                              : 'settings.connections.confirmDisconnection',
-                          )}
-                        </button>
+                      {!connectedApp && selected.presentation.abilities.length > 0 && (
+                        <section>
+                          <h3>{t('settings.connections.whatHhCanDo')}</h3>
+                          {selected.presentation.abilities.map((ability) => (
+                            <div className="channel-feature" key={ability}>
+                              <Icon name="check" />
+                              <span>{ability}</span>
+                            </div>
+                          ))}
+                        </section>
+                      )}
+                      {!connectedApp && selected.presentation.permissions.length > 0 && (
+                        <section>
+                          <h3>{t('settings.connections.requiredPermissions')}</h3>
+                          {selected.presentation.permissions.map((permission) => (
+                            <p key={permission}>{permission}</p>
+                          ))}
+                        </section>
+                      )}
+                      {selected.presentation.deviceCapability &&
+                        !nativeDesktop &&
+                        !windowsDevice(selected) && (
+                          <p>{t('settings.connections.manageLocalNotificationPermissionsIn')}</p>
+                        )}
+                      {localDevice(selected) && deviceState === 'unsupported' && (
+                        <p role="status">{t('settings.connections.thisSystemUsesAnUnsupported')}</p>
+                      )}
+                      {localDevice(selected) &&
+                        deviceState === 'offline' &&
+                        selected.state === 'connected' && (
+                          <p role="status">
+                            {t('settings.connections.notificationCollectionIsInactiveReopen')}
+                          </p>
+                        )}
+                      {needsPermission(selected) && (
+                        <p role="status">
+                          {t('settings.connections.couldNotReadSystemNotifications')}
+                        </p>
+                      )}
+                      {selected.lastError && (
+                        <p role="status">
+                          {selected.lastError === 'insufficient_scope'
+                            ? t('settings.connections.missingPermissionSources', {
+                                sources: selected.presentation.sources
+                                  .filter(
+                                    (source) =>
+                                      !selected.missingPermissionSources?.length ||
+                                      selected.missingPermissionSources.includes(source.id),
+                                  )
+                                  .map((source) => source.name)
+                                  .join(' / '),
+                              })
+                            : selected.state === 'reauthorization_required'
+                              ? t('settings.connections.authorizationExpiredReconnectToContinue')
+                              : t('settings.connections.theLatestSyncDidNot')}
+                        </p>
+                      )}
+                      {error && (
+                        <p role="alert" className="connection-inline-error">
+                          {error}
+                        </p>
+                      )}
+                    </PluginTabs>
+                  </div>
+                  <footer className="channel-detail-footer">
+                    {management ? null : confirmDisconnect && canDisconnect ? (
+                      <div>
+                        <p>
+                          {confirmDisconnect === 'revoke'
+                            ? t('settings.connections.revokeAffectsAccount')
+                            : t('settings.connections.disconnectingStopsHhFromReceiving')}
+                        </p>
+                        {confirmDisconnect === 'revoke' && affectedAgents.length > 0 && (
+                          <p>{new Intl.ListFormat(desktopLanguage()).format(affectedAgents)}</p>
+                        )}
+                        <div className="detail-actions">
+                          <button disabled={busy} onClick={() => setConfirmDisconnect(false)}>
+                            {t('settings.connections.cancel')}
+                          </button>
+                          <button disabled={busy} onClick={() => void disconnect(selected)}>
+                            {t(
+                              confirmDisconnect === 'revoke'
+                                ? 'settings.connections.revokeAuthorization'
+                                : 'settings.connections.confirmDisconnection',
+                            )}
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  ) : canDisconnect ? (
-                    <button
-                      onClick={() => setConfirmDisconnect('disconnect')}
-                      disabled={busy || Boolean(authorization.busyId)}
-                    >
-                      {t('settings.connections.disconnect')}
-                    </button>
-                  ) : (
-                    connectButton(selected)
-                  )}
-                  {!confirmDisconnect &&
-                    connected(selected) &&
-                    selected.sharedAuthorizationAgentIds !== undefined && (
+                    ) : canDisconnect ? (
                       <button
+                        onClick={() => setConfirmDisconnect('disconnect')}
                         disabled={busy || Boolean(authorization.busyId)}
-                        onClick={() => void confirmRevoke(selected)}
                       >
-                        {t('settings.connections.revokeAuthorization')}
+                        {t('settings.connections.disconnect')}
                       </button>
+                    ) : (
+                      connectButton(selected)
                     )}
-                </footer>
-              </>
-            )}
-          </Drawer>
-        )}
+                    {!confirmDisconnect &&
+                      connected(selected) &&
+                      selected.sharedAuthorizationAgentIds !== undefined && (
+                        <button
+                          disabled={busy || Boolean(authorization.busyId)}
+                          onClick={() => void confirmRevoke(selected)}
+                        >
+                          {t('settings.connections.revokeAuthorization')}
+                        </button>
+                      )}
+                  </footer>
+                </>
+              )}
+            </Drawer>
+          ))}
       </OverlayPresence>
     </section>
   );

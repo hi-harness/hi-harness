@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { JsonValue } from './common.js';
+import type { JsonValue, Page } from './common.js';
 import type { PluginHttpRequest, PluginHttpResponse } from './plugin.js';
 
 export interface EventReceipt {
@@ -35,11 +35,14 @@ export interface ChannelApplicationPage {
   categories: readonly string[];
   nextCursor?: string;
 }
-export interface ChannelDiscovery {
-  kind: 'tools' | 'events';
-  query?: string;
-  id?: string;
-}
+export const channelDiscoverySchema = z.strictObject({
+  kind: z.enum(['tools', 'events']),
+  query: z.string().max(500).optional(),
+  id: z.string().min(1).max(256).optional(),
+  cursor: z.string().min(1).max(8192).optional(),
+  limit: z.number().int().min(1).max(50).optional(),
+});
+export type ChannelDiscovery = z.infer<typeof channelDiscoverySchema>;
 export interface ChannelCapability {
   id: string;
   name: string;
@@ -130,6 +133,8 @@ export type ChannelPreparationProgress =
 export interface ChannelConnectionView extends ChannelConnection {
   supportsAdditionalAccounts?: boolean;
   subscriptionsSupported?: boolean;
+  toolsSupported?: boolean;
+  canSubscribe?: boolean;
   preparation?: ChannelPreparationProgress;
   presentation: ChannelPresentation;
   account?: string;
@@ -207,7 +212,7 @@ export interface ChannelAdapter {
   account?(): string | undefined;
   deliver(input: ChannelDelivery): Promise<ChannelDeliveryReceipt>;
   /** Returns the options available under the external account's current grant. */
-  discover?(query: ChannelDiscovery): Promise<readonly ChannelCapability[]>;
+  discover?(query: ChannelDiscovery): Promise<Page<ChannelCapability>>;
   settings?(): Promise<ChannelSettings>;
   configure?(change: ChannelChange): Promise<void>;
   /** Executes a tool declared by this channel plugin; host owns connection/identity. */

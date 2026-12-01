@@ -8053,3 +8053,464 @@ button .hh-loading {
     }
   }
 }
+
+/* Connected account details and their searchable catalogs use the settings navigation shell. */
+.cap-detail .channel-detail-identity {
+  border-bottom: 0.5px solid var(--line);
+  padding-bottom: 22px;
+}
+.cap-detail .channel-detail-identity > .channel-status {
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+.cap-identity-account,
+.cap-account {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.cap-identity-account svg {
+  width: 14px;
+  height: 14px;
+}
+.cap-detail .market-section-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.cap-detail .market-section-heading h3,
+.cap-detail .cap-abilities h3 {
+  font-size: 18px;
+  font-weight: 600;
+}
+.cap-detail .market-section-heading .market-listener {
+  order: 3;
+  flex-basis: 100%;
+  margin: 0;
+}
+.cap-total {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 400;
+  margin-inline-start: 8px;
+}
+.cap-add {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.cap-add svg {
+  width: 15px;
+  height: 15px;
+}
+.cap-detail .market-subscription-list,
+.cap-entry-list {
+  border: 0.5px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  margin-top: 12px;
+}
+.cap-detail .market-subscription-list > div,
+.cap-entry {
+  padding: 12px 15px;
+  border: 0;
+  border-radius: 0;
+}
+.cap-detail .market-subscription-list > div + div,
+.cap-entry + .cap-entry {
+  border-top: 0.5px solid var(--line);
+}
+.cap-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: start;
+  width: 100%;
+  background: transparent;
+  color: var(--ink);
+}
+.cap-entry:hover,
+.cap-list button:hover,
+.cap-pager button:enabled:hover {
+  background: var(--hover);
+}
+.cap-tile {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  background: var(--subtle);
+  border-radius: 8px;
+  color: var(--muted);
+}
+.cap-entry strong,
+.cap-entry small,
+.cap-list strong,
+.cap-list small {
+  display: block;
+}
+.cap-entry strong,
+.cap-list strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.cap-entry small,
+.cap-list small,
+.cap-field p,
+.cap-hint,
+.cap-desc,
+.cap-pager,
+.cap-empty p {
+  color: var(--muted);
+  line-height: 1.5;
+}
+.cap-entry > svg,
+.cap-list button > svg {
+  margin-inline-start: auto;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  transform: rotate(180deg);
+  color: var(--muted);
+}
+.cap-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 13px;
+}
+.cap-show-all {
+  padding: 8px 14px;
+  text-align: start;
+  color: var(--blue);
+  font-size: 13px;
+}
+.cap-notice {
+  color: var(--muted);
+}
+.cap-directory > .detail-panel,
+.cap-plugin-page > .detail-panel {
+  width: min(100%, 816px);
+  height: 100%;
+  min-height: 0;
+  margin-inline: auto;
+}
+.cap-directory > .detail-panel {
+  display: flex;
+  flex-direction: column;
+}
+.cap-plugin-page > .detail-panel {
+  overflow: auto;
+}
+.cap-frame {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding: 10px 0 0;
+}
+.cap-title,
+.cap-pager,
+.cap-actions,
+.cap-search,
+.cap-pager > div,
+.cap-account,
+.cap-form-context {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cap-title,
+.cap-pager {
+  justify-content: space-between;
+}
+.cap-title {
+  margin-bottom: 18px;
+  flex-wrap: wrap;
+}
+.cap-frame h2 {
+  font-size: 24px;
+  line-height: 1.28;
+  font-weight: 630;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+.cap-account img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  border-radius: 4px;
+  background: var(--white);
+}
+.cap-account span {
+  overflow-wrap: anywhere;
+}
+.cap-search {
+  min-height: 38px;
+  border: 0.5px solid var(--line);
+  background: var(--subtle);
+  border-radius: 8px;
+  padding: 0 11px;
+}
+.cap-search:focus-within {
+  outline: 2px solid var(--blue-line);
+  border-color: var(--blue);
+}
+.cap-search > svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.cap-search input {
+  min-width: 0;
+  width: 100%;
+  height: 36px;
+  background: transparent;
+  color: var(--ink);
+  border: 0;
+  outline: 0;
+}
+.cap-search kbd {
+  font-size: 12px;
+  border: 0.5px solid var(--line);
+  border-radius: 4px;
+  padding: 0 5px;
+  color: var(--muted);
+}
+.cap-scroll {
+  overflow: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.cap-list {
+  margin-top: 10px;
+}
+.cap-list > div,
+.cap-list > button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 12px 5px;
+  background: transparent;
+  text-align: start;
+  border-bottom: 0.5px solid var(--line);
+  border-radius: 0;
+  color: var(--ink);
+  min-height: 60px;
+}
+.cap-list small,
+.cap-entry small {
+  margin-top: 3px;
+  font-size: 13px;
+}
+.cap-list small {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cap-list > * > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cap-pager {
+  margin: 13px 0;
+  font-size: 12px;
+}
+.cap-pager button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 30px;
+  border: 0.5px solid var(--line);
+  border-radius: 7px;
+}
+.cap-pager button:last-child svg {
+  transform: rotate(180deg);
+}
+.cap-pager button:disabled {
+  opacity: 0.35;
+}
+.cap-pager svg {
+  width: 15px;
+  height: 15px;
+}
+.cap-form-context {
+  margin-bottom: 11px;
+}
+.cap-empty {
+  padding: 32px 14px;
+  text-align: center;
+  color: var(--muted);
+}
+.cap-empty svg {
+  width: 22px;
+  height: 22px;
+}
+.cap-empty h3 {
+  color: var(--ink);
+  margin: 10px 0 5px;
+  font-size: 14px;
+}
+.cap-form {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.cap-form > .cap-scroll {
+  flex: 1;
+}
+.cap-desc {
+  margin: 8px 0 20px;
+  padding-bottom: 19px;
+  border-bottom: 0.5px solid var(--line);
+}
+.cap-form fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  max-width: 590px;
+}
+.cap-field {
+  margin: 0 0 15px;
+}
+.cap-field label {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.cap-field label small {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  padding-inline-start: 4px;
+}
+.cap-field input,
+.cap-field select {
+  display: block;
+  width: 100%;
+  min-height: 38px;
+  font-size: 14px;
+  padding: 7px 10px;
+  border: 0.5px solid var(--line);
+  border-radius: 7px;
+  background: var(--white);
+  color: var(--ink);
+}
+.cap-field p {
+  font-size: 13px;
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+}
+.cap-optional {
+  border-top: 0.5px solid var(--line);
+  padding: 12px 0;
+}
+.cap-optional summary {
+  width: fit-content;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  list-style: none;
+  cursor: pointer;
+}
+.cap-optional summary::-webkit-details-marker {
+  display: none;
+}
+.cap-optional summary svg {
+  width: 14px;
+  height: 14px;
+  transform: rotate(-90deg);
+}
+.cap-optional[open] > summary {
+  margin-bottom: 14px;
+}
+.cap-optional[open] > summary svg {
+  transform: none;
+}
+.cap-nested {
+  padding-inline-start: 10px;
+  border-inline-start: 0.5px solid var(--line);
+}
+.cap-array-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.cap-array-row > .cap-field {
+  flex: 1;
+}
+.cap-actions {
+  justify-content: flex-end;
+  padding: 13px 0 4px;
+  border-top: 0.5px solid var(--line);
+  flex: none;
+}
+@media (max-width: 650px) {
+  .cap-title {
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .cap-confirm {
+    justify-content: flex-end;
+  }
+  .cap-list > button,
+  .cap-list > div {
+    padding: 10px 3px;
+  }
+}
+
+.settings-sidebar .cap-shortcuts {
+  margin: 0 0 4px 22px;
+  border-inline-start: 0.5px solid var(--line);
+  padding-inline-start: 6px;
+  max-height: 158px;
+  overflow: auto;
+}
+.settings-sidebar .cap-shortcuts:empty {
+  display: none;
+}
+.settings-sidebar .cap-shortcuts button {
+  width: 100%;
+  min-height: 29px;
+  padding: 4px 7px;
+  gap: 7px;
+  font-size: 12px;
+  justify-content: flex-start;
+}
+.settings-sidebar .cap-shortcuts button[aria-current] {
+  color: var(--ink);
+  background: var(--subtle);
+}
+.settings-sidebar .cap-shortcuts .channel-logo {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 19px;
+  border-radius: 5px;
+}
+.settings-sidebar .cap-shortcuts button > span:last-child {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.cap-sources {
+  margin-block: 20px;
+}
+.cap-sources summary {
+  width: fit-content;
+  cursor: pointer;
+  font-size: 16px;
+  font-weight: 600;
+}

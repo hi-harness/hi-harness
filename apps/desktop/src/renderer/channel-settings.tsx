@@ -381,7 +381,17 @@ export function ApplicationPicker({
   );
 }
 
-export function ConnectionSettings({ id }: { id: string }) {
+export function ConnectionSettings({
+  id,
+  onAdd,
+  editable,
+}: {
+  id: string;
+  onAdd?: () => void;
+  editable: boolean;
+}) {
+  const [confirm, setConfirm] = useState(''),
+    [showAll, setShowAll] = useState(false);
   const [settings, setSettings] = useState<ChannelSettings>(),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(''),
@@ -414,6 +424,7 @@ export function ConnectionSettings({ id }: { id: string }) {
     setActionError('');
     try {
       await client.configureChannel(id, { action: 'unsubscribe', id: subId });
+      setConfirm('');
       revision.current++;
       setSettings(
         (current) =>
@@ -432,7 +443,16 @@ export function ConnectionSettings({ id }: { id: string }) {
   return (
     <section className="market-subscriptions">
       <div className="market-section-heading">
-        <h3>{t('market.subscriptions')}</h3>
+        <h3>
+          {t('market.subscriptions')}
+          {settings && <small className="cap-total">{settings.subscriptions.length}</small>}
+        </h3>
+        {onAdd && (
+          <button className="pill primary cap-add" onClick={onAdd}>
+            <Icon name="plus" />
+            {t('cap.add')}
+          </button>
+        )}
         {settings && !error && settings.listener !== 'idle' && (
           <p className="market-listener" role="status" data-listener={settings.listener}>
             {t(
@@ -472,27 +492,45 @@ export function ConnectionSettings({ id }: { id: string }) {
             compact
             icon="bell"
             title={t('market.idle')}
-            description={t('connection.noSubsHelp')}
+            {...(onAdd ? { description: t('connection.noSubsHelp') } : {})}
           />
         )
       )}
       {settings && settings.subscriptions.length > 0 && (
         <div className="market-subscription-list">
-          {settings.subscriptions.map((s) => (
+          {(showAll ? settings.subscriptions : settings.subscriptions.slice(0, 4)).map((s) => (
             <div key={s.id}>
               <span>
                 <strong>{s.label}</strong>
                 {s.scope && <small>{s.scope}</small>}
               </span>
-              <button className="pill" disabled={!!busy} onClick={() => void cancel(s.id)}>
-                {busy === s.id ? (
-                  <LoadingLabel>{t('connection.removing')}</LoadingLabel>
+              {editable &&
+                (confirm === s.id ? (
+                  <div className="cap-confirm">
+                    <span>{t('cap.cancelQuestion', { name: s.label })}</span>
+                    <button className="pill" onClick={() => setConfirm('')}>
+                      {t('cap.keep')}
+                    </button>
+                    <button className="pill" disabled={!!busy} onClick={() => void cancel(s.id)}>
+                      {t('settings.connections.unsubscribe')}
+                    </button>
+                  </div>
                 ) : (
-                  t('settings.connections.unsubscribe')
-                )}
-              </button>
+                  <button className="pill" disabled={!!busy} onClick={() => setConfirm(s.id)}>
+                    {busy === s.id ? (
+                      <LoadingLabel>{t('connection.removing')}</LoadingLabel>
+                    ) : (
+                      t('settings.connections.unsubscribe')
+                    )}
+                  </button>
+                ))}
             </div>
           ))}
+          {settings.subscriptions.length > 4 && (
+            <button className="cap-show-all" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? t('cap.less') : t('cap.showAll', { n: settings.subscriptions.length })}
+            </button>
+          )}
         </div>
       )}
       {actionError && (
