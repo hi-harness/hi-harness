@@ -61,11 +61,9 @@ async function render(currentInput, value, currentPack = pack) {
     currentInput,
     currentPack,
     undefined,
-    {
-      snapshot: async () => {
-        reads++;
-        return value;
-      },
+    async () => {
+      reads++;
+      return value;
     },
   );
   return { result, reads };
@@ -83,10 +81,8 @@ test('human and session inputs never read the budget, including an input steerin
       }),
       pack,
       undefined,
-      {
-        snapshot: async () => {
-          throw new Error('user must not read budget');
-        },
+      async () => {
+        throw new Error('user must not read budget');
       },
     );
     assert.equal(reminders(result.instruction), 0);

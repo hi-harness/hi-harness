@@ -63,6 +63,16 @@ const stateSchema = z
   })
   .refine((value) => value.end > value.start);
 type State = z.infer<typeof stateSchema>;
+type UnlimitedBudgetPolicy = Pick<
+  BackgroundBudgetSnapshot,
+  'remindersEnabled' | 'mergeWindowMs' | 'cycleEnd' | 'timezone'
+> & {
+  allowed: true;
+  limit: null;
+  reminderStage: 'abundant';
+  remainingTokens: null;
+  usedRatio: null;
+};
 const collection = 'background-budget';
 const id = 'account';
 const windows: Record<BackgroundBudgetMergeLevel, number> = {
@@ -129,6 +139,9 @@ export function createBackgroundBudgetService(options: {
   defaultTimezone?: string;
 }): BackgroundBudgetService & {
   checkAdmission(context: RequestContext): Promise<BackgroundAdmission>;
+  executionPolicy(
+    context: RequestContext,
+  ): Promise<BackgroundBudgetSnapshot | UnlimitedBudgetPolicy>;
 } {
   const now = options.now ?? Date.now;
   const defaultTimezone = timezone.parse(options.defaultTimezone ?? hostTimezone());
@@ -164,13 +177,37 @@ export function createBackgroundBudgetService(options: {
         : tx.put(collection, { id, expectedRevision: row?.revision ?? null, value });
     });
   }
-  async function snapshot(context: RequestContext): Promise<BackgroundBudgetSnapshot> {
+  async function observe(
+    context: RequestContext,
+    includeUnlimitedUsage: true,
+  ): Promise<BackgroundBudgetSnapshot>;
+  async function observe(
+    context: RequestContext,
+    includeUnlimitedUsage: false,
+  ): Promise<BackgroundBudgetSnapshot | UnlimitedBudgetPolicy>;
+  async function observe(
+    context: RequestContext,
+    includeUnlimitedUsage: boolean,
+  ): Promise<BackgroundBudgetSnapshot | UnlimitedBudgetPolicy> {
     assertDataScope(context.scope);
     // Optimistic read: usage SQL never runs inside Storage's transaction queue. A concurrent
     // config/cycle edit retries the scalar read; no stale response can undo newer configuration.
     for (;;) {
       const at = now();
       const row = await read(context, at);
+      if (!includeUnlimitedUsage && row.value.limit === null) {
+        return {
+          allowed: true,
+          limit: null,
+          reminderStage: 'abundant',
+          remainingTokens: null,
+          usedRatio: null,
+          remindersEnabled: row.value.remindersEnabled,
+          mergeWindowMs: windows.normal,
+          cycleEnd: new Date(row.value.end).toISOString(),
+          timezone: row.value.timezone,
+        } satisfies UnlimitedBudgetPolicy;
+      }
       const usage = await options.usage.accountTotals(
         context,
         new Date(row.value.start).toISOString(),
@@ -233,11 +270,14 @@ export function createBackgroundBudgetService(options: {
       if (result) return result;
     }
   }
+  const snapshot = (context: RequestContext) => observe(context, true);
+  const executionPolicy = (context: RequestContext) => observe(context, false);
   async function checkAdmission(context: RequestContext): Promise<BackgroundAdmission> {
     for (;;) {
-      const { allowed, cycleStart, cycleEnd, limit, usedTokens, timezone, observedAt } =
-        await snapshot(context);
-      if (allowed || limit === null || usedTokens === null) return { allowed: true };
+      const observed = await executionPolicy(context);
+      if (observed.limit === null || observed.allowed || observed.usedTokens === null)
+        return { allowed: true };
+      const { cycleStart, cycleEnd, limit, usedTokens, timezone, observedAt } = observed;
       const recorded = await options.storage.accountTransaction(context, async (tx) => {
         const row = await tx.get<State>(collection, id);
         if (
@@ -266,12 +306,13 @@ export function createBackgroundBudgetService(options: {
   }
   return {
     snapshot,
+    executionPolicy,
     checkAdmission,
     async canStart(context) {
       return (await checkAdmission(context)).allowed;
     },
     async claimPauseNotification(context, cycleStart) {
-      const observed = await snapshot(context);
+      const observed = await executionPolicy(context);
       if (observed.allowed || !observed.pausedThisCycle || observed.cycleStart !== cycleStart)
         return false;
       return options.storage.accountTransaction(context, async (tx) => {

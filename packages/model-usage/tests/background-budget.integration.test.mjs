@@ -168,3 +168,36 @@ test('pause notification requires a denied admission and is claimed once per acc
     true,
   );
 });
+
+test('switching to unlimited resumes admission and uses normal execution policy during a usage query failure', async (t) => {
+  const f = await fixture(t);
+  await f.record(100_000_000);
+  assert.equal((await f.budget.checkAdmission(context)).allowed, false);
+
+  let usageQueries = 0;
+  const budget = createBackgroundBudgetService({
+    storage: f.storage,
+    usage: {
+      async accountTotals() {
+        usageQueries++;
+        throw new Error('usage query failed');
+      },
+    },
+    now: () => Date.parse('2026-11-25T00:00:00Z'),
+  });
+  await assert.rejects(budget.checkAdmission(context), /usage query failed/);
+  assert.equal(usageQueries, 1);
+
+  const saved = await f.budget.update(context, { limit: null });
+  assert.equal(saved.usedTokens, 100_000_000);
+  assert.deepEqual(await budget.checkAdmission(context), { allowed: true });
+  const execution = await budget.executionPolicy(context);
+  assert.equal(execution.mergeWindowMs, 60_000);
+  assert.equal(execution.reminderStage, 'abundant');
+  assert.equal(await budget.claimPauseNotification(context, saved.cycleStart), false);
+  assert.equal(usageQueries, 1);
+
+  await f.budget.update(context, { limit: 100_000_000 });
+  await assert.rejects(budget.checkAdmission(context), /usage query failed/);
+  assert.equal((await f.budget.checkAdmission(context)).allowed, false);
+});

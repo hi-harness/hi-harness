@@ -764,7 +764,7 @@ async function startWithProvider(
                             : memoryAssessor,
                           localFallback,
                         },
-                    backgroundBudget,
+                    backgroundBudget.executionPolicy,
                   ),
                 );
               };
@@ -1128,7 +1128,8 @@ async function startWithProvider(
         provider: decisionSettings.resolveProvider,
         decisionEnabled: decisionSettings.enabled,
         canStartBackground,
-        mergeWindowMs: async (context) => (await backgroundBudget.snapshot(context)).mergeWindowMs,
+        mergeWindowMs: async (context) =>
+          (await backgroundBudget.executionPolicy(context)).mergeWindowMs,
         ...createScheduledConversationRouting(storage, conversations),
         onDecided: (tx, record) => memoryProcessing?.enqueueEvent(tx, record),
         memoryProfile: async (context, received, sharedRoutingContext) => {
