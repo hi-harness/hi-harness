@@ -20,6 +20,7 @@ import { root } from '../dev/workspaces.mjs';
 import { dedupePackagedResources } from './dedupe-packaged-resources.mjs';
 import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
+import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
 import { signMacOSCode } from './macos-sign.mjs';
 import { macOSAppIdentity, nativeBuild } from './macos-distribution.mjs';
 
@@ -141,6 +142,10 @@ for (const name of await readdir(assembledRuntime))
 const runtimeProduct = join(resources, 'app');
 run('pnpm', ['exec', 'tsc', '-b', 'distributions/local-host']);
 const additionalPackages = await installLocalHost(runtimeProduct);
+console.info(
+  'Excluded dependency development files:',
+  await trimPackagedDependencies(join(runtimeProduct, 'node_modules')),
+);
 await auditDistribution(runtimeProduct, { additionalPackages, excludeOfflineEmbedding: true });
 run(node, [join(runtimeProduct, 'dist/desktop.js'), 'bundle', sourceConfig, resources]);
 const toolInfo = JSON.parse(await readFile(join(resources, 'build-info.json'), 'utf8'));

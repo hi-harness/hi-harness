@@ -794,6 +794,7 @@ export async function codexCliStatus(directory: string, runningPath: string) {
     runningPath,
     pendingPath: windows && restartRequired ? nextPath : undefined,
     accountManageable: settings.isolatedCodexHome === true,
+    preferLocalAccount: settings.reuseLocalCodexLogin === undefined,
     localAccountKey: local?.accountKey,
     accountChangePending: Boolean(
       await readLocalConfigText(join(directory, 'codex-account-change.json'), { optional: true }),

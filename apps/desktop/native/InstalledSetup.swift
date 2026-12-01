@@ -128,7 +128,7 @@ private struct InstalledSetupSave: Decodable {
         if let inspection { return try await inspection.value }
         let pending = Task { @MainActor [self] () throws -> [String: Any] in
             if let path = try await runtime.prepareCodexDistribution() { settings.codexPath = path }
-            if settings.codexPath.isEmpty, let found = await runtime.discoverCodex() { settings.codexPath = found }
+            if let found = await runtime.resolveCodexPath(settings.codexPath) { settings.codexPath = found }
             var status: [String: Any]
             do {
                 let isolated = settings.isolatedCodexHome == true
@@ -603,7 +603,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         window.onCheckCodexHealth = { [runtime] in try await runtime.runningCodexHealth() }
         window.onOnboardingCodexStatus = { [runtime] in
             let settings = try runtime.readSettings()
-            let path = runtime.activeCodexPath.isEmpty ? settings.codexPath : runtime.activeCodexPath
+            let active = try await runtime.checkedRuntimeCodexPath()
+            let path = active.isEmpty ? settings.codexPath : active
             let (issue, version, usingLocalAccount) = await runtime.inspectCodex(path, settings: settings)
             let state: String
             switch issue {
@@ -624,15 +625,17 @@ private func installedRuntimeMessage(_ error: Error) -> String {
                 if !runtime.usesManagedCodex { status["signedIn"] = issue == nil }
             }
             if usingLocalAccount { status["usingLocalAccount"] = true }
-            if state == "login", settings.isolatedCodexHome == true,
+            if version != nil, settings.isolatedCodexHome == true, !runtime.usesManagedCodex,
                let localAccountKey = try? await runtime.localCodexAccountKey() {
                 status["localAccountKey"] = localAccountKey
+                status["preferLocalAccount"] = settings.reuseLocalCodexLogin == nil
             }
             return status
         }
         window.onCheckCodexReady = { [runtime, weak window] in
             let settings = try runtime.readSettings()
-            let issue = await runtime.codexIssue(runtime.activeCodexPath, settings: settings)
+            let path = try await runtime.checkedRuntimeCodexPath()
+            let issue = await runtime.codexIssue(path, settings: settings)
             if let window, window.codexWarning != issue {
                 window.codexWarning = issue
                 window.publishCodexCliApplied()

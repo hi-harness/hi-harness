@@ -1497,6 +1497,11 @@ export const zhCN = {
   'settings.onboarding.activatingCodex': '正在启用 Codex…',
   'settings.onboarding.codexSignInFailed': 'ChatGPT 登录未完成，请重试。',
   'settings.onboarding.configure': '配置',
+  'settings.onboarding.downloadCodexHint': '未安装，请下载安装',
+  'settings.onboarding.usingLocalAccount': '当前已使用本机登录',
+  'settings.onboarding.otherAccountSignedIn': '已登录其他账号',
+  'settings.onboarding.signInOtherAccount': '使用其他账号登录',
+  'settings.onboarding.chooseCodexCli': '选择 Codex CLI',
   'settings.onboarding.connecting': '接入中…',
   'settings.onboarding.connect': '接入',
   'settings.onboarding.otherConnectedAgentsStayAvailable':
@@ -4246,6 +4251,11 @@ export const en = {
   'settings.onboarding.activatingCodex': 'Enabling Codex…',
   'settings.onboarding.codexSignInFailed': 'Could not sign in to ChatGPT. Try again.',
   'settings.onboarding.configure': 'Configure',
+  'settings.onboarding.downloadCodexHint': 'Download and install Codex CLI',
+  'settings.onboarding.usingLocalAccount': 'Using the local Codex account',
+  'settings.onboarding.otherAccountSignedIn': 'Signed in with another account',
+  'settings.onboarding.signInOtherAccount': 'Sign in with another account',
+  'settings.onboarding.chooseCodexCli': 'Choose Codex CLI',
   'settings.onboarding.connecting': 'Connecting…',
   'settings.onboarding.connect': 'Connect',
   'settings.onboarding.otherConnectedAgentsStayAvailable':
