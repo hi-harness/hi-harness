@@ -43,6 +43,7 @@ internal static class Program
             && Path.IsPathFullyQualified(petDirectory) && (tools.Length == 0 || (tools.Length == 2 && tools.All(Path.IsPathFullyQualified))))
             return new Application().Run(new DesktopWindow(profile, devPetAssets: petDirectory, devTools: tools));
         string? descriptor = null;
+        string? descriptorHash = null;
         JsonElement? connection = null;
         var profileId = WindowsEdition.Workspace;
         var localHost = File.Exists(Path.Combine(AppContext.BaseDirectory, "Resources", "installed-entry.mjs"));
@@ -61,8 +62,12 @@ internal static class Program
                 var bytes = File.ReadAllBytes(descriptor);
                 using var document = JsonDocument.Parse(bytes);
                 connection = document.RootElement.Clone();
-                profileId = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
-            } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) {
+                descriptorHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+                var fields = new[] { "url", "token", "agentId", "connectionId", "deviceId" }
+                    .Select(name => document.RootElement.TryGetProperty(name, out var field) ? field.GetString() : null)
+                    .ToArray();
+                profileId = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(fields)));
+            } catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException) {
                 if (File.Exists(recent) && File.ReadAllText(recent) == descriptor) File.Delete(recent);
                 System.Windows.MessageBox.Show("Could not read the Runtime connection file.");
                 return 1;
@@ -84,7 +89,7 @@ internal static class Program
         var installedData = PrivateStorage.PrepareWorkspace(profileId, installed: true);
         var log = new RuntimeLog(installedData);
         log.Event("desktop.starting");
-        try { return RunInstalled(installedData, log, address, pipe, activation, identity.User.Value, appIdentity, profileId, descriptor, connection); }
+        try { return RunInstalled(installedData, log, address, pipe, activation, identity.User.Value, appIdentity, profileId, descriptor, descriptorHash, connection); }
         catch (Exception error)
         {
             log.Event($"desktop.host_failed {error.GetType().Name} 0x{error.HResult:X8}");
@@ -92,10 +97,10 @@ internal static class Program
         }
     }
 
-    private static int RunInstalled(string data, RuntimeLog log, string? address, string pipe, EventWaitHandle activation, string userSid, string appIdentity, string profileId, string? descriptor, JsonElement? connection)
+    private static int RunInstalled(string data, RuntimeLog log, string? address, string pipe, EventWaitHandle activation, string userSid, string appIdentity, string profileId, string? descriptor, string? descriptorHash, JsonElement? connection)
     {
         using var installerQuit = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{appIdentity}.Quit." + userSid);
-        using var runtime = new InstalledRuntime(data, log, descriptor, profileId, connection);
+        using var runtime = new InstalledRuntime(data, log, descriptor, descriptorHash, connection);
         var app = new Application();
         var window = new DesktopWindow(profileId, runtime);
         using var stop = new CancellationTokenSource();

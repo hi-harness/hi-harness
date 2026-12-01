@@ -43,14 +43,14 @@ internal sealed partial class InstalledRuntime : IDisposable
     private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
 
     private readonly string? descriptor;
-    private readonly string profileId;
+    private readonly string? descriptorHash;
     internal bool OwnsLocalRuntime => descriptor == null;
     internal string? PairedDevice { get; private set; }
     internal string? PairedConnection { get; private set; }
-    internal InstalledRuntime(string data, RuntimeLog log, string? descriptor, string profileId, JsonElement? connection)
+    internal InstalledRuntime(string data, RuntimeLog log, string? descriptor, string? descriptorHash, JsonElement? connection)
     {
         this.descriptor = descriptor;
-        this.profileId = profileId;
+        this.descriptorHash = descriptorHash;
         if (connection is JsonElement selected) {
             if (selected.TryGetProperty("deviceId", out var device)) PairedDevice = device.GetString();
             if (selected.TryGetProperty("connectionId", out var binding)) PairedConnection = binding.GetString();
@@ -145,7 +145,7 @@ internal sealed partial class InstalledRuntime : IDisposable
         start.ArgumentList.Add(new Uri(Path.Combine(Resources, "worker-gate.mjs")).AbsoluteUri);
         var entryArgs = descriptor == null
             ? new[] { Path.Combine(Resources, "installed-entry.mjs"), Data, Resources, pipe }
-            : new[] { Path.Combine(Resources, "client-entry.mjs"), Data, pipe, descriptor, profileId };
+            : new[] { Path.Combine(Resources, "client-entry.mjs"), Data, pipe, descriptor, descriptorHash! };
         foreach (var arg in entryArgs)
             start.ArgumentList.Add(arg);
         service = Process.Start(start) ?? throw new IOException("runtime_start_failed");

@@ -1,5 +1,4 @@
 import { cp, mkdir, readFile, realpath, symlink } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { build } from 'esbuild';
 import { distributionRoot } from '../dev/distribution.mjs';
@@ -18,12 +17,10 @@ export async function installLocalHost(product) {
   // Both processes use the production libraries already selected for this Runtime.
   if (dirname(dirname(runtime)) !== modules)
     await symlink(relative(host, dirname(dirname(runtime))), join(host, 'node_modules'));
-  const entries = [join(distributionRoot, 'src/desktop.ts')];
-  const worker = join(distributionRoot, 'src/monitoring-worker.ts');
-  if (existsSync(worker)) entries.push(worker);
   await build({
-    entryPoints: entries,
+    entryPoints: [join(distributionRoot, 'src/desktop.ts')],
     bundle: true,
+    splitting: true,
     format: 'esm',
     platform: 'node',
     packages: 'external',

@@ -35,28 +35,23 @@ import {
   type DesktopStatus,
 } from './native-channels.js';
 
-type ConnectorCliStatus =
-  | { state: 'notInstalled' | 'unknown' }
-  | { state: 'installed'; version?: string; login?: 'signedIn' | 'signedOut' | 'account' };
+import type { CliState } from '../setup-api.js';
 
 export function useConnectorCliStatus(connectionScope: string | undefined) {
-  const [status, setStatus] = useState<ConnectorCliStatus>();
+  const [status, setStatus] = useState<CliState['status']>();
   const [check, setCheck] = useState(0);
   useEffect(() => {
     let active = true;
     setStatus(undefined);
-    const pluginId = presentation?.workbenchPluginId;
-    if (!pluginId || !connectionScope) return;
-    void client
-      .pluginRequest(pluginId, 'POST', '/connector-cli-status', { refresh: check > 0 })
-      .then(
-        (result) => {
-          if (active) setStatus(result as ConnectorCliStatus);
-        },
-        () => {
-          if (active) setStatus({ state: 'unknown' });
-        },
-      );
+    if (!presentation?.readCliStatus || !connectionScope) return;
+    void presentation.readCliStatus(client, check > 0).then(
+      (result) => {
+        if (active) setStatus(result);
+      },
+      () => {
+        if (active) setStatus({ state: 'unknown' });
+      },
+    );
     return () => {
       active = false;
     };

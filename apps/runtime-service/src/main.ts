@@ -1,7 +1,7 @@
 import { once } from 'node:events';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createLogger } from '@hh/observability';
+import { configureLogging, createLogger } from '@hh/observability';
 import { z } from 'zod';
 import { startRuntimeService } from './bootstrap/application.js';
 import { readConfigurationFile, resolveConfiguration } from './bootstrap/config.js';
@@ -31,6 +31,12 @@ async function main(
   accountEmbedding?: Parameters<typeof runtimeMemoryConfiguration>[2],
 ) {
   const supervised = process.argv[2] === '--supervised';
+  if (supervised) {
+    configureLogging({ sink: (line) => void process.stderr.write(line + '\n') });
+    process.on('uncaughtExceptionMonitor', (error) =>
+      log.error('runtime.uncaught_exception', { error }),
+    );
+  }
   let launch: RuntimeLaunchInput | undefined;
   let stopping = false;
   let service: RuntimeServiceHandle | undefined;
@@ -144,7 +150,7 @@ async function main(
   }
   try {
     // The same installation configuration selects providers regardless of who launched the CLI.
-    if (file.startup?.manageEmbedding && file.memory && file.memory.enabled !== false)
+    if (file.startup?.manageEmbedding)
       embedding = await runtimeMemoryConfiguration(file.memory, directory, accountEmbedding, () => {
         void restartWhenIdle(embeddingRestartExitCode).catch(() =>
           log.warn('runtime.embedding_restart_failed'),

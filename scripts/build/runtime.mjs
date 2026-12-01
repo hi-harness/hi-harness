@@ -177,7 +177,7 @@ try {
   if (process.platform === 'win32')
     await writeFile(
       join(product, 'hh-runtime.cmd'),
-      '@echo off\r\n"%~dp0bin\\node.exe" "%~dp0app\\dist\\runtime.js" %*\r\n',
+      '@echo off\r\n:run\r\n"%~dp0bin\\node.exe" "%~dp0app\\dist\\runtime.js" %*\r\nif "%errorlevel%"=="76" goto run\r\nif "%errorlevel%"=="77" goto run\r\nexit /b %errorlevel%\r\n',
     );
   else
     await writeFile(
