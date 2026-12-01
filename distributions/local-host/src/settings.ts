@@ -11,7 +11,8 @@ import {
   writePrivateTextFile,
 } from '@hh/fs';
 import { readLocalCodexLogin, type SecretStore } from '@hh/credentials';
-import { installedPlugins, type HhConfigFile } from '@hh/runtime-service';
+import type { HhConfigFile } from '@hh/runtime-service';
+import { installedPlugins } from '@hh/runtime-service/launch-control';
 import { desktopDecisionSchema, decisionProviderSettings, readDesktopDefaults } from './bundle.js';
 
 const text = z
@@ -87,6 +88,13 @@ export async function prepareDesktop(
   if (config === undefined) {
     const initialConfig: HhConfigFile = {
       version: 1,
+      memory: { enabled: true },
+      startup: {
+        manageEmbedding: true,
+        backgroundSubagentRecovery: true,
+        deferEventQueueIndexes: true,
+        ignoreUnknownIngestionChannels: true,
+      },
       gateway: { host: '127.0.0.1', port: 0, allowedOrigins: [] },
       storage: { dataRoot: 'data' },
       accounts: [
@@ -108,6 +116,16 @@ export async function prepareDesktop(
       config.decision = updated;
       await writeJson(configFile, config);
     }
+  }
+  if (config && (config.memory === undefined || config.startup === undefined)) {
+    config.memory ??= { enabled: true };
+    config.startup ??= {
+      manageEmbedding: true,
+      backgroundSubagentRecovery: true,
+      deferEventQueueIndexes: true,
+      ignoreUnknownIngestionChannels: true,
+    };
+    await writeJson(configFile, config);
   }
   const ingestionFile = join(directory, 'ingestion.json');
   const ingestion = z
@@ -337,6 +355,7 @@ export async function writeLaunchConfiguration(
         ? [
             {
               profileId: 'codex',
+              requireConnection: true,
               kind: 'codex',
               command: codexPath,
               cwd: join(directory, 'runtime-workspace'),

@@ -13,7 +13,6 @@
     "dist"
   ],
   "dependencies": {
-    "@hh/desktop": "workspace:*",
     "@hh/runtime-service": "workspace:*",
     "@hh/plugin-agent-define-local": "workspace:*",
     "@hh/decision-llm": "workspace:*",
@@ -21,10 +20,6 @@
     "@hh/channel-macos-notifications": "workspace:*",
     "@hh/channel-gmail": "workspace:*",
     "@hh/plugin-devtools": "workspace:*",
-    "@hh/pet-blue-cat": "workspace:*",
-    "@hh/pet-classic": "workspace:*",
-    "@hh/pet-fox-homie": "workspace:*",
-    "@hh/pet-xiaohai": "workspace:*",
     "@hh/decision-openai": "workspace:*",
     "@hh/channel-feishu": "workspace:*",
     "@hh/channel-dingtalk": "workspace:*",
@@ -32,5 +27,13 @@
   },
   "hhWindowsBuild": {
     "artifactPrefix": "HH-Public"
+  },
+  "devDependencies": {
+    "@hh/desktop": "workspace:*",
+    "@hh/pet-blue-cat": "workspace:*",
+    "@hh/pet-classic": "workspace:*",
+    "@hh/pet-fox-homie": "workspace:*",
+    "@hh/pet-xiaohai": "workspace:*",
+    "@hh/local-runtime-host": "workspace:*"
   }
 }

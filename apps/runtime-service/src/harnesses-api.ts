@@ -27,6 +27,7 @@ export interface RuntimeProfileConfiguration
     | 'desktopDefaultConnection'
     | 'boundToolOrigin'
   > {
+  requireConnection?: boolean;
   driver:
     | {
         /** Adapter supplied by trusted application composition. */
@@ -46,7 +47,6 @@ export interface RuntimeProfileConfiguration
 }
 export interface RuntimeHarnessOptions extends RuntimeHostOptions {
   profiles: readonly RuntimeProfileConfiguration[];
-  desktopDefaultCodex?: boolean;
   shellEnvironment?: (context: RequestContext) => ShellEnvironment;
   completeInference(
     harness: Harness,

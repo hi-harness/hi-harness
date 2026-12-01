@@ -285,3 +285,16 @@ export function runtimeSessionConfigurationKey(
     ...(value?.permission ? [value.permission] : []),
   ]);
 }
+
+export type CodexCliAvailability = 'available' | 'unavailable' | 'unknown';
+export type CodexLoginStatus =
+  | 'chatgpt'
+  | 'accessToken'
+  | 'personalAccessToken'
+  | 'workloadIdentity'
+  | 'bedrockApiKey'
+  | 'bedrockAwsKeys'
+  | 'localChatgpt'
+  | 'apiKey'
+  | 'signedOut'
+  | 'unknown';

@@ -14,8 +14,9 @@ import {
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { build } from 'esbuild';
+import { buildBridge } from './windows-desktop.mjs';
 import { auditBundleCredentials } from './audit-bundle-credentials.mjs';
+import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
 import { pathToFileURL } from 'node:url';
 import { desktopConfigRoot, distribution, distributionRoot } from '../dev/distribution.mjs';
@@ -99,90 +100,14 @@ if (
   throw new Error(
     'The versioned output already exists. Choose a new Windows version or wrap the signed MSIX with Packaging/Setup/New-Setup.ps1.',
   );
-run(process.execPath, [pnpm, 'clean']);
-run(process.execPath, [pnpm, 'build']);
-run('dotnet', [
-  'publish',
-  join(windows, 'HH.Desktop.Windows'),
-  ...(existsSync(join(distributionRoot, 'windows/WindowsEdition.cs'))
-    ? ['-p:HHWindowsEditionFile=' + join(distributionRoot, 'windows/WindowsEdition.cs')]
-    : []),
-  '-c',
-  'Release',
-  '-r',
-  'win-x64',
-  '--self-contained',
-  'true',
-  '-o',
-  payload,
-]);
-await mkdir(dirname(node), { recursive: true });
-await copyFile(process.execPath, node);
-await copyFile(join(dirname(process.execPath), 'LICENSE'), join(resources, 'Node-LICENSE.txt'));
-await copyFile(join(windows, 'pet-sheet.mjs'), join(resources, 'pet-sheet.mjs'));
-await copyFile(releaseFile, join(resources, 'release-config.json'));
-await copyFile(
-  join(root, 'apps/desktop/dev/windows-worker-gate.mjs'),
-  join(resources, 'worker-gate.mjs'),
-);
-await build({
-  entryPoints: [join(windows, 'installed-entry.mjs')],
-  outfile: join(resources, 'installed-entry.mjs'),
-  platform: 'node',
-  target: 'node22',
-  format: 'esm',
-  bundle: true,
-  banner: {
-    js: "import {createRequire} from 'node:module'; const require = createRequire(import.meta.url);",
-  },
-  // ws works with its built-in JS implementation.
-  define: { 'process.env.WS_NO_BUFFER_UTIL': '"1"', 'process.env.WS_NO_UTF_8_VALIDATE': '"1"' },
-});
-const adapterDirectory = join(stage, 'harness-adapter');
-run(process.execPath, [
-  join(root, 'scripts/build/harness-adapter.mjs'),
-  '--output',
-  adapterDirectory,
-]);
-run(process.execPath, [
-  pnpm,
-  '--dir',
-  adapterDirectory,
-  '--config.node-linker=hoisted',
-  '--config.package-import-method=copy',
-  'install',
-  '--prod',
-  '--ignore-workspace',
-  '--ignore-scripts',
-]);
-run(process.execPath, [
-  pnpm,
-  '--filter',
-  distribution.package,
-  '--config.inject-workspace-packages=true',
-  '--config.node-linker=hoisted',
-  '--config.package-import-method=copy',
-  'deploy',
-  '--prod',
-  app,
-]);
-const packagedAdapter = join(app, 'node_modules/@hh/harness-adapter');
-await rm(packagedAdapter, { recursive: true });
-await rename(adapterDirectory, packagedAdapter);
-await rm(join(packagedAdapter, 'pnpm-lock.yaml'), { force: true });
-await rm(join(packagedAdapter, 'node_modules/.modules.yaml'), { force: true });
-await rm(join(packagedAdapter, 'node_modules/.pnpm/lock.yaml'), { force: true });
-// deploy uses absolute file: resolutions during installation. Ship only the product manifest.
-await copyFile(join(distributionRoot, 'package.json'), join(app, 'package.json'));
-for (const metadata of [
-  'pnpm-lock.yaml',
-  'node_modules/.pnpm/lock.yaml',
-  'node_modules/.modules.yaml',
-  'node_modules/.pnpm-workspace-state-v1.json',
-])
-  await rm(join(app, metadata), { force: true });
+run(process.execPath, ['scripts/build/desktop.mjs', payload]);
+await rm(join(payload, '.hh-desktop-product'));
+run(process.execPath, ['scripts/build/runtime.mjs', app]);
+run(process.execPath, [pnpm, 'exec', 'tsc', '-b', 'distributions/local-host']);
+const additionalPackages = await installLocalHost(app);
+await rm(join(app, '.hh-runtime-product'));
+await buildBridge('installed-entry', resources);
 await editionTools?.configureDeployment(app, release.version);
-await rename(join(app, 'node_modules/@hh/desktop/dist/web'), join(resources, 'web'));
 const buildInfo = JSON.parse(await readFile(join(resources, 'web/build-info.json'), 'utf8'));
 await writeFile(
   join(resources, 'build-info.json'),
@@ -198,11 +123,7 @@ run(
   ],
   stage,
 );
-run(process.execPath, [
-  join(root, 'apps/runtime-service/scripts/build-plugins.mjs'),
-  join(resources, 'harness-plugins'),
-  '--entries-only',
-]);
+await rename(join(app, 'harness-plugins'), join(resources, 'harness-plugins'));
 await editionTools?.bundleTools({ root, resources, node: process.execPath });
 // Check the real Windows native modules with the embedded Node before packaging.
 run(
@@ -215,8 +136,7 @@ run(
   app,
 );
 run(node, ['-e', "require('node:sqlite')"], app);
-const buildDependencies = createRequire(join(root, 'packages/memory/package.json'));
-const sharp = createRequire(buildDependencies.resolve('@huggingface/transformers'))('sharp');
+const sharp = createRequire(join(resources, 'pet-tools/package.json'))('sharp');
 const assets = join(payload, 'Assets');
 await mkdir(assets);
 for (const [name, size] of [
@@ -270,7 +190,7 @@ run('makepri.exe', [
   join(stage, 'resources.pri'),
 ]);
 await rename(join(stage, 'resources.pri'), join(payload, 'resources.pri'));
-console.info(await auditDistribution(app));
+console.info(await auditDistribution(app, { additionalPackages }));
 async function rejectLinks(dir) {
   for (const item of await readdir(dir, { withFileTypes: true })) {
     const file = join(dir, item.name);

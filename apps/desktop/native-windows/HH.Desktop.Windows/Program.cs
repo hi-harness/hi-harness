@@ -42,21 +42,49 @@ internal static class Program
         if (args is ["--dev-server", var profile, var petDirectory, .. var tools] && Regex.IsMatch(profile, @"\A[0-9a-f]{64}\z")
             && Path.IsPathFullyQualified(petDirectory) && (tools.Length == 0 || (tools.Length == 2 && tools.All(Path.IsPathFullyQualified))))
             return new Application().Run(new DesktopWindow(profile, devPetAssets: petDirectory, devTools: tools));
+        string? descriptor = null;
+        JsonElement? connection = null;
+        var profileId = WindowsEdition.Workspace;
+        var localHost = File.Exists(Path.Combine(AppContext.BaseDirectory, "Resources", "installed-entry.mjs"));
+        if (args is ["--connection", _] || !localHost) {
+            var preferences = PrivateStorage.PrepareWorkspace("desktop-connections", installed: true);
+            var recent = Path.Combine(preferences, "last-connection");
+            descriptor = args is ["--connection", var explicitFile] ? Path.GetFullPath(explicitFile)
+                : File.Exists(recent) ? File.ReadAllText(recent) : null;
+            if (descriptor == null || !File.Exists(descriptor)) {
+                var picker = new Microsoft.Win32.OpenFileDialog { Filter = "Runtime connection (*.json)|*.json" };
+                if (picker.ShowDialog() != true) return 0;
+                descriptor = picker.FileName;
+            }
+            try {
+                if (new FileInfo(descriptor).Length > 65536) throw new InvalidDataException();
+                var bytes = File.ReadAllBytes(descriptor);
+                using var document = JsonDocument.Parse(bytes);
+                connection = document.RootElement.Clone();
+                profileId = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+            } catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) {
+                if (File.Exists(recent) && File.ReadAllText(recent) == descriptor) File.Delete(recent);
+                System.Windows.MessageBox.Show("Could not read the Runtime connection file.");
+                return 1;
+            }
+            if (args is ["--connection", _]) args = [];
+        }
         string? address = args is [var uri] ? uri : null;
         if (args.Length > 1 || (address != null && WindowsLink.Parse(address) == null)) return 2;
         using var identity = WindowsIdentity.GetCurrent();
+        var appIdentity = WindowsEdition.Identity + (descriptor == null ? "" : ".Client." + profileId);
         using var activation = new EventWaitHandle(false, EventResetMode.AutoReset,
-            $@"Local\{WindowsEdition.Identity}." + identity.User!.Value, out var first);
-        var pipe = WindowsEdition.Identity + ".Links." + identity.User.Value;
+            $@"Local\{appIdentity}." + identity.User!.Value, out var first);
+        var pipe = appIdentity + ".Links." + identity.User.Value;
         if (!first) {
             if (address == null) activation.Set();
             else try { WindowsLink.Forward(pipe, address); } catch (Exception e) when (e is IOException or TimeoutException) { return 1; }
             return 0;
         }
-        var installedData = PrivateStorage.PrepareWorkspace(WindowsEdition.Workspace, installed: true);
+        var installedData = PrivateStorage.PrepareWorkspace(profileId, installed: true);
         var log = new RuntimeLog(installedData);
         log.Event("desktop.starting");
-        try { return RunInstalled(installedData, log, address, pipe, activation, identity.User.Value); }
+        try { return RunInstalled(installedData, log, address, pipe, activation, identity.User.Value, appIdentity, profileId, descriptor, connection); }
         catch (Exception error)
         {
             log.Event($"desktop.host_failed {error.GetType().Name} 0x{error.HResult:X8}");
@@ -64,12 +92,12 @@ internal static class Program
         }
     }
 
-    private static int RunInstalled(string data, RuntimeLog log, string? address, string pipe, EventWaitHandle activation, string userSid)
+    private static int RunInstalled(string data, RuntimeLog log, string? address, string pipe, EventWaitHandle activation, string userSid, string appIdentity, string profileId, string? descriptor, JsonElement? connection)
     {
-        using var installerQuit = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{WindowsEdition.Identity}.Quit." + userSid);
-        using var runtime = new InstalledRuntime(data, log);
+        using var installerQuit = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{appIdentity}.Quit." + userSid);
+        using var runtime = new InstalledRuntime(data, log, descriptor, profileId, connection);
         var app = new Application();
-        var window = new DesktopWindow(WindowsEdition.Workspace, runtime);
+        var window = new DesktopWindow(profileId, runtime);
         using var stop = new CancellationTokenSource();
         if (address != null) window.QueueLink(WindowsLink.Parse(address)!);
         var listener = WindowsLink.Listen(pipe, link => window.Dispatcher.BeginInvoke(() => window.QueueLink(link)), stop.Token);
@@ -247,13 +275,13 @@ internal sealed class DesktopWindow : Window
         petData = runtime?.Data ?? PrivateStorage.PrepareWorkspace(profile);
         petAssets = runtime == null ? devPetAssets! : Path.Combine(runtime.Resources, "web", "hh-default-pet");
         entry = runtime == null ? new Uri("http://127.0.0.1:4318/") : InstalledRuntime.Origin;
-        if (runtime != null) {
+        if (runtime?.OwnsLocalRuntime == true) {
             Codex = new WindowsCodex(runtime.Data, runtime.Resources, Path.Combine(runtime.Resources, "bin", "node.exe"),
                 Path.Combine(runtime.Resources, "app", "dist", "desktop.js"), runtime.RequireIdentity, runtime.ApplyCodex);
             runtime.ScopeChanged += Codex.Reset;
             runtime.CodexReady += NotifyCodexReady;
             runtime.EmbeddingReady += NotifyEmbeddingReady;
-        } else {
+        } else if (runtime == null) {
             devHttp = new(new SocketsHttpHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false });
             if (devTools is [var node, var hostEntry])
                 Codex = new WindowsCodex(petData, Path.Combine(petData, "resources"), node, hostEntry, RequireDevIdentity);
@@ -313,7 +341,7 @@ internal sealed class DesktopWindow : Window
                 if (closed) return;
                 _ = ObserveInstalledRuntime();
                 runtime.ScopeChanged += ClearHiddenDraft;
-                notifications = new WindowsNotifications(runtime, this);
+                if (runtime.PairedDevice != null) notifications = new WindowsNotifications(runtime, this);
             }
             Pets = new WindowsPets(runtime, this, petData, petAssets);
             Pets.SelectionChanged += identity => PetCore?.PostWebMessageAsJson(JsonSerializer.Serialize(new { petChanged = identity }));

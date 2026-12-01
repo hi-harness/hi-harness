@@ -150,7 +150,7 @@ import Foundation
                 guard SHA256.hash(data: try Data(contentsOf: archive, options: .mappedIfSafe)).map({ String(format: "%02x", $0) }).joined() == checksum else {
                     throw BridgeError(code: "dingtalk_install_failed")
                 }
-                let extract = try await BundledRuntime.command("/usr/bin/tar", ["-xzf", archive.path, "-C", staging.path, "./dws"], env: env, cancellable: true)
+                let extract = try await DesktopCommand.command("/usr/bin/tar", ["-xzf", archive.path, "-C", staging.path, "./dws"], env: env, cancellable: true)
                 try Task.checkCancellation()
                 guard extract.code == 0 else { throw BridgeError(code: "dingtalk_install_failed") }
                 try files.moveItem(at: staging.appendingPathComponent("dws"), to: target)

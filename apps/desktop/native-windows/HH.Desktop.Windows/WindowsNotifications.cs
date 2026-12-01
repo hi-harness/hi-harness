@@ -69,8 +69,7 @@ internal sealed class WindowsNotifications : IDisposable
         this.runtime = runtime;
         this.owner = owner;
         dispatcher = owner.Dispatcher;
-        using var config = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(runtime.Data, "ingestion.json")));
-        device = config.RootElement.GetProperty("windows").GetProperty("deviceId").GetString()!;
+        device = runtime.PairedDevice ?? throw new InvalidOperationException("notification_device_required");
         runtime.ScopeChanged += Reset;
         timer.Tick += (_, _) => Tick();
         timer.Start();
@@ -149,8 +148,8 @@ internal sealed class WindowsNotifications : IDisposable
         if (subscribed) { listener!.NotificationChanged -= Changed; subscribed = false; }
     }
 
-    private static bool IsConnected(JsonElement catalog) => catalog.EnumerateArray().Any(c =>
-        c.GetProperty("connectionId").GetString() == "windows-local" && c.GetProperty("state").GetString() == "connected");
+    private bool IsConnected(JsonElement catalog) => catalog.EnumerateArray().Any(c =>
+        c.GetProperty("connectionId").GetString() == runtime.PairedConnection && c.GetProperty("state").GetString() == "connected");
 
     private async void Tick()
     {

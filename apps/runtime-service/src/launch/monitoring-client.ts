@@ -1,6 +1,6 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import type { RequestContext, RuntimeEvent } from '@hh/contracts';
-import type { RuntimeServiceDependencies } from '@hh/runtime-service';
+import type { RuntimeServiceDependencies } from '../api.js';
 
 // Never await the monitoring process.
 let outstanding = 0;

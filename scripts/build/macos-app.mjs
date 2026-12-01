@@ -21,6 +21,7 @@ import { auditDistribution } from './audit-distribution.mjs';
 import { auditBundleCredentials } from './audit-bundle-credentials.mjs';
 import { root } from '../dev/workspaces.mjs';
 import { dedupePackagedResources } from './dedupe-packaged-resources.mjs';
+import { installLocalHost } from './local-host.mjs';
 import { signMacOSCode } from './macos-sign.mjs';
 import { nativeBuild } from './macos-distribution.mjs';
 
@@ -131,59 +132,30 @@ const stage = await mkdtemp(join(buildRoot, 'build-'));
 const app = join(stage, appName + '.app');
 const contents = join(app, 'Contents');
 const resources = join(contents, 'Resources');
-run('pnpm', ['clean']);
-run('pnpm', ['build'], { env: { ...process.env, HH_PACKAGED_DESKTOP_VERSION: displayVersion } });
-run(process.execPath, [join(root, 'scripts/build/macos-collector.mjs'), app, '-', '--development']);
+run(process.execPath, ['scripts/build/desktop.mjs', app, '-', '--with-local-host'], {
+  env: { ...process.env, HH_PACKAGED_DESKTOP_VERSION: displayVersion },
+});
+const runtimeProduct = join(resources, 'app');
+run(process.execPath, ['scripts/build/runtime.mjs', runtimeProduct]);
+run('pnpm', ['exec', 'tsc', '-b', 'distributions/local-host']);
+const additionalPackages = await installLocalHost(runtimeProduct);
+await symlink('app/harness-plugins', join(resources, 'harness-plugins'));
 await writeFile(
   join(resources, 'release-config.json'),
   JSON.stringify(releaseConfig, null, 2) + '\n',
 );
-run(process.execPath, [
-  join(root, 'apps/runtime-service/scripts/build-plugins.mjs'),
-  join(resources, 'harness-plugins'),
-  '--entries-only',
-]);
-run(process.execPath, [
-  join(distributionRoot, 'dist/desktop.js'),
-  'bundle',
-  sourceConfig,
-  resources,
-]);
+run(node, [join(runtimeProduct, 'dist/desktop.js'), 'bundle', sourceConfig, resources]);
 await mkdir(join(resources, 'bin'), { recursive: true });
 await cp(node, join(resources, 'bin/node'));
 const toolInfo = await nativeBuild?.bundleTools({ root, resources, node });
 await writeFile(join(resources, 'Node-LICENSE.txt'), license);
-// Deploy the same selected SDK that a standalone consumer would install.
-const adapterDirectory = join(stage, 'harness-adapter');
-run(node, ['scripts/build/harness-adapter.mjs', '--output', adapterDirectory]);
-run(
-  'pnpm',
-  [
-    '--filter',
-    distribution.package,
-    'deploy',
-    '--prod',
-    '--legacy',
-    '--config.pnpmfile=scripts/build/deploy-adapter.cjs',
-    // Keep identical files shared across pnpm peer variants in the production deployment.
-    '--config.package-import-method=hardlink',
-    join(resources, 'app'),
-  ],
-  { env: { ...process.env, HH_DEPLOY_ADAPTER_DIRECTORY: adapterDirectory } },
-);
-// Copy into a private tree before signing, retaining only hard links within the bundle.
-const deployedSnapshot = join(stage, 'production-app');
-run('/usr/bin/ditto', [join(resources, 'app'), deployedSnapshot]);
-await rm(join(resources, 'app'), { recursive: true });
-await rename(deployedSnapshot, join(resources, 'app'));
-// Legacy deploy leaves the deploying package's self-link pointing at the checkout.
-// Redirect only that known link; the audit below rejects every other escaping link.
-const selfLink = join(resources, 'app/node_modules/.pnpm/node_modules', distribution.package);
-if (!(await lstat(selfLink)).isSymbolicLink()) throw new Error('Unexpected distribution self-link');
-await unlink(selfLink);
-await symlink(relative(dirname(selfLink), join(resources, 'app')), selfLink);
 await nativeBuild?.configureDeployment(join(resources, 'app'), version);
-console.info(await auditDistribution(join(resources, 'app'), { excludeOfflineEmbedding: true }));
+console.info(
+  await auditDistribution(join(resources, 'app'), {
+    excludeOfflineEmbedding: true,
+    additionalPackages,
+  }),
+);
 
 await writeFile(
   join(contents, 'Info.plist'),

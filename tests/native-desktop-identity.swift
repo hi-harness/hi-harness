@@ -13,6 +13,13 @@ struct BridgeError: Error { let code: String }
         let serviceURL = "http://127.0.0.1:1/identity-fixture-" + UUID().uuidString
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("hh-identity-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
+        let descriptor = RuntimeConnection(url: serviceURL, token: "account-a", agentId: "default")
+        var otherAccount = RuntimeConnection(url: serviceURL, token: "account-b", agentId: "default")
+        let firstConnection = descriptor.directories(in: directory)
+        let second = otherAccount.directories(in: directory)
+        precondition(firstConnection.endpoint == second.endpoint && firstConnection.local != second.local)
+        otherAccount.connectionId = "another-device"
+        precondition(firstConnection.endpoint != otherAccount.directories(in: directory).endpoint)
         let queue = directory.appendingPathComponent("queue.sqlite").path
         let config = CollectorConfig(url: serviceURL, token: "synthetic-local-token", agentId: "default", queuePath: queue)
         let installedInitial = try DesktopIdentity(config: config, requiresLogin: true).current()

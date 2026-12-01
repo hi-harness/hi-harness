@@ -41,7 +41,6 @@ import { GoalActions, GoalPage, goalStatus } from './goal-page.js';
 import { PartnerArchive } from './partner-archive.js';
 import { OutputRulesSettings } from './output-rules-settings.js';
 import { MemorySettingsPage } from './memory-settings.js';
-import { editGoalDraft } from '@hh/prompts/goal-drafts';
 import { useGoalPages, useGoalVersions } from './goal-pages.js';
 import { client } from './chat-client.js';
 import type {
@@ -1016,7 +1015,12 @@ function PersonalAgentApp({
         busy={goalUpdating}
         onOpenChat={() => openGoalChat(goal)}
         {...(inDetail && { onManage: () => setGoalManaging(true) })}
-        onEdit={() => composeMainDraft(editGoalDraft(goal))}
+        onEdit={() => {
+          void client.goalDraft(goal.goalId).then(
+            (draft) => composeMainDraft(draft.text),
+            () => setGoalActionError(t('settings.App.couldNotLoadGoalDetails')),
+          );
+        }}
         onToggle={() => void updateGoalState(goal, goal.state === 'paused' ? 'active' : 'paused')}
         onEnd={() => setEndingGoalId(goal.goalId)}
       />

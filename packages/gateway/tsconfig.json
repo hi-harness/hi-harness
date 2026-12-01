@@ -54,6 +54,9 @@
     },
     {
       "path": "../diagnostics"
+    },
+    {
+      "path": "../fs"
     }
   ]
 }
