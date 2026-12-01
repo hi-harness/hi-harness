@@ -7,7 +7,7 @@ struct CollectorConfig: Decodable {
     let url: String; let token: String; let connectionId: String; let deviceId: String
     let queuePath: String; let statusPath: String; let controlPath: String
     var portableCollectorRoot: String? = nil
-    var dingtalkDirectory: String? = nil
+    var channelDirectories: [String:String]? = nil
     let verification: Bool?
     let agentId: String?
     var devCodexIsolation: DevCodexIsolation? = nil

@@ -201,6 +201,19 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
                     }
                 }
             } else body = await response.Content.ReadAsByteArrayAsync(lifetime.Token);
+            // Open only an authorization URL issued by the authenticated local service.
+            if (response.IsSuccessStatusCode && request.Method == HttpMethod.Post &&
+                Regex.IsMatch(path, @"^/hh-api/v1/connections/[a-zA-Z0-9_-]+/start$")) {
+                using var reply = JsonDocument.Parse(body);
+                if (reply.RootElement.TryGetProperty("flow", out var flow) &&
+                    flow.TryGetProperty("hosted", out var hosted) && hosted.ValueKind == JsonValueKind.True) {
+                    await runtime.RequireIdentity(request.Headers.GetValues("x-hh-identity").Single(), lifetime.Token);
+                    if (!Uri.TryCreate(flow.GetProperty("authorizationUrl").GetString(), UriKind.Absolute, out var urlToOpen) ||
+                        urlToOpen.Scheme != "https" || !urlToOpen.IsDefaultPort || urlToOpen.UserInfo.Length != 0)
+                        throw new InvalidDataException();
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(urlToOpen.AbsoluteUri) { UseShellExecute = true });
+                }
+            }
             var content = new MemoryStream(body);
             var typeHeader = progressRequest != 0 ? "application/json" : response.Content.Headers.ContentType?.ToString() ?? "application/json";
             var headers = "Content-Type: " + typeHeader +

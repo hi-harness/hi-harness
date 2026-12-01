@@ -23,6 +23,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@cfworker/json-schema": "4.1.7",
     "@hh/prompts": "workspace:*",
     "@hh/plugin-sdk": "workspace:*",
     "@hh/client-sdk": "workspace:*",

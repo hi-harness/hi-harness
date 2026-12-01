@@ -6,7 +6,9 @@ const groups = {
   calendar: ['日历', 'Calendar'],
   doc: ['云文档', 'Documents'],
 };
+import { accountsPanel } from './accounts.js';
 export function mount(element, context) {
+  if (context.contributionId === 'accounts') return accountsPanel(element, context);
   const section = context.contributionId;
   const en = context.locale === 'en';
   const local = (zh, eng) => (en ? eng : zh);
@@ -109,7 +111,7 @@ export function mount(element, context) {
   function draw(data) {
     for (const { group, options } of data.groups) {
       const fieldset = document.createElement('fieldset');
-      fieldset.className = 'dingtalk-options';
+      fieldset.className = 'channel-option-group';
       const title = document.createElement('legend');
       title.textContent = groups[group][en ? 1 : 0];
       fieldset.append(title);

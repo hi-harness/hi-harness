@@ -123,6 +123,7 @@ const schema = z.strictObject({
           /** Asset root relative to the resolved server module, not the current working directory. */
           assets: z.string().optional(),
           configurationKey: id.optional(),
+          configurationOptional: z.literal(true).optional(),
           desktopSetup: z.literal(true).optional(),
           desktopDecision: z
             .strictObject({
@@ -366,6 +367,7 @@ export async function loadInstalledPlugins(
       family('channel').map((entry) => ({
         id: entry.configurationKey ?? entry.manifest.id,
         pluginId: entry.manifest.id,
+        ...(entry.configurationOptional ? { configurationOptional: true as const } : {}),
         ...(entry.desktopSetup
           ? {
               desktop: {
@@ -393,7 +395,7 @@ export async function loadInstalledPlugins(
             context,
           );
           try {
-            verify(entry.manifest, deployment.registration.plugin.manifest);
+            verify(entry.manifest, deployment.manifest);
           } catch (error) {
             await deployment.close();
             throw error;

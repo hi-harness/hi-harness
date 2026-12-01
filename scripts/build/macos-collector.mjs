@@ -1,10 +1,15 @@
-import { mkdir, mkdtemp, writeFile, access, cp, rm, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile, access, cp, rm } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { resolve, join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { root } from '../dev/workspaces.mjs';
 import { distribution } from '../dev/distribution.mjs';
-import { macOSAppIdentity, nativeBuild, editionSource } from './macos-distribution.mjs';
+import {
+  macOSAppIdentity,
+  nativeBuild,
+  editionSource,
+  nativeChannels,
+} from './macos-distribution.mjs';
 
 const [destination, identity, mode, devMode, webDirectory] = process.argv.slice(2);
 const web = resolve(webDirectory ?? join(root, 'apps/desktop/dist/web'));
@@ -112,7 +117,6 @@ const sources = [
   'apps/desktop/native/BundledRuntime.swift',
   'apps/desktop/native/RuntimeLog.swift',
   'apps/desktop/native/DesktopStorage.swift',
-  'apps/desktop/native/DingTalkConnector.swift',
   'apps/desktop/native/InstalledSetup.swift',
   'apps/desktop/native/DesktopUpdates.swift',
   'apps/desktop/native/EgoLiteInstaller.swift',
@@ -123,27 +127,45 @@ const sources = [
       !['BundledRuntime.swift', 'InstalledSetup.swift'].some((name) => file.endsWith('/' + name)),
   )
   .map((file) => join(root, file));
-sources.push(editionSource);
-for (const file of sources) await access(file);
-for (const [command, args] of [
-  [
-    'xcrun',
+const nativeRegistry = join(
+  await mkdtemp(join(tmpdir(), 'hh-channel-build-')),
+  'InstalledChannelActions.swift',
+);
+try {
+  await writeFile(
+    nativeRegistry,
+    `import Foundation
+typealias DesktopChannelAction = @MainActor (DesktopWindow, String, [String:Any]) async throws -> Any
+@MainActor func installedChannelActions(_ config: CollectorConfig) -> [String:DesktopChannelAction] {
+    [${nativeChannels.map((item) => JSON.stringify(item.id) + ': ' + item.factory + '(config)').join(', ') || ':'}]
+}
+`,
+  );
+  sources.push(editionSource, nativeRegistry, ...nativeChannels.map((item) => item.source));
+  for (const file of sources) await access(file);
+  for (const [command, args] of [
     [
-      'swiftc',
-      '-target',
-      process.arch === 'arm64' ? 'arm64-apple-macos14.0' : 'x86_64-apple-macos14.0',
-      ...(standalone ? ['-D', 'HH_STANDALONE_CLIENT'] : []),
-      ...(devServer ? ['-D', 'HH_DESKTOP_DEV', '-g', '-Onone'] : []),
-      ...sources,
-      '-o',
-      join(contents, 'MacOS/HHCollector'),
-      '-lsqlite3',
+      'xcrun',
+      [
+        'swiftc',
+        '-target',
+        process.arch === 'arm64' ? 'arm64-apple-macos14.0' : 'x86_64-apple-macos14.0',
+        ...(standalone ? ['-D', 'HH_STANDALONE_CLIENT'] : []),
+        ...(devServer ? ['-D', 'HH_DESKTOP_DEV', '-g', '-Onone'] : []),
+        ...sources,
+        '-o',
+        join(contents, 'MacOS/HHCollector'),
+        '-lsqlite3',
+      ],
     ],
-  ],
-  ['codesign', ['--force', '--options', 'runtime', '--sign', identity, app]],
-  ['codesign', ['--verify', '--strict', app]],
-]) {
-  const result = spawnSync(command, args, { stdio: 'inherit' });
-  if (result.status !== 0) process.exit(result.status ?? 1);
+    ['codesign', ['--force', '--options', 'runtime', '--sign', identity, app]],
+    ['codesign', ['--verify', '--strict', app]],
+  ]) {
+    const result = spawnSync(command, args, { stdio: 'inherit' });
+    if (result.status !== 0)
+      throw result.error ?? new Error(command + ' failed (' + result.status + ')');
+  }
+} finally {
+  await rm(dirname(nativeRegistry), { recursive: true, force: true });
 }
 console.info(`Signed desktop application: ${app}`);

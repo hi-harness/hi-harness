@@ -34,7 +34,7 @@ export async function auditDistribution(
       const file = join(path, entry.name);
       if (excludeOfflineEmbedding)
         assert.doesNotMatch(
-          relative(root, file),
+          relative(root, file).split(sep).join('/'),
           /(?:^|\/)(?:@huggingface(?:\+transformers@|\/transformers$)|transformers\.node|onnxruntime[-_.])|\.onnx$/i,
           'Offline embedding asset in default deployment: ' + relative(root, file),
         );

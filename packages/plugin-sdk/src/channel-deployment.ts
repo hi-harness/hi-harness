@@ -1,4 +1,7 @@
 import type {
+  ChannelCatalogQuery,
+  ChannelApplicationPage,
+  PluginManifest,
   AccountLoginProviderView,
   AccountRequestContext,
   AuthorizationFlow,
@@ -16,12 +19,19 @@ import type { ChannelPluginDefinition } from './api.js';
 export interface ChannelAuthorization {
   /** The same principal shares the grant across their Agents. */
   accountWide?: true;
+  select?(context: RequestContext, choice: string): Promise<void>;
+  choices?(
+    context: RequestContext,
+  ): Promise<
+    Extract<import('@hh/contracts').ChannelConnectResult, { status: 'choose' }> | undefined
+  >;
   begin(context: RequestContext, signal: AbortSignal): Promise<AuthorizationFlow>;
   status(context: RequestContext, flowId: string): Promise<AuthorizationStatus>;
   revoke(context: RequestContext): Promise<void>;
 }
 
 export interface ChannelRegistration {
+  applicationId?: string;
   connectionId: string;
   scope?: DataScope;
   principalId?: string;
@@ -74,10 +84,50 @@ export interface AccountLoginProvider extends AccountLoginProviderView {
 }
 
 export interface ChannelDeployment {
-  registration: ChannelRegistration;
+  manifest: PluginManifest;
+  applications(
+    context: RequestContext,
+    query: ChannelCatalogQuery,
+  ): Promise<ChannelApplicationPage>;
+  /** Bind without contacting the source so a saved connection can also be restored offline. */
+  bind(context: RequestContext, applicationId: string, connectionId: string): ChannelRegistration;
+  /** Preconfigured collectors have a stable address used by existing device and polling jobs. */
+  registration?: ChannelRegistration;
   /** Omit for push/device sources. The host owns polling and drains it on shutdown. */
   pollIntervalMs?: number;
   close(): Promise<void>;
+}
+
+export function singleApplication(
+  deployment: Pick<ChannelDeployment, 'close' | 'pollIntervalMs'> & {
+    registration: ChannelRegistration;
+  },
+): ChannelDeployment & { registration: ChannelRegistration } {
+  const { registration } = deployment;
+  const { manifest, presentation } = registration.plugin;
+  return {
+    ...deployment,
+    manifest,
+    async applications(_context, { search = '', category, applicationId }) {
+      if (
+        !presentation ||
+        (applicationId && applicationId !== manifest.id) ||
+        (category && !presentation.categories?.includes(category)) ||
+        ![presentation.name, presentation.description, manifest.id].some((value) =>
+          value.toLowerCase().includes(search.toLowerCase()),
+        )
+      )
+        return { applications: [], categories: presentation?.categories ?? [] };
+      return {
+        applications: [{ pluginId: manifest.id, applicationId: manifest.id, presentation }],
+        categories: presentation.categories ?? [],
+      };
+    },
+    bind(_context, applicationId) {
+      if (applicationId !== manifest.id) throw new Error('unknown_channel_application');
+      return registration;
+    },
+  };
 }
 
 /** Trusted installation hooks; application registration and migrations belong to the plugin. */
@@ -94,9 +144,10 @@ export interface ChannelPluginFactory {
   /** Key in the ingestion configuration (legacy macos differs from the manifest ID). */
   id: string;
   pluginId?: string;
+  configurationOptional?: true;
   desktop?: ChannelDesktopSetup;
   configure(
     value: unknown,
-    context: { baseDirectory: string; request: RequestContext },
+    context: { baseDirectory: string; dataDirectory: string; request: RequestContext },
   ): Promise<ChannelDeployment>;
 }

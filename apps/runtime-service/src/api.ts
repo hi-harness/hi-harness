@@ -322,6 +322,7 @@ export interface IngestionServiceOptions {
   /** Omit both in capture-only mode; durable events remain queued for a future Decision. */
   provider?: DecisionProvider;
   snapshot?: DecisionSnapshot | ((context: RequestContext) => Promise<DecisionSnapshot>);
+  deployments?: readonly import('@hh/plugin-sdk').ChannelDeployment[];
   channels: readonly ChannelRegistration[];
   pollConnections?: readonly { connectionId: string; intervalMs: number }[];
   authorization?: GatewayAuthorization;

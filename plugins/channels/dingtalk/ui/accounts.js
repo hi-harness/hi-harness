@@ -1,0 +1,285 @@
+export function accountsPanel(element, context) {
+  const text = (zh, en) => (context.locale === 'en' ? en : zh);
+  let status,
+    progress,
+    problem,
+    retry,
+    confirming,
+    timer,
+    busy = false;
+  function button(label, action, className = 'pill') {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.onclick = action;
+    button.className = className;
+    return button;
+  }
+  function paragraph(value) {
+    const p = document.createElement('p');
+    p.textContent = value;
+    return p;
+  }
+  const failures = {
+    dingtalk_channel_failed: [
+      '未能同步钉钉连接状态。',
+      'Could not update the DingTalk connection.',
+    ],
+    dingtalk_download_timeout: [
+      '连接组件下载超时，请重试。',
+      'The connection component download timed out.',
+    ],
+    dingtalk_login_timeout: [
+      '等待浏览器授权超时，请重新连接。',
+      'Browser authorization timed out. Connect again.',
+    ],
+    dingtalk_status_timeout: ['读取账号状态超时。', 'Reading account status timed out.'],
+    dingtalk_refresh_failed: [
+      '授权尚未更新，请使用原账号和组织重新授权。',
+      'Refresh authorization with the original account and organization.',
+    ],
+    dingtalk_logout_failed: [
+      '解除授权失败，请检查账号状态。',
+      'Could not revoke authorization. Check the account status.',
+    ],
+    dingtalk_install_failed: [
+      '未能安装连接组件，请重试。',
+      'Could not install the connection components.',
+    ],
+    dingtalk_status_failed: ['无法读取钉钉账号状态。', 'Could not read DingTalk account status.'],
+    dingtalk_login_failed: ['钉钉授权未完成。', 'DingTalk authorization did not complete.'],
+  };
+  let installing = false;
+  async function request(action, profile, attemptId) {
+    context.signal.throwIfAborted();
+    const result = await context.client.request('POST', '/accounts', {
+      action,
+      ...(profile && { profile }),
+      ...(attemptId && { attemptId }),
+    });
+    if (result.error) throw new Error(result.error);
+    return result;
+  }
+  async function accountAction(action, profile) {
+    const method =
+      { addAccount: 'add', refreshAccount: 'refresh', signOut: 'logout' }[action] || action;
+    const attemptId = method === 'status' ? undefined : crypto.randomUUID();
+    async function perform() {
+      let result = await request(method, profile, attemptId);
+      while (result.pending) {
+        progress = result.progress;
+        render();
+        await new Promise((done) => setTimeout(done, 750));
+        result = await request('poll', undefined, result.pending);
+      }
+      return result;
+    }
+    let result = await perform();
+    if (
+      !result.cliName &&
+      !result.cancelled &&
+      ['connect', 'add'].includes(method) &&
+      context.nativeAction
+    ) {
+      installing = true;
+      try {
+        if (!(await context.nativeAction('install', { attemptId }))) return await request('status');
+      } finally {
+        installing = false;
+      }
+      result = await perform();
+    }
+    if (result.cancelled) return await request('status');
+    if (!result.cliName && method !== 'status') throw new Error('dingtalk_install_failed');
+    if (result.authenticated) await context.setConnectionActive(true);
+    else if (method === 'logout') await context.setConnectionActive(false);
+    return result;
+  }
+  async function run(action, profile) {
+    if (busy) return;
+    busy = true;
+    problem = undefined;
+    confirming = undefined;
+    render();
+    try {
+      status = await accountAction(action, profile);
+      retry = undefined;
+    } catch (e) {
+      const message = String(e.message ?? e);
+      problem = failures[message]
+        ? text(...failures[message])
+        : text(
+            '暂时无法完成账号操作，请重试。',
+            'The account action could not be completed. Try again.',
+          );
+      retry = () => run('status');
+      if (action !== 'status') {
+        try {
+          status = await request('status');
+          if (action !== 'signOut' && !(action === 'connect' && status.authenticated))
+            retry = () => run(action, profile);
+        } catch {
+          status = undefined;
+        }
+      }
+    } finally {
+      busy = false;
+      progress = undefined;
+      render();
+    }
+  }
+  const phases = {
+    checkingCLI: ['正在准备连接', 'Preparing your connection'],
+    downloading: ['正在下载连接组件', 'Downloading connection components'],
+    installing: ['正在安装连接组件', 'Installing connection components'],
+    checkingLogin: ['检查登录状态', 'Checking login'],
+    signingOut: ['正在退出', 'Signing out'],
+    authorizing: ['请在浏览器中完成授权', 'Authorize in your browser'],
+    verifyingLogin: ['正在验证登录', 'Verifying login'],
+  };
+  function render() {
+    if (context.signal.aborted) return;
+    clearTimeout(timer);
+    element.replaceChildren();
+    if (progress) {
+      const [zh, en] = phases[progress.phase] ?? phases.checkingCLI;
+      const panel = document.createElement('div');
+      panel.className = 'channel-native-progress';
+      const label = paragraph(text(zh, en));
+      label.setAttribute('role', 'status');
+      const indicator = document.createElement('span');
+      indicator.className = 'hh-spinner';
+      indicator.setAttribute('aria-hidden', 'true');
+      panel.append(indicator, label);
+      if (progress.percent != null) {
+        const bar = document.createElement('progress');
+        bar.max = 100;
+        bar.value = progress.percent;
+        bar.setAttribute('aria-label', text(zh, en));
+        panel.append(bar);
+      }
+      if (progress.cancelId)
+        panel.append(
+          button(text('取消连接', 'Cancel connection'), () =>
+            (installing
+              ? context.nativeAction('cancelInstall', { attemptId: progress.cancelId })
+              : request('cancel', undefined, progress.cancelId)
+            ).catch(() => {
+              problem = text(
+                '未能取消连接，请重试。',
+                'Could not cancel the connection. Try again.',
+              );
+              render();
+            }),
+          ),
+        );
+      if (problem) panel.append(paragraph(problem));
+      element.append(panel);
+      return;
+    }
+    if (problem) {
+      const p = paragraph(problem);
+      p.setAttribute('role', 'alert');
+      element.append(p);
+      if (retry && !busy) element.append(button(text('重试', 'Retry'), retry));
+      if (!status?.accounts?.length) return;
+    }
+    if (busy) {
+      element.append(paragraph(text('处理中…', 'Working…')));
+      return;
+    }
+    const accounts = status?.accounts ?? [];
+    if (accounts.length) {
+      const title = document.createElement('h3');
+      title.textContent = text('已连接账号', 'Connected accounts');
+      element.append(title);
+    }
+    for (const account of accounts) {
+      const row = document.createElement('div');
+      row.className = 'channel-account channel-account-profile';
+      const name = document.createElement('span');
+      name.textContent = [
+        account.accountName || account.userId,
+        account.organizationName || text('组织名称未知', 'Unknown organization'),
+      ].join(' · ');
+      row.append(name);
+      const actions = document.createElement('div');
+      actions.className = 'detail-actions';
+      if (confirming === account.id)
+        actions.append(
+          button(
+            text('取消', 'Cancel'),
+            () => {
+              confirming = undefined;
+              render();
+            },
+            'channel-disconnect',
+          ),
+          button(
+            text('确认退出', 'Confirm sign-out'),
+            () => run('signOut', account.id),
+            'channel-disconnect',
+          ),
+        );
+      else
+        actions.append(
+          button(
+            text('解除授权', 'Revoke authorization'),
+            () => {
+              confirming = account.id;
+              render();
+            },
+            'channel-disconnect',
+          ),
+        );
+      const expiry = document.createElement('small');
+      expiry.className = 'channel-account-expiry';
+      const expiryLabel = account.authorizationExpired
+        ? text('授权已过期', 'Authorization expired')
+        : account.authorizationExpiresAt
+          ? text('授权有效期至', 'Authorized until')
+          : text('授权到期时间未知', 'Authorization expiry unavailable');
+      expiry.append(
+        expiryLabel +
+          (account.authorizationExpiresAt
+            ? ' ' + new Date(account.authorizationExpiresAt).toLocaleString(context.locale)
+            : ''),
+        button(
+          text('刷新授权', 'Refresh authorization'),
+          () => run('refreshAccount', account.id),
+          'channel-account-refresh',
+        ),
+      );
+      row.append(actions, expiry);
+      element.append(row);
+    }
+    const nextExpiry = Math.min(
+      ...accounts
+        .filter((a) => !a.authorizationExpired && a.authorizationExpiresAt)
+        .map((a) => a.authorizationExpiresAt),
+    );
+    if (Number.isFinite(nextExpiry))
+      timer = setTimeout(refresh, Math.min(2147483647, Math.max(0, nextExpiry - Date.now())));
+    if (status)
+      element.append(
+        button(
+          accounts.length ? text('添加账号', 'Add account') : text('连接钉钉', 'Connect DingTalk'),
+          () => run(accounts.length ? 'addAccount' : 'connect'),
+        ),
+      );
+  }
+  const stop = context.onNativeProgress?.((next) => {
+    progress = next;
+    render();
+  });
+  const refresh = () => {
+    if (!busy) void run('status');
+  };
+  window.addEventListener('focus', refresh, { signal: context.signal });
+  refresh();
+  return {
+    unmount() {
+      clearTimeout(timer);
+      stop?.();
+    },
+  };
+}

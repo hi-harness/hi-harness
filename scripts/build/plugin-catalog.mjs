@@ -91,6 +91,9 @@ for (const entry of composition.packages) {
         '../node_modules/' + entry.module + '/' + pkg.exports['.'].import.replace(/^\.\//, ''),
       export: entry.export,
       ...(manifest.kind === 'channel' ? { configurationKey: value.id } : {}),
+      ...(manifest.kind === 'channel' && value.configurationOptional
+        ? { configurationOptional: true }
+        : {}),
       ...(manifest.kind === 'channel' && value.desktop ? { desktopSetup: true } : {}),
       ...(manifest.kind === 'decision' && value.desktop ? { desktopDecision: value.desktop } : {}),
       ...(entry.defaults ? { defaults: entry.defaults } : {}),

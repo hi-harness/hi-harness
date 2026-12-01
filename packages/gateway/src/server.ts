@@ -170,7 +170,7 @@ export async function startGateway(
       pathname.startsWith('/v1/') &&
       (!dependencies ||
         pathname === '/v1/debug/traces' ||
-        /^\/v1\/(memories|memory-store|diagnostics|goals-tasks\/version|goal-updates|chat|memory(?:-documents)?|decision-settings|model-usage|background-budget|model-configurations|model-providers|runtime-profiles|runtime-hook|runtime-extension|runtime-tools|computer-use|goals|tasks|schedules|events|connections|authorization|delivery)(\/|$)/.test(
+        /^\/v1\/(memories|memory-store|diagnostics|goals-tasks\/version|goal-updates|chat|memory(?:-documents)?|decision-settings|model-usage|background-budget|model-configurations|model-providers|runtime-profiles|runtime-hook|runtime-extension|runtime-tools|computer-use|goals|tasks|schedules|events|channel-applications|connections|authorization|delivery)(\/|$)/.test(
           pathname,
         ))
     ) {

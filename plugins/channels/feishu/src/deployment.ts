@@ -1,3 +1,4 @@
+import { singleApplication } from '@hh/plugin-sdk';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { ChannelError, type Event, type JsonValue, type PluginManifest } from '@hh/contracts';
@@ -31,8 +32,7 @@ export const channelPlugin: ChannelPluginFactory = {
     const binary = resolve(baseDirectory, cliPath);
     const access = createFeishuAccess(binary, baseDirectory);
     const connectionId = 'feishu';
-    return {
-      poll: false,
+    return singleApplication({
       close: () => access.close(),
       registration: {
         connectionId,
@@ -43,6 +43,7 @@ export const channelPlugin: ChannelPluginFactory = {
         syncGroups: sources.map(({ id }) => ({ id, sourceIds: [id] })),
         plugin: {
           manifest,
+          toolExposure: 'direct',
           presentation: {
             name: '飞书',
             description: '消息与文档',
@@ -191,6 +192,6 @@ export const channelPlugin: ChannelPluginFactory = {
           },
         },
       },
-    };
+    });
   },
 };

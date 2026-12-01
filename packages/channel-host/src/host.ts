@@ -1,19 +1,22 @@
 import {
   ChannelError,
+  channelChangeSchema,
+  type ChannelPresentation,
   dataScopeKey,
   EventSchema,
   type Event,
   type ChannelAdapter,
   type ChannelConnection,
   type ChannelPreparationProgress,
+  type ToolDefinition,
   type RequestContext,
   type JsonValue,
-  type ToolDefinition,
   type AuthorizationFlow,
   type AuthorizationStatus,
   type ChannelSyncStatus,
   type ChannelErrorCode,
 } from '@hh/contracts';
+import { singleApplication, type ChannelRegistration } from '@hh/plugin-sdk';
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@hh/observability';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -44,10 +47,17 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   const log = createLogger('channel-host');
   const statusWrites = new Set<Promise<unknown>>();
   const watches = new Set<() => void>();
-  for (const entry of deps.channels) deps.registry?.register(entry.plugin);
-  const registrations = new Map(deps.channels.map((entry) => [entry.connectionId, entry.plugin]));
-  if (registrations.size !== deps.channels.length) throw new Error('duplicate_connection');
-  for (const { pollingGroups, syncGroups, plugin } of deps.channels) {
+  const registrations = new Map<string, ChannelRegistration>();
+  const deployments = new Map(
+    (
+      deps.deployments ??
+      deps.channels.map((registration) => singleApplication({ registration, async close() {} }))
+    ).map((d) => [d.manifest.id, d]),
+  );
+  for (const deployment of deployments.values()) deps.registry?.register(deployment);
+  function register(registration: ChannelRegistration) {
+    const { connectionId: id, pollingGroups, syncGroups, plugin } = registration;
+    if (registrations.has(id)) throw new Error('duplicate_connection');
     if (pollingGroups !== undefined && syncGroups !== undefined)
       throw new Error('conflicting_channel_sync_groups');
     if (syncGroups?.length === 0) throw new Error('invalid_channel_sync_group');
@@ -79,36 +89,38 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         sourceIds.add(sourceId);
       }
     }
-  }
-  for (const [id, plugin] of registrations) {
     if (
       !/^[a-zA-Z0-9_-]{1,100}$/.test(id) ||
       plugin.manifest.kind !== 'channel' ||
       plugin.manifest.implementation === 'scaffold'
     )
       throw new Error('invalid_channel_registration');
-    for (const tool of plugin.tools ?? []) {
-      const schema = tool.inputSchema as Record<string, JsonValue> | null;
-      if (
-        !schema ||
-        schema['type'] !== 'object' ||
-        !schema['properties'] ||
-        Object.hasOwn(schema['properties'] as object, 'connectionId')
-      )
-        throw new Error('invalid_channel_tool_schema');
-    }
+    for (const tool of plugin.tools ?? []) validateTool(tool);
+    registrations.set(id, registration);
   }
+  function validateTool(tool: ToolDefinition) {
+    const schema = tool.inputSchema as Record<string, JsonValue> | null;
+    if (
+      !schema ||
+      schema.type !== 'object' ||
+      !schema.properties ||
+      Object.hasOwn(schema.properties as object, 'connectionId')
+    )
+      throw new Error('invalid_channel_tool_schema');
+  }
+  for (const registration of deps.channels) register(registration);
   const permitted = (context: RequestContext, id: string) => {
-    const registration = deps.channels.find((c) => c.connectionId === id);
+    const registration = registrations.get(id);
     const scope = registration?.scope;
     return (
-      deps.registry?.policy(registrations.get(id)!.manifest.id)?.enabled !== false &&
-      (!registration?.principalId || registration.principalId === context.principalId) &&
+      registration !== undefined &&
+      deps.registry?.policy(registration.plugin.manifest.id)?.enabled !== false &&
+      (!registration.principalId || registration.principalId === context.principalId) &&
       (!scope || dataScopeKey(scope) === dataScopeKey(context.scope))
     );
   };
   const collectionGroups = (id: string) => {
-    const registration = deps.channels.find((item) => item.connectionId === id);
+    const registration = registrations.get(id);
     return registration?.syncGroups ?? registration?.pollingGroups;
   };
   const active = new Map<string, Active>();
@@ -173,12 +185,85 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   async function save(context: RequestContext, connection: ChannelConnection) {
     await deps.storage.transaction(context, async (tx) => {
       const id = localId(context, connection.connectionId);
-      const previous = await tx.get('connections', id);
+      const previous = await tx.get<ChannelConnection & { presentation?: ChannelPresentation }>(
+        'connections',
+        id,
+      );
       await tx.put('connections', {
         id,
         expectedRevision: previous?.revision ?? null,
-        value: { ...connection },
+        value: {
+          ...connection,
+          ...(registrations.get(connection.connectionId)?.applicationId
+            ? { presentation: registrations.get(connection.connectionId)?.plugin.presentation }
+            : {}),
+        },
       });
+    });
+  }
+  function bind(
+    context: RequestContext,
+    pluginId: string,
+    applicationId: string,
+    id: string,
+    presentation?: ChannelPresentation,
+  ) {
+    const deployment = deployments.get(pluginId);
+    if (!deployment || deps.registry?.policy(pluginId)?.enabled === false)
+      throw new ChannelError('unsupported');
+    const registration = deployment.bind(context, applicationId, id);
+    if (registration.plugin.manifest.id !== pluginId) throw new ChannelError('invalid_input');
+    if (!deployment.registration) {
+      if (registration.connectionId !== id) throw new ChannelError('invalid_input');
+      register({
+        ...registration,
+        plugin: presentation ? { ...registration.plugin, presentation } : registration.plugin,
+        applicationId,
+        scope: context.scope,
+        principalId: context.principalId,
+      });
+    }
+    if (!permitted(context, registration.connectionId)) throw new ChannelError('unauthorized');
+    return registration.connectionId;
+  }
+  async function loadBindings(context: RequestContext) {
+    if (![...deployments.values()].some((d) => !d.registration)) return;
+    await deps.storage.transaction(context, async (tx) => {
+      let cursor: string | undefined;
+      do {
+        const page = await tx.list<ChannelConnection & { presentation?: ChannelPresentation }>(
+          'connections',
+          {
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          },
+        );
+        for (const { id, value } of page.items) {
+          if (
+            id !== localId(context, value.connectionId) ||
+            registrations.has(value.connectionId) ||
+            !value.applicationId ||
+            !deployments.has(value.pluginId) ||
+            deps.registry?.policy(value.pluginId)?.enabled === false
+          )
+            continue;
+          try {
+            bind(
+              context,
+              value.pluginId,
+              value.applicationId,
+              value.connectionId,
+              value.presentation,
+            );
+          } catch {
+            log.warn('channel.binding.unavailable', {
+              pluginId: value.pluginId,
+              connectionId: value.connectionId,
+            });
+          }
+        }
+        cursor = page.nextCursor;
+      } while (cursor);
     });
   }
   async function recordFailure(
@@ -221,6 +306,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     entry.connection = {
       connectionId: entry.connection.connectionId,
       pluginId: entry.connection.pluginId,
+      ...(entry.connection.applicationId ? { applicationId: entry.connection.applicationId } : {}),
       state: entry.connection.state,
     };
     await save(context, entry.connection);
@@ -233,6 +319,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   }
   function requireActive(context: RequestContext, id: string): Active {
     const entry = connected(context, id);
+    if (entry && !permitted(context, id)) throw new ChannelError('unauthorized');
     if (!entry) throw new ChannelError('not_connected');
     return entry;
   }
@@ -266,7 +353,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   }
 
   function initialSync(context: RequestContext, id: string) {
-    if (deps.channels.find((item) => item.connectionId === id)?.syncGroups) return;
+    if (registrations.get(id)?.syncGroups) return;
     if (active.get(key(context, id))?.adapter.sync)
       void host.sync(context, id).catch(() => {
         // Sync failure is persisted separately; a successful login must not be shown as a failed authorization.
@@ -388,11 +475,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     entry: Pick<Active, 'connection' | 'abort' | 'calls' | 'statuses'>,
     value: ChannelSyncStatus,
   ) {
-    if (
-      !deps.channels
-        .find((item) => item.connectionId === id)
-        ?.syncGroups?.some((group) => group.id === value.groupId)
-    )
+    if (!registrations.get(id)?.syncGroups?.some((group) => group.id === value.groupId))
       throw new ChannelError('invalid_input');
     const previous = entry.statuses.get(value.groupId);
     const status = structuredClone(value);
@@ -468,7 +551,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
 
   function syncGroup(context: RequestContext, id: string, groupId: string): Promise<void> {
     const entry = requireActive(context, id);
-    const configuredGroups = deps.channels.find((item) => item.connectionId === id)?.pollingGroups;
+    const configuredGroups = registrations.get(id)?.pollingGroups;
     const group =
       configuredGroups?.find((item) => item.id === groupId) ??
       (!configuredGroups?.length && groupId === 'default' && entry.adapter.terminateSync
@@ -617,13 +700,190 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       startSignal?: AbortSignal,
     ): Promise<ChannelConnection>;
   } = {
+    async applications(context, query = {}) {
+      let cursors: Record<string, string> | undefined;
+      if (query.cursor) {
+        try {
+          cursors = JSON.parse(query.cursor);
+        } catch {
+          throw new ChannelError('invalid_input');
+        }
+        if (
+          !cursors ||
+          typeof cursors !== 'object' ||
+          Array.isArray(cursors) ||
+          Object.values(cursors).some((c) => typeof c !== 'string')
+        )
+          throw new ChannelError('invalid_input');
+      }
+      const installed = [...deployments.values()].filter(
+        (d) =>
+          (!cursors || Object.hasOwn(cursors, d.manifest.id)) &&
+          deps.registry?.policy(d.manifest.id)?.enabled !== false &&
+          (!d.registration || permitted(context, d.registration.connectionId)),
+      );
+      const pages = await Promise.allSettled(
+        installed.map(async (d) => {
+          const cursor = cursors?.[d.manifest.id];
+          const { cursor: _cursor, ...filters } = query;
+          const apps = await d.applications(context, { ...filters, ...(cursor ? { cursor } : {}) });
+          if (apps.applications.some((app) => app.pluginId !== d.manifest.id || !app.applicationId))
+            throw new ChannelError('invalid_input');
+          return apps;
+        }),
+      );
+      const next = Object.fromEntries(
+        pages.flatMap((p, i) =>
+          p.status === 'fulfilled' && p.value.nextCursor
+            ? [[installed[i]!.manifest.id, p.value.nextCursor]]
+            : [],
+        ),
+      );
+      return {
+        ...(Object.keys(next).length ? { nextCursor: JSON.stringify(next) } : {}),
+        categories: [
+          ...new Set(pages.flatMap((p) => (p.status === 'fulfilled' ? p.value.categories : []))),
+        ].sort(),
+        applications: pages.flatMap((p) => (p.status === 'fulfilled' ? p.value.applications : [])),
+        unavailable: installed
+          .filter((_, i) => pages[i]?.status === 'rejected')
+          .map((d) => d.manifest.id),
+      };
+    },
+    async add(context, pluginId, applicationId) {
+      const deployment = deployments.get(pluginId);
+      if (
+        !deployment ||
+        deps.registry?.policy(pluginId)?.enabled === false ||
+        (deployment.registration && !permitted(context, deployment.registration.connectionId))
+      )
+        throw new ChannelError('unauthorized');
+      const page = await deployment.applications(context, { applicationId });
+      const app = page.applications.find(
+        (item) => item.pluginId === pluginId && item.applicationId === applicationId,
+      );
+      if (!app) throw new ChannelError('invalid_input');
+      const id = bind(context, pluginId, applicationId, randomUUID(), app.presentation);
+      return serial(context, id, async () => {
+        const saved = await deps.storage.transaction(context, (tx) =>
+          tx.get<ChannelConnection>('connections', localId(context, id)),
+        );
+        if (saved) return { ...saved.value, applicationId };
+        const connection: ChannelConnection = {
+          connectionId: id,
+          pluginId,
+          applicationId,
+          state: 'disconnected',
+        };
+        await save(context, connection);
+        return connection;
+      });
+    },
+    async listDirectTools(context, catalog) {
+      await loadBindings(context);
+      const definitions = new Map<
+        string,
+        { pluginId: string; tool: ToolDefinition; ids: string[] }
+      >();
+      for (const [id, { plugin }] of registrations) {
+        if (
+          plugin.toolExposure !== 'direct' ||
+          !permitted(context, id) ||
+          (catalog !== 'registered' && !connected(context, id))
+        )
+          continue;
+        for (const tool of plugin.tools ?? []) {
+          const previous = definitions.get(tool.name);
+          if (previous && previous.pluginId !== plugin.manifest.id)
+            throw new Error('duplicate_channel_tool');
+          if (previous) previous.ids.push(id);
+          else definitions.set(tool.name, { pluginId: plugin.manifest.id, tool, ids: [id] });
+        }
+      }
+      return [...definitions.values()].map(({ tool, ids }) => {
+        const schema = tool.inputSchema as Record<string, JsonValue>;
+        return {
+          ...tool,
+          inputSchema: {
+            ...schema,
+            properties: {
+              ...(schema['properties'] as Record<string, JsonValue>),
+              connectionId: {
+                type: 'string',
+                enum: ids.sort(),
+                description: 'Connected channel account to use.',
+              },
+            },
+            required: [...((schema['required'] as string[] | undefined) ?? []), 'connectionId'],
+          },
+        };
+      });
+    },
+    toolExposure(context, id) {
+      if (!permitted(context, id)) throw new ChannelError('unauthorized');
+      return registrations.get(id)!.plugin.toolExposure ?? 'discovery';
+    },
+    async discover(context, id, query) {
+      const entry = requireActive(context, id);
+      if (entry.adapter.discover)
+        return interactive(context, entry, () => entry.adapter.discover!(query));
+      if (query.kind === 'events') return { items: [] };
+      const tools = registrations.get(id)!.plugin.tools ?? [];
+      const text = query.query?.toLowerCase() ?? '';
+      const offset = Number(query.cursor ?? 0);
+      if (!Number.isSafeInteger(offset) || offset < 0) throw new ChannelError('invalid_input');
+      const limit = query.limit ?? 12;
+      const matches = tools.filter((tool) =>
+        query.id
+          ? tool.name === query.id
+          : (tool.name + ' ' + tool.description).toLowerCase().includes(text),
+      );
+      return {
+        ...(offset + limit < matches.length ? { nextCursor: String(offset + limit) } : {}),
+        items: matches.slice(offset, offset + limit).map((tool) => ({
+          id: tool.name,
+          name: tool.name,
+          description: tool.description,
+          ...(query.id ? { parameters: tool.inputSchema as Record<string, JsonValue> } : {}),
+        })),
+      };
+    },
+    async execute(context, id, name, args) {
+      const entry = requireActive(context, id);
+      if (
+        !entry.adapter.invokeTool ||
+        (!entry.adapter.discover &&
+          !registrations.get(id)!.plugin.tools?.some((t) => t.name === name))
+      )
+        throw new ChannelError('unsupported');
+      return interactive(context, entry, () => entry.adapter.invokeTool!(name, args));
+    },
+    async settings(context, id) {
+      const entry = requireActive(context, id);
+      return entry.adapter.settings
+        ? interactive(context, entry, () => entry.adapter.settings!())
+        : { subscriptions: [], listener: 'idle' };
+    },
+    async configure(context, id, input) {
+      const change = channelChangeSchema.parse(input);
+      return serial(context, id, async () => {
+        const entry = requireActive(context, id);
+        if (!entry.adapter.configure) throw new ChannelError('unsupported');
+        await entry.adapter.configure(change);
+      });
+    },
     async catalog(context) {
       const connections = await host.list(context);
       return Promise.all(
         connections.flatMap((connection) => {
-          const presentation = registrations.get(connection.connectionId)!.presentation;
+          const presentation = registrations.get(connection.connectionId)!.plugin.presentation;
           if (!presentation) return [];
-          const account = active.get(key(context, connection.connectionId))?.adapter.account?.();
+          let account;
+          try {
+            account = active.get(key(context, connection.connectionId))?.adapter.account?.();
+          } catch {
+            log.warn('channel.account.unavailable', { connectionId: connection.connectionId });
+          }
           const mappedGroups =
             collectionGroups(connection.connectionId)?.filter((group) => group.sourceIds?.length) ??
             [];
@@ -650,16 +910,26 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                 }),
               );
               const identity = key(context, connection.connectionId);
+              const adapter = active.get(identity)?.adapter;
               const preparation = Array.from(startingConnections.values()).find(
                 (entry) => entry.identity === identity && entry.preparation,
               )?.preparation;
               return {
                 ...connection,
+                ...(!deployments.get(connection.pluginId)!.registration
+                  ? { supportsAdditionalAccounts: true }
+                  : {}),
+                ...(adapter &&
+                (adapter.discover ||
+                  registrations.get(connection.connectionId)?.plugin.tools?.length)
+                  ? { toolsSupported: true }
+                  : {}),
+                ...(adapter?.discover && adapter.configure ? { canSubscribe: true } : {}),
+                ...(adapter?.settings ? { subscriptionsSupported: true } : {}),
                 ...(preparation ? { preparation } : {}),
                 presentation,
                 ...(account ? { account } : {}),
-                ...(deps.channels.find((item) => item.connectionId === connection.connectionId)
-                  ?.authorization?.accountWide
+                ...(registrations.get(connection.connectionId)?.authorization?.accountWide
                   ? {
                       sharedAuthorizationAgentIds: sharedConnections(
                         context,
@@ -691,7 +961,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         }),
       );
     },
-    async beginConnection(context, id) {
+    async beginConnection(context, id, choice) {
       const identity = key(context, id);
       const attempt = new AbortController();
       const entry: { identity: string; preparation?: ChannelPreparationProgress } = { identity };
@@ -700,13 +970,18 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         if (closed) throw new ChannelError('not_connected');
         if (!registrations.has(id) || !permitted(context, id))
           throw new ChannelError('invalid_input');
-        await deps.channels
-          .find((channel) => channel.connectionId === id)
-          ?.prepareConnection?.(attempt.signal, (progress) => {
-            entry.preparation = progress;
-          });
+        await registrations.get(id)?.prepareConnection?.(attempt.signal, (progress) => {
+          entry.preparation = progress;
+        });
         delete entry.preparation;
         attempt.signal.throwIfAborted();
+        if (choice) {
+          const authorization = registrations.get(id)?.authorization;
+          const selection = await authorization?.choices?.(context);
+          if (!authorization?.select || !selection?.choices.some((item) => item.id === choice))
+            throw new ChannelError('invalid_input');
+          await authorization.select(context, choice);
+        }
         await host.connect(context, id, undefined, attempt.signal);
         initialSync(context, id);
         return { status: 'connected' };
@@ -714,12 +989,13 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         if (
           !(error instanceof ChannelError) ||
           (error.code !== 'unauthorized' &&
-            !(
-              error.code === 'insufficient_scope' &&
-              deps.channels.find((channel) => channel.connectionId === id)?.authorization
-            ))
+            !(error.code === 'insufficient_scope' && registrations.get(id)?.authorization))
         )
           throw error;
+        const selection = await registrations.get(id)?.authorization?.choices?.(context);
+        if (selection && (!choice || !selection.choices.some((item) => item.id === choice)))
+          return selection;
+
         return { status: 'authorizing', flow: await host.authorize(context, id, attempt.signal) };
       } finally {
         startingConnections.delete(attempt);
@@ -727,7 +1003,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     },
     async authorize(context, id, signal?: AbortSignal) {
       if (!registrations.has(id) || !permitted(context, id)) throw new ChannelError('unauthorized');
-      const authorization = deps.channels.find((entry) => entry.connectionId === id)!.authorization;
+      const authorization = registrations.get(id)!.authorization;
       if (!authorization) throw new ChannelError('unsupported');
       if (signal?.aborted) throw new ChannelError('not_connected');
       await cancelAuthorization(context, id);
@@ -791,7 +1067,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       return flow.status;
     },
     async revoke(context, id) {
-      const authorization = deps.channels.find((entry) => entry.connectionId === id)?.authorization;
+      const authorization = registrations.get(id)?.authorization;
       const others = authorization?.accountWide
         ? sharedConnections(context, id)
             .map((entry) => entry.owner)
@@ -800,48 +1076,13 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       await Promise.all([context, ...others].map((owner) => host.disconnect(owner, id)));
       await authorization?.revoke(context);
     },
-    listTools(context, catalog) {
-      const definitions = new Map<
-        string,
-        { pluginId: string; tool: ToolDefinition; ids: string[] }
-      >();
-      for (const [id, plugin] of registrations) {
-        if (!permitted(context, id) || (catalog !== 'registered' && !connected(context, id)))
-          continue;
-        for (const tool of plugin.tools ?? []) {
-          const previous = definitions.get(tool.name);
-          if (previous && previous.pluginId !== plugin.manifest.id)
-            throw new Error('duplicate_channel_tool');
-          if (previous) previous.ids.push(id);
-          else definitions.set(tool.name, { pluginId: plugin.manifest.id, tool, ids: [id] });
-        }
-      }
-      return [...definitions.values()].map(({ tool, ids }) => {
-        const schema = tool.inputSchema as Record<string, JsonValue>;
-        return {
-          ...tool,
-          inputSchema: {
-            ...schema,
-            properties: {
-              ...(schema['properties'] as Record<string, JsonValue>),
-              connectionId: {
-                type: 'string',
-                enum: ids.sort(),
-                description: 'Connected channel account to use.',
-              },
-            },
-            required: [...((schema['required'] as string[] | undefined) ?? []), 'connectionId'],
-          },
-        };
-      });
-    },
     async readOutputReplies(context, event, messageId, signal) {
       const { connection_id: id, plugin_id: pluginId } = event.client.detail;
       if (
         typeof id !== 'string' ||
         !permitted(context, id) ||
         !pluginId ||
-        registrations.get(id)?.manifest.id !== pluginId
+        registrations.get(id)?.plugin.manifest.id !== pluginId
       )
         return null;
       const entry = requireActive(context, id);
@@ -853,18 +1094,14 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         throw new ChannelError('invalid_input');
       const { connectionId, ...parameters } = input as Record<string, JsonValue>;
       if (typeof connectionId !== 'string') throw new ChannelError('invalid_input');
-      const plugin = registrations.get(connectionId);
+      const plugin = registrations.get(connectionId)?.plugin;
       if (!plugin || !permitted(context, connectionId)) throw new ChannelError('unauthorized');
       if (!plugin.tools?.some((tool) => tool.name === name)) throw new ChannelError('unsupported');
-      const entry = requireActive(context, connectionId);
-      if (!entry.adapter.invokeTool) throw new ChannelError('unsupported');
-      // Sync may scan an entire mailbox. Interactive tools must not wait behind that scan.
-      const invoke = entry.adapter.invokeTool.bind(entry.adapter);
-      return interactive(context, entry, () => invoke(name, parameters));
+      return host.execute(context, connectionId, name, parameters);
     },
     async request(context, id, method, path, input) {
       if (!registrations.has(id) || !permitted(context, id)) throw new ChannelError('unauthorized');
-      const management = deps.channels.find((entry) => entry.connectionId === id)?.managementHttp;
+      const management = registrations.get(id)?.managementHttp;
       if (method === 'POST' && management?.path === path)
         return management.handle({ ...input, context });
       const entry = active.get(key(context, id));
@@ -901,7 +1138,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         if (closed || startSignal?.aborted || (retry && connectionRetries.get(identity) !== retry))
           throw new ChannelError('not_connected');
         cancelConnectionRetry(identity);
-        const plugin = registrations.get(id);
+        const plugin = registrations.get(id)?.plugin;
         if (!plugin || !permitted(context, id)) throw new ChannelError('invalid_input');
         const previous = active.get(identity);
         if (previous?.connection.state === 'connected') {
@@ -923,6 +1160,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         const connection: ChannelConnection = {
           connectionId: id,
           pluginId: plugin.manifest.id,
+          applicationId: registrations.get(id)?.applicationId ?? plugin.manifest.id,
           state: 'connecting',
         };
         await save(context, connection);
@@ -1053,10 +1291,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
               ? { missingPermissionSources: error.missingPermissionSources }
               : {}),
           });
-          if (
-            code === 'unavailable' &&
-            deps.channels.some((item) => item.connectionId === id && item.enabledByDefault)
-          )
+          if (code === 'unavailable' && registrations.get(id)?.enabledByDefault)
             scheduleConnectionRetry(
               context,
               id,
@@ -1075,7 +1310,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       active.get(identity)?.abort.abort();
       await serial(context, id, async () => {
         cancelConnectionRetry(identity);
-        const plugin = registrations.get(id);
+        const plugin = registrations.get(id)?.plugin;
         if (!plugin || !permitted(context, id)) throw new ChannelError('invalid_input');
         const entry = active.get(key(context, id));
         if (entry) {
@@ -1087,28 +1322,29 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         await save(context, {
           connectionId: id,
           pluginId: plugin.manifest.id,
+          applicationId: registrations.get(id)?.applicationId ?? plugin.manifest.id,
           state: 'disconnected',
         });
       });
     },
-    list: (context) =>
-      deps.storage.transaction(context, async (tx) => {
+    list: async (context) => {
+      await loadBindings(context);
+      return deps.storage.transaction(context, async (tx) => {
         const result: ChannelConnection[] = [];
-        for (const [id, plugin] of registrations) {
+        for (const [id, { plugin }] of registrations) {
           if (!permitted(context, id)) continue;
           const saved = await tx.get<ChannelConnection>('connections', localId(context, id));
-          result.push(
-            saved?.value ?? {
-              connectionId: id,
-              pluginId: plugin.manifest.id,
-              state: 'disconnected',
-            },
-          );
+          if (!saved) continue;
+          result.push({
+            ...saved.value,
+            applicationId: saved.value.applicationId ?? plugin.manifest.id,
+          });
         }
         return result;
-      }),
+      });
+    },
     async sync(context, id, groupId) {
-      const registration = deps.channels.find((item) => item.connectionId === id);
+      const registration = registrations.get(id);
       if (registration?.syncGroups) {
         const entry = requireActive(context, id);
         if (!entry.adapter.sync) throw new ChannelError('unsupported');
@@ -1191,12 +1427,44 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         return entry.adapter.deliver(input);
       }),
     async restore(context) {
-      for (const registration of deps.channels) {
+      await loadBindings(context);
+      for (const registration of registrations.values()) {
         const id = registration.connectionId;
         if (!permitted(context, id)) continue;
         const saved = await deps.storage.transaction(context, (tx) =>
-          tx.get<ChannelConnection>('connections', localId(context, id)),
+          tx.get<ChannelConnection & { presentation?: ChannelPresentation }>(
+            'connections',
+            localId(context, id),
+          ),
         );
+        const deployment = deployments.get(registration.plugin.manifest.id);
+        if (
+          saved &&
+          registration.applicationId &&
+          deployment &&
+          !deployment.registration &&
+          (!saved.value.presentation ||
+            (!saved.value.presentation.logo &&
+              saved.value.presentation.name === registration.applicationId &&
+              !saved.value.presentation.description))
+        ) {
+          try {
+            const page = await deployment.applications(context, {
+              applicationId: registration.applicationId,
+            });
+            const app = page.applications.find(
+              (a) =>
+                a.applicationId === registration.applicationId &&
+                a.pluginId === deployment.manifest.id,
+            );
+            if (app) {
+              registration.plugin = { ...registration.plugin, presentation: app.presentation };
+              await save(context, saved.value);
+            }
+          } catch {
+            log.warn('channel.presentation.unavailable', { connectionId: id });
+          }
+        }
         if (
           saved?.value.state === 'connected' ||
           saved?.value.state === 'connecting' ||

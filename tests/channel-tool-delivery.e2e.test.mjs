@@ -76,14 +76,17 @@ test('a Gmail send whose receipt is lost stays unconfirmed and is not sent again
   service = await startIngestionService(options);
   await gateway().request('POST', '/v1/connections/mail/connect', {});
   const receipt = await gateway().request('POST', '/v1/runtime-tools/invoke', {
-    name: 'gmail_send',
+    name: 'connections_execute',
     callId: 'send-one',
     runId: 'mail-turn',
     input: {
       connectionId: 'mail',
-      to: ['recipient@example.com'],
-      subject: '验收邮件',
-      text: '验收成功',
+      id: 'gmail_send',
+      arguments: {
+        to: ['recipient@example.com'],
+        subject: '验收邮件',
+        text: '验收成功',
+      },
     },
   });
   assert.equal(receipt.output.error, 'unknown_outcome');

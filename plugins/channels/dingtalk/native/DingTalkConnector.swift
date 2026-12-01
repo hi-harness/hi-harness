@@ -170,3 +170,32 @@ import Foundation
         }
     }
 }
+
+@MainActor func dingTalkChannelActions(_ config: CollectorConfig) -> DesktopChannelAction {
+    let directory = config.channelDirectories?["dingtalk"].map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: config.queuePath).deletingLastPathComponent().appendingPathComponent("dingtalk")
+    var env = DesktopCommand.commandEnvironment(
+        resources: Bundle.main.bundleURL.appendingPathComponent("Contents/Resources"),
+        shellPath: ProcessInfo.processInfo.environment["PATH"] ?? "")
+    #if !HH_STANDALONE_CLIENT
+    if let installed = CollectorApp.installed { env = installed.runtime.environment }
+    #endif
+    let dingTalk = DingTalkConnector(directory: directory, environment: env)
+    return { host, method, input in
+        let revision = host.identity.revision
+        guard let rawId = input["attemptId"] as? String, let id = UUID(uuidString: rawId) else {
+            throw BridgeError(code: "invalid_request")
+        }
+        if method == "cancelInstall" {
+            dingTalk.cancel(id: id, identity: revision)
+            return NSNull()
+        }
+        guard method == "install" else { throw BridgeError(code: "unsupported") }
+        let installed = try await dingTalk.install(id: id, identity: revision) { [weak host] progress in
+            var payload = progress.payload
+            payload["cancelId"] = rawId
+            host?.channelProgress(payload, connection: "dingtalk", revision: revision)
+        }
+        guard host.identity.revision == revision else { throw BridgeError(code: "identity_changed") }
+        return installed
+    }
+}

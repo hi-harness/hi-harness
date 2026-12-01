@@ -1,4 +1,5 @@
-import type { JsonValue } from './common.js';
+import { z } from 'zod';
+import type { JsonValue, Page } from './common.js';
 import type { PluginHttpRequest, PluginHttpResponse } from './plugin.js';
 
 export interface EventReceipt {
@@ -16,7 +17,56 @@ export interface EventSubscription {
   provenance: 'user' | 'model';
 }
 
+export interface ChannelApplication {
+  popular?: boolean;
+  applicationId: string;
+  pluginId: string;
+  presentation: ChannelPresentation;
+}
+
+export interface ChannelCatalogQuery {
+  applicationId?: string;
+  search?: string;
+  category?: string;
+  cursor?: string;
+}
+export interface ChannelApplicationPage {
+  applications: readonly ChannelApplication[];
+  categories: readonly string[];
+  nextCursor?: string;
+}
+export const channelDiscoverySchema = z.strictObject({
+  kind: z.enum(['tools', 'events']),
+  query: z.string().max(500).optional(),
+  id: z.string().min(1).max(256).optional(),
+  cursor: z.string().min(1).max(8192).optional(),
+  limit: z.number().int().min(1).max(50).optional(),
+});
+export type ChannelDiscovery = z.infer<typeof channelDiscoverySchema>;
+export interface ChannelCapability {
+  id: string;
+  name: string;
+  description: string;
+  parameters?: Record<string, JsonValue>;
+}
+export interface ChannelSettings {
+  subscriptions: readonly { id: string; label: string; scope: string }[];
+  listener: 'idle' | 'waiting' | 'receiving' | 'unavailable';
+  lastReceivedAt?: string;
+}
+export const channelChangeSchema = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('subscribe'),
+    trigger: z.string().min(1),
+    config: z.record(z.string(), z.json()),
+  }),
+  z.strictObject({ action: z.literal('unsubscribe'), id: z.string().min(1) }),
+]);
+export type ChannelChange = z.infer<typeof channelChangeSchema>;
+
 export interface ChannelConnection {
+  /** Older, preconfigured connections derive this identity from the installed plugin. */
+  applicationId?: string;
   connectionId: string;
   pluginId: string;
   state: 'connecting' | 'connected' | 'reauthorization_required' | 'disconnected';
@@ -35,6 +85,9 @@ export type ChannelIcon =
 
 /** Plugin-owned content, rendered by the client's common connection UI. No executable UI. */
 export interface ChannelPresentation {
+  categories?: readonly string[];
+  website?: string;
+  nativeOnly?: boolean;
   name: string;
   description: string;
   summary: string;
@@ -78,6 +131,10 @@ export type ChannelPreparationProgress =
   | { phase: 'installing' };
 
 export interface ChannelConnectionView extends ChannelConnection {
+  supportsAdditionalAccounts?: boolean;
+  subscriptionsSupported?: boolean;
+  toolsSupported?: boolean;
+  canSubscribe?: boolean;
   preparation?: ChannelPreparationProgress;
   presentation: ChannelPresentation;
   account?: string;
@@ -90,6 +147,7 @@ export interface ChannelConnectionView extends ChannelConnection {
 
 export type ChannelConnectResult =
   | { status: 'connected' }
+  | { status: 'choose'; label: string; choices: readonly { id: string; label: string }[] }
   | { status: 'authorizing'; flow: AuthorizationFlow };
 
 export interface ChannelDelivery {
@@ -153,6 +211,10 @@ export interface ChannelAdapter {
   /** Display identity already learned by this adapter; must not perform network requests. */
   account?(): string | undefined;
   deliver(input: ChannelDelivery): Promise<ChannelDeliveryReceipt>;
+  /** Returns the options available under the external account's current grant. */
+  discover?(query: ChannelDiscovery): Promise<Page<ChannelCapability>>;
+  settings?(): Promise<ChannelSettings>;
+  configure?(change: ChannelChange): Promise<void>;
   /** Executes a tool declared by this channel plugin; host owns connection/identity. */
   invokeTool?(name: string, input: JsonValue): Promise<JsonValue>;
   /** Read-only GET queries may run alongside sync; must not mutate checkpoints or channel settings. */
@@ -184,6 +246,8 @@ export type ChannelErrorCode =
 export interface AuthorizationFlow {
   flowId: string;
   authorizationUrl: string;
+  /** The installed plugin handles this authorization through its hosted browser flow. */
+  hosted?: true;
   expiresAt: string;
 }
 /** 'continue' finishes a setup step. A new user gesture begins the next authorization step. */

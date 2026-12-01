@@ -25,6 +25,7 @@
     "@hh/decision-openai": "workspace:*",
     "@hh/channel-feishu": "workspace:*",
     "@hh/channel-dingtalk": "workspace:*",
+    "@hh/channel-composio": "workspace:*",
     "@hh/channel-windows-notifications": "workspace:*"
   },
   "hhWindowsBuild": {
