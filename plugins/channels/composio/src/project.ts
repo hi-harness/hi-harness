@@ -1,9 +1,14 @@
 import { execFile } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
-import { ChannelError, type AuthorizationFlow } from '@hh/contracts';
+import {
+  ChannelError,
+  type AuthorizationFlow,
+  type ChannelPreparationProgress,
+} from '@hh/contracts';
 import {
   hashLocalFile,
   installPrivateDirectory,
@@ -25,8 +30,12 @@ const api = 'https://backend.composio.dev';
 const project = z.object({ id: z.string(), org_id: z.string(), name: z.string() });
 const projectBinding = z.object({ id: z.string(), org: z.string(), userKey: z.string().min(1) });
 type Project = z.infer<typeof project>;
-const installations = new Map<string, Promise<void>>();
-async function binary(root: string, signal: AbortSignal) {
+type ReportProgress = (progress: ChannelPreparationProgress) => void;
+const installations = new Map<
+  string,
+  { done: Promise<void>; progress: ChannelPreparationProgress; listeners: Set<ReportProgress> }
+>();
+async function binary(root: string, signal: AbortSignal, report?: ReportProgress) {
   const platform = process.platform + '-' + (process.arch === 'arm64' ? 'aarch64' : process.arch);
   const checksum = checksums[platform];
   if (!checksum) throw new ChannelError('unsupported');
@@ -35,7 +44,13 @@ async function binary(root: string, signal: AbortSignal) {
   if (await isLocalExecutableFile(path)) return path;
   let installation = installations.get(path);
   if (!installation) {
-    installation = installPrivateDirectory(folder, async (target, scratch) => {
+    const listeners = new Set<ReportProgress>();
+    const done = installPrivateDirectory(folder, async (target, scratch) => {
+      signal.throwIfAborted();
+      function update(progress: ChannelPreparationProgress) {
+        installation!.progress = progress;
+        for (const listener of listeners) listener(progress);
+      }
       const name = 'composio-' + platform;
       const archive = join(scratch, name + '.zip');
       const url =
@@ -44,11 +59,11 @@ async function binary(root: string, signal: AbortSignal) {
         '/' +
         name +
         '.zip';
-      await exec(
+      const transfer = exec(
         'curl',
         [
           '--fail',
-          '--silent',
+          '--progress-bar',
           '--show-error',
           '--location',
           '--proto',
@@ -63,14 +78,30 @@ async function binary(root: string, signal: AbortSignal) {
         ],
         { signal },
       );
+      createInterface({ input: transfer.child.stderr! }).on('line', (line) => {
+        const match = line.match(/(\d+(?:\.\d+)?)%/);
+        if (match) update({ phase: 'downloading', percent: Math.floor(Number(match[1])) });
+      });
+      await transfer;
+      update({ phase: 'installing' });
       if ((await hashLocalFile(archive, 'sha256', 'hex')) !== checksum)
         throw new ChannelError('cli_install_failed');
       await exec('unzip', ['-q', '-j', archive, name + '/composio', '-d', target], { signal });
     }).finally(() => installations.delete(path));
+    installation = { done, progress: { phase: 'downloading' }, listeners };
     installations.set(path, installation);
   }
-  await installation;
-  return path;
+  if (report) {
+    installation.listeners.add(report);
+    report(installation.progress);
+  }
+  try {
+    await installation.done;
+    signal.throwIfAborted();
+    return path;
+  } finally {
+    if (report) installation.listeners.delete(report);
+  }
 }
 
 async function platformRequest(path: string, headers: Record<string, string>) {
@@ -118,6 +149,9 @@ export function projectAccess(root: string, directory: string, connectionId: str
     const file = await readOptionalTextFile(join(cache, 'user_data.json'));
     if (!file) return undefined;
     return z.object({ api_key: z.string().nullish() }).parse(JSON.parse(file)).api_key ?? undefined;
+  }
+  async function prepareConnection(signal: AbortSignal, report: ReportProgress) {
+    if (!(await readProject(directory)) && !(await userKey())) await binary(root, signal, report);
   }
   async function projects() {
     const file = await readOptionalTextFile(join(cache, 'user_data.json'));
@@ -209,5 +243,5 @@ export function projectAccess(root: string, directory: string, connectionId: str
       ),
     };
   }
-  return { projects, select, login, userKey };
+  return { projects, select, login, userKey, prepareConnection };
 }

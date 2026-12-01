@@ -2,7 +2,7 @@
 
 在「设置 → 连接器 → 发现连接器」中搜索应用，选择应用并点击连接。首次连接会打开 Composio 官方浏览器登录页。使用自己的开发者账号，多个项目时选择一个，只有一个时自动使用。还没有项目的用户可以先在 Composio Platform 创建项目，再继续连接。每个 hi harness 账号在这台设备上共用一个项目，工具调用和 Trigger 的用量计入该项目。
 
-需要应用授权时，继续打开 Composio 托管的授权页。支持的认证方式取决于 toolkit 和项目的 Auth Config。优先使用项目已启用的授权配置。托管 OAuth 直接打开授权页，API Key 等账号凭据在 Composio 的连接页面填写。缺少开发者配置时，页面会提示先在 Composio 项目中完成配置，再继续连接。无需认证的 toolkit 跳过应用授权。关联项目的浏览器流程使用固定版本的官方 CLI，首次使用会下载并校验发行包。目前随插件提供 macOS 和 Linux 的 arm64/x64 安装支持。[Composio CLI](https://docs.composio.dev/docs/cli)
+需要应用授权时，继续打开 Composio 托管的授权页。支持的认证方式取决于 toolkit 和项目的 Auth Config。优先使用项目已启用的授权配置。托管 OAuth 直接打开授权页，API Key 等账号凭据在 Composio 的连接页面填写。缺少开发者配置时，页面会提示先在 Composio 项目中完成配置，再继续连接。无需认证的 toolkit 跳过应用授权。首次关联项目时，连接页显示官方 CLI 的下载进度和安装状态，组件就绪后打开浏览器。后续连接复用本机已安装的版本。目前随插件提供 macOS 和 Linux 的 arm64/x64 安装支持。[Composio CLI](https://docs.composio.dev/docs/cli)
 
 ## 应用与活动
 
