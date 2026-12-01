@@ -1786,7 +1786,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         }
         const view = await requireConversation(state, input.conversationId);
         if (view.purpose !== 'history' || view.sidechatOrigin !== 'hh')
-          throw new ApplicationError('not_found', 'HH sidechat not found');
+          throw new ApplicationError('not_found', 'hi harness sidechat not found');
         if (input.action === 'rename') view.title = input.name;
         if (input.action === 'move') {
           if (input.folderId) {

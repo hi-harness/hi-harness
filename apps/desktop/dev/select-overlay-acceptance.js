@@ -48,7 +48,7 @@ function Preview({ appearance = 'compact' }) {
   return h(
     'div',
     { className: 'desktop-app' },
-    h('aside', { className: 'rail' }, 'HH'),
+    h('aside', { className: 'rail' }, 'hi harness'),
     h(
       SessionColumn,
       {

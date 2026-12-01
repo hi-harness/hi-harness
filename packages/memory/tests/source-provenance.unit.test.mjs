@@ -52,7 +52,7 @@ test('source metadata, full text and supplied conversation background survive ev
   assert.equal(
     source.conversationId,
     undefined,
-    'external chat IDs must not masquerade as HH conversation IDs',
+    'external chat IDs must not masquerade as hi harness conversation IDs',
   );
   const converted = memoryInputFromHistory(environment, [record], {
     conversations: [],

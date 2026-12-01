@@ -17,7 +17,7 @@ Windows 开发模式通过父子进程的 IPC 连接管理 Runtime。父进程�
 
 发行可通过 `RuntimeServiceDependencies.shellEnvironment` 为 Codex / Pi 的 shell 命令提供环境变量，沿内置 Runtime 装配传给 Runtime Host，由已授权的连接管理生命周期；普通配置文件与 HTTP 请求不能指定该工厂。具体代理和登录实现归发行依赖。
 
-Pi 旁聊的原生历史根由装配层设置为 `dataRoot/native/pi`，Runtime Host 在其下按可信连接身份隔离目录。它不是用户配置项；Main/Goal 继续使用现有内存会话与 HH 历史恢复。
+Pi 旁聊的原生历史根由装配层设置为 `dataRoot/native/pi`，Runtime Host 在其下按可信连接身份隔离目录。它不是用户配置项；Main/Goal 继续使用现有内存会话与 hi harness 历史恢复。
 
 完整应用和独立采集入口均装配 @hh/diagnostics，通过当前 Storage 事务只读导出诊断记录。桌面宿主可在 dependencies.diagnostics 注入可信运行日志路径和构建信息；这些值不接受 HTTP 请求或普通用户配置覆盖。未注入日志时，压缩包明确标记缺失项。
 
@@ -31,7 +31,7 @@ Runtime 可从桌面启动快照读取 macOS 或 Windows 的系统语言、时�
 
 后台执行复用普通系统上下文、工具和业务工作目录。`fresh` 使用干净历史与临时原生 Session，不替换正常会话绑定；`reuse` 使用既有 Session。
 
-新建及尚未登记的活跃普通 Goal 自动登记默认维护：07、10、13、16、19 点事件与待办巡检（最迟一小时启动）和 20 点职责复盘（23 点前启动），均复用 Goal 会话。采用设备本地时区，无法确定时使用 UTC；均为 missedFirePolicy=once，使用 `schedule.goal-checkin@1.0.0` / `schedule.goal-review@1.1.0`。复盘投递原 Goal，由它按实际能力委派 subagent 并承接核验结果，不默认另开原生会话或通知链。目标固定为该 Goal session，不改投 Main；Prompt 使用真实 HH Goal conversation 与 `dataRoot/goals/<goalId>/reviews/index.md`，创建会话不启动模型。升级时按账号分页补装，已登记计划保留用户调整；创建后先检查默认计划，业务检查使用独立业务计划。
+新建及尚未登记的活跃普通 Goal 自动登记默认维护：07、10、13、16、19 点事件与待办巡检（最迟一小时启动）和 20 点职责复盘（23 点前启动），均复用 Goal 会话。采用设备本地时区，无法确定时使用 UTC；均为 missedFirePolicy=once，使用 `schedule.goal-checkin@1.0.0` / `schedule.goal-review@1.1.0`。复盘投递原 Goal，由它按实际能力委派 subagent 并承接核验结果，不默认另开原生会话或通知链。目标固定为该 Goal session，不改投 Main；Prompt 使用真实 hi harness Goal conversation 与 `dataRoot/goals/<goalId>/reviews/index.md`，创建会话不启动模型。升级时按账号分页补装，已登记计划保留用户调整；创建后先检查默认计划，业务检查使用独立业务计划。
 
 默认维护复用既有 default-schedules 私有集合，创建信号与一次性存量补装登记；创建与后续编辑按 Goal 串行，重试不丢失已知的新建意图。稳定 operationId 使中途失败/重入复用原计划：未确认的创建保留精确输入，确认后仅保存计划 ID，不再重复保存完整指令。终态取消完成后清理登记，避免已结束 Goal 的历史与指令累积在恢复扫描中。创建回执未知时通过 Scheduler.findByOperationId 只读核对并取消，不为结束中的 Goal 补建计划。
 
@@ -87,7 +87,7 @@ Decision 各候选 Goal 保留完整职责、规则和执行状态，todo 仅提
 
 每次 Decision 快照通过 AgentDirectory 定位当前账号、当前 Agent 的 workspace，复用 Context 的记忆读取接口，将 USER.md 原文追加到 user_profile；原有外部注入的偏好和订阅保持不变。文件修改在下一次判断生效，缺失时沿用记忆模板；不读取其他账号或 Agent 的文件。
 
-内置 Runtime 链支持 Pi / Codex / OpenClaw / OpenCode，复用 hh.json 的 models.providers 或账号模型设置注册自定义执行模型，详见[配置](../../docs/api/configuration.md)。Pi 配置为 `{profileId:"pi",kind:"pi",cwd:"./workspace"}`，不需要 CLI 或原生桥；Prompt、skill 和 memory 沿用 HH 原有上下文与工具。其他原生服务器由宿主维护；OpenCode 必须使用 Agent 独占实例及 HH 原生桥插件。
+内置 Runtime 链支持 Pi / Codex / OpenClaw / OpenCode，复用 hh.json 的 models.providers 或账号模型设置注册自定义执行模型，详见[配置](../../docs/api/configuration.md)。Pi 配置为 `{profileId:"pi",kind:"pi",cwd:"./workspace"}`，不需要 CLI 或原生桥；Prompt、skill 和 memory 沿用 hi harness 原有上下文与工具。其他原生服务器由宿主维护；OpenCode 必须使用 Agent 独占实例及 hi harness 原生桥插件。
 
 Runtime Model Settings 由 @hh/runtime 提供，本应用装配 Storage、独立 auth/runtime-models.json SecretStore、账号模型发行贡献和 Conversation 引用校验。模型页面可在未配置 Harness 时管理配置；已有 hh.json 部署级模型继续只读供 Harness 使用。账号模型默认贡献为空，企业实现只在专属发行组合注册。
 
@@ -116,11 +116,11 @@ Pet 目录合并发行内置资源与 dataRoot 下账号隔离的导入资源；
 
 多个新草稿同时出现时，目前每份各带既有跟进指南；这里只保证同一草稿不重复介绍，未另建通用渲染框架。
 
-原生 Prompt 分层：启动时渲染 conversation.system@1.6.0，共享原则先于 §7 工具规则；编译时按 Main/Goal 加入各自固定职责，再保留配置/可信 Context 自定义指令、实际 cwd 和发行专属变换。名字、记忆与业务状态留在 Context 的 system-reminder 输入中。关闭 HH 工具插件只去掉工具规则与工具清单，不去掉共享原则和当前会话职责。固定规则不随用户资料、Goal 状态或 Skill 目录变化，动态更新继续沿原有增量路径。当前接线验证检查实际原生协议请求，不声明获取完整出站模型请求。
+原生 Prompt 分层：启动时渲染 conversation.system@1.6.0，共享原则先于 §7 工具规则；编译时按 Main/Goal 加入各自固定职责，再保留配置/可信 Context 自定义指令、实际 cwd 和发行专属变换。名字、记忆与业务状态留在 Context 的 system-reminder 输入中。关闭 hi harness 工具插件只去掉工具规则与工具清单，不去掉共享原则和当前会话职责。固定规则不随用户资料、Goal 状态或 Skill 目录变化，动态更新继续沿原有增量路径。当前接线验证检查实际原生协议请求，不声明获取完整出站模型请求。
 
 Pet 目录合并发行内置资源与 dataRoot 下账号隔离的导入资源；账号范围不随 PA 切换变化，文件边界和更新语义归 plugin-sdk/fs。
 
-原生 Prompt 分层：启动时渲染 conversation.system@1.18.0，共享原则先于 §7 工具规则；编译时按 Main/Goal 加入各自固定职责，再保留配置/可信 Context 自定义指令、实际 cwd 和发行专属变换。名字、记忆与业务状态留在 Context 的 system-reminder 输入中。关闭 HH 工具插件只去掉工具规则与工具清单，不去掉共享原则和当前会话职责。固定规则不随用户资料、Goal 状态或 Skill 目录变化，动态更新继续沿原有增量路径。当前接线验证检查实际原生协议请求，不声明获取完整出站模型请求。
+原生 Prompt 分层：启动时渲染 conversation.system@1.18.0，共享原则先于 §7 工具规则；编译时按 Main/Goal 加入各自固定职责，再保留配置/可信 Context 自定义指令、实际 cwd 和发行专属变换。名字、记忆与业务状态留在 Context 的 system-reminder 输入中。关闭 hi harness 工具插件只去掉工具规则与工具清单，不去掉共享原则和当前会话职责。固定规则不随用户资料、Goal 状态或 Skill 目录变化，动态更新继续沿原有增量路径。当前接线验证检查实际原生协议请求，不声明获取完整出站模型请求。
 
 产品 Codex Profile 未指定 sandbox 时采用 workspace-write，使会话能在自己的工作目录保存笔记与成果；显式 read-only 继续生效。独立 Harness SDK 的默认值不变，网络与审批策略独立。配置只作用于新建的执行器/会话，运行中的会话不被自动提权；外部路径仍需按原生权限处理。
 
@@ -132,13 +132,13 @@ Pet 目录合并发行内置资源与 dataRoot 下账号隔离的导入资源；
 
 发行可通过 onQuery 接收会话 query 通知。宿主解析事件批次中 tag=do 的实际触发事件：全部来自 hh.scheduler 为 schedule，全部普通事件为 event，两者混合为 mixed；暂存材料不改变触发来源。query 正文取这些触发事件的原始任务指令或 body，按顺序连接后截取前 500 个 Unicode 码点，不使用事件计数摘要。回调由会话层隔离，不阻塞消息处理。
 
-本机材料工具 workspace_read 由应用层注入：当前 PA 工作空间由 AgentDefineProvider 解析，Goal 路径必须属于当前 scope 且 ownerPrincipalId 匹配，再由 @hh/fs 做路径、符号链接与文件大小检查。通用 Runtime 装配提供 conversations_history，复用 Conversations 的持久消息分页，不把 HH 会话 ID 映射成某一次云端 Session；原生 Session 替换不影响产品历史。工具参数与错误语义见 @hh/tools README。
+本机材料工具 workspace_read 由应用层注入：当前 PA 工作空间由 AgentDefineProvider 解析，Goal 路径必须属于当前 scope 且 ownerPrincipalId 匹配，再由 @hh/fs 做路径、符号链接与文件大小检查。通用 Runtime 装配提供 conversations_history，复用 Conversations 的持久消息分页，不把 hi harness 会话 ID 映射成某一次云端 Session；原生 Session 替换不影响产品历史。工具参数与错误语义见 @hh/tools README。
 
 原生子 Agent 回投由 `bootstrap/subagent-results.ts` 接入会话队列。当前仅 Codex 提供原生活动与结果读取：观察到子任务后按账号/Agent、父子线程保存归属，最终回答先写入 `dataRoot/subagent-results/` 的系统维护目录，再用稳定消息键投递所属会话；空闲唤醒、运行中追加与未知投递沿既有队列语义。已确认投递不代表用户已读。
 
-已观察且持久化的待处理记录在该 Agent 恢复时补收，并每 5 秒只读核对；不重新执行调查。重复完成回执不重复投递，暂停 Goal 保留结果等待恢复，终态 Goal 或原始父 Run 已取消时保留结果但不自动唤醒。进程退出不保证原生子任务继续执行；没有终态的任务保留待核实，不推断完成。系统维护的结果文件不要求模型创建索引。临时子线程的 Skill/cwd 和 HH 工具继承未因此得到保证，需分别验收。其他 Runtime 不自动启用此能力。
+已观察且持久化的待处理记录在该 Agent 恢复时补收，并每 5 秒只读核对；不重新执行调查。重复完成回执不重复投递，暂停 Goal 保留结果等待恢复，终态 Goal 或原始父 Run 已取消时保留结果但不自动唤醒。进程退出不保证原生子任务继续执行；没有终态的任务保留待核实，不推断完成。系统维护的结果文件不要求模型创建索引。临时子线程的 Skill/cwd 和 hi harness 工具继承未因此得到保证，需分别验收。其他 Runtime 不自动启用此能力。
 
-会话 Prompt transform 在事件批次解析和目标过滤之后运行。主聊/旁聊提供 recallInput（用户文本或事件正文）自动检索，并将记忆与通知一起注入；Goal/任务会话不自动检索，保留记忆工具按需调用。旁聊只转换本轮输入和事件材料，通过 nativeInstruction 送入原生会话，不携带 HH 主聊的人设与历史。转换不改写 MessageView 或聊天气泡；完整与 continuation 使用同一次召回。原生 subagent 不新增独立召回或工具装配。
+会话 Prompt transform 在事件批次解析和目标过滤之后运行。主聊/旁聊提供 recallInput（用户文本或事件正文）自动检索，并将记忆与通知一起注入；Goal/任务会话不自动检索，保留记忆工具按需调用。旁聊只转换本轮输入和事件材料，通过 nativeInstruction 送入原生会话，不携带 hi harness 主聊的人设与历史。转换不改写 MessageView 或聊天气泡；完整与 continuation 使用同一次召回。原生 subagent 不新增独立召回或工具装配。
 
 默认流程为关键词＋向量＋图谱混合召回，再调用宿主 JEV 剔除高置信不相关候选。LLM 只做图谱抽取，默认跟随模型设置中的 Runtime / 自定义模型；图谱和 JEV 不提供关闭开关。缺失模型、登录或供应商失败明确报告状态，保留原文。接口及实测边界见 [Memory API](../../docs/api/memory-store.md)。
 

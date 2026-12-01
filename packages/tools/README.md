@@ -18,7 +18,7 @@ Agent 调用 tasks_edit 成功后返回 taskId、归属、当前 revision 和实
 
 宿主通过 `onGoalCreated(context, goalId)` 接收仅创建成功的注册信号，通过 `onGoalChanged(context, goalId)` / `onTaskChanged(context, taskId)` 接收已成功保存的创建、编辑、状态变更及 Task 删除，用于定向同步时间触发计划。新建安装从创建信号登记，存量通过宿主升级补装，不能因普通编辑或读取给存量补装。读取与被拒绝的修改不通知；创建的两个回调独立执行，任一失败仍保持业务成功并追加 `warnings: ['trigger_registration_failed']`（保留原有告警），不诱导重建已保存的 Goal。宿主负责日志与定向重试；业务保存至首次持久注册意图之间不是原子事务，重启只能恢复已登记的意图，不能扫描存量补洞。
 
-返回 Goal 的四个工具在描述中区分 HH 的 `homeConversationId` / `goalSessionId` 与原生执行器的 `sessionKey`，明确前者不能用于 `sessions_history` / `sessions_send`；不改变返回字段或自动映射原生会话。原生云端工具不经本地 ToolService，以上说明不构成本地执行拦截。
+返回 Goal 的四个工具在描述中区分 hi harness 的 `homeConversationId` / `goalSessionId` 与原生执行器的 `sessionKey`，明确前者不能用于 `sessions_history` / `sessions_send`；不改变返回字段或自动映射原生会话。原生云端工具不经本地 ToolService，以上说明不构成本地执行拦截。
 Task 归属不在模型参数中：Runtime 调用由宿主的 `taskOwner(context, origin)` 绑定（Goal 会话归该 Goal，其他会话归该会话），桌面目标页等可信入口直接给出 `invocation.taskOwner`。tasks_list 默认只列当前归属，scope=all 列当前主体全部任务；跨归属只读，修改返回 task_owned_elsewhere。Agent 创建人工待办或将原 agent Task 改由用户负责时，成功回执提醒核对用户对建项或接手该任务的明确授权；未经授权时请用户确认如何纠正。worker=human 的创建回执附带 humanTasks：当前归属与全局未完成数量，超过 7 / 16 条时给出整理提示，不拒绝创建；worker=agent 附带 agentTasks，超过 12 条时同样只提示。tasks_create / tasks_edit 接受 checkAt 与 dueAt（date 必填、time 选填、timezone 缺省宿主时区），由宿主展开为带偏移的绝对时刻后入库；警戒线晚于死线只回执告警，不拒绝写入。Goal 归属的任务仍受 Goal owner 校验。
 
 Task 字段区分 title 的动作与对象、description 的定义/当前有效业务节点/批次范围及必要 Markdown 操作入口、doneWhen 的验收条件。合批事项可维护每单办理事实，不因禁止流水账而阻止有效更新；执行过程与汇报历史仍放笔记/Progress。tasks_create.worker 必填且无默认，遗漏返回 invalid_input、不写入；tasks_edit.worker 可选，存量数据与 storage.create 默认契约不变。worker 按实际推进责任分类：agent 承担目标内可代办的跨轮交付；human 仅记录不可替代或用户明确保留的具体动作，材料先由 Agent 准备。业务归用户、被点名、工作复杂或工具暂不可用不把整项转给人。材料就绪且推进必需的方向/授权选择应提交原 Agent Task 的 confirmation，进入任务页待确认；登记不代表已获授权。无前置阻塞不构成代办授权；提醒、已读或周期结束不代表完成。Schedule 不自动滚动 Task。
@@ -52,7 +52,7 @@ Runtime Host 仅适配 ToolService 的 list / invoke；参数校验、默认值�
 
 [完整工具设计](../../docs/architecture/goals/tools.md)。
 
-`skill` 工具读取技能说明：name 接受 HH/本机个人技能名称，或原生执行器目录给出的 SKILL.md 绝对路径；path 仍是该技能目录内的相对路径。插件或自定义位置无需复制到 HH 即可读取，不改变安装和启停范围；文件读取不表示脚本已经执行或数据源已授权。发现与读取边界见 [Skills](../skills/README.md)。
+`skill` 工具读取技能说明：name 接受 HH/本机个人技能名称，或原生执行器目录给出的 SKILL.md 绝对路径；path 仍是该技能目录内的相对路径。插件或自定义位置无需复制到 hi harness 即可读取，不改变安装和启停范围；文件读取不表示脚本已经执行或数据源已授权。发现与读取边界见 [Skills](../skills/README.md)。
 
 bootstrap 在 createGoalToolService 中注入 advance / notify 业务操作；可选 names 仍支持收窄为只读工具集。端侧 HTTP 与原生插件共用该实例；不维护单独的只读 Schema、查询或默认值。Runtime 的列表工具默认只列 active；端侧目标总览显式传 `filter.states = 'all'`。相关回归见[steering-idempotency.integration.test.mjs](../../tests/steering-idempotency.integration.test.mjs)。
 
@@ -70,9 +70,9 @@ request_output 可在同一 Run 中调用多次，每条需有独立价值并遵
 
 需要本人直接交互的工具应校验宿主提供的 `ToolInvocation.origin.trigger`，只有 kind=human 表示该 Run 由所服务用户从当前聊天入口直接发起。event/session/缺失来源不满足条件；principalId、role=user、暂存消息和追加消息不能替代此判定。计划接入的 ask_user_question 应在自身调用入口采用该条件；当前包未实现或注册该工具，也未据此声明已有问卷硬拦截。
 
-`events_search` 可单传 `eventId` 精确读取当前主体的一条已采集事件，返回 `items`（命中一条或空数组）。按条件检索时使用来源、时间、关键词和分页参数。该工具只查询 HH 已采集事件，不覆盖未采集的来源历史；工具说明明确冷启动和空结果的边界，需要历史材料时改用已授权的来源读取能力。具体厂商的补查路径由领域 Skill 维护。
+`events_search` 可单传 `eventId` 精确读取当前主体的一条已采集事件，返回 `items`（命中一条或空数组）。按条件检索时使用来源、时间、关键词和分页参数。该工具只查询 hi harness 已采集事件，不覆盖未采集的来源历史；工具说明明确冷启动和空结果的边界，需要历史材料时改用已授权的来源读取能力。具体厂商的补查路径由领域 Skill 维护。
 
-定时工具沿用 `schedules_*`。create/update 支持 target、sessionPolicy 和可选 startWindowSeconds；create 省略 target 或传 null 时绑定原始发起会话，默认 reuse，直接投递而不经过 Decision。update 的 target:null 恢复计划的原始发起会话，不是本次调用者会话。显式 `{type:"decision"}` 才走事件路由，需要启用 Decision，不保证精准投递；此模式不接受 sessionPolicy / startWindowSeconds，切换时清除继承值。Goal target.id 使用 goalSessionId，不是 goalId；Main 使用 HH conversationId。fresh 仅清空原生历史，沿用业务 workspace、工具和权限。旧 Main 无 target 计划仍走 Decision。`missedFirePolicy` 默认 once；list 的 state/limit 默认 active/20。工具 Schema 不强制调用方填写默认参数。相关回归见[schedule-tools.integration.test.mjs](../../tests/schedule-tools.integration.test.mjs)。
+定时工具沿用 `schedules_*`。create/update 支持 target、sessionPolicy 和可选 startWindowSeconds；create 省略 target 或传 null 时绑定原始发起会话，默认 reuse，直接投递而不经过 Decision。update 的 target:null 恢复计划的原始发起会话，不是本次调用者会话。显式 `{type:"decision"}` 才走事件路由，需要启用 Decision，不保证精准投递；此模式不接受 sessionPolicy / startWindowSeconds，切换时清除继承值。Goal target.id 使用 goalSessionId，不是 goalId；Main 使用 hi harness conversationId。fresh 仅清空原生历史，沿用业务 workspace、工具和权限。旧 Main 无 target 计划仍走 Decision。`missedFirePolicy` 默认 once；list 的 state/limit 默认 active/20。工具 Schema 不强制调用方填写默认参数。相关回归见[schedule-tools.integration.test.mjs](../../tests/schedule-tools.integration.test.mjs)。
 
 ## 本机材料与产品历史
 

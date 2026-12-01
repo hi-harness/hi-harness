@@ -70,7 +70,7 @@ export async function runCli(
   await prepareAgentWorkspace(directory);
   signal.throwIfAborted();
   // On macOS the pinned CLI keeps encrypted entries under HOME, or under cwd if HOME is absent.
-  // Keep the personal CLI and other HH accounts out of this profile's credential storage.
+  // Keep the personal CLI and other hi harness accounts out of this profile's credential storage.
   const env: NodeJS.ProcessEnv = {};
   for (const key of ['PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY'])
     if (process.env[key]) env[key] = process.env[key];

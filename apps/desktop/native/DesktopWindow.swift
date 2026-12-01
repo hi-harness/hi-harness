@@ -898,16 +898,16 @@ import UniformTypeIdentifiers
         case "desktopStartupComposerPainted":
             if !startupComposerLogged, let duration = CollectorApp.startupElapsedTime() {
                 startupComposerLogged = true
-                NSLog("HH startup composer painted: %d ms", duration)
+                NSLog("hi harness startup composer painted: %d ms", duration)
             }
             return NSNull()
         case "desktopStartupReady":
             let duration = CollectorApp.takeStartupReadyTime()
             if let duration {
-                NSLog("HH startup UI ready: %d ms", duration)
+                NSLog("hi harness startup UI ready: %d ms", duration)
                 if let gates = input["gates"] as? [String: Int],
                    let avatar = gates["avatar"], let chat = gates["chat"], let plugins = gates["plugins"] {
-                    NSLog("HH WebView startup gates (navigation-relative ms): rail avatar=%d chat with avatar=%d plugins=%d",
+                    NSLog("hi harness WebView startup gates (navigation-relative ms): rail avatar=%d chat with avatar=%d plugins=%d",
                           avatar, chat, plugins)
                 }
             }

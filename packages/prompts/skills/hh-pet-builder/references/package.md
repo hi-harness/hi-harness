@@ -1,6 +1,6 @@
 # 包格式与工具
 
-Python 3 标准库可校验和打包；组图另需 Pillow。运行前检查依赖，不依赖 HH 仓库或网络服务。
+Python 3 标准库可校验和打包；组图另需 Pillow。运行前检查依赖，不依赖 hi harness 仓库或网络服务。
 
 ```text
 pet.zip

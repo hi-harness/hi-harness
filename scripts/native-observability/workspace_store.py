@@ -1,4 +1,4 @@
-"""Non-authoritative HH workspace -> Codex metadata candidates; never reads history."""
+"""Non-authoritative hi harness workspace -> Codex metadata candidates; never reads history."""
 import hashlib
 import json
 import os
@@ -23,7 +23,7 @@ def _aliases(path):
 def discover_workspace_store(binding_public):
     result = {'source': 'workspace-association', 'authenticated': False, 'authoritative': False,
               'available': False, 'accounts': [], 'warnings': [], 'bodyRead': False,
-              'boundary': '按已确认 HH 工作目录关联的候选线程；不是业务数据库映射，账号和 Agent 身份未核验。'}
+              'boundary': '按已确认 hi harness 工作目录关联的候选线程；不是业务数据库映射，账号和 Agent 身份未核验。'}
     cwd_value = binding_public.get('worktree')
     if not cwd_value or not binding_public.get('dataRoot'):
         result['warnings'].append('缺少已确认进程 cwd/dataRoot，未猜测工作目录。')
@@ -48,7 +48,7 @@ def discover_workspace_store(binding_public):
         profiles_path = _path(config.get('runtimeConfigPath', 'runtime-profiles.json'), config_base)
         profiles = json.loads(profiles_path.read_text()).get('profiles', []) if profiles_path.is_file() else []
     except (OSError, ValueError, TypeError) as error:
-        result['warnings'].append('HH 路径配置无法解析：' + type(error).__name__)
+        result['warnings'].append('hi harness 路径配置无法解析：' + type(error).__name__)
         return result
     homes = {Path.home() / '.codex'}
     shared = set()
@@ -136,5 +136,5 @@ def discover_workspace_store(binding_public):
         result['accounts'] = [{'tenantId': 'workspace-unverified', 'accountId': '未核验账号（按工作目录关联）',
                                'agents': sorted(agents.values(), key=lambda x: x['agentId'])}]
     elif readable:
-        result['warnings'].append('Codex metadata 可读，但没有符合精确工作目录形状的候选；不代表 HH 没有会话。')
+        result['warnings'].append('Codex metadata 可读，但没有符合精确工作目录形状的候选；不代表 hi harness 没有会话。')
     return result

@@ -1,6 +1,6 @@
 # 包格式与工具
 
-将整个 `hh-pet-builder-v2` 目录复制到技能目录，通过 `$hh-pet-builder-v2` 或「用 hh-pet-builder-v2 创建 HH 宠物」调用。以下命令在技能目录执行。Python 3 标准库即可校验和打包三种格式。需要生成 GIF 的逐帧 HTML 预览或组装 PNG 时使用装有 Pillow 的 Python。运行期间不需要网络或 HH 服务。
+将整个 `hh-pet-builder-v2` 目录复制到技能目录，通过 `$hh-pet-builder-v2` 或「用 hh-pet-builder-v2 创建 hi harness 宠物」调用。以下命令在技能目录执行。Python 3 标准库即可校验和打包三种格式。需要生成 GIF 的逐帧 HTML 预览或组装 PNG 时使用装有 Pillow 的 Python。运行期间不需要网络或 hi harness 服务。
 
 ```sh
 python3 scripts/pet_pack.py styles
@@ -64,4 +64,4 @@ GIF 自身画布为 320×320，共 4 个内部帧；SVG 的实际宽高为 1280�
 
 PNG 主图可由编号 `000.png`、`001.png` 等组装。先将其他声明的资源放入包内，然后运行 `python3 scripts/pet_pack.py assemble /work/pet /work/frames`。序号按网格先行后列，组图不裁切、缩放；`prepare_frames.py` 支持拆分与统一裁切。试片可以给 assemble 或 preview 加 `--partial`，交付 ZIP 要有八个基础动作。
 
-打开生成的 HTML，切换语言、动作、候选和注视，暂停、逐帧或切换背景观察小尺寸清晰度与循环。GIF 由 Pillow 按其透明度和恢复规则解码为逐帧预览，再按清单的时长播放。最后用真实目标版本 HH 导入和应用，核对 Web 与原生桌宠；独立预览不能代替宿主验收。
+打开生成的 HTML，切换语言、动作、候选和注视，暂停、逐帧或切换背景观察小尺寸清晰度与循环。GIF 由 Pillow 按其透明度和恢复规则解码为逐帧预览，再按清单的时长播放。最后用真实目标版本 hi harness 导入和应用，核对 Web 与原生桌宠；独立预览不能代替宿主验收。

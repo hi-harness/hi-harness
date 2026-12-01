@@ -76,7 +76,7 @@ addGoalRule、createTask、updateTask、deleteTask 沿桌面专用路由保存�
 
 decisionSettings、decisionProviders、saveDecisionSettings 和 testDecisionSettings 管理当前 PA 的事件判断配置，沿用可信 Transport。
 
-sidechats() / manageSidechats(command) 读取及管理 HH 旁聊、逻辑文件夹和归档状态。createHistoryDraft 先保存 HH 草稿，首轮再绑定原生会话。旧 codexWorkspace、historySessions 和 openHistorySession 产品接口已移除。见 [旁聊 API](../../docs/api/sidechats.md)。
+sidechats() / manageSidechats(command) 读取及管理 hi harness 旁聊、逻辑文件夹和归档状态。createHistoryDraft 先保存 hi harness 草稿，首轮再绑定原生会话。旧 codexWorkspace、historySessions 和 openHistorySession 产品接口已移除。见 [旁聊 API](../../docs/api/sidechats.md)。
 
 `createMemoryClient(transport)` 提供独立的 upsert/recall/get/remove/status，复用 ChatTransport 的可信账号与 Agent，不自动重试写入或删除。它不调用聊天、采集资料或注入 Prompt。写入使用稳定 operationId 与 expectedRevision；202 只表示接收，get/status 提供各通道索引状态。接口见 [Memory Store](../../docs/api/memory-store.md)。
 
@@ -99,7 +99,7 @@ pendingConfirmations 分页读取 agent 待确认任务；confirmTask 提交版�
 
 `allTasks(cursor?, limit?, filter?, group?)` 分页读取当前可信作用域与主体的 Task，复用 GET /v1/tasks。供事项的负责人筛选与状态分组使用，包含独立及 Goal 任务；不改变 worker 或触发执行。按状态分组取页时，每行的 groupCount 是同一筛选条件下、同一归属分组的完整计数。
 
-MemoryEntry.sources 的可选 sourceConversation 使用 @hh/contracts 的来源会话类型，保留群聊/私聊、名称、app/连接、会话和消息/话题定位。它与来源的 HH conversationId 分开；旧条目可以缺失，不在客户端猜测补全。
+MemoryEntry.sources 的可选 sourceConversation 使用 @hh/contracts 的来源会话类型，保留群聊/私聊、名称、app/连接、会话和消息/话题定位。它与来源的 hi harness conversationId 分开；旧条目可以缺失，不在客户端猜测补全。
 
 `createChatClient().modelUsage({ startDate, endDate, utcOffsetMinutes })` 读取当前认证账号和 Agent 的用量聚合，保留缺失计数和覆盖数，不自动重试请求。
 

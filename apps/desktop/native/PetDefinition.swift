@@ -254,7 +254,7 @@ final class PetResource {
         }
     }
     private static func rasterizeSVG(_ data: Data, width: Int, height: Int) throws -> CGImage {
-        // The catalog builder and the import endpoint validate HH's static SVG subset.
+        // The catalog builder and the import endpoint validate hi harness's static SVG subset.
         // Verify the XML type and declared canvas before allocating raster pixels.
         guard let xml = String(data: data, encoding: .utf8), !xml.contains("<!DOCTYPE"),
               let root = try XMLDocument(data: data, options: [.nodeLoadExternalEntitiesNever]).rootElement(),

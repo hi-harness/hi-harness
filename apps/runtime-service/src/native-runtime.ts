@@ -159,7 +159,7 @@ export function createRuntimeOpenClawPlugin(
     : createNativePlugin('openclaw', { extension, options: { bindings, availability } });
 }
 
-/** OpenCode's server must load this plugin before HH creates managed sessions. */
+/** OpenCode's server must load this plugin before hi harness creates managed sessions. */
 export async function createRuntimeOpenCodePlugin(
   connectionFile: string,
 ): Promise<Awaited<ReturnType<BuiltPlugin<'opencode-bridge'>>>> {

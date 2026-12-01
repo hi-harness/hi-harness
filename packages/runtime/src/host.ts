@@ -958,7 +958,7 @@ export function createRuntimeHost(
         registryMs: performance.now() - nativeReady,
       });
       return [
-        // The native server can remember previously installed account models. Only the HH
+        // The native server can remember previously installed account models. Only the hi harness
         // registry can expose those with their current configuration and permissions.
         ...native.filter((model) => !model.provider?.startsWith(managedModelProviderPrefix)),
         ...registered,

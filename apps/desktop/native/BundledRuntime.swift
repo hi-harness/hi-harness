@@ -123,7 +123,7 @@ struct CodexCliProgress: Decodable {
         return await preferredCodex(in: candidates)
     }
     private func discoverCodexCandidates() async -> [String] {
-        // The saved path is checked by start(); a fresh install prefers HH's complete bundle.
+        // The saved path is checked by start(); a fresh install prefers hi harness's complete bundle.
         var candidates: [String] = [resources.appendingPathComponent("codex-cli/bin/codex").path]
         do {
             let result = try await Self.command("/bin/zsh", ["-lic", "printf '__HH_PATH__%s\\n' \"$PATH\"; printf '__HH_CODEX__'; command -v codex"], env: environment, timeoutSeconds: 5)

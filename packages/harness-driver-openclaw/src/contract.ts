@@ -15,7 +15,7 @@ export interface OpenClawDeviceIdentity {
 }
 
 export interface OpenClawOptions {
-  /** Explicitly registers HH-owned providers on this host-owned Gateway. */
+  /** Explicitly registers hi harness-owned providers on this host-owned Gateway. */
   customModels?: readonly CustomModel[];
   model?: ModelSelection;
   url: string;

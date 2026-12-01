@@ -14,7 +14,7 @@ export async function compileDecisionContext(
   memory?: { profile: string; requestIds: ReadonlySet<string> },
 ): Promise<DecisionContext> {
   const prompts = createPromptService();
-  const role = await prompts.render({ id: 'decision.role', version: '1.1.0', variables: {} });
+  const role = await prompts.render({ id: 'decision.role', version: '1.1.1', variables: {} });
   const ruleSections = input.routing_rules.map((rule, index) =>
     [
       section(`routing_rules[${index}]`, {

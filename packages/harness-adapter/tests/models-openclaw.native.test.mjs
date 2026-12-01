@@ -10,7 +10,7 @@ import { Harness, OpenClawDriver } from './driver-fixture.mjs';
 import { waitOpenClaw } from './openclaw-fixture.mjs';
 
 test(
-  'native OpenClaw: register HH custom model, retain native default and select another model per Session',
+  'native OpenClaw: register hi harness custom model, retain native default and select another model per Session',
   { skip: process.env.HH_NATIVE_OPENCLAW_MODELS !== '1', timeout: 480000 },
   async (t) => {
     const directory = await mkdtemp(tmpdir() + '/hh-claw-models-');
