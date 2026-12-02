@@ -4,7 +4,7 @@
 
 ## 安装依赖
 
-检出公版源码，使用 Node.js 22.19 或更高版本和 pnpm 10.32.1，在仓库根目录运行：
+准备 Node.js 22.19 或更高版本和 pnpm 10.32.1。macOS 还需要安装 Xcode Command Line Tools。在仓库根目录安装依赖。
 
 ```sh
 pnpm install --frozen-lockfile
@@ -36,4 +36,20 @@ pnpm runtime:dev
 | 目标行为 | 对应的目标测试，再运行包级检查 | 目标、任务和进展记录与用户看到的结果一致。      |
 | 本地插件 | 启用示例插件并读取状态         | 宿主返回注册处理函数给出的 JSON。               |
 
-桌面开发脚本会检查本地运行时是否可用。若端口被占用，先辨认已有进程。构建 macOS 磁盘映像所需的原生工具链见根目录 README。
+桌面开发脚本会检查本地运行时是否可用。若端口被占用，先辨认已有进程。
+
+## 构建独立桌面端
+
+在目标平台运行 `pnpm build:desktop`。macOS 产物是 `.runtime/products/hi harness Desktop.app`，独立客户端无需安装系统 Node.js。Windows x64 需要 .NET 10 SDK 构建 WPF 客户端，产物位于 `.runtime/products/windows-desktop/`，内含供 WebView 通信和桌宠使用的 Node.js。启动 `HH.Desktop.Windows.exe` 后选择连接文件，也可以用 `--connection <file>` 指定。文件字段见[配置与数据](../reference/config.md)。
+
+## 构建并启动运行服务
+
+运行 `pnpm build:runtime`，将整个 `.runtime/products/runtime/` 目录复制到操作系统和架构相同的机器上，保留符号链接。目录中包含 Node.js、选定的 Harness 插件和发行资源。
+
+在服务主机配置账号凭据和 Harness 配置档。macOS 上进入产物目录，运行 `HH_CONFIG=/absolute/path/hh.json ./hh-runtime`。Windows 上将 `HH_CONFIG` 设置为配置文件的绝对路径，再启动 `hh-runtime.cmd`。直接提供 HTTPS 时，参见[配置与数据](../reference/config.md)。
+
+## 制作 macOS 安装包
+
+在 Apple 芯片的 Mac 上准备官方独立版 Node.js 22.x（22.22.3 或更高版本）、Xcode Command Line Tools，以及 PATH 中的 Swift 6.2 或更高版本。运行 `pnpm package:mac:unsigned` 构建本地验证包。DMG 和 SHA-256 校验文件位于 `.runtime/macos-dist/unsigned/`。安装包包含桌面端、运行服务、本地启动器和 Node.js。
+
+正式分发时，配置 Developer ID 签名身份，运行 `pnpm package:mac:signed` 并完成公证。公版默认手动更新，发行配置位于 `distributions/public/config/desktop-release.json`。

@@ -4,7 +4,7 @@ Compare the drivers selected in the public build.
 
 ## Desktop choices
 
-Codex can reuse a working local setup. Pi ships with the desktop build and needs an accessible model. OpenClaw and OpenCode require their respective runtime connections.
+Codex can reuse a working local setup. The Pi driver connects to a compatible Pi CLI and needs an accessible model. OpenClaw and OpenCode require their respective runtime connections.
 
 ## Available actions
 
@@ -15,7 +15,7 @@ Driver selection makes a runtime available for configuration. Its live capabilit
 | Driver   | What you provide                                                               | Reference module                   |
 | -------- | ------------------------------------------------------------------------------ | ---------------------------------- |
 | Codex    | A working Codex setup and authentication for the intended account.             | `packages/harness-driver-codex`    |
-| Pi       | A configured, reachable model for the bundled runtime.                         | `packages/harness-driver-pi`       |
+| Pi       | A compatible Pi CLI on the service host and a reachable model.                 | `packages/harness-driver-pi`       |
 | OpenClaw | A reachable Gateway and the agent/profile binding required by the integration. | `packages/harness-driver-openclaw` |
 | OpenCode | A working OpenCode runtime and the connection information for its profile.     | `packages/harness-driver-opencode` |
 
