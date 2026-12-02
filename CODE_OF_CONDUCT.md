@@ -1,6 +1,6 @@
 # Contributor Covenant Code of Conduct
 
-[简体中文标准文本](https://www.contributor-covenant.org/zh-cn/version/2/1/code_of_conduct/) · 行为举报请私信 [hi.harness.official@gmail.com](mailto:hi.harness.official@gmail.com?subject=%5BConduct%5D)，主题以 `[Conduct]` 开头。
+[Official Simplified Chinese translation](https://www.contributor-covenant.org/zh-cn/version/2/1/code_of_conduct/).
 
 ## Our Pledge
 

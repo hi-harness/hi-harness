@@ -1,11 +1,15 @@
 # Contributing to hi harness
 
-To report a bug, propose a feature, or suggest an improvement, open an issue and choose the matching template. To contribute a change, open a pull request against `main` and describe how you verified it. [Contribution guide](docs/developers/contribute.md)
+English is the preferred language for issues and discussions. Use English for pull requests, commit messages, code, and code comments.
 
-欢迎报告缺陷、建议新功能或改进已有体验。在 Issues 中选择对应模板即可。提交改动时，请向 `main` 发起 PR，并写明验证方法和结果。[中文贡献指南](docs/zh/developers/contribute.md)
+## Open an issue
 
-Complete fixes can use `Closes #123` in the PR description. For partial work, reference `#123`. 完整解决问题时用 `Closes #123`，分步交付时用 `#123`。
+Choose [Bug report or Feature request](https://github.com/hi-harness/hi-harness/issues/new/choose). For a bug, describe what happened and how to reproduce it. For a new feature or an improvement, describe the problem and the outcome you want.
 
-[Code of Conduct / 社区行为准则](CODE_OF_CONDUCT.md)
+Ask setup and usage questions in [Q&A](https://github.com/hi-harness/hi-harness/discussions/categories/q-a). Explore early proposals in [Ideas](https://github.com/hi-harness/hi-harness/discussions/categories/ideas). Report suspected vulnerabilities privately using the [security policy](SECURITY.md).
 
-For security issues, follow the private reporting instructions. 安全问题请通过私密渠道报告。[Security policy / 安全报告](SECURITY.md)
+## Open a pull request
+
+Follow the developer contribution guide ([English](docs/developers/contribute.md) or [Simplified Chinese](docs/zh/developers/contribute.md)) and open a focused pull request against `main`. Explain what changed, why, what you verified, and who or what the change affects. Use `Closes #123` for a complete fix or `#123` for partial work.
+
+The [Code of Conduct](CODE_OF_CONDUCT.md) applies to all community spaces.

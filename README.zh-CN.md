@@ -139,8 +139,8 @@ Windows：
 
 无论是新的 Harness 接入、应用连接、插件开发，还是功能改进、Bug 修复和文档完善，我们都欢迎你的参与。
 
-- [报告 Bug](https://github.com/hi-harness/hi-harness/issues/new?template=bug.md)，请附上运行环境与复现步骤。
-- [建议新功能](https://github.com/hi-harness/hi-harness/issues/new?template=feature.md)，或[提出体验改进](https://github.com/hi-harness/hi-harness/issues/new?template=optimization.md)。
+- [报告 Bug](https://github.com/hi-harness/hi-harness/issues/new?template=bug_report.yml)，请附上运行环境与复现步骤。
+- [建议新功能或提出体验改进](https://github.com/hi-harness/hi-harness/issues/new?template=feature_request.yml)。
 - 使用问题可以到[问答区](https://github.com/hi-harness/hi-harness/discussions/categories/q-a)提问，早期想法可以到[想法讨论区](https://github.com/hi-harness/hi-harness/discussions/categories/ideas)交流。
 - 提交 PR 前请阅读[贡献指南](CONTRIBUTING.md)。社区参与约定见[行为准则](CODE_OF_CONDUCT.md)，安全问题请按[安全说明](SECURITY.md)私下报告。
 
