@@ -368,3 +368,10 @@ html:has(.onboarding .setup-progress) {
   color: var(--ink);
   font-weight: 500;
 }
+
+.unified-model-settings .setup-main-picker > .ui-select-compact-trigger {
+  justify-self: start;
+  width: fit-content;
+  min-width: min(9rem, 100%);
+  max-width: min(20rem, 100%);
+}

@@ -73,12 +73,11 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
     const serviceFor = (url: string) =>
       services.find((service) => service.url === url.replace(/\/+$/, ''));
     const section = document.createElement('section');
-    section.innerHTML = `<button type="button" class="setup-suite setup-model-card" aria-haspopup="dialog"><strong></strong><span class="setup-card-actions"><span data-action></span><span class="setup-model-check" data-ready="false"></span></span><span class="setup-model-caption"></span><span class="setup-model-description"></span></button>`;
+    section.innerHTML = `<button type="button" class="setup-suite setup-model-card" aria-haspopup="dialog"><strong></strong><span class="setup-card-actions"><span data-action></span></span><span class="setup-model-caption"></span><span class="setup-model-description"></span></button>`;
     section.querySelector('strong')!.textContent = title;
     section.querySelector('.setup-model-description')!.textContent = description;
     const edit = section.querySelector('button')!;
     const action = section.querySelector('[data-action]')!;
-    const check = section.querySelector<HTMLElement>('.setup-model-check')!;
     const summary = section.querySelector('.setup-model-caption')!;
     element.append(section);
     let current: Saved | null = null,
@@ -92,7 +91,6 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
           : current && (!image || current.enabled)
             ? (serviceFor(current.baseUrl)?.name ?? custom)
             : t.unset;
-      action.textContent = current?.hasApiKey ? t.edit : t.configure;
       const model =
         image && !current?.enabled
           ? nativeAvailable
@@ -108,16 +106,6 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
               : t.disabled
             : t.unset;
       summary.textContent = source === model ? source : [source, model].join(' · ');
-      const ready =
-        image && !current?.enabled
-          ? nativeAvailable
-          : Boolean(current?.enabled && current.verified && current.hasApiKey);
-      check.dataset.ready = String(ready);
-      check.textContent = ready ? '✓' : '!';
-      check.setAttribute(
-        'aria-label',
-        ready ? (locale === 'en' ? 'Ready' : '已就绪') : locale === 'en' ? 'Not ready' : '未就绪',
-      );
       loaded = true;
     }
     async function load() {

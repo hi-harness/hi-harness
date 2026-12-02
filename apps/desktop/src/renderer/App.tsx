@@ -953,7 +953,10 @@ function PersonalAgentApp({
     openGoalChat({ goalId, title }, text);
   }
   function featureOptions(target: string) {
-    const { items, errors } = composePluginUi(target, 'slot', [], ui.items, desktopLanguage());
+    const plugins = target === 'settings.models'
+      ? ui.items.filter(({ pluginId }) => pluginId !== 'openai-tts' && pluginId !== 'openai-asr')
+      : ui.items;
+    const { items, errors } = composePluginUi(target, 'slot', [], plugins, desktopLanguage());
     return (
       <>
         {errors.map((error) => (
