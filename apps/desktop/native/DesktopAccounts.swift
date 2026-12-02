@@ -1,0 +1,154 @@
+import AppKit
+import Foundation
+
+func allowedAuthorizationURL(_ url: URL) -> Bool {
+    // Only a response from the authenticated service can reach this helper.
+    // Provider destinations belong to installed authorization plugins, not this shell.
+    return url.scheme == "https" && url.host != nil && url.user == nil && url.password == nil
+
+}
+
+// Shared native account transport for onboarding and the signed-in desktop.
+// Provider/session secrets stay here; the WebView only receives public account metadata.
+@MainActor final class DesktopAccounts {
+    let identity: DesktopIdentity
+    private let config: CollectorConfig
+    private let transport: LocalTransport
+    private var identityChanging = false
+    private var loginTask: Task<DesktopCredential, Error>?
+    init(config: CollectorConfig, transport: LocalTransport = LocalTransport(), requiresLogin: Bool = true) {
+        self.config = config; self.transport = transport
+        identity = DesktopIdentity(config: config, requiresLogin: requiresLogin)
+    }
+    func cancelLogin() { loginTask?.cancel() }
+    func windowReopened() async {
+        guard let credential = try? identity.current(), !credential.local else { return }
+        _ = try? await request("/v1/auth/session/reopen", post: true, credential: credential)
+    }
+    func perform(_ input: [String: Any]) async throws -> Any {
+        guard let action = input["action"] as? String else { throw BridgeError(code: "invalid_request") }
+        if action == "providers" { return try await request("/v1/auth/providers", credential: identity.local) }
+        let current = try identity.current()
+        if action == "session" {
+            guard let current else { return ["session": NSNull(), "revision": NSNull()] }
+            do {
+                let session = try await request("/v1/auth/session?verifyProvider=1", credential: current)
+                return ["session": session, "revision": identity.revision, "serviceId": identity.serviceId]
+            } catch let error as BridgeError where error.code == "unauthenticated" {
+                try identity.save(nil)
+                return ["session": NSNull(), "revision": NSNull()]
+            }
+        }
+        guard !identityChanging else { throw BridgeError(code: "conflict") }
+        identityChanging = true
+        defer { identityChanging = false }
+        let body = input["input"] as? [String: Any] ?? [:]
+        var selected: DesktopCredential?
+        switch action {
+        case "updateProfile":
+            guard let current, input["identity"] as? String == identity.revision else { throw BridgeError(code: "invalid_request") }
+            return try await request("/v1/auth/profile", post: true, body: body, credential: current)
+        case "changePassword":
+            guard let current, input["identity"] as? String == identity.revision,
+                  let currentPassword = body["currentPassword"] as? String, let newPassword = body["newPassword"] as? String else { throw BridgeError(code: "invalid_request") }
+            guard let result = try await request("/v1/auth/password", post: true, body: ["currentPassword": currentPassword, "newPassword": newPassword], credential: current) as? [String: Any],
+                  let token = result["token"] as? String else { throw BridgeError(code: "invalid_response") }
+            selected = DesktopCredential(token: token, agentId: current.agentId, local: false)
+        case "login", "register":
+            guard let username = body["username"] as? String, let password = body["password"] as? String else { throw BridgeError(code: "invalid_request") }
+            var credentials: [String: Any] = ["username": username, "password": password]
+            let transfer = body["transferGuest"] as? String
+            credentials["transferGuest"] = transfer
+            if action == "register" {
+                credentials["displayName"] = body["displayName"]
+                credentials["agentName"] = body["agentName"]
+            }
+            guard let result = try await request("/v1/auth/\(action)", post: true, body: credentials, credential: transfer == nil ? nil : identity.local, anonymous: transfer == nil) as? [String: Any],
+                  let token = result["token"] as? String, let agent = result["agent"] as? [String: Any], let agentId = agent["agentId"] as? String else { throw BridgeError(code: "invalid_response") }
+            selected = DesktopCredential(token: token, agentId: agentId, local: false)
+        case "externalLogin":
+            guard let providerId = body["providerId"] as? String else { throw BridgeError(code: "invalid_request") }
+            let task = Task { @MainActor [self] in try await externalLogin(providerId) }
+            loginTask = task; defer { loginTask = nil }
+            selected = try await task.value
+        case "selectAgent":
+            guard let current, input["identity"] as? String == identity.revision,
+                  let agentId = body["agentId"] as? String, agentId.range(of: "^[A-Za-z0-9_.:-]{1,160}$", options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
+            selected = DesktopCredential(token: current.token, agentId: agentId, local: current.local)
+            _ = try await request("/v1/auth/session", credential: selected)
+        case "logout":
+            guard let current, input["identity"] as? String == identity.revision else { throw BridgeError(code: "unauthenticated") }
+            if !current.local { _ = try await request("/v1/auth/logout", post: true, body: [:], credential: current) }
+        case "local":
+            selected = identity.local
+            if let name = body["displayName"] as? String {
+                _ = try await request("/v1/auth/profile", post: true, body: ["displayName": name], credential: selected)
+            }
+            _ = try await request("/v1/auth/session", credential: selected)
+        default: throw BridgeError(code: "invalid_request")
+        }
+        try identity.save(selected)
+        return ["ok": true]
+    }
+    private func externalLogin(_ providerId: String) async throws -> DesktopCredential {
+        guard let flow = try await request("/v1/auth/external/start", post: true, body: ["providerId": providerId], anonymous: true) as? [String: Any],
+              let flowId = flow["flowId"] as? String, let secret = flow["secret"] as? String,
+              let address = flow["authorizationUrl"] as? String, let url = URL(string: address), allowedAuthorizationURL(url) else { throw BridgeError(code: "invalid_response") }
+        guard NSWorkspace.shared.open(url) else { throw BridgeError(code: "browser_unavailable") }
+        for _ in 0..<200 {
+            try await Task.sleep(nanoseconds: 1_500_000_000)
+            guard let result = try await request("/v1/auth/external/complete", post: true, body: ["flowId": flowId, "secret": secret], anonymous: true) as? [String: Any] else { throw BridgeError(code: "invalid_response") }
+            if result["status"] as? String == "pending" { continue }
+            guard result["status"] as? String == "ready", let token = result["token"] as? String,
+                  let agent = result["agent"] as? [String: Any], let agentId = agent["agentId"] as? String else { throw BridgeError(code: "invalid_response") }
+            return DesktopCredential(token: token, agentId: agentId, local: false)
+        }
+        throw BridgeError(code: "login_expired")
+    }
+    func pluginAsset(_ path: String, expectedIdentity: String, maxBytes: Int = 8 * 1024 * 1024) async throws -> (Data, String) {
+        guard expectedIdentity == identity.revision else { throw BridgeError(code: "identity_changed") }
+        guard let selected = try identity.current() else { throw BridgeError(code: "unauthenticated") }
+        var request = CollectorApp.request(config, path)
+        request.setValue("Bearer " + selected.token, forHTTPHeaderField: "Authorization")
+        request.setValue(selected.agentId, forHTTPHeaderField: "X-Agent-Id")
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.timeoutInterval = 30
+        let (data, response) = try await transport.session.data(for: request)
+        guard expectedIdentity == identity.revision else { throw BridgeError(code: "identity_changed") }
+        guard let response = response as? HTTPURLResponse, response.statusCode == 200,
+              data.count <= maxBytes, let mime = response.value(forHTTPHeaderField: "Content-Type") else { throw BridgeError(code: "plugin_asset_unavailable") }
+        return (data, mime)
+    }
+
+    func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> Any {
+        let (data, _) = try await requestData(path, post: post, body: body, credential: credential, anonymous: anonymous)
+        return try JSONSerialization.jsonObject(with: data)
+    }
+
+    func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> (Data, HTTPURLResponse) {
+        let version = identity.revision
+        var request = CollectorApp.request(config, path)
+        let selected = anonymous ? nil : try (credential ?? identity.current())
+        request.setValue(selected.map { "Bearer " + $0.token }, forHTTPHeaderField: "Authorization")
+        request.setValue(selected?.agentId, forHTTPHeaderField: "X-Agent-Id")
+        request.timeoutInterval = 120
+        request.httpMethod = post ? "POST" : "GET"
+        if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
+        if let archive {
+            request.httpBody = archive
+            request.setValue("application/zip", forHTTPHeaderField: "Content-Type")
+            request.setValue(expectedDigest, forHTTPHeaderField: "X-HH-Pet-Expected-Digest")
+        }
+        let (data, response) = try await transport.session.data(for: request)
+        guard version == identity.revision else { throw BridgeError(code: "identity_changed") }
+        guard let response = response as? HTTPURLResponse else { throw BridgeError(code: "service_unavailable") }
+        guard (200..<300).contains(response.statusCode) else {
+            if let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                let code = value["error"] as? String ?? (value["error"] as? [String: Any])?["code"] as? String
+                if let code, ["unauthenticated", "unauthorized", "forbidden", "invalid_request", "conflict", "local_data_conflict", "codex_thread_busy", "sidechat_running", "unavailable", "unknown_outcome", "not_implemented", "cursor_expired", "rate_limited", "not_found", "too_large"].contains(code) { throw BridgeError(code: code) }
+            }
+            throw BridgeError(code: "gateway_http_\(response.statusCode)")
+        }
+        return (data, response)
+    }
+}

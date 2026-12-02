@@ -1,0 +1,68 @@
+/** Driver integration protocol. Does not export the domain service. */
+export type {
+  DriverPort,
+  DriverCapabilities,
+  CapabilityDescriptor,
+  CapabilityContext,
+  AtomicCapability,
+  ConfigDescriptor,
+  Json,
+  Snapshot,
+  SessionOptions,
+  Extension,
+  Tool,
+  ToolContext,
+  HookName,
+  HookEvent,
+  ShellEnvironment,
+  CustomModel,
+  HarnessModel,
+  ModelSelection,
+  HarnessInfo,
+  DriverExecution,
+  RunResult,
+  RunFailureReason,
+  TokenUsage,
+  ControlReceipt,
+  ApprovalDecision,
+  ApprovalRequest,
+  UserInputAnswers,
+  UserInputRequest,
+  SubagentActivity,
+  NativeSessionBindings,
+  NativeSessionBinding,
+  PermissionMode,
+  ExecutionUpdate,
+  Observation,
+  ObservationOptions,
+  Diagnostic,
+  RunEvent,
+} from './api.js';
+export {
+  NativeExtensionHost,
+  canonical,
+  optional,
+  traceText,
+  toolFailureText,
+} from './extension.js';
+export { FileSessionBindings } from './session-bindings.js';
+export {
+  ExtensionBridge,
+  bridgeRequest,
+  createBridgeToolExtension,
+  type BridgeConnection,
+} from './bridge.js';
+export { customModels, customCatalog, nativeModelRef } from './models.js';
+export { UserInputDeniedError } from './execution.js';
+export { isOrdinaryCommandExit } from './api.js';
+
+export { WorkspaceError } from './workspace.js';
+export type {
+  HistoryMetadata,
+  Workspace,
+  WorkspacePort,
+  WorkspaceProject,
+  WorkspaceThread,
+  WorkspaceDesktopProjects,
+  WorkspaceThreadInput,
+} from './workspace.js';

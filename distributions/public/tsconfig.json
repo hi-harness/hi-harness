@@ -1,0 +1,54 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"],
+  "references": [
+    {
+      "path": "../../apps/desktop"
+    },
+    {
+      "path": "../../apps/runtime-service"
+    },
+    {
+      "path": "../../plugins/agent-definitions/local"
+    },
+    {
+      "path": "../../plugins/decisions/llm"
+    },
+    {
+      "path": "../../plugins/decisions/jev"
+    },
+    {
+      "path": "../../plugins/channels/macos-notifications"
+    },
+    {
+      "path": "../../plugins/channels/gmail"
+    },
+    {
+      "path": "../../plugins/channels/feishu"
+    },
+    {
+      "path": "../../plugins/channels/dingtalk"
+    },
+    {
+      "path": "../../plugins/extensions/devtools"
+    },
+    {
+      "path": "../../plugins/decisions/openai"
+    },
+    {
+      "path": "../../plugins/channels/windows-notifications"
+    },
+    {
+      "path": "../../plugins/channels/composio"
+    },
+    {
+      "path": "../local-host"
+    }
+  ]
+}

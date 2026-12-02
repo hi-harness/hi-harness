@@ -1,0 +1,250 @@
+{
+  "startTime": {
+    "en": "Dec 1   09:00",
+    "zh": "12月1日 09:00"
+  },
+  "reset": {
+    "en": "Start over",
+    "zh": "重新体验"
+  },
+  "workspaceNav": {
+    "en": "Workspace",
+    "zh": "工作区"
+  },
+  "pet": {
+    "en": "hi bot",
+    "zh": "小嗨"
+  },
+  "personal": {
+    "en": "Personal agent",
+    "zh": "个人助手"
+  },
+  "chat": {
+    "en": "Main chat",
+    "zh": "主对话"
+  },
+  "goals": {
+    "en": "Goals",
+    "zh": "目标"
+  },
+  "activity": {
+    "en": "Activity",
+    "zh": "活动记录"
+  },
+  "schedules": {
+    "en": "Schedules",
+    "zh": "定时任务"
+  },
+  "memory": {
+    "en": "Preferences",
+    "zh": "偏好"
+  },
+  "runtime": {
+    "en": "Runtime",
+    "zh": "运行时"
+  },
+  "model": {
+    "en": "Model",
+    "zh": "模型"
+  },
+  "setupLine": {
+    "en": "Four weeks of team reports",
+    "zh": "让小嗨跟进四周团队周报"
+  },
+  "useEngine": {
+    "en": "Use this setup",
+    "zh": "使用这组配置"
+  },
+  "askGoal": {
+    "en": "What would you like me to follow up on?",
+    "zh": "想让我持续跟进什么？"
+  },
+  "prompt": {
+    "en": "For the next four weeks, track registration for Project A, the client report for Project B and training for Project C. Have a team update ready every Friday at 4 pm.",
+    "zh": "接下来四周，帮我跟进项目 A 的报名、项目 B 的客户月报和项目 C 的培训。每周五下午四点给我一份团队周报。"
+  },
+  "createdText": {
+    "en": "Goal created. All four Friday reports are now scheduled.",
+    "zh": "目标已创建，四次周报已自动排好。"
+  },
+  "goalName": {
+    "en": "Team weekly reports",
+    "zh": "团队周报"
+  },
+  "emptyGoal": {
+    "en": "No goals yet.",
+    "zh": "还没有目标。"
+  },
+  "progress": {
+    "en": "Weekly reports ready",
+    "zh": "已完成的周报"
+  },
+  "wk1": {
+    "en": "Week 1",
+    "zh": "第一周"
+  },
+  "wk2": {
+    "en": "Week 2",
+    "zh": "第二周"
+  },
+  "wk3": {
+    "en": "Week 3",
+    "zh": "第三周"
+  },
+  "wk4": {
+    "en": "Week 4",
+    "zh": "第四周"
+  },
+  "seeSchedule": {
+    "en": "View schedule",
+    "zh": "查看定时任务"
+  },
+  "emptyEvent": {
+    "en": "No updates received yet.",
+    "zh": "还没收到团队进展。"
+  },
+  "emptySchedule": {
+    "en": "No schedules yet.",
+    "zh": "还没有定时任务。"
+  },
+  "scheduleName": {
+    "en": "Prepare the team report",
+    "zh": "整理团队周报"
+  },
+  "usualTime": {
+    "en": "Fridays at 16:00, for four weeks",
+    "zh": "每周五 16:00，连续四周"
+  },
+  "delivery": {
+    "en": "Deliver to",
+    "zh": "发送到"
+  },
+  "nextRun": {
+    "en": "Next run",
+    "zh": "下次执行"
+  },
+  "seeMemory": {
+    "en": "View report preference",
+    "zh": "查看周报偏好"
+  },
+  "reportPref": {
+    "en": "Weekly report format",
+    "zh": "周报格式"
+  },
+  "prefSource": {
+    "en": "Saved from an earlier conversation",
+    "zh": "来自之前的对话"
+  },
+  "prefQuote": {
+    "en": "“Group the report by project. Say what’s done and what needs follow-up, with names and dates.”",
+    "zh": "“按项目 A、B、C 分开写。每个项目说清楚做完了什么、还有什么要跟进，注明人和日期。”"
+  },
+  "followClock": {
+    "en": "View project reports",
+    "zh": "查看项目周报"
+  },
+  "demoDraft": {
+    "en": "Demo draft",
+    "zh": "演示草稿"
+  },
+  "send": {
+    "en": "Send",
+    "zh": "发送"
+  },
+  "resumeStory": {
+    "en": "Continue walkthrough",
+    "zh": "回到当前步骤"
+  },
+  "updates": {
+    "en": "Goal conversation",
+    "zh": "目标会话"
+  },
+  "maya": {
+    "en": "Maya",
+    "zh": "Maya"
+  },
+  "omar": {
+    "en": "Omar",
+    "zh": "Omar"
+  },
+  "watching": {
+    "en": "I’ll track all three projects here and pull them into one report each Friday at 16:00.",
+    "zh": "我会按 A、B、C 分别记录进展，每周五 16:00 把三项汇成一份周报。"
+  },
+  "askDecision": {
+    "en": "For Project B, should the client get the original six charts on Dec 11, or all eight together on Dec 15?",
+    "zh": "项目 B 有两种交法。你希望客户 11 日先收到原定的 6 张图，还是 15 日一次收到全部 8 张？"
+  },
+  "reportHeading": {
+    "en": "Week {n} team report",
+    "zh": "第 {n} 周团队周报"
+  },
+  "finished": {
+    "en": "All four weekly reports are ready.",
+    "zh": "四份周报齐了，目标已完成。"
+  },
+  "complete": {
+    "en": "Goal complete",
+    "zh": "目标已完成"
+  },
+  "progressCount": {
+    "en": "{n} of 4 ready",
+    "zh": "已完成 {n} / 4 份"
+  },
+  "allRuns": {
+    "en": "All four runs complete",
+    "zh": "四次均已完成"
+  },
+  "sampleDate": {
+    "en": "Dec {d}",
+    "zh": "12月{d}日"
+  },
+  "firstRun": {
+    "en": "First run",
+    "zh": "首次执行"
+  },
+  "createdAt": {
+    "en": "Created",
+    "zh": "创建时间"
+  },
+  "viewGoal": {
+    "en": "View project progress",
+    "zh": "查看项目进展"
+  },
+  "splitDelivery": {
+    "en": "Send six on Dec 11",
+    "zh": "11 日先交 6 张"
+  },
+  "togetherDelivery": {
+    "en": "Send eight on Dec 15",
+    "zh": "15 日一次交 8 张"
+  },
+  "splitAck": {
+    "en": "I’ve recorded two deliveries for B. Six are due Dec 11 and two more on Dec 15.",
+    "zh": "项目 B 已记为两次交付：11 日交 6 张，15 日补 2 张。"
+  },
+  "togetherAck": {
+    "en": "I’ve moved B’s delivery to Dec 15, with all eight charts due together.",
+    "zh": "项目 B 的交付日已改为 15 日，8 张一起交付。"
+  },
+  "projectA": {
+    "en": "Project A  /  Registration",
+    "zh": "项目 A　报名统计"
+  },
+  "projectB": {
+    "en": "Project B  /  Client report",
+    "zh": "项目 B　客户月报"
+  },
+  "projectC": {
+    "en": "Project C  /  Training",
+    "zh": "项目 C　团队培训"
+  },
+  "sofia": {
+    "en": "Sofia",
+    "zh": "Sofia"
+  },
+  "sourceCount": {
+    "en": "Read this week’s {n} updates",
+    "zh": "查看本周 {n} 条原始进展"
+  }
+}

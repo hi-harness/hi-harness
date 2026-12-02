@@ -1,0 +1,115 @@
+.settings-detail-host:empty,
+.settings-content:has(> .settings-detail-host > section) > :is(.settings-heading, .settings-body),
+.settings-detail-host > section:not(:last-child) {
+  display: none;
+}
+.settings-detail-host,
+.settings-subpage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.settings-subpage-nav {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px clamp(16px, 2vw, 28px);
+}
+.settings-subpage-nav h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.settings-subpage-nav .icon-button {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.settings-subpage-nav .icon-button:hover {
+  background: var(--hover);
+}
+.settings-subpage-nav .settings-back {
+  background: var(--subtle);
+}
+.settings-subpage > .settings-subpage-body {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.settings-subpage-body > .detail-panel {
+  padding: 4px clamp(16px, 2vw, 28px) 24px;
+}
+.settings-subpage-body.channel-drawer > .detail-panel {
+  min-height: 0;
+  padding-bottom: 0;
+}
+.settings-subpage .channel-detail-identity {
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 4px auto 24px;
+  text-align: center;
+}
+.settings-subpage .channel-detail-identity .channel-logo {
+  width: 48px;
+  height: 48px;
+  flex: none;
+}
+.settings-subpage .channel-detail-identity h2 {
+  margin: 0 0 3px;
+  font-weight: 600;
+  font-size: 20px;
+}
+.settings-subpage .settings-document > .detail-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: 0;
+}
+.settings-document .memory-modal-head,
+.settings-document .memory-doc,
+.settings-document .memory-modal-foot {
+  padding-inline: 0;
+}
+.settings-document .memory-modal-head {
+  padding-top: 0;
+}
+.settings-document .memory-doc {
+  padding-top: 18px;
+}
+.settings-subpage .settings-run-detail > .detail-panel {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.settings-run-detail .run-modal-head {
+  padding: 0 0 16px;
+}
+.settings-run-detail .run-modal-body {
+  grid-template-columns: minmax(110px, 36%) minmax(0, 1fr);
+}
+.settings-subpage:has(.channel-detail-identity) > .settings-subpage-nav h2 {
+  display: none;
+}
+.settings-subpage-nav > .settings-heading-actions {
+  margin-inline-start: auto;
+}

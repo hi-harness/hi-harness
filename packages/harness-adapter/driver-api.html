@@ -1,0 +1,1535 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>Driver 接入协议 · Harness Adapter</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #fafbf9;
+        --panel: #f0f3ef;
+        --ink: #17251e;
+        --muted: #526158;
+        --line: #d6dfd7;
+        --accent: #176340;
+        --code: #ecf1eb;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #16201a;
+          --panel: #1d2b22;
+          --ink: #ecf4ee;
+          --muted: #b6c8bb;
+          --line: #3d5144;
+          --accent: #a0ddb5;
+          --code: #1e3024;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        scroll-padding-top: 94px;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font:
+          16px/1.75 system-ui,
+          -apple-system,
+          'PingFang SC',
+          'Microsoft YaHei',
+          sans-serif;
+      }
+      a {
+        color: var(--accent);
+        text-underline-offset: 0.2em;
+      }
+      a:hover {
+        text-decoration-thickness: 2px;
+      }
+      button,
+      input {
+        font: inherit;
+      }
+      button,
+      a,
+      input {
+        -webkit-tap-highlight-color: transparent;
+      }
+      :focus-visible {
+        outline: 3px solid var(--accent);
+        outline-offset: 4px;
+      }
+      [hidden],
+      html[lang='zh-CN'] [data-lang='en'],
+      html[lang='en'] [data-lang='zh'] {
+        display: none !important;
+      }
+      .skip {
+        position: fixed;
+        top: 8px;
+        left: 8px;
+        z-index: 5;
+        padding: 8px 16px;
+        background: var(--bg);
+        transform: translateY(-200%);
+      }
+      .skip:focus {
+        transform: none;
+      }
+      header {
+        position: sticky;
+        top: 0;
+        z-index: 3;
+        background: var(--bg);
+        border-bottom: 1px solid var(--line);
+      }
+      .top {
+        max-width: 1320px;
+        margin: auto;
+        min-height: 68px;
+        padding: 10px 28px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .brand {
+        font-weight: 700;
+        text-decoration: none;
+        color: var(--ink);
+      }
+      .header-tools {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 16px;
+        font-size: 14px;
+      }
+      .locale {
+        display: flex;
+        border: 1px solid var(--line);
+        padding: 3px;
+      }
+      .locale button {
+        background: transparent;
+        color: var(--muted);
+        border: 0;
+        padding: 5px 10px;
+        min-height: 36px;
+        cursor: pointer;
+      }
+      .locale button[aria-pressed='true'] {
+        color: var(--ink);
+        background: var(--panel);
+        font-weight: 650;
+      }
+      .layout {
+        max-width: 1320px;
+        margin: auto;
+        padding: 0 28px;
+      }
+      aside {
+        border-bottom: 1px solid var(--line);
+        padding: 22px 0;
+      }
+      .search-label {
+        display: block;
+        font-size: 13px;
+        font-weight: 650;
+        margin-bottom: 6px;
+      }
+      input[type='search'] {
+        width: 100%;
+        max-width: 420px;
+        border: 1px solid var(--line);
+        padding: 10px 12px;
+        background: var(--bg);
+        color: var(--ink);
+        border-radius: 4px;
+      }
+      .nav-label {
+        margin: 20px 0 8px;
+        font-size: 12px;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        cursor: pointer;
+        min-height: 30px;
+      }
+      #toc[open] .nav-label {
+        margin-bottom: 12px;
+      }
+      nav ul {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 16px;
+      }
+      nav a {
+        display: block;
+        text-decoration: none;
+        padding: 5px 0;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      nav a:hover,
+      nav a:focus-visible {
+        color: var(--accent);
+      }
+      main {
+        min-width: 0;
+        padding: 38px 0 80px;
+      }
+      .eyebrow {
+        color: var(--accent);
+        font-size: 13px;
+        font-weight: 650;
+        letter-spacing: 0.06em;
+      }
+      h1 {
+        font-size: clamp(30px, 4.1vw, 47px);
+        line-height: 1.25;
+        letter-spacing: -0.035em;
+        font-weight: 650;
+        margin: 12px 0 18px;
+      }
+      h2 {
+        font-size: 25px;
+        line-height: 1.4;
+        font-weight: 650;
+        letter-spacing: -0.025em;
+        margin: 0 0 16px;
+      }
+      h3 {
+        font-size: 18px;
+        margin: 24px 0 8px;
+      }
+      p {
+        margin: 12px 0;
+        max-width: 78ch;
+      }
+      .lead {
+        color: var(--muted);
+        font-size: 18px;
+        max-width: 60ch;
+      }
+      .intro {
+        padding-bottom: 24px;
+      }
+      .doc-section {
+        padding: 34px 0;
+        border-top: 1px solid var(--line);
+        scroll-margin-top: 90px;
+      }
+      .note {
+        border-left: 3px solid var(--accent);
+        padding: 1px 18px;
+        margin: 20px 0;
+        background: var(--panel);
+      }
+      code,
+      pre {
+        font-family: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+        font-size: 0.88em;
+      }
+      code {
+        overflow-wrap: anywhere;
+      }
+      pre {
+        background: var(--code);
+        padding: 18px 20px;
+        border: 1px solid var(--line);
+        border-radius: 5px;
+        line-height: 1.65;
+        overflow: auto;
+        margin: 16px 0;
+        max-width: 100%;
+      }
+      pre code {
+        font-size: inherit;
+        overflow-wrap: normal;
+      }
+      .method {
+        margin: 24px 0;
+      }
+      .method pre {
+        margin-bottom: 8px;
+      }
+      .table-scroll {
+        overflow: auto;
+        margin: 20px 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+      }
+      th {
+        text-align: left;
+        color: var(--muted);
+        font-weight: 650;
+      }
+      th,
+      td {
+        padding: 12px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      th:first-child,
+      td:first-child {
+        padding-left: 0;
+      }
+      td:first-child {
+        min-width: 160px;
+      }
+      ul,
+      ol {
+        padding-left: 23px;
+      }
+      li {
+        margin: 6px 0;
+      }
+      #result-count {
+        font-size: 12px;
+        color: var(--muted);
+        min-height: 22px;
+        margin: 6px 0 0;
+      }
+      #empty {
+        margin: 32px 0;
+        padding: 20px;
+        background: var(--panel);
+      }
+      footer {
+        margin-top: 30px;
+        padding-top: 24px;
+        border-top: 1px solid var(--line);
+        font-size: 13px;
+        color: var(--muted);
+      }
+      @media (min-width: 960px) {
+        .layout {
+          display: grid;
+          grid-template-columns: 230px minmax(0, 1fr);
+          gap: 68px;
+        }
+        aside {
+          position: sticky;
+          top: 68px;
+          height: calc(100dvh - 68px);
+          overflow: auto;
+          align-self: start;
+          border-bottom: 0;
+          border-right: 1px solid var(--line);
+          padding: 36px 24px 30px 0;
+        }
+        #toc summary {
+          display: none;
+        }
+        nav ul {
+          display: block;
+        }
+        nav a {
+          padding: 7px 0;
+        }
+        main {
+          padding-top: 48px;
+        }
+      }
+      @media (max-width: 560px) {
+        .top,
+        .layout {
+          padding-left: 18px;
+          padding-right: 18px;
+        }
+        .top {
+          align-items: flex-start;
+        }
+        .brand {
+          font-size: 14px;
+          padding-top: 7px;
+        }
+        .header-tools {
+          justify-content: flex-end;
+          gap: 6px;
+        }
+        .header-tools > a {
+          font-size: 12px;
+        }
+        .locale button {
+          min-height: 32px;
+          padding: 3px 7px;
+        }
+        h2 {
+          font-size: 22px;
+        }
+        pre {
+          padding: 14px;
+          font-size: 12px;
+        }
+        td {
+          min-width: 130px;
+        }
+      }
+      @media print {
+        header,
+        aside,
+        .skip {
+          display: none;
+        }
+        .layout {
+          display: block;
+          padding: 0;
+        }
+        main {
+          padding: 0;
+        }
+        .doc-section {
+          break-inside: avoid;
+        }
+        pre {
+          white-space: pre-wrap;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <a class="skip" href="#main"
+      ><span data-lang="zh">跳到正文</span><span data-lang="en">Skip to content</span></a
+    >
+    <header>
+      <div class="top">
+        <a class="brand" href="README.md">Harness Adapter</a>
+        <div class="header-tools">
+          <a data-peer href="api.html"
+            ><span data-lang="zh">Adapter 使用 API →</span
+            ><span data-lang="en">Consumer API →</span></a
+          >
+          <div class="locale" role="group" aria-label="Language">
+            <button type="button" data-value="zh" aria-pressed="true">中文</button
+            ><button type="button" data-value="en" aria-pressed="false">EN</button>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div class="layout">
+      <aside>
+        <label class="search-label" for="search"
+          ><span data-lang="zh">检索本页 API</span
+          ><span data-lang="en">Search this API reference</span></label
+        ><input id="search" type="search" autocomplete="off" aria-describedby="result-count" />
+        <p id="result-count" role="status" aria-live="polite"></p>
+        <details id="toc" open>
+          <summary class="nav-label">
+            <span data-lang="zh">本页目录</span><span data-lang="en">ON THIS PAGE</span>
+          </summary>
+          <nav aria-label="API sections">
+            <ul>
+              <li>
+                <a href="#integration"
+                  ><span data-lang="zh">接入与依赖</span
+                  ><span data-lang="en">Integration and dependencies</span></a
+                >
+              </li>
+              <li>
+                <a href="#declarations"
+                  ><span data-lang="zh">能力与协议版本</span
+                  ><span data-lang="en">Capabilities and protocol version</span></a
+                >
+              </li>
+              <li>
+                <a href="#configuration"
+                  ><span data-lang="zh">配置声明与作用域</span
+                  ><span data-lang="en">Configuration and scope</span></a
+                >
+              </li>
+              <li>
+                <a href="#history"
+                  ><span data-lang="zh">原生历史协议</span
+                  ><span data-lang="en">Native history protocol</span></a
+                >
+              </li>
+              <li>
+                <a href="#workspace"
+                  ><span data-lang="zh">原生工作区协议</span
+                  ><span data-lang="en">Native workspace protocol</span></a
+                >
+              </li>
+              <li>
+                <a href="#sessions"
+                  ><span data-lang="zh">原生会话操作</span
+                  ><span data-lang="en">Native session operations</span></a
+                >
+              </li>
+              <li>
+                <a href="#turns"
+                  ><span data-lang="zh">执行、结果与事件</span
+                  ><span data-lang="en">Turns, results and events</span></a
+                >
+              </li>
+              <li>
+                <a href="#extensions"
+                  ><span data-lang="zh">扩展、模型与辅助入口</span
+                  ><span data-lang="en">Extensions, models and helpers</span></a
+                >
+              </li>
+              <li>
+                <a href="#acceptance"
+                  ><span data-lang="zh">接入验收与迁移</span
+                  ><span data-lang="en">Integration acceptance and migration</span></a
+                >
+              </li>
+            </ul>
+          </nav>
+        </details>
+      </aside>
+      <main id="main">
+        <div class="intro">
+          <div class="eyebrow">@hh/harness-adapter</div>
+          <h1>
+            <span data-lang="zh">Driver 接入协议</span
+            ><span data-lang="en">Driver integration protocol</span>
+          </h1>
+          <div class="lead">
+            <p data-lang="zh">
+              面向原生 Harness 实现者。声明真实能力与约束，将原子结果交给 Adapter 组合。
+            </p>
+            <p data-lang="en">
+              For native Harness implementers. Declare actual capabilities and constraints, and let
+              the Adapter compose atomic results.
+            </p>
+          </div>
+        </div>
+        <div id="empty" hidden>
+          <span data-lang="zh">没有匹配项。请调整关键词，或按 Esc 清空搜索。</span
+          ><span data-lang="en"
+            >No matching sections. Try another term, or press Escape to clear the search.</span
+          >
+        </div>
+        <section class="doc-section" id="integration">
+          <h2>
+            <span data-lang="zh">接入与依赖</span
+            ><span data-lang="en">Integration and dependencies</span>
+          </h2>
+          <p data-lang="zh">
+            Driver 实现 <code>DriverPort</code>，声明原生能力、语义及配置约束。构建配置选择要编入
+            Adapter 的实现。Driver 包在 <code>./contract</code> 定义原生配置及插件类型，以
+            <code>./build</code> 导出 <code>createDriver</code> 和 <code>modelProtocols</code>，以
+            <code>./native-plugins</code> 导出插件表 <code>nativePlugins</code>。业务入口使用
+            <code>createHarness(kind, options)</code> 获取领域实例。
+          </p>
+          <p data-lang="en">
+            A Driver implements <code>DriverPort</code> and declares its native capabilities,
+            semantics and configuration constraints. The build selects implementations for the
+            Adapter. A Driver owns its configuration and plugin types in <code>./contract</code>. It
+            exports <code>createDriver</code> and <code>modelProtocols</code> from
+            <code>./build</code>, and the <code>nativePlugins</code> table from
+            <code>./native-plugins</code>. Consumers obtain a Harness with
+            <code>createHarness(kind, options)</code>.
+          </p>
+          <pre><code>import type { DriverPort } from '@hh/harness-adapter/driver';
+
+import type { HarnessConfiguration } from './contract.js';
+import { CodexDriver } from './adapters/codex.js';
+
+// Driver package export: ./build
+export function createDriver(options: HarnessConfiguration): DriverPort {
+  return new CodexDriver(options);
+}
+export const modelProtocols = CodexDriver.customModelProtocols;</code></pre>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <span data-lang="zh">职责</span><span data-lang="en">Responsibility</span>
+                  </th>
+                  <th scope="col">
+                    <span data-lang="zh">接入方式</span><span data-lang="en">Integration</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <span data-lang="zh">既有领域语义</span
+                    ><span data-lang="en">Existing domain semantics</span>
+                  </td>
+                  <td>
+                    <span data-lang="zh"
+                      >实现 DriverPort，声明能力与配置，在发行构建清单中选择实现。</span
+                    ><span data-lang="en"
+                      >Implement DriverPort, declare capabilities and configuration, and select the
+                      implementation in the distribution build configuration.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <span data-lang="zh">新的领域语义</span
+                    ><span data-lang="en">New domain semantics</span>
+                  </td>
+                  <td>
+                    <span data-lang="zh"
+                      >显式演进 Adapter 契约；不要塞进厂商分支或任意 passthrough。</span
+                    ><span data-lang="en"
+                      >Evolve the Adapter contract explicitly; do not hide it in vendor branches or
+                      arbitrary passthrough.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <span data-lang="zh">原生 SDK / API / CLI</span
+                    ><span data-lang="en">Native SDK / API / CLI</span>
+                  </td>
+                  <td>
+                    <span data-lang="zh">由 Driver 映射；一个原子操作可以包含多个原生 RPC。</span
+                    ><span data-lang="en"
+                      >Mapped by the Driver; one atomic operation may use multiple native
+                      RPCs.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td>
+                    <span data-lang="zh">实例与环境</span
+                    ><span data-lang="en">Instances and environment</span>
+                  </td>
+                  <td>
+                    <span data-lang="zh"
+                      >Host 配置实际账号、凭据、进程与目录作用域；Driver 释放自己拥有的资源。</span
+                    ><span data-lang="en"
+                      >Host configures actual account, credential, process and directory scopes;
+                      Driver releases resources it owns.</span
+                    >
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p data-lang="zh">
+            公开入口见 <a href="dist/driver.d.ts">dist/driver.d.ts</a>；精确类型定义见
+            <a href="dist/api.d.ts">dist/api.d.ts</a>。原生插件辅助工具也从 /driver
+            导入，避免依赖消费服务。
+          </p>
+          <p data-lang="en">
+            See <a href="dist/driver.d.ts">dist/driver.d.ts</a> for the public entry and
+            <a href="dist/api.d.ts">dist/api.d.ts</a> for exact types. Native plugin helpers also
+            come from /driver, without importing the consumer service.
+          </p>
+        </section>
+        <section class="doc-section" id="declarations">
+          <h2>
+            <span data-lang="zh">能力与协议版本</span
+            ><span data-lang="en">Capabilities and protocol version</span>
+          </h2>
+          <div class="method">
+            <pre><code>driver.describeCapabilities(context?: CapabilityContext) → Promise&lt;DriverCapabilities&gt;</code></pre>
+            <p data-lang="zh">
+              必需。context.nativeSessionId
+              指定当前评估的原生身份。每个原子能力必须给出真实状态；方法存在不自动代表语义可用。
+            </p>
+            <p data-lang="en">
+              Required. context.nativeSessionId identifies the native conversation under evaluation.
+              Every atomic capability declares its actual status; method presence alone does not
+              prove semantic support.
+            </p>
+          </div>
+          <pre><code>interface DriverCapabilities {
+  protocolVersion: 1;
+  capabilities: Readonly&lt;Record&lt;AtomicCapability, CapabilityDescriptor&gt;&gt;;
+  configuration: readonly ConfigDescriptor[];
+}
+interface CapabilityDescriptor {
+  status: &#x27;supported&#x27; | &#x27;unsupported&#x27; | &#x27;unavailable&#x27;;
+  reason?: string;
+  constraints?: readonly string[];
+  semantics?: {
+    independentConversation?: boolean;
+    isolatedEnvironment?: boolean;
+    acceptsTools?: boolean;
+    modelProvider?: 'fixed';
+    tools?: 'inherited';
+  };
+}
+interface CapabilityContext { nativeSessionId?: string }</code></pre>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <span data-lang="zh">能力</span><span data-lang="en">Capability</span>
+                  </th>
+                  <th scope="col">
+                    <span data-lang="zh">原子方法</span><span data-lang="en">Atomic method</span>
+                  </th>
+                  <th scope="col">
+                    <span data-lang="zh">契约</span><span data-lang="en">Contract</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>workspace.manage</code></td>
+                  <td><code>workspace → WorkspacePort</code></td>
+                  <td>
+                    <span data-lang="zh"
+                      >项目 / 线程管理、同连接准备与桌面原生元数据；不发起 Run。</span
+                    ><span data-lang="en"
+                      >Projects, threads, preparation on the same writer and desktop metadata; no
+                      Run.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>history.search</code></td>
+                  <td><code>listHistorySessions</code></td>
+                  <td>
+                    <span data-lang="zh">原生历史查询 / 列表，不恢复会话。</span
+                    ><span data-lang="en">Native history search/list without resuming.</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>history.read</code></td>
+                  <td><code>readHistorySession</code></td>
+                  <td>
+                    <span data-lang="zh">只读会话元数据与公开文本。</span
+                    ><span data-lang="en">Read-only metadata and visible messages.</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>session.create</code></td>
+                  <td><code>create</code></td>
+                  <td>
+                    <span data-lang="zh">新原生身份，不发起 turn。</span
+                    ><span data-lang="en">New native identity without a turn.</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>session.resume</code></td>
+                  <td><code>resume</code></td>
+                  <td>
+                    <span data-lang="zh">恢复同一原生身份，不创建替代。</span
+                    ><span data-lang="en"
+                      >Restore the same native identity, never a replacement.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>session.fork</code></td>
+                  <td><code>fork</code></td>
+                  <td>
+                    <span data-lang="zh">独立原生分支；明确声明环境是否隔离。</span
+                    ><span data-lang="en"
+                      >Independent native branch; declare environment isolation separately.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>session.instructions</code></td>
+                  <td><code>create / resume / setSystemPrompt</code></td>
+                  <td>
+                    <span data-lang="zh">以正确原生指令通道接纳会话指令。</span
+                    ><span data-lang="en"
+                      >Accept session instructions through the correct native channel.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>session.updateInstructions</code></td>
+                  <td><code>setSystemPrompt</code></td>
+                  <td>
+                    <span data-lang="zh">原身份下一轮更新指令。</span
+                    ><span data-lang="en"
+                      >Update instructions for the next turn of the same identity.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>session.updateModel</code></td>
+                  <td><code>setModel</code></td>
+                  <td>
+                    <span data-lang="zh">原身份下一轮更新模型。</span
+                    ><span data-lang="en"
+                      >Update the model for the next turn of the same identity.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>turn.start</code></td>
+                  <td><code>run</code></td>
+                  <td>
+                    <span data-lang="zh">启动一次原生执行并保留结果身份。</span
+                    ><span data-lang="en"
+                      >Start one native execution and preserve its result identity.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>turn.reconcile</code></td>
+                  <td><code>reconcile</code></td>
+                  <td>
+                    <span data-lang="zh">只读核对当前绑定的原生执行。</span
+                    ><span data-lang="en"
+                      >Read-only reconciliation of a currently bound execution.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>turn.reconcilePersisted</code></td>
+                  <td><code>reconcilePersisted</code></td>
+                  <td>
+                    <span data-lang="zh">跨实例读取持久原生回执。</span
+                    ><span data-lang="en">Read durable native receipts across instances.</span>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p data-lang="zh">
+            unsupported 是原生不提供；unavailable 是当前环境或上下文不可用。独立会话语义不满足时
+            Adapter 给出 semantic 原因。产品策略禁止由 Runtime 单独叠加，不能写成原生不支持。
+          </p>
+          <p data-lang="en">
+            unsupported means no native support; unavailable means temporarily unusable in the
+            current environment or context. The Adapter reports semantic when
+            independent-conversation guarantees are missing. Product denial belongs to Runtime, not
+            native support declarations.
+          </p>
+          <div class="method">
+            <pre><code>reconnect?() → Promise&lt;HarnessInfo&gt;</code></pre>
+            <p data-lang="zh">
+              此发行线允许支持显式重连的 Driver 返回本次连接尝试状态。Host
+              在同一授权作用域内发起重连；不重新派发 Run，不替换已有产品会话关联。
+            </p>
+            <p data-lang="en">
+              This release permits Drivers with explicit reconnection to return the status of that
+              attempt. Host reconnects within the same authorized scope without redispatching a Run
+              or replacing product bindings.
+            </p>
+          </div>
+        </section>
+        <section class="doc-section" id="configuration">
+          <h2>
+            <span data-lang="zh">配置声明与作用域</span
+            ><span data-lang="en">Configuration and scope</span>
+          </h2>
+          <pre><code>interface ConfigDescriptor {
+  name: string;
+  scope: &#x27;connection&#x27; | &#x27;session&#x27;;
+  schema: Record&lt;string, Json&gt;;
+}</code></pre>
+          <p data-lang="zh">
+            声明当前 Driver 实际接纳的原生配置及生效范围。schema
+            说明取值与约束，不承载凭据。连接级模型来源或账号设置不能冒充单会话隔离；Host
+            必须按实际作用域分配资源。
+          </p>
+          <p data-lang="en">
+            Describe the native configuration actually accepted by this Driver and its scope. schema
+            expresses values and constraints, never credentials. Connection-scoped provider/account
+            settings must not claim session isolation; Host allocates resources accordingly.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <span data-lang="zh">层</span><span data-lang="en">Layer</span>
+                  </th>
+                  <th scope="col">
+                    <span data-lang="zh">配置责任</span
+                    ><span data-lang="en">Configuration responsibility</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>Driver</code></td>
+                  <td>
+                    <span data-lang="zh">原生取值、兼容性、配置 Schema 和生效范围。</span
+                    ><span data-lang="en"
+                      >Native values, compatibility, schemas and effective scopes.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>Adapter</code></td>
+                  <td>
+                    <span data-lang="zh">领域参数、依赖和语义约束；固定 Session 快照。</span
+                    ><span data-lang="en"
+                      >Domain parameters, dependencies, semantic constraints and frozen Session
+                      snapshots.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>Runtime</code></td>
+                  <td>
+                    <span data-lang="zh">产品策略与硬约束，已授权的模型和工具选择。</span
+                    ><span data-lang="en"
+                      >Product policies, hard constraints and authorized model/tool
+                      selections.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>Host</code></td>
+                  <td>
+                    <span data-lang="zh">账号 / 进程 / 环境真实作用域，凭据和资源所有权。</span
+                    ><span data-lang="en"
+                      >Actual account/process/environment scopes, credentials and resource
+                      ownership.</span
+                    >
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="method">
+            <pre><code>readonly driver.capabilities
+await driver.describe?() → HarnessInfo</code></pre>
+            <p data-lang="zh">
+              capabilities 为工具、指令、恢复、事件和会话选项提供既有控制声明。describe()
+              返回连接版本、状态及 interrupt / steer / nativeApprovals
+              等执行控制范围；不能用请求的权限冒充原生授予的权限。
+            </p>
+            <p data-lang="en">
+              capabilities declares control support for tools, instructions, resume, events and
+              session options. describe() reports native version, connection state and control
+              scopes such as interrupt / steer / nativeApprovals; requested privileges are not
+              granted privileges.
+            </p>
+          </div>
+          <p data-lang="zh">
+            Snapshot 含 fingerprint、systemPrompt、tools 及可选
+            cwd、env、model、permission、purpose。Adapter 生成快照与指纹；Driver
+            负责将其接入正确原生通道。
+          </p>
+          <p data-lang="en">
+            Snapshot contains fingerprint, systemPrompt, tools and optional cwd, env, model,
+            permission and purpose. Adapter owns snapshots and fingerprints; Driver maps them to the
+            correct native channels.
+          </p>
+        </section>
+        <section class="doc-section" id="history">
+          <p data-lang="zh">
+            历史 summary 与 session 可携带 metadata: { originator?, threadSource?, source?,
+            projectId? }。Driver 保留原生来源事实，Runtime 负责来源过滤；updatedAt 使用毫秒，Adapter
+            引用 API 转为 ISO。引用详情收集完整分页，不发起原生续接。
+          </p>
+          <p data-lang="en">
+            History summaries and sessions may include metadata: { originator?, threadSource?,
+            source?, projectId? }. Driver preserves native provenance and Runtime owns source
+            filtering. updatedAt is milliseconds; Adapter references convert it to ISO and collect
+            all detail pages without native resume.
+          </p>
+
+          <h2>
+            <span data-lang="zh">原生历史协议</span
+            ><span data-lang="en">Native history protocol</span>
+          </h2>
+          <div class="method">
+            <pre><code>listHistorySessions?({ query?, limit?, cursor? }?)
+  → Promise&lt;{ items: readonly HistoryItem[]; nextCursor?: string }&gt;</code></pre>
+            <p data-lang="zh">
+              支持搜索时实现。省略查询 / 分页参数维持完整列表与排序，显式分页返回不透明
+              cursor。不要以默认分页截断既有完整历史。
+            </p>
+            <p data-lang="en">
+              Implement when search is supported. Omitted query/pagination preserves the full list
+              and ordering; explicit pagination returns opaque cursors. Do not truncate existing
+              full-history calls with a new default page size.
+            </p>
+          </div>
+          <pre><code>// HistoryItem (structure returned by DriverPort)
+{
+  nativeSessionId: string;
+  nativeSessionVersion: string;
+  title: string;
+  cwd?: string;
+  updatedAt?: number;
+}</code></pre>
+          <div class="method">
+            <pre><code>readHistorySession?(nativeId, cursor?)
+  → Promise&lt;{ session: HistoryItem; messages: Message[]; nextCursor?: string }&gt;</code></pre>
+            <p data-lang="zh">
+              Message 包含 id、role=user|assistant、text，以及可选 createdAt /
+              nativeRunId。不要把私有推理或工具执行状态伪装为公开消息。读取不
+              create/resume、不启动模型。
+            </p>
+            <p data-lang="en">
+              Message contains id, role=user|assistant, text and optional createdAt / nativeRunId.
+              Do not present private reasoning or tool state as public messages. Reads must not
+              create/resume or start a model.
+            </p>
+          </div>
+          <div class="method">
+            <pre><code>isHistoryWriteLocked?(nativeId) → Promise&lt;boolean | undefined&gt;
+sessionVersion?(nativeId) → string | undefined
+expectSessionVersion?(nativeId, version) → void</code></pre>
+            <p data-lang="zh">
+              报告原生写入占用与身份版本事实。原生 ID
+              被替换或无法确认时明确拒绝，不能静默恢复另一身份。hi harness 草稿和旁聊的
+              managed/native 路由属于 Runtime，不属于 DriverPort。
+            </p>
+            <p data-lang="en">
+              Reports native writer ownership and identity-version facts. Replaced or unconfirmed
+              identities reject explicitly, without resuming another identity. hi harness
+              managed/native draft routing belongs to Runtime, not DriverPort.
+            </p>
+          </div>
+          <div class="method">
+            <pre><code>readSessionModel?(nativeId) → Promise&lt;{
+  current: Partial&lt;ModelSelection&gt;;
+  connectionDefault: Partial&lt;ModelSelection&gt;;
+}&gt;</code></pre>
+            <p data-lang="zh">
+              提供原生会话当前模型与当前连接默认模型事实。session.resume 声明
+              semantics.modelProvider=fixed 时实现，供 Adapter 的 planContinuation
+              判断连续性。只读，不准备会话、不切换 provider、不创建分支。
+            </p>
+            <p data-lang="en">
+              Provides current native session model and connection-default model facts. Implement
+              when session.resume declares semantics.modelProvider=fixed so Adapter can plan
+              continuity. Read-only: do not prepare sessions, switch providers or fork.
+            </p>
+          </div>
+          <p data-lang="zh">
+            工具继承以当前原生来源为准：readSessionTools 必须读取原生声明，Adapter 不以先前
+            continueConversation 的 SDK 快照冒充来源工具。
+          </p>
+          <p data-lang="en">
+            Tool inheritance uses the native source: readSessionTools must read native declarations.
+            Adapter does not substitute an SDK snapshot from an earlier continueConversation.
+          </p>
+          <div class="method">
+            <pre><code>readSessionTools?(nativeId)
+  → Promise&lt;readonly Omit&lt;Tool, &#x27;execute&#x27;&gt;[] | undefined&gt;</code></pre>
+            <p data-lang="zh">
+              提供来源原生会话的工具声明。session.resume 或 session.fork 声明
+              semantics.tools=inherited 时，Adapter 将来源与本次选定的 SDK 工具按
+              name、description、inputSchema 比较，忽略顺序；匹配才能继承。不匹配或来源不可读返回
+              semantic 原因。undefined 表示无法读取，不是空目录；acceptsTools=true
+              不表示可以添加或替换来源工具。
+            </p>
+            <p data-lang="en">
+              Provides source native tool declarations. When session.fork declares
+              semantics.tools=inherited, Adapter compares source declarations with the selected SDK
+              tools by name, description and inputSchema, ignoring order. Only a match can inherit
+              them. Mismatch or unreadable source yields a semantic reason. undefined is not an
+              empty catalog; acceptsTools=true does not permit adding or replacing source tools.
+            </p>
+          </div>
+          <p data-lang="zh">
+            Codex 的恢复与分支都采用该继承约束。Adapter 通过 describeActions.inheritedTools
+            暴露实际声明，供 Runtime 进行已授权的默认工具选择；原生事实未知不能降为 []，Runtime
+            不能覆盖用户的显式选择或自行放宽匹配。
+          </p>
+          <p data-lang="en">
+            Codex applies this inheritance constraint to both resume and fork. Adapter exposes
+            actual declarations as describeActions.inheritedTools for Runtime to choose authorized
+            defaults. Unknown native facts must not become []; Runtime must not overwrite explicit
+            choices or weaken equality checks.
+          </p>
+        </section>
+        <section class="doc-section" id="workspace">
+          <h2>
+            <span data-lang="zh">原生工作区协议</span
+            ><span data-lang="en">Native workspace protocol</span>
+          </h2>
+          <pre><code>DriverPort.workspace?(): WorkspacePort
+// DriverCapabilities.capabilities
+'workspace.manage'?: CapabilityDescriptor
+
+interface WorkspacePort extends Omit&lt;Workspace, 'createThread'&gt; {
+  prepareThread(input: Omit&lt;WorkspaceThreadInput, 'toolNames'&gt;,
+    tools: Snapshot['tools']): Promise&lt;WorkspaceThread&gt;;
+}</code></pre>
+          <p data-lang="zh">
+            Workspace / WorkspacePort / WorkspaceProject / WorkspaceThread /
+            WorkspaceDesktopProjects 和 WorkspaceError 都由 Adapter 定义并从 /driver
+            导出，不依赖具体 Driver 包。方法与完整参数见<a href="api.html#workspace">使用 API</a
+            >。不支持原生项目 / 线程管理的新 Driver 应声明 workspace.manage
+            unsupported，不通过方法存在性猜测支持。
+          </p>
+          <p data-lang="en">
+            Adapter defines and exports Workspace / WorkspacePort / WorkspaceProject /
+            WorkspaceThread / WorkspaceDesktopProjects and WorkspaceError through /driver without
+            depending on a concrete Driver package. See the
+            <a href="api.html#workspace">consumer API</a> for methods and parameters. Drivers
+            without native workspace management should declare workspace.manage unsupported; method
+            presence is not capability evidence.
+          </p>
+          <p data-lang="zh">
+            Driver 负责原生项目 / 线程 RPC、准备线程与该连接的
+            writer、桌面元数据文件读取和协议校验。prepareThread 接收 Adapter
+            已解析的工具声明，保留源名称、描述和 Schema；没有模型轮次。项目来源、hi harness
+            主聊保护、目录创建和产品幂等账本不属于 Driver。createProject.metadata
+            原样传入；未知写结果只读回核对，不再次派发变更。
+          </p>
+          <p data-lang="en">
+            Driver owns native project/thread RPCs, thread preparation and the connection's writer,
+            desktop metadata reads and boundary validation. prepareThread receives Adapter-resolved
+            tool declarations with exact names, descriptions and schemas, without a model turn.
+            Product provenance, hi harness main-chat protection, directory creation and product
+            idempotency ledgers stay outside Driver. createProject.metadata is explicit input;
+            unknown writes are reconciled read-only and never redispatched.
+          </p>
+          <p data-lang="zh">
+            Codex 仅在 preserveNativeSession 为 true 时声明支持；Pi、OpenClaw、OpenCode 当前明确
+            unsupported。桌面索引不存在返回 undefined，读取或协议错误不吞掉。工作区协议不包含
+            close，统一由 Driver.dispose 管理连接。
+          </p>
+          <p data-lang="en">
+            Codex declares support only with preserveNativeSession enabled. Pi, OpenClaw and
+            OpenCode currently declare unsupported. A missing desktop index returns undefined; read
+            and protocol errors propagate. Workspace exposes no close method: Driver.dispose owns
+            the connection lifecycle.
+          </p>
+        </section>
+        <section class="doc-section" id="sessions">
+          <h2>
+            <span data-lang="zh">原生会话操作</span
+            ><span data-lang="en">Native session operations</span>
+          </h2>
+          <div class="method">
+            <pre><code>create(snapshot: Snapshot) → Promise&lt;string&gt;
+resume(nativeId: string, snapshot: Snapshot) → Promise&lt;void&gt;
+fork?(nativeId: string, snapshot: Snapshot) → Promise&lt;string&gt;</code></pre>
+            <p data-lang="zh">
+              create 返回新原生身份；resume 恢复既有身份；fork
+              返回保留源历史的独立身份。三者都不启动 Run。fork 必须声明
+              independentConversation；隔离目录 / 进程须单独声明。
+            </p>
+            <p data-lang="en">
+              create returns a new native identity; resume restores an existing identity; fork
+              returns an independent identity with source history. None starts a Run. fork must
+              declare independentConversation; directory/process isolation is a separate claim.
+            </p>
+          </div>
+          <div class="method">
+            <pre><code>close(nativeId: string) → Promise&lt;void&gt;
+dispose() → Promise&lt;void&gt;</code></pre>
+            <p data-lang="zh">
+              close 释放当前加载资源，保留历史；dispose 释放 Driver
+              拥有的连接与提供者。不要关闭宿主共享服务或删除用户历史。
+            </p>
+            <p data-lang="en">
+              close releases loaded session resources while retaining history; dispose releases
+              connections and providers owned by the Driver. Do not stop Host-owned shared services
+              or delete user history.
+            </p>
+          </div>
+          <div class="method">
+            <pre><code>setSystemPrompt?(nativeId, systemPrompt) → Promise&lt;void&gt;
+setModel?(nativeId, model?) → void</code></pre>
+            <p data-lang="zh">
+              只修改所述原生会话的后续轮次；保留原生历史。不可在不支持时替换会话或改成用户消息。
+            </p>
+            <p data-lang="en">
+              Updates subsequent turns of the named native session while retaining native history.
+              Unsupported operations must not silently replace a session or demote instructions to
+              user messages.
+            </p>
+          </div>
+          <p data-lang="zh">
+            Codex 的 thread/fork 是原生会话分支；其他 Driver 未声明支持时 Adapter 明确拒绝。跨
+            Harness 的文本迁移由 Adapter 组合 history.read 与目标 create，Driver
+            不实现产品迁移流程。
+          </p>
+          <p data-lang="en">
+            Codex thread/fork is a native conversation fork. Adapter rejects Drivers without
+            declared support. Cross-Harness transcript transfer is composed by Adapter using
+            history.read and target create; Driver does not implement product migration workflows.
+          </p>
+        </section>
+        <section class="doc-section" id="turns">
+          <h2>
+            <span data-lang="zh">执行、结果与事件</span
+            ><span data-lang="en">Turns, results and events</span>
+          </h2>
+          <pre><code>run(
+  nativeId: string,
+  input: string,
+  callTool: (name: string, input: Json, callId: string) =&gt; Promise&lt;Json&gt;,
+  signal?: AbortSignal,
+  execution?: DriverExecution,
+): Promise&lt;RunResult&gt;
+
+interface RunResult {
+  nativeId: string;
+  status: &#x27;completed&#x27; | &#x27;failed&#x27; | &#x27;cancelled&#x27; | &#x27;unknown&#x27;;
+  text: string;
+  failureReason?: RunFailureReason;
+}</code></pre>
+          <p data-lang="zh">
+            nativeId 在 RunResult 中是原生执行身份，不是会话 ID。只有确认原生接纳后才调用
+            execution.started(nativeRunId)；回执丢失保留 unknown，不按失败自动重试。
+          </p>
+          <p data-lang="en">
+            RunResult.nativeId identifies the native execution, not the session. Call
+            execution.started(nativeRunId) only after native acceptance is confirmed. Lost
+            acknowledgement remains unknown, without automatic retry.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <span data-lang="zh">DriverExecution 回调</span
+                    ><span data-lang="en">DriverExecution callback</span>
+                  </th>
+                  <th scope="col">
+                    <span data-lang="zh">用途</span><span data-lang="en">Purpose</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>started(nativeRunId)</code></td>
+                  <td>
+                    <span data-lang="zh">确认原生执行身份。</span
+                    ><span data-lang="en">Confirms native execution identity.</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>emit(event)</code></td>
+                  <td>
+                    <span data-lang="zh">文本、工具、累计用量、重试与压缩等事实。</span
+                    ><span data-lang="en"
+                      >Observed text, tools, cumulative usage, retries and compaction.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>approve(request, submit?)</code></td>
+                  <td>
+                    <span data-lang="zh">交给调用者授权；提交确认后才解决审批。</span
+                    ><span data-lang="en"
+                      >Delegates authorization; resolves only after submission confirmation.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>expireApproval(id)</code></td>
+                  <td>
+                    <span data-lang="zh">原生请求过期，不派发替代操作。</span
+                    ><span data-lang="en"
+                      >Expires the native request without a replacement operation.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>requestUserInput(request)</code></td>
+                  <td>
+                    <span data-lang="zh">按原生题目等待答复。</span
+                    ><span data-lang="en">Awaits answers to native questions.</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>expireUserInput(id)</code></td>
+                  <td>
+                    <span data-lang="zh">原生撤回或终态使答复失效。</span
+                    ><span data-lang="en"
+                      >Expires replies after native withdrawal or a terminal state.</span
+                    >
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="method">
+            <pre><code>interrupt?(nativeSessionId, nativeRunId) → Promise&lt;void&gt;
+steer?(nativeSessionId, nativeRunId, input) → Promise&lt;ControlReceipt | void&gt;</code></pre>
+            <p data-lang="zh">
+              精确保留原生 Run 或 Session 范围，不能以取消重跑代替追加指令。ControlReceipt 的
+              accepted / unknown / not_supported 与原生终态分别判断。
+            </p>
+            <p data-lang="en">
+              Preserve native Run or Session scope. Do not implement steering by cancelling and
+              rerunning. ControlReceipt accepted / unknown / not_supported is distinct from a
+              terminal execution outcome.
+            </p>
+          </div>
+          <div class="method">
+            <pre><code>reconcile?(nativeId, runId) → Promise&lt;RunResult&gt;
+reconcilePersisted?(nativeId, runId) → Promise&lt;RunResult&gt;</code></pre>
+            <p data-lang="zh">
+              只读核对指定原生执行。持久回执不足继续
+              unknown，不根据最近一条回答推断成功，不恢复或重发运行。
+            </p>
+            <p data-lang="en">
+              Read-only reconciliation of the exact native execution. Insufficient durable evidence
+              remains unknown; do not infer success from the latest answer, resume or redispatch.
+            </p>
+          </div>
+        </section>
+        <section class="doc-section" id="extensions">
+          <h2>
+            <span data-lang="zh">扩展、模型与辅助入口</span
+            ><span data-lang="en">Extensions, models and helpers</span>
+          </h2>
+          <div class="method">
+            <pre><code>validateExtension?(extension) → void
+listModels?() → Promise&lt;readonly HarnessModel[]&gt;
+subscribeSubagents?(listener) → () =&gt; void
+readSubagentResult?(nativeThreadId) → Promise&lt;RunResult | null&gt;</code></pre>
+            <p data-lang="zh">
+              扩展验证在副作用前拒绝不支持的 Schema / Hook。模型列表是目录事实。子 Agent
+              事件只报告原生父子关系与活动，产品归属和唤醒由 Runtime 决定。
+            </p>
+            <p data-lang="en">
+              Reject unsupported schemas/hooks before extension side effects. Model lists are
+              catalog facts. Subagent events report native ancestry and activity; Runtime decides
+              product ownership and wakeups.
+            </p>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <span data-lang="zh">/driver 公开辅助入口</span
+                    ><span data-lang="en">Public /driver helpers</span>
+                  </th>
+                  <th scope="col">
+                    <span data-lang="zh">作用</span><span data-lang="en">Purpose</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>NativeExtensionHost / FileSessionBindings</code></td>
+                  <td>
+                    <span data-lang="zh">原生插件扩展校验、调用去重与配置身份绑定。</span
+                    ><span data-lang="en"
+                      >Native plugin validation, invocation deduplication and configuration
+                      binding.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>ExtensionBridge / bridgeRequest</code></td>
+                  <td>
+                    <span data-lang="zh">受信宿主工具桥；供需要原生插件往返的 Driver 使用。</span
+                    ><span data-lang="en"
+                      >Trusted Host tool bridge for Drivers requiring native plugin
+                      round-trips.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>createBridgeToolExtension</code></td>
+                  <td>
+                    <span data-lang="zh">将桥工具目录接入共同扩展语义。</span
+                    ><span data-lang="en"
+                      >Maps bridge declarations to shared extension semantics.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>customModels / customCatalog / nativeModelRef</code></td>
+                  <td>
+                    <span data-lang="zh">原生自定义模型配置与目录处理。</span
+                    ><span data-lang="en"
+                      >Native custom-model configuration and catalog handling.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>canonical / optional / traceText / toolFailureText</code></td>
+                  <td>
+                    <span data-lang="zh">既有协议格式与有界诊断文本辅助。</span
+                    ><span data-lang="en"
+                      >Existing protocol-format and bounded diagnostic-text helpers.</span
+                    >
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p data-lang="zh">
+            这些辅助入口服务原生协议接入，不引入 hi harness 工具业务或第二套 Run
+            调度。原生插件安装由消费者管理，独立插件与 Adapter 控制链分别验收。详见
+            <a href="extension-adapter/README.md">原生插件文档</a>。
+          </p>
+          <p data-lang="en">
+            These helpers serve native integration without hi harness tool business logic or another
+            Run scheduler. Consumers own native plugin installation; standalone plugins and Adapter
+            control are validated separately. See
+            <a href="extension-adapter/README.md">native plugin documentation</a>.
+          </p>
+        </section>
+        <section class="doc-section" id="acceptance">
+          <h2>
+            <span data-lang="zh">接入验收与迁移</span
+            ><span data-lang="en">Integration acceptance and migration</span>
+          </h2>
+          <p data-lang="zh">
+            实现完成后，通过公开包产物在仓库外接入：能力声明 → 新建 → 执行 → 只读历史 → 跨实例续接 →
+            释放。对声明支持的分支 / 控制 / 审批另验真实原生语义；不支持的能力应保留明确原因。
+          </p>
+          <p data-lang="en">
+            Validate packaged public exports outside the repository: declarations → create → execute
+            → read-only history → cross-instance continuation → cleanup. Verify native semantics for
+            declared fork/control/approval support and retain explicit reasons for unsupported
+            capabilities.
+          </p>
+          <p data-lang="zh">
+            至少使用两个独立会话核对配置和环境不串；原生接纳、工具执行与最终结果分别取证。合成模型可证明真实
+            CLI / SDK 的协议行为，不能证明真实模型效果；跳过、缺环境和历史检查点不算当前通过。
+          </p>
+          <p data-lang="en">
+            Use at least two independent sessions to check configuration/environment separation.
+            Verify native acceptance, tool execution and final outcome separately. Synthetic models
+            can validate real CLI/SDK protocol behavior, not real-model quality. Skips, missing
+            environments and old checkpoints are not current passes.
+          </p>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">
+                    <span data-lang="zh">迁移项</span><span data-lang="en">Migration</span>
+                  </th>
+                  <th scope="col">
+                    <span data-lang="zh">新约束</span><span data-lang="en">New contract</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><code>HarnessDriver → DriverPort</code></td>
+                  <td>
+                    <span data-lang="zh"
+                      >从 @hh/harness-adapter/driver 导入；实现 describeCapabilities。</span
+                    ><span data-lang="en"
+                      >Import from @hh/harness-adapter/driver; implement describeCapabilities.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>historyRoute</code></td>
+                  <td>
+                    <span data-lang="zh">从 Driver 删除，放到 Runtime 提供的产品策略。</span
+                    ><span data-lang="en"
+                      >Removed from Driver; supplied as Runtime product policy.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>Consumer methods</code></td>
+                  <td>
+                    <span data-lang="zh"
+                      >使用
+                      searchHistory/readConversation/createConversation/continueConversation。</span
+                    ><span data-lang="en"
+                      >Use
+                      searchHistory/readConversation/createConversation/continueConversation.</span
+                    >
+                  </td>
+                </tr>
+                <tr>
+                  <td><code>fork / transfer</code></td>
+                  <td>
+                    <span data-lang="zh">分支使用原生语义；迁移必须显式返回范围与损失。</span
+                    ><span data-lang="en"
+                      >Fork uses native semantics; transfer explicitly reports scope and loss.</span
+                    >
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p data-lang="zh">
+            依赖边界与产品组装见 <a href="README.md">包职责说明</a>；具体厂商差异见
+            <a href="adapters/README.md">Driver 说明</a>。
+          </p>
+          <p data-lang="en">
+            See the <a href="README.md">package responsibilities</a> for dependency and product
+            composition, and <a href="adapters/README.md">Driver notes</a> for native differences.
+          </p>
+        </section>
+        <footer>
+          <p data-lang="zh">
+            此页描述本分支实现，不代表所有 Harness 或环境已通过验收。精确签名以
+            <a href="dist/api.d.ts">公开类型</a> 和各 Driver 实现为准。
+          </p>
+          <p data-lang="en">
+            This page documents this branch. It does not certify every Harness or environment. See
+            the <a href="dist/api.d.ts">public types</a> and each Driver implementation for exact
+            contracts.
+          </p>
+        </footer>
+      </main>
+    </div>
+    <script>
+      const query = document.querySelector('#search');
+      const sections = [...document.querySelectorAll('.doc-section')];
+      const count = document.querySelector('#result-count');
+      const desktop = matchMedia('(min-width:960px)');
+      const toc = document.querySelector('#toc');
+      toc.open = desktop.matches;
+      desktop.addEventListener('change', (event) => {
+        toc.open = event.matches;
+      });
+      function filter() {
+        const term = query.value.trim().toLocaleLowerCase();
+        let visible = 0;
+        for (const section of sections) {
+          const match = !term || section.textContent.toLocaleLowerCase().includes(term);
+          section.hidden = !match;
+          document.querySelector(`nav a[href="#${section.id}"]`).parentElement.hidden = !match;
+          if (match) visible++;
+        }
+        document.querySelector('#empty').hidden = visible !== 0;
+        count.textContent = term
+          ? document.documentElement.lang === 'en'
+            ? `${visible} sections found`
+            : `找到 ${visible} 个章节`
+          : '';
+      }
+      function language(value) {
+        document.documentElement.lang = value === 'en' ? 'en' : 'zh-CN';
+        document
+          .querySelectorAll('.locale button')
+          .forEach((button) =>
+            button.setAttribute('aria-pressed', String(button.dataset.value === value)),
+          );
+        document.title =
+          document.querySelector('h1').querySelector(`[data-lang="${value}"]`).textContent +
+          ' · Harness Adapter';
+        const url = new URL(location.href);
+        url.searchParams.set('lang', value);
+        history.replaceState(null, '', url);
+        document.querySelectorAll('[data-peer]').forEach((link) => {
+          const peer = new URL(link.href);
+          peer.searchParams.set('lang', value);
+          link.href = peer.href;
+        });
+        filter();
+      }
+      query.addEventListener('input', filter);
+      query.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+          query.value = '';
+          filter();
+        }
+      });
+      document
+        .querySelectorAll('.locale button')
+        .forEach((button) =>
+          button.addEventListener('click', () => language(button.dataset.value)),
+        );
+      language(new URL(location.href).searchParams.get('lang') === 'en' ? 'en' : 'zh');
+    </script>
+  </body>
+</html>

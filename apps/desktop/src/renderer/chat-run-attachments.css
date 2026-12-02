@@ -1,0 +1,71 @@
+.chat-run-hint {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  min-height: 22px;
+  margin-top: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+.chat-run-hint:hover {
+  color: var(--ink);
+}
+.chat-run-hint svg,
+.chat-run-related svg {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.chat-run-hint svg:last-child,
+.chat-run-related svg {
+  transform: rotate(-90deg);
+}
+.chat-run-related {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 1px 10px 3px 20px;
+  width: calc(100% - 30px);
+  min-height: 33px;
+  padding: 4px 0 4px 10px;
+  border-left: 1px solid var(--line);
+  text-align: left;
+}
+.chat-run-related strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 550;
+}
+.chat-run-related small,
+.chat-run-related svg {
+  color: var(--muted);
+}
+.chat-run-related small {
+  flex: none;
+  font-size: 11px;
+}
+.chat-run-related:hover {
+  background: var(--hover);
+}
+.chat-run-related:focus-visible,
+.chat-run-hint:focus-visible {
+  outline: 2px solid var(--muted);
+  outline-offset: 2px;
+  border-radius: 3px;
+}

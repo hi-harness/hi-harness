@@ -1,0 +1,10 @@
+{
+  "decision": {
+    "enabled": false,
+    "provider": "openai-decisions",
+    "endpoint": "",
+    "model": "",
+    "tokenEnv": "HH_DECISION_TOKEN"
+  },
+  "ingestionConfigPath": "desktop-ingestion.json"
+}

@@ -1,0 +1,254 @@
+@import 'flatpickr/dist/flatpickr.min.css';
+
+.questionnaire-card {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 18px 20px;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  color: var(--ink);
+}
+.questionnaire-card h3 {
+  margin: 0 0 10px;
+  font-size: 16px;
+}
+.questionnaire-card fieldset {
+  border: 0;
+  padding: 0;
+  margin: 0 0 20px;
+  min-width: 0;
+}
+.questionnaire-card legend {
+  padding: 0;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.questionnaire-card p {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0 0 8px;
+  line-height: 1.5;
+}
+.questionnaire-card > p {
+  margin-bottom: 18px;
+}
+.questionnaire-card label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 0;
+  font-size: 14px;
+}
+.card-choices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 8px;
+}
+.card-choices label {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 34px;
+  padding: 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.card-choices span,
+.card-rank-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.card-choices input {
+  margin: 0;
+  flex: none;
+}
+.card-choices label:has(input:checked) {
+  border-color: #7097e7;
+  background: color-mix(in srgb, #306de5 7%, var(--white));
+}
+.card-choices label:has(input:enabled):hover {
+  border-color: var(--muted);
+}
+.card-choices label:has(input:focus-visible) {
+  outline: 2px solid var(--muted);
+  outline-offset: 1px;
+}
+.card-choices label:has(input:disabled) {
+  cursor: default;
+}
+.card-choices label:has(input:disabled:not(:checked)) {
+  opacity: 0.65;
+}
+.questionnaire-card fieldset > input[type='text'],
+.card-date-editor .card-date-value,
+.card-long-answer textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--white);
+}
+.questionnaire-card .card-other-answer {
+  margin-top: 6px;
+}
+.card-long-answer {
+  position: relative;
+}
+.card-long-answer .card-answer-count {
+  position: absolute;
+  inset-inline-end: 14px;
+  bottom: 6px;
+  color: var(--muted);
+  font-size: 11px;
+  pointer-events: none;
+}
+.card-long-answer textarea {
+  padding-bottom: 26px;
+  display: block;
+  min-height: 84px;
+  resize: vertical;
+}
+.questionnaire-card .card-date-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: start;
+  width: 100%;
+  min-height: 36px;
+}
+.questionnaire-card input[type='radio'],
+.questionnaire-card input[type='checkbox'] {
+  accent-color: #306de5;
+}
+.card-rank-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.card-rank-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+  border-radius: 6px;
+}
+.card-rank-row[data-drop='before'] {
+  box-shadow: inset 0 2px #306de5;
+}
+.card-rank-row[data-drop='after'] {
+  box-shadow: inset 0 -2px #306de5;
+}
+.questionnaire-card button,
+.card-date-actions button {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--ink);
+  cursor: pointer;
+}
+.questionnaire-card .card-rank-handle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+  cursor: grab;
+}
+.card-rank-handle::before {
+  content: '';
+  width: 12px;
+  height: 18px;
+  background: radial-gradient(circle, currentColor 1.5px, transparent 1.8px) 0 0 / 6px 6px;
+}
+.questionnaire-card .card-rank-handle:hover,
+.questionnaire-card .card-rank-handle:focus-visible {
+  background: var(--line);
+  color: var(--ink);
+}
+.questionnaire-card .card-rank-handle:active {
+  cursor: grabbing;
+}
+.questionnaire-card button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.questionnaire-card footer {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.questionnaire-card button[type='submit'] {
+  min-height: 34px;
+  border-color: var(--ink);
+  font-weight: 600;
+}
+.questionnaire-card button[type='submit']:enabled:hover {
+  background: var(--ink);
+  color: var(--white);
+}
+.questionnaire-card [role='alert'] {
+  color: #b42318;
+}
+.card-date-trigger[aria-expanded='true'] span {
+  transform: rotate(180deg);
+}
+.card-date-editor {
+  z-index: 100;
+  box-sizing: border-box;
+  width: 332px;
+  max-width: var(--radix-popover-content-available-width);
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+  padding: 10px;
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 28px rgb(0 0 0 / 14%);
+}
+.card-date-editor .flatpickr-calendar {
+  box-shadow: none;
+  border: 1px solid var(--line);
+}
+.card-date-editor
+  :is(
+    .flatpickr-calendar,
+    .flatpickr-innerContainer,
+    .flatpickr-rContainer,
+    .flatpickr-days,
+    .dayContainer
+  ) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+.questionnaire-card .card-date-trigger:disabled {
+  opacity: 1;
+}
+.card-date-actions {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  padding-block: 4px;
+}
+.card-date-actions button {
+  flex: 1;
+}
+.card-date-actions button[aria-pressed='true'] {
+  border-color: var(--ink);
+  font-weight: 600;
+}

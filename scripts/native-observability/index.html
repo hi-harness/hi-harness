@@ -1,0 +1,793 @@
+<!doctype html>
+<html lang="zh">
+  <meta charset="utf-8" /><title>hi harness · Native Context Observer</title
+  ><link rel="stylesheet" href="/observer.css" />
+  <header>
+    <h1>上下文观察器</h1>
+    <p id="sourceBadge">本机只读 · hi harness / Codex</p>
+    <div class="controls">
+      <select id="instances">
+        <option>正在发现本机 hi harness…</option></select
+      ><button id="refreshInstances">刷新服务</button
+      ><button id="selectInstance" hidden>查看会话</button>
+    </div>
+    <div class="controls" id="businessSelectors" hidden>
+      <select id="accounts" aria-label="本地存储账号"></select
+      ><select id="agents">
+        <option>选择服务后显示 Agent</option></select
+      ><select id="conversations">
+        <option>选择服务后显示主聊 / Goal</option></select
+      ><button id="openConversation">查看原生上下文</button>
+    </div>
+    <div class="controls">
+      <select id="nativeSessions" hidden></select
+      ><button id="openNative" hidden>查看该历史线程</button>
+    </div>
+    <a id="independentLink" href="/?mode=standalone">独立 Codex 记录（不属于所选 hi harness）</a>
+    <details id="independentPanel" hidden open>
+      <summary>独立 Codex 记录 · 不属于 hi harness 服务</summary>
+      <div class="controls">
+        <input
+          id="path"
+          placeholder="选择的 JSONL / thread-read JSON / E2E 产物目录绝对路径"
+        /><button id="load">加载路径</button><span id="fileStatus"></span
+        ><button id="catalog">列出独立 Codex 会话（仅元数据）</button>
+      </div>
+      <div class="controls">
+        <select id="threads">
+          <option>先列出会话，再选择</option></select
+        ><button id="thread">加载所选会话</button>
+      </div>
+    </details>
+    <p id="status">尚未读取会话正文。</p>
+  </header>
+  <main>
+    <section id="emptyState">
+      <h2>选择一个 hi harness 服务</h2>
+      <p id="emptyReason">选择服务与业务会话之后才读取原生历史。</p>
+    </section>
+    <div id="workspace" hidden>
+      <div id="stats"></div>
+      <div id="lanes"></div>
+      <div id="recentEvents" hidden></div>
+      <span id="recentInfo" hidden></span>
+      <select id="timelineThreads" hidden></select>
+      <h2 id="sessionHeading"></h2>
+      <div class="controls">
+        <span id="pageInfo"></span><button id="previous" hidden>更早记录</button
+        ><button id="next" hidden>更晚记录</button>
+      </div>
+
+      <div class="tabs">
+        <button id="timelineButton">原生历史</button><button id="auditButton">实际发送 / RPC</button
+        ><button id="compiledButton">hi harness 编译候选</button>
+      </div>
+      <div id="timeline" hidden></div>
+      <section id="audit" hidden>
+        <p id="auditNote"></p>
+        <div class="event-workbench">
+          <nav class="event-sidebar" aria-label="事件列表">
+            <input id="filter" placeholder="筛选消息、工具名或正文" aria-label="筛选事件" />
+            <p id="eventCount"></p>
+            <div id="events"></div>
+          </nav>
+          <section id="eventInspector" aria-label="事件详情">
+            <div class="detail-heading">
+              <h3 id="eventHeading">选择左侧事件</h3>
+              <p id="eventFacts"></p>
+            </div>
+            <div class="detail-tabs" role="tablist" aria-label="详情视图">
+              <button id="bodyTab" role="tab" aria-selected="true">完整内容</button>
+              <button id="contextTab" role="tab" aria-selected="false">LLM Call / 上下文</button>
+              <button id="rawTab" role="tab" aria-selected="false">原始记录</button>
+            </div>
+            <pre id="eventBody"></pre>
+            <div id="contextPanel" hidden>
+              <p class="capture-boundary">
+                完整 LLM
+                请求未采集。下面是可核实的线程指令、工具定义与当前页历史，不是一次请求的精确快照；压缩、分页及内部拼装可能改变实际输入。
+              </p>
+              <p id="callFacts"></p>
+              <div id="eventContext"></div>
+            </div>
+            <pre id="eventRaw" hidden></pre>
+          </section>
+        </div>
+      </section>
+      <p>
+        时间线、侧栏和分析 UI 基于
+        <a
+          href="https://github.com/QuarterNomad/codex-session-viewer"
+          target="_blank"
+          rel="noreferrer"
+          >QuarterNomad/codex-session-viewer</a
+        >（MIT）。统计仅针对当前选定记录；多份快照可能包含重复内容。
+      </p>
+      <details>
+        <summary>来源与 hi harness 关联 / 原生头部与工具定义</summary>
+        <pre id="meta"></pre>
+      </details>
+      <details>
+        <summary>记录说明 / 高级查看器</summary>
+        <a id="vendorView" target="_blank" rel="noreferrer">打开所选线程的开源完整查看器</a>
+        <p>
+          原生时间线仅显示一个线程，按 turn / item ID 合并重复快照。hi harness 编译候选与 RPC
+          输入仅在审计面板展示，不代表实际重复注入。
+        </p>
+      </details>
+    </div>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let data,
+      selection,
+      offset = 0,
+      auditMode = 'native',
+      selectionEpoch = 0,
+      emptyRefreshTimer;
+    const json = (x) => JSON.stringify(x, null, 2);
+    async function get(url) {
+      const r = await fetch(url);
+      const d = await r.json();
+      if (!r.ok) throw Error(d.error);
+      return d;
+    }
+    async function run(fn) {
+      $('status').textContent = '正在读取所选数据…';
+      try {
+        await fn();
+      } catch (e) {
+        $('status').textContent = '暂不可查看';
+        $('workspace').hidden = true;
+        $('emptyState').hidden = false;
+        $('emptyReason').textContent = e.message + '。可选择其他服务或会话。';
+      }
+    }
+    function show(d) {
+      $('eventInspector').hidden = false;
+      $('workspace').hidden = false;
+      $('emptyState').hidden = true;
+      data = d;
+      data.nativeThreads?.sort(
+        (a, b) => Number(b.label.startsWith('Main')) - Number(a.label.startsWith('Main')),
+      );
+      $('status').textContent = '已加载所选会话原生记录；正文仅在本机展示。';
+      $('stats').textContent =
+        `${d.nativeThreads?.length || 0} 个原生线程。原生历史、hi harness 编译候选、RPC 发送记录分开核对；不合计为模型上下文。`;
+      $('meta').textContent = json({
+        metadata: d.metadata,
+        header: d.header,
+        tools: d.tools,
+        hhLinks: d.hhLinks,
+        page: d.page,
+        warnings: d.warnings,
+        datasets: d.datasets?.map((x) => ({
+          source: x.source,
+          metadata: x.metadata,
+          header: x.header,
+          tools: x.tools,
+        })),
+      });
+      offset = d.page?.offset ?? 0;
+      $('previous').hidden = !d.page || d.page.offset === 0;
+      $('next').hidden = d.page?.nextOffset == null;
+      $('pageInfo').textContent = d.page
+        ? `原生条目 ${d.page.total ? d.page.offset + 1 : 0}–${Math.min(d.page.offset + d.page.limit, d.page.total)} / ${d.page.total}${d.page.nextOffset == null ? ' · 已到末页' : ' · 还有后页'}；响应用量按本页轮次附带`
+        : '当前所选记录';
+      const links = d.hhLinks?.[0];
+      if (selection.instance && links?.nativeThreadId) selection.native = links.nativeThreadId;
+      if (links?.sessions) {
+        $('nativeSessions').replaceChildren(
+          ...links.sessions.map((x, i) =>
+            option(x.nativeSessionId, `历史线程 ${i + 1} · ${formatDate(x.createdAt)}`),
+          ),
+        );
+        $('nativeSessions').value = links.nativeThreadId || '';
+        $('nativeSessions').hidden = links.sessions.length < 2;
+        $('openNative').hidden = links.sessions.length < 2;
+      }
+      $('timelineThreads').replaceChildren(
+        ...(d.nativeThreads || []).map((t) =>
+          option(t.id, `${t.id} · ${t.uniqueItems}项（快照累计${t.snapshotItems}项）`),
+        ),
+      );
+      drawLanes();
+      updateTimeline();
+    }
+    function updateTimeline() {
+      $('sessionHeading').textContent =
+        '当前查看 ' +
+        (data.nativeThreads?.find((t) => t.id === $('timelineThreads').value)?.label || '所选会话');
+      $('vendorView').href =
+        '/view?' +
+        new URLSearchParams({ ...selection, offset, timelineThread: $('timelineThreads').value });
+      $('timeline').hidden = true;
+      $('audit').hidden = false;
+      render();
+      for (const b of $('lanes').children)
+        b.setAttribute('aria-selected', String(b.dataset.id === $('timelineThreads').value));
+    }
+    $('timelineThreads').onchange = updateTimeline;
+    let selectedEvent,
+      detailMode = 'body';
+    function flatEvents(events) {
+      return events.flatMap((e) => {
+        if (e.kind !== 'tool') return [e];
+        const item = e.raw?.payload || e.raw || {};
+        const callId = item.call_id || item.id || e.callId;
+        const args = item.arguments ?? item.input ?? item.command;
+        const output = item.contentItems ?? item.output ?? item.result ?? item.aggregatedOutput;
+        if (args == null && output == null) return [e];
+        const rows = [];
+        if (args != null)
+          rows.push({
+            ...e,
+            kind: 'tool_call',
+            callId,
+            text: typeof args === 'string' ? args : json(args),
+          });
+        if (output != null)
+          rows.push({
+            ...e,
+            kind: 'tool_result',
+            callId,
+            text: typeof output === 'string' ? output : json(output),
+          });
+        return rows.map((row) => ({ ...row, chars: row.text.length }));
+      });
+    }
+    function visibleEvents() {
+      return flatEvents((auditMode === 'native' ? data?.nativeEvents : data?.events) || [])
+        .filter(
+          (e) =>
+            e.threadId === $('timelineThreads').value &&
+            (auditMode === 'native'
+              ? ['native-record', 'native-header'].includes(e.evidence)
+              : auditMode === 'compiled'
+                ? e.evidence === 'hh-compiled-candidate'
+                : ['hh-wire-input', 'native-protocol-record'].includes(e.evidence)),
+        )
+        .map((event, index) => ({ event, index }))
+        .sort((a, b) => {
+          if (!stamp(a.event) || !stamp(b.event)) return a.index - b.index;
+          return stamp(a.event) - stamp(b.event) || a.index - b.index;
+        })
+        .map((x) => x.event);
+    }
+    function render() {
+      $('auditNote').textContent =
+        auditMode === 'compiled'
+          ? '编译候选仅供对照，不代表实际发送。'
+          : auditMode === 'wire'
+            ? 'hi harness → Codex 的实际协议记录，与模型请求分开。'
+            : '点击左侧事件，右侧直接显示完整内容。模型响应是已记录的 response_id 和用量；完整请求尚未采集。';
+      if (!data) return;
+      const query = $('filter').value.toLowerCase();
+      const rows = visibleEvents().filter((e) => json(e).toLowerCase().includes(query));
+      $('events').replaceChildren();
+      $('eventCount').textContent = `${rows.length} 条事件 · 当前加载范围`;
+      let activeButton;
+      rows.forEach((e, index) => {
+        const button = document.createElement('button');
+        button.className = 'event-row';
+        button.dataset.kind = e.kind;
+        const heading = document.createElement('span');
+        heading.className = 'event-row-heading';
+        const type = document.createElement('span');
+        type.className = 'type-badge';
+        type.dataset.kind = e.kind;
+        type.textContent = eventLabel(e);
+        const time = document.createElement('time');
+        time.textContent = stamp(e) ? new Date(stamp(e)).toLocaleTimeString() : '时间未记录';
+        heading.append(type, time);
+        const title = document.createElement('strong');
+        const usage = e.raw?.payload?.usage;
+        title.textContent =
+          e.name ||
+          (e.kind === 'llm_response'
+            ? `输入 ${usage?.input_tokens ?? '?'} / 输出 ${usage?.output_tokens ?? '?'} token`
+            : (e.text || '').replaceAll('\n', ' ').slice(0, 90) || eventLabel(e));
+        const size = sizeBadge(e.chars ?? e.text?.length ?? 0);
+        button.append(heading, title, size);
+        button.setAttribute('aria-selected', 'false');
+        button.onclick = () => selectEvent(e, button);
+        $('events').append(button);
+        if (
+          selectedEvent &&
+          e.kind === selectedEvent.kind &&
+          e.record === selectedEvent.record &&
+          e.source === selectedEvent.source
+        )
+          activeButton = button;
+      });
+      if (!rows.length) {
+        $('eventHeading').textContent = '没有匹配的事件';
+        $('eventBody').textContent = '尝试清空筛选，或切换记录来源。';
+        $('eventFacts').textContent = '';
+        $('eventRaw').textContent = '';
+        $('eventContext').textContent = '';
+        $('callFacts').textContent = '没有匹配事件。';
+      } else (activeButton || $('events').children[0]).onclick();
+    }
+    function showDetail(mode) {
+      detailMode = mode;
+      for (const [key, id] of [
+        ['body', 'bodyTab'],
+        ['context', 'contextTab'],
+        ['raw', 'rawTab'],
+      ])
+        $(id).setAttribute('aria-selected', String(key === mode));
+      $('eventBody').hidden = mode !== 'body';
+      $('contextPanel').hidden = mode !== 'context';
+      $('eventRaw').hidden = mode !== 'raw';
+    }
+    $('bodyTab').onclick = () => showDetail('body');
+    $('contextTab').onclick = () => showDetail('context');
+    $('rawTab').onclick = () => showDetail('raw');
+
+    $('load').onclick = () => {
+      if (!$('path').value.trim()) {
+        $('fileStatus').textContent = '请先选择记录文件或填写路径。';
+        return;
+      }
+      return run(async () => {
+        selection = { path: $('path').value };
+        show(await get('/api/load?' + new URLSearchParams(selection)));
+      });
+    };
+    $('catalog').onclick = () =>
+      run(async () => {
+        const d = await get('/api/catalog?mode=standalone');
+        $('threads').replaceChildren(
+          ...d.threads.map((t) => {
+            const o = document.createElement('option');
+            o.value = t.id;
+            o.textContent = `${t.title || t.name || t.id} · ${t.id}`;
+            return o;
+          }),
+        );
+        if (d.warning) $('meta').textContent = d.warning;
+      });
+    $('thread').onclick = () =>
+      run(async () => {
+        offset = 0;
+        selection = { id: $('threads').value, recent: '1' };
+        show(await get('/api/thread?' + new URLSearchParams(selection)));
+      });
+    $('previous').onclick = () =>
+      run(async () => {
+        offset = Math.max(0, data.page.offset - data.page.limit);
+        show(
+          await get(
+            (selection.instance ? '/api/conversation?' : '/api/thread?') +
+              new URLSearchParams({ ...selection, offset }),
+          ),
+        );
+      });
+    $('next').onclick = () =>
+      run(async () => {
+        offset = data.page.nextOffset;
+        show(
+          await get(
+            (selection.instance ? '/api/conversation?' : '/api/thread?') +
+              new URLSearchParams({ ...selection, offset }),
+          ),
+        );
+      });
+    $('filter').oninput = render;
+    $('timelineButton').onclick = () => {
+      auditMode = 'native';
+      updateTimeline();
+    };
+    $('auditButton').onclick = () => {
+      auditMode = 'wire';
+      $('timeline').hidden = true;
+      $('audit').hidden = false;
+      render();
+    };
+    $('compiledButton').onclick = () => {
+      auditMode = 'compiled';
+      $('timeline').hidden = true;
+      $('audit').hidden = false;
+      render();
+    };
+    function formatDate(value) {
+      const n =
+        typeof value === 'number' ? value : /^\d+$/.test(String(value)) ? Number(value) : null;
+      const t = n !== null ? (n < 1e12 ? n * 1000 : n) : Date.parse(value);
+      return Number.isFinite(t) ? new Date(t).toLocaleString() : '时间未记录';
+    }
+    function stamp(e) {
+      const t = e.timestamp;
+      if (t == null) return 0;
+      const n = typeof t === 'number' ? t : /^\d+(?:\.\d+)?$/.test(String(t)) ? Number(t) : null;
+      return n !== null ? (n < 1e12 ? n * 1000 : n) : Date.parse(t) || 0;
+    }
+    function drawLanes() {
+      const groups = data.nativeThreads || [],
+        protocol = (data.events || []).filter(
+          (e) =>
+            ['hh-wire-input', 'native-protocol-record'].includes(e.evidence) &&
+            e.kind !== 'usage' &&
+            stamp(e),
+        ),
+        all = protocol.length ? protocol : (data.nativeEvents || []).filter((e) => stamp(e));
+      const times = all.map(stamp),
+        lo = Math.min(...times),
+        hi = Math.max(...times);
+      $('lanes').replaceChildren();
+      $('lanes').hidden = groups.length < 2;
+      for (const t of groups) {
+        const lane = document.createElement('button');
+        lane.dataset.id = t.id;
+        lane.className = 'session-lane';
+        lane.setAttribute('aria-selected', 'false');
+        lane.title = t.id;
+        const heading = document.createElement('div');
+        heading.className = 'lane-heading';
+        const title = document.createElement('span');
+        title.className = 'lane-title';
+        title.textContent = t.label;
+        const meta = document.createElement('span');
+        meta.className = 'lane-meta';
+        meta.textContent = `${t.uniqueItems} 项原生历史 · ${(data.events || []).filter((e) => e.threadId === t.id && e.evidence === 'hh-wire-input').length} 条协议输入`;
+        heading.append(title, meta);
+        lane.append(heading);
+        const track = document.createElement('div');
+        track.className = 'lane-track';
+        const bins = new Map();
+        for (const e of all.filter((e) => e.threadId === t.id)) {
+          const bucket = Math.round(((stamp(e) - lo) / Math.max(1, hi - lo)) * 48);
+          if (!bins.has(bucket)) bins.set(bucket, []);
+          bins.get(bucket).push(e);
+        }
+        for (const [bucket, items] of bins) {
+          const point = document.createElement('span');
+          point.className = 'lane-event';
+          point.dataset.kind = items.some((e) => e.kind === 'steer') ? 'steer' : items[0].kind;
+          point.textContent = items.length > 1 ? String(items.length) : '•';
+          point.title = items
+            .map(
+              (e) =>
+                `${new Date(stamp(e)).toLocaleTimeString()} ${{ user: '执行输入', system: '线程初始化', steer: '追加消息', tool_call: '工具调用', tool_result: '工具返回', assistant: '助手输出', 'turn/started': '执行开始', 'turn/completed': '执行结束', compaction: '压缩', llm_response: '已记录模型响应' }[e.kind] || e.kind} · ${e.name || e.raw?.params?.tool || (e.text || '').slice(0, 45).replaceAll('\n', ' ')}`,
+            )
+            .join('\n');
+          point.style.left = `${(bucket / 48) * 96}%`;
+          track.append(point);
+        }
+        lane.append(track);
+        const scale = document.createElement('small');
+        scale.className = 'lane-scale';
+        scale.textContent = times.length
+          ? `${new Date(lo).toLocaleTimeString()} → ${new Date(hi).toLocaleTimeString()} · ${protocol.length ? '协议记录时间' : '原生记录时间'} · 数字表示相近记录数`
+          : '无对应RPC时间记录；不推测动作时间';
+        lane.append(scale);
+        lane.onclick = () => {
+          $('timelineThreads').value = t.id;
+          updateTimeline();
+        };
+        $('lanes').append(lane);
+      }
+    }
+
+    function option(value, label) {
+      const o = document.createElement('option');
+      o.value = value;
+      o.textContent = label;
+      return o;
+    }
+    async function discover(preferred) {
+      clearTimeout(emptyRefreshTimer);
+      const epoch = ++selectionEpoch,
+        previous = preferred || $('instances').value;
+      $('businessSelectors').hidden = true;
+      $('workspace').hidden = true;
+      $('emptyState').hidden = false;
+      let d;
+      try {
+        d = await get('/api/instances');
+      } catch (error) {
+        if (epoch === selectionEpoch) throw error;
+        return false;
+      }
+      if (epoch !== selectionEpoch) return false;
+      $('instances').replaceChildren(
+        option('', `选择 hi harness 服务（${d.items.length} 个）`),
+        ...d.items.map((x) =>
+          option(
+            x.id,
+            `${x.processName.includes('/Applications/') ? '安装版 hi harness' : '开发版 hi harness'} · PID ${x.pid} · 端口 ${x.port}`,
+          ),
+        ),
+      );
+      if (!d.items.length)
+        $('instances').append(option('', '未发现运行中的 hi harness：请先启动 hi harness，再刷新'));
+      $('meta').textContent = json(d);
+      $('status').textContent = '已发现本机服务，尚未读取会话正文。';
+      if (previous && d.items.some((x) => x.id === previous)) {
+        $('instances').value = previous;
+        return selectInstance();
+      }
+      if (preferred) throw Error('链接对应的 hi harness 实例已退出或变化，请重新选择当前服务');
+      return true;
+    }
+    async function selectInstance(agent, scope) {
+      clearTimeout(emptyRefreshTimer);
+      const epoch = ++selectionEpoch,
+        instance = $('instances').value;
+      if (!instance) {
+        $('businessSelectors').hidden = true;
+        $('workspace').hidden = true;
+        $('emptyState').hidden = false;
+        $('status').textContent = '请选择一个 hi harness 服务';
+        return false;
+      }
+      $('openConversation').disabled = true;
+      $('businessSelectors').hidden = true;
+      $('workspace').hidden = true;
+      $('emptyState').hidden = false;
+      $('conversations').replaceChildren(option('', '正在读取所选服务…'));
+      $('events').replaceChildren();
+      $('stats').textContent = '';
+      $('lanes').replaceChildren();
+      $('timelineThreads').replaceChildren();
+      $('nativeSessions').hidden = true;
+      $('openNative').hidden = true;
+      const q = { id: instance };
+      if (agent) q.agent = agent;
+      if (scope) q.scope = scope;
+      let d;
+      try {
+        d = await get('/api/instance?' + new URLSearchParams(q));
+      } catch (error) {
+        if (epoch === selectionEpoch) throw error;
+        return false;
+      }
+      if (epoch !== selectionEpoch || $('instances').value !== instance) return false;
+      $('accounts').replaceChildren(
+        ...(d.accounts || []).map((x) => option(x.id, `${x.accountId} · ${x.tenantId}`)),
+      );
+      $('accounts').value = d.scope || '';
+      $('accounts').hidden = (d.accounts || []).length <= 1;
+      $('agents').replaceChildren(
+        ...(d.agents.items || []).map((x, i) =>
+          option(
+            x.agentId,
+            d.source === 'workspace-association'
+              ? `工作区 ${i + 1} · ${x.nativeThreadCount ?? 0} 个原生线程`
+              : x.name || x.agentId,
+          ),
+        ),
+      );
+      $('agents').value = d.agentId || '';
+      $('agents').hidden = (d.agents.items || []).length < 2;
+      const conversations = d.conversations.items || [];
+      $('conversations').replaceChildren(
+        ...conversations.map((x) =>
+          option(
+            x.conversationId,
+            `${x.purpose === 'goal' || x.goalId ? 'Goal' : x.purpose === 'unknown' ? '未分类' : '主聊'} · ${d.source === 'workspace-association' && x.purpose === 'main' ? '工作目录候选' : x.title || '未命名'}${x.goalId ? ' · ' + x.goalId.slice(0, 8) : ''}`,
+          ),
+        ),
+      );
+      const readable = conversations.find((c) =>
+        (c.nativeSessions || []).some((s) => s.nativeSessionId && (!s.kind || s.kind === 'codex')),
+      );
+      if (readable) $('conversations').value = readable.conversationId;
+      if (!conversations.length)
+        $('conversations').append(option('', '暂未检出可关联的会话，请刷新服务重试'));
+      $('meta').textContent = json(d);
+      $('businessSelectors').hidden = !d.available;
+      $('openConversation').disabled = !conversations.length;
+      $('emptyState').querySelector('h2').textContent = conversations.length
+        ? '选择要查看的会话'
+        : '暂未检出会话';
+      $('emptyReason').textContent = [
+        d.notice,
+        ...(d.warnings || []),
+        !conversations.length
+          ? '尚未检出不代表 hi harness 没有聊天记录；请刷新服务，或切换账号/工作区。'
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      $('status').textContent = conversations.length
+        ? `已找到 ${conversations.length} 个会话 · 尚未读取正文`
+        : '尚未检出可关联会话 · 正在等待新记录';
+      if (!readable) scheduleEmptyRefresh(instance, agent, scope);
+      return true;
+    }
+    function scheduleEmptyRefresh(instance, agent, scope) {
+      clearTimeout(emptyRefreshTimer);
+      const epoch = selectionEpoch;
+      emptyRefreshTimer = setTimeout(async () => {
+        if (epoch !== selectionEpoch || $('instances').value !== instance) return;
+        if (document.hidden) {
+          scheduleEmptyRefresh(instance, agent, scope);
+          return;
+        }
+        try {
+          await selectInstance(agent, scope);
+        } catch (error) {
+          if ($('instances').value === instance)
+            $('status').textContent = '刷新暂不可用：' + error.message + '；请点击刷新服务重试。';
+        }
+      }, 4000);
+    }
+    async function openConversation(native) {
+      clearTimeout(emptyRefreshTimer);
+      const epoch = ++selectionEpoch;
+      const requested = {
+        instance: $('instances').value,
+        conversation: $('conversations').value,
+        agent: $('agents').value,
+        scope: $('accounts').value,
+        recent: '1',
+      };
+      if (native) requested.native = native;
+      let d;
+      try {
+        d = await get('/api/conversation?' + new URLSearchParams(requested));
+      } catch (error) {
+        if (epoch === selectionEpoch) throw error;
+        return false;
+      }
+      if (epoch !== selectionEpoch) return false;
+      selection = requested;
+      offset = 0;
+      show(d);
+      const link = new URLSearchParams({
+        instance: requested.instance,
+        conversation: requested.conversation,
+        agent: requested.agent,
+        scope: requested.scope,
+        native: d.hhLinks?.[0]?.nativeThreadId || native || '',
+      });
+      history.replaceState(null, '', '/?' + link);
+      return true;
+    }
+    async function openLinkedConversation(params) {
+      if (!(await discover(params.get('instance')))) return;
+      if (params.get('agent') || params.get('scope')) {
+        if (!(await selectInstance(params.get('agent'), params.get('scope')))) return;
+      }
+      if (![...$('conversations').options].some((x) => x.value === params.get('conversation')))
+        throw Error('链接中的会话不属于所选服务，请重新选择');
+      $('conversations').value = params.get('conversation');
+      await openConversation(params.get('native') || undefined);
+    }
+    $('refreshInstances').onclick = () => run(discover);
+    $('selectInstance').onclick = () => run(() => selectInstance());
+    $('instances').onchange = () => run(() => selectInstance());
+    $('agents').onchange = () => run(() => selectInstance($('agents').value, $('accounts').value));
+    $('accounts').onchange = () => run(() => selectInstance(null, $('accounts').value));
+    $('conversations').onchange = () => run(() => openConversation());
+    $('nativeSessions').onchange = () => run(() => openConversation($('nativeSessions').value));
+    $('openConversation').onclick = () => run(() => openConversation());
+    $('openNative').onclick = () => run(() => openConversation($('nativeSessions').value));
+    for (const b of document.querySelectorAll('.tabs button')) {
+      b.setAttribute('aria-selected', String(b.id === 'timelineButton'));
+      b.addEventListener('click', () => {
+        for (const x of document.querySelectorAll('.tabs button'))
+          x.setAttribute('aria-selected', String(x === b));
+      });
+    }
+    function sizeBadge(count) {
+      const span = document.createElement('span');
+      const n = Number(count) || 0;
+      const size = n <= 2000 ? 'short' : n <= 8000 ? 'medium' : 'long';
+      span.className = 'size-badge size-' + size;
+      span.textContent = `${n.toLocaleString()} 字符 · ${{ short: '短', medium: '中', long: '长' }[size]}`;
+      return span;
+    }
+    function eventLabel(e) {
+      return (
+        {
+          user: '用户消息',
+          display_user: '用户消息',
+          assistant: '助手消息',
+          display_assistant: '助手消息',
+          system: '系统指令',
+          steer: '追加消息',
+          tool: '工具记录',
+          tool_call: '工具调用',
+          tool_result: '工具返回',
+          compaction: '压缩',
+          contextCompaction: '压缩',
+          llm_response: '模型响应',
+          session_metadata: '线程登记',
+          'turn/started': '轮次开始',
+          'turn/completed': '轮次结束',
+        }[e.kind] || e.kind
+      );
+    }
+    function prettyText(text) {
+      try {
+        return json(JSON.parse(text));
+      } catch {
+        return text || '';
+      }
+    }
+    function selectEvent(e, button) {
+      selectedEvent = e;
+      for (const b of $('events').children) b.setAttribute('aria-selected', String(b === button));
+      $('eventInspector').hidden = false;
+      $('eventHeading').textContent = eventLabel(e) + (e.name ? ' · ' + e.name : '');
+      $('eventFacts').textContent = `${stamp(e) ? formatDate(stamp(e)) : '时间未记录'} · `;
+      $('eventFacts').append(sizeBadge(e.chars ?? e.text?.length ?? 0));
+      $('eventBody').textContent = prettyText(e.text);
+      $('eventBody').scrollTop = 0;
+      $('eventRaw').textContent = json({
+        source: e.source,
+        record: e.record,
+        threadId: e.threadId,
+        turnId: e.turnId,
+        evidence: e.evidence,
+        raw: e.raw,
+      });
+      const native = (data.nativeEvents || []).filter((x) => x.threadId === e.threadId);
+      // A usage record has no proven message boundary: show whole loaded thread, never guess attribution.
+      const index = native.findIndex(
+        (x) =>
+          x.source === e.source &&
+          x.record === e.record &&
+          (x.kind === e.kind || x.kind === 'tool'),
+      );
+      const through = e.kind === 'llm_response' || index < 0 ? native : native.slice(0, index + 1);
+      const header = data.header || {};
+      const messages = flatEvents(through)
+        .filter((x) => x.evidence !== 'native-header')
+        .filter((x) =>
+          [
+            'user',
+            'system',
+            'steer',
+            'assistant',
+            'tool_call',
+            'tool_result',
+            'compaction',
+          ].includes(x.kind),
+        );
+      $('callFacts').textContent = e.responseId
+        ? `已记录模型响应 ${e.responseId}。没有消息与 response_id 的精确关联，展示当前页线程历史供核对。`
+        : `当前事件前的已记录历史 · ${messages.length} 条。它不是该事件对应模型调用的完整输入。`;
+      $('eventContext').replaceChildren();
+      function section(title, value) {
+        const block = document.createElement('section'),
+          label = document.createElement('h4'),
+          body = document.createElement('pre');
+        label.textContent = title;
+        body.textContent = typeof value === 'string' ? prettyText(value) : json(value);
+        block.append(label, body);
+        $('eventContext').append(block);
+      }
+      section(
+        '线程指令 · 原生头部',
+        header.base_instructions?.text || header.base_instructions || '未记录',
+      );
+      section('工具定义 · 原生头部', header.dynamic_tools || data.tools || []);
+      messages.forEach((x, i) =>
+        section(`${i + 1}. ${eventLabel(x)}${x.name ? ' · ' + x.name : ''}`, x.text),
+      );
+      section('读取范围与缺失信息', { page: data.page || null, warnings: data.warnings || [] });
+      showDetail(detailMode);
+    }
+    const initial = new URLSearchParams(location.search).get('path');
+    if (initial) {
+      $('sourceBadge').textContent = '回归记录 · ' + initial.split('/').filter(Boolean).at(-1);
+      for (const row of document.querySelectorAll('header .controls')) row.hidden = true;
+      $('path').value = initial;
+      $('load').click();
+    } else if (new URLSearchParams(location.search).get('mode') === 'standalone') {
+      $('sourceBadge').textContent = '独立 Codex 记录 · 不属于所选 hi harness';
+      $('independentPanel').hidden = false;
+      $('independentLink').textContent = '返回 hi harness 服务';
+      $('independentLink').href = '/';
+      $('instances').closest('.controls').hidden = true;
+      $('emptyState').querySelector('h2').textContent = '选择独立 Codex 记录';
+      $('emptyReason').textContent = '此入口可查看本机其他 Codex 会话，与 hi harness 服务无关。';
+    } else if (new URLSearchParams(location.search).has('instance'))
+      run(() => openLinkedConversation(new URLSearchParams(location.search)));
+    else run(discover);
+  </script>
+</html>

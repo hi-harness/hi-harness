@@ -1,0 +1,84 @@
+import type {
+  ChannelApplicationPage,
+  ChannelCatalogQuery,
+  ChannelDiscovery,
+  Page,
+  ChannelCapability,
+  ChannelSettings,
+  ChannelChange,
+  RequestContext,
+  ToolDefinition,
+  ChannelConnection,
+  ChannelDelivery,
+  ChannelDeliveryReceipt,
+  EventReceipt,
+  JsonValue,
+  ChannelConnectionView,
+  ChannelDiagnostic,
+  ChannelConnectResult,
+  AuthorizationFlow,
+  AuthorizationStatus,
+  PluginHttpRequest,
+  PluginHttpResponse,
+} from '@hh/contracts';
+export interface ChannelHost {
+  applications(
+    context: RequestContext,
+    query?: ChannelCatalogQuery,
+  ): Promise<ChannelApplicationPage & { unavailable: readonly string[] }>;
+  add(context: RequestContext, pluginId: string, applicationId: string): Promise<ChannelConnection>;
+  listDirectTools(
+    context: RequestContext,
+    catalog?: 'registered',
+  ): Promise<readonly ToolDefinition[]>;
+  toolExposure(context: RequestContext, id: string): 'direct' | 'discovery';
+  discover(
+    context: RequestContext,
+    id: string,
+    query: ChannelDiscovery,
+  ): Promise<Page<ChannelCapability>>;
+  execute(
+    context: RequestContext,
+    id: string,
+    tool: string,
+    args: Record<string, JsonValue>,
+  ): Promise<JsonValue>;
+  settings(context: RequestContext, id: string): Promise<ChannelSettings>;
+  configure(context: RequestContext, id: string, change: ChannelChange): Promise<void>;
+  catalog(context: RequestContext): Promise<readonly ChannelConnectionView[]>;
+  beginConnection(
+    context: RequestContext,
+    connectionId: string,
+    choice?: string,
+  ): Promise<ChannelConnectResult>;
+  authorize(context: RequestContext, connectionId: string): Promise<AuthorizationFlow>;
+  authorizationStatus(context: RequestContext, flowId: string): Promise<AuthorizationStatus>;
+  revoke(context: RequestContext, connectionId: string): Promise<void>;
+  readOutputReplies(
+    context: RequestContext,
+    event: import('@hh/contracts').Event,
+    messageId: string | undefined,
+    signal: AbortSignal,
+  ): Promise<import('@hh/contracts').OutputReplyEvidence | null>;
+  invokeTool(context: RequestContext, name: string, input: JsonValue): Promise<JsonValue>;
+  request(
+    context: RequestContext,
+    connectionId: string,
+    method: 'GET' | 'POST',
+    path: string,
+    input: Pick<PluginHttpRequest, 'query' | 'body'>,
+  ): Promise<PluginHttpResponse>;
+  connect(context: RequestContext, connectionId: string): Promise<ChannelConnection>;
+  disconnect(context: RequestContext, connectionId: string): Promise<void>;
+  deliver(context: RequestContext, input: ChannelDelivery): Promise<ChannelDeliveryReceipt>;
+  list(context: RequestContext): Promise<readonly ChannelConnection[]>;
+  sync(context: RequestContext, connectionId: string, groupId?: string): Promise<void>;
+  diagnostics(context: RequestContext): Promise<readonly ChannelDiagnostic[]>;
+  receive(
+    context: RequestContext,
+    connectionId: string,
+    input: JsonValue,
+  ): Promise<readonly EventReceipt[]>;
+  restore(context: RequestContext): Promise<void>;
+  close(): Promise<void>;
+}

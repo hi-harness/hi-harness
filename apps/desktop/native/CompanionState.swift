@@ -1,0 +1,118 @@
+import Foundation
+
+struct CompanionItem: Codable, Identifiable, Equatable {
+    let key: String
+    let kind: String
+    let conversationId: String
+    let goalId: String?
+    let runId: String?
+    let approvalId: String?
+    let title: String
+    var summary: String
+    let createdAt: String
+    let requiresAction: Bool
+    let systemNotification: Bool
+    var sourceLabel: String? = nil
+    var messageId: String? = nil
+    var conversationPurpose: String? = nil
+    var outputRequestId: String? = nil
+    var outputChannels: [String]? = nil
+    var id: String { key }
+    var systemKey: String { "system:" + key }
+    var canDismiss: Bool { kind == "failed" || kind == "unknown" }
+    var symbol: String {
+        switch kind {
+        case "approval": return "hand.raised"
+        case "unknown": return "questionmark.circle"
+        case "failed": return "exclamationmark.circle"
+        default: return "checkmark"
+        }
+    }
+}
+struct CompanionWork: Decodable, Identifiable {
+    let id: String
+    let title: String
+    let goalId: String?
+}
+struct CompanionSnapshot: Decodable {
+    let cursor: String
+    let runningCount: Int
+    let queuedCount: Int
+    // A gateway still running the previous app version may provide counts only during upgrade.
+    let activeWork: [CompanionWork]?
+    let items: [CompanionItem]
+}
+struct CompanionUnread: Codable, Equatable {
+    let main: Bool
+    let goalIds: [String]
+}
+
+struct CompanionSpeech: Equatable {
+    let items: [CompanionItem]
+    init?(_ candidates: [CompanionItem]) {
+        var keys: Set<String> = []
+        items = candidates.filter { (($0.requiresAction && $0.systemNotification) || ($0.kind == "result" && ($0.outputChannels == nil || $0.outputChannels!.contains("companion_bubble")))) && keys.insert($0.key).inserted }
+            .sorted { $0.requiresAction && !$1.requiresAction }
+        if items.isEmpty { return nil }
+    }
+    var title: String {
+        if items.count > 1 { return DesktopLanguage.text("有 \(items.count) 条新消息，想请你看看", "You have \(items.count) new messages") }
+        switch items[0].kind {
+        case "approval": return DesktopLanguage.text("有件事，想请你确认一下", "Something needs your approval")
+        case "unknown": return DesktopLanguage.text("有个执行结果，需要一起核对", "An outcome needs your review")
+        case "result": return DesktopLanguage.text("有个新结果，准备好啦", "A new result is ready")
+        default: return DesktopLanguage.text("有件事没能完成，想告诉你", "A task could not be completed")
+        }
+    }
+    func body(previews: Bool) -> String? {
+        if items.count > 1 { return nil }
+        let item = items[0]
+        if previews { return String(item.summary.prefix(120)) }
+        switch item.kind {
+        case "approval": return DesktopLanguage.text("请求正在等你确认。你来决定，我再接着做。", "This request needs your approval. I’ll continue once you decide.")
+        case "unknown": return DesktopLanguage.text("结果还没有确认，核对前我不会重复执行。", "The outcome is unconfirmed. I’ll wait for verification before trying again.")
+        case "result": return DesktopLanguage.text("结果已留在会话里，方便时来看看。", "The result is in the conversation. Open it when you’re ready.")
+        default: return DesktopLanguage.text("这次请求未能完成，详细情况留在会话里。", "The request could not be completed. Details are in the conversation.")
+        }
+    }
+    func retaining(_ live: [CompanionItem], seen: Set<String>) -> CompanionSpeech? {
+        let keys = Set(items.map(\.key))
+        return CompanionSpeech(live.filter { keys.contains($0.key) && !seen.contains($0.key) })
+    }
+}
+
+// Each device stores only opaque keys. Business resolution belongs to the server;
+// seeing an approval does not resolve it, and attempting a banner does not read it.
+struct CompanionLedger {
+    private(set) var seen: Set<String>
+    private(set) var attempted: Set<String>
+    private(set) var delivered: Set<String>
+    private(set) var dismissed: Set<String>
+    private var baseline = true
+    init(seen: [String] = [], attempted: [String] = [], delivered: [String] = [], dismissed: [String] = []) {
+        self.seen = Set(seen); self.attempted = Set(attempted); self.delivered = Set(delivered)
+        self.dismissed = Set(dismissed)
+    }
+    mutating func receive(_ items: [CompanionItem]) -> [CompanionItem] {
+        let candidates = items.filter { $0.systemNotification || ($0.kind == "result" && ($0.outputChannels == nil || !$0.outputChannels!.isEmpty)) }
+        let fresh = baseline ? [] : candidates.filter { !attempted.contains($0.systemKey) && !seen.contains($0.key) }
+        // Restart suppresses historical banners without marking unread content as read.
+        attempted.formUnion(candidates.map(\.systemKey)); baseline = false
+        return fresh
+    }
+    mutating func markSeen(_ key: String) { seen.insert(key) }
+    mutating func dismiss(_ key: String) { dismissed.insert(key); seen.insert(key) }
+    mutating func markDelivered(_ items: [CompanionItem]) { delivered.formUnion(items.map(\.systemKey)) }
+    func visible(_ items: [CompanionItem]) -> [CompanionItem] {
+        items.filter { !dismissed.contains($0.key) && ($0.requiresAction || !seen.contains($0.key)) }
+    }
+    func unread(_ items: [CompanionItem]) -> CompanionUnread {
+        var main = false
+        var goals: Set<String> = []
+        for item in items where !seen.contains(item.key) && item.conversationPurpose != "history" {
+            if let goalId = item.goalId { goals.insert(goalId) }
+            else { main = true }
+        }
+        return CompanionUnread(main: main, goalIds: goals.sorted())
+    }
+}

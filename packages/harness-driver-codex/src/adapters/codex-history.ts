@@ -1,0 +1,172 @@
+import { execFile } from 'node:child_process';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { z } from 'zod';
+import type { CodexOptions } from './codex.js';
+import type { Rpc } from './rpc.js';
+
+const thread = z.object({
+  id: z.string().min(1),
+  name: z.string().nullable().optional(),
+  preview: z.string().optional(),
+  updatedAt: z.number(),
+  originator: z.string().nullable().optional(),
+  threadSource: z.string().nullable().optional(),
+  cwd: z.string().optional(),
+  projectId: z.string().nullish(),
+  source: z.unknown().optional(),
+});
+const summary = (item: z.infer<typeof thread>) => ({
+  id: item.id,
+  title: item.name?.trim() || item.preview?.trim().slice(0, 160) || '未命名 Codex 会话',
+  ...(item.cwd ? { cwd: item.cwd } : {}),
+  ...(item.projectId ? { projectId: item.projectId } : {}),
+  updatedAt: new Date(item.updatedAt * 1000).toISOString(),
+  metadata: {
+    ...(item.originator !== undefined ? { originator: item.originator } : {}),
+    ...(item.threadSource !== undefined ? { threadSource: item.threadSource } : {}),
+    ...(item.source !== undefined ? { source: item.source } : {}),
+    ...(item.projectId !== undefined ? { projectId: item.projectId } : {}),
+  },
+});
+
+// Codex holds an exclusive flock for a native writer. Probe the existing inode
+// with a nonblocking shared flock and release it when the helper exits.
+const writerLockProbe = `
+use Fcntl qw(O_RDONLY LOCK_SH LOCK_NB);
+use Errno qw(ENOENT EAGAIN EWOULDBLOCK);
+sysopen(my $lock, $ARGV[0], O_RDONLY) or exit($! == ENOENT ? 0 : 3);
+flock($lock, LOCK_SH | LOCK_NB) and exit 0;
+exit(($! == EAGAIN || $! == EWOULDBLOCK) ? 2 : 3);
+`;
+
+function turnTimestamp(seconds: number | null | undefined) {
+  if (seconds == null) return undefined;
+  const date = new Date(seconds * 1000);
+  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+}
+
+export function codexHistoryProtocol(
+  rpc: Rpc,
+  ready: Promise<unknown>,
+  options: Pick<CodexOptions, 'cwd' | 'env'>,
+  exclude?: (item: z.infer<typeof thread>) => boolean,
+  prepared?: (id: string) => boolean,
+) {
+  return {
+    async list(query: string, cursor?: string, limit = 10) {
+      await ready;
+      const items: ReturnType<typeof summary>[] = [];
+      let next = cursor;
+      do {
+        const result = z.object({ data: z.array(thread), nextCursor: z.string().nullable() }).parse(
+          await rpc.request('thread/list', {
+            limit: Math.min(100, limit - items.length),
+            sortKey: 'updated_at',
+            modelProviders: [],
+            sourceKinds: ['cli', 'vscode', 'appServer'],
+            useStateDbOnly: true,
+            ...(query ? { searchTerm: query } : {}),
+            ...(next ? { cursor: next } : {}),
+          }),
+        );
+        for (const item of result.data) if (!exclude?.(item)) items.push(summary(item));
+        if (result.nextCursor && result.nextCursor === next)
+          throw new Error('Native history cursor did not advance');
+        next = result.nextCursor ?? undefined;
+      } while (items.length < limit && next);
+      return { items, ...(next ? { nextCursor: next } : {}) };
+    },
+    async isWriteLocked(id: string): Promise<boolean | undefined> {
+      if (prepared?.(id)) return false;
+      if (process.platform !== 'darwin' && process.platform !== 'linux') return undefined;
+      if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return undefined;
+      const env = options.env ?? process.env;
+      const lockPath = resolve(
+        options.cwd ?? process.cwd(),
+        env.CODEX_HOME || join(homedir(), '.codex'),
+        'thread-writer-locks',
+        id + '.lock',
+      );
+      return new Promise((done) => {
+        execFile(
+          '/usr/bin/perl',
+          ['-e', writerLockProbe, '--', lockPath],
+          { timeout: 1000 },
+          (error) => done(error ? (error.code === 2 ? true : undefined) : false),
+        );
+      });
+    },
+    async read(id: string) {
+      await ready;
+      const result = z
+        .object({
+          thread: thread.extend({
+            model: z.string().nullish(),
+            modelProvider: z.string().nullish(),
+            turns: z.array(
+              z.object({
+                id: z.string().optional(),
+                startedAt: z.number().nullish(),
+                completedAt: z.number().nullish(),
+                items: z.array(z.unknown()),
+              }),
+            ),
+          }),
+        })
+        .parse(await rpc.request('thread/read', { threadId: id, includeTurns: !prepared?.(id) }));
+      if (result.thread.id !== id) throw new Error('Native history identity mismatch');
+      if (exclude?.(result.thread)) throw new Error('Native history is unavailable');
+      const messages: {
+        id: string;
+        role: 'user' | 'assistant';
+        text: string;
+        nativeRunId?: string;
+        createdAt?: string;
+      }[] = [];
+      let index = 0;
+      for (const turn of result.thread.turns)
+        for (const value of turn.items) {
+          const item = z.object({ type: z.string() }).passthrough().parse(value);
+          const messageId = typeof item.id === 'string' ? item.id : id + ':' + index++;
+          if (item.type === 'userMessage') {
+            const user = z
+              .object({
+                content: z.array(z.object({ type: z.string(), text: z.string().optional() })),
+              })
+              .parse(item);
+            const text = user.content
+              .filter((part) => part.type === 'text')
+              .map((part) => part.text ?? '')
+              .join('\n');
+            const createdAt = turnTimestamp(turn.startedAt);
+            messages.push({
+              id: messageId,
+              role: 'user',
+              text,
+              ...(turn.id ? { nativeRunId: turn.id } : {}),
+              ...(createdAt ? { createdAt } : {}),
+            });
+          } else if (item.type === 'agentMessage') {
+            const text = z.object({ text: z.string() }).parse(item).text;
+            const createdAt = turnTimestamp(turn.completedAt ?? turn.startedAt);
+            messages.push({
+              id: messageId,
+              role: 'assistant',
+              text,
+              ...(turn.id ? { nativeRunId: turn.id } : {}),
+              ...(createdAt ? { createdAt } : {}),
+            });
+          }
+        }
+      const { model, modelProvider } = result.thread;
+      return {
+        ...summary(result.thread),
+        ...(model
+          ? { model: { id: model, ...(modelProvider ? { provider: modelProvider } : {}) } }
+          : {}),
+        messages,
+      };
+    },
+  };
+}

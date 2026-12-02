@@ -1,0 +1,320 @@
+.session-search {
+  position: relative;
+  display: block;
+  margin: 4px 0 12px;
+}
+.session-search input {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 7px 34px 7px 14px;
+  border: 1px solid transparent;
+  border-radius: 20px;
+  background: #f0f1f3;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.session-search > svg {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  pointer-events: none;
+}
+.sidechat-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 28px;
+  margin: 14px 6px 6px;
+  border-radius: 8px;
+}
+.sidechat-section-heading > .session-section-title {
+  margin: 0;
+}
+.sidechat-section-heading .sidechat-create-trigger {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  color: var(--muted);
+}
+.sidechat-create-trigger svg {
+  width: 18px;
+  height: 18px;
+}
+.sidechat-create-menu {
+  z-index: 30;
+  min-width: 148px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--app);
+  box-shadow: var(--shadow);
+}
+.sidechat-create-menu > button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 13px;
+}
+.sidechat-create-menu svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.sidechat-list {
+  min-width: 0;
+  padding-bottom: 14px;
+}
+.sidechat-list > p {
+  margin: 6px 12px;
+  font-size: var(--session-list-font-size);
+  line-height: 1.5;
+}
+.sidechat-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 12px;
+  margin-bottom: 6px;
+}
+.sidechat-row > .sidechat-open,
+.sidechat-row > .sidechat-folder-toggle {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 12px 34px 12px 12px;
+  text-align: left;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--session-list-font-size);
+  font-weight: 400;
+}
+.sidechat-row span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidechat-row svg {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.sidechat-row:not([data-drop-active])
+  > :is(.sidechat-open, .sidechat-folder-toggle):enabled:not([aria-current], [data-dragging]):is(
+    :hover,
+    :focus-visible
+  ) {
+  background: var(--list-row-hover);
+}
+.sidechat-row[data-drop-active],
+.sidechat-section-heading[data-drop-active] {
+  background: var(--selected);
+  outline: 1px solid var(--blue);
+}
+.sidechat-drop-hint {
+  margin-left: auto;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.sidechat-row > [draggable='true'] {
+  cursor: grab;
+  user-select: none;
+}
+.sidechat-row > [data-dragging] {
+  opacity: 0.45;
+}
+.sidechat-row > [aria-current='page'] {
+  background: var(--selected);
+}
+.sidechat-row > .sidechat-row-actions {
+  position: absolute;
+  right: 2px;
+  width: 28px;
+  height: 28px;
+  opacity: 0;
+}
+.sidechat-row:is(:hover, :focus-within) > .sidechat-row-actions {
+  opacity: 1;
+}
+.sidechat-folder-toggle > svg:first-child {
+  width: 10px;
+  transform: rotate(-90deg);
+}
+.sidechat-folder-toggle[aria-expanded='true'] > svg:first-child {
+  transform: none;
+}
+.sidechat-folder-items {
+  margin-left: 20px;
+}
+.sidechat-archive-toggle {
+  margin: 12px 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+.sidechat-current-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 0;
+}
+.sidechat-current-heading > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidechat-runtime-label {
+  flex-shrink: 0;
+  border-radius: 6px;
+  padding: 3px 7px;
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 11px;
+}
+.sidechat-editor {
+  z-index: 23;
+  width: min(280px, calc(100vw - 24px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow-y: auto;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--app);
+  box-shadow: var(--shadow);
+}
+.sidechat-editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.sidechat-editor-heading > h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.sidechat-editor-heading > .icon-button {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.sidechat-editor-heading svg {
+  width: 14px;
+  height: 14px;
+}
+.sidechat-form {
+  display: grid;
+  gap: 12px;
+  font-size: 13px;
+}
+.sidechat-form > label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+}
+.sidechat-form input {
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--app);
+  color: var(--ink);
+  font: inherit;
+}
+.sidechat-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sidechat-form-actions > button {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 7px 12px;
+  background: transparent;
+  color: var(--ink);
+}
+.sidechat-form-actions > .primary {
+  background: var(--selected);
+}
+.sidechat-form-actions > .danger {
+  color: var(--danger);
+  margin-right: auto;
+}
+.sidechat-form > p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.sidechat-empty {
+  color: var(--muted);
+  font-size: var(--session-list-font-size);
+  font-weight: 400;
+  line-height: 1.5;
+  margin: 6px 12px;
+}
+
+.sidechat-list:has(.sidechat-welcome) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+.sidechat-welcome {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 8px;
+  text-align: center;
+}
+.sidechat-welcome > svg {
+  width: 32px;
+  height: 32px;
+  color: var(--muted);
+}
+.sidechat-welcome h3 {
+  margin: 8px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.sidechat-welcome p {
+  max-width: 13em;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+  text-wrap: balance;
+}
+.sidechat-welcome button {
+  margin-top: 14px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  background: var(--subtle);
+  font-size: 13px;
+  font-weight: 600;
+}
+.sidechat-welcome button:is(:hover, :focus-visible):enabled {
+  background: var(--hover);
+}

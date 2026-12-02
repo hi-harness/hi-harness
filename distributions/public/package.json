@@ -1,0 +1,42 @@
+{
+  "name": "@hh/distribution-public",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/runtime.js",
+    "dist/index.js",
+    "dist/index.d.ts"
+  ],
+  "dependencies": {
+    "@hh/runtime-service": "workspace:*",
+    "@hh/plugin-agent-define-local": "workspace:*",
+    "@hh/decision-llm": "workspace:*",
+    "@hh/decision-jev": "workspace:*",
+    "@hh/channel-macos-notifications": "workspace:*",
+    "@hh/channel-gmail": "workspace:*",
+    "@hh/plugin-devtools": "workspace:*",
+    "@hh/decision-openai": "workspace:*",
+    "@hh/channel-feishu": "workspace:*",
+    "@hh/channel-dingtalk": "workspace:*",
+    "@hh/channel-composio": "workspace:*",
+    "@hh/channel-windows-notifications": "workspace:*"
+  },
+  "hhWindowsBuild": {
+    "artifactPrefix": "HH-Public"
+  },
+  "devDependencies": {
+    "@hh/desktop": "workspace:*",
+    "@hh/pet-blue-cat": "workspace:*",
+    "@hh/pet-classic": "workspace:*",
+    "@hh/pet-fox-homie": "workspace:*",
+    "@hh/pet-xiaohai": "workspace:*",
+    "@hh/local-runtime-host": "workspace:*"
+  }
+}

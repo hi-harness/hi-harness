@@ -1,0 +1,369 @@
+import { RankingChoices } from './ranking-choices.js';
+import { advanceCardTextField } from './card-keyboard.js';
+import { t } from './locale.js';
+import { LoadingLabel } from './loading.js';
+import { useRef, useState } from 'react';
+import { z } from 'zod';
+import type { CardResponse, ChatCard, JsonValue } from '@hh/contracts';
+
+const questionSchema = z.object({
+  key: z.string().optional(),
+  title: z.string().min(1),
+  description: z.string().optional(),
+  type: z.enum(['single_choice', 'multiple_choice', 'ranking']),
+  options: z.array(z.string().min(1)).min(2),
+  allowOther: z.boolean().optional(),
+  otherPlaceholder: z.string().optional(),
+  instruction: z.string().optional(),
+  skippable: z.boolean().optional(),
+});
+export const questionnaireSchema = z.object({
+  title: z.string(),
+  questions: z.array(questionSchema).min(1),
+});
+type Questionnaire = z.infer<typeof questionnaireSchema>;
+type Draft = { selected: number[]; other: string | undefined; skipped: boolean };
+export function initialQuestionnaireDrafts(value: Questionnaire): Draft[] {
+  return value.questions.map((q) => ({
+    selected: q.type === 'ranking' ? q.options.map((_, i) => i) : [],
+    other: undefined,
+    skipped: false,
+  }));
+}
+export function questionnaireReady(value: Questionnaire, drafts: Draft[]): boolean {
+  return value.questions.every((q, i) => {
+    const d = drafts[i]!;
+    return (
+      (q.skippable && d.skipped) ||
+      q.type === 'ranking' ||
+      (q.allowOther && d.other !== undefined ? !!d.other.trim() : d.selected.length > 0)
+    );
+  });
+}
+/** Preserve the questionnaire/v1 callback fields consumed by the existing card response API. */
+export function questionnaireReply(
+  card: ChatCard,
+  value: Questionnaire,
+  drafts: Draft[],
+  action: 'submit' | 'skip',
+  submissionId: string,
+): CardResponse {
+  const ids = new Set<string>();
+  const answers = value.questions.map((q, i) => {
+    const base = q.key || `question-${i + 1}`;
+    let id = base,
+      suffix = 2;
+    while (ids.has(id)) id = `${base}-${suffix++}`;
+    ids.add(id);
+    const common = { questionId: id, questionTitle: q.title, type: q.type };
+    const d = drafts[i]!;
+    if (action === 'skip' || (q.skippable && d.skipped)) return { ...common, status: 'skipped' };
+    const selected = d.selected.map((index) => ({
+      optionId: `${id}-option-${index + 1}`,
+      optionLabel: q.options[index]!,
+    }));
+    return {
+      ...common,
+      status: 'answered',
+      ...(q.type === 'ranking'
+        ? { rankedOptions: selected }
+        : q.type === 'multiple_choice'
+          ? { selectedOptions: selected }
+          : selected[0]
+            ? { selectedOption: selected[0] }
+            : {}),
+      ...(q.type !== 'ranking' && q.allowOther && d.other?.trim()
+        ? { customAnswer: d.other.trim() }
+        : {}),
+    };
+  });
+  return {
+    runId: card.runId,
+    callId: card.callId,
+    cardId: card.payload.cardId,
+    action,
+    data: {
+      questionnaire: value,
+      questionnaireState: {
+        kind: 'questionnaire_state',
+        protocol: 'questionnaire/v1',
+        questionnaireId: card.payload.cardId,
+        definitionRevision: 1,
+        revision: 1,
+        status: 'active',
+        currentQuestionId: answers[0]!.questionId,
+        drafts: value.questions.map((q, i) => {
+          const d = drafts[i]!,
+            questionId = answers[i]!.questionId;
+          const selected = d.selected.map((index) => `${questionId}-option-${index + 1}`);
+          return {
+            questionId,
+            type: q.type,
+            ...(action === 'skip' || d.skipped ? { skipped: true } : {}),
+            ...(q.type === 'ranking'
+              ? { orderedOptionIds: selected, confirmed: action === 'submit' && !d.skipped }
+              : q.type === 'multiple_choice'
+                ? { selectedOptionIds: selected }
+                : selected[0]
+                  ? { selectedOptionId: selected[0] }
+                  : {}),
+            ...(q.type !== 'ranking' && q.allowOther && d.other?.trim()
+              ? { customValue: d.other.trim() }
+              : {}),
+          };
+        }),
+      },
+      questionnaireResult: {
+        kind: 'questionnaire_result',
+        protocol: 'questionnaire/v1',
+        questionnaireId: card.payload.cardId,
+        definitionRevision: 1,
+        submissionId,
+        answers,
+      },
+    } as Record<string, JsonValue>,
+  };
+}
+
+/** The built-in questionnaire uses DOM controls, never the template engine's runtime code compiler. */
+export function QuestionnaireCard({
+  card,
+  submit,
+  refresh,
+}: {
+  card: ChatCard;
+  submit(reply: CardResponse): Promise<unknown>;
+  refresh(): void;
+}) {
+  const parsed = questionnaireSchema.safeParse(card.payload.initData['questionnaire']);
+  if (!parsed.success)
+    return (
+      <section className="questionnaire-card" role="alert">
+        {t('desktop.questionnaire.invalid')}
+      </section>
+    );
+  return (
+    <QuestionnaireForm
+      key={card.payload.cardId}
+      card={card}
+      value={parsed.data}
+      submit={submit}
+      refresh={refresh}
+    />
+  );
+}
+function QuestionnaireForm({
+  card,
+  value,
+  submit,
+  refresh,
+}: {
+  card: ChatCard;
+  value: Questionnaire;
+  submit(reply: CardResponse): Promise<unknown>;
+  refresh(): void;
+}) {
+  const [drafts, setDrafts] = useState(() => initialQuestionnaireDrafts(value));
+  const [submitted, setSubmitted] = useState<CardResponse>();
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState('');
+  const sending = useRef(false);
+  const pending = useRef<CardResponse | undefined>(undefined);
+  const response = card.response ?? submitted;
+  const update = (index: number, patch: Partial<Draft>) => {
+    pending.current = undefined;
+    setDrafts((current) => current.map((d, i) => (i === index ? { ...d, ...patch } : d)));
+  };
+  async function send(action: 'submit' | 'skip') {
+    if (
+      sending.current ||
+      response ||
+      (action === 'submit' && !questionnaireReady(value, drafts)) ||
+      (action === 'skip' && card.payload.interactionLock?.disallowSkip)
+    )
+      return;
+    sending.current = true;
+    setBusy(true);
+    setError('');
+    const reply =
+      pending.current ??
+      questionnaireReply(card, value, drafts, action, `${card.payload.cardId}:${action}`);
+    pending.current = reply;
+    try {
+      await submit(reply);
+      setSubmitted(reply);
+      refresh();
+    } catch {
+      setError(t('desktop.questionnaire.unconfirmed'));
+      refresh();
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
+  const result = response?.data['questionnaireResult'] as
+    | {
+        answers?: Array<{
+          questionTitle?: string;
+          status?: string;
+          selectedOption?: { optionLabel: string };
+          selectedOptions?: Array<{ optionLabel: string }>;
+          rankedOptions?: Array<{ optionLabel: string }>;
+          customAnswer?: string;
+        }>;
+      }
+    | undefined;
+  if (response)
+    return (
+      <section className="questionnaire-card" aria-label={value.title}>
+        <h3>{value.title}</h3>
+        <p>
+          {response.action === 'skip'
+            ? t('desktop.questionnaire.skipped')
+            : t('desktop.questionnaire.submitted')}
+        </p>
+        {result?.answers?.map((a, i) => (
+          <div key={i}>
+            <strong>{a.questionTitle}</strong>
+            <p>
+              {a.status === 'skipped'
+                ? t('desktop.questionnaire.skipped')
+                : [
+                    a.selectedOption?.optionLabel,
+                    ...(a.selectedOptions ?? a.rankedOptions ?? []).map((o) => o.optionLabel),
+                    a.customAnswer,
+                  ]
+                    .filter(Boolean)
+                    .join('、')}
+            </p>
+          </div>
+        ))}
+      </section>
+    );
+  return (
+    <form
+      className="questionnaire-card"
+      aria-label={value.title}
+      onKeyDown={advanceCardTextField}
+      onSubmit={(e) => {
+        e.preventDefault();
+        void send('submit');
+      }}
+    >
+      <h3>{value.title}</h3>
+      {value.questions.map((q, i) => {
+        const d = drafts[i]!;
+        return (
+          <fieldset key={i} disabled={busy}>
+            <legend>{q.title}</legend>
+            {q.description ? (
+              <p>{q.description}</p>
+            ) : (
+              q.type !== 'ranking' && (
+                <p>
+                  {t(
+                    q.type === 'single_choice'
+                      ? 'desktop.cards.chooseOne'
+                      : 'desktop.cards.chooseMany',
+                  )}
+                </p>
+              )
+            )}
+            {q.type === 'ranking' ? (
+              <>
+                {q.instruction && <p>{q.instruction}</p>}
+                <p>{t('desktop.questionnaire.reorder')}</p>
+                <RankingChoices
+                  options={q.options}
+                  order={d.selected}
+                  disabled={busy}
+                  onChange={(selected) => update(i, { selected })}
+                />
+              </>
+            ) : (
+              <>
+                <div className="card-choices">
+                  {q.options.map((option, index) => (
+                    <label key={index}>
+                      <input
+                        type={q.type === 'single_choice' ? 'radio' : 'checkbox'}
+                        name={`${card.payload.cardId}-${i}`}
+                        disabled={d.skipped}
+                        checked={d.selected.includes(index)}
+                        onChange={() =>
+                          update(i, {
+                            selected:
+                              q.type === 'single_choice'
+                                ? [index]
+                                : d.selected.includes(index)
+                                  ? d.selected.filter((n) => n !== index)
+                                  : [...d.selected, index],
+                            ...(q.type === 'single_choice' ? { other: undefined } : {}),
+                          })
+                        }
+                      />
+                      <span>{option}</span>
+                    </label>
+                  ))}
+                  {q.allowOther && (
+                    <label>
+                      <input
+                        type={q.type === 'single_choice' ? 'radio' : 'checkbox'}
+                        name={`${card.payload.cardId}-${i}`}
+                        checked={d.other !== undefined}
+                        disabled={d.skipped}
+                        onChange={(event) =>
+                          update(i, {
+                            other: event.target.checked ? '' : undefined,
+                            ...(q.type === 'single_choice' ? { selected: [] } : {}),
+                          })
+                        }
+                      />
+                      <span>{t('desktop.questionnaire.other')}</span>
+                    </label>
+                  )}
+                </div>
+                {q.allowOther && d.other !== undefined && (
+                  <input
+                    className="card-other-answer"
+                    type="text"
+                    aria-label={t('desktop.questionnaire.otherAnswer', { question: q.title })}
+                    placeholder={q.otherPlaceholder || t('desktop.questionnaire.otherIdea')}
+                    disabled={d.skipped}
+                    value={d.other}
+                    onChange={(e) => update(i, { other: e.target.value })}
+                  />
+                )}
+              </>
+            )}
+            {q.type !== 'ranking' && q.skippable && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={d.skipped}
+                  onChange={(e) => update(i, { skipped: e.target.checked })}
+                />
+                {t('desktop.questionnaire.skipQuestion')}
+              </label>
+            )}
+          </fieldset>
+        );
+      })}
+      <footer>
+        {!card.payload.interactionLock?.disallowSkip && (
+          <button type="button" disabled={busy} onClick={() => void send('skip')}>
+            {t('desktop.questionnaire.decideLater')}
+          </button>
+        )}
+        <button type="submit" disabled={busy || !questionnaireReady(value, drafts)}>
+          {busy ? (
+            <LoadingLabel>{t('desktop.questionnaire.submitting')}</LoadingLabel>
+          ) : (
+            t('desktop.questionnaire.confirmSelection')
+          )}
+        </button>
+      </footer>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}

@@ -1,0 +1,475 @@
+import { desktopBridge } from './desktop-bridge.js';
+import { t } from './locale.js';
+import { desktopLanguage } from './locale.js';
+import { LoadingLabel } from './loading.js';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import type { AccountSessionView, PluginUiSnapshot, PluginUiView, IdeaView } from '@hh/contracts';
+import type { PluginChatState, PluginChatActions, PluginUiInstance } from '@hh/plugin-sdk/browser';
+import { composePluginUi, type PluginUiItem, type PluginUiModule } from '@hh/plugin-sdk/browser';
+import { Icon } from './components.js';
+import { client } from './chat-client.js';
+import { desktopIdentity } from './account-client.js';
+
+export { composePluginUi };
+export type { PluginUiItem };
+
+function pluginAssetUrl(plugin: PluginUiView, path: string, identity = desktopIdentity()) {
+  const base =
+    '/hh-plugins/' +
+    encodeURIComponent(identity ?? '') +
+    '/' +
+    plugin.pluginId +
+    '/' +
+    plugin.version +
+    '/' +
+    plugin.activationId +
+    '/';
+  return new URL(base + path, desktopBridge() ? 'hh://app/' : location.href).href;
+}
+
+export function PluginIcon({ item }: { item: PluginUiItem }) {
+  if (
+    item.icon === 'ideas' ||
+    item.icon === 'apps' ||
+    item.icon === 'link' ||
+    item.icon === 'puzzle'
+  )
+    return <Icon name={item.icon} />;
+  return <img className="plugin-nav-icon" src={pluginAssetUrl(item.plugin!, item.icon!)} alt="" />;
+}
+
+export function usePluginUi() {
+  const [snapshot, setSnapshot] = useState<PluginUiSnapshot>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let stopped = false;
+    let pending = false;
+    let loaded = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      if (pending || stopped) return;
+      pending = true;
+      clearTimeout(timer);
+      try {
+        const next = await client.pluginUi('desktop');
+        if (!stopped) {
+          loaded = true;
+          setSnapshot((previous) => (previous?.revision === next.revision ? previous : next));
+          setError('');
+        }
+      } catch {
+        if (!stopped) {
+          setError(t('settings.pluginUi.pluginUiIsUnavailableReconnecting'));
+        }
+      } finally {
+        pending = false;
+        if (!stopped) timer = setTimeout(refresh, loaded ? 5000 : 1000);
+      }
+    }
+    void refresh();
+    window.addEventListener('hh-plugins-changed', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      window.removeEventListener('hh-plugins-changed', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
+  return {
+    revision: snapshot?.revision ?? '',
+    items: snapshot?.items ?? [],
+    ideas: snapshot?.ideas ?? [],
+    ready: snapshot !== undefined && !error,
+    error,
+  };
+}
+
+export function PluginSurface({
+  item,
+  session,
+  navigate,
+  idea,
+  placement,
+  fallback,
+  connectionId,
+  onCompose,
+  onOpenGoal,
+  onMessageSubmitted,
+  onMountChange,
+  chatState,
+  chatActions,
+  beforeSubmit,
+}: {
+  item: PluginUiItem;
+  idea?: IdeaView;
+  placement?: IdeaView['placements'][number];
+  session: AccountSessionView;
+  navigate(pageId: string, message?: string, submit?: boolean, contextText?: string): void;
+  fallback?: ReactNode;
+  connectionId?: string;
+  onCompose?(text: string): void;
+  onOpenGoal?(goalId: string, title: string): void;
+  onMessageSubmitted?(listener: () => void): () => void;
+  onMountChange?(mounted: boolean): void;
+  chatState?: PluginChatState;
+  chatActions?: PluginChatActions;
+  beforeSubmit?: React.RefObject<(() => Promise<void>) | undefined>;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  const chatRef = useRef(chatState);
+  chatRef.current = chatState;
+  const actionsRef = useRef(chatActions);
+  actionsRef.current = chatActions;
+  const updateChat = useRef<((state: PluginChatState) => void) | undefined>(undefined);
+  useEffect(() => {
+    if (chatState) updateChat.current?.(chatState);
+  }, [chatState]);
+  const navigation = useRef(navigate);
+  navigation.current = navigate;
+  const compose = useRef(onCompose);
+  compose.current = onCompose;
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const plugin = item.plugin!;
+  const openGoal = useRef(onOpenGoal);
+  openGoal.current = onOpenGoal;
+  const mountChange = useRef(onMountChange);
+  mountChange.current = onMountChange;
+  useEffect(() => {
+    const stop = new AbortController();
+    const element = document.createElement('div');
+    element.className = 'plugin-mount';
+    container.current!.append(element);
+    let mounted: PluginUiInstance | undefined;
+    let ready!: () => void;
+    const loaded = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    const flush = async () => {
+      await loaded;
+      if (!stop.signal.aborted) await mounted?.beforeSubmit?.();
+    };
+    if (beforeSubmit) beforeSubmit.current = flush;
+    setError('');
+    setLoading(true);
+    const identity = desktopIdentity();
+    const assertActive = () => {
+      if (stop.signal.aborted || desktopIdentity() !== identity)
+        throw new Error('Plugin UI is no longer active');
+    };
+    const fail = () => {
+      if (stop.signal.aborted) return;
+      stop.abort();
+      updateChat.current = undefined;
+      setLoading(false);
+      element.replaceChildren();
+      setError(t('settings.pluginUi.couldNotLoadThePlugin'));
+    };
+    const address = pluginAssetUrl(plugin, plugin.definition.entry, identity);
+    void (async () => {
+      try {
+        if (!identity) throw new Error('No active identity');
+        const module = (await import(/* @vite-ignore */ address)) as PluginUiModule;
+        if (stop.signal.aborted) return;
+        if (typeof module.mount !== 'function') throw new Error('Invalid UI entry');
+        const initialChat = chatRef.current;
+        const instance = await module.mount(element, {
+          ...(connectionId &&
+            item.plugin?.definition.contributions.some(
+              (c) => c.id === item.contributionId && c.target.startsWith('connections.manage.'),
+            ) && {
+              async setConnectionActive(active: boolean) {
+                assertActive();
+                if (active) await client.connectChannel(connectionId);
+                else await client.disconnectChannel(connectionId, true);
+              },
+            }),
+          ...(connectionId &&
+          item.plugin &&
+          window.webkit?.messageHandlers?.hh &&
+          item.plugin.definition.contributions.some(
+            (c) => c.id === item.contributionId && c.target.startsWith('connections.manage.'),
+          )
+            ? {
+                async nativeAction(
+                  action: string,
+                  input?: Record<string, import('@hh/contracts').JsonValue>,
+                ) {
+                  assertActive();
+                  return window.webkit!.messageHandlers!.hh!.postMessage({
+                    method: 'channelAction',
+                    connectionId,
+                    identity,
+                    action,
+                    input,
+                  }) as Promise<import('@hh/contracts').JsonValue>;
+                },
+                onNativeProgress(
+                  listener: (progress: Record<string, import('@hh/contracts').JsonValue>) => void,
+                ) {
+                  const handle = (e: Event) => {
+                    const value = (e as CustomEvent).detail;
+                    if (
+                      value.identity === identity &&
+                      value.connectionId === connectionId &&
+                      !stop.signal.aborted
+                    )
+                      listener(value.progress);
+                  };
+                  window.addEventListener('hh-channel-progress', handle, { signal: stop.signal });
+                  return () => window.removeEventListener('hh-channel-progress', handle);
+                },
+              }
+            : {}),
+          ...(initialChat && {
+            chat: {
+              ...initialChat,
+              ...(actionsRef.current?.dismiss && {
+                dismiss() {
+                  assertActive();
+                  actionsRef.current?.dismiss?.();
+                },
+              }),
+              ...(actionsRef.current?.submit && {
+                submit(text: string, guide: string) {
+                  assertActive();
+                  if (!chatRef.current?.disabled) actionsRef.current?.submit?.(text, guide);
+                },
+              }),
+            },
+          }),
+          pluginId: plugin.pluginId,
+          contributionId: item.contributionId!,
+          ...(session.account.providerId && { accountProviderId: session.account.providerId }),
+          ...(idea &&
+            placement && {
+              idea: {
+                placement,
+                start(selection, requestId) {
+                  assertActive();
+                  return client.startIdea(idea, requestId, selection);
+                },
+                status(keys) {
+                  assertActive();
+                  return client.ideaStatus(idea, keys);
+                },
+              },
+            }),
+          locale: desktopLanguage(),
+          ...(connectionId ? { connectionId } : {}),
+          scope: {
+            tenantId: session.account.tenantId,
+            accountId: session.account.accountId,
+            agentId: session.agent.agentId,
+          },
+          signal: stop.signal,
+          product: {
+            ...(openGoal.current
+              ? {
+                  openGoal(goalId: string, title: string) {
+                    assertActive();
+                    openGoal.current?.(goalId, title);
+                  },
+                }
+              : {}),
+            connections() {
+              assertActive();
+              return client.connections();
+            },
+            startChat(text: string, options?: { submit?: boolean; contextText?: string }) {
+              assertActive();
+              navigation.current('chat', text, options?.submit ?? true, options?.contextText);
+            },
+          },
+          ...(onCompose
+            ? {
+                host: {
+                  replaceDraft(text: string) {
+                    assertActive();
+                    compose.current!(text);
+                  },
+                  onMessageSubmitted(listener: () => void) {
+                    assertActive();
+                    const unsubscribe = onMessageSubmitted!(() => {
+                      try {
+                        listener();
+                      } catch {
+                        console.error('Plugin message handler failed:', plugin.pluginId);
+                      }
+                    });
+                    stop.signal.addEventListener('abort', unsubscribe, { once: true });
+                    return () => {
+                      unsubscribe();
+                      stop.signal.removeEventListener('abort', unsubscribe);
+                    };
+                  },
+                  connections() {
+                    assertActive();
+                    return client.connections();
+                  },
+                  goals: {
+                    list(cursor?: string) {
+                      assertActive();
+                      return client.goals(cursor);
+                    },
+                    follow(input: Parameters<typeof client.followGoal>[0]) {
+                      assertActive();
+                      return client.followGoal(input);
+                    },
+                  },
+                },
+              }
+            : {}),
+          navigate: (id) => {
+            if (!stop.signal.aborted) navigation.current(id);
+          },
+          client: {
+            request(method, path, body) {
+              assertActive();
+              return client.pluginRequest(plugin.pluginId, method, path, body);
+            },
+          },
+        });
+        if (!instance || typeof instance.unmount !== 'function')
+          throw new Error('Invalid UI lifecycle');
+        if (stop.signal.aborted) instance.unmount();
+        else {
+          mounted = instance;
+          if (instance.updateChat) {
+            updateChat.current = (state) => {
+              try {
+                instance.updateChat!(state);
+              } catch {
+                fail();
+              }
+            };
+          }
+          if (chatRef.current && chatRef.current !== initialChat)
+            instance.updateChat?.(chatRef.current);
+          mountChange.current?.(true);
+        }
+      } catch {
+        fail();
+      } finally {
+        ready();
+        if (!stop.signal.aborted) setLoading(false);
+      }
+    })();
+    return () => {
+      stop.abort();
+      ready();
+      if (beforeSubmit?.current === flush) beforeSubmit.current = undefined;
+      updateChat.current = undefined;
+      try {
+        if (mounted) mountChange.current?.(false);
+        mounted?.unmount();
+      } catch {
+        console.error('Plugin UI cleanup failed:', plugin.pluginId);
+      } finally {
+        element.remove();
+      }
+    };
+  }, [
+    plugin.pluginId,
+    plugin.version,
+    plugin.activationId,
+    plugin.definition.entry,
+    item.contributionId,
+    idea,
+    placement,
+    connectionId,
+    session.account.tenantId,
+    session.account.accountId,
+    session.account.providerId,
+    session.agent.agentId,
+  ]);
+  return (
+    <>
+      {loading && (
+        <p className="plugin-loading" role="status">
+          <LoadingLabel>{t('settings.pluginUi.loadingPluginUi')}</LoadingLabel>
+        </p>
+      )}
+      {error && (
+        <p className="runtime-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="plugin-surface" ref={container} hidden={Boolean(error)} />
+      {error && fallback}
+    </>
+  );
+}
+
+export function PluginTabs({
+  items,
+  errors,
+  session,
+  navigate,
+  children,
+  notice,
+  connectionId,
+  unavailableContent,
+}: {
+  items: PluginUiItem[];
+  errors: string[];
+  session: AccountSessionView;
+  navigate(pageId: string, message?: string, submit?: boolean, contextText?: string): void;
+  children: ReactNode;
+  notice?: ReactNode;
+  connectionId?: string;
+  unavailableContent?: ReactNode;
+}) {
+  const [selected, setSelected] = useState('core.sources');
+  const current = items.find((item) => item.id === selected) ?? items[0];
+  return (
+    <section className="plugin-tabs-page">
+      {errors.map((error) => (
+        <p key={error} className="runtime-error" role="alert">
+          {error}
+        </p>
+      ))}
+      {items.length > 1 && (
+        <div
+          className="plugin-tabs"
+          role="tablist"
+          aria-label={
+            connectionId
+              ? t('settings.pluginUi.connectionDetails')
+              : t('settings.pluginUi.connectionsPage')
+          }
+        >
+          {items.map((item) => (
+            <button
+              key={item.id}
+              role="tab"
+              aria-selected={current?.id === item.id}
+              className={'pill ' + (current?.id === item.id ? 'primary' : '')}
+              onClick={() => setSelected(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {notice}
+      {current?.plugin ? (
+        <section className="plugin-tab-content" role="tabpanel" aria-label={current.label}>
+          {unavailableContent ?? (
+            <PluginSurface
+              key={current.plugin.activationId + current.contributionId}
+              item={current}
+              session={session}
+              navigate={navigate}
+              {...(connectionId ? { connectionId } : {})}
+              fallback={current.id.startsWith('core.') ? children : undefined}
+            />
+          )}
+        </section>
+      ) : (
+        children
+      )}
+    </section>
+  );
+}

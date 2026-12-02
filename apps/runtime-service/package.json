@@ -1,0 +1,74 @@
+{
+  "name": "@hh/runtime-service",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./config-paths": {
+      "types": "./dist/config-paths.d.ts",
+      "import": "./src/config-paths.js"
+    },
+    "./main": {
+      "types": "./dist/main.d.ts",
+      "import": "./dist/main.js"
+    },
+    "./harnesses": {
+      "types": "./dist/harnesses.d.ts",
+      "import": "./dist/harnesses.js"
+    },
+    "./native-runtime": {
+      "types": "./dist/native-runtime.d.ts",
+      "import": "./dist/native-runtime.js"
+    },
+    "./launch-control": {
+      "types": "./dist/launch/control.d.ts",
+      "import": "./dist/launch/control.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src/config-paths.js",
+    "scripts/build-plugins.mjs"
+  ],
+  "scripts": {
+    "build": "node ../../scripts/build/harness-adapter.mjs --compile && tsc --build",
+    "typecheck": "node ../../scripts/build/harness-adapter.mjs --compile && tsc --build --pretty false",
+    "build:plugins": "pnpm build && node scripts/build-plugins.mjs"
+  },
+  "dependencies": {
+    "@hh/gateway": "workspace:*",
+    "@hh/storage": "workspace:*",
+    "@hh/fs": "workspace:*",
+    "@hh/contracts": "workspace:*",
+    "zod": "4.1.12",
+    "@hh/events": "workspace:*",
+    "@hh/channel-host": "workspace:*",
+    "@hh/credentials": "workspace:*",
+    "@hh/runtime": "workspace:*",
+    "@hh/conversations": "workspace:*",
+    "@hh/prompts": "workspace:*",
+    "@hh/tools": "workspace:*",
+    "@hh/goals": "workspace:*",
+    "@hh/notifications": "workspace:*",
+    "@hh/plugin-sdk": "workspace:*",
+    "@hh/observability": "workspace:*",
+    "@hh/identity": "workspace:*",
+    "@hh/context": "workspace:*",
+    "@hh/scheduler": "workspace:*",
+    "@hh/skills": "workspace:*",
+    "@hh/policy": "workspace:*",
+    "@hh/diagnostics": "workspace:*",
+    "@hh/memory": "workspace:*",
+    "@hh/model-usage": "workspace:*",
+    "@hh/execution": "workspace:*",
+    "@hh/harness-adapter": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "esbuild": "0.28.2"
+  }
+}

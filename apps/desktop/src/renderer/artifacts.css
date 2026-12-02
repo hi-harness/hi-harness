@@ -1,0 +1,212 @@
+.artifact-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+  width: 100%;
+  margin-top: 12px;
+  text-align: left;
+}
+.artifact-card {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-right: 10px;
+  border: 1px solid var(--border, #deded9);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+  color: inherit;
+  text-align: left;
+}
+.artifact-card:hover {
+  background: var(--surface-hover, #f4f4f0);
+}
+.artifact-card-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  padding: 14px;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.artifact-card-main:hover {
+  background: transparent;
+}
+.artifact-card-main:focus-visible,
+.artifact-menu-trigger:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.artifact-menu-trigger {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.artifact-menu-trigger:hover,
+.artifact-menu-trigger[aria-expanded='true'] {
+  background: var(--hover, #8882);
+  color: var(--ink);
+}
+.artifact-menu-trigger svg {
+  transition: transform 140ms ease;
+}
+.artifact-menu-trigger[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+.artifact-menu {
+  position: fixed;
+  z-index: 100;
+  width: 180px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface, Canvas);
+  color: var(--ink);
+  box-shadow: 0 6px 24px #0002;
+}
+.artifact-menu > button,
+.artifact-menu > a {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  text-decoration: none;
+  font-size: 13px;
+  cursor: pointer;
+}
+.artifact-menu > :is(button, a):is(:hover, :focus-visible) {
+  outline: none;
+  background: var(--hover, #8882);
+}
+.artifact-menu > button:disabled {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
+}
+.artifact-menu-separator {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--line);
+}
+.artifact-card-error {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .artifact-menu-trigger svg {
+    transition: none;
+  }
+}
+.artifact-card-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 44px;
+  border-radius: 8px;
+  background: #f1f0ea;
+  flex-shrink: 0;
+}
+.artifact-card svg {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.artifact-card-copy {
+  display: grid;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+.artifact-card-copy strong {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.artifact-card-copy span {
+  font-size: 12px;
+  color: #73736c;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-card-copy small {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: #73736c;
+}
+.artifact-preview {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 12px 0;
+}
+.artifact-preview header {
+  margin-bottom: 16px;
+}
+.artifact-preview h3 {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.artifact-preview header p,
+.artifact-location {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: #73736c;
+}
+.artifact-location {
+  margin: 12px 0;
+}
+.artifact-text {
+  padding: 14px;
+  border-radius: 8px;
+  background: #f5f5f2;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.artifact-image {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: auto;
+}
+.artifact-frame {
+  width: 100%;
+  min-height: 65vh;
+  border: 1px solid #deded9;
+  border-radius: 8px;
+  background: white;
+}
+.artifact-external a {
+  overflow-wrap: anywhere;
+}
+
+.artifact-image-open {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}

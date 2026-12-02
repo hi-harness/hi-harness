@@ -1,0 +1,226 @@
+#!/usr/bin/env node
+// Synthetic upstream for the Gateway scenario. Keep the real executable boundary and CLI envelopes.
+import assert from 'node:assert/strict';
+import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+assert.equal(process.env.HOME, undefined);
+assert.equal(process.env.LARKSUITE_CLI_CONFIG_DIR, '.');
+assert.ok(process.env.LARKSUITE_CLI_DATA_DIR);
+const scenario = JSON.parse(readFileSync(new URL('./scenario.json', import.meta.url)));
+let args = process.argv.slice(2);
+if (args[0] === '--profile') args = args.slice(2);
+const [service, action, path] = args;
+const flag = (name) => args[args.indexOf(name) + 1];
+const output = (value) => console.log(JSON.stringify(value));
+const ok = (data) => output({ ok: true, data });
+const fail = (type, subtype) => {
+  console.error(JSON.stringify({ ok: false, error: { type, subtype } }, null, 2));
+  process.exit(1);
+};
+const app = { appId: 'cli_synthetic', brand: 'feishu' };
+if (service === 'whoami') {
+  if (!existsSync('registered')) fail('authentication', 'not_configured');
+  output(app);
+} else if (service === 'config' && action === 'init') {
+  console.error('https://open.feishu.cn/page/cli?synthetic=1');
+  if (scenario.waitForAuthorization) await new Promise((done) => setTimeout(done, 30_000));
+  writeFileSync('registered', 'yes');
+} else if (service === 'config' && action === 'remove') {
+  for (const file of ['registered', 'scope']) rmSync(file, { force: true });
+} else if (service === 'auth' && action === 'login') {
+  console.error('https://accounts.feishu.cn/oauth/v1/device/verify?synthetic=1');
+  if (scenario.waitForAuthorization) await new Promise((done) => setTimeout(done, 30_000));
+  writeFileSync('scope', flag('--scope'));
+} else if (service === 'auth' && action === 'status') {
+  output({ ...app, identities: { user: { scope: readFileSync('scope', 'utf8') } } });
+} else if (path === '/open-apis/authen/v1/user_info') {
+  if (!existsSync('scope')) fail('authentication', 'user_unauthorized');
+  ok({ tenant_key: 'tenant1', open_id: 'ou_self', name: '小李' });
+} else if (service === 'event' && args.includes('--dry-run')) {
+  ok({
+    decision: {
+      status: 'blocked',
+      preconditions: [
+        {
+          name: 'console_event_published',
+          status: 'blocked',
+          hint: 'Open https://open.feishu.cn/page/launcher?clientID=cli_synthetic&addons=synthetic',
+        },
+      ],
+    },
+  });
+} else if (service === 'im' && action === '+chat-list') {
+  ok({
+    chats: [
+      { chat_id: 'oc_handoff', chat_mode: 'group', name: '交接群' },
+      { chat_id: 'oc_noise', chat_mode: 'group', name: '静默群' },
+      { chat_id: 'oc_alert', chat_mode: 'group', name: '发布群' },
+      { chat_id: 'oc_group', chat_mode: 'group', name: '测试项目组' },
+    ],
+    has_more: false,
+  });
+} else if (path === '/open-apis/im/v1/messages') {
+  const params = JSON.parse(flag('--params'));
+  if (params.with_sender_name !== true) throw Error('sender names absent');
+  const old = {
+    message_id: 'om_parent',
+    msg_type: 'text',
+    create_time: '1000',
+    thread_id: 'omt_topic',
+    sender: { id: 'ou_peer', sender_name: '王芳' },
+    body: { content: '{"text":"原定周四交付"}' },
+  };
+  if (params.container_id_type === 'chat' && params.container_id !== 'oc_group') {
+    const chatMessages = {
+      oc_handoff: scenario.handoffTailAt
+        ? [['om_handoff_3', '最后核对签收']]
+        : [
+            ['om_handoff_1', '接班先看待办清单'],
+            ['om_handoff_2', '再查邮件附件'],
+          ],
+      oc_noise: [
+        ['om_muted', '静默群例行播报', 'ou_lead'],
+        ['om_muted_mention', '定向提醒请核对', 'ou_peer', true],
+        ['om_all', '@_all 本次发布延期'],
+      ],
+      oc_alert: [
+        ['om_release_1', '准备发布窗口'],
+        ['om_release_2', '现在开闸', 'ou_lead'],
+      ],
+    };
+    const rows = chatMessages[params.container_id];
+    const sentAt =
+      params.container_id === 'oc_handoff' ? (scenario.handoffTailAt ?? scenario.at) : scenario.at;
+    assert.ok(rows);
+    ok({
+      items: scenario.at
+        ? rows.map(([message_id, text, sender = 'ou_peer', mentioned], i) => ({
+            message_id,
+            msg_type: 'text',
+            create_time: String(sentAt + i),
+            sender: { id: sender, sender_name: sender === 'ou_lead' ? '王经理' : '王芳' },
+            body: { content: JSON.stringify({ text }) },
+            ...(mentioned ? { mentions: [{ id: { open_id: 'ou_self' }, name: '小李' }] } : {}),
+          }))
+        : [],
+      has_more: false,
+    });
+  } else if (params.container_id_type === 'chat') {
+    const rows = [old];
+    if (scenario.at && !scenario.failPage)
+      rows.push(
+        {
+          message_id: 'om_system',
+          create_time: String(scenario.at),
+          msg_type: 'system',
+          body: { content: JSON.stringify({ template: '群设置已更新' }) },
+        },
+        {
+          message_id: 'om_merged',
+          create_time: String(scenario.at),
+          msg_type: 'merge_forward',
+          sender: { sender_type: 'app' },
+          body: { content: '[Merged forward]' },
+        },
+      );
+    ok({ items: rows, has_more: false });
+  } else if (!scenario.at) ok({ items: [], has_more: false });
+  else if (!params.page_token) {
+    ok({
+      items: [
+        {
+          ...old,
+          message_id: 'om_new',
+          create_time: String(scenario.at),
+          parent_id: 'om_parent',
+          body: {
+            content: JSON.stringify({ text: '@_user_10，改到周五 18:00，请 @_user_1 同步测试。' }),
+          },
+          mentions: [
+            { id: { open_id: 'ou_self' }, key: '@_user_1', name: '小李' },
+            { id: 'ou_peer', key: '@_user_10', name: '王芳' },
+          ],
+        },
+      ],
+      has_more: true,
+      page_token: 'reply-page',
+    });
+  } else {
+    if (params.page_token !== 'reply-page') throw Error('unexpected page token');
+    if (scenario.failPage) fail('api', 'unavailable');
+    ok({
+      items: [
+        {
+          ...old,
+          message_id: 'om_second_page',
+          msg_type: 'post',
+          body: {
+            content: JSON.stringify({
+              zh_cn: {
+                title: '跨页回复',
+                content: [
+                  [
+                    { tag: 'text', text: '我会补充验收清单。' },
+                    { tag: 'img', image_key: 'img_receipt' },
+                  ],
+                ],
+              },
+            }),
+          },
+          create_time: String(scenario.at),
+          parent_id: 'om_parent',
+        },
+      ],
+      has_more: false,
+    });
+  }
+} else if (path === '/open-apis/im/v1/messages/om_parent') {
+  ok({
+    items: [
+      {
+        message_id: 'om_parent',
+        msg_type: 'interactive',
+        create_time: '1000',
+        sender: { id: 'ou_peer', sender_name: '王芳' },
+        body: {
+          content: JSON.stringify({
+            header: { title: { tag: 'plain_text', content: '原议题' } },
+            elements: [{ tag: 'div', text: { tag: 'lark_md', content: '原定周四交付' } }],
+            action: { value: 'PRIVATE_CALLBACK_DATA' },
+          }),
+        },
+      },
+    ],
+  });
+} else if (path === '/open-apis/drive/v1/files') ok({ files: [], has_more: false });
+else if (path === '/open-apis/docx/v1/documents/Doc123')
+  ok({ document: { title: '发布方案', revision_id: scenario.at ? 2 : 1 } });
+else if (path === '/open-apis/docx/v1/documents/Doc123/raw_content')
+  ok({ content: scenario.at ? '截止周五' : '截止周四' });
+else if (path === '/open-apis/drive/v1/files/Doc123/comments') {
+  const reply = (id, user, text) => ({
+    reply_id: id,
+    user_id: user,
+    create_time: Math.floor(scenario.at / 1000),
+    content: {
+      elements: [{ type: 'text_run', text_run: { text }, person: null, docs_link: null }],
+    },
+  });
+  ok({
+    has_more: false,
+    items: scenario.at
+      ? [
+          {
+            comment_id: 'c1',
+            quote: '上线前回归',
+            has_more: false,
+            reply_list: {
+              replies: [
+                reply('r1', 'ou_self', '海外环境验过了吗？'),
+                reply('r2', 'ou_peer', '明天中午前给结果。'),
+              ],
+            },
+          },
+        ]
+      : [],
+  });
+} else throw new Error('unexpected fixture command: ' + [service, action, path].join(' '));

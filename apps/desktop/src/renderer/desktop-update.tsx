@@ -1,0 +1,249 @@
+import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
+import { desktopLanguage, t } from './locale.js';
+import type { MessageKey } from './locale-messages.js';
+import { LoadingLabel, LoadingSpinner } from './loading.js';
+import {
+  createContext,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
+import { desktopIdentity } from './account-client.js';
+import { Icon } from './components.js';
+
+type DesktopUpdateStatus = {
+  supported: boolean;
+  manualWindows?: boolean;
+  packageVersion?: string;
+  checking?: boolean;
+  busy?: boolean;
+  canInstall?: boolean;
+  autoDownloadEnabled?: boolean;
+  downloaded?: boolean;
+  phase?: 'downloading' | 'verifying' | 'preparing';
+  downloadPercent?: number;
+  // Display text localized by the native updater using the same desktop preference.
+  updateError?: string;
+  error?: string;
+  checkedAt?: string | null;
+  result?: {
+    state:
+      | 'update_available'
+      | 'up_to_date'
+      | 'no_release'
+      | 'test_build'
+      | 'production_preview'
+      | 'manual_install';
+    currentVersion: string;
+    latestVersion?: string;
+    notes?: string;
+  } | null;
+};
+
+type UpdateAction =
+  | 'desktopCheckUpdates'
+  | 'desktopSetAutoDownload'
+  | 'desktopDownloadUpdate'
+  | 'desktopInstallUpdate'
+  | 'desktopOpenUpdatePackage';
+
+const actionErrors: Record<UpdateAction, MessageKey> = {
+  desktopCheckUpdates: 'settings.version.checkFailed',
+  desktopSetAutoDownload: 'settings.version.autoDownloadSaveFailed',
+  desktopDownloadUpdate: 'settings.version.downloadFailed',
+  desktopInstallUpdate: 'settings.version.installFailed',
+  desktopOpenUpdatePackage: 'settings.version.openFailed',
+};
+
+const windowsUpdateBridge = {
+  async postMessage({ method }: { method: string }) {
+    if (method === 'desktopDownloadUpdate') return windowsRequest('windowsOpenUpdate');
+    if (method !== 'desktopUpdateStatus' && method !== 'desktopCheckUpdates')
+      throw new Error('unavailable');
+    const value = await windowsRequest(
+      method === 'desktopUpdateStatus' ? 'windowsUpdateStatus' : 'windowsCheckUpdates',
+    );
+    return JSON.parse(value!) as DesktopUpdateStatus;
+  },
+};
+
+function useNativeDesktopUpdate() {
+  const native = desktopBridge() ?? (installedWindows() ? windowsUpdateBridge : undefined);
+  const [update, setUpdate] = useState<DesktopUpdateStatus>();
+  const pendingAction = useRef<UpdateAction>(undefined);
+  const [pending, setPending] = useState<UpdateAction>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!native) return;
+    let awaitingSnapshot = true;
+    const onStatus = (event: Event) => {
+      awaitingSnapshot = false;
+      setUpdate((event as CustomEvent<DesktopUpdateStatus>).detail);
+      setError('');
+    };
+    window.addEventListener('hh-update-status', onStatus);
+    void native.postMessage({ method: 'desktopUpdateStatus', identity: desktopIdentity() }).then(
+      (value) => {
+        if (awaitingSnapshot) setUpdate(value as DesktopUpdateStatus);
+      },
+      () => {
+        if (awaitingSnapshot) setError(t('settings.version.statusFailed'));
+      },
+    );
+    return () => {
+      awaitingSnapshot = false;
+      window.removeEventListener('hh-update-status', onStatus);
+    };
+  }, [native]);
+
+  async function act(method: UpdateAction, enabled?: boolean) {
+    if (!native || pendingAction.current) return;
+    if (method !== 'desktopSetAutoDownload' && (update?.busy || update?.checking)) return;
+    pendingAction.current = method;
+    setPending(method);
+    setError('');
+    try {
+      const result = await native.postMessage({
+        method,
+        identity: desktopIdentity(),
+        ...(enabled !== undefined && { enabled }),
+      });
+      if (native === windowsUpdateBridge && method === 'desktopCheckUpdates')
+        setUpdate(result as DesktopUpdateStatus);
+    } catch {
+      if (native === windowsUpdateBridge && method === 'desktopCheckUpdates')
+        setUpdate(
+          (previous) =>
+            previous && {
+              ...previous,
+              result: null,
+              checkedAt: null,
+              error: 'check_failed',
+            },
+        );
+      setError(t(actionErrors[method]));
+    } finally {
+      pendingAction.current = undefined;
+      setPending(undefined);
+    }
+  }
+
+  const available = update?.result?.state === 'update_available';
+  const checking = pending === 'desktopCheckUpdates' || Boolean(update?.checking);
+  const busy = Boolean(pending || update?.busy || checking);
+  const progress = update?.phase === 'downloading' ? (update.downloadPercent ?? 0) : undefined;
+  const phaseLabel =
+    update?.phase === 'verifying'
+      ? t('settings.version.verify')
+      : update?.phase === 'preparing'
+        ? t('settings.version.restart')
+        : progress !== undefined
+          ? t('settings.version.downloading')
+          : pending && pending !== 'desktopSetAutoDownload' && !checking
+            ? t('settings.version.prepare')
+            : undefined;
+  return {
+    update,
+    available,
+    checking,
+    busy,
+    actionPending: pending !== undefined,
+    progress,
+    phaseLabel,
+    error,
+    act,
+  };
+}
+
+const DesktopUpdateContext = createContext<ReturnType<typeof useNativeDesktopUpdate> | null>(null);
+
+export function DesktopUpdateProvider({ children }: { children: ReactNode }) {
+  const status = useNativeDesktopUpdate();
+  return <DesktopUpdateContext.Provider value={status}>{children}</DesktopUpdateContext.Provider>;
+}
+
+export function useDesktopUpdate() {
+  const status = useContext(DesktopUpdateContext);
+  if (!status) throw new Error('DesktopUpdateProvider is required');
+  return status;
+}
+
+export function DesktopUpdateButton() {
+  const { update, available, busy, checking, progress, phaseLabel, error, act } =
+    useDesktopUpdate();
+  const tooltipId = useId();
+  if (!available || !update?.supported) return null;
+
+  const title = `hi harness ${update.result!.latestVersion}`;
+  const label = update.downloaded
+    ? t(update.canInstall ? 'settings.version.update' : 'settings.version.openInstaller')
+    : t(
+        update.canInstall
+          ? 'settings.version.downloadInstall'
+          : update.manualWindows
+            ? 'settings.version.windowsManual'
+            : 'settings.version.downloadNow',
+      );
+  const action = update.canInstall
+    ? 'desktopInstallUpdate'
+    : update.downloaded
+      ? 'desktopOpenUpdatePackage'
+      : 'desktopDownloadUpdate';
+  const phase =
+    progress !== undefined
+      ? t('settings.version.progressText', {
+          percent: new Intl.NumberFormat(desktopLanguage(), {
+            style: 'percent',
+            maximumFractionDigits: 1,
+          }).format(progress / 100),
+        })
+      : phaseLabel;
+
+  return (
+    <div className="rail-update">
+      <button
+        type="button"
+        className="rail-update-button"
+        aria-label={phase ?? `${title} · ${label}`}
+        aria-describedby={tooltipId}
+        aria-disabled={busy}
+        onClick={() => void act(action)}
+      >
+        {progress !== undefined ? (
+          <span
+            className="rail-update-ring"
+            style={{ background: `conic-gradient(currentColor ${progress}%, #ffffff45 0)` }}
+            aria-hidden="true"
+          />
+        ) : busy && !checking ? (
+          <LoadingSpinner />
+        ) : (
+          <Icon name="arrow-down" />
+        )}
+      </button>
+      <div className="rail-update-tooltip" id={tooltipId} role="tooltip">
+        <div className="rail-update-card">
+          {phase ? (
+            <strong>{phase}</strong>
+          ) : (
+            <>
+              <strong>{title}</strong>
+              {update.result?.notes && <p>{update.result.notes}</p>}
+              <small>
+                {checking ? (
+                  <LoadingLabel>{t('settings.version.checkingUpdate')}</LoadingLabel>
+                ) : (
+                  label
+                )}
+              </small>
+              {(update.updateError || error) && <small>{update.updateError || error}</small>}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

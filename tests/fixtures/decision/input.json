@@ -1,0 +1,53 @@
+{
+  "batch_id": "batch_demo_001",
+  "events": [
+    {
+      "event": {
+        "request_id": "mail_001",
+        "timestamp": "2026-10-30T10:00:00+08:00",
+        "target": { "type": "goal_session", "id": "release" },
+        "client": { "os": "macos", "app": "mail", "detail": { "sender": "teammate@example.com" } },
+        "body": {
+          "subject": "Release verification complete",
+          "text": "All checks passed. The final report is attached and ready for review."
+        }
+      },
+      "receive_timestamp": "2026-10-30T10:00:02+08:00"
+    },
+    {
+      "event": {
+        "request_id": "notification_001",
+        "timestamp": "2026-10-30T10:01:00+08:00",
+        "target": { "type": "goal_session", "id": "budget" },
+        "client": { "os": "macos", "app": "messenger", "detail": { "sender": "Finance" } },
+        "body": { "text": "The signed invoice is still pending. I will send it tomorrow." }
+      },
+      "receive_timestamp": "2026-10-30T10:01:01+08:00"
+    },
+    {
+      "event": {
+        "request_id": "notification_002",
+        "timestamp": "2026-10-30T10:02:00+08:00",
+        "client": { "os": "macos", "app": "weather", "detail": {} },
+        "body": { "text": "Sunny weather this afternoon." }
+      },
+      "receive_timestamp": "2026-10-30T10:02:01+08:00"
+    }
+  ],
+  "routing_rules": [
+    {
+      "target": { "type": "goal_session", "id": "release" },
+      "description": "Follow release verification and review the final report when checks pass.",
+      "progress": "Waiting for the final verification report.",
+      "todo": ["Review final report"]
+    },
+    {
+      "target": { "type": "goal_session", "id": "budget" },
+      "description": "Prepare the budget after receiving the signed invoice.",
+      "progress": "Invoice has not arrived.",
+      "todo": ["Receive signed invoice", "Prepare budget"]
+    }
+  ],
+  "subscriptions": { "subscribed": ["Mail", "Desktop notifications"], "available": ["Calendar"] },
+  "user_profile": "Focus on work deliverables. Weather updates do not need action."
+}

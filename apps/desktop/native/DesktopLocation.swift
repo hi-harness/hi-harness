@@ -1,0 +1,120 @@
+import Foundation
+
+enum DesktopLocationError: Error { case invalidDevelopmentURL, invalidBundledAsset }
+
+// Only development binaries can load the explicitly selected local Vite origin.
+// Navigation and privileged bridge messages must use the same trust decision.
+struct DesktopLocation {
+    let developmentURL: URL?
+
+    init(arguments: [String]) throws {
+        guard let index = arguments.firstIndex(of: "--dev-url") else {
+            developmentURL = nil
+            return
+        }
+        #if HH_DESKTOP_DEV
+        guard arguments.count > index + 1, arguments[index + 1] == "http://127.0.0.1:4318" else {
+            throw DesktopLocationError.invalidDevelopmentURL
+        }
+        developmentURL = URL(string: arguments[index + 1])!
+        #else
+        throw DesktopLocationError.invalidDevelopmentURL
+        #endif
+    }
+
+    // Pet artwork can be an SVG document. Asset reads never grant it page or native-bridge access.
+    func allows(_ url: URL?) -> Bool {
+        guard let url, !url.path.hasPrefix("/hh-pets/"), !url.path.hasPrefix("/hh-pet-archive/"), !url.path.hasPrefix("/hh-default-pet/") else { return false }
+        return allowsOrigin(url)
+    }
+
+    private func allowsOrigin(_ url: URL) -> Bool {
+        guard url.user == nil, url.password == nil else { return false }
+        if let developmentURL {
+            return url.scheme == developmentURL.scheme && url.host == developmentURL.host && url.port == developmentURL.port
+        }
+        return url.scheme == "hh" && url.host == "app" && url.port == nil
+    }
+
+    func entry(page: String) -> URL {
+        URL(string: (developmentURL?.absoluteString.appending("/") ?? "hh://app/index.html") + "#" + page)!
+    }
+
+    func bundledAsset(_ url: URL, root: URL) throws -> URL {
+        guard allowsOrigin(url), url.scheme == "hh" else { throw DesktopLocationError.invalidBundledAsset }
+        // Foundation normalizes /private/tmp to /tmp. Compare both sides in the same form,
+        // and resolve symlinks before checking containment so assets cannot escape the bundle.
+        let base = root.resolvingSymlinksInPath().standardizedFileURL
+        let file = base.appendingPathComponent(url.path == "/" ? "/index.html" : url.path).resolvingSymlinksInPath().standardizedFileURL
+        guard file.path.hasPrefix(base.path + "/") else { throw DesktopLocationError.invalidBundledAsset }
+        return file
+    }
+
+    // Stable package paths are scoped to the selected identity and a single activation.
+    static func pluginAsset(_ url: URL) throws -> (identity: String, path: String) {
+        guard url.scheme == "hh", url.host == "app", url.port == nil,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              let encoded = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+              encoded.range(of: #"^/hh-plugins/[A-Za-z0-9_-]{1,80}/[a-z][a-z0-9-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,79}/[a-fA-F0-9-]{36}/[A-Za-z0-9_./-]+$"#, options: .regularExpression) != nil else { throw DesktopLocationError.invalidBundledAsset }
+        let parts = encoded.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.dropFirst().allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { throw DesktopLocationError.invalidBundledAsset }
+        return (String(parts[2]), "/v1/plugins/" + parts[3] + "/assets/" + parts[4] + "/" + parts[5] + "/" + parts.dropFirst(6).joined(separator: "/"))
+    }
+
+    // The main window and installed welcome page share the same bundled UI and CSP.
+    static func petAsset(_ url: URL) throws -> (identity: String, path: String) {
+        guard url.scheme == "hh", url.host == "app", url.port == nil,
+              url.user == nil, url.password == nil, url.query == nil, url.fragment == nil,
+              let encoded = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath,
+              encoded.range(of: #"^/hh-pets/[A-Za-z0-9_-]{1,80}/[a-z][a-z0-9-]{0,63}/[A-Za-z0-9][A-Za-z0-9._-]{0,79}/[a-f0-9]{64}/[A-Za-z0-9_/-]+\.(?:png|svg|gif)$"#, options: .regularExpression) != nil else { throw DesktopLocationError.invalidBundledAsset }
+        let parts = encoded.split(separator: "/", omittingEmptySubsequences: false)
+        guard parts.dropFirst().allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { throw DesktopLocationError.invalidBundledAsset }
+        return (String(parts[2]), "/v1/pets/" + parts[3] + "/assets/" + parts[4] + "/" + parts[5] + "/" + parts.dropFirst(6).joined(separator: "/"))
+    }
+
+    // Preview documents have opaque origins and never receive the main-frame bridge.
+    func allowsNavigation(_ url: URL?, isMainFrame: Bool) -> Bool {
+        if !isMainFrame, let url,
+           url.absoluteString == "about:srcdoc" || url.absoluteString == "about:blank" {
+            return true
+        }
+        return allows(url)
+    }
+
+    func bundledResponse(_ url: URL, root: URL) throws -> (HTTPURLResponse, Data) {
+        let file = try bundledAsset(url, root: root)
+        var data = try Data(contentsOf: file)
+        if file.pathExtension == "html", let html = String(data: data, encoding: .utf8) {
+            let iconSource = (Bundle.main.object(forInfoDictionaryKey: "HHModelIconSource") as? String).map { " " + $0 } ?? ""
+            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self'; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ blob:; base-uri 'none'; form-action 'none'\">"
+            data = Data(html.replacingOccurrences(of: "<head>", with: "<head>" + policy).utf8)
+        }
+        let mime = ["html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "gif": "image/gif", "png": "image/png"][file.pathExtension] ?? "application/octet-stream"
+        var headers = ["Content-Type": mime + "; charset=utf-8", "Content-Length": String(data.count), "Access-Control-Allow-Origin": "*"]
+        if file.pathExtension == "svg" { headers["Content-Security-Policy"] = "sandbox; default-src 'none'" }
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers)!
+        return (response, data)
+    }
+}
+
+// Finder/Dock reopens a development app without the launcher's arguments.
+// Scope the saved launch to its bundle path so parallel worktrees cannot borrow each other's config.
+enum DesktopDevelopmentLaunch {
+    static func restore(_ arguments: [String], bundlePath: String, defaults: UserDefaults = .standard) -> [String] {
+        #if HH_DESKTOP_DEV
+        if arguments.count == 1, let saved = defaults.stringArray(forKey: "desktopDevelopmentLaunch:" + bundlePath) {
+            return [arguments[0]] + saved
+        }
+        #endif
+        return arguments
+    }
+
+    static func remember(configPath: String, location: DesktopLocation, chatOnly: Bool, bundlePath: String, dataDirectory: URL? = nil, defaults: UserDefaults = .standard) {
+        #if HH_DESKTOP_DEV
+        var arguments = ["--config", configPath, chatOnly ? "--chat-only" : "--ui"]
+        if let url = location.developmentURL { arguments += ["--dev-url", url.absoluteString] }
+        if let dataDirectory { arguments += ["--data-directory", dataDirectory.path] }
+        defaults.set(arguments, forKey: "desktopDevelopmentLaunch:" + bundlePath)
+        #endif
+    }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@hh/pet-blue-cat",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./pet.json",
+    "./manifest": "./pet.json"
+  },
+  "files": [
+    "pet.json",
+    "assets"
+  ],
+  "hhPlugin": {
+    "kind": "pet"
+  }
+}

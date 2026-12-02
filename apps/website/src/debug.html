@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>hi harness · Gateway 开发调试台</title>
+    <link rel="stylesheet" href="/debug.css" />
+    <script type="module" src="/debug.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="mark">hi harness</span>
+        <div><strong>Gateway 调试台</strong><small>DEVELOPER WORKSPACE / 协议 v1</small></div>
+      </div>
+      <div class="badges">
+        <span id="mode" class="badge">尚未连接</span
+        ><span id="connection" class="badge neutral">WS disconnected</span>
+      </div>
+    </header>
+    <div class="notice">
+      开发工具 · NestJS HTTP / WS、主聊与插件联调。模拟回复会明确标识，不代表真实 Agent 能力。
+    </div>
+    <section class="connection-bar" aria-label="连接配置">
+      <label
+        >Gateway 地址<input id="base-url" value="http://127.0.0.1:4317" spellcheck="false"
+      /></label>
+      <label
+        >Bearer token<input
+          id="token"
+          type="password"
+          autocomplete="off"
+          placeholder="仅保存在本页内存"
+      /></label>
+      <button id="connect" class="primary">连接服务</button>
+      <button id="disconnect">断开 WS</button>
+      <button id="reconnect">游标重连</button>
+      <button id="ping">Ping</button>
+    </section>
+    <section class="connection-bar" aria-label="账号和 Agent">
+      <label
+        >开发账号<select id="accounts">
+          <option value="">手动输入 token</option>
+        </select></label
+      >
+      <label
+        >当前 Agent<select id="agents">
+          <option value="default">默认 Agent</option>
+        </select></label
+      >
+      <label
+        >新 Agent 名称<input id="agent-name" placeholder="例如：工作助手" maxlength="120"
+      /></label>
+      <button id="create-agent">创建 Agent</button>
+      <span id="identity" class="identifier">尚未认证</span>
+    </section>
+    <div id="error" role="alert" hidden></div>
+    <main>
+      <section class="panel conversation-panel">
+        <div class="panel-heading">
+          <div>
+            <span class="eyebrow">01 / CONVERSATION</span>
+            <h1>主聊闭环</h1>
+          </div>
+          <button id="new-conversation">打开主聊</button>
+        </div>
+        <div class="conversation-tools">
+          <select id="conversations" aria-label="选择会话">
+            <option value="">先连接服务</option></select
+          ><button id="refresh">拉取历史</button>
+        </div>
+        <div id="conversation-id" class="identifier">conversationId —</div>
+        <div id="messages" class="messages" aria-live="polite">
+          <div class="empty">
+            <span>↗</span><strong>从一条消息开始</strong>
+            <p>连接服务后发送文本，观察接收回执、执行状态和最终回复。</p>
+          </div>
+        </div>
+        <div id="turns" class="turns" aria-label="执行队列"></div>
+        <form id="composer" class="composer">
+          <label for="message">消息内容</label>
+          <textarea
+            id="message"
+            rows="3"
+            placeholder="输入一条用于联调的消息…"
+            required
+            maxlength="32000"
+          ></textarea>
+          <label class="key-label"
+            >clientMessageId<input id="message-key" spellcheck="false"
+          /></label>
+          <div class="composer-actions">
+            <button id="duplicate" type="button" title="复用上一条请求的消息 ID 与内容">
+              重发上一条 · 测幂等</button
+            ><button class="primary" type="submit">发送消息 ↑</button>
+          </div>
+          <small id="receipt">HTTP 接收成功表示已持久排队，执行状态另行同步。</small>
+        </form>
+      </section>
+      <aside>
+        <section class="panel plugin-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">PLUGINS / HOST API</span>
+              <h2>插件调试</h2>
+            </div>
+            <button id="refresh-plugins">刷新插件</button>
+          </div>
+          <label
+            >已注册插件<select id="plugins">
+              <option value="">连接后加载</option>
+            </select></label
+          >
+          <div id="plugin-state" class="identifier">尚未加载插件</div>
+          <div id="plugin-capabilities" class="muted"></div>
+          <label
+            >插件配置 JSON（禁用后可修改）<textarea id="plugin-config" rows="3" spellcheck="false">
+{}</textarea
+            >
+          </label>
+          <div class="plugin-actions">
+            <button id="save-plugin">保存配置</button>
+            <button id="enable-plugin" class="primary">启用</button>
+            <button id="disable-plugin">禁用</button>
+          </div>
+          <div class="plugin-actions">
+            <button id="plugin-status">测试 HTTP</button>
+            <button id="plugin-push">推送到当前主聊</button>
+            <button id="plugin-storage">测试 Storage 拦截</button>
+          </div>
+          <small
+            >debug-tools 是开发示例，默认禁用。启用后发送主聊消息，可在 Echo 中看到 Prompt
+            前缀；Storage 测试写入独立示例记录。</small
+          >
+          <pre id="plugin-result" tabindex="0">插件调用结果将在这里显示。</pre>
+        </section>
+        <section class="panel sync-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">02 / WEBSOCKET</span>
+              <h2>实时事件</h2>
+            </div>
+            <button id="clear-events">清空</button>
+          </div>
+          <div class="sync-meta"><span>当前游标</span><code id="cursor">—</code></div>
+          <div class="sync-actions">
+            <button id="reset-cursor">丢弃游标 · 全量同步</button
+            ><label><input id="auto-reconnect" type="checkbox" checked /> 自动重连</label>
+          </div>
+          <div id="events" class="events" aria-live="polite">
+            <p class="muted">等待连接。事件包含消息提交和执行状态变化。</p>
+          </div>
+        </section>
+        <section class="panel api-panel">
+          <div class="panel-heading">
+            <div>
+              <span class="eyebrow">03 / HTTP</span>
+              <h2>接口探针</h2>
+            </div>
+            <span id="http-status" class="badge neutral">READY</span>
+          </div>
+          <label
+            >请求模板<select id="preset">
+              <option value="status">服务状态</option>
+              <option value="snapshot">同步快照</option>
+              <option value="history">当前会话历史</option>
+              <option value="external">模拟外部通知</option>
+              <option value="custom">自定义请求</option>
+            </select></label
+          >
+          <div class="request-line">
+            <select id="method" aria-label="HTTP 方法">
+              <option>GET</option>
+              <option>POST</option></select
+            ><input id="path" aria-label="API 路径" value="/v1/status" spellcheck="false" />
+          </div>
+          <textarea
+            id="request-body"
+            rows="3"
+            aria-label="JSON 请求体"
+            spellcheck="false"
+            placeholder="POST JSON body"
+          ></textarea>
+          <button id="request" class="primary">执行请求</button>
+          <pre id="response" tabindex="0">响应将在这里显示。</pre>
+        </section>
+      </aside>
+    </main>
+    <footer>
+      <span>hi harness / LOCAL DEVELOPMENT</span><span>消息持久化 · 单会话串行 · 断线补读</span>
+    </footer>
+  </body>
+</html>

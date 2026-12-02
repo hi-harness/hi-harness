@@ -1,0 +1,21 @@
+node_modules/
+.worktrees/
+dist/
+coverage/
+pnpm-lock.yaml
+*.tsbuildinfo
+hh.json
+hh.local.json
+CLAUDE.md
+**/docs/development/directory-structure.md
+**/docs/development/technical-design.md
+**/docs/development/assets/
+
+# Preserve vendored upstream sources.
+scripts/native-observability/vendor/
+.zcode/
+
+scripts/build/dmg-layout/.build/
+
+apps/desktop/native-windows/**/bin/
+apps/desktop/native-windows/**/obj/

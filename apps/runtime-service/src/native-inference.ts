@@ -1,0 +1,89 @@
+import { isAbsolute } from 'node:path';
+import { isLocalExecutableFile, withPrivateTempDirectory } from '@hh/fs';
+import { ApplicationError, assertDataScope, type RequestContext } from '@hh/contracts';
+import type { CodexOptions } from '@hh/harness-adapter/harness/codex';
+import type { RunResult } from '@hh/harness-adapter';
+import type { ConfiguredRuntimeHost } from '@hh/runtime';
+import { startCodexNativeTiming, createLogger } from '@hh/observability';
+import { captureHarnessPrompt, captureTokenUsage } from '@hh/model-usage';
+import { createCodexInferenceConnection } from './codex-inference.js';
+import type { RuntimeHarnessOptions } from './harnesses-api.js';
+type InferenceInput = Parameters<ConfiguredRuntimeHost['complete']>[2];
+type Complete = RuntimeHarnessOptions['completeInference'];
+
+async function completeNativeInference(
+  native: CodexOptions,
+  input: InferenceInput,
+  complete: Complete,
+): Promise<string> {
+  const harness = createCodexInferenceConnection(native);
+  let result: RunResult;
+  try {
+    captureHarnessPrompt(input.prompt);
+    result = await complete(harness, input, (usage) =>
+      captureTokenUsage(usage, input.model, input.provider),
+    );
+  } finally {
+    await harness.dispose();
+  }
+  if (result.failureReason === 'model_authorization_failed')
+    throw new ApplicationError('unavailable', 'graph_model_access_denied');
+  if (result.status !== 'completed' || !result.text)
+    throw new ApplicationError('unavailable', 'graph_native_inference_failed');
+  return result.text;
+}
+export function createNativeInference(native: CodexOptions, complete: Complete) {
+  const check = async () => {
+    if (
+      native.command &&
+      isAbsolute(native.command) &&
+      !(await isLocalExecutableFile(native.command))
+    )
+      throw new ApplicationError('unavailable', 'graph_native_cli_missing');
+  };
+  return {
+    check,
+    async complete(context: RequestContext, input: InferenceInput) {
+      await check();
+      if (!input.model) throw new ApplicationError('unavailable', 'graph_model_not_selected');
+      const timing = await startCodexNativeTiming({
+        ...context.scope,
+        principalId: context.principalId,
+      }).catch(() => {
+        createLogger('runtime-native-timing').warn('receiver_unavailable');
+        return undefined;
+      });
+      try {
+        return await completeNativeInference(
+          timing
+            ? { ...native, commandArgs: [...(native.commandArgs ?? []), ...timing.commandArgs] }
+            : native,
+          input,
+          complete,
+        );
+      } finally {
+        await timing?.close();
+      }
+    },
+  };
+}
+/** Isolate local background inference from interactive sessions and user state. */
+export function createLocalCodexInference(
+  native: CodexOptions,
+  prepareHome: (directory: string) => Promise<void>,
+  complete: Complete,
+) {
+  return (context: RequestContext, input: InferenceInput) => {
+    assertDataScope(context.scope);
+    input.signal.throwIfAborted();
+    return withPrivateTempDirectory(async (home) => {
+      await prepareHome(home);
+      input.signal.throwIfAborted();
+      return completeNativeInference(
+        { ...native, cwd: home, env: { ...(native.env ?? process.env), CODEX_HOME: home } },
+        input,
+        complete,
+      );
+    });
+  };
+}

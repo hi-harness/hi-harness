@@ -1,0 +1,306 @@
+.onboarding.onboarding-agent-select {
+  height: 100dvh;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+}
+.onboarding-agent-select .onboarding-panel {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: 100%;
+  min-height: 0;
+}
+.onboarding-agent-select .setup-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.onboarding-agent-select .setup-form > :not(.harness-pick-list) {
+  flex-shrink: 0;
+}
+.onboarding-agent-select .harness-pick-list {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  align-content: start;
+  padding: 2px;
+  margin: -2px;
+}
+@media (max-height: 700px) {
+  .onboarding.onboarding-agent-select {
+    padding-block: 18px;
+  }
+  .onboarding-agent-select .onboarding-panel {
+    padding-block: 8px;
+  }
+  .onboarding-agent-select .onboarding-steps {
+    margin-bottom: 18px;
+  }
+}
+
+.harness-pick-list {
+  display: grid;
+  gap: 8px;
+}
+.harness-pick-row {
+  --row-inset: 14px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px var(--row-inset);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--white);
+  text-align: left;
+  font-size: 14px;
+}
+.harness-pick-row img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  flex: none;
+}
+.harness-pick-row strong {
+  font-weight: 500;
+  flex: 1;
+  min-width: 0;
+}
+.harness-pick-row strong small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.harness-pick-row small {
+  font-size: 12px;
+  color: var(--faint);
+}
+.harness-pick-row small.ready {
+  color: #2f8f5b;
+}
+.harness-pick-row.off strong {
+  color: var(--muted);
+}
+.harness-pick-row .pill {
+  font-size: 12px;
+  padding: 5px 12px;
+}
+.harness-pick-row.with-configure {
+  position: relative;
+  padding-inline-end: calc(var(--row-inset) + 16px + 12px);
+}
+.harness-pick-row.with-configure > .pill {
+  position: relative;
+  z-index: 1;
+}
+.harness-pick-choice {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0;
+  text-align: left;
+}
+.harness-pick-choice::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 14px;
+}
+.harness-pick-choice:hover {
+  background: transparent;
+}
+.harness-pick-choice:focus-visible {
+  outline: none;
+}
+.harness-pick-choice:focus-visible::before {
+  outline: 2px solid var(--muted);
+  outline-offset: 2px;
+}
+.harness-pick-row.with-configure .harness-pick-radio {
+  position: absolute;
+  inset-inline-end: var(--row-inset);
+}
+.harness-pick-row[aria-checked='true'],
+[data-selected='true'] > .harness-pick-row,
+.harness-pick-expanded[data-selected='true'] {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue);
+}
+.harness-pick-radio {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid var(--muted);
+  flex: none;
+}
+[role='radio'][aria-checked='true'] .harness-pick-radio,
+[data-selected='true'] > .harness-pick-row .harness-pick-radio {
+  border: 5px solid var(--blue);
+}
+.harness-pick-note {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--faint);
+}
+.onboarding-card {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  width: min(360px, 100%);
+  align-self: flex-start;
+  flex: none;
+  margin: 8px 0 18px;
+}
+.onboarding-intro {
+  margin: 0;
+}
+.welcome-choices {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px;
+  border-radius: 14px;
+  background: var(--subtle);
+}
+.welcome-choices-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 2px 8px;
+}
+.welcome-choices-heading strong {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+.welcome-dismiss {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  color: var(--muted);
+}
+.welcome-dismiss svg,
+.welcome-action-indicator svg {
+  width: 14px;
+  height: 14px;
+}
+.welcome-choices ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.welcome-action {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 9px;
+  color: var(--ink);
+  text-align: start;
+}
+.welcome-choices button {
+  background: transparent;
+}
+.welcome-choices button:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
+}
+.welcome-choices button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.welcome-action-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--white);
+  color: var(--muted);
+}
+.welcome-action-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.welcome-action-copy {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.welcome-action-copy strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+.welcome-action-copy > span {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.welcome-action-indicator {
+  display: flex;
+  color: var(--muted);
+}
+.welcome-action-indicator[data-done='false'] {
+  transform: rotate(-90deg);
+}
+.welcome-action-indicator[data-done='true'] {
+  color: var(--green);
+}
+
+.harness-pick-expanded {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--white);
+}
+.harness-pick-expanded > .harness-pick-row {
+  box-shadow: none;
+  border: 0;
+  background: transparent;
+}
+.harness-pick-drawer {
+  margin: 0 14px;
+  padding: 12px 0 14px;
+  border-top: 1px solid var(--line);
+}
+.harness-pick-drawer p {
+  margin: 0 0 8px;
+}
+.harness-pick-cli-details {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.harness-pick-cli-details dt {
+  color: var(--muted);
+}
+.harness-pick-cli-details dd {
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.harness-pick-cli-details dd:last-child {
+  margin-bottom: 0;
+}
+
+.harness-pick-drawer .cr-prompt p,
+.harness-pick-drawer .harness-pick-account-note {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.harness-pick-account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}

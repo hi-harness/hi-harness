@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="{{lang}}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="{{description}}" />
+    <title>{{pageTitle}}</title>
+    <link rel="alternate" hreflang="en" href="/" />
+    <link rel="alternate" hreflang="zh-CN" href="/zh/" />
+    <link rel="icon" type="image/png" href="/assets/favicon.png" />
+    <script src="/docs/controls.js"></script>
+    <link rel="stylesheet" href="/assets/home.css" />
+    <link rel="stylesheet" href="/docs/controls.css" />
+  </head>
+  <body id="main" data-pending-hint="{{pendingHint}}">
+    {{icons}}
+    <a class="skip" href="#intro">{{skipDemo}}</a>
+    <header class="masthead">
+      <div class="wrap bar">
+        <a class="brand" href="#main" aria-label="{{homeLabel}}"
+          ><span class="hi-mark"></span>hi harness</a
+        >
+        <nav class="primary-nav" aria-label="{{mainNav}}">
+          <a href="#intro">{{product}}</a
+          ><button type="button" data-pending aria-describedby="nav-note">GitHub</button
+          ><a href="{{docsUrl}}">{{docs}}</a><a href="#faq">{{faq}}</a
+          ><small class="pending-note" id="nav-note" role="status"></small>
+        </nav>
+        {{controls}}
+      </div>
+      <section class="hero" aria-labelledby="hero-title">
+        <canvas class="wave wave-left" aria-hidden="true"></canvas>
+        <canvas class="wave wave-right" aria-hidden="true"></canvas>
+        <div class="hero-copy">
+          <h1 id="hero-title">
+            {{heroFirst}}<br /><span class="dot-type"
+              >{{heroSecond}}<i class="ink-baseline" aria-hidden="true"></i
+              ><canvas class="ink-type" aria-hidden="true"></canvas
+            ></span>
+          </h1>
+          <p>
+            {{heroLead}}<br class="desktop-break" />
+            {{heroFollow}}
+          </p>
+          <a class="button primary" href="#intro"
+            ><svg class="icon" aria-hidden="true"><use href="#icon-play"></use></svg>{{tryDemo}}</a
+          >
+        </div>
+      </section>
+    </header>
+    <main>
+      <div class="demo-stage">{{workspace}}</div>
+
+      <section id="setup" class="wrap setup" aria-labelledby="setup-title">
+        <div class="section-heading"><h2 id="setup-title">{{features}}</h2></div>
+        <div class="features">
+          <article class="feature" id="task-follow-up">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="{{zoomTrial}}"
+              >
+                <img
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="{{trialAlt}}"
+                  src="/assets/{{artDir}}trial-shortlist.webp"
+                />
+              </button>
+            </div>
+            <h3>{{followTitle}}</h3>
+            <p>{{followBody}}</p>
+          </article>
+          <article class="feature" id="goal-tracking">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="{{zoomGoals}}"
+              >
+                <img
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="{{goalsAlt}}"
+                  src="/assets/{{artDir}}goal-review.webp"
+                />
+              </button>
+            </div>
+            <h3>{{goalsTitle}}</h3>
+            <p>{{goalsBody}}</p>
+          </article>
+          <article class="feature" id="work-context">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="{{zoomMemory}}"
+              >
+                <img
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="{{memoryAlt}}"
+                  src="/assets/{{artDir}}working-memory.webp"
+                />
+              </button>
+            </div>
+            <h3>{{memoryTitle}}</h3>
+            <p>{{memoryBody}}</p>
+          </article>
+          <article class="feature" id="timely-alerts">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="{{zoomAlerts}}"
+              >
+                <img
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="{{alertsAlt}}"
+                  src="/assets/{{artDir}}notifications.webp"
+                />
+              </button>
+            </div>
+            <h3>{{alertsTitle}}</h3>
+            <p>{{alertsBody}}</p>
+          </article>
+          <article class="feature" id="runtime">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="{{zoomRuntime}}"
+              >
+                <img
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="{{runtimeAlt}}"
+                  src="/assets/{{artDir}}runtime.webp"
+                />
+              </button>
+            </div>
+            <h3>{{runtimeTitle}}</h3>
+            <p>{{runtimeBody}}</p>
+          </article>
+          <article class="feature" id="companion">
+            <div class="feature-art">
+              <button
+                class="enlarge"
+                type="button"
+                aria-haspopup="dialog"
+                aria-label="{{zoomCompanion}}"
+              >
+                <img
+                  id="companion-content"
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="{{companionAlt}}"
+                  src="/assets/{{artDir}}companion.webp"
+                /><img
+                  id="quiet-content"
+                  hidden
+                  width="1200"
+                  height="696"
+                  loading="lazy"
+                  decoding="async"
+                  alt="{{quietAlt}}"
+                  src="/assets/{{artDir}}quiet-mode.webp"
+                /></button
+              ><button
+                type="button"
+                id="quiet-toggle"
+                data-resume="{{resume}}"
+                data-pause="{{quiet}}"
+                aria-pressed="false"
+              >
+                <svg class="icon" aria-hidden="true"><use href="#icon-moon"></use></svg
+                ><span>{{quiet}}</span>
+              </button>
+            </div>
+            <h3>{{companionTitle}}</h3>
+            <p>{{companionBody}}</p>
+          </article>
+        </div>
+      </section>
+      <dialog id="image-view" aria-labelledby="image-title">
+        <div class="image-toolbar">
+          <strong id="image-title"></strong
+          ><button type="button" aria-label="{{closeImage}}">{{close}}</button>
+        </div>
+        <div class="image-scroll"><img alt="" /></div>
+      </dialog>
+      <section id="faq" class="faq-section" aria-labelledby="faq-title">
+        <div class="wrap faq-layout">
+          <div class="faq-intro">
+            <h2 id="faq-title">{{faqFirst}} <br />{{faqSecond}}</h2>
+            <img
+              class="faq-pet"
+              src="/assets/xiaohai.png"
+              width="320"
+              height="320"
+              alt=""
+              loading="lazy"
+            />
+          </div>
+          <div class="faq-list">
+            <details>
+              <summary>{{faqInstall}}</summary>
+              <p>{{faqInstallAnswer}}</p>
+            </details>
+            <details>
+              <summary>{{faqStorage}}</summary>
+              <p>{{faqStorageAnswer}}</p>
+            </details>
+            <details>
+              <summary>{{faqMemory}}</summary>
+              <p>{{faqMemoryAnswer}}</p>
+            </details>
+            <details>
+              <summary>{{faqStart}}</summary>
+              <p>{{faqStartAnswer}}</p>
+            </details>
+            <details>
+              <summary>{{faqNotify}}</summary>
+              <p>{{faqNotifyAnswer}}</p>
+            </details>
+            <details>
+              <summary>{{faqWindow}}</summary>
+              <p>{{faqWindowAnswer}}</p>
+            </details>
+          </div>
+        </div>
+      </section>
+      <section id="download" class="download wrap" aria-labelledby="download-title">
+        <div class="download-box">
+          <canvas class="download-mark" aria-hidden="true"></canvas>
+          <div class="download-copy">
+            <h2 id="download-title">{{downloadTitle}}</h2>
+            <p>{{downloadLead}}</p>
+            <button
+              class="button download-cta"
+              type="button"
+              data-pending
+              aria-describedby="download-note"
+            >
+              <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg
+              >{{download}}
+            </button>
+            <small>{{platform}}</small
+            ><small class="pending-note" id="download-note" role="status"></small>
+          </div>
+        </div>
+      </section>
+    </main>
+    <footer class="wrap footer" id="resources">
+      <div>
+        <div class="footer-brand">
+          <a href="#main" class="brand" aria-label="{{homeLabel}}"
+            ><span class="hi-mark"></span>hi harness</a
+          >
+        </div>
+        <p>{{footerMotto}}</p>
+      </div>
+      <div class="footer-links">
+        <span class="eyebrow">{{community}}</span>
+        <div class="pending-resources">
+          <button type="button" data-pending aria-describedby="resource-note">GitHub</button
+          ><button type="button" data-pending aria-describedby="resource-note">Discord</button
+          ><button type="button" data-pending aria-describedby="resource-note">X</button
+          ><button type="button" data-pending aria-describedby="resource-note">Reddit</button
+          ><a href="{{docsUrl}}">{{docs}}</a>
+        </div>
+        <small class="pending-note" id="resource-note" role="status"></small>
+      </div>
+    </footer>
+    <script id="demo-copy" type="application/json">
+      {{demoData}}
+    </script>
+    <script src="/assets/demo.js"></script>
+    <script src="/assets/home.js"></script>
+    <script src="/assets/signature.js"></script>
+  </body>
+</html>

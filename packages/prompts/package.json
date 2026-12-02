@@ -1,0 +1,38 @@
+{
+  "name": "@hh/prompts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./goal-drafts": {
+      "types": "./dist/goal-drafts.d.ts",
+      "import": "./dist/goal-drafts.js"
+    },
+    "./ideas": {
+      "types": "./dist/ideas.d.ts",
+      "import": "./dist/ideas.js"
+    },
+    "./user-memory": {
+      "types": "./dist/user-memory.d.ts",
+      "import": "./dist/user-memory.js"
+    }
+  },
+  "files": [
+    "dist",
+    "templates"
+  ],
+  "scripts": {
+    "build": "tsc --build && node ../../scripts/build/copy-assets.mjs",
+    "typecheck": "tsc --build --pretty false"
+  },
+  "dependencies": {
+    "@hh/fs": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5"
+  }
+}

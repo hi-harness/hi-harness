@@ -1,0 +1,44 @@
+{
+  "name": "@hh/memory",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./generation": {
+      "types": "./dist/generation.d.ts",
+      "import": "./dist/generation.js"
+    },
+    "./sqlite": {
+      "types": "./dist/sqlite/index.d.ts",
+      "import": "./dist/sqlite/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build && node ../../scripts/build/memory-tokenizer.mjs",
+    "typecheck": "tsc --build --pretty false"
+  },
+  "dependencies": {
+    "@hh/contracts": "workspace:*",
+    "@hh/storage": "workspace:*",
+    "@hh/fs": "workspace:*",
+    "@hh/prompts": "workspace:*",
+    "zod": "4.1.12",
+    "gpt-tokenizer": "4.1.2",
+    "mdast-util-from-markdown": "2.0.2",
+    "mdast-util-gfm": "3.1.0",
+    "micromark-extension-gfm": "3.0.0",
+    "@hh/observability": "workspace:*",
+    "@hh/model-usage": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5",
+    "@huggingface/transformers": "3.8.1"
+  }
+}

@@ -1,0 +1,202 @@
+import type { ZodType } from 'zod';
+import {
+  ApplicationError,
+  type JsonValue,
+  type RequestContext,
+  type TaskOwner,
+  type Task,
+} from '@hh/contracts';
+import {
+  creationEffects,
+  changeWarnings,
+  observeGoalEffect,
+  type GoalMutationHooks,
+  createGoalTaskService,
+  notifyGoalEdit,
+  type GoalWorkspace,
+} from '@hh/goals';
+import type { SqliteStorageHandle } from '@hh/storage';
+import type { ConversationService } from '@hh/conversations';
+import { goalToolInputs } from '@hh/tools';
+
+const desktopCreateInput = goalToolInputs.goals_create.omit({ homeConversationId: true });
+
+const ok = (data: unknown) => ({ isError: false, output: data as JsonValue });
+const fail = (error: string) => ({ isError: true, output: { error } as JsonValue });
+type Reply = ReturnType<typeof ok>;
+function checked<T>(schema: ZodType<T>, work: (input: T) => Promise<Reply>) {
+  return async (raw: unknown) => {
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success)
+      return {
+        isError: true,
+        output: {
+          error: 'invalid_input',
+          issues: parsed.error.issues.map((i) => ({
+            path: i.path.map(String),
+            message: i.message,
+          })),
+        },
+      };
+    try {
+      return await work(parsed.data);
+    } catch (error) {
+      if (error instanceof ApplicationError)
+        return { isError: true, output: { error: error.code, message: error.message } };
+      throw error;
+    }
+  };
+}
+function defined<T extends object>(v: T) {
+  return Object.fromEntries(Object.entries(v).filter(([, a]) => a !== undefined)) as {
+    [K in keyof T]: Exclude<T[K], undefined>;
+  };
+}
+export function createDesktopGoals(
+  storage: SqliteStorageHandle,
+  conversations: ConversationService,
+  workspace: GoalWorkspace,
+  hooks: GoalMutationHooks,
+  ops = createGoalTaskService(storage),
+) {
+  return (context: RequestContext) => ({
+    taskCounts: (goalId?: string) => ops.taskCounts(context, goalId),
+    versions: () => ops.versions(context),
+    createGoal: checked(desktopCreateInput, async (data) => {
+      const main = await conversations.main(context);
+      const goal = await ops.createGoal(context, {
+        ...defined(data),
+        homeConversationId: main.conversationId,
+      });
+      const effects = await creationEffects(hooks, context, goal.goalId);
+      await observeGoalEffect(context, goal.goalId, 'workspace', () =>
+        workspace.ensure(context.scope, goal.goalId),
+      );
+      return ok({ ...goal, ...effects });
+    }),
+    getGoal: checked(goalToolInputs.goals_get, async ({ goalId }) => {
+      const goal = await ops.getGoal(context, goalId);
+      return goal ? ok({ ...goal, workspace: workspace.directory(goalId) }) : fail('not_found');
+    }),
+    listGoals: checked(goalToolInputs.goals_list, async ({ filter, ...page }) => {
+      const { goalsVersion: version } = ops.versions(context);
+      const goals = await ops.listGoals(context, { ...defined(page), filter });
+      return ok({
+        ...goals,
+        version,
+        items: goals.items.map((g) => ({ ...g, workspace: workspace.directory(g.goalId) })),
+      });
+    }),
+    listProgress: checked(goalToolInputs.goals_list_progress, async ({ goalId, ...page }) =>
+      (await ops.getGoal(context, goalId))
+        ? ok(
+            await storage.goalProgress.timeline(
+              context.scope,
+              { type: 'goal', id: goalId },
+              defined(page),
+            ),
+          )
+        : fail('not_found'),
+    ),
+    getTask: checked(goalToolInputs.tasks_get, async ({ taskId }) => {
+      const task = await ops.getTask(context, taskId);
+      return task ? ok(task) : fail('not_found');
+    }),
+    listTasks(
+      raw: unknown,
+      owner: TaskOwner | null,
+      view?: { needsMe: boolean; unfinished: boolean; groupTotals: boolean },
+    ) {
+      return checked(goalToolInputs.tasks_list, async ({ scope: _scope, ...page }) => {
+        const { tasksVersion: version } = ops.versions(context);
+        const result = await ops.listTasks(context, { ...defined(page), ...view }, owner);
+        return result ? ok({ ...result, version }) : fail('not_found');
+      })(raw);
+    },
+    updateGoal: checked(goalToolInputs.goals_edit, async ({ patch, ...input }) => {
+      const result = await ops.updateGoal(context, { ...input, patch: defined(patch) });
+      if (result.status !== 'updated') return fail(result.status);
+      const warnings = await changeWarnings(hooks.onGoalChanged, context, input.goalId);
+      void workspace.refresh(context.scope, input.goalId);
+      const output = { ...result.goal, ...(warnings.length ? { warnings } : {}) };
+      const notificationWarnings = await notifyGoalEdit(
+        conversations,
+        context,
+        result.before,
+        'goals_edit',
+        { ...input, patch } as JsonValue,
+        output as unknown as JsonValue,
+      );
+      return ok({ ...output, notificationWarnings });
+    }),
+    async editTask(
+      action: 'create' | 'update' | 'delete',
+      owner: TaskOwner,
+      raw: Record<string, JsonValue>,
+    ) {
+      const goal = 'goalId' in owner ? await ops.getGoal(context, owner.goalId) : null;
+      if ('goalId' in owner && !goal) return fail('not_found');
+      async function saved(
+        name: 'tasks_create' | 'tasks_edit' | 'tasks_delete',
+        id: string,
+        output: Record<string, unknown>,
+        before?: Task,
+        dependents?: readonly Pick<Task, 'taskId' | 'dependsOn'>[],
+      ) {
+        const warnings = await changeWarnings(hooks.onTaskChanged, context, id);
+        const receipt = warnings.length
+          ? { ...output, warnings: [...((output['warnings'] as string[]) ?? []), ...warnings] }
+          : output;
+        if (!goal) return ok(receipt);
+        void workspace.refresh(context.scope, goal.goalId);
+        const notificationWarnings = await notifyGoalEdit(
+          conversations,
+          context,
+          goal,
+          name,
+          { ...raw, goalId: goal.goalId },
+          receipt as JsonValue,
+          before,
+          dependents,
+        );
+        return ok({ ...receipt, notificationWarnings });
+      }
+      if (action === 'delete')
+        return checked(goalToolInputs.tasks_delete, async (data) => {
+          const result = await ops.deleteTask(
+            context,
+            { ...data, includeDependents: !!goal },
+            owner,
+          );
+          return result.status === 'deleted'
+            ? saved(
+                'tasks_delete',
+                data.taskId,
+                { status: 'deleted', taskId: data.taskId, goalId: result.before.goalId },
+                result.before,
+                result.dependents,
+              )
+            : fail(result.status);
+        })(raw);
+      if (action === 'create')
+        return checked(goalToolInputs.tasks_create, async (data) => {
+          const result = await ops.createTask(context, { ...defined(data), owner });
+          if (result.status !== 'created') return fail(result.status);
+          return saved('tasks_create', result.task.taskId, {
+            ...result.task,
+            ...(await ops.taskSummary(context, result.task, owner, true)),
+          });
+        })(raw);
+      return checked(goalToolInputs.tasks_edit, async ({ patch, ...input }) => {
+        const result = await ops.updateTask(context, { ...input, patch: defined(patch) }, owner);
+        if (result.status !== 'updated') return fail(result.status);
+        return saved(
+          'tasks_edit',
+          result.task.taskId,
+          { ...result.task, ...(await ops.taskSummary(context, result.task, owner, false)) },
+          result.before,
+        );
+      })(raw);
+    },
+  });
+}

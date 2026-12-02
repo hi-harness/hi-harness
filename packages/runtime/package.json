@@ -1,0 +1,34 @@
+{
+  "name": "@hh/runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "typecheck": "tsc --build --pretty false"
+  },
+  "dependencies": {
+    "@hh/contracts": "workspace:*",
+    "@hh/harness-adapter": "workspace:*",
+    "@hh/plugin-sdk": "workspace:*",
+    "@hh/policy": "workspace:*",
+    "@hh/storage": "workspace:*",
+    "@hh/credentials": "workspace:*",
+    "zod": "4.1.12",
+    "@hh/model-usage": "workspace:*",
+    "@hh/observability": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5"
+  }
+}

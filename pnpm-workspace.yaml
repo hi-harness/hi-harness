@@ -1,0 +1,18 @@
+packages:
+  - distributions/*
+  - apps/runtime-service
+  - apps/desktop
+  - apps/website
+  - packages/*
+  - plugins/channels/*
+  - plugins/channels/documents/*
+  - plugins/decisions/*
+  - plugins/models/*
+  - plugins/observability/*
+  - plugins/extensions/*
+  - plugins/pets/*
+  - plugins/agent-definitions/*
+  - '!apps/native/**'
+
+# 新依赖的安装脚本需单独评审后加入允许清单。
+onlyBuiltDependencies: []

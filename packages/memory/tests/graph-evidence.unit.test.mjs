@@ -1,0 +1,148 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { classifyMemoryChunkNoise } from '../dist/noise.js';
+import { createGraphExtractor } from '../dist/graph-extraction.js';
+
+const classify = (content, headingPath = []) => classifyMemoryChunkNoise({ content, headingPath });
+
+test('structural noise rules preserve short facts, meaningful headings and uncertain formats', () => {
+  for (const content of [
+    '',
+    '  \n',
+    '---\n***\n___',
+    '---\ntype: daily\ncreated_at: 2026-11-06\nupdated_at: today\n---',
+  ])
+    assert.equal(classify(content), 'empty', content);
+  for (const content of [
+    '# MEMORY\n- [Atlas](atlas.md)',
+    '## 目录\n1. [Atlas](https://example.invalid/atlas)',
+    '[说明](guide.md)',
+    '---\ntype: index\n---\n# 相关文档\n+ [设计](design.md)',
+  ])
+    assert.equal(classify(content), 'navigation', content);
+  for (const content of [
+    '用户只接受纯文本报告。',
+    '不使用表格。',
+    '512',
+    '2026-11-06',
+    '# Atlas 已部署\n- [Atlas](atlas.md)',
+    '# MEMORY',
+    '- [Atlas](atlas.md)：已完成生产发布。',
+    '```md\n- [Atlas](atlas.md)\n```',
+    '| 项目 | 状态 |\n| --- | --- |\n| Atlas | 已发布 |',
+    '---\nname: Atlas 已发布\n---',
+    '---\ntype: daily',
+    '---\ntype: daily\n description: important\n---',
+    '---\ntype: daily\n...\n',
+    '<!-- 保留未经理解的内容 -->',
+  ])
+    assert.equal(classify(content), undefined, content);
+  assert.equal(classify('[Atlas](atlas.md)', ['目录']), 'navigation');
+  assert.equal(classify('[Atlas](atlas.md)', ['Atlas 已部署']), undefined);
+  assert.equal(classify('---', ['Atlas 已部署']), undefined);
+});
+
+const configuration = (endpoint) => ({
+  provider: 'openai-compatible',
+  endpoint,
+  model: 'synthetic-graph',
+  timeoutMs: 2000,
+  maxOutputTokens: 1000,
+});
+
+function job(content, chunks = [{ content, headingPath: [] }], document = {}) {
+  return {
+    jobId: 'noise-job',
+    kind: 'graph',
+    profile: 'profile',
+    claimToken: 'claim',
+    context: {
+      scope: { tenantId: 'test', accountId: 'test', agentId: 'test' },
+      principalId: 'test',
+      requestId: 'test',
+      traceId: 'test',
+    },
+    memoryId: 'noise-memory',
+    revision: 1,
+    document: { content, ...document },
+    chunks: chunks.map((chunk, index) => ({
+      chunkId: 'chunk-' + index,
+      sourceSpan: { start: 0, end: chunk.content.length },
+      searchText: '',
+      ...chunk,
+    })),
+  };
+}
+
+function mockGraphResponse(t, facts, entities = []) {
+  const requests = [];
+  t.mock.method(globalThis, 'fetch', async (_url, init) => {
+    requests.push(JSON.parse(init.body));
+    return Response.json({
+      choices: [
+        { finish_reason: 'stop', message: { content: JSON.stringify({ entities, facts }) } },
+      ],
+    });
+  });
+  return { endpoint: 'https://graph.example.test/v1/chat/completions', requests };
+}
+
+test('graph skips known structural noise before LLM and supports explicit disable without changing source', async (t) => {
+  const { endpoint, requests } = mockGraphResponse(t, []);
+  const filtered = createGraphExtractor(configuration(endpoint));
+  const unfiltered = createGraphExtractor(configuration(endpoint), { noiseFilter: false });
+  t.after(() => Promise.all([filtered.close(), unfiltered.close()]));
+  assert.notEqual(filtered.profile, unfiltered.profile);
+  const content = '# 目录\n- [Atlas](atlas.md)';
+  const directory = job(content);
+  assert.deepEqual(await filtered.extract(directory), []);
+  assert.equal(requests.length, 0);
+  assert.deepEqual(await unfiltered.extract(directory), []);
+  assert.equal(requests.length, 1);
+  await filtered.extract(job('不使用表格。'));
+  await filtered.extract(job('[Atlas](atlas.md)', undefined, { title: 'Atlas 已部署' }));
+  assert.equal(requests.length, 3);
+  assert(requests[1].messages[0].content.includes('不使用表格。'));
+  assert.deepEqual(directory, job(content));
+  await filtered.close();
+  await assert.rejects(filtered.extract(directory), { message: 'memory_provider_closed' });
+});
+
+test('graph deduplicates exact fact identity while retaining condition, time, quote and source differences', async (t) => {
+  const content = '林舟负责 Atlas\n条件为测试批准。2026-11-06 已发布。';
+  const base = {
+    statement: '林舟负责 Atlas。',
+    subject: 'p',
+    predicate: 'responsible_for',
+    object: 'a',
+    polarity: 'affirmed',
+    status: 'current',
+    evidenceRanges: [[1, 2]],
+  };
+  const short = '林舟负责 Atlas';
+  const { endpoint } = mockGraphResponse(
+    t,
+    [
+      base,
+      structuredClone(base),
+      { ...base, condition: '测试批准' },
+      { ...base, time: '2026-11-06' },
+      { ...base, evidenceRanges: [[1, 1]] },
+    ],
+    [
+      { id: 'p', name: '林舟', type: 'ACTOR', subtype: 'person' },
+      { id: 'a', name: 'Atlas', type: 'CONCEPT', subtype: 'project' },
+    ],
+  );
+  const extractor = createGraphExtractor(configuration(endpoint));
+  t.after(() => extractor.close());
+  const original = job(content);
+  const results = await extractor.extract(original);
+  assert.equal(results.length, 4);
+  assert.equal(new Set(results.map((entry) => entry.factId)).size, 4);
+  assert(results.some((entry) => entry.condition === '测试批准'));
+  assert(results.some((entry) => entry.time?.range?.from === '2026-11-06'));
+  assert(results.some((entry) => entry.quotes[0].text === short));
+  const otherSource = await extractor.extract({ ...original, memoryId: 'another-memory' });
+  assert(otherSource.every((entry) => !results.some((old) => old.factId === entry.factId)));
+});

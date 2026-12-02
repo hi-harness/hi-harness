@@ -1,0 +1,69 @@
+import type { RequestContext } from '@hh/contracts';
+import type {
+  Harness,
+  HarnessOptions,
+  RunResult,
+  TokenUsage,
+  ShellEnvironment,
+} from '@hh/harness-adapter';
+import type {
+  RuntimeHostOptions,
+  RuntimeProfileConfiguration as HostProfile,
+  ConfiguredRuntimeHost,
+} from '@hh/runtime';
+
+type BuiltDriver<K extends string> = K extends keyof HarnessOptions
+  ? { kind: K; options: Omit<HarnessOptions[K], 'bridge'> }
+  : never;
+
+/** Trusted distribution settings; raw vendor options never enter Runtime Host. */
+export interface RuntimeProfileConfiguration
+  extends Omit<
+    HostProfile,
+    | 'create'
+    | 'nativeInference'
+    | 'resourceEndpoint'
+    | 'artifactRoot'
+    | 'desktopDefaultConnection'
+    | 'boundToolOrigin'
+  > {
+  requireConnection?: boolean;
+  driver:
+    | {
+        /** Adapter supplied by trusted application composition. */
+        kind: 'registered';
+        create(
+          context: RequestContext,
+          tools: import('@hh/harness-adapter').Snapshot['tools'],
+          nativeSession: boolean,
+        ): Harness;
+      }
+    | (BuiltDriver<'pi'> & { historyDirectory?: string })
+    | (BuiltDriver<'codex'> & {
+        /** Trusted host override for the history reader only. */
+        historyHome?: string;
+      })
+    | BuiltDriver<'openclaw' | 'opencode'>;
+}
+export interface RuntimeHarnessOptions extends RuntimeHostOptions {
+  profiles: readonly RuntimeProfileConfiguration[];
+  shellEnvironment?: (context: RequestContext) => ShellEnvironment;
+  completeInference(
+    harness: Harness,
+    input: { prompt: string; signal: AbortSignal; model?: string; provider?: string },
+    onUsage: (usage: TokenUsage) => void,
+  ): Promise<RunResult>;
+}
+export type RuntimeHarnessHost = ConfiguredRuntimeHost & {
+  registerHarnessProfile(profile: RuntimeProfileConfiguration): void;
+};
+export interface NativeRuntimeConnection {
+  definition: import('@hh/runtime').RuntimeExtensionDefinition;
+  url: string;
+  token: string;
+  agentId?: string;
+  bindingsDirectory: string;
+  registeredTools?: import('@hh/runtime').RuntimeExtensionDefinition['tools'];
+  openClawBridge?: import('@hh/harness-adapter').BridgeConnection;
+  openCodeBridge?: import('@hh/harness-adapter').BridgeConnection;
+}

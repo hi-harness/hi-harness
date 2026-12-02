@@ -1,0 +1,41 @@
+{
+  "environment": {
+    "now": "2026-11-12T12:00:00+08:00",
+    "timezone": "Asia/Shanghai",
+    "user": "",
+    "goals": []
+  },
+  "events": [
+    {
+      "sourceId": "event:meeting",
+      "role": "event",
+      "sourceTime": "2026-11-12T09:00:00+08:00",
+      "receivedAt": "2026-11-12T09:01:00+08:00",
+      "timezone": "Asia/Shanghai",
+      "text": "原定明天下午三点的评审取消。"
+    }
+  ],
+  "sessions": [
+    {
+      "conversationId": "trip",
+      "messages": [
+        {
+          "sourceId": "message:trip-plan",
+          "role": "user",
+          "sourceTime": "2026-11-12T10:00:00+08:00",
+          "receivedAt": "2026-11-12T10:00:00+08:00",
+          "timezone": "Asia/Shanghai",
+          "text": "明天去上海。"
+        },
+        {
+          "sourceId": "message:trip-correction",
+          "role": "user",
+          "sourceTime": "2026-11-12T10:05:00+08:00",
+          "receivedAt": "2026-11-12T10:05:00+08:00",
+          "timezone": "Asia/Shanghai",
+          "text": "取消了，改成下周一。"
+        }
+      ]
+    }
+  ]
+}

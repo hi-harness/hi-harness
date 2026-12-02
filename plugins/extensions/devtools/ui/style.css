@@ -1,0 +1,17 @@
+:host {
+  display: block;
+  color: inherit;
+  font: inherit;
+}
+section {
+  padding: 24px;
+}
+h2 {
+  margin-top: 0;
+  font-size: 20px;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}

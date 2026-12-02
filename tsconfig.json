@@ -1,0 +1,155 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./apps/desktop"
+    },
+    {
+      "path": "./apps/runtime-service"
+    },
+    {
+      "path": "./apps/website"
+    },
+    {
+      "path": "./distributions/public"
+    },
+    {
+      "path": "./packages/channel-host"
+    },
+    {
+      "path": "./packages/client-sdk"
+    },
+    {
+      "path": "./packages/context"
+    },
+    {
+      "path": "./packages/contracts"
+    },
+    {
+      "path": "./packages/conversations"
+    },
+    {
+      "path": "./packages/credentials"
+    },
+    {
+      "path": "./packages/design-tokens"
+    },
+    {
+      "path": "./packages/diagnostics"
+    },
+    {
+      "path": "./packages/events"
+    },
+    {
+      "path": "./packages/execution"
+    },
+    {
+      "path": "./packages/fs"
+    },
+    {
+      "path": "./packages/gateway"
+    },
+    {
+      "path": "./packages/goals"
+    },
+    {
+      "path": "./packages/harness-adapter"
+    },
+    {
+      "path": "./packages/identity"
+    },
+    {
+      "path": "./packages/openai-decisions-client"
+    },
+    {
+      "path": "./packages/jev-client"
+    },
+    {
+      "path": "./packages/notifications"
+    },
+    {
+      "path": "./packages/observability"
+    },
+    {
+      "path": "./packages/plugin-sdk"
+    },
+    {
+      "path": "./packages/policy"
+    },
+    {
+      "path": "./packages/prompts"
+    },
+    {
+      "path": "./packages/runtime"
+    },
+    {
+      "path": "./packages/scheduler"
+    },
+    {
+      "path": "./packages/skills"
+    },
+    {
+      "path": "./packages/storage"
+    },
+    {
+      "path": "./packages/tools"
+    },
+    {
+      "path": "./plugins/agent-definitions/local"
+    },
+    {
+      "path": "./plugins/channels/gmail"
+    },
+    {
+      "path": "./plugins/channels/composio"
+    },
+    {
+      "path": "./plugins/channels/feishu"
+    },
+    {
+      "path": "./plugins/channels/macos-notifications"
+    },
+    {
+      "path": "./plugins/channels/dingtalk"
+    },
+    {
+      "path": "./plugins/decisions/jev"
+    },
+    {
+      "path": "./plugins/decisions/llm"
+    },
+    {
+      "path": "./plugins/extensions/devtools"
+    },
+    {
+      "path": "./plugins/decisions/openai"
+    },
+    {
+      "path": "packages/memory-access"
+    },
+    {
+      "path": "./packages/memory"
+    },
+    {
+      "path": "packages/model-usage"
+    },
+    {
+      "path": "./packages/harness-driver-codex"
+    },
+    {
+      "path": "./packages/harness-driver-opencode"
+    },
+    {
+      "path": "./packages/harness-driver-openclaw"
+    },
+    {
+      "path": "./packages/harness-driver-pi"
+    },
+    {
+      "path": "./plugins/channels/windows-notifications"
+    },
+    {
+      "path": "./distributions/local-host"
+    }
+  ]
+}

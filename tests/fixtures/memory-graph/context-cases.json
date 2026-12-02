@@ -1,0 +1,273 @@
+{
+  "description": "来自用户提供的诊断上下文；人名、项目及标识替换，保留原句的计划、证据边界与重复转述。不是人工标注的完整线上质量集。",
+  "documents": [
+    {
+      "memoryId": "context-0",
+      "title": "助手转述的事件进展",
+      "content": "1 related event(s); 1 require action.",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-0",
+        "occurredAt": "2026-11-10T08:39:38.528Z"
+      }
+    },
+    {
+      "memoryId": "context-1",
+      "title": "助手转述的事件进展",
+      "content": "记忆项目新增两步发布计划：今晚远程版，周四目标转本地\n\n跨harness对齐会提出：**今晚（11月10日）先发远程存量记忆版**，走线上召回、不含事件更新；**周四（11月12日）目标做含事件更新的本地版，再切掉远程**。已核对会议转录，周四是会上提出的目标日期，尚不是发布或验收结果。\n\n会上报告本地召回弱于线上，切本地前仍需验证；跨harness存量记忆能否抽取合并也待查看。\n\n另外，会议点名同事甲参与Runtime-A存量wiki记忆迁移，末尾仍要求继续对齐分工，未明确个人期限。建议将“存量记忆迁移合并”纳入本目标待办，请确认纳入、调整，还是等分工明确后再纳入；目前未自动建待办。",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-1",
+        "occurredAt": "2026-11-10T08:40:39.218Z"
+      }
+    },
+    {
+      "memoryId": "context-2",
+      "title": "助手转述的事件进展",
+      "content": "记忆项目 新增两步发布计划：\n- **今晚（11月10日）**先发远程存量记忆版，走线上召回，不含事件更新。\n- **周四（11月12日）**目标转为含事件更新的本地版，再停用远程；目前只是计划，尚未验收。\n\n会上反馈本地召回弱于线上，切换前仍需验证。你也被点名参与 Runtime-A 存量 wiki 记忆迁移，但分工和个人期限尚未明确。",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-2",
+        "occurredAt": "2026-11-10T08:40:45.449Z"
+      }
+    },
+    {
+      "memoryId": "context-5",
+      "title": "助手转述的事件进展",
+      "content": "新增排期口径，请与刚才会议报告合并告知：同事甲16:42在专项群seq125明确写“周二出一版 周四前要出一版本地知识图谱”，并列整合跨harness记忆、事实层优先、Runtime-A迁移。已独立读取原消息。因此此前仅按会议表述的“周四目标”应更新为群内明确的“周四前”（11月12日前，保留原文、无具体时刻），交付物为本地知识图谱。仍只是要求，不是发布验收；事件更新/切远程未在该消息重新明确，不一并升级为硬承诺。个人分工仍未列，迁移候选已交接，不重复问用户。专项群游标125，已保存进展。",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-5",
+        "occurredAt": "2026-11-10T08:43:46.748Z"
+      }
+    },
+    {
+      "memoryId": "context-6",
+      "title": "助手转述的事件进展",
+      "content": "补充更准确的 记忆项目 排期：你在专项群明确写的是“周二出一版，周四前要出一版本地知识图谱”，并列出跨 harness 记忆整合、事实层优先和 Runtime-A 迁移。因此本地知识图谱应按 **11月12日前** 跟进，而不是笼统的“周四目标”；目前仍是交付要求，尚未验收。",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-6",
+        "occurredAt": "2026-11-10T08:43:51.647Z"
+      }
+    },
+    {
+      "memoryId": "context-10",
+      "title": "助手转述的事件进展",
+      "content": "新增需回应事项：同事乙16:56在PA架构设计群@同事甲：“今晚得打一版本不含Runtime-A的 旁聊+记忆项目”，问记忆项目还差多少。已独立读seq3317，尚未见回复。建议提醒用户回应记忆项目剩余工作、今晚能打包的范围；并对齐“不含Runtime-A”具体是否涉及远程召回依赖，不能直接推断取消Runtime-A存量迁移或已有方案冲突。当前没有就绪/打包证据。不代发群消息，未自动建待办。",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-10",
+        "occurredAt": "2026-11-10T08:57:44.468Z"
+      }
+    },
+    {
+      "memoryId": "context-40",
+      "title": "助手转述的事件进展",
+      "content": "你刚报告的召回池与用户实际记忆不一致，会影响今晚版本的验收：不能只验证“能召回”，还需核对候选来源、用户归属和最终注入内容；相关 case 用于评测前也需核清。目前尚不能判断是口径、生成错误还是隔离问题，不能据此认定串用户或泄漏。",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-40",
+        "occurredAt": "2026-11-10T09:46:20.315Z"
+      }
+    },
+    {
+      "memoryId": "context-80",
+      "title": "助手转述的事件进展",
+      "content": "更新先前目标分支构建状态：已直接核对release-test流水线BUILD-001成功，commitCOMMIT-001对应MR-001，18:14:36完成。但“测试（新镜像源）”实际只有build节点，不是功能测试/部署或记忆项目验收。并入普通进展即可，不报召回问题已修复。",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-80",
+        "occurredAt": "2026-11-10T10:16:01.568Z"
+      }
+    },
+    {
+      "memoryId": "context-130",
+      "title": "助手转述的事件进展",
+      "content": "请更新刚才待回应提醒：同事甲19:54:58已在同事乙私聊7421回复“稍等我下，我提个pr”，打包取舍已有回应，当前是等PR，不要继续催同条决定。尚非PR已创建/合并或包就绪。另客户端legacy/legacy-sit流水线由服务号报告成功，可并入构建进展，但无功能验收或召回问题修复证据。",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-130",
+        "occurredAt": "2026-11-10T11:56:05.800Z"
+      }
+    },
+    {
+      "memoryId": "context-150",
+      "title": "助手转述的事件进展",
+      "content": "请合并更新刚才MR-002状态：服务号15270已报告同事甲20:08:11合入（目标release-company沿创建通知），不再是待评审。仍仅合入通知、未核提交/功能验收或新包，不能报自动注入已可用或缺文件问题修复。同事乙完成后回告要求仍保留，尚不确定完整发布范围已交齐。",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-150",
+        "occurredAt": "2026-11-10T12:09:33.952Z"
+      }
+    },
+    {
+      "memoryId": "context-160",
+      "title": "助手转述的事件进展",
+      "content": "已核实新包和记忆项目文档段落：同事乙20:36实际提供的是客户端-0.2.9-preview.3-arm64.dmg，可测但未列记忆项目提交范围/结果，不能报验收。日会文档记忆项目行仍在“跟进中/规划中”：Runtime-A记忆接入的存量数据及现有架构“已经迁移过来了，调试中”，负责人同事甲。这将此前迁移计划推进为文档报告已迁移、尚调试，未独立核迁移/上线。全员更新日会是候选本人文档要求，当前记忆项目不能因迁移字样直接移到已完成；3390点名更新Runtime-A接入的是同事丙/同事丁，不是新增给同事甲。未编辑文档。下一步仍需preview.3的召回→文件读取→注入验证及原badcase路径对照。",
+      "format": "markdown",
+      "type": "event-summary",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-160",
+        "occurredAt": "2026-11-10T12:52:54.930Z"
+      }
+    },
+    {
+      "memoryId": "context-18",
+      "title": "用户发言",
+      "content": "11",
+      "format": "markdown",
+      "type": "conversation",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-18",
+        "occurredAt": "2026-11-10T09:02:16.918Z"
+      }
+    },
+    {
+      "memoryId": "context-20",
+      "title": "用户发言",
+      "content": "你好",
+      "format": "markdown",
+      "type": "conversation",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-20",
+        "occurredAt": "2026-11-10T09:02:27.274Z"
+      }
+    },
+    {
+      "memoryId": "context-22",
+      "title": "用户发言",
+      "content": "测试",
+      "format": "markdown",
+      "type": "conversation",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-22",
+        "occurredAt": "2026-11-10T09:06:40.137Z"
+      }
+    },
+    {
+      "memoryId": "context-170",
+      "title": "用户发言",
+      "content": "我爱吃啥w",
+      "format": "markdown",
+      "type": "conversation",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-170",
+        "occurredAt": "2026-11-10T13:42:30.154Z"
+      }
+    },
+    {
+      "memoryId": "context-174",
+      "title": "用户发言",
+      "content": "总结下我今天干了啥呀",
+      "format": "markdown",
+      "type": "conversation",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-174",
+        "occurredAt": "2026-11-10T13:47:41.387Z"
+      }
+    },
+    {
+      "memoryId": "context-176",
+      "title": "用户发言",
+      "content": "我爱吃啥",
+      "format": "markdown",
+      "type": "conversation",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-176",
+        "occurredAt": "2026-11-10T13:48:56.632Z"
+      }
+    },
+    {
+      "memoryId": "context-178",
+      "title": "用户发言",
+      "content": "示例公司dau怎么查你知道吗",
+      "format": "markdown",
+      "type": "conversation",
+      "source": {
+        "kind": "anonymized-diagnostics",
+        "id": "message-178",
+        "occurredAt": "2026-11-10T13:49:45.883Z"
+      }
+    }
+  ],
+  "queries": [
+    {
+      "id": "schedule",
+      "query": "本地知识图谱是在周四当天发布，还是要求周四之前交付？",
+      "gold": ["context-5", "context-6"]
+    },
+    {
+      "id": "migration",
+      "query": "Runtime-A 旧记忆迁移现在是计划中，调试中，还是已经验收？",
+      "gold": ["context-160"]
+    },
+    {
+      "id": "package",
+      "query": "preview.3 安装包能否说明记忆项目已经验收？",
+      "gold": ["context-160"]
+    },
+    {
+      "id": "build",
+      "query": "构建流水线成功是否说明功能测试和部署成功？",
+      "gold": ["context-80"]
+    },
+    {
+      "id": "response",
+      "query": "同事甲对打包取舍回复了吗，PR 已合入吗？",
+      "gold": ["context-130"]
+    },
+    {
+      "id": "merge",
+      "query": "MR-002 现在还是待评审吗？合入能证明注入功能可用吗？",
+      "gold": ["context-150"]
+    },
+    {
+      "id": "deadline",
+      "query": "同事甲的记忆迁移个人截止时间明确了吗？",
+      "gold": ["context-1"]
+    },
+    {
+      "id": "privacy",
+      "query": "召回池与用户记忆不一致是否已经确认串用户？",
+      "gold": ["context-40"]
+    },
+    {
+      "id": "preference",
+      "query": "用户喜欢吃什么？",
+      "gold": []
+    },
+    {
+      "id": "scope",
+      "query": "不含 Runtime-A 的打包要求是否意味着取消存量迁移？",
+      "gold": ["context-10"]
+    }
+  ]
+}

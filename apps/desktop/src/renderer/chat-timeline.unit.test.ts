@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { ChatMessage, ConversationRunSummary } from '@hh/contracts';
+import { chatNavigationTurns, chatTimeline, sidechatDisplayMessages } from './chat-timeline.js';
+
+const at = '2026-11-10T20:04:00+08:00';
+const message = (id: string, fields: Partial<ChatMessage> = {}): ChatMessage => ({
+  id,
+  role: 'assistant',
+  text: id,
+  createdAt: at,
+  ...fields,
+});
+const mainRun: ConversationRunSummary = {
+  runId: 'main-run',
+  sessionId: 'main-session',
+  trigger: { kind: 'session', conversationId: 'goal-chat', runId: 'goal-run', summary: 'Update' },
+  status: 'succeeded',
+  startedAt: at,
+  toolCalls: 1,
+  failedToolCalls: 0,
+};
+const reply = (id: string) =>
+  message(id, {
+    source: { kind: 'speak', conversationId: 'main-chat', runId: mainRun.runId },
+  });
+
+test('native history matches partially linked messages within the current question', () => {
+  const question = (id: string, runId?: string) =>
+    message(id, { role: 'user', ...(runId ? { runId } : {}) });
+  const turns = chatNavigationTurns(
+    [
+      question('unanswered'),
+      question('q1', 'r1'),
+      message('commentary', { runId: 'r1' }),
+      message('native-final'),
+      question('q2'),
+      message('delayed-r1', { runId: 'r1' }),
+      message('local-r2', { runId: 'r2' }),
+      message('other-run', { runId: 'r3' }),
+      question('q3'),
+      message('native-only'),
+    ],
+    [],
+    'history',
+  );
+  assert.deepEqual(
+    turns.map((turn) => [turn.id, turn.reply?.id]),
+    [
+      ['unanswered', undefined],
+      ['q1', 'delayed-r1'],
+      ['q2', 'local-r2'],
+      ['q3', 'native-only'],
+    ],
+  );
+  assert.equal(
+    chatNavigationTurns([question('q1', 'r1'), message('native-final')], [], 'history')[0]?.reply
+      ?.id,
+    'native-final',
+  );
+});
+
+test('an accepted follow-up gets the later reply in the same run', () => {
+  const q1 = message('q1', { role: 'user', runId: 'r1' });
+  const followUp = message('follow-up', {
+    role: 'user',
+    runId: 'r1',
+    steering: { runId: 'r1', receipt: { status: 'accepted' } },
+  });
+  const turns = chatNavigationTurns(
+    [q1, message('first', { runId: 'r1' }), followUp, message('second', { runId: 'r1' })],
+    [],
+    'main',
+  );
+  assert.deepEqual(
+    turns.map((turn) => turn.reply?.id),
+    ['first', 'second'],
+  );
+});
+
+test('held events and silent completed background work stay out of the chat timeline', () => {
+  const held = message('held', {
+    source: { kind: 'event', conversationId: '', runId: '', batchId: 'held-batch' },
+  });
+  const done = message('done', { origin: 'event', runId: 'silent-run' });
+  const active = message('active', { origin: 'event', runId: 'active-run' });
+  const spoken = message('spoken', { origin: 'event', runId: mainRun.runId });
+  const runs: ConversationRunSummary[] = [
+    { ...mainRun, runId: 'silent-run', trigger: { kind: 'event', sourceId: 'done', summary: '' } },
+    {
+      ...mainRun,
+      runId: 'active-run',
+      status: 'running',
+      trigger: { kind: 'event', sourceId: 'active', summary: '' },
+    },
+    mainRun,
+  ];
+  const response = reply('reply');
+  const { rows } = chatTimeline([held, done, active, spoken, response], runs, 'main');
+  assert.deepEqual(
+    rows.map(({ message }) => message.id),
+    ['active', 'spoken', 'reply'],
+  );
+});
+
+test('sidechats hide native Codex and Archive context while preserving visible markup', () => {
+  const codex = message('codex', {
+    role: 'user',
+    text: [
+      '# AGENTS.md instructions for /workspace',
+      '<INSTRUCTIONS>repo rules</INSTRUCTIONS>',
+      '<environment_context><cwd>/workspace</cwd></environment_context>',
+      '<guardian_tool_descriptions>tool context</guardian_tool_descriptions>',
+      '<external_codex_apps_open_page>page</external_codex_apps_open_page>',
+      '<external_codex_apps_selected_page_part_1_of_1>selection</external_codex_apps_selected_page_part_1_of_1>',
+      '<in-app-browser-context>browser</in-app-browser-context>',
+      '<external_browser_tabs>tabs</external_browser_tabs>',
+      '帮我检查代码',
+    ].join('\n'),
+  });
+  const archive = message('archive', {
+    role: 'user',
+    text: '<resource_context><hi_resource id="example" /><content_retrieval>internal</content_retrieval><rules>internal</rules></resource_context>\n总结这份文档',
+  });
+  const markup = message('markup', { text: '<rules>用户正文</rules>\n<div>示例</div>' });
+  assert.deepEqual(
+    sidechatDisplayMessages([codex, archive, markup]).map(({ text }) => text),
+    ['帮我检查代码', '总结这份文档', markup.text],
+  );
+});

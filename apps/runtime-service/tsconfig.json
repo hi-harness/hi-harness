@@ -1,0 +1,89 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "types": ["node"],
+    "allowJs": true,
+    "checkJs": true
+  },
+  "include": ["src/**/*.ts", "src/config-paths.js"],
+  "references": [
+    {
+      "path": "../../packages/gateway"
+    },
+    {
+      "path": "../../packages/storage"
+    },
+    {
+      "path": "../../packages/fs"
+    },
+    {
+      "path": "../../packages/contracts"
+    },
+    {
+      "path": "../../packages/events"
+    },
+    {
+      "path": "../../packages/channel-host"
+    },
+    {
+      "path": "../../packages/credentials"
+    },
+    {
+      "path": "../../packages/runtime"
+    },
+    {
+      "path": "../../packages/conversations"
+    },
+    {
+      "path": "../../packages/prompts"
+    },
+    {
+      "path": "../../packages/tools"
+    },
+    {
+      "path": "../../packages/goals"
+    },
+    {
+      "path": "../../packages/notifications"
+    },
+    {
+      "path": "../../packages/plugin-sdk"
+    },
+    {
+      "path": "../../packages/observability"
+    },
+    {
+      "path": "../../packages/identity"
+    },
+    {
+      "path": "../../packages/context"
+    },
+    {
+      "path": "../../packages/scheduler"
+    },
+    {
+      "path": "../../packages/skills"
+    },
+    {
+      "path": "../../packages/policy"
+    },
+    {
+      "path": "../../packages/diagnostics"
+    },
+    {
+      "path": "../../packages/memory"
+    },
+    {
+      "path": "../../packages/model-usage"
+    },
+    {
+      "path": "../../packages/execution"
+    },
+    {
+      "path": "../../packages/harness-adapter"
+    }
+  ]
+}

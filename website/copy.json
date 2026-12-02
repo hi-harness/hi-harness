@@ -1,0 +1,266 @@
+{
+  "description": {
+    "en": "Turn Codex, Pi, or OpenClaw into a personal agent that remembers decisions and follows up on your work.",
+    "zh": "让 Codex、Pi 或 OpenClaw 成为你的个人助手，记住已经定下的事，持续跟进工作。"
+  },
+  "pageTitle": {
+    "en": "hi harness — Your agent, already on it.",
+    "zh": "hi harness — 把推进交给小嗨，让工作回归创造。"
+  },
+  "skipDemo": {
+    "en": "Skip to the demo",
+    "zh": "跳到互动演示"
+  },
+  "homeLabel": {
+    "en": "hi harness home",
+    "zh": "hi harness 首页"
+  },
+  "mainNav": {
+    "en": "Main navigation",
+    "zh": "主导航"
+  },
+  "product": {
+    "en": "Product",
+    "zh": "产品"
+  },
+  "docs": {
+    "en": "Docs",
+    "zh": "文档"
+  },
+  "faq": {
+    "en": "FAQ",
+    "zh": "常见问题"
+  },
+  "heroFirst": {
+    "en": "Your agent,",
+    "zh": "把推进交给小嗨，"
+  },
+  "heroSecond": {
+    "en": "already on it.",
+    "zh": "让工作回归创造。"
+  },
+  "heroLead": {
+    "en": "Turn Codex, Pi, or OpenClaw into a personal agent that",
+    "zh": "把 Codex、Pi 或 OpenClaw 变成你的个人助手，"
+  },
+  "heroFollow": {
+    "en": "remembers the plan and follows up for you.",
+    "zh": "记住计划，帮你跟进下一步。"
+  },
+  "tryDemo": {
+    "en": "Try the demo",
+    "zh": "体验演示"
+  },
+  "explore": {
+    "en": "Interactive demo",
+    "zh": "互动演示"
+  },
+  "runtime": {
+    "en": "Runtime",
+    "zh": "运行时"
+  },
+  "features": {
+    "en": "What hi harness can do.",
+    "zh": "hi harness 能帮你做什么"
+  },
+  "zoomTrial": {
+    "en": "Enlarge image: Proactive follow-up",
+    "zh": "放大查看试用跟进示例"
+  },
+  "trialAlt": {
+    "en": "Friday trial meeting notes next to a shortlist of eight eligible people and four pending device checks.",
+    "zh": "周五试用的会议纪要旁是候选名单：8 人符合要求，另有 4 人待核对设备信息。"
+  },
+  "followTitle": {
+    "en": "Proactive follow-up.",
+    "zh": "主动跟进"
+  },
+  "followBody": {
+    "en": "A meeting decision becomes a trial shortlist, ready for review.",
+    "zh": "根据会议决定整理试用名单，等你确认后再继续。"
+  },
+  "zoomGoals": {
+    "en": "Enlarge image: Track goals over time",
+    "zh": "放大查看目标复盘示例"
+  },
+  "goalsAlt": {
+    "en": "A goal review plots adoption at 28%, 31%, 33% and 33% against a 40% target.",
+    "zh": "目标复盘图展示四次采用率：28%、31%、33%、33%，目标为 40%。"
+  },
+  "goalsTitle": {
+    "en": "Track goals over time.",
+    "zh": "持续跟踪目标"
+  },
+  "goalsBody": {
+    "en": "See which changes moved adoption closer to your goal.",
+    "zh": "从每次复盘中看出，哪些改动让采用率更接近目标。"
+  },
+  "zoomMemory": {
+    "en": "Enlarge image: An agent that knows you",
+    "zh": "放大查看工作记忆示例"
+  },
+  "memoryAlt": {
+    "en": "Two saved sources identify the survey tool and explain why the trial uses mock data.",
+    "zh": "两条已保存的来源记录了选用的问卷工具，以及这次试用只用模拟数据的原因。"
+  },
+  "memoryTitle": {
+    "en": "An agent that knows you.",
+    "zh": "记得之前的决定"
+  },
+  "memoryBody": {
+    "en": "Pick up a conversation with earlier decisions already in context.",
+    "zh": "换个会话继续聊，助手也能接上之前商量好的事。"
+  },
+  "zoomAlerts": {
+    "en": "Enlarge image: Only the alerts that matter",
+    "zh": "放大查看通知示例"
+  },
+  "alertsAlt": {
+    "en": "A 2:20 PM delivery risk calls for a decision. Two document updates wait for the 5:30 PM digest.",
+    "zh": "14:20 的交付风险需要决定。两份文档的更新留到了 17:30 的摘要。"
+  },
+  "alertsTitle": {
+    "en": "Only the alerts that matter.",
+    "zh": "重要的事及时提醒"
+  },
+  "alertsBody": {
+    "en": "Hear about delivery risks now. Read routine updates in one digest.",
+    "zh": "交付有风险时马上提醒，日常更新汇总成一份摘要。"
+  },
+  "zoomRuntime": {
+    "en": "Enlarge image: Connect your harness",
+    "zh": "放大查看运行时设置"
+  },
+  "runtimeAlt": {
+    "en": "Harness settings list Codex, Pi, and OpenClaw, with Codex selected.",
+    "zh": "运行时设置列出了 Codex、Pi 和 OpenClaw，当前选中 Codex。"
+  },
+  "runtimeTitle": {
+    "en": "Connect your harness.",
+    "zh": "接入你常用的运行时"
+  },
+  "runtimeBody": {
+    "en": "Keep the agent you use today and carry your progress across sessions.",
+    "zh": "继续用熟悉的助手，换个会话也能接着之前的进度。"
+  },
+  "zoomCompanion": {
+    "en": "Enlarge image: Your desktop companion",
+    "zh": "放大查看桌面伙伴"
+  },
+  "companionAlt": {
+    "en": "The desktop companion sits at a laptop next to a weekly review showing that adoption reached 33%.",
+    "zh": "小嗨坐在电脑前，旁边的每周目标复盘显示采用率达到 33%。"
+  },
+  "quietAlt": {
+    "en": "hi bot reclines in a chair with a bubble while updates are paused for one hour.",
+    "zh": "小嗨靠在椅子上托着气泡，桌面提醒已暂停一小时。"
+  },
+  "companionTitle": {
+    "en": "Your desktop companion.",
+    "zh": "桌面伙伴"
+  },
+  "companionBody": {
+    "en": "Check progress at a glance or pause updates for a quiet hour.",
+    "zh": "抬眼就能看到进展。想专心时，可以暂停提醒一小时。"
+  },
+  "closeImage": {
+    "en": "Close image",
+    "zh": "关闭大图"
+  },
+  "close": {
+    "en": "Close",
+    "zh": "关闭"
+  },
+  "faqFirst": {
+    "en": "Common",
+    "zh": "常见"
+  },
+  "faqSecond": {
+    "en": "questions.",
+    "zh": "问题"
+  },
+  "faqInstall": {
+    "en": "Do I need to install Codex first?",
+    "zh": "需要先安装 Codex 吗？"
+  },
+  "faqInstallAnswer": {
+    "en": "If you choose Codex as your harness, install it on your Mac and sign in before connecting it to hi harness.",
+    "zh": "如果选择 Codex 作为运行时，请先在 Mac 上安装并登录 Codex，再连接 hi harness。"
+  },
+  "faqStorage": {
+    "en": "Where does hi harness store my data?",
+    "zh": "hi harness 将数据存在哪里？"
+  },
+  "faqStorageAnswer": {
+    "en": "The personal edition keeps conversations, goals and memories on your computer. Task execution depends on the harness you connect.",
+    "zh": "个人版将会话、目标和记忆保存在你的电脑上。任务会由你连接的运行时执行。"
+  },
+  "faqMemory": {
+    "en": "What can hi harness remember?",
+    "zh": "hi harness 能记住什么？"
+  },
+  "faqMemoryAnswer": {
+    "en": "It can use decisions and preferences from the sources you authorize, including direct messages, group chats, document comments, meeting notes, calendars and approvals. That context carries into your next conversation.",
+    "zh": "它可以从你授权的私聊、群聊、文档评论、会议纪要、日历和审批记录中记住决定和偏好，下次对话时接着用。"
+  },
+  "faqStart": {
+    "en": "How do I start a follow-up?",
+    "zh": "怎样开始一次跟进？"
+  },
+  "faqStartAnswer": {
+    "en": "Give hi harness a goal, the sources to watch and a time to check in. For example, “Track Friday’s trial and tell me when the shortlist is ready.”",
+    "zh": "告诉 hi harness 目标、要关注的来源和检查时间。例如：“帮我跟进周五的试用安排，候选名单准备好时告诉我。”"
+  },
+  "faqNotify": {
+    "en": "When will hi harness notify me?",
+    "zh": "hi harness 什么时候会提醒我？"
+  },
+  "faqNotifyAnswer": {
+    "en": "Delivery risks and decisions can trigger an immediate alert. Routine updates can wait for a digest. You choose what matters and when to hear about it.",
+    "zh": "交付风险和需要你决定的事可以即时提醒，日常更新可以留到摘要。你可以决定关注什么，以及什么时候接收提醒。"
+  },
+  "faqWindow": {
+    "en": "Can I close the main window?",
+    "zh": "可以关闭主窗口吗？"
+  },
+  "faqWindowAnswer": {
+    "en": "Yes. The desktop companion can stay active while the client service runs. Follow-up needs a network connection and access to the relevant sources. Quitting the app or putting your Mac to sleep can interrupt it.",
+    "zh": "可以。客户端服务运行时，桌面伙伴可以继续工作。跟进需要网络连接和相应来源的访问权限；退出应用或让 Mac 休眠可能会中断跟进。"
+  },
+  "downloadTitle": {
+    "en": "Give hi harness its first follow-up.",
+    "zh": "交给 hi harness 第一件要跟进的事"
+  },
+  "downloadLead": {
+    "en": "Start with one thing you want to keep an eye on.",
+    "zh": "从你最近想持续关注的一件事开始。"
+  },
+  "download": {
+    "en": "Download for macOS",
+    "zh": "下载 macOS 版"
+  },
+  "platform": {
+    "en": "macOS / Apple silicon",
+    "zh": "macOS / Apple 芯片"
+  },
+  "footerMotto": {
+    "en": "Make room for creative work.",
+    "zh": "把推进交给小嗨，让工作回归创造。"
+  },
+  "community": {
+    "en": "Resources & community",
+    "zh": "资源与社区"
+  },
+  "pendingHint": {
+    "en": "coming soon...",
+    "zh": "即将开放"
+  },
+  "quiet": {
+    "en": "Quiet for one hour",
+    "zh": "安静一小时"
+  },
+  "resume": {
+    "en": "Resume updates",
+    "zh": "恢复提醒"
+  }
+}

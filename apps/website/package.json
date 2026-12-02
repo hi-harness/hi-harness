@@ -1,0 +1,23 @@
+{
+  "name": "@hh/website",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build && node ../../scripts/build/website.mjs",
+    "typecheck": "tsc --build --pretty false"
+  },
+  "dependencies": {
+    "@hh/client-sdk": "workspace:*",
+    "@hh/contracts": "workspace:*"
+  }
+}

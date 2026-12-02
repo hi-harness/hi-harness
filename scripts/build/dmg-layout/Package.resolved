@@ -1,0 +1,15 @@
+{
+  "originHash" : "60803ccca945a6de9d0a6c034b026d6390d1280486554940925805a53c24eb0e",
+  "pins" : [
+    {
+      "identity" : "dsstore",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/sindresorhus/DSStore.git",
+      "state" : {
+        "revision" : "c6a9d28a8fc60b4eba0cfc667111e8d4c7cda356",
+        "version" : "1.1.0"
+      }
+    }
+  ],
+  "version" : 3
+}

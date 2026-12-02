@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="utf-8" />
+  <title>hi harness 宠物预览</title>
+  <style>
+    body {
+      font: 16px system-ui;
+      padding: 20px;
+    }
+    label,
+    button {
+      margin: 5px;
+    }
+    canvas {
+      display: block;
+      max-width: 100%;
+      background: #eee;
+      margin-top: 16px;
+    }
+  </style>
+  <h1 id="name"></h1>
+  <p id="description"></p>
+  <label
+    >语言
+    <select id="language"></select
+  ></label>
+  <label
+    >动作
+    <select id="action"></select
+  ></label>
+  <label
+    >候选
+    <select id="variant"></select
+  ></label>
+  <label id="lookLabel"
+    >注视
+    <select id="look"></select
+  ></label>
+  <label
+    >缩放
+    <select id="scale">
+      <option value=".25">25%</option>
+      <option value="1" selected>100%</option>
+      <option value="2.5">250%</option>
+      <option value="5">500%</option>
+    </select></label
+  >
+  <button id="pause">暂停</button
+  ><button id="step">下一帧</button
+  ><button id="bg">切换背景</button>
+  <canvas id="view"></canvas>
+  <p id="status" role="status"></p>
+  <script type="application/json" id="bundle">
+    {}
+  </script>
+  <script>
+    const { manifest: m, media } = JSON.parse(document.getElementById('bundle').textContent);
+    const p = m.pet;
+    const el = (id) => document.getElementById(id);
+    const action = el('action'),
+      variant = el('variant'),
+      look = el('look'),
+      language = el('language');
+    const add = (select, text, value) => select.add(new Option(text, value));
+    const grids = new Map([p, ...(p.sheets || [])].map((grid) => [grid.atlas, grid]));
+    const translations = (m.localization ? m.localization.translations : m.translations) || {};
+    add(language, '默认', '');
+    for (const tag of Object.keys(translations)) add(language, tag, tag);
+    for (const tag of navigator.languages || [navigator.language]) {
+      let candidate = tag.toLowerCase();
+      while (candidate) {
+        const match = Object.keys(translations).find((key) => key.toLowerCase() === candidate);
+        if (match) {
+          language.value = match;
+          break;
+        }
+        candidate = candidate.includes('-') ? candidate.slice(0, candidate.lastIndexOf('-')) : '';
+      }
+      if (language.value) break;
+    }
+    function labels() {
+      const localized = translations[language.value];
+      el('name').textContent = localized?.name?.trim() || m.name;
+      el('description').textContent = localized?.description?.trim() || m.description || '';
+    }
+    language.onchange = labels;
+    labels();
+    for (const name of Object.keys(p.clips)) add(action, name, name);
+    add(look, '播放动作', '');
+    for (const [index, frame] of (p.lookDirections || []).entries())
+      add(look, index * 22.5 + '°', frame);
+    el('lookLabel').hidden = !p.lookDirections;
+    const cache = new Map(),
+      chosen = new Map();
+    let clip,
+      selectedIndex,
+      start,
+      paused = false,
+      elapsed = 0,
+      dark = false;
+    function choose() {
+      const motion = p.clips[action.value],
+        candidates = [motion, ...(motion.variants || [])];
+      const now = performance.now();
+      let index = variant.value === 'auto' ? (motion.selection ?? 0) : Number(variant.value);
+      if (index === 'random') {
+        let last = chosen.get(action.value);
+        if (!last || now - last.time >= 300000) {
+          last = { time: now, index: Math.floor(Math.random() * candidates.length) };
+          chosen.set(action.value, last);
+        }
+        index = last.index;
+      }
+      selectedIndex = index;
+      clip = candidates[index];
+      start = now;
+      elapsed = 0;
+      look.value = '';
+    }
+    function selectAction() {
+      variant.replaceChildren();
+      add(variant, '按配置', 'auto');
+      const motion = p.clips[action.value];
+      for (const [i, c] of [motion, ...(motion.variants || [])].entries())
+        add(variant, i + ' · ' + (c.atlas || p.atlas), i);
+      choose();
+    }
+    action.onchange = selectAction;
+    variant.onchange = choose;
+    selectAction();
+    function position(now) {
+      let t = (paused ? elapsed : now - start) % clip.durationsMs.reduce((a, b) => a + b, 0);
+      let i = 0;
+      while (i < clip.frames.length - 1 && t >= clip.durationsMs[i]) t -= clip.durationsMs[i++];
+      return i;
+    }
+    el('pause').onclick = () => {
+      const now = performance.now();
+      if (paused) start = now - elapsed;
+      else elapsed = now - start;
+      paused = !paused;
+      el('pause').textContent = paused ? '播放' : '暂停';
+    };
+    el('step').onclick = () => {
+      const next = (position(performance.now()) + 1) % clip.frames.length;
+      elapsed = clip.durationsMs.slice(0, next).reduce((a, b) => a + b, 0);
+      paused = true;
+      el('pause').textContent = '播放';
+      look.value = '';
+    };
+    el('bg').onclick = () => {
+      dark = !dark;
+      el('view').style.background = dark ? '#222' : '#eee';
+    };
+    function draw(now) {
+      const gazing = look.value !== '',
+        path = gazing ? p.atlas : clip.atlas || p.atlas;
+      const frame = gazing ? Number(look.value) : clip.frames[position(now)];
+      const source = media[path],
+        gif = Array.isArray(source),
+        url = gif ? source[frame] : source;
+      if (!cache.has(url)) {
+        const img = new Image();
+        img.src = url;
+        cache.set(url, img);
+      }
+      const img = cache.get(url),
+        grid = grids.get(path),
+        canvas = el('view'),
+        ctx = canvas.getContext('2d');
+      const w = p.frameWidth,
+        h = p.frameHeight,
+        scale = Number(el('scale').value);
+      const width = Math.max(1, Math.round(w * scale)),
+        height = Math.max(1, Math.round(h * scale));
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (img.complete && img.naturalWidth)
+        ctx.drawImage(
+          img,
+          gif ? 0 : (frame % grid.columns) * w,
+          gif ? 0 : Math.floor(frame / grid.columns) * h,
+          w,
+          h,
+          0,
+          0,
+          canvas.width,
+          canvas.height,
+        );
+      el('status').textContent = path + ' · 候选 ' + selectedIndex + ' · 帧 ' + frame;
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+  </script>
+</html>

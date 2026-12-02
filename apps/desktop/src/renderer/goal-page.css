@@ -1,0 +1,329 @@
+.page.goal-page {
+  width: min(840px, calc(100% - 32px));
+  overflow-y: auto;
+}
+.goal-page-content {
+  width: min(100%, 800px);
+  margin: 16px auto;
+  padding: 0 clamp(8px, 3vw, 28px) 52px;
+}
+.goal-page-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+.goal-page .goal-page-heading h1 {
+  margin: 0;
+  font-size: 28px;
+}
+.goal-page-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.goal-page-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 2px 0;
+}
+.goal-page-row {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 12px;
+  min-width: 0;
+  text-align: left;
+  border-radius: 16px;
+}
+.goal-page-row:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
+}
+.goal-page-row:is(:hover, :focus-visible) strong {
+  color: var(--blue);
+}
+.goal-more:hover,
+.goal-action-list button:hover {
+  background: var(--hover);
+}
+.goal-page-icon {
+  flex: 0 0 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  background: var(--hover);
+  color: #637582;
+}
+.goal-page-icon svg,
+.goal-chat-link svg {
+  width: 18px;
+  height: 18px;
+}
+.goal-page-copy {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.goal-page-copy strong,
+.goal-page-copy > span {
+  overflow-wrap: anywhere;
+}
+.goal-page-copy > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  line-height: 1.65;
+}
+.goal-page-copy strong {
+  font-size: 15px;
+}
+.goal-page-copy > span,
+.goal-page-row small,
+.goal-page-group summary span {
+  color: var(--muted);
+  font-size: 13px;
+}
+.goal-page-group {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.goal-page-group summary {
+  padding: 14px 0;
+  cursor: pointer;
+}
+.goal-actions {
+  position: relative;
+  flex-shrink: 0;
+}
+.goal-more {
+  padding: 0;
+  font-size: 21px;
+  color: var(--muted);
+}
+.goal-action-list {
+  position: absolute;
+  z-index: 4;
+  top: calc(100% + 4px);
+  right: 0;
+  width: max-content;
+  padding: 4px;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+}
+.goal-action-list button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 6px;
+}
+.goal-danger {
+  color: #b84141;
+}
+
+.prd-dialog.drawer {
+  position: fixed;
+  inset: 0;
+  width: min(564px, calc(100vw - 32px));
+  height: fit-content;
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--white);
+  box-shadow: 0 14px 60px var(--shadow-soft);
+  overflow-y: auto;
+}
+.prd-dialog.drawer::backdrop {
+  background: rgb(29 33 39 / 18%);
+}
+.prd-dialog > .detail-panel {
+  padding: 28px clamp(20px, 5vw, 30px) 24px;
+}
+.prd-dialog .detail-head {
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0 0 10px;
+}
+.prd-dialog .detail-head > span {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 20px;
+  font-weight: 650;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.prd-dialog .detail-head-actions {
+  flex-shrink: 0;
+}
+.goal-form-dialog.drawer {
+  width: min(500px, calc(100vw - 32px));
+}
+.goal-detail-dialog.drawer {
+  min-height: min(428px, calc(100dvh - 32px));
+}
+.goal-modal-description {
+  color: var(--muted);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0 0 20px;
+}
+.goal-modal-continue {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 16px;
+  margin: 0 0 22px;
+  background: var(--hover);
+  color: #5661ce;
+  border-radius: 12px;
+  text-align: left;
+}
+.goal-modal-continue:hover {
+  background: var(--subtle);
+}
+.goal-modal-continue span {
+  flex: 1;
+}
+.goal-modal-continue svg {
+  width: 18px;
+  height: 18px;
+}
+.goal-modal-continue svg:last-child {
+  width: 16px;
+  height: 16px;
+  transform: rotate(-90deg);
+}
+.goal-timeline-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 18px;
+}
+.goal-detail-dialog .goal-timeline-heading h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.goal-timeline-heading > span,
+.goal-timeline time {
+  color: var(--muted);
+  font-size: 12px;
+}
+.goal-timeline {
+  margin: 0 0 4px 5px;
+  padding: 0;
+  list-style: none;
+}
+.goal-timeline li {
+  position: relative;
+  border-left: 1px solid var(--line);
+  padding: 0 0 24px 20px;
+}
+.goal-timeline li::before {
+  content: '';
+  position: absolute;
+  top: 5px;
+  left: -4px;
+  width: 7px;
+  height: 7px;
+  background: #a3afbd;
+  border-radius: 50%;
+}
+.goal-timeline time {
+  display: block;
+  margin-bottom: 8px;
+}
+.goal-timeline button {
+  display: block;
+  width: 100%;
+  padding: 0;
+  text-align: left;
+}
+.goal-timeline strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.goal-timeline p {
+  margin: 7px 0 0;
+  color: var(--muted);
+  line-height: 1.7;
+  font-size: 14px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.goal-starters {
+  margin-top: 40px;
+}
+.goal-starters h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 550;
+  color: var(--muted);
+}
+.goal-starters .idea-row > strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.goal-create-form {
+  display: grid;
+  gap: 18px;
+}
+.goal-create-form label {
+  display: grid;
+  gap: 8px;
+  font-weight: 500;
+}
+.goal-create-form input,
+.goal-create-form textarea {
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  color: var(--ink);
+  font: inherit;
+}
+.goal-create-form textarea {
+  resize: vertical;
+}
+.goal-create-form footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.goal-chat-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: center;
+  margin-bottom: 12px;
+  max-width: 100%;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 13px;
+}
+.goal-chat-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.goal-chat-link small {
+  flex-shrink: 0;
+  color: var(--muted);
+}

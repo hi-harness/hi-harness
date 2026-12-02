@@ -1,0 +1,77 @@
+{
+  "contractVersion": 1,
+  "description": "经典 hi harness 伙伴，支持眨眼、招手、任务状态、拖动和鼠标注视。",
+  "id": "pet-classic",
+  "implementation": "implemented",
+  "kind": "pet",
+  "name": "hi harness 经典",
+  "localization": {
+    "defaultLocale": "zh-CN",
+    "translations": {
+      "en": {
+        "name": "hi harness Classic",
+        "description": "The classic hi harness companion blinks, waves, reacts to tasks, and follows your pointer. You can also drag it around."
+      }
+    }
+  },
+  "pet": {
+    "atlas": "assets/spritesheet.png",
+    "clips": {
+      "dragLeft": {
+        "durationsMs": [60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60],
+        "frames": [96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111]
+      },
+      "dragRight": {
+        "durationsMs": [60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60, 60],
+        "frames": [112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127]
+      },
+      "failed": {
+        "durationsMs": [
+          100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100
+        ],
+        "frames": [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63]
+      },
+      "greet": {
+        "durationsMs": [
+          125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125
+        ],
+        "frames": [80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95]
+      },
+      "idle": {
+        "durationsMs": [
+          200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200
+        ],
+        "frames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+      },
+      "review": {
+        "durationsMs": [
+          100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100
+        ],
+        "frames": [64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79]
+      },
+      "waiting": {
+        "durationsMs": [
+          150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150, 150
+        ],
+        "frames": [32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47]
+      },
+      "working": {
+        "durationsMs": [
+          125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125, 125
+        ],
+        "frames": [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
+      }
+    },
+    "columns": 8,
+    "frameHeight": 192,
+    "frameWidth": 192,
+    "lookDirections": [
+      128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143
+    ],
+    "posterFrame": 0,
+    "renderer": "sprite-sheet",
+    "rows": 18,
+    "schemaVersion": 1
+  },
+  "version": "1.1.1"
+}

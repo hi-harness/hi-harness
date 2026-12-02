@@ -1,0 +1,36 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "types": ["node"]
+  },
+  "include": ["src/**/*.ts"],
+  "references": [
+    {
+      "path": "../contracts"
+    },
+    {
+      "path": "../harness-adapter"
+    },
+    {
+      "path": "../plugin-sdk"
+    },
+    {
+      "path": "../policy"
+    },
+    {
+      "path": "../storage"
+    },
+    {
+      "path": "../credentials"
+    },
+    {
+      "path": "../model-usage"
+    },
+    {
+      "path": "../observability"
+    }
+  ]
+}

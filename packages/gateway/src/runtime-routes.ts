@@ -1,0 +1,1181 @@
+import {
+  cardResponseSchema,
+  TaskConfirmationReplySchema,
+  MessageReferencesSchema,
+  SessionReferenceListSchema,
+  SessionReferenceProjectsSchema,
+  SessionReferencePrepareSchema,
+} from '@hh/contracts';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import {
+  isRuntimeKind,
+  ChannelError,
+  SidechatCommandSchema,
+  MessageQuoteInputSchema,
+  MessageEventReferenceSchema,
+  type JsonValue,
+  type RequestContext,
+  type Task,
+} from '@hh/contracts';
+import type { GatewayServices } from './ports.js';
+import type { GatewayRequest } from './nest-context.js';
+export async function routeRuntime(
+  services: GatewayServices,
+  context: RequestContext,
+  url: URL,
+  request: GatewayRequest,
+  response: ServerResponse,
+  body: (r: IncomingMessage) => Promise<JsonValue>,
+): Promise<boolean> {
+  const send = (value: unknown) => {
+    response.writeHead(200);
+    response.end(JSON.stringify(value));
+  };
+  const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  const input = async () => {
+    const v = await body(request);
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ChannelError('invalid_input');
+    return v as Record<string, JsonValue>;
+  };
+  if (url.pathname === '/v1/goal-updates' && request.method === 'GET' && services.updates) {
+    send(await services.updates.list(context, url.searchParams.get('cursor') ?? undefined));
+    return true;
+  }
+  const text = (v: JsonValue | undefined) => {
+    if (typeof v !== 'string' || !v.trim()) throw new ChannelError('invalid_input');
+    return v;
+  };
+  if (services.sessionReferences && parts[0] === 'v1' && parts[1] === 'references') {
+    if (parts.length === 3 && request.method === 'GET') {
+      send(await services.sessionReferences.preview(context, parts[2]!));
+      return true;
+    }
+    if (parts.length === 2 && request.method === 'GET') {
+      send(await services.sessionReferences.sources(context));
+      return true;
+    }
+    if (
+      parts.length === 3 &&
+      request.method === 'POST' &&
+      ['list', 'prepare', 'projects'].includes(parts[2]!)
+    ) {
+      if (parts[2] === 'list') {
+        const value = SessionReferenceListSchema.safeParse(await input());
+        if (!value.success) throw new ChannelError('invalid_input');
+        send(
+          await services.sessionReferences.list(context, {
+            sourceId: value.data.sourceId,
+            ...(value.data.query === undefined ? {} : { query: value.data.query }),
+            ...(value.data.cursor === undefined ? {} : { cursor: value.data.cursor }),
+          }),
+        );
+      } else if (parts[2] === 'projects') {
+        const value = SessionReferenceProjectsSchema.safeParse(await input());
+        if (!value.success) throw new ChannelError('invalid_input');
+        send(await services.sessionReferences.projects(context, value.data));
+      } else {
+        const value = SessionReferencePrepareSchema.safeParse(await input());
+        if (!value.success) throw new ChannelError('invalid_input');
+        send(
+          await services.sessionReferences.prepare(context, {
+            sourceId: value.data.sourceId,
+            ...(value.data.id === undefined ? {} : { id: value.data.id }),
+            ...(value.data.url === undefined ? {} : { url: value.data.url }),
+          }),
+        );
+      }
+      return true;
+    }
+  }
+  if (services.decisions && parts[0] === 'v1' && parts[1] === 'decision-settings') {
+    if (parts.length === 2 && request.method === 'GET') {
+      send(await services.decisions.get(context));
+      return true;
+    }
+    if (parts.length === 3 && parts[2] === 'providers' && request.method === 'GET') {
+      send(await services.decisions.providers(context));
+      return true;
+    }
+    if (parts.length === 3 && parts[2] === 'ollama-models' && request.method === 'POST') {
+      const value = await input();
+      send(await services.decisions.ollamaModels(context, text(value.endpoint)));
+      return true;
+    }
+    if (
+      request.method === 'POST' &&
+      (parts.length === 2 || (parts.length === 3 && parts[2] === 'test'))
+    ) {
+      const value =
+        (await input()) as unknown as import('@hh/contracts').SaveDecisionModelConfiguration;
+      send(
+        await (parts.length === 2
+          ? services.decisions.save(context, value)
+          : services.decisions.test(context, value)),
+      );
+      return true;
+    }
+  }
+  if (services.models && parts[0] === 'v1' && parts[1] === 'model-configurations') {
+    if (parts.length === 3 && request.method === 'POST') {
+      if (parts[2] === 'discover-gpt') {
+        send(
+          await services.models.discoverGptModels(
+            context,
+            (await input()) as unknown as import('@hh/contracts').GptImportCredential,
+          ),
+        );
+        return true;
+      }
+      if (parts[2] === 'import-gpt') {
+        send(
+          await services.models.importGptModels(
+            context,
+            (await input()) as unknown as Parameters<typeof services.models.importGptModels>[1],
+          ),
+        );
+        return true;
+      }
+    }
+    if (parts.length === 2 && request.method === 'GET') {
+      send(await services.models.list(context));
+      return true;
+    }
+    if (parts.length === 2 && request.method === 'POST') {
+      send(
+        await services.models.save(
+          context,
+          (await input()) as unknown as import('@hh/contracts').SaveRuntimeModelConfiguration,
+        ),
+      );
+      return true;
+    }
+    if (parts.length === 4 && parts[3] === 'delete' && request.method === 'POST') {
+      const value = await input();
+      if (
+        Object.keys(value).some((k) => k !== 'expectedRevision') ||
+        typeof value.expectedRevision !== 'number' ||
+        !Number.isSafeInteger(value.expectedRevision) ||
+        value.expectedRevision < 1
+      )
+        throw new ChannelError('invalid_input');
+      await services.models.remove(context, text(parts[2]), value.expectedRevision);
+      send({ status: 'deleted' });
+      return true;
+    }
+  }
+  if (
+    services.models &&
+    parts[0] === 'v1' &&
+    parts[1] === 'model-providers' &&
+    request.method === 'GET'
+  ) {
+    if (parts.length === 2) {
+      send(await services.models.providers(context));
+      return true;
+    }
+    if (parts.length === 4 && parts[3] === 'models') {
+      send(await services.models.providerModels(context, text(parts[2])));
+      return true;
+    }
+  }
+  if (
+    services.runtimes &&
+    parts[0] === 'v1' &&
+    parts[1] === 'computer-use' &&
+    parts[2] === 'apps'
+  ) {
+    if (parts.length === 3 && request.method === 'GET') {
+      send(await services.runtimes.computerUseApps(context));
+      return true;
+    }
+    if (parts.length === 5 && parts[4] === 'revoke' && request.method === 'POST') {
+      await services.runtimes.revokeComputerUseApp(context, text(parts[3]));
+      send({ status: 'revoked' });
+      return true;
+    }
+  }
+  if (services.runtimes && url.pathname === '/v1/runtime-hook' && request.method === 'POST') {
+    const v = await input();
+    const names = ['session.after', 'run.before', 'run.after', 'tool.before', 'tool.after'];
+    if (
+      v.origin !== 'native-plugin' ||
+      !names.includes(text(v.name)) ||
+      text(v.sessionId).length > 200 ||
+      (v.tool !== undefined && typeof v.tool !== 'string')
+    )
+      throw new ChannelError('invalid_input');
+    await services.runtimes.recordNativeHook(context, {
+      origin: 'native-plugin',
+      name: v.name as 'run.before',
+      sessionId: text(v.sessionId),
+      ...(typeof v.tool === 'string' ? { tool: v.tool } : {}),
+    });
+    send({ status: 'recorded' });
+    return true;
+  }
+  if (services.memory && parts[0] === 'v1' && parts[1] === 'memory' && parts.length === 3) {
+    const file = parts[2];
+    if (file !== 'agent' && file !== 'user') throw new ChannelError('invalid_input');
+    if (request.method === 'GET') {
+      send({ file, ...(await services.memory.read(context, file)) });
+      return true;
+    }
+    if (request.method === 'POST') {
+      const v = await input();
+      if (
+        typeof v.text !== 'string' ||
+        v.text.length > 8000 ||
+        (v.expectedText !== undefined &&
+          (typeof v.expectedText !== 'string' || v.expectedText.length > 8000))
+      )
+        throw new ChannelError('invalid_input');
+      await services.memory.write(context, file, v.text, v.expectedText);
+      send({ file, ...(await services.memory.read(context, file)) });
+      return true;
+    }
+  }
+  if (services.memoryWiki && parts[0] === 'v1' && parts[1] === 'memory-documents') {
+    const wiki = services.memoryWiki;
+    const types = ['observation', 'experience', 'reflection', 'user'] as const;
+    const certainties = ['reported', 'confirmed', 'inferred'] as const;
+    const scopes = ['user', 'workspace', 'session'] as const;
+    const oneOf = <T extends string>(value: JsonValue | undefined, allowed: readonly T[]): T => {
+      if (typeof value !== 'string' || !allowed.includes(value as T))
+        throw new ChannelError('invalid_input');
+      return value as T;
+    };
+    const bounded = (value: JsonValue | undefined, max: number) => {
+      const result = text(value);
+      if (result.length > max) throw new ChannelError('invalid_input');
+      return result;
+    };
+    const limit = (value: string | null, fallback: number) => {
+      const result = Number(value ?? fallback);
+      if (!Number.isSafeInteger(result) || result < 1 || result > 200)
+        throw new ChannelError('invalid_input');
+      return result;
+    };
+    const revision = (value: Record<string, JsonValue>) => {
+      if (value.expectedRevision === null) return null;
+      if (
+        typeof value.expectedRevision !== 'number' ||
+        !Number.isSafeInteger(value.expectedRevision) ||
+        value.expectedRevision < 1
+      )
+        throw new ChannelError('invalid_input');
+      return value.expectedRevision;
+    };
+    const manual = (value: Record<string, JsonValue>) => {
+      if (
+        Object.keys(value).some(
+          (k) =>
+            !['type', 'title', 'content', 'certainty', 'applicability', 'uncertainty'].includes(k),
+        )
+      )
+        throw new ChannelError('invalid_input');
+      return {
+        type: oneOf(value.type, types),
+        title: bounded(value.title, 300),
+        content: bounded(value.content, 12000),
+        ...(value.certainty !== undefined
+          ? { certainty: oneOf(value.certainty, certainties) }
+          : {}),
+        ...(value.applicability !== undefined
+          ? { applicability: oneOf(value.applicability, scopes) }
+          : {}),
+        ...(value.uncertainty !== undefined
+          ? {
+              uncertainty: value.uncertainty === null ? null : bounded(value.uncertainty, 2000),
+            }
+          : {}),
+      };
+    };
+    if (parts.length === 2 && request.method === 'GET') {
+      const cursor = url.searchParams.get('cursor');
+      const query = url.searchParams.get('text') ?? undefined;
+      const type = url.searchParams.get('type');
+      const page = await wiki.list(context, {
+        limit: limit(url.searchParams.get('limit'), 50),
+        ...(cursor ? { cursor } : {}),
+        ...(query ? { text: query } : {}),
+        ...(type ? { type: oneOf(type, types) } : {}),
+      });
+      if (url.searchParams.get('view') === 'cards') {
+        send({
+          ...page,
+          items: page.items.map(
+            ({
+              memoryId,
+              title,
+              type,
+              certainty,
+              applicability,
+              review,
+              createdAt,
+              content,
+              importance,
+            }) => ({
+              memoryId,
+              title,
+              type,
+              certainty,
+              applicability,
+              ...(review ? { review } : {}),
+              createdAt,
+              content: [...content].slice(0, 240).join(''),
+              ...(importance ? { importance: { value: importance.value } } : {}),
+            }),
+          ),
+        });
+      } else send(page);
+      return true;
+    }
+    if (parts.length === 2 && request.method === 'POST') {
+      const value = await input();
+      send(await wiki.create(context, manual(value)));
+      return true;
+    }
+    if (parts.length === 3 && parts[2] === 'similar' && request.method === 'GET') {
+      const query = url.searchParams.get('text');
+      if (!query) throw new ChannelError('invalid_input');
+      const type = url.searchParams.get('type');
+      send({
+        items: await wiki.similar(
+          context,
+          query,
+          limit(url.searchParams.get('limit'), 20),
+          type ? oneOf(type, types) : undefined,
+        ),
+      });
+      return true;
+    }
+    if (parts.length === 3 && parts[2] === 'generation-config') {
+      if (request.method === 'GET') {
+        send(await wiki.generationConfig(context));
+        return true;
+      }
+      if (request.method === 'POST') {
+        send(await wiki.setGenerationConfig(context, await input()));
+        return true;
+      }
+    }
+    if (parts.length === 3 && request.method === 'GET') {
+      send(await wiki.get(context, text(parts[2])));
+      return true;
+    }
+    if (parts.length === 4 && request.method === 'POST') {
+      const id = text(parts[2]);
+      const value = await input();
+      const expectedRevision = revision(value);
+      if (parts[3] === 'update') {
+        if (
+          Object.keys(value).some(
+            (k) =>
+              ![
+                'expectedRevision',
+                'title',
+                'content',
+                'certainty',
+                'applicability',
+                'uncertainty',
+              ].includes(k),
+          )
+        )
+          throw new ChannelError('invalid_input');
+        send(
+          await wiki.update(context, id, expectedRevision, {
+            ...(value.title !== undefined ? { title: bounded(value.title, 300) } : {}),
+            ...(value.content !== undefined ? { content: bounded(value.content, 12000) } : {}),
+            ...(value.certainty !== undefined
+              ? { certainty: oneOf(value.certainty, certainties) }
+              : {}),
+            ...(value.applicability !== undefined
+              ? { applicability: oneOf(value.applicability, scopes) }
+              : {}),
+            ...(value.uncertainty !== undefined
+              ? {
+                  uncertainty: value.uncertainty === null ? null : bounded(value.uncertainty, 2000),
+                }
+              : {}),
+          }),
+        );
+        return true;
+      }
+      if (parts[3] === 'delete') {
+        if (Object.keys(value).some((k) => k !== 'expectedRevision'))
+          throw new ChannelError('invalid_input');
+        await wiki.remove(context, id, expectedRevision);
+        send({ status: 'deleted' });
+        return true;
+      }
+    }
+  }
+  if (services.skills && parts[0] === 'v1' && parts[1] === 'skills') {
+    const skills = services.skills;
+    if (parts.length === 2 && request.method === 'GET') {
+      send({ items: await skills.list(context) });
+      return true;
+    }
+    if (
+      parts.length === 3 &&
+      request.method === 'POST' &&
+      skills.syncedSource &&
+      parts[2] === skills.syncedSource.id + '-sync'
+    ) {
+      send(await skills.syncedSource.sync(context));
+      return true;
+    }
+    if (parts.length === 2 && request.method === 'POST') {
+      const files = (await input()).files;
+      if (
+        !Array.isArray(files) ||
+        files.length === 0 ||
+        files.length > 200 ||
+        files.some(
+          (file) =>
+            !file ||
+            typeof file !== 'object' ||
+            Array.isArray(file) ||
+            typeof file.path !== 'string' ||
+            typeof file.text !== 'string',
+        )
+      )
+        throw new ChannelError('invalid_input');
+      send(await skills.install(context, files as { path: string; text: string }[]));
+      return true;
+    }
+    if (parts.length === 3 && request.method === 'GET') {
+      const source = url.searchParams.get('source');
+      if (
+        source !== null &&
+        source !== 'builtin' &&
+        source !== 'workspace' &&
+        source !== skills.syncedSource?.id
+      )
+        throw new ChannelError('invalid_input');
+      send({ name: parts[2], text: await skills.read(context, parts[2]!, source ?? undefined) });
+      return true;
+    }
+    if (parts.length === 4 && request.method === 'POST' && parts[3] === 'enabled') {
+      const enabled = (await input()).enabled;
+      if (typeof enabled !== 'boolean') throw new ChannelError('invalid_input');
+      await skills.setEnabled(context, parts[2]!, enabled);
+      send({ status: 'ok' });
+      return true;
+    }
+    if (parts.length === 4 && request.method === 'POST' && parts[3] === 'delete') {
+      const source = (await input()).source;
+      if (
+        source !== undefined &&
+        (typeof source !== 'string' ||
+          (source !== skills.syncedSource?.id && source !== 'workspace'))
+      )
+        throw new ChannelError('invalid_input');
+      await skills.delete(context, parts[2]!, source);
+      send({ status: 'ok' });
+      return true;
+    }
+  }
+  if (services.runtimes && request.method === 'GET' && url.pathname === '/v1/runtime-extension') {
+    send(await services.runtimes.definition(context));
+    return true;
+  }
+  if (services.scheduler && url.pathname === '/v1/schedules' && request.method === 'GET') {
+    const cursor = url.searchParams.get('cursor');
+    const goalId = url.searchParams.get('goalId');
+    if (cursor === '' || goalId === '') throw new ChannelError('invalid_input');
+    send(
+      await services.scheduler.list(context, {
+        ...(goalId ? { goalId } : {}),
+        state: 'all',
+        limit: Number(url.searchParams.get('limit') ?? 20),
+        ...(cursor ? { cursor } : {}),
+      }),
+    );
+    return true;
+  }
+  if (
+    request.method === 'POST' &&
+    parts.length === 4 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'tasks' &&
+    parts[3] === 'confirm' &&
+    services.taskConfirmations
+  ) {
+    const parsed = TaskConfirmationReplySchema.safeParse(await input());
+    if (!parsed.success) throw new ChannelError('invalid_input');
+    send(await services.taskConfirmations.respond(context, parts[2]!, parsed.data));
+    return true;
+  }
+  if (services.tools && url.pathname === '/v1/runtime-tools/invoke' && request.method === 'POST') {
+    const v = await input();
+    if (v.input === undefined) throw new ChannelError('invalid_input');
+    if (
+      services.runtimes &&
+      !(await services.runtimes.definition(context)).tools.some((tool) => tool.name === v.name)
+    ) {
+      send({ callId: text(v.callId), isError: true, output: { error: 'unknown_tool' } });
+      return true;
+    }
+    send(
+      await services.tools!.invoke(context, {
+        name: text(v.name),
+        callId: text(v.callId),
+        runId: text(v.runId),
+        input: v.input,
+      }),
+    );
+    return true;
+  }
+  const goalPath =
+    parts[0] === 'v1' &&
+    (parts[1] === 'goals' || parts[1] === 'tasks' || parts[1] === 'goals-tasks');
+  const goals = goalPath
+    ? (services.desktopGoals?.(context) ?? legacyDesktopGoals(services, context))
+    : undefined;
+  if (parts.length === 4 && parts[0] === 'v1' && parts[1] === 'goals') {
+    const goalId = parts[2]!;
+    if (parts[3] === 'edit-draft' && request.method === 'GET' && services.goalDraft) {
+      send(await services.goalDraft(context, goalId));
+      return true;
+    }
+    if (parts[3] === 'attention' && request.method === 'POST' && services.goalAttentionDraft) {
+      const v = await input();
+      const event = MessageEventReferenceSchema.safeParse(v.eventReference);
+      if (
+        !event.success ||
+        !event.data.decisionBatchId ||
+        typeof v.note !== 'string' ||
+        v.note.length > 16000
+      )
+        throw new ChannelError('invalid_input');
+      send(
+        await services.goalAttentionDraft(context, goalId, {
+          note: v.note,
+          eventReference: event.data,
+        }),
+      );
+      return true;
+    }
+  }
+  const goalCountPath =
+    parts.length === 5 && parts[1] === 'goals' && parts[3] === 'tasks' && parts[4] === 'counts';
+  if (
+    goals?.taskCounts &&
+    request.method === 'GET' &&
+    (url.pathname === '/v1/tasks/counts' || goalCountPath)
+  ) {
+    send({ items: await goals.taskCounts(goalCountPath ? parts[2] : undefined) });
+    return true;
+  }
+  if (goals?.versions && request.method === 'GET' && url.pathname === '/v1/goals-tasks/version') {
+    send(goals.versions());
+    return true;
+  }
+  if (goals) {
+    if (
+      request.method === 'GET' &&
+      parts.length === 3 &&
+      parts[0] === 'v1' &&
+      parts[1] === 'tasks' &&
+      parts[2] !== 'counts'
+    ) {
+      const result = await goals.getTask({ taskId: parts[2]! });
+      if (result.isError) {
+        const { error } = result.output as { error?: string };
+        response.writeHead(error === 'not_found' ? 404 : 400);
+        response.end(JSON.stringify(result.output));
+      } else send(result.output);
+      return true;
+    }
+    if (request.method === 'GET' && url.pathname === '/v1/tasks') {
+      const page = {
+        limit: Number(url.searchParams.get('limit') ?? 20),
+        ...(url.searchParams.has('cursor') ? { cursor: url.searchParams.get('cursor')! } : {}),
+      };
+      const view = url.searchParams.get('view');
+      const section = url.searchParams.get('section');
+      if (
+        (view !== null && view !== 'needs_me') ||
+        (section !== null && !['unfinished', 'done', 'closed'].includes(section))
+      )
+        throw new ChannelError('invalid_input');
+      const worker = url.searchParams.get('worker');
+      const state =
+        section === 'done' || section === 'closed' ? section : url.searchParams.get('state');
+      if (worker !== null && worker !== 'human' && worker !== 'agent')
+        throw new ChannelError('invalid_input');
+      if (
+        state !== null &&
+        state !== 'open' &&
+        state !== 'in_progress' &&
+        state !== 'closed' &&
+        state !== 'awaiting_confirmation' &&
+        state !== 'done'
+      )
+        throw new ChannelError('invalid_input');
+      const result = await goals.listTasks(
+        { scope: 'all', ...page, ...(worker ? { worker } : {}), ...(state ? { state } : {}) },
+        null,
+        {
+          needsMe: view === 'needs_me',
+          unfinished: section === 'unfinished',
+          groupTotals: section !== null,
+        },
+      );
+      if (result.isError) throw new ChannelError('invalid_input');
+      send(result.output);
+      return true;
+    }
+    if (
+      request.method === 'POST' &&
+      parts.length === 4 &&
+      parts[0] === 'v1' &&
+      parts[1] === 'tasks' &&
+      (parts[3] === 'complete' || parts[3] === 'state')
+    ) {
+      const value = await input();
+      const expectedRevision = value.expectedRevision;
+      if (
+        Object.keys(value).some(
+          (key) => !['expectedRevision', ...(parts[3] === 'state' ? ['state'] : [])].includes(key),
+        ) ||
+        typeof expectedRevision !== 'number' ||
+        !Number.isSafeInteger(expectedRevision) ||
+        expectedRevision < 1
+      )
+        throw new ChannelError('invalid_input');
+      const state = parts[3] === 'complete' ? 'done' : value.state;
+      if (typeof state !== 'string' || !['open', 'in_progress', 'done', 'closed'].includes(state))
+        throw new ChannelError('invalid_input');
+      const taskId = parts[2]!;
+      const found = await goals.getTask({ taskId });
+      const task = found.output as unknown as Task;
+      if (
+        found.isError ||
+        (parts[3] === 'complete' && (task.conversationId === null || task.worker !== 'human'))
+      ) {
+        response.writeHead(404);
+        response.end(JSON.stringify({ error: 'not_found' }));
+        return true;
+      }
+      const result = await goals.editTask(
+        'update',
+        task.goalId ? { goalId: task.goalId } : { conversationId: task.conversationId! },
+        { taskId, expectedRevision, patch: { state: state } },
+      );
+      if (result.isError) {
+        const { error } = result.output as { error?: string };
+        response.writeHead(error === 'conflict' ? 409 : error === 'not_found' ? 404 : 400);
+        response.end(JSON.stringify(result.output));
+      } else send(result.output);
+      return true;
+    }
+    if (url.pathname === '/v1/goals' && request.method === 'POST') {
+      const v = await input();
+      if (Object.keys(v).some((key) => !['title', 'description', 'rules'].includes(key)))
+        throw new ChannelError('invalid_input');
+      const result = await goals.createGoal({
+        title: text(v.title),
+        description: text(v.description),
+        kind: 'ongoing',
+        rules: v.rules === undefined ? [] : v.rules,
+      });
+      if (result.isError) {
+        response.writeHead(400);
+        response.end(JSON.stringify(result.output));
+      } else send(result.output);
+      return true;
+    }
+    if (
+      request.method === 'POST' &&
+      parts.length === 4 &&
+      parts[0] === 'v1' &&
+      parts[1] === 'goals' &&
+      (parts[3] === 'state' || parts[3] === 'rules')
+    ) {
+      const v = await input();
+      if (
+        Object.keys(v).some(
+          (key) =>
+            ![
+              'expectedRevision',
+              ...(parts[3] === 'rules' ? ['number', 'text', 'remove', 'append'] : ['state']),
+            ].includes(key),
+        ) ||
+        (parts[3] === 'rules'
+          ? (v.append === true
+              ? v.number !== undefined || v.remove !== undefined
+              : v.append !== undefined || !Number.isSafeInteger(v.number)) ||
+            (v.append !== true && (v.number as number) < 1) ||
+            (v.remove === true
+              ? v.text !== undefined
+              : v.remove !== undefined || typeof v.text !== 'string' || !v.text.trim())
+          : v.state !== 'active' && v.state !== 'paused' && v.state !== 'cancelled') ||
+        typeof v.expectedRevision !== 'number' ||
+        !Number.isSafeInteger(v.expectedRevision) ||
+        v.expectedRevision < 1
+      )
+        throw new ChannelError('invalid_input');
+      const result = await goals.updateGoal({
+        goalId: parts[2]!,
+        expectedRevision: v.expectedRevision,
+        patch:
+          parts[3] === 'rules'
+            ? {
+                rules:
+                  v.append === true
+                    ? { append: [(v.text as string).trim()] }
+                    : v.remove === true
+                      ? { remove: [v.number as number] }
+                      : {
+                          replace: [
+                            { number: v.number as number, text: (v.text as string).trim() },
+                          ],
+                        },
+              }
+            : { state: v.state as 'active' | 'paused' | 'cancelled' },
+      });
+      if (result.isError) {
+        const error = result.output as { error?: string };
+        response.writeHead(
+          error.error === 'not_found'
+            ? 404
+            : error.error === 'conflict' || error.error === 'invalid_transition'
+              ? 409
+              : 400,
+        );
+        response.end(JSON.stringify(result.output));
+      } else send(result.output);
+      return true;
+    }
+    if (
+      request.method === 'POST' &&
+      parts.length === 4 &&
+      parts[0] === 'v1' &&
+      parts[1] === 'goals' &&
+      parts[3] === 'tasks'
+    ) {
+      const v = await input();
+      const { action, ...fields } = v;
+      if (action !== 'create' && action !== 'update' && action !== 'delete')
+        throw new ChannelError('invalid_input');
+      if ('goalId' in fields) throw new ChannelError('invalid_input');
+      const result = await goals.editTask(action, { goalId: parts[2]! }, fields);
+      if (result.isError) {
+        const error = result.output as { error?: string };
+        response.writeHead(
+          error.error === 'not_found' ? 404 : error.error === 'conflict' ? 409 : 400,
+        );
+        response.end(JSON.stringify(result.output));
+      } else send(result.output);
+      return true;
+    }
+
+    if (
+      request.method === 'GET' &&
+      parts.length === 4 &&
+      parts[0] === 'v1' &&
+      parts[1] === 'goals' &&
+      (parts[3] === 'tasks' || parts[3] === 'progress')
+    ) {
+      const page = {
+        limit: Number(url.searchParams.get('limit') ?? 20),
+        ...(url.searchParams.has('cursor') ? { cursor: url.searchParams.get('cursor')! } : {}),
+      };
+      const result =
+        parts[3] === 'tasks'
+          ? await goals.listTasks(page, { goalId: parts[2]! })
+          : await goals.listProgress({ goalId: parts[2]!, ...page });
+      if (result.isError) {
+        const error = result.output as { error?: string };
+        if (error.error !== 'not_found') throw new ChannelError('invalid_input');
+        response.writeHead(404);
+        response.end(JSON.stringify(result.output));
+      } else send(result.output);
+      return true;
+    }
+    if (
+      services.conversations &&
+      (request.method === 'GET' || request.method === 'POST') &&
+      parts.length === 4 &&
+      parts[0] === 'v1' &&
+      parts[1] === 'goals' &&
+      parts[3] === 'conversation'
+    ) {
+      // Ownership and title come from the Goal service, never from the client.
+      const result = await goals.getGoal({ goalId: parts[2]! });
+      if (result.isError) {
+        response.writeHead(404);
+        response.end(JSON.stringify({ error: 'not_found' }));
+        return true;
+      }
+      const goal = result.output as { goalId: string; title: string };
+      if (request.method === 'GET') {
+        send(
+          await services.conversations.goalConversation(context, {
+            goalId: goal.goalId,
+            title: goal.title,
+          }),
+        );
+      } else {
+        const v = await input();
+        send(
+          await services.conversations.goal(context, {
+            goalId: goal.goalId,
+            title: goal.title,
+            profileId: text(v.profileId),
+          }),
+        );
+      }
+      return true;
+    }
+    if (
+      request.method === 'GET' &&
+      (url.pathname === '/v1/goals' ||
+        (parts.length === 3 && parts[0] === 'v1' && parts[1] === 'goals'))
+    ) {
+      const result = parts[2]
+        ? await goals.getGoal({ goalId: parts[2] })
+        : await goals.listGoals({
+            limit: Number(url.searchParams.get('limit') ?? 20),
+            filter: { states: 'all' },
+            ...(url.searchParams.has('cursor') ? { cursor: url.searchParams.get('cursor')! } : {}),
+          });
+      if (result.isError) {
+        const error = result.output as { error?: string };
+        if (error.error !== 'not_found') throw new ChannelError('invalid_input');
+        response.writeHead(404);
+        response.end(JSON.stringify(result.output));
+      } else send(result.output);
+      return true;
+    }
+  }
+  const conversations = services.conversations;
+  if (!conversations) return false;
+  if (url.pathname === '/v1/sidechats' && request.method === 'GET') {
+    send(await conversations.sidechats(context));
+    return true;
+  }
+  if (url.pathname === '/v1/sidechats' && request.method === 'POST') {
+    const parsed = SidechatCommandSchema.safeParse(await input());
+    if (!parsed.success) throw new ChannelError('invalid_input');
+    await conversations.manageSidechats(context, parsed.data);
+    send({});
+    return true;
+  }
+  if (url.pathname === '/v1/history-sources' && request.method === 'GET') {
+    send(await conversations.historySources(context));
+    return true;
+  }
+  if (request.method === 'POST' && url.pathname === '/v1/history-sessions/create') {
+    const value = await input();
+    if (Object.keys(value).some((key) => !['profileId', 'clientConversationId'].includes(key)))
+      throw new ChannelError('invalid_input');
+    send(
+      await conversations.createHistoryDraft(
+        context,
+        text(value.profileId),
+        text(value.clientConversationId),
+      ),
+    );
+    return true;
+  }
+  if (
+    request.method === 'GET' &&
+    parts.length === 4 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'runtime-profiles' &&
+    parts[3] === 'sidechat-permission'
+  ) {
+    const permission = await conversations.sidechatPermission(context, text(parts[2]));
+    send(permission ? { permission } : {});
+    return true;
+  }
+  if (
+    parts.length === 4 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'runtime-profiles' &&
+    parts[3] === 'models' &&
+    request.method === 'GET'
+  ) {
+    send(await conversations.models(context, text(parts[2])));
+    return true;
+  }
+  if (url.pathname === '/v1/runtime-profiles' && request.method === 'GET') {
+    const kinds = url.searchParams.getAll('kind');
+    const [kind] = kinds;
+    if (kinds.length && (kinds.length !== 1 || !kind || !isRuntimeKind(kind)))
+      throw new ChannelError('invalid_input');
+    const view = url.searchParams.getAll('view');
+    if (view.length && (view.length !== 1 || view[0] !== 'main'))
+      throw new ChannelError('invalid_input');
+    const profileIds = url.searchParams.getAll('profileId');
+    const [profileId] = profileIds;
+    if (
+      profileIds.length &&
+      (profileIds.length !== 1 ||
+        view.length === 0 ||
+        !profileId ||
+        !/^[a-zA-Z0-9_-]{1,100}$/.test(profileId))
+    )
+      throw new ChannelError('invalid_input');
+    send(await conversations.profiles(context, kind, view.length !== 0, profileId));
+    return true;
+  }
+  if (
+    url.pathname === '/v1/runtime-profiles/codex/default-connection' &&
+    request.method === 'POST' &&
+    services.runtimes?.startDesktopDefault
+  ) {
+    const value = await input();
+    if (Object.keys(value).length !== 1 || typeof value.retry !== 'boolean')
+      throw new ChannelError('invalid_input');
+    const profile = await services.runtimes.startDesktopDefault(context, 'codex', value.retry);
+    request.runtimeConnection = {
+      trigger: value.retry ? 'retry' : 'activation',
+      outcome: profile.recovering ? 'recovering' : profile.availability,
+      ...(profile.connectionFailure ? { failureCode: profile.connectionFailure } : {}),
+    };
+    send(profile);
+    return true;
+  }
+  if (url.pathname === '/v1/conversations/main' && request.method === 'GET') {
+    send(await conversations.mainConversation(context));
+    return true;
+  }
+  if (url.pathname === '/v1/conversations/main' && request.method === 'POST') {
+    const v = await input();
+    send(await conversations.main(context, text(v.profileId)));
+    return true;
+  }
+  if (url.pathname === '/v1/conversations' && request.method === 'POST') {
+    const v = await input();
+    send(await conversations.create(context, text(v.profileId)));
+    return true;
+  }
+  if (parts[0] !== 'v1' || parts[1] !== 'conversations' || !parts[2]) return false;
+  const id = parts[2];
+  if (parts.length === 4 && parts[3] === 'runtime' && request.method === 'POST') {
+    const v = await input();
+    if (Object.keys(v).some((k) => !['profileId', 'model', 'permission'].includes(k)))
+      throw new ChannelError('invalid_input');
+    if (
+      v.permission !== undefined &&
+      v.permission !== null &&
+      !['ask', 'auto', 'full'].includes(v.permission as string)
+    )
+      throw new ChannelError('invalid_input');
+    let model: import('@hh/contracts').RuntimeModelSelection | null | undefined;
+    if (v.model === null) model = null;
+    else if (v.model !== undefined) {
+      if (!v.model || typeof v.model !== 'object' || Array.isArray(v.model))
+        throw new ChannelError('invalid_input');
+      const m = v.model as Record<string, JsonValue>;
+      if (
+        Object.keys(m).some(
+          (k) => !['id', 'provider', 'configurationId', 'accountProviderId'].includes(k),
+        ) ||
+        typeof m.id !== 'string' ||
+        !m.id.trim() ||
+        m.id.length > 256 ||
+        /[\u0000-\u001f\u007f]/.test(m.id) ||
+        (m.provider !== undefined &&
+          (typeof m.provider !== 'string' ||
+            !m.provider.trim() ||
+            m.provider.length > 256 ||
+            /[\u0000-\u001f\u007f]/.test(m.provider)))
+      )
+        throw new ChannelError('invalid_input');
+      if (
+        m.configurationId !== undefined &&
+        (typeof m.configurationId !== 'string' || !/^[a-f0-9-]{36}$/.test(m.configurationId))
+      )
+        throw new ChannelError('invalid_input');
+      if (
+        m.accountProviderId !== undefined &&
+        (typeof m.accountProviderId !== 'string' ||
+          !m.accountProviderId.trim() ||
+          m.accountProviderId.length > 256 ||
+          /[\u0000-\u001f\u007f]/.test(m.accountProviderId) ||
+          m.configurationId !== undefined)
+      )
+        throw new ChannelError('invalid_input');
+      model = {
+        ...(typeof m.configurationId === 'string' ? { configurationId: m.configurationId } : {}),
+        ...(typeof m.accountProviderId === 'string'
+          ? { accountProviderId: m.accountProviderId }
+          : {}),
+        id: m.id,
+        ...(typeof m.provider === 'string' ? { provider: m.provider } : {}),
+      };
+    }
+    send(
+      await conversations.selectRuntime(context, id, {
+        profileId: text(v.profileId),
+        ...(model !== undefined ? { model } : {}),
+        ...(v.permission !== undefined
+          ? { permission: v.permission as import('@hh/contracts').RuntimePermission | null }
+          : {}),
+      }),
+    );
+    return true;
+  }
+  if (parts.length === 4 && parts[3] === 'file-roots' && request.method === 'GET') {
+    const value = await conversations.get(context, id, 1);
+    if (!value) {
+      response.writeHead(404);
+      response.end(JSON.stringify({ error: 'not_found' }));
+    } else send({ roots: value.fileRoots ?? [] });
+    return true;
+  }
+  if (parts.length === 3 && request.method === 'GET') {
+    const limit = Number(url.searchParams.get('limit') ?? 200);
+    if (!Number.isInteger(limit) || limit < 1) {
+      response.writeHead(400);
+      response.end(JSON.stringify({ error: 'invalid_input' }));
+      return true;
+    }
+    const value = await conversations.get(context, id, limit);
+    response.writeHead(value ? 200 : 404);
+    response.end(JSON.stringify(value ?? { error: 'not_found' }));
+    return true;
+  }
+  if (parts.length === 5 && parts[3] === 'runs' && request.method === 'GET') {
+    const value = await conversations.run(context, id, parts[4]!);
+    response.writeHead(value ? 200 : 404);
+    response.end(JSON.stringify(value ?? { error: 'not_found' }));
+    return true;
+  }
+  if (parts.length !== 4 || request.method !== 'POST') return false;
+  if (parts[3] === 'messages') {
+    const v = await input();
+    const references = MessageReferencesSchema.optional().safeParse(v.references);
+    if (!references.success) throw new ChannelError('invalid_input');
+    send(
+      await conversations.append(context, {
+        conversationId: id,
+        clientMessageId: text(v.clientMessageId),
+        text: text(v.text),
+        ...(v.displayText === undefined ? {} : { displayText: text(v.displayText) }),
+        ...(v.references === undefined ? {} : { references: references.data! }),
+        ...(v.quote !== undefined ? { quote: MessageQuoteInputSchema.parse(v.quote) } : {}),
+        ...(v.eventReference !== undefined
+          ? { eventReference: MessageEventReferenceSchema.parse(v.eventReference) }
+          : {}),
+      }),
+    );
+    return true;
+  }
+  if (parts[3] === 'steer') {
+    const v = await input();
+    send(
+      await conversations.steer(context, {
+        conversationId: id,
+        runId: text(v.runId),
+        clientMessageId: text(v.clientMessageId),
+        text: text(v.text),
+        ...(v.quote !== undefined ? { quote: MessageQuoteInputSchema.parse(v.quote) } : {}),
+        ...(v.eventReference !== undefined
+          ? { eventReference: MessageEventReferenceSchema.parse(v.eventReference) }
+          : {}),
+      }),
+    );
+    return true;
+  }
+  if (parts[3] === 'interrupt') {
+    await conversations.interrupt(context, id);
+    send({ status: 'accepted' });
+    return true;
+  }
+  if (parts[3] === 'reconcile') {
+    send(await conversations.reconcile(context, id));
+    return true;
+  }
+  if (parts[3] === 'card-response') {
+    const v = await input();
+    const parsed = cardResponseSchema.safeParse(v);
+    if (!parsed.success) throw new ChannelError('invalid_input');
+    send(await conversations.submitCard(context, { ...parsed.data, conversationId: id }));
+    return true;
+  }
+  if (parts[3] === 'user-input') {
+    const v = await input();
+    send(
+      await conversations.respondUserInput(context, {
+        conversationId: id,
+        runId: text(v.runId),
+        requestId: text(v.requestId),
+        answers: v.answers as import('@hh/contracts').RuntimeUserInputAnswers,
+      }),
+    );
+    return true;
+  }
+  if (parts[3] === 'approvals') {
+    const v = await input();
+    if (v.decision !== 'allow' && v.decision !== 'deny' && v.decision !== 'allow-always')
+      throw new ChannelError('invalid_input');
+    await conversations.respondApproval(context, id, text(v.approvalId), v.decision);
+    send({ status: 'accepted' });
+    return true;
+  }
+  return false;
+}
+
+// Older gateway embedders can still provide the original tool-only ports during migration.
+function legacyDesktopGoals(
+  services: GatewayServices,
+  context: RequestContext,
+): import('./ports.js').DesktopGoals | undefined {
+  const tools = services.tools;
+  if (!tools) return undefined;
+  const invoke = (name: string, input: JsonValue, owner?: import('@hh/contracts').TaskOwner) =>
+    tools.invoke(context, {
+      name,
+      input,
+      runId: context.requestId,
+      callId: context.requestId,
+      ...(owner ? { taskOwner: owner } : {}),
+    });
+  return {
+    createGoal: (v) => invoke('goals_create', v),
+    getGoal: (v) => invoke('goals_get', v),
+    listGoals: (v) => invoke('goals_list', v),
+    listProgress: (v) => invoke('goals_list_progress', v),
+    getTask: (v) => invoke('tasks_get', v),
+    listTasks: (v, owner) => invoke('tasks_list', v, owner ?? undefined),
+    updateGoal(input) {
+      const editor =
+        services.goalEdits ??
+        ((input['patch'] as Record<string, JsonValue>)['state'] ? tools : undefined);
+      if (!editor) throw new ChannelError('unavailable');
+      return editor.invoke(context, {
+        name: 'goals_edit',
+        input,
+        runId: context.requestId,
+        callId: context.requestId,
+      });
+    },
+    editTask(action, owner, fields) {
+      const name = { create: 'tasks_create', update: 'tasks_edit', delete: 'tasks_delete' }[action];
+      if ('goalId' in owner) {
+        if (!services.goalEdits) throw new ChannelError('unavailable');
+        return services.goalEdits.invoke(context, {
+          name,
+          input: { ...fields, goalId: owner.goalId },
+          callId: context.requestId,
+          runId: context.requestId,
+          userTaskAction: true,
+        });
+      }
+      return tools.invoke(context, {
+        name,
+        input: fields,
+        taskOwner: owner,
+        userTaskAction: true,
+        callId: context.requestId,
+        runId: context.requestId,
+      });
+    },
+  };
+}

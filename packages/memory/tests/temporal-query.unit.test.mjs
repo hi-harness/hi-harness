@@ -1,0 +1,78 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { analyzeQuery, resolveTimeLiteral } from '../dist/time.js';
+
+const range = (from, to, precision) => ({ from, to, precision });
+
+test('absolute literals resolve without an anchor; invalid calendar dates do not', () => {
+  assert.deepEqual(resolveTimeLiteral('2026-11-06'), range('2026-11-06', '2026-11-07', 'day'));
+  assert.deepEqual(resolveTimeLiteral('2026年11月6日'), range('2026-11-06', '2026-11-07', 'day'));
+  assert.deepEqual(resolveTimeLiteral('2026年12月'), range('2026-12-01', '2027-01-01', 'month'));
+  assert.deepEqual(resolveTimeLiteral('2026年'), range('2026-01-01', '2027-01-01', 'year'));
+  assert.equal(resolveTimeLiteral('2026-02-31'), undefined);
+  assert.equal(resolveTimeLiteral('11月6日'), undefined, 'a missing year needs an anchor');
+  assert.equal(resolveTimeLiteral('昨天'), undefined, 'relative words need an anchor');
+});
+
+test('relative literals resolve against the anchor with Monday-based weeks', () => {
+  const anchor = '2026-11-11'; // Wednesday
+  assert.deepEqual(resolveTimeLiteral('昨天', anchor), range('2026-11-10', '2026-11-11', 'day'));
+  assert.deepEqual(resolveTimeLiteral('前天', anchor), range('2026-11-09', '2026-11-10', 'day'));
+  assert.deepEqual(resolveTimeLiteral('上周', anchor), range('2026-11-02', '2026-11-09', 'week'));
+  assert.deepEqual(resolveTimeLiteral('本周', anchor), range('2026-11-09', '2026-11-16', 'week'));
+  assert.deepEqual(resolveTimeLiteral('下周一', anchor), range('2026-11-16', '2026-11-17', 'day'));
+  assert.deepEqual(resolveTimeLiteral('上周五', anchor), range('2026-11-06', '2026-11-07', 'day'));
+  assert.deepEqual(
+    resolveTimeLiteral('11月13日', anchor),
+    range('2026-11-13', '2026-11-14', 'day'),
+  );
+  assert.deepEqual(resolveTimeLiteral('三天前', anchor), range('2026-11-08', '2026-11-09', 'day'));
+  assert.deepEqual(
+    resolveTimeLiteral('最近7天', anchor),
+    range('2026-11-05', '2026-11-12', 'range'),
+  );
+  assert.deepEqual(
+    resolveTimeLiteral('last week', anchor),
+    range('2026-11-02', '2026-11-09', 'week'),
+  );
+  assert.deepEqual(
+    resolveTimeLiteral('上个月', '2026-01-15'),
+    range('2025-12-01', '2026-01-01', 'month'),
+  );
+  assert.deepEqual(
+    resolveTimeLiteral('两个月前', '2026-01-15'),
+    range('2025-11-01', '2025-12-01', 'month'),
+  );
+  assert.deepEqual(
+    resolveTimeLiteral('周五', anchor),
+    range('2026-11-13', '2026-11-14', 'day'),
+    'a bare weekday is the next such day',
+  );
+  assert.deepEqual(resolveTimeLiteral('周三', anchor), range('2026-11-11', '2026-11-12', 'day'));
+  assert.deepEqual(resolveTimeLiteral('周一', anchor), range('2026-11-16', '2026-11-17', 'day'));
+});
+
+test('query analysis finds the time window and intent flags deterministically', () => {
+  const now = '2026-11-11T09:00:00+08:00';
+  assert.deepEqual(analyzeQuery('总结下我今天干了啥', { now }), {
+    current: false,
+    history: false,
+    causal: false,
+    timeWindow: { ...range('2026-11-11', '2026-11-12', 'day'), source: 'query', literal: '今天' },
+  });
+  assert.deepEqual(analyzeQuery('为什么 OPS-217 改期了', { now }), {
+    current: false,
+    history: false,
+    causal: true,
+  });
+  assert.equal(analyzeQuery('现在的负责人是谁', { now }).current, true);
+  const history = analyzeQuery('之前的负责人是谁，现在改成谁了', { now });
+  assert.equal(history.history, true);
+  assert.equal(history.current, false, 'a history question keeps superseded facts');
+  assert.deepEqual(
+    analyzeQuery('上周的会', { now, timeWindow: { from: '2026-10-01', to: '2026-10-02' } })
+      .timeWindow,
+    { from: '2026-10-01', to: '2026-10-02', precision: 'range', source: 'request' },
+  );
+  assert.equal(analyzeQuery('DAU 口径', { now }).timeWindow, undefined);
+});

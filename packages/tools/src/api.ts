@@ -1,0 +1,36 @@
+import type { GoalMutationHooks } from '@hh/goals';
+import type { JsonValue, RequestContext, TaskOwner, ToolOrigin } from '@hh/contracts';
+import type { GoalToolName } from './goal-definitions.js';
+
+export interface GoalToolServiceOptions extends GoalMutationHooks {
+  enabled?(): boolean;
+  /**
+   * 解析可信调用来源对应的 Task 归属：Goal 会话归该 Goal，其他会话归该会话。
+   * 未装配时 Task 工具要求调用方在 invocation.taskOwner 中显式给出（桌面目标页等可信入口）。
+   */
+  taskOwner?(context: RequestContext, origin: ToolOrigin): Promise<TaskOwner>;
+  names?: readonly GoalToolName[];
+  advance?(
+    context: RequestContext,
+    input: { goalId: string; instruction: string; wake: 'now' | 'next' },
+    call: { origin: ToolOrigin; callId: string },
+  ): Promise<unknown>;
+  notify?(
+    context: RequestContext,
+    input: { summary: string; wake: 'now' | 'next' },
+    call: { origin: ToolOrigin; callId: string },
+  ): Promise<unknown>;
+}
+
+export type { ToolInvocation, ToolResult, ToolService } from '@hh/contracts';
+
+export interface ConversationHistoryToolServiceOptions {
+  history(
+    context: RequestContext,
+    input: import('@hh/contracts').ConversationHistoryQuery,
+  ): Promise<JsonValue>;
+}
+
+export interface WorkspaceReadToolServiceOptions {
+  read(context: RequestContext, path: string): Promise<string>;
+}

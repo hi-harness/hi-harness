@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "packages": [
+    {
+      "module": "@hh/plugin-agent-define-local",
+      "export": "localAgentDefinePlugin"
+    },
+    {
+      "module": "@hh/decision-llm",
+      "export": "decisionPlugins"
+    },
+    {
+      "module": "@hh/decision-jev",
+      "export": "decisionPlugins"
+    },
+    {
+      "module": "@hh/channel-macos-notifications",
+      "export": "channelPlugin",
+      "manifest": "manifest"
+    },
+    {
+      "module": "@hh/channel-gmail",
+      "export": "channelPlugin",
+      "manifest": "manifest"
+    },
+    {
+      "module": "@hh/channel-composio",
+      "export": "channelPlugin",
+      "manifest": "manifest"
+    },
+    {
+      "module": "@hh/channel-feishu",
+      "export": "channelPlugin",
+      "manifest": "manifest"
+    },
+    {
+      "module": "@hh/channel-dingtalk",
+      "export": "channelPlugin",
+      "manifest": "manifest"
+    },
+    {
+      "module": "@hh/plugin-devtools",
+      "export": "devtoolsPlugin",
+      "grants": [
+        "http:register",
+        "conversation:push",
+        "prompt:transform",
+        "storage:read",
+        "storage:write",
+        "storage:intercept"
+      ],
+      "storageCollections": ["plugin:debug-tools"]
+    },
+    {
+      "module": "@hh/channel-dingtalk",
+      "export": "settingsPlugin",
+      "grants": ["channels:manage", "http:register"],
+      "defaults": {
+        "enabled": true
+      }
+    },
+    {
+      "kind": "pet",
+      "module": "@hh/pet-xiaohai",
+      "manifestExport": "./manifest"
+    },
+    {
+      "kind": "pet",
+      "module": "@hh/pet-blue-cat",
+      "manifestExport": "./manifest"
+    },
+    {
+      "kind": "pet",
+      "module": "@hh/pet-classic",
+      "manifestExport": "./manifest"
+    },
+    {
+      "kind": "pet",
+      "module": "@hh/pet-fox-homie",
+      "manifestExport": "./manifest"
+    },
+    {
+      "module": "@hh/decision-openai",
+      "export": "decisionPlugin"
+    },
+    {
+      "module": "@hh/channel-feishu",
+      "export": "settingsPlugin",
+      "grants": ["http:register", "channels:manage"],
+      "defaults": {
+        "enabled": true
+      }
+    },
+    {
+      "module": "@hh/channel-windows-notifications",
+      "export": "channelPlugin",
+      "manifest": "manifest"
+    }
+  ],
+  "desktop": {
+    "defaultPetId": "xiaohai-companion"
+  }
+}

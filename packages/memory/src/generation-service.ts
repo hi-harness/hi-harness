@@ -1,0 +1,1976 @@
+import type { ModelUsageService } from '@hh/model-usage';
+import {
+  readOptionalTextFile,
+  removePrivateFile,
+  updatePrivateTextFile,
+  writePrivateTextFile,
+} from '@hh/fs';
+import { ApplicationError, type RequestContext } from '@hh/contracts';
+import { createLogger } from '@hh/observability';
+import { createPromptService } from '@hh/prompts';
+import { randomUUID } from 'node:crypto';
+import { dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
+import { z } from 'zod';
+import type { StorageService, StorageTransaction, StoredRecord } from '@hh/storage';
+import {
+  manualSchema,
+  adjudicationResultSchema,
+  observationValueThreshold,
+  isMemoryRecallEligible,
+  type MemoryImportance,
+  candidateSchema,
+  inputSchema,
+  resultSchema,
+  type MemoryDocument,
+  type MemoryCandidate,
+  type MemoryEmbeddingConfig,
+  type MemoryManualInput,
+  type MemoryModel,
+  type MemoryPatch,
+  type MemoryRecord,
+  type MemoryType,
+  type MemoryRequest,
+  type MemorySource,
+  type MemoryService,
+  type MemoryExistingContext,
+  type MemoryAdjudicationResult,
+} from './generation-api.js';
+import {
+  automaticPreferenceTarget,
+  evaluatePreference,
+  preferenceApplies,
+  preferenceFacet,
+  preferenceIdentity,
+  shortLivedPreference,
+  samePreferenceText,
+  type EvaluatedPreference,
+} from './preference-policy.js';
+import { groundQuote } from './generation-evidence.js';
+import type { MemoryGenerationProjection } from './generation-projection.js';
+import { prepareMemoryBatches, fingerprint, memoryOrganizerVersion } from './prepare.js';
+import { estimateMemoryInputTokens, memoryInputBudget } from './generation-request.js';
+import {
+  createMemoryEmbedder,
+  createLocalMemoryEmbedder,
+  deleteMemoryEmbedding,
+  searchMemorySimilarity,
+  upsertMemoryEmbedding,
+  type MemoryEmbedder,
+} from './generation-embedding.js';
+
+interface MemoryState {
+  superseded: Record<string, string>;
+  conflicts: { memoryIds: string[]; reason: string }[];
+  promotedIds: string[];
+  scopedPreferenceIds?: string[];
+  forgottenAutomaticPreferences?: Record<string, string>;
+  /** 人工删除的条目；键为 memoryId，值为删除时间。 */
+  removed: Record<string, string>;
+  managedText: string;
+  attentionSources?: MemorySource[];
+  retiredPreferenceEvidence?: string[];
+  retiredPreferenceSources?: string[];
+  pending?: { batchId: string; file: string; before: string; after: string };
+}
+const emptyState = (): MemoryState => ({
+  superseded: {},
+  conflicts: [],
+  promotedIds: [],
+  removed: {},
+  managedText: '',
+});
+function retirePreferenceEvidence(state: MemoryState, memory: MemoryDocument) {
+  if (memory.type !== 'user' && memory.type !== 'reflection') return;
+  state.retiredPreferenceSources = [
+    ...new Set([
+      ...(state.retiredPreferenceSources ?? []),
+      ...memory.evidence.map(({ sourceId }) => sourceId),
+    ]),
+  ];
+  state.retiredPreferenceEvidence = [
+    ...new Set([
+      ...(state.retiredPreferenceEvidence ?? []),
+      ...memory.evidence.map((ref) => fingerprint([ref.sourceId, ref.quote])),
+    ]),
+  ];
+}
+const wikiPending = 'memory-wiki-pending';
+
+function corePreferenceText(entry: MemoryDocument | undefined) {
+  if (entry?.certainty === 'inferred' && entry.profileReason)
+    return `（推断，当前要求优先）${entry.content}`;
+  return entry?.content;
+}
+
+const begin = '<!-- hh-memory:start -->';
+const end = '<!-- hh-memory:end -->';
+const existingContextMaxBytes = 48_000;
+const profileBudgetFull = 'The profile memory budget is full.';
+const manualMetadataSchema = candidateSchema
+  .pick({ certainty: true, applicability: true, uncertainty: true })
+  .extend({ uncertainty: z.string().max(2000).nullable() });
+
+/** Keep raw user signals even when a query produces no long-term memory. */
+function recentUserSources(sources: readonly MemorySource[]): MemorySource[] {
+  const unique = new Map<string, MemorySource>();
+  for (const source of sources) {
+    if (
+      source.role === 'user' &&
+      (source.origin === undefined || source.origin === 'session') &&
+      source.conversationId
+    ) {
+      const previous = unique.get(source.sourceId);
+      if (previous && fingerprint(previous) !== fingerprint(source))
+        throw new Error('memory_conflicting_source_id');
+      unique.set(source.sourceId, source);
+    }
+  }
+  const selected: MemorySource[] = [];
+  let bytes = 0;
+  for (const source of [...unique.values()].sort(
+    (a, b) => Date.parse(b.sourceTime) - Date.parse(a.sourceTime),
+  )) {
+    const size = Buffer.byteLength(JSON.stringify(source), 'utf8');
+    if (bytes + size > 16_000) continue;
+    selected.push(source);
+    bytes += size;
+    if (selected.length === 40) break;
+  }
+  return selected;
+}
+
+function compactExistingContext(existing: MemoryExistingContext, input: unknown) {
+  if (Buffer.byteLength(JSON.stringify(existing), 'utf8') <= existingContextMaxBytes)
+    return existing;
+  const query = JSON.stringify(input).toLocaleLowerCase();
+  const terms = new Set(query.match(/[\p{L}\p{N}_-]{2,}/gu) ?? []);
+  const scored = existing.memories
+    .map((memory, index) => {
+      const text = `${memory.title}\n${memory.content}`.toLocaleLowerCase();
+      let score = 0;
+      for (const term of terms) if (text.includes(term)) score++;
+      return { memory, index, score };
+    })
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.memory.createdAt.localeCompare(a.memory.createdAt) ||
+        a.index - b.index,
+    );
+  const memories: MemoryDocument[] = [];
+  for (const candidate of scored) {
+    const next = [...memories, candidate.memory];
+    const selected = new Set(next.map((memory) => memory.memoryId));
+    const filtered: MemoryExistingContext = {
+      memories: next,
+      superseded: Object.fromEntries(
+        Object.entries(existing.superseded).filter(
+          ([id, replacement]) => selected.has(id) && selected.has(replacement),
+        ),
+      ),
+      conflicts: existing.conflicts.filter((conflict) =>
+        conflict.memoryIds.every((id) => selected.has(id)),
+      ),
+      promotedIds: existing.promotedIds.filter((id) => selected.has(id)),
+      user: existing.user,
+      promotionEnabled: existing.promotionEnabled,
+      attentionSources: existing.attentionSources ?? [],
+      ignoreSources: existing.ignoreSources ?? [],
+    };
+    if (Buffer.byteLength(JSON.stringify(filtered), 'utf8') > existingContextMaxBytes) break;
+    memories.push(candidate.memory);
+  }
+  const selected = new Set(memories.map((memory) => memory.memoryId));
+  return {
+    memories,
+    superseded: Object.fromEntries(
+      Object.entries(existing.superseded).filter(
+        ([id, replacement]) => selected.has(id) && selected.has(replacement),
+      ),
+    ),
+    conflicts: existing.conflicts.filter((conflict) =>
+      conflict.memoryIds.every((id) => selected.has(id)),
+    ),
+    promotedIds: existing.promotedIds.filter((id) => selected.has(id)),
+    user: existing.user,
+    promotionEnabled: existing.promotionEnabled,
+    attentionSources: existing.attentionSources ?? [],
+  } satisfies MemoryExistingContext;
+}
+function importanceValue(relevance: number, usefulness: number): number {
+  return Math.round(((relevance + usefulness) * 100) / 80);
+}
+
+function withValueOnlyImportance<T extends MemoryDocument>(record: T): T {
+  if (!record.importance) return record;
+  const { relevance, usefulness, reason } = record.importance;
+  return {
+    ...record,
+    importance: { relevance, usefulness, value: importanceValue(relevance, usefulness), reason },
+  };
+}
+
+async function documents(tx: StorageTransaction) {
+  const items: MemoryDocument[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await tx.list<MemoryDocument>('memory-documents', {
+      limit: 200,
+      ...(cursor ? { cursor } : {}),
+    });
+    items.push(...page.items.map((r) => withValueOnlyImportance(r.value)));
+    cursor = page.nextCursor;
+  } while (cursor);
+  return items;
+}
+
+function adjudicationSources(sources: readonly MemorySource[]) {
+  const isEvent = (source: MemorySource) =>
+    source.origin === 'event' ||
+    ('kind' in source && (source as MemorySource & { kind?: string }).kind === 'event');
+  const events = sources.filter(isEvent);
+  const messages = sources.filter((source) => !isEvent(source));
+  return {
+    events,
+    sessions: messages,
+  } satisfies Pick<MemoryRequest, 'events' | 'sessions'>;
+}
+
+async function adjudicateCandidate(
+  model: MemoryModel,
+  context: RequestContext,
+  environment: MemoryRequest['environment'],
+  sources: readonly MemorySource[],
+  candidate: MemoryCandidate & { key: string },
+  similar: MemoryRecord[],
+  userContext: NonNullable<NonNullable<MemoryRequest['adjudication']>['userContext']>,
+): Promise<MemoryAdjudicationResult | undefined> {
+  const prompt = await createPromptService().render({
+    id: 'memory.adjudicate',
+    version: '1.11.0',
+    variables: {},
+  });
+  const { events, sessions } = adjudicationSources(sources);
+  const request: MemoryRequest = {
+    systemPrompt: prompt.text,
+    environment,
+    events,
+    sessions,
+    outputSchema: z.toJSONSchema(
+      adjudicationResultSchema.omit({ profileEvidence: true }).required({ preference: true }),
+    ) as Record<string, unknown>,
+    adjudication: { candidate, similar, userContext },
+  };
+  const budget = memoryInputBudget(model.contextWindow) - (model.inputTokenReserve ?? 0);
+  if (estimateMemoryInputTokens(request) > budget) return undefined;
+  const generated = await model.generate(context, request);
+  const result = adjudicationResultSchema.parse(generated.output);
+  if (candidate.type === 'observation' && !result.importance)
+    throw new Error('memory_importance_required');
+  const visible = new Set(similar.map((memory) => memory.memoryId));
+  if (
+    (result.previousId && !visible.has(result.previousId)) ||
+    result.conflictMemoryIds.some((id) => !visible.has(id))
+  )
+    throw new Error('memory_adjudication_unknown_reference');
+  return result;
+}
+
+export function createMemoryService(
+  storage: StorageService,
+  model: MemoryModel,
+  options: {
+    userFile?: string;
+    wikiDir?: string;
+    /** OpenAI 兼容 embeddings 配置；密钥缺失时向量同步整体禁用。 */
+    embedding?: MemoryEmbeddingConfig;
+    /** Runtime uses a deterministic local index when no remote embedding is configured. */
+    localEmbedding?: boolean;
+    usage?: Pick<ModelUsageService, 'observe'>;
+    recallProjection?: MemoryGenerationProjection;
+  } = {},
+): MemoryService {
+  const log = createLogger('memory-service');
+  const projection = options.recallProjection;
+  const embedder: MemoryEmbedder | null = projection
+    ? null
+    : options.embedding
+      ? createMemoryEmbedder(options.embedding, process.env, options.usage)
+      : options.localEmbedding
+        ? createLocalMemoryEmbedder()
+        : null;
+
+  async function manualMetadata(context: RequestContext, input: MemoryManualInput, now: string) {
+    let inferred: z.infer<typeof manualMetadataSchema> | undefined;
+    if (input.certainty === undefined || input.applicability === undefined) {
+      const prompt = await createPromptService().render({
+        id: 'memory.manual-metadata',
+        version: '1.0.0',
+        variables: {},
+      });
+      try {
+        const generated = await model.generate(
+          context,
+          {
+            systemPrompt: prompt.text,
+            environment: { now, timezone: 'UTC', user: '', goals: [] },
+            events: [],
+            sessions: [
+              {
+                sourceId: 'manual-memory',
+                sourceTime: now,
+                receivedAt: now,
+                timezone: null,
+                role: 'user',
+                text: JSON.stringify({
+                  type: input.type,
+                  title: input.title,
+                  content: input.content,
+                }),
+              },
+            ],
+            outputSchema: z.toJSONSchema(manualMetadataSchema),
+          },
+          { signal: AbortSignal.timeout(12000) },
+        );
+        inferred = manualMetadataSchema.parse(generated.output);
+      } catch {
+        log.info('memory_manual.metadata_unavailable');
+      }
+    }
+    return {
+      certainty:
+        input.type === 'reflection'
+          ? ('inferred' as const)
+          : (input.certainty ?? inferred?.certainty ?? 'reported'),
+      applicability: input.applicability ?? inferred?.applicability ?? 'user',
+      uncertainty:
+        input.uncertainty === undefined ? (inferred?.uncertainty ?? null) : input.uncertainty,
+    } satisfies z.infer<typeof manualMetadataSchema>;
+  }
+
+  async function flushProjection(context: RequestContext) {
+    try {
+      await projection?.flush(context);
+    } catch (error) {
+      // The generation transaction already committed; its projection remains queued to retry.
+      log.error('memory_generation.projection_pending', { error });
+    }
+  }
+
+  async function getRecords(
+    context: RequestContext,
+    ids: readonly string[],
+  ): Promise<MemoryRecord[]> {
+    return storage.transaction(context, async (tx) => {
+      const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
+      const records: MemoryRecord[] = [];
+      for (const id of ids) {
+        if (state.superseded[id] || state.removed[id]) continue;
+        const record = await tx.get<MemoryDocument>('memory-documents', id);
+        if (!record || !isMemoryRecallEligible(record.value)) continue;
+        records.push({
+          ...withValueOnlyImportance(record.value),
+          revision: record.revision,
+          ...((await tx.get(wikiPending, id)) ? { wikiPending: true } : {}),
+          review: {
+            conflictsWith: [
+              ...new Set(
+                state.conflicts
+                  .filter((conflict) => conflict.memoryIds.includes(id))
+                  .flatMap((conflict) => conflict.memoryIds.filter((other) => other !== id)),
+              ),
+            ],
+            promoted: state.promotedIds.includes(id) && !state.pending,
+          },
+        });
+      }
+      return records;
+    });
+  }
+
+  async function recallRecords(
+    context: RequestContext,
+    query: string,
+    limit: number,
+    mode: 'keyword' | 'hybrid' = 'hybrid',
+    type?: MemoryType,
+    goalId?: string,
+  ) {
+    return getRecords(
+      context,
+      await projection!.recallIds(context, query, limit, mode, type, goalId),
+    );
+  }
+
+  /** 向量同步失败只记日志，不阻断已提交的主操作。 */
+  async function syncEmbeddings(context: RequestContext, entries: readonly MemoryDocument[]) {
+    if (!embedder || entries.length === 0) return;
+    log.info('memory_embedding.sync_started', {
+      count: entries.length,
+      model: embedder.model,
+      memoryIds: entries.map((entry) => entry.memoryId),
+    });
+    for (const entry of entries) {
+      try {
+        if (!isMemoryRecallEligible(entry)) {
+          await deleteMemoryEmbedding(storage, context, entry.memoryId);
+          continue;
+        }
+        await upsertMemoryEmbedding(
+          storage,
+          context,
+          embedder,
+          entry.memoryId,
+          `${entry.title}\n${entry.content}`,
+        );
+        log.info('memory_embedding.synced', {
+          memoryId: entry.memoryId,
+          model: embedder.model,
+        });
+      } catch (error) {
+        log.error('memory_embedding_sync_failed', {
+          code: 'unavailable',
+          memoryId: entry.memoryId,
+          error,
+        });
+      }
+    }
+  }
+
+  /**
+   * 依据 promotedIds 重算 USER.md 自动维护区并登记两阶段投影。
+   * contentsOf 提供各晋升条目的当前正文；baseManaged 是上一版维护区原文。
+   */
+  function projectUserFile(
+    next: MemoryState,
+    baseUser: string,
+    baseManaged: string,
+    contentsOf: (id: string) => string | undefined,
+    pendingBatchId: string,
+  ) {
+    const oldManaged = baseManaged;
+    if (
+      oldManaged
+        ? !baseUser.includes(oldManaged) ||
+          baseUser.indexOf(begin) !== baseUser.lastIndexOf(begin) ||
+          baseUser.indexOf(end) !== baseUser.lastIndexOf(end)
+        : baseUser.includes(begin) || baseUser.includes(end)
+    )
+      throw new Error('memory_user_section_changed');
+    const entries = next.promotedIds.flatMap((id) => {
+      const text = contentsOf(id);
+      return text ? [{ id, text }] : [];
+    });
+    if (entries.some(({ text }) => text.includes(begin) || text.includes(end)))
+      throw new Error('memory_invalid_managed_text');
+    const lines = entries.map(({ id, text }) => {
+      if (!options.wikiDir) return `- ${text}`;
+      const source = resolvePath(options.userFile!);
+      const target = resolvePath(options.wikiDir, wikiFileName(id));
+      const path = relative(dirname(source), target).split(sep).map(encodeURIComponent).join('/');
+      const summary = text.trim().split(/\r?\n/, 1)[0]!;
+      return `- ${summary} [偏好 Wiki](<${path}>)`;
+    });
+    const managed = lines.length ? `${begin}\n${lines.join('\n')}\n${end}` : '';
+    const after = oldManaged
+      ? baseUser.replace(oldManaged, () => managed)
+      : `${baseUser}${baseUser && !baseUser.endsWith('\n') ? '\n' : ''}${managed}\n`;
+    if (managed.length > Math.max(2500, oldManaged.length) || after.length > 8000)
+      throw new ApplicationError('invalid_request', profileBudgetFull);
+    next.managedText = managed;
+    if (after === baseUser) return;
+    next.pending = {
+      batchId: pendingBatchId,
+      file: options.userFile!,
+      before: baseUser,
+      after,
+    };
+  }
+  async function publish(context: RequestContext) {
+    const record = await storage.transaction(context, (tx) =>
+      tx.get<MemoryState>('memory-state', 'current'),
+    );
+    if (!record?.value.pending) return;
+    const pending = record.value.pending;
+    if (pending.file !== options.userFile) throw new Error('memory_projection_path_changed');
+    let stillPending = true;
+    await updatePrivateTextFile(pending.file, async (current) => {
+      const text = current ?? '';
+      const live = await storage.transaction(context, (tx) =>
+        tx.get<MemoryState>('memory-state', 'current'),
+      );
+      if (fingerprint(live?.value.pending ?? null) !== fingerprint(pending)) {
+        stillPending = false;
+        return text;
+      }
+      if (text === pending.after) return text; // File committed, process stopped before DB acknowledgement.
+      if (text === pending.before) return pending.after;
+      const managed = /<!-- hh-memory:start -->[\s\S]*?<!-- hh-memory:end -->/;
+      const before = pending.before.match(managed)?.[0];
+      const after = pending.after.match(managed)?.[0];
+      const liveBlock = text.match(managed)?.[0];
+      if (liveBlock === after && after !== before) return text;
+      if (liveBlock !== before) throw new Error('memory_user_file_conflict');
+      const rebased = liveBlock
+        ? text.replace(liveBlock, () => after ?? '')
+        : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${after ?? ''}\n`;
+      if (rebased.length > 8000) throw new Error('memory_user_file_conflict');
+      return rebased;
+    });
+    if (!stillPending) return;
+    await storage.transaction(context, async (tx) => {
+      const latest = await tx.get<MemoryState>('memory-state', 'current');
+      if (!latest?.value.pending) return;
+      if (fingerprint(latest.value.pending) !== fingerprint(pending))
+        throw new Error('memory_projection_conflict');
+      const { pending: _pending, ...state } = latest.value;
+      await tx.put('memory-state', {
+        id: 'current',
+        expectedRevision: latest.revision,
+        value: state,
+      });
+    });
+  }
+  async function enqueueWiki(tx: StorageTransaction, id: string, revision: number | null) {
+    if (!options.wikiDir) return;
+    const pending = await tx.get(wikiPending, id);
+    await tx.put(wikiPending, {
+      id,
+      expectedRevision: pending?.revision ?? null,
+      value: { revision },
+    });
+  }
+
+  async function syncWikiEntry(context: RequestContext, id: string): Promise<boolean> {
+    const wikiDir = options.wikiDir;
+    if (!wikiDir) return true;
+    try {
+      // Every Wiki writer reads the latest record and writes under the same storage lock.
+      await storage.transaction(context, async (tx) => {
+        const job = await tx.get<{ revision: number | null }>(wikiPending, id);
+        if (!job) return;
+        const document = await tx.get<MemoryDocument>('memory-documents', id);
+        const path = join(wikiDir, wikiFileName(id));
+        if (job.value.revision === null) {
+          if (document) throw new Error('memory_wiki_delete_version_mismatch');
+          await removePrivateFile(path);
+        } else {
+          if (!document || document.revision !== job.value.revision)
+            throw new Error('memory_wiki_version_mismatch');
+          const rendered = renderWiki(document.value, document.revision);
+          if ((await readOptionalTextFile(path)) !== rendered)
+            await writePrivateTextFile(path, rendered);
+        }
+        await tx.delete(wikiPending, id);
+      });
+      return true;
+    } catch (error) {
+      log.error('memory_wiki.projection_pending', { memoryId: id, error });
+      return false;
+    }
+  }
+
+  async function flushWiki(context: RequestContext) {
+    if (!options.wikiDir) return;
+    let cursor: string | undefined;
+    do {
+      const page = await storage.transaction(context, (tx) =>
+        tx.list(wikiPending, { limit: 50, ...(cursor ? { cursor } : {}) }),
+      );
+      for (const { id } of page.items) await syncWikiEntry(context, id);
+      cursor = page.nextCursor;
+    } while (cursor);
+  }
+
+  async function snapshot(context: RequestContext, related: readonly string[]) {
+    const saved = await storage.transaction(context, async (tx) => {
+      const record = await tx.get<MemoryState>('memory-state', 'current');
+      const state = record?.value ?? emptyState();
+      const versions = new Map<string, number>();
+      if (!tx.wikiPage) {
+        const memories = await documents(tx);
+        for (const memory of memories) {
+          const entry = await tx.get('memory-documents', memory.memoryId);
+          if (entry) versions.set(memory.memoryId, entry.revision);
+        }
+        return { record, state, memories, versions, bounded: false };
+      }
+      const ids = new Set([...related, ...state.promotedIds, ...(state.scopedPreferenceIds ?? [])]);
+      for (const type of ['observation', 'experience', 'reflection', 'user'] as const) {
+        const page = await tx.wikiPage({
+          limit: 8,
+          offset: 0,
+          type,
+          superseded: Object.keys(state.superseded),
+          includeCounts: false,
+        });
+        for (const id of page.ids) ids.add(id);
+      }
+      const memories: MemoryDocument[] = [];
+      for (const id of ids) {
+        if (state.superseded[id] || state.removed[id]) continue;
+        const found = await tx.get<MemoryDocument>('memory-documents', id);
+        if (found) {
+          memories.push(found.value);
+          versions.set(id, found.revision);
+        }
+      }
+      return { record, state, memories, versions, bounded: true };
+    });
+    const { state } = saved;
+    const user = options.userFile ? ((await readOptionalTextFile(options.userFile)) ?? '') : '';
+    const existingContext: MemoryExistingContext = {
+      memories: saved.memories.filter(isMemoryRecallEligible),
+      superseded: state.superseded,
+      conflicts: state.conflicts,
+      promotedIds: state.promotedIds,
+      user,
+      promotionEnabled: !!options.userFile,
+      attentionSources: state.attentionSources ?? [],
+      ignoreSources: (state.attentionSources ?? [])
+        .filter((source) => state.retiredPreferenceSources?.includes(source.sourceId))
+        .map(({ sourceId }) => sourceId),
+    };
+    return { ...saved, user, existingContext };
+  }
+  return {
+    async flushProfileProjections(context) {
+      try {
+        await publish(context);
+      } finally {
+        await flushWiki(context);
+      }
+    },
+    async scopedPreferences(context, triggerText) {
+      return storage.transaction(context, async (tx) => {
+        const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value;
+        if (!state) return [];
+        const matching: MemoryDocument[] = [];
+        for (const id of state.scopedPreferenceIds ?? []) {
+          if (state.removed[id] || state.superseded[id]) continue;
+          const entry = (await tx.get<MemoryDocument>('memory-documents', id))?.value;
+          if (
+            entry?.automaticPreference &&
+            entry.applicability === 'user' &&
+            !entry.uncertainty &&
+            preferenceApplies(entry.automaticPreference, triggerText)
+          )
+            matching.push(entry);
+        }
+        matching.sort(
+          (a, b) =>
+            Number(b.automaticPreference?.scope === 'project') -
+              Number(a.automaticPreference?.scope === 'project') ||
+            Number(b.automaticPreference?.confidence === 'high') -
+              Number(a.automaticPreference?.confidence === 'high'),
+        );
+        const facets = new Set<string>();
+        return matching
+          .flatMap((entry) => {
+            const facet = preferenceFacet(entry.content);
+            if (facet && facets.has(facet)) return [];
+            if (facet) facets.add(facet);
+            return [
+              {
+                memoryId: 'generated:' + entry.memoryId,
+                title: entry.title,
+                content:
+                  (entry.automaticPreference?.scope === 'project'
+                    ? '〔' +
+                      [entry.automaticPreference.label, entry.automaticPreference.task]
+                        .filter(Boolean)
+                        .join(' / ') +
+                      '〕'
+                    : '') +
+                  (entry.automaticPreference?.confidence === 'medium' ? '推断偏好：' : '') +
+                  entry.content,
+              },
+            ];
+          })
+          .slice(0, 5);
+      });
+    },
+    async generate(context, input) {
+      await publish(context);
+      await flushWiki(context);
+      await flushProjection(context);
+      const parsedInput = inputSchema.parse(input);
+      const newest = parsedInput.sessions
+        .flatMap(({ messages }) => messages)
+        .filter(({ role }) => role === 'user')
+        .slice(-4);
+      const query = (newest.length ? newest : parsedInput.events.slice(-2))
+        .map(({ text }) => Array.from(text).slice(0, 180).join(''))
+        .join('\n');
+      const goalIds = new Set(
+        parsedInput.sessions.flatMap(({ messages }) =>
+          messages.flatMap(({ goalId }) => (goalId ? [goalId] : [])),
+        ),
+      );
+      const goalId = goalIds.size === 1 ? [...goalIds][0] : undefined;
+      const related =
+        projection && query.trim()
+          ? await projection.recallIds(context, query, 12, 'keyword', undefined, goalId)
+          : [];
+      const initial = await snapshot(context, related);
+      const boundedContext = compactExistingContext(initial.existingContext, input);
+      const { batches, filtered } = await prepareMemoryBatches(input, model, boundedContext);
+      log.info('memory_generation.started', {
+        eventCount: parsedInput.events?.length ?? 0,
+        sessionCount: parsedInput.sessions?.length ?? 0,
+        conversationIds: parsedInput.sessions?.map((session) => session.conversationId) ?? [],
+        sourceIds: [
+          ...(parsedInput.events?.map((event) => event.sourceId) ?? []),
+          ...(parsedInput.sessions?.flatMap((session) =>
+            session.messages.map((message) => message.sourceId),
+          ) ?? []),
+        ],
+        existingMemoryCount: initial.existingContext.memories.length,
+        boundedMemoryCount: boundedContext.memories.length,
+        batchCount: batches.length,
+        filtered,
+      });
+      let skipped = 0;
+      let created = 0;
+      let reused = 0;
+      let updated = 0;
+      for (const batch of batches) {
+        const done = await storage.transaction(context, (tx) =>
+          tx.get('memory-batches', batch.batchId),
+        );
+        if (done) {
+          reused++;
+          continue;
+        }
+        const base = await snapshot(context, related);
+        const refreshedRequest = {
+          ...batch.request,
+          existingContext: compactExistingContext(base.existingContext, input),
+        };
+        const refreshedTokens =
+          estimateMemoryInputTokens(refreshedRequest) + (model.inputTokenReserve ?? 0);
+        // A commit earlier in this sweep can grow the context after the batch was packed.
+        const useRefreshedContext = refreshedTokens <= memoryInputBudget(model.contextWindow);
+        const request = useRefreshedContext
+          ? refreshedRequest
+          : { ...batch.request, existingContext: boundedContext };
+        const inputTokenUpperBound = useRefreshedContext
+          ? refreshedTokens
+          : batch.inputTokenUpperBound;
+        log.info('memory_generation.model_started', {
+          batchId: batch.batchId,
+          sourceCount: batch.sources.length,
+          sourceIds: batch.sources.map((source) => source.sourceId),
+          sourceKinds: [...new Set(batch.sources.map((source) => source.origin ?? 'session'))],
+          conversationIds: [
+            ...new Set(
+              batch.sources
+                .map((source) => source.conversationId)
+                .filter((id): id is string => Boolean(id)),
+            ),
+          ],
+          inputTokenUpperBound,
+          model: model.model,
+        });
+        const generated = await model.generate(context, request);
+        const result = resultSchema.parse(generated.output);
+        log.info('memory_generation.model_finished', {
+          batchId: batch.batchId,
+          threadId: generated.threadId ?? null,
+          inputTokens: generated.inputTokens ?? null,
+          candidateCount: result.memories.length,
+          supersedeCount: result.supersede.length,
+          conflictCount: result.conflicts.length,
+          promoteCount: result.promote.length,
+        });
+        const createdAt = new Date().toISOString();
+        const all = new Map(base.memories.map((m) => [m.memoryId, m]));
+        const historicalSources = request.existingContext.attentionSources ?? [];
+        const evidenceSources = [
+          ...batch.sources,
+          ...historicalSources.filter(
+            (source) => !batch.sources.some((current) => current.sourceId === source.sourceId),
+          ),
+        ];
+        const currentIds = new Set(batch.sources.map(({ sourceId }) => sourceId));
+        const fullSources = [
+          ...parsedInput.sessions.flatMap((session) =>
+            session.messages
+              .filter(({ sourceId }) => currentIds.has(sourceId))
+              .map((source) => ({ ...source, conversationId: session.conversationId })),
+          ),
+          ...historicalSources.filter(({ sourceId }) => !currentIds.has(sourceId)),
+        ];
+        const proposals: (MemoryCandidate & { key: string })[] = [];
+        const automatic = new Map<
+          string,
+          { rule: EvaluatedPreference; requestedTarget: string | null }
+        >();
+        const proposalKeys = new Set<string>();
+        for (const proposal of result.memories) {
+          const { key, ...memory } = proposal;
+          if (proposalKeys.has(key) || all.has(key)) throw new Error('memory_duplicate_key');
+          const inferredPreference = memory.type === 'user' && memory.certainty === 'inferred';
+          if (memory.type === 'experience') {
+            if (memory.certainty === 'inferred')
+              throw new Error('memory_experience_must_not_be_inferred');
+            if (
+              !memory.evidence.some((ref) =>
+                batch.request.sessions.some(
+                  (source) =>
+                    source.sourceId === ref.sourceId &&
+                    source.role !== 'event' &&
+                    (source.origin === undefined || source.origin === 'session'),
+                ),
+              )
+            )
+              throw new Error('memory_experience_requires_session_evidence');
+          }
+          if (memory.type === 'reflection' && memory.certainty !== 'inferred')
+            throw new Error('memory_reflection_must_be_inferred');
+          if (
+            memory.validFrom &&
+            memory.validTo &&
+            Date.parse(memory.validFrom) > Date.parse(memory.validTo)
+          )
+            throw new Error('memory_invalid_time_interval');
+          const evidence = memory.evidence.flatMap((ref) => {
+            for (const source of evidenceSources) {
+              if (source.sourceId !== ref.sourceId) continue;
+              const quotes = groundQuote(ref.quote, source.text);
+              if (quotes) return quotes.map((quote) => ({ sourceId: ref.sourceId, quote }));
+            }
+            throw new Error('memory_invalid_evidence');
+          });
+          const usesHistory = memory.evidence.some(
+            (ref) => !batch.sources.some((s) => s.sourceId === ref.sourceId),
+          );
+          if (usesHistory || inferredPreference) {
+            if (memory.type !== 'reflection' && memory.type !== 'user')
+              throw new Error('memory_history_requires_synthesis');
+            if (
+              !memory.evidence.some((ref) => batch.sources.some((s) => s.sourceId === ref.sourceId))
+            )
+              throw new Error('memory_synthesis_requires_new_evidence');
+            if (
+              evidenceSources.some(
+                (s) =>
+                  memory.evidence.some((ref) => ref.sourceId === s.sourceId) &&
+                  (s.role !== 'user' || (s.origin !== undefined && s.origin !== 'session')),
+              )
+            )
+              throw new Error('memory_synthesis_requires_user_evidence');
+            const conversations = new Set(
+              evidenceSources
+                .filter((s) => memory.evidence.some((ref) => ref.sourceId === s.sourceId))
+                .map((s) => s.conversationId)
+                .filter(Boolean),
+            );
+            if ((memory.type === 'reflection' || inferredPreference) && conversations.size < 2)
+              throw new Error('memory_synthesis_requires_cross_session_evidence');
+          }
+          const retired = (ref: (typeof evidence)[number]) =>
+            base.state.retiredPreferenceSources?.includes(ref.sourceId) ||
+            base.state.retiredPreferenceEvidence?.includes(fingerprint([ref.sourceId, ref.quote]));
+          if (
+            (memory.type === 'user' || memory.type === 'reflection') &&
+            ((memory.certainty === 'inferred' && evidence.some(retired)) || evidence.every(retired))
+          )
+            continue;
+          if (
+            memory.type === 'user' &&
+            base.memories.some(
+              (existing) =>
+                existing.type === 'user' &&
+                existing.origin === 'user' &&
+                !base.state.removed[existing.memoryId] &&
+                !base.state.superseded[existing.memoryId] &&
+                evidence.every((ref) =>
+                  existing.evidence.some(
+                    (old) =>
+                      old.sourceId === ref.sourceId &&
+                      (old.quote.includes(ref.quote) || ref.quote.includes(old.quote)),
+                  ),
+                ),
+            )
+          )
+            continue;
+          proposalKeys.add(key);
+          proposals.push({ ...proposal, evidence });
+        }
+
+        const accepted: (MemoryCandidate & { key: string; importance?: MemoryImportance })[] = [];
+        const assessments: {
+          candidateKey: string;
+          type: MemoryCandidate['type'];
+          importance?: MemoryImportance;
+          decision: MemoryAdjudicationResult['decision'];
+          reason: string;
+        }[] = [];
+        const adjudicatedSupersede: {
+          previousId: string;
+          replacementKey: string;
+          reason: string;
+        }[] = [];
+        const adjudicatedConflicts: { memoryIds: string[]; reason: string }[] = [];
+        const merges: { previousId: string; candidateKey: string }[] = [];
+        const mergedById = new Map<string, MemoryDocument>();
+        for (const proposal of proposals) {
+          const retrieved = projection
+            ? await recallRecords(
+                context,
+                `${proposal.title}\n${proposal.content}`,
+                5,
+                'hybrid',
+                proposal.type === 'experience' || proposal.type === 'user'
+                  ? proposal.type
+                  : undefined,
+                goalId,
+              )
+            : embedder
+              ? await searchMemorySimilarity(
+                  storage,
+                  context,
+                  embedder,
+                  `${proposal.title}\n${proposal.content}`,
+                  5,
+                  (record) =>
+                    Boolean(
+                      !base.state.superseded[record.memoryId] &&
+                        !base.state.removed[record.memoryId],
+                    ),
+                )
+              : proposal.type === 'experience'
+                ? await getRecords(
+                    context,
+                    request.existingContext.memories
+                      .filter((memory) => memory.type === 'experience')
+                      .sort((a, b) =>
+                        (b.updatedAt ?? b.createdAt).localeCompare(a.updatedAt ?? a.createdAt),
+                      )
+                      .slice(0, 5)
+                      .map((memory) => memory.memoryId),
+                  )
+                : [];
+          for (const record of retrieved) {
+            if (!all.has(record.memoryId)) all.set(record.memoryId, record);
+          }
+          // Later candidates in this batch must see earlier updates to the same story.
+          const similar = retrieved.map((record) => ({
+            ...withValueOnlyImportance(record),
+            ...mergedById.get(record.memoryId),
+          }));
+          log.info('memory_generation.similarity_top5', {
+            batchId: batch.batchId,
+            candidateKey: proposal.key,
+            limit: 5,
+            resultCount: similar.length,
+            memoryIds: similar.map((memory) => memory.memoryId),
+            model: embedder?.model ?? 'memory-store',
+          });
+          const adjudication = await adjudicateCandidate(
+            model,
+            context,
+            {
+              ...parsedInput.environment,
+              ...(options.userFile ? { userPreferences: base.user } : {}),
+            },
+            evidenceSources.filter(
+              (source) =>
+                proposal.evidence.some((ref) => ref.sourceId === source.sourceId) ||
+                // Keep other direct messages for preference and reflection counterevidence.
+                ((proposal.type === 'user' || proposal.type === 'reflection') &&
+                  source.role === 'user' &&
+                  currentIds.has(source.sourceId)),
+            ),
+            proposal,
+            similar,
+            request.existingContext.memories
+              .filter(
+                (memory) =>
+                  (memory.type === 'user' || memory.type === 'reflection') &&
+                  !base.state.superseded[memory.memoryId] &&
+                  !base.state.removed[memory.memoryId] &&
+                  !base.state.conflicts.some((conflict) =>
+                    conflict.memoryIds.includes(memory.memoryId),
+                  ),
+              )
+              .map(({ type, certainty, content }) => ({ type, certainty, content })),
+          );
+          if (!adjudication) {
+            skipped++;
+            assessments.push({
+              candidateKey: proposal.key,
+              type: proposal.type,
+              decision: 'skip',
+              reason: 'memory_adjudication_input_exceeds_budget',
+            });
+            log.info('memory_generation.adjudication_skipped', {
+              batchId: batch.batchId,
+              candidateKey: proposal.key,
+              reason: 'memory_adjudication_input_exceeds_budget',
+            });
+            continue;
+          }
+          const importance = adjudication.importance
+            ? {
+                ...adjudication.importance,
+                value: importanceValue(
+                  adjudication.importance.relevance,
+                  adjudication.importance.usefulness,
+                ),
+              }
+            : undefined;
+          const failsValueGate =
+            proposal.type === 'observation' && importance!.value < observationValueThreshold;
+          const failsPreferenceConfidence =
+            proposal.type === 'user' && adjudication.preference?.confidence === 'low';
+          if (failsValueGate || failsPreferenceConfidence) adjudication.decision = 'skip';
+          const reason = failsValueGate
+            ? 'memory_value_below_threshold'
+            : failsPreferenceConfidence
+              ? 'memory_preference_confidence_low'
+              : adjudication.reason;
+          assessments.push({
+            candidateKey: proposal.key,
+            type: proposal.type,
+            ...(importance ? { importance } : {}),
+            decision: adjudication.decision,
+            reason,
+          });
+          log.info('memory_generation.adjudication_finished', {
+            batchId: batch.batchId,
+            candidateKey: proposal.key,
+            decision: adjudication.decision,
+            previousId: adjudication.previousId,
+            conflictMemoryIds: adjudication.conflictMemoryIds,
+            reason: adjudication.reason,
+            importance,
+            failsValueGate,
+          });
+          if (adjudication.decision === 'skip') {
+            skipped++;
+            continue;
+          }
+          if (proposal.type === 'user' && adjudication.preference) {
+            const rule =
+              adjudication.decision !== 'conflict' &&
+              evaluatePreference(proposal, adjudication.preference, fullSources, currentIds);
+            if (!rule) {
+              skipped++;
+              continue;
+            }
+            automatic.set(proposal.key, { rule, requestedTarget: adjudication.previousId });
+            accepted.push(proposal);
+            continue;
+          }
+          if (proposal.type === 'user' && shortLivedPreference(proposal, fullSources)) {
+            skipped++;
+            continue;
+          }
+          if (adjudication.decision === 'merge') {
+            const previous = all.get(adjudication.previousId ?? '');
+            if (proposal.type === 'experience') {
+              const summary = adjudication.mergedExperience;
+              if (
+                !previous ||
+                previous.origin !== 'memory-compress' ||
+                previous.type !== 'experience' ||
+                previous.applicability !== proposal.applicability ||
+                (proposal.applicability !== 'user' &&
+                  previous.sources.some((source) => source.goalId && source.goalId !== goalId)) ||
+                base.state.superseded[previous.memoryId] ||
+                base.state.removed[previous.memoryId] ||
+                !similar.some((record) => record.memoryId === previous.memoryId)
+              )
+                throw new Error('memory_invalid_experience_merge');
+              if (!summary) throw new Error('memory_experience_merge_summary_required');
+              if (
+                base.state.conflicts.some((conflict) =>
+                  conflict.memoryIds.includes(previous.memoryId),
+                )
+              )
+                throw new Error('memory_conflicted_experience_merge');
+              const evidence = proposal.evidence.filter(
+                (ref) =>
+                  !previous.evidence.some(
+                    (old) => old.sourceId === ref.sourceId && old.quote === ref.quote,
+                  ),
+              );
+              if (!evidence.length) {
+                skipped++;
+                continue;
+              }
+              const cited = batch.sources.filter((source) =>
+                proposal.evidence.some((ref) => ref.sourceId === source.sourceId),
+              );
+              const updated: MemoryDocument = {
+                ...previous,
+                ...summary,
+                evidence: [...previous.evidence, ...evidence],
+                sources: [
+                  ...previous.sources,
+                  ...cited.filter(
+                    (source) => !previous.sources.some((old) => old.sourceId === source.sourceId),
+                  ),
+                ],
+                updatedAt: createdAt,
+              };
+              all.set(updated.memoryId, updated);
+              mergedById.set(updated.memoryId, updated);
+              merges.push({ previousId: updated.memoryId, candidateKey: proposal.key });
+              continue;
+            }
+            if (
+              previous?.type === 'user' &&
+              proposal.type === 'user' &&
+              previous.applicability === proposal.applicability &&
+              previous.preferenceScope === proposal.preferenceScope &&
+              previous.certainty === proposal.certainty &&
+              similar.some(({ memoryId }) => memoryId === previous.memoryId)
+            ) {
+              const sourceIds = new Set(previous.sources.map(({ sourceId }) => sourceId));
+              const evidence = proposal.evidence.filter((ref) => !sourceIds.has(ref.sourceId));
+              if (!evidence.length) {
+                skipped++;
+                continue;
+              }
+              const updated = {
+                ...previous,
+                updatedAt: createdAt,
+                evidence: [...previous.evidence, ...evidence],
+                sources: [
+                  ...previous.sources,
+                  ...evidenceSources.filter((source) =>
+                    evidence.some((ref) => ref.sourceId === source.sourceId),
+                  ),
+                ],
+              };
+              all.set(updated.memoryId, updated);
+              mergedById.set(updated.memoryId, updated);
+              merges.push({ previousId: updated.memoryId, candidateKey: proposal.key });
+              continue;
+            }
+            if (
+              previous?.origin === 'memory-compress' &&
+              previous.type === 'observation' &&
+              proposal.type === 'observation' &&
+              previous.applicability === proposal.applicability &&
+              previous.certainty === proposal.certainty &&
+              previous.sources.some((source) => source.role === 'event') &&
+              similar.some(({ memoryId }) => memoryId === previous.memoryId)
+            ) {
+              const cited = batch.sources.filter((source) =>
+                proposal.evidence.some((ref) => ref.sourceId === source.sourceId),
+              );
+              const evidence = proposal.evidence.filter(
+                (ref) =>
+                  !previous.evidence.some(
+                    (old) => old.sourceId === ref.sourceId && old.quote === ref.quote,
+                  ),
+              );
+              const when = proposal.originalTime ?? proposal.occurredAt;
+              const content = `${previous.content}\n- 再次发生${when ? `（${when}）` : ''}：${proposal.title}。${proposal.content}`;
+              if (cited.every((source) => source.role === 'event')) {
+                if (!evidence.length) continue;
+                if (candidateSchema.shape.content.safeParse(content).success) {
+                  const updated: MemoryDocument = {
+                    ...previous,
+                    content,
+                    ...(importance ? { importance } : {}),
+                    evidence: [...previous.evidence, ...evidence],
+                    sources: [
+                      ...previous.sources,
+                      ...cited.filter(
+                        (source) =>
+                          !previous.sources.some((old) => old.sourceId === source.sourceId),
+                      ),
+                    ],
+                    updatedAt: createdAt,
+                  };
+                  all.set(updated.memoryId, updated);
+                  mergedById.set(updated.memoryId, updated);
+                  merges.push({ previousId: updated.memoryId, candidateKey: proposal.key });
+                  continue;
+                }
+              }
+            }
+          }
+          accepted.push({ ...proposal, ...(importance ? { importance } : {}) });
+          if (adjudication.decision === 'supersede') {
+            if (!adjudication.previousId) throw new Error('memory_adjudication_missing_previous');
+            adjudicatedSupersede.push({
+              previousId: adjudication.previousId,
+              replacementKey: proposal.key,
+              reason: adjudication.reason,
+            });
+          }
+          if (adjudication.decision === 'conflict') {
+            const memoryIds = [
+              ...new Set([
+                ...adjudication.conflictMemoryIds,
+                ...(adjudication.previousId ? [adjudication.previousId] : []),
+                proposal.key,
+              ]),
+            ];
+            if (memoryIds.length < 2) throw new Error('memory_adjudication_missing_conflict');
+            adjudicatedConflicts.push({ memoryIds, reason: adjudication.reason });
+          }
+        }
+        const acceptedKeys = new Set(accepted.map((proposal) => proposal.key));
+        // The organizer and adjudicator can independently identify the same correction.
+        const supersessions = new Map<string, (typeof result.supersede)[number]>();
+        for (const action of [...result.supersede, ...adjudicatedSupersede]) {
+          if (acceptedKeys.has(action.replacementKey))
+            supersessions.set(JSON.stringify([action.previousId, action.replacementKey]), action);
+        }
+        const protectedPreference = (id: string) =>
+          base.state.promotedIds.includes(id) ||
+          base.state.scopedPreferenceIds?.includes(id) ||
+          (all.get(id)?.type === 'user' && all.get(id)?.origin === 'user');
+        const supersede = [...supersessions.values()].filter(
+          ({ previousId, replacementKey }) =>
+            !automatic.has(replacementKey) && !protectedPreference(previousId),
+        );
+        const conflicts = [
+          ...result.conflicts.filter((conflict) =>
+            conflict.memoryIds.every(
+              (id) => !automatic.has(id) && (!proposalKeys.has(id) || acceptedKeys.has(id)),
+            ),
+          ),
+          ...adjudicatedConflicts,
+        ];
+        const keys = new Map<string, string>();
+        const additions: MemoryDocument[] = [];
+        const next: MemoryState = structuredClone(base.state);
+        if (next.pending) throw new Error('memory_projection_pending');
+        const active = new Set([...next.promotedIds, ...(next.scopedPreferenceIds ?? [])]);
+        const automaticMerges = new Set<string>();
+        const retiredLinks = new Map<string, string[]>();
+        let globalChanged = false;
+        for (const [index, proposal] of accepted.entries()) {
+          const { key, ...memory } = proposal;
+          const identified = automatic.get(key);
+          if (identified) {
+            const { rule, requestedTarget } = identified;
+            if (rule.policy.scope === 'general' && !options.userFile) continue;
+            const forgotten =
+              next.forgottenAutomaticPreferences?.[
+                fingerprint(preferenceIdentity(rule.policy, rule.content))
+              ];
+            if (
+              forgotten &&
+              rule.sources.some((source) => Date.parse(source.sourceTime) <= Date.parse(forgotten))
+            ) {
+              skipped++;
+              continue;
+            }
+            const target = automaticPreferenceTarget(
+              rule,
+              [...all.values()].filter(
+                (entry) => !next.superseded[entry.memoryId] && !next.removed[entry.memoryId],
+              ),
+              active,
+              requestedTarget,
+            );
+            if (target === undefined || (target && !base.versions.has(target.memoryId))) {
+              // Ambiguity or another accepted rule in this batch. Keep the existing behavior.
+              skipped++;
+              continue;
+            }
+            const newId = target?.memoryId ?? batch.batchId + ':' + String(index).padStart(4, '0');
+            const replace =
+              !!target && !!rule.correction && !samePreferenceText(target.content, rule.content);
+            if (target && target.certainty === 'confirmed' && rule.policy.confidence === 'medium')
+              continue;
+            if (
+              replace &&
+              Math.max(...rule.sources.map((source) => Date.parse(source.sourceTime))) <=
+                Math.max(
+                  ...(target.origin === 'user' && target.updatedAt
+                    ? [Date.parse(target.updatedAt)]
+                    : []),
+                  ...target.sources.map((source) => Date.parse(source.sourceTime)),
+                )
+            ) {
+              skipped++;
+              continue;
+            }
+            const document: MemoryDocument = {
+              ...memory,
+              memoryId: newId,
+              batchId: target?.batchId ?? batch.batchId,
+              createdAt: target?.createdAt ?? createdAt,
+              ...(target ? { updatedAt: createdAt } : {}),
+              title: rule.policy.confidence === 'high' ? rule.content : memory.title,
+              content: rule.content,
+              certainty: rule.policy.confidence === 'high' ? 'confirmed' : 'inferred',
+              applicability: 'user',
+              preferenceScope: rule.policy.scope === 'general' ? 'general' : 'situational',
+              evidence: [
+                ...new Map(
+                  [...(target && !replace ? target.evidence : []), ...rule.evidence].map((item) => [
+                    JSON.stringify([item.sourceId, item.quote]),
+                    item,
+                  ]),
+                ).values(),
+              ],
+              sources: [
+                ...new Map(
+                  [...(target && !replace ? target.sources : []), ...rule.sources].map((item) => [
+                    item.sourceId,
+                    item,
+                  ]),
+                ).values(),
+              ],
+              automaticPreference: rule.policy,
+              ...(replace
+                ? {
+                    changes: [
+                      ...(target!.changes ?? []).slice(-4),
+                      {
+                        at: createdAt,
+                        previousTitle: target!.title,
+                        previousContent: target!.content,
+                      },
+                    ],
+                  }
+                : target?.changes
+                  ? { changes: target.changes }
+                  : {}),
+              origin: target?.origin ?? 'memory-compress',
+            };
+            const wasGlobal = next.promotedIds.includes(newId);
+            if (rule.policy.scope === 'general' || wasGlobal) {
+              const projected = structuredClone(next);
+              projected.promotedIds = wasGlobal
+                ? rule.policy.scope === 'general'
+                  ? projected.promotedIds
+                  : projected.promotedIds.filter((id) => id !== newId)
+                : [...projected.promotedIds, newId];
+              try {
+                projectUserFile(
+                  projected,
+                  base.user,
+                  base.state.managedText,
+                  (id) => corePreferenceText(id === newId ? document : all.get(id)),
+                  batch.batchId,
+                );
+              } catch (error) {
+                if (!(error instanceof ApplicationError) || error.message !== profileBudgetFull)
+                  throw error;
+                skipped++;
+                continue;
+              }
+              next.promotedIds = projected.promotedIds;
+              globalChanged = true;
+            }
+            if (replace) {
+              retirePreferenceEvidence(next, target!);
+              for (const source of target!.sources) {
+                const ids = retiredLinks.get(source.sourceId) ?? [];
+                ids.push(newId);
+                retiredLinks.set(source.sourceId, ids);
+              }
+            }
+            if (rule.policy.scope !== 'general') {
+              next.scopedPreferenceIds = [...new Set([...(next.scopedPreferenceIds ?? []), newId])];
+            }
+            active.add(newId);
+            all.set(newId, document);
+            keys.set(key, newId);
+            if (target) {
+              mergedById.set(newId, document);
+              automaticMerges.add(newId);
+            } else additions.push(document);
+            continue;
+          }
+          const memoryId = batch.batchId + ':' + String(index).padStart(4, '0');
+          const document: MemoryDocument = {
+            ...memory,
+            memoryId,
+            batchId: batch.batchId,
+            createdAt,
+            origin: 'memory-compress',
+            sources: evidenceSources.filter((s) =>
+              memory.evidence.some((ref) => ref.sourceId === s.sourceId),
+            ),
+          };
+          keys.set(key, memoryId);
+          all.set(memoryId, document);
+          additions.push(document);
+        }
+        if (globalChanged)
+          projectUserFile(
+            next,
+            base.user,
+            base.state.managedText,
+            (id) => corePreferenceText(all.get(id)),
+            batch.batchId,
+          );
+        const resolve = (id: string) => {
+          const resolved = keys.get(id) ?? id;
+          if (!all.has(resolved)) throw new Error('memory_unknown_reference');
+          return resolved;
+        };
+        const merged = [...mergedById.values()];
+        // Use complete input messages rather than split prompt fragments as future evidence.
+        next.attentionSources = recentUserSources(fullSources);
+        for (const action of supersede) {
+          const old = all.get(action.previousId);
+          const replacement = keys.get(action.replacementKey);
+          if (!old || !replacement || next.superseded[old.memoryId] || next.removed[old.memoryId])
+            throw new Error('memory_invalid_supersession');
+          const current = all.get(replacement)!;
+          if (old.applicability !== current.applicability) throw new Error('memory_scope_mismatch');
+          if (old.certainty !== 'inferred' && current.certainty === 'inferred')
+            throw new Error('memory_inference_cannot_supersede_fact');
+          retirePreferenceEvidence(next, old);
+          next.superseded[old.memoryId] = replacement;
+        }
+        for (const conflict of conflicts) {
+          const memoryIds = conflict.memoryIds.map(resolve);
+          if (memoryIds.some(protectedPreference)) continue;
+          if (
+            new Set(memoryIds).size !== memoryIds.length ||
+            memoryIds.some((id) => next.superseded[id] || next.removed[id])
+          )
+            throw new Error('memory_invalid_conflict');
+          next.conflicts.push({ memoryIds, reason: conflict.reason });
+        }
+        // A conflict ceases to be active when fewer than two participants remain current.
+        next.conflicts = next.conflicts
+          .map((c) => ({
+            ...c,
+            memoryIds: c.memoryIds.filter((id) => !next.superseded[id] && !next.removed[id]),
+          }))
+          .filter((c) => c.memoryIds.length > 1);
+        for (const key of result.promote) {
+          if ((keys.has(key) || all.has(key)) && all.get(resolve(key))?.type !== 'user')
+            throw new Error('memory_invalid_promotion');
+        }
+        const count = await storage.transaction(context, async (tx) => {
+          if (await tx.get('memory-batches', batch.batchId)) return null;
+          const current = await tx.get<MemoryState>('memory-state', 'current');
+          if (
+            (current?.revision ?? null) !== (base.record?.revision ?? null) ||
+            (!base.bounded && fingerprint(await documents(tx)) !== fingerprint(base.memories))
+          )
+            throw new Error('memory_snapshot_conflict');
+          for (const value of additions) {
+            const stored = await tx.put('memory-documents', {
+              id: value.memoryId,
+              expectedRevision: null,
+              value,
+            });
+            await enqueueWiki(tx, value.memoryId, stored.revision);
+            await projection?.enqueue(tx, value.memoryId);
+          }
+          for (const value of merged) {
+            const currentDoc = await tx.get<MemoryDocument>('memory-documents', value.memoryId);
+            if (!currentDoc) throw new Error('memory_invalid_merge');
+            if (
+              automaticMerges.has(value.memoryId) &&
+              currentDoc.revision !== base.versions.get(value.memoryId)
+            )
+              throw new Error('memory_snapshot_conflict');
+            const stored = await tx.put('memory-documents', {
+              id: value.memoryId,
+              expectedRevision: currentDoc.revision,
+              value,
+            });
+            await enqueueWiki(tx, value.memoryId, stored.revision);
+            await projection?.enqueue(tx, value.memoryId);
+          }
+          for (const action of supersede) await projection?.enqueue(tx, action.previousId);
+          for (const [sourceId, retiredIds] of retiredLinks) {
+            const previous = await tx.get<SourceIndexEntry>('memory-sources', sourceId);
+            if (!previous) continue;
+            const memoryIds = previous.value.memoryIds.filter((id) => !retiredIds.includes(id));
+            if (memoryIds.length)
+              await tx.put('memory-sources', {
+                id: sourceId,
+                expectedRevision: previous.revision,
+                value: { ...previous.value, memoryIds },
+              });
+            else await tx.delete('memory-sources', sourceId);
+          }
+          for (const source of evidenceSources) {
+            const previous = await tx.get<SourceIndexEntry>('memory-sources', source.sourceId);
+            const memoryIds = [
+              ...new Set([
+                ...(previous?.value.memoryIds ?? []),
+                ...[...additions, ...merged]
+                  .filter((d) => d.sources.some((s) => s.sourceId === source.sourceId))
+                  .map((d) => d.memoryId),
+              ]),
+            ];
+            if (!memoryIds.length) continue;
+            await tx.put('memory-sources', {
+              id: source.sourceId,
+              expectedRevision: previous?.revision ?? null,
+              value: {
+                memoryIds,
+                conversationId: source.conversationId ?? null,
+                origin: source.origin ?? null,
+                sourceTime: source.sourceTime,
+              },
+            });
+          }
+          await tx.put('memory-state', {
+            id: 'current',
+            expectedRevision: current?.revision ?? null,
+            value: next,
+          });
+          await tx.put('memory-batches', {
+            id: batch.batchId,
+            expectedRevision: null,
+            value: {
+              inputTokenUpperBound,
+              observedInputTokens: generated.inputTokens ?? null,
+              threadId: generated.threadId ?? null,
+              countingMethod: 'o200k-base-estimate-plus-adapter-reserve',
+              model: model.model,
+              promptVersion: `memory.organize@${memoryOrganizerVersion}`,
+              createdAt,
+              count: additions.length,
+              mergedCount: merged.length,
+              promotedCount: next.promotedIds.filter((id) => !base.state.promotedIds.includes(id))
+                .length,
+              demotedCount: base.state.promotedIds.filter((id) => !next.promotedIds.includes(id))
+                .length,
+              skippedCount: proposals.length - accepted.length - merges.length,
+              sourceIds: [...new Set(batch.sources.map((s) => s.sourceId))],
+              decisions: {
+                supersede,
+                conflicts,
+                promote: [],
+                merges,
+                assessments,
+              },
+            },
+          });
+          return additions.length;
+        });
+        if (count === null) reused++;
+        else {
+          created += count;
+          updated += merged.length;
+          await flushWiki(context);
+          await syncEmbeddings(context, [...additions, ...merged]);
+          await flushProjection(context);
+          log.info('memory_generation.committed', {
+            batchId: batch.batchId,
+            threadId: generated.threadId ?? null,
+            created: count,
+            merged: merged.map((m) => m.memoryId),
+            memoryIds: additions.map((addition) => addition.memoryId),
+            sourceIds: [...new Set(batch.sources.map((source) => source.sourceId))],
+            sourceKinds: [...new Set(batch.sources.map((source) => source.origin ?? 'session'))],
+            embedding: projection ? 'memory-store' : embedder ? 'enabled' : 'disabled',
+          });
+        }
+        await publish(context);
+      }
+      return {
+        batches: batches.length,
+        created,
+        reused,
+        ...(updated ? { updated } : {}),
+        filtered: filtered + skipped,
+      };
+    },
+    async search(context, query) {
+      const recalled = new Set(
+        projection && query.text
+          ? await projection.recallIds(
+              context,
+              query.text,
+              query.limit ?? 50,
+              'keyword',
+              query.type,
+            )
+          : [],
+      );
+      const result = await storage.transaction(context, async (tx) => {
+        const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
+        const typeCounts = { observation: 0, experience: 0, reflection: 0, user: 0 };
+        const offset = Number(query.cursor ?? 0);
+        if (!Number.isSafeInteger(offset) || offset < 0)
+          throw new ApplicationError('invalid_request', 'invalid_page_cursor');
+        let pageRecords: StoredRecord<MemoryDocument>[];
+        let total: number;
+        if (!query.text && tx.wikiPage) {
+          const page = await tx.wikiPage({
+            ...query,
+            offset,
+            superseded: Object.keys(state.superseded),
+          });
+          for (const { type, count } of page.counts) typeCounts[type as MemoryType] = count;
+          total = query.type
+            ? typeCounts[query.type]
+            : page.counts.reduce((sum, item) => sum + item.count, 0);
+          pageRecords = await Promise.all(
+            page.ids.map(async (id) => {
+              const record = await tx.get<MemoryDocument>('memory-documents', id);
+              if (!record) throw new Error('memory_page_record_missing');
+              return record;
+            }),
+          );
+        } else {
+          const matched: StoredRecord<MemoryDocument>[] = [];
+          const needle = query.text?.toLocaleLowerCase();
+          let cursor: string | undefined;
+          do {
+            const page = await tx.list<MemoryDocument>('memory-documents', {
+              limit: 200,
+              ...(cursor ? { cursor } : {}),
+            });
+            for (const record of page.items) {
+              const { value } = record;
+              if (state.superseded[value.memoryId] || !isMemoryRecallEligible(value)) continue;
+              typeCounts[value.type]++;
+              if (query.type && value.type !== query.type) continue;
+              if (
+                needle &&
+                !recalled.has(value.memoryId) &&
+                !`${value.title}\n${value.content}`.toLocaleLowerCase().includes(needle)
+              )
+                continue;
+              matched.push(record);
+            }
+            cursor = page.nextCursor;
+          } while (cursor);
+          matched.sort(
+            (a, b) =>
+              b.value.createdAt.localeCompare(a.value.createdAt) ||
+              a.value.memoryId.localeCompare(b.value.memoryId),
+          );
+          total = matched.length;
+          pageRecords = matched.slice(offset, offset + query.limit);
+        }
+        const items = pageRecords.map(
+          ({ value, revision }): MemoryRecord => ({
+            ...withValueOnlyImportance(value),
+            revision,
+            review: {
+              conflictsWith: [
+                ...new Set(
+                  state.conflicts
+                    .filter((c) => c.memoryIds.includes(value.memoryId))
+                    .flatMap((c) => c.memoryIds.filter((id) => id !== value.memoryId)),
+                ),
+              ],
+              promoted: state.promotedIds.includes(value.memoryId) && !state.pending,
+            },
+          }),
+        );
+        return {
+          items,
+          total,
+          typeCounts,
+          ...(offset + query.limit < total ? { nextCursor: String(offset + query.limit) } : {}),
+        };
+      });
+      log.info('memory_recall.keyword_finished', {
+        queryBytes: query.text ? Buffer.byteLength(query.text, 'utf8') : 0,
+        resultCount: result.items.length,
+        limit: query.limit ?? null,
+      });
+      return result;
+    },
+    async get(context, memoryId) {
+      const [record] = await getRecords(context, [memoryId]);
+      if (!record) throw new ApplicationError('not_found', 'Memory not found');
+      return record;
+    },
+    async bySource(context, sourceId) {
+      return storage.transaction(context, async (tx) => {
+        const index = await tx.get<SourceIndexEntry>('memory-sources', sourceId);
+        if (!index) return [];
+        const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
+        const memories: MemoryDocument[] = [];
+        for (const memoryId of index.value.memoryIds) {
+          const record = await tx.get<MemoryDocument>('memory-documents', memoryId);
+          if (record && isMemoryRecallEligible(record.value) && !state.superseded[memoryId])
+            memories.push(withValueOnlyImportance(record.value));
+        }
+        return memories;
+      });
+    },
+    async create(context, input: MemoryManualInput) {
+      const value = manualSchema.parse(input);
+      if (value.type === 'reflection' && value.certainty && value.certainty !== 'inferred')
+        throw new ApplicationError('invalid_request', 'reflection must stay inferred');
+      const now = new Date().toISOString();
+      const document: MemoryDocument = {
+        ...value,
+        ...(await manualMetadata(context, value, now)),
+        originalTime: null,
+        occurredAt: null,
+        validFrom: null,
+        validTo: null,
+        evidence: [],
+        memoryId: `user-${randomUUID()}`,
+        batchId: 'manual',
+        createdAt: now,
+        origin: 'user',
+        sources: [],
+      };
+      const stored = await storage.transaction(context, async (tx) => {
+        const record = await tx.put('memory-documents', {
+          id: document.memoryId,
+          expectedRevision: null,
+          value: document,
+        });
+        const state = await tx.get<MemoryState>('memory-state', 'current');
+        await tx.put('memory-state', {
+          id: 'current',
+          expectedRevision: state?.revision ?? null,
+          value: state?.value ?? emptyState(),
+        });
+        await enqueueWiki(tx, document.memoryId, record.revision);
+        await projection?.enqueue(tx, document.memoryId);
+        return record;
+      });
+      const wikiReady = await syncWikiEntry(context, document.memoryId);
+      await syncEmbeddings(context, [document]);
+      await flushProjection(context);
+      return {
+        ...stored.value,
+        revision: stored.revision,
+        ...(wikiReady ? {} : { wikiPending: true }),
+      };
+    },
+    async update(context, memoryId, expectedRevision, patch: MemoryPatch) {
+      await publish(context);
+      const user = options.userFile ? ((await readOptionalTextFile(options.userFile)) ?? '') : '';
+      const updated = await storage.transaction(context, async (tx) => {
+        const record = await tx.get<MemoryDocument>('memory-documents', memoryId);
+        const stateRecord = await tx.get<MemoryState>('memory-state', 'current');
+        const state = stateRecord?.value ?? emptyState();
+        if (!record?.value || state.superseded[memoryId] || state.removed[memoryId])
+          throw new ApplicationError('not_found', 'Memory not found');
+        if (expectedRevision !== null && record.revision !== expectedRevision)
+          throw new ApplicationError('conflict', 'Memory revision mismatch');
+        const next: MemoryDocument = {
+          ...record.value,
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.content !== undefined ? { content: patch.content } : {}),
+          ...(patch.certainty !== undefined
+            ? { certainty: patch.certainty }
+            : record.value.type === 'user' &&
+                patch.content !== undefined &&
+                patch.content !== record.value.content
+              ? { certainty: 'confirmed' as const }
+              : {}),
+          ...(patch.applicability !== undefined ? { applicability: patch.applicability } : {}),
+          ...(patch.uncertainty !== undefined ? { uncertainty: patch.uncertainty } : {}),
+          updatedAt: new Date().toISOString(),
+          origin: 'user',
+        };
+        if (
+          next.title === record.value.title &&
+          next.content === record.value.content &&
+          next.certainty === record.value.certainty &&
+          next.applicability === record.value.applicability &&
+          next.uncertainty === record.value.uncertainty
+        ) {
+          await enqueueWiki(tx, memoryId, record.revision);
+          return { value: record.value, revision: record.revision, changed: false };
+        }
+        next.changes = [
+          ...(record.value.changes ?? []).slice(-4),
+          {
+            at: next.updatedAt!,
+            previousTitle: record.value.title,
+            previousContent: record.value.content.slice(0, 1200),
+          },
+        ];
+        delete next.importance;
+        if (next.type === 'reflection' && next.certainty !== 'inferred')
+          throw new ApplicationError('invalid_request', 'reflection must stay inferred');
+        const nextState = structuredClone(state);
+        if (nextState.pending) throw new Error('memory_projection_pending');
+        if (patch.content !== undefined && patch.content !== record.value.content)
+          retirePreferenceEvidence(nextState, record.value);
+        if (
+          options.userFile &&
+          nextState.promotedIds.includes(memoryId) &&
+          (patch.content !== undefined ||
+            patch.applicability !== undefined ||
+            patch.certainty !== undefined)
+        ) {
+          const byId = new Map<string, MemoryDocument>();
+          for (const id of state.promotedIds) {
+            const found = await tx.get<MemoryDocument>('memory-documents', id);
+            if (found) byId.set(id, found.value);
+          }
+          byId.set(memoryId, next);
+          if (
+            next.preferenceScope !== 'general' ||
+            next.applicability !== 'user' ||
+            next.certainty === 'inferred'
+          ) {
+            nextState.promotedIds = nextState.promotedIds.filter((id) => id !== memoryId);
+          }
+          projectUserFile(
+            nextState,
+            user,
+            state.managedText,
+            (id) => corePreferenceText(byId.get(id)),
+            memoryId,
+          );
+        }
+        const stored = await tx.put('memory-documents', {
+          id: memoryId,
+          expectedRevision: record.revision,
+          value: next,
+        });
+        await tx.put('memory-state', {
+          id: 'current',
+          expectedRevision: stateRecord?.revision ?? null,
+          value: nextState,
+        });
+        await enqueueWiki(tx, memoryId, stored.revision);
+        await projection?.enqueue(tx, memoryId);
+        return { value: next, revision: stored.revision, changed: true };
+      });
+      const wikiReady = await syncWikiEntry(context, memoryId);
+      if (updated.changed) await syncEmbeddings(context, [updated.value]);
+      await flushProjection(context);
+      await publish(context);
+      return {
+        ...updated.value,
+        revision: updated.revision,
+        ...(wikiReady ? {} : { wikiPending: true }),
+      };
+    },
+    async remove(context, memoryId, expectedRevision) {
+      await publish(context);
+      const user = options.userFile ? ((await readOptionalTextFile(options.userFile)) ?? '') : '';
+      await storage.transaction(context, async (tx) => {
+        const record = await tx.get<MemoryDocument>('memory-documents', memoryId);
+        const stateRecord = await tx.get<MemoryState>('memory-state', 'current');
+        const state = stateRecord?.value ?? emptyState();
+        if (!record?.value || state.superseded[memoryId] || state.removed[memoryId])
+          throw new ApplicationError('not_found', 'Memory not found');
+        if (expectedRevision !== null && record.revision !== expectedRevision)
+          throw new ApplicationError('conflict', 'Memory revision mismatch');
+        const next = structuredClone(state);
+        if (next.pending) throw new Error('memory_projection_pending');
+        retirePreferenceEvidence(next, record.value);
+        next.removed[memoryId] = new Date().toISOString();
+        if (record.value.automaticPreference) {
+          next.forgottenAutomaticPreferences ??= {};
+          next.forgottenAutomaticPreferences[
+            fingerprint(preferenceIdentity(record.value.automaticPreference, record.value.content))
+          ] = next.removed[memoryId]!;
+        }
+        if (next.scopedPreferenceIds)
+          next.scopedPreferenceIds = next.scopedPreferenceIds.filter((id) => id !== memoryId);
+        // 与 generate 相同的收敛规则：删除后冲突不足两方即失效，晋升随之撤销。
+        next.conflicts = next.conflicts
+          .map((c) => ({ ...c, memoryIds: c.memoryIds.filter((id) => id !== memoryId) }))
+          .filter((c) => c.memoryIds.length > 1);
+        next.promotedIds = next.promotedIds.filter((id) => id !== memoryId);
+        if (options.userFile && next.promotedIds.length !== state.promotedIds.length) {
+          const byId = new Map<string, MemoryDocument>();
+          for (const id of state.promotedIds) {
+            const found = await tx.get<MemoryDocument>('memory-documents', id);
+            if (found) byId.set(id, found.value);
+          }
+          projectUserFile(
+            next,
+            user,
+            state.managedText,
+            (id) => corePreferenceText(byId.get(id)),
+            memoryId,
+          );
+        }
+        await tx.delete('memory-documents', memoryId);
+        await enqueueWiki(tx, memoryId, null);
+        await projection?.enqueue(tx, memoryId);
+        await tx.put('memory-state', {
+          id: 'current',
+          expectedRevision: stateRecord?.revision ?? null,
+          value: next,
+        });
+      });
+      await publish(context);
+      await syncWikiEntry(context, memoryId);
+      if (projection) await flushProjection(context);
+      else await deleteMemoryEmbedding(storage, context, memoryId);
+    },
+    async similar(context, text, limit = 20, type) {
+      if (projection) return recallRecords(context, text, limit, 'hybrid', type);
+      if (!embedder) throw new ApplicationError('unavailable', 'memory_embedding_not_configured');
+      log.info('memory_recall.similar_started', {
+        queryBytes: Buffer.byteLength(text, 'utf8'),
+        limit,
+        model: embedder.model,
+      });
+      const state = (
+        await storage.transaction(context, (tx) => tx.get<MemoryState>('memory-state', 'current'))
+      )?.value;
+      const live = state ?? emptyState();
+      const result = await searchMemorySimilarity(
+        storage,
+        context,
+        embedder,
+        text,
+        limit,
+        (record) =>
+          Boolean(
+            !live.superseded[record.memoryId] &&
+              !live.removed[record.memoryId] &&
+              (!type || record.type === type),
+          ),
+        Date.now(),
+      );
+      log.info('memory_recall.similar_finished', {
+        queryBytes: Buffer.byteLength(text, 'utf8'),
+        limit,
+        resultCount: result.length,
+        model: embedder.model,
+        memoryIds: result.map((record) => record.memoryId),
+      });
+      return result.map(withValueOnlyImportance);
+    },
+  };
+}
+
+interface SourceIndexEntry {
+  memoryIds: string[];
+  conversationId: string | null;
+  origin: string | null;
+  sourceTime: string;
+}
+
+function frontmatterLine(key: string, value: string | null | undefined) {
+  return value ? `${key}: ${value.replaceAll('\n', ' ')}\n` : '';
+}
+
+function wikiFileName(memoryId: string): string {
+  return `${memoryId.replaceAll(':', '-')}.md`;
+}
+
+/** One wiki file per committed memory, with doc-defined frontmatter and source references. */
+function renderWiki(memory: MemoryDocument, revision: number) {
+  const primary = memory.sources[0];
+  const references = memory.sources
+    .map((source) => {
+      const quotes = memory.evidence
+        .filter((ref) => ref.sourceId === source.sourceId)
+        .map((ref) => ref.quote)
+        .join(' … ');
+      return `- [${source.origin ?? source.role}] ${source.sourceId} @ ${source.receivedAt}：${quotes}${
+        source.sourceConversation
+          ? `\n  source_conversation: ${JSON.stringify(source.sourceConversation)}`
+          : ''
+      }`;
+    })
+    .join('\n');
+  return `---\nrecord_revision: ${revision}\n${frontmatterLine('title', memory.title)}${frontmatterLine('type', memory.type)}${frontmatterLine('certainty', memory.certainty)}${frontmatterLine('applicability', memory.applicability)}${memory.preferenceScope ? frontmatterLine('preference_scope', memory.preferenceScope) : ''}${frontmatterLine('create_time', memory.createdAt)}${frontmatterLine('update_time', memory.updatedAt ?? null)}${frontmatterLine('reference_type', primary?.origin ?? null)}${frontmatterLine('reference_id', primary?.sourceId ?? null)}${frontmatterLine('reference_time', primary?.receivedAt ?? null)}${frontmatterLine('source', memory.origin)}${frontmatterLine('importance', memory.importance ? JSON.stringify(memory.importance) : null)}---\n${memory.content}\n${memory.uncertainty ? `\n不确定性：${memory.uncertainty}\n` : ''}${references ? `\n## 来源\n${references}\n` : ''}`;
+}

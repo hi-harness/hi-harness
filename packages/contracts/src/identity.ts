@@ -1,0 +1,66 @@
+import type { DataScope, RequestContext } from './common.js';
+
+/** PA configuration snapshot, resolved by a local or remote provider after checking ownership. */
+export interface AgentDefinition {
+  scope: DataScope;
+  name: string;
+  /** Absolute PA Runtime Service workspace; independent of the native Runtime's cwd/workspace. */
+  workspace: string;
+  /** Absolute user-supplied Soul file path; content loading belongs to Context. */
+  soulPath?: string;
+}
+export interface AgentDefineProvider {
+  resolve(context: RequestContext, input: { agent: AgentView }): Promise<AgentDefinition>;
+  close?(): Promise<void>;
+}
+
+export interface AgentView {
+  accountId: string;
+  agentId: string;
+  name: string;
+  createdAt: string;
+  /** The display name is supplied by the product and can be localized. */
+  usesDefaultName?: true;
+}
+export interface CreateAgentInput {
+  clientAgentId: string;
+  name: string;
+}
+
+/** Public account metadata. Credentials never belong in this view. */
+export interface AccountView {
+  tenantId: string;
+  accountId: string;
+  username: string;
+  displayName: string;
+  /** Account-owned, bounded JPEG data URL; absent until an avatar is uploaded. */
+  avatarDataUrl?: string;
+  kind: 'registered' | 'local' | 'external';
+  /** Authenticated external login provider; never inferred from the username. */
+  providerId?: string;
+}
+export interface AccountPasswordChange {
+  currentPassword: string;
+  newPassword: string;
+}
+export interface AccountCredentials {
+  username: string;
+  password: string;
+}
+export interface AccountLoginProviderView {
+  exclusive?: boolean;
+  id: string;
+  label: string;
+  defaultLocale?: string;
+  labels?: Readonly<Record<string, string>>;
+}
+
+export interface AccountSessionView {
+  account: AccountView;
+  agent: AgentView;
+}
+/** Only the trusted native transport / development proxy receives this response. */
+export interface AccountLoginResult extends AccountSessionView {
+  token: string;
+  expiresAt: string;
+}

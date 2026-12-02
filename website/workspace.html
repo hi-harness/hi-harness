@@ -1,0 +1,199 @@
+<section id="intro" class="wrap demo-section" aria-label="{{explore}}">
+  <div class="desk-app" id="cases">
+    <header class="desk-bar">
+      <span class="desk-brand"><span class="hi-mark"></span>hi harness</span>
+      <time id="desk-time">{{startTime}}</time>
+      <button id="desk-reset" aria-label="{{reset}}" title="{{reset}}" type="button">
+        <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+          <path d="M4 11a8 8 0 1 1 1 5M4 5v6h6" />
+        </svg>
+      </button>
+    </header>
+    <div class="desk-layout">
+      <nav class="desk-sidebar" aria-label="{{workspaceNav}}">
+        <div class="desk-profile">
+          <img src="/assets/xiaohai-avatar.webp" alt="" />
+          <div><b>{{pet}}</b><small>{{personal}}</small></div>
+        </div>
+        <button data-page="chat" aria-current="page">
+          <svg class="icon" aria-hidden="true"><use href="#icon-chat"></use></svg>{{chat}}
+        </button>
+        <button data-page="goal">
+          <svg class="icon" aria-hidden="true"><use href="#icon-target"></use></svg>{{goals}}<small
+            id="goal-count"
+          ></small>
+        </button>
+        <button data-page="activity">
+          <svg class="icon" aria-hidden="true"><use href="#icon-source"></use></svg>{{activity}}
+        </button>
+        <button data-page="schedule">
+          <svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg>{{schedules}}
+        </button>
+        <button data-page="memory">
+          <svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg>{{memory}}
+        </button>
+        <button class="engine-switch" data-page="engine">
+          <svg class="icon" aria-hidden="true"><use href="#icon-sliders"></use></svg
+          ><span id="engine-label">{{runtime}}</span>
+        </button>
+      </nav>
+      <div class="desk-main">
+        <header class="desk-heading">
+          <h2 id="desk-title" tabindex="-1">{{chat}}</h2>
+          <small id="desk-status"></small>
+        </header>
+        <div class="desk-content" id="desk-content">
+          <section data-panel="engine">
+            <div class="desk-welcome">
+              <img src="/assets/xiaohai-avatar.webp" alt="{{pet}}" />
+              <p class="desk-lead">{{setupLine}}</p>
+            </div>
+            <form id="desk-config">
+              <fieldset>
+                <legend>{{runtime}}</legend>
+                <div class="runtime-options">
+                  <label
+                    ><input type="radio" name="runtime" value="Pi" checked /><span>Pi</span></label
+                  >
+                  <label
+                    ><input type="radio" name="runtime" value="Codex" /><span>Codex</span></label
+                  >
+                  <label
+                    ><input type="radio" name="runtime" value="OpenCode" /><span
+                      >OpenCode</span
+                    ></label
+                  >
+                </div>
+              </fieldset>
+              <label class="model-field">{{model}}<select id="desk-model"></select></label>
+              <button type="submit" class="desk-primary">
+                {{useEngine}} <span aria-hidden="true">→</span>
+              </button>
+            </form>
+          </section>
+          <section data-panel="chat" hidden>
+            <div class="desk-agent">
+              <img src="/assets/xiaohai-avatar.webp" alt="" /><strong>{{pet}}</strong>
+            </div>
+            <p class="desk-lead" id="chat-intro">{{askGoal}}</p>
+            <div id="sent-goal" hidden>
+              <p class="desk-user">{{prompt}}</p>
+              <p id="created-reply">{{createdText}}</p>
+              <button type="button" class="schedule-receipt" data-page="schedule">
+                <svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg>
+                <span
+                  ><b>{{usualTime}}</b
+                  ><small>{{firstRun}} <time id="receipt-first-run"></time></small
+                ></span>
+                <span aria-hidden="true">→</span>
+              </button>
+              <button type="button" class="goal-shortcut" data-page="goal">
+                <svg class="icon" aria-hidden="true"><use href="#icon-target"></use></svg
+                ><span>{{viewGoal}}</span><span aria-hidden="true">→</span>
+              </button>
+            </div>
+          </section>
+          <section data-panel="goal" hidden>
+            <p id="goal-empty">{{emptyGoal}}</p>
+            <div id="goal-detail" hidden>
+              <div class="desk-progress">
+                <div class="desk-checks" aria-label="{{progress}}">
+                  <button type="button" data-week="1" disabled>{{wk1}}</button
+                  ><button type="button" data-week="2" disabled>{{wk2}}</button
+                  ><button type="button" data-week="3" disabled>{{wk3}}</button
+                  ><button type="button" data-week="4" disabled>{{wk4}}</button>
+                </div>
+              </div>
+              <div
+                class="desk-history"
+                id="desk-history"
+                role="log"
+                aria-live="off"
+                aria-label="{{updates}}"
+              ></div>
+              <div id="desk-choices" hidden>
+                <button type="button" data-decision="split" class="desk-primary">
+                  {{splitDelivery}}</button
+                ><button type="button" data-decision="together" class="desk-secondary">
+                  {{togetherDelivery}}
+                </button>
+              </div>
+              <button
+                type="button"
+                id="see-schedule"
+                class="desk-primary"
+                data-page="schedule"
+                hidden
+              >
+                {{seeSchedule}} →
+              </button>
+            </div>
+          </section>
+          <section data-panel="activity" hidden>
+            <p id="event-empty">{{emptyEvent}}</p>
+            <div id="desk-events"></div>
+          </section>
+          <section data-panel="schedule" hidden>
+            <p id="schedule-empty">{{emptySchedule}}</p>
+            <div id="schedule-detail" hidden>
+              <div class="desk-item">
+                <span class="desk-tile"
+                  ><svg class="icon" aria-hidden="true"><use href="#icon-clock"></use></svg
+                ></span>
+                <div>
+                  <h3>{{scheduleName}}</h3>
+                  <p>{{usualTime}}</p>
+                </div>
+              </div>
+              <dl class="desk-facts">
+                <div>
+                  <dt>{{createdAt}}</dt>
+                  <dd>{{startTime}}</dd>
+                </div>
+                <div>
+                  <dt>{{delivery}}</dt>
+                  <dd>{{goalName}}</dd>
+                </div>
+                <div>
+                  <dt>{{nextRun}}</dt>
+                  <dd id="next-run"></dd>
+                </div>
+              </dl>
+              <button type="button" class="desk-primary" data-page="memory" id="see-memory" hidden>
+                {{seeMemory}} →
+              </button>
+            </div>
+          </section>
+          <section data-panel="memory" hidden>
+            <div class="desk-item">
+              <span class="desk-tile"
+                ><svg class="icon" aria-hidden="true"><use href="#icon-memory"></use></svg
+              ></span>
+              <div>
+                <h3>{{reportPref}}</h3>
+                <small>{{prefSource}}</small>
+              </div>
+            </div>
+            <blockquote class="desk-pref">{{prefQuote}}</blockquote>
+            <button type="button" class="desk-primary" id="follow-clock" hidden>
+              {{followClock}} →
+            </button>
+          </section>
+        </div>
+        <form id="desk-compose" hidden>
+          <textarea id="desk-draft" rows="8" readonly>{{prompt}}</textarea>
+          <label for="desk-draft">{{demoDraft}}</label>
+          <button type="submit" aria-label="{{send}}" title="{{send}}">
+            <svg class="icon" aria-hidden="true" viewBox="0 0 24 24">
+              <path d="M12 19V5m-7 7 7-7 7 7" />
+            </svg>
+          </button>
+        </form>
+        <div id="desk-return" hidden>
+          <button type="button" class="desk-link" id="resume-story">{{resumeStory}} →</button>
+        </div>
+      </div>
+    </div>
+    <p id="desk-announcement" role="status" class="sr"></p>
+  </div>
+</section>

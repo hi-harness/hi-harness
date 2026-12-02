@@ -1,0 +1,62 @@
+{
+  "id": "pet-fox-homie",
+  "kind": "pet",
+  "version": "1.0.0",
+  "contractVersion": 1,
+  "implementation": "implemented",
+  "name": "狐狸 Homie",
+  "description": "蓝紫色的小狐狸，用眨眼、歪头和挥爪回应你与任务状态。",
+  "localization": {
+    "defaultLocale": "zh-CN",
+    "translations": {
+      "en": {
+        "name": "Fox Homie",
+        "description": "A fox companion that reacts to tasks, waves, and follows your pointer."
+      }
+    }
+  },
+  "pet": {
+    "schemaVersion": 1,
+    "renderer": "sprite-sheet",
+    "atlas": "assets/spritesheet.png",
+    "columns": 8,
+    "rows": 8,
+    "frameWidth": 192,
+    "frameHeight": 192,
+    "posterFrame": 0,
+    "clips": {
+      "idle": {
+        "frames": [0, 1, 2, 3, 4, 5, 6, 7],
+        "durationsMs": [1200, 180, 150, 120, 140, 150, 180, 900]
+      },
+      "working": {
+        "frames": [8, 9, 10, 11, 12, 13, 14, 15],
+        "durationsMs": [300, 180, 160, 180, 200, 160, 180, 280]
+      },
+      "waiting": {
+        "frames": [16, 17, 18, 19, 20, 21, 22, 23],
+        "durationsMs": [300, 220, 220, 200, 300, 220, 220, 300]
+      },
+      "failed": {
+        "frames": [24, 25, 26, 27, 28, 29, 30, 31],
+        "durationsMs": [300, 200, 160, 180, 260, 200, 200, 500]
+      },
+      "review": {
+        "frames": [32, 33, 34, 35, 36, 37, 38, 39],
+        "durationsMs": [400, 200, 180, 120, 140, 180, 200, 500]
+      },
+      "greet": {
+        "frames": [40, 41, 42, 43, 44, 45, 46, 47],
+        "durationsMs": [180, 160, 180, 240, 220, 200, 180, 240]
+      },
+      "dragLeft": {
+        "frames": [48, 49, 50, 51, 52, 53, 54, 55],
+        "durationsMs": [120, 100, 100, 120, 100, 100, 100, 160]
+      },
+      "dragRight": {
+        "frames": [56, 57, 58, 59, 60, 61, 62, 63],
+        "durationsMs": [120, 100, 100, 120, 100, 100, 100, 160]
+      }
+    }
+  }
+}

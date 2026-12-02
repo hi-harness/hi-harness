@@ -1,0 +1,895 @@
+{
+  "description": "冻结的困难样本：每主题八个相似版本，含环境、日期、草案、否定和标识符差异。",
+  "documents": [
+    {
+      "memoryId": "st_t_cache_mac_stable_sep",
+      "title": "苔原客户端缓存处置",
+      "content": "macOS 正式渠道 2.7。9 月 1 日至 10 月 5 日生效。离线预览文件在连续 60 小时未访问后清理，个人原稿不受影响。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_cache_mac_stable_sep",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_cache_mac_stable_oct",
+      "title": "苔原客户端缓存处置",
+      "content": "macOS 正式渠道 2.7。10 月 6 日至 11 月 11 日生效。离线预览文件在连续 96 小时未访问后清理，个人原稿不受影响。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_cache_mac_stable_oct",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_cache_mac_stable_nov",
+      "title": "苔原客户端缓存处置",
+      "content": "macOS 正式渠道 2.7。11 月 12 日起生效，替换 10 月 6 日发布的正式规则。离线预览文件在连续 84 小时未访问后清理。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_cache_mac_stable_nov",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_cache_mac_stable_draft",
+      "title": "苔原客户端缓存处置",
+      "content": "macOS 正式渠道 2.7。11 月 3 日记录的评审草案，未发布。建议离线预览文件在连续 72 小时未访问后清理，个人原稿不受影响。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_cache_mac_stable_draft",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_cache_mac_canary_oct",
+      "title": "苔原客户端缓存处置",
+      "content": "macOS 试用渠道 2.7。10 月 6 日至 11 月 11 日生效。离线预览文件在连续 48 小时未访问后清理，个人原稿不受影响。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_cache_mac_canary_oct",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_cache_win_stable_oct",
+      "title": "苔原客户端缓存处置",
+      "content": "Windows 正式渠道 2.7。10 月 6 日至 11 月 11 日生效。离线预览文件在连续 36 小时未访问后清理，个人原稿不受影响。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_cache_win_stable_oct",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_cache_mac_stable_28",
+      "title": "苔原客户端缓存处置",
+      "content": "macOS 正式渠道 2.8。10 月 6 日至 11 月 11 日生效。离线预览文件在连续 120 小时未访问后清理，个人原稿不受影响。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_cache_mac_stable_28",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_cache_mac_canary_28",
+      "title": "苔原客户端缓存处置",
+      "content": "macOS 试用渠道 2.8。10 月 6 日至 11 月 11 日生效。离线预览文件在连续 64 小时未访问后清理，个人原稿不受影响。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_cache_mac_canary_28",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_sms_prod_old",
+      "title": "灰鸥故障通知动作",
+      "content": "生产环境 M3 的 P1 故障。8 月 1 日至 9 月 17 日执行：故障恢复后补发短信，故障未解除时不重复提醒。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_sms_prod_old",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_sms_prod_live",
+      "title": "灰鸥故障通知动作",
+      "content": "生产环境 M3 的 P1 故障。9 月 18 日至 11 月 1 日执行：故障恢复后不补短信，故障未解除时每 2 小时重复提醒一次。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_sms_prod_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_sms_prod_future",
+      "title": "灰鸥故障通知动作",
+      "content": "生产环境 M3 的 P1 故障。11 月 2 日起执行：故障恢复后补发短信，故障未解除时每 4 小时重复提醒一次。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_sms_prod_future",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_sms_prod_draft",
+      "title": "灰鸥故障通知动作",
+      "content": "生产环境 M3 的 P1 故障。10 月 3 日评审，未批准：拟在恢复后补发短信，故障未解除时每 2 小时重复提醒一次。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_sms_prod_draft",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_sms_sand_live",
+      "title": "灰鸥故障通知动作",
+      "content": "沙盒环境 M3 的 P1 故障。9 月 18 日至 11 月 1 日执行：故障恢复后补发短信，故障未解除时每 2 小时重复提醒一次。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_sms_sand_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_sms_m2_live",
+      "title": "灰鸥故障通知动作",
+      "content": "生产环境 M2 的 P1 故障。9 月 18 日至 11 月 1 日执行：故障恢复后补发短信，故障未解除时每 2 小时重复提醒一次。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_sms_m2_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_sms_p2_live",
+      "title": "灰鸥故障通知动作",
+      "content": "生产环境 M3 的 P2 故障。9 月 18 日至 11 月 1 日执行：故障恢复后不补短信，故障未解除时每 6 小时重复提醒一次。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_sms_p2_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_sms_p2_future",
+      "title": "灰鸥故障通知动作",
+      "content": "生产环境 M3 的 P2 故障。11 月 2 日起执行：故障恢复后补发短信，故障未解除时每 3 小时重复提醒一次。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_sms_p2_future",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_metric_nx73a_live",
+      "title": "云汐退款日报口径",
+      "content": "交易主报表 NX-73A，V5，10 月 8 日至 11 月 5 日适用。退款归到款项到账日。退款失败后成功重试，只计最后一笔到账。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_metric_nx73a_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_metric_nx73a_old",
+      "title": "云汐退款日报口径",
+      "content": "交易主报表 NX-73A，V4，10 月 7 日及以前适用。退款归到审核通过日。退款失败后成功重试，只计最后一笔审批。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_metric_nx73a_old",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_metric_nx73a_future",
+      "title": "云汐退款日报口径",
+      "content": "交易主报表 NX-73A，V6，11 月 6 日起适用。退款归到首次发起日。退款失败后成功重试，不重算归属日期。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_metric_nx73a_future",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_metric_nx73a_preview",
+      "title": "云汐退款日报口径",
+      "content": "交易预览报表 NX-73A，V5，10 月 8 日至 11 月 5 日适用。退款归到审核通过日。退款失败后成功重试，只计最后一笔审批。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_metric_nx73a_preview",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_metric_nx37a_live",
+      "title": "云汐退款日报口径",
+      "content": "交易主报表 NX-37A，V5，10 月 8 日至 11 月 5 日适用。退款归到审核通过日。退款失败后成功重试，只计最后一笔审批。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_metric_nx37a_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_metric_nx73b_live",
+      "title": "云汐退款日报口径",
+      "content": "交易主报表 NX-73B，V5，10 月 8 日至 11 月 5 日适用。退款归到订单支付日。退款失败后成功重试，不重算归属日期。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_metric_nx73b_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_metric_nx37b_live",
+      "title": "云汐退款日报口径",
+      "content": "交易主报表 NX-37B，V5，10 月 8 日至 11 月 5 日适用。退款归到首次发起日。退款失败后成功重试，不重算归属日期。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_metric_nx37b_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_metric_nx73a_draft",
+      "title": "云汐退款日报口径",
+      "content": "交易主报表 NX-73A，V5.1，10 月 22 日提出但未启用。建议退款归到首次发起日。退款失败后成功重试，不重算归属日期。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_metric_nx73a_draft",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_handoff_mac_east_old",
+      "title": "枫叶 R6 桌面验收分工",
+      "content": "R6.2 正式构建，华东 macOS 的设备验收。10 月 20 日至 10 月 29 日由林沫负责，代班人周末。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_handoff_mac_east_old",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_handoff_mac_east_live",
+      "title": "枫叶 R6 桌面验收分工",
+      "content": "R6.2 正式构建，华东 macOS 的设备验收。10 月 30 日至 11 月 8 日由林末负责，代班人周沫。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_handoff_mac_east_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_handoff_mac_east_future",
+      "title": "枫叶 R6 桌面验收分工",
+      "content": "R6.2 正式构建，华东 macOS 的设备验收。11 月 9 日起由周末负责，代班人林沫。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_handoff_mac_east_future",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_handoff_mac_east_preview",
+      "title": "枫叶 R6 桌面验收分工",
+      "content": "R6.2 预览构建，华东 macOS 的设备验收。10 月 30 日至 11 月 8 日由周沫负责，代班人林末。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_handoff_mac_east_preview",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_handoff_mac_south_live",
+      "title": "枫叶 R6 桌面验收分工",
+      "content": "R6.2 正式构建，华南 macOS 的设备验收。10 月 30 日至 11 月 8 日由林沫负责，代班人周末。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_handoff_mac_south_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_handoff_win_east_live",
+      "title": "枫叶 R6 桌面验收分工",
+      "content": "R6.2 正式构建，华东 Windows 的设备验收。10 月 30 日至 11 月 8 日由周末负责，代班人林末。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_handoff_win_east_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_handoff_mac_east_63",
+      "title": "枫叶 R6 桌面验收分工",
+      "content": "R6.3 正式构建，华东 macOS 的设备验收。10 月 30 日至 11 月 8 日由周沫负责，代班人林沫。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_handoff_mac_east_63",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_handoff_mac_east_observer",
+      "title": "枫叶 R6 桌面验收分工",
+      "content": "R6.2 正式构建，华东 macOS 的问题复核。10 月 30 日至 11 月 8 日由林沫负责，此任务独立于设备验收。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_handoff_mac_east_observer",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_shares_prod_view_old",
+      "title": "流萤工作区附件权限",
+      "content": "正式空间的观察者，8 月 31 日及以前：允许下载附件，禁止分享可编辑链接，允许查看已有评论。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_shares_prod_view_old",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_shares_prod_view_live",
+      "title": "流萤工作区附件权限",
+      "content": "正式空间的观察者，9 月 1 日至 10 月 16 日：禁止下载附件，允许分享只读链接，允许查看已有评论。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_shares_prod_view_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_shares_prod_view_future",
+      "title": "流萤工作区附件权限",
+      "content": "正式空间的观察者，10 月 17 日起：允许下载附件，允许分享只读链接，允许查看已有评论。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_shares_prod_view_future",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_shares_prod_view_draft",
+      "title": "流萤工作区附件权限",
+      "content": "正式空间的观察者，10 月 4 日评审方案，未启用：允许下载附件，禁止分享只读链接，允许查看已有评论。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_shares_prod_view_draft",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_shares_training_view_live",
+      "title": "流萤工作区附件权限",
+      "content": "培训空间的观察者，9 月 1 日至 10 月 16 日：允许下载附件，允许分享只读链接，允许查看已有评论。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_shares_training_view_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_shares_prod_editor_live",
+      "title": "流萤工作区附件权限",
+      "content": "正式空间的编辑者，9 月 1 日至 10 月 16 日：允许下载附件，允许分享可编辑链接，允许查看已有评论。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_shares_prod_editor_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_shares_training_editor_live",
+      "title": "流萤工作区附件权限",
+      "content": "培训空间的编辑者，9 月 1 日至 10 月 16 日：禁止下载附件，允许分享只读链接，允许查看已有评论。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_shares_training_editor_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_shares_prod_guest_live",
+      "title": "流萤工作区附件权限",
+      "content": "正式空间的访客，9 月 1 日至 10 月 16 日：禁止下载附件，禁止分享链接，禁止查看已有评论。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_shares_prod_guest_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_replay_prod_push_drop",
+      "title": "石桥同步断点恢复规则",
+      "content": "同步器 SG-26 上行，正式环境，自 10 月 1 日起执行。传输中断时保留确认游标；重连后只发送未确认的部分。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_replay_prod_push_drop",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_replay_prod_push_denied",
+      "title": "石桥同步断点恢复规则",
+      "content": "同步器 SG-26 上行，正式环境，自 10 月 1 日起执行。授权拒绝时清除确认游标；重新授权后完整发送。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_replay_prod_push_denied",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_replay_prod_pull_drop",
+      "title": "石桥同步断点恢复规则",
+      "content": "同步器 SG-26 下行，正式环境，自 10 月 1 日起执行。传输中断时清除确认游标；重连后重新获取对象清单。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_replay_prod_pull_drop",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_replay_prod_pull_denied",
+      "title": "石桥同步断点恢复规则",
+      "content": "同步器 SG-26 下行，正式环境，自 10 月 1 日起执行。授权拒绝时保留确认游标；重新授权后只拉取剩余部分。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_replay_prod_pull_denied",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_replay_lab_push_drop",
+      "title": "石桥同步断点恢复规则",
+      "content": "同步器 SG-26 上行，联调环境，自 10 月 1 日起执行。传输中断时清除确认游标；重连后完整发送。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_replay_lab_push_drop",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_replay_lab_pull_denied",
+      "title": "石桥同步断点恢复规则",
+      "content": "同步器 SG-26 下行，联调环境，自 10 月 1 日起执行。授权拒绝时清除确认游标；重新授权后重新获取对象清单。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_replay_lab_pull_denied",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_replay_old_push_drop",
+      "title": "石桥同步断点恢复规则",
+      "content": "同步器 SG-26 上行，正式环境，9 月 30 日前执行。传输中断时清除确认游标；重连后完整发送。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_replay_old_push_drop",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_replay_other_push_drop",
+      "title": "石桥同步断点恢复规则",
+      "content": "同步器 SG-62 上行，正式环境，自 10 月 1 日起执行。传输中断时清除确认游标；重连后完整发送。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_replay_other_push_drop",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_search_zh_mac_live",
+      "title": "镜台文本向量路由配置",
+      "content": "MT-83，桌面正式渠道，10 月 10 日至 11 月 11 日。中文文本走 Mac CPU，输入上限 384 tokens，输出 384 维，超限按标点分段。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_search_zh_mac_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_search_zh_mac_old",
+      "title": "镜台文本向量路由配置",
+      "content": "MT-83，桌面正式渠道，10 月 9 日及以前。中文文本走 Mac CPU，输入上限 512 tokens，输出 384 维，超限按固定长度分段。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_search_zh_mac_old",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_search_zh_mac_future",
+      "title": "镜台文本向量路由配置",
+      "content": "MT-83，桌面正式渠道，11 月 12 日起。中文文本走 Mac CPU，输入上限 512 tokens，输出 768 维，超限按标点分段。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_search_zh_mac_future",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_search_zh_mac_preview",
+      "title": "镜台文本向量路由配置",
+      "content": "MT-83，桌面预览渠道，10 月 10 日至 11 月 11 日。中文文本走 Mac CPU，输入上限 512 tokens，输出 768 维，超限按标点分段。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_search_zh_mac_preview",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_search_en_mac_live",
+      "title": "镜台文本向量路由配置",
+      "content": "MT-83，桌面正式渠道，10 月 10 日至 11 月 11 日。英文文本走 Mac CPU，输入上限 512 tokens，输出 384 维，超限按标点分段。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_search_en_mac_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_search_zh_gpu_live",
+      "title": "镜台文本向量路由配置",
+      "content": "MT-83，桌面正式渠道，10 月 10 日至 11 月 11 日。中文文本走工作站 GPU，输入上限 512 tokens，输出 768 维，超限按标点分段。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_search_zh_gpu_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_search_zh_mac_alt",
+      "title": "镜台文本向量路由配置",
+      "content": "MT-38，桌面正式渠道，10 月 10 日至 11 月 11 日。中文文本走 Mac CPU，输入上限 384 tokens，输出 768 维，超限按固定长度分段。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_search_zh_mac_alt",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_search_zh_gpu_alt",
+      "title": "镜台文本向量路由配置",
+      "content": "MT-38，桌面正式渠道，10 月 10 日至 11 月 11 日。中文文本走工作站 GPU，输入上限 384 tokens，输出 384 维，超限按固定长度分段。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_search_zh_gpu_alt",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_archive_s1_daily_old",
+      "title": "霜叶区间归档操作说明",
+      "content": "S1 正式空间日归档，9 月 7 日及以前。凌晨 02:40 生成，保留 30 天。产物包含附件与正文。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_archive_s1_daily_old",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_archive_s1_daily_live",
+      "title": "霜叶区间归档操作说明",
+      "content": "S1 正式空间日归档，9 月 8 日至 10 月 14 日。凌晨 03:10 生成，保留 14 天。产物只包含正文与标签。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_archive_s1_daily_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_archive_s1_daily_future",
+      "title": "霜叶区间归档操作说明",
+      "content": "S1 正式空间日归档，10 月 15 日起。凌晨 02:40 生成，保留 21 天。产物包含附件与正文。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_archive_s1_daily_future",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_archive_s1_daily_beta",
+      "title": "霜叶区间归档操作说明",
+      "content": "S1 联调空间日归档，9 月 8 日至 10 月 14 日。凌晨 02:40 生成，保留 30 天。产物包含附件与正文。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_archive_s1_daily_beta",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_archive_s1_weekly_live",
+      "title": "霜叶区间归档操作说明",
+      "content": "S1 正式空间周归档，9 月 8 日至 10 月 14 日。每周一凌晨 03:10 生成，保留 60 天。产物包含附件与正文。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_archive_s1_weekly_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_archive_s2_daily_live",
+      "title": "霜叶区间归档操作说明",
+      "content": "S2 正式空间日归档，9 月 8 日至 10 月 14 日。凌晨 02:40 生成，保留 30 天。产物包含附件与正文。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_archive_s2_daily_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_archive_s1_daily_draft",
+      "title": "霜叶区间归档操作说明",
+      "content": "S1 正式空间日归档，9 月 29 日草案，未发布。拟在凌晨 03:10 生成，保留 60 天，产物包含附件与正文。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_archive_s1_daily_draft",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    },
+    {
+      "memoryId": "st_t_archive_s2_weekly_live",
+      "title": "霜叶区间归档操作说明",
+      "content": "S2 正式空间周归档，9 月 8 日至 10 月 14 日。每周一凌晨 02:40 生成，保留 90 天。产物包含附件与正文。",
+      "format": "text",
+      "type": "hard-case",
+      "source": {
+        "kind": "evaluation",
+        "id": "st_t_archive_s2_weekly_live",
+        "occurredAt": "2026-11-09T10:00:00+08:00"
+      }
+    }
+  ],
+  "queries": [
+    {
+      "id": "st_t_01",
+      "query": "10 月中旬苔原 Mac 正式用户仍用 2.7 时，多久没看过的预览图会被回收？",
+      "gold": ["st_t_cache_mac_stable_oct"]
+    },
+    {
+      "id": "st_t_02",
+      "query": "10 月中旬苔原 2.8 正式渠道在 Mac 上放着没点开的缩略图，多久会自动删？",
+      "gold": ["st_t_cache_mac_stable_28"]
+    },
+    {
+      "id": "st_t_03",
+      "query": "苔原 macOS 2.7 正式渠道，11 月 10 日和 11 月 13 日适用的缩略图回收时长分别是多少？",
+      "gold": ["st_t_cache_mac_stable_oct", "st_t_cache_mac_stable_nov"]
+    },
+    {
+      "id": "st_t_04",
+      "query": "10 月 23 日，灰鸥正式运行的 M3 遇到一级故障，解除时还会再发一条手机短信吗？",
+      "gold": ["st_t_sms_prod_live"]
+    },
+    {
+      "id": "st_t_05",
+      "query": "10 月 23 日灰鸥线上 M3 的二级故障一直没消除，重复提醒间隔多久？",
+      "gold": ["st_t_sms_p2_live"]
+    },
+    {
+      "id": "st_t_06",
+      "query": "灰鸥生产环境 M3 的 P1 告警，在 9 月 15 日和 9 月 20 日分别会不会在恢复时发短信？",
+      "gold": ["st_t_sms_prod_old", "st_t_sms_prod_live"]
+    },
+    {
+      "id": "st_t_07",
+      "query": "10 月 25 日在主交易看板上查 NX-73A，退的钱应该算在审批那天还是实际收钱那天？",
+      "gold": ["st_t_metric_nx73a_live"]
+    },
+    {
+      "id": "st_t_08",
+      "query": "10 月 25 日交易预览看板的 NX-73A，重复尝试退款最后只记哪一个事件？",
+      "gold": ["st_t_metric_nx73a_preview"]
+    },
+    {
+      "id": "st_t_09",
+      "query": "11 月 7 日跑交易主报表 NX-73A，退款后来成功了，原先算到哪天会被改吗？",
+      "gold": ["st_t_metric_nx73a_future"]
+    },
+    {
+      "id": "st_t_10",
+      "query": "11 月 4 日枫叶 R6.2 正式版在华东谁牵头检查苹果电脑的设备兼容情况？",
+      "gold": ["st_t_handoff_mac_east_live"]
+    },
+    {
+      "id": "st_t_11",
+      "query": "11 月 4 日枫叶 R6.3 正式版，华东苹果电脑兼容性测试应该找谁主办？",
+      "gold": ["st_t_handoff_mac_east_63"]
+    },
+    {
+      "id": "st_t_12",
+      "query": "11 月 4 日枫叶 R6.2 预览包，在华东负责 Mac 设备验收的人是谁？",
+      "gold": ["st_t_handoff_mac_east_preview"]
+    },
+    {
+      "id": "st_t_13",
+      "query": "流萤观察者 10 月 12 日可以从正式工作区把附件存下来吗？",
+      "gold": ["st_t_shares_prod_view_live"]
+    },
+    {
+      "id": "st_t_14",
+      "query": "10 月 12 日流萤正式工作区只发给对方访客权限，对方能看到别人写过的评论吗？",
+      "gold": ["st_t_shares_prod_guest_live"]
+    },
+    {
+      "id": "st_t_15",
+      "query": "流萤正式空间给观察者的附件下载权限，10 月 16 日和 10 月 17 日分别是什么？",
+      "gold": ["st_t_shares_prod_view_live", "st_t_shares_prod_view_future"]
+    },
+    {
+      "id": "st_t_16",
+      "query": "10 月 7 日石桥 SG-26 正式版上传时网络断了，再连上是从头传还是接着传？",
+      "gold": ["st_t_replay_prod_push_drop"]
+    },
+    {
+      "id": "st_t_17",
+      "query": "10 月 7 日石桥 SG-26 正式版上传途中服务端不让继续访问，恢复授权后是否还能接上之前的位置？",
+      "gold": ["st_t_replay_prod_push_denied"]
+    },
+    {
+      "id": "st_t_18",
+      "query": "SG-26 联调环境里取文件被拒绝，10 月 9 日恢复权限时会从原位置继续读吗？",
+      "gold": ["st_t_replay_lab_pull_denied"]
+    },
+    {
+      "id": "st_t_19",
+      "query": "11 月初镜台 MT-83 桌面正式版在 Mac 上对中文做 embedding，输入长度和输出维度分别是多少？",
+      "gold": ["st_t_search_zh_mac_live"]
+    },
+    {
+      "id": "st_t_20",
+      "query": "11 月初的 MT-38 正式版走 Mac CPU 做中文向量，长输入怎样切开、最后有几维？",
+      "gold": ["st_t_search_zh_mac_alt"]
+    },
+    {
+      "id": "st_t_21",
+      "query": "11 月初 MT-83 正式版的中文向量，Mac CPU 和工作站 GPU 各自的 token 上限和维度是什么？",
+      "gold": ["st_t_search_zh_mac_live", "st_t_search_zh_gpu_live"]
+    },
+    {
+      "id": "st_t_22",
+      "query": "10 月 5 日霜叶 S1 正式空间凌晨产出的每天备份包，保存多久，有没有附件？",
+      "gold": ["st_t_archive_s1_daily_live"]
+    },
+    {
+      "id": "st_t_23",
+      "query": "10 月 5 日霜叶 S1 正式空间每周的备份包，过多少天才过期？",
+      "gold": ["st_t_archive_s1_weekly_live"]
+    },
+    {
+      "id": "st_t_24",
+      "query": "10 月 18 日在霜叶 S1 正式空间看日备份，几点才出包，可以从里面取附件吗？",
+      "gold": ["st_t_archive_s1_daily_future"]
+    }
+  ]
+}

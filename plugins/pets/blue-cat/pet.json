@@ -1,0 +1,67 @@
+{
+  "id": "pet-blue-cat",
+  "kind": "pet",
+  "version": "1.1.0",
+  "contractVersion": 1,
+  "implementation": "implemented",
+  "name": "蓝猫",
+  "description": "会随任务状态变化的蓝猫，支持招手和指针注视。",
+  "localization": {
+    "defaultLocale": "zh-CN",
+    "translations": {
+      "en": {
+        "name": "Blue Cat",
+        "description": "A blue cat that reacts to task status, waves, and follows your pointer."
+      }
+    }
+  },
+  "pet": {
+    "schemaVersion": 1,
+    "renderer": "sprite-sheet",
+    "atlas": "assets/spritesheet.png",
+    "columns": 8,
+    "rows": 12,
+    "frameWidth": 192,
+    "frameHeight": 208,
+    "posterFrame": 0,
+    "clips": {
+      "idle": {
+        "frames": [0, 1, 2, 3, 4, 5],
+        "durationsMs": [1150, 120, 120, 180, 180, 950]
+      },
+      "working": {
+        "frames": [56, 57, 58, 59, 60, 59, 58, 59, 60, 61],
+        "durationsMs": [200, 240, 280, 320, 300, 320, 280, 320, 300, 240]
+      },
+      "waiting": {
+        "frames": [48, 49, 50, 51, 52, 53],
+        "durationsMs": [150, 150, 150, 150, 150, 260]
+      },
+      "failed": {
+        "frames": [40, 41, 42, 43, 44, 45, 46, 47],
+        "durationsMs": [140, 140, 140, 140, 140, 140, 140, 240]
+      },
+      "review": {
+        "frames": [64, 65, 66, 67, 68, 69],
+        "durationsMs": [150, 150, 150, 150, 150, 280]
+      },
+      "greet": {
+        "frames": [24, 25, 26, 27, 26, 27, 26, 25, 24],
+        "durationsMs": [160, 180, 220, 240, 220, 240, 220, 180, 160]
+      },
+      "dragLeft": {
+        "frames": [16, 17, 18, 19, 20, 21, 22, 23],
+        "durationsMs": [120, 120, 120, 120, 120, 120, 120, 220]
+      },
+      "dragRight": {
+        "frames": [8, 9, 10, 11, 12, 13, 14, 15],
+        "durationsMs": [120, 120, 120, 120, 120, 120, 120, 220]
+      },
+      "sleeping": {
+        "frames": [88, 89, 90, 91, 92, 93, 94, 95],
+        "durationsMs": [450, 450, 450, 450, 450, 450, 450, 450]
+      }
+    },
+    "lookDirections": [72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87]
+  }
+}

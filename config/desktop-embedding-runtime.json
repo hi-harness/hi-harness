@@ -1,0 +1,282 @@
+{
+  "node_modules/@huggingface/transformers/dist/transformers.node.min.mjs": {
+    "url": "https://unpkg.com/@huggingface/transformers@3.8.1/dist/transformers.node.min.mjs",
+    "bytes": 470288,
+    "sha256": "a552da06ff78d0599297dab896e8cc108e469f5dbb9ad6bf7633d7bb46c80287"
+  },
+  "node_modules/@huggingface/transformers/LICENSE": {
+    "url": "https://unpkg.com/@huggingface/transformers@3.8.1/LICENSE",
+    "bytes": 11358,
+    "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+  },
+  "node_modules/onnxruntime-node/package.json": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/package.json",
+    "bytes": 1678,
+    "sha256": "0956b483c9f285a2cbfff3cbb9b15540ed8e2b00523c2e39ed9d5aa0b10415ae"
+  },
+  "node_modules/onnxruntime-node/README.md": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/README.md",
+    "bytes": 2264,
+    "sha256": "af669632f39c72a94af7a2458008431eded908e387fbe2e68bbc017c7fd882ad"
+  },
+  "node_modules/onnxruntime-node/dist/backend.js": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/dist/backend.js",
+    "bytes": 4013,
+    "sha256": "35e464b195c0e9d32c6c789664f83e6104b2eacb19cbe342c7fa7da0b163db41"
+  },
+  "node_modules/onnxruntime-node/dist/binding.js": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/dist/binding.js",
+    "bytes": 1507,
+    "sha256": "266a182fa5802f8f76c93979663eb572e0164577f4f59bd70bbb92c4accb83aa"
+  },
+  "node_modules/onnxruntime-node/dist/index.js": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/dist/index.js",
+    "bytes": 1602,
+    "sha256": "019eb02133b94b1f7fdf2d89eb93b590ce1288d271f7b280647fb3978e6391fa"
+  },
+  "node_modules/onnxruntime-node/dist/version.js": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/dist/version.js",
+    "bytes": 361,
+    "sha256": "e6d53dc54d8afbb5330bac1dfd244ca3ee41538cb9f878b8599a9063f194a2d6"
+  },
+  "node_modules/onnxruntime-node/bin/napi-v3/darwin/arm64/onnxruntime_binding.node": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/bin/napi-v3/darwin/arm64/onnxruntime_binding.node",
+    "bytes": 233685,
+    "sha256": "8ad39fe71b4e4683ae5ae7b5edb8f4d2fb47f58dc139c68a2a14d3977281b9a5"
+  },
+  "node_modules/onnxruntime-node/bin/napi-v3/darwin/arm64/libonnxruntime.1.21.0.dylib": {
+    "url": "https://unpkg.com/onnxruntime-node@1.21.0/bin/napi-v3/darwin/arm64/libonnxruntime.1.21.0.dylib",
+    "bytes": 31847304,
+    "sha256": "1bce2d05d778282c912e7fab6d5dfc5fa851f5797e8d0914a62d4adeb1d4d82b"
+  },
+  "node_modules/onnxruntime-common/package.json": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/package.json",
+    "bytes": 924,
+    "sha256": "5b762baf33234e76ea922ee7a13e80780035f2799b7608c4f3a58b41dbd69d48"
+  },
+  "node_modules/onnxruntime-common/README.md": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/README.md",
+    "bytes": 497,
+    "sha256": "3081e0b29169cf9b34f94bae12302d659fca817d7eae3bdcac4261d7301853ff"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/backend-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/backend-impl.js",
+    "bytes": 5608,
+    "sha256": "3d25321895995f7e9480570b9a88f121049adf152e1829d0ecb11218da02d487"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/backend.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/backend.js",
+    "bytes": 433,
+    "sha256": "325aaee7a2649ea27629666f3ca01c0d80b9751e704ce502e43a8352390749b4"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/env-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/env-impl.js",
+    "bytes": 969,
+    "sha256": "35cd8cac33973538eab471b68622c86c35a6896f4307d1a74c9ca0eda7abbac6"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/env.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/env.js",
+    "bytes": 366,
+    "sha256": "22c7647f8ca1c1b83b437a92b95fee1457fcb72866fa029616b8f146dc609be8"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/index.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/index.js",
+    "bytes": 1955,
+    "sha256": "d7dd6cc9790e87299099fcd1b0ccb4969c01591d7eec0383a1c64dbea133dd1a"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/inference-session-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/inference-session-impl.js",
+    "bytes": 8574,
+    "sha256": "c22095b969a6e4e7c3f0c4361b903f32d343ee6a91c92dd3ebdefe94dc0cf54f"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/inference-session.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/inference-session.js",
+    "bytes": 467,
+    "sha256": "458be26f316c5068d32a56ddbc30ca0aa687c636e079b3d161a69f0f14a683f1"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/onnx-model.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/onnx-model.js",
+    "bytes": 211,
+    "sha256": "667f5fdac4b6df25e17f8a864d4dc619507f541f9fa0aafb6d3572fcca1e25e5"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/onnx-value.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/onnx-value.js",
+    "bytes": 211,
+    "sha256": "8446854766f4955ce438a7338216f49223767ecc508bb502b73a3dc1a1f1998e"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/package.json": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/package.json",
+    "bytes": 20,
+    "sha256": "091a04fa67c7907b98e106fcff8b964e13129754fce72d24f3025b97c4887fa3"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/tensor-conversion-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/tensor-conversion-impl.js",
+    "bytes": 8153,
+    "sha256": "c99276518d66de5826798a3c488166ed827fcd0db2372ca3ace06338cef27e5a"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/tensor-conversion.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/tensor-conversion.js",
+    "bytes": 218,
+    "sha256": "28cc462d4a9ea556ecc86c0e6d16a51d61b58d5bc5b4b7b48976b14bc8035bdc"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/tensor-factory-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/tensor-factory-impl.js",
+    "bytes": 11656,
+    "sha256": "a3204838a2c14416e4e61c968dc17c663ab3c9b8b2c4a8b7f2a1c5b06e3e5173"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/tensor-factory.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/tensor-factory.js",
+    "bytes": 215,
+    "sha256": "13b8d735350b828a49bda8aeec50b1dac888cf42268006efc4312f50a88b6906"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/tensor-impl-type-mapping.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/tensor-impl-type-mapping.js",
+    "bytes": 2995,
+    "sha256": "333110edbbffdb7575ea340cb341bcaf691862d6594a649db28097f7d8cb19b7"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/tensor-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/tensor-impl.js",
+    "bytes": 16458,
+    "sha256": "11645352ba5d08971344717d3339f86aac560f84f29229b2ebe07f1ec8aa8905"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/tensor-utils-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/tensor-utils-impl.js",
+    "bytes": 2213,
+    "sha256": "e7b1db989d33d54bdd1807b080a0989ff0b10d5f7dd8c93b92bbf293103aa4d5"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/tensor-utils.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/tensor-utils.js",
+    "bytes": 213,
+    "sha256": "d3f577e90dc2257c72ac728e5e6355c34af0342d971158d9f22b69d22aa97b8d"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/tensor.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/tensor.js",
+    "bytes": 393,
+    "sha256": "9097114de356750f36f28776fa6ccd08d13694f0f9aac9e7669c30b6c43153f7"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/trace.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/trace.js",
+    "bytes": 1783,
+    "sha256": "f7b21eb2aa4c44bf85274c58b803ae49689a929911e103297fb26220e39e11e6"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/type-helper.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/type-helper.js",
+    "bytes": 212,
+    "sha256": "7f786da8d2a611ad751c70a74edf4d9acfccd26be8e5c6b1cb730f982892bf32"
+  },
+  "node_modules/onnxruntime-common/dist/cjs/version.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/cjs/version.js",
+    "bytes": 361,
+    "sha256": "e6d53dc54d8afbb5330bac1dfd244ca3ee41538cb9f878b8599a9063f194a2d6"
+  },
+  "node_modules/onnxruntime-common/dist/esm/backend-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/backend-impl.js",
+    "bytes": 5339,
+    "sha256": "97dd81b055a06f61120f09468fe59f046a9262b7b87bf5d05bceb085bf4f5558"
+  },
+  "node_modules/onnxruntime-common/dist/esm/backend.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/backend.js",
+    "bytes": 184,
+    "sha256": "017ce2ec9dc2021ebc1ef2c4f04e1bc74276c65921b0297e7ed8cc16e640495b"
+  },
+  "node_modules/onnxruntime-common/dist/esm/env-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/env-impl.js",
+    "bytes": 848,
+    "sha256": "0da4c562a49fe147e19320a64cbb456184eb0e6242b1fe69c65c8368c55f3d97"
+  },
+  "node_modules/onnxruntime-common/dist/esm/env.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/env.js",
+    "bytes": 262,
+    "sha256": "b2bbd3d3b00a95765713c57cd0f5ef73718ae5b8322e07cb47a43e2accb21f15"
+  },
+  "node_modules/onnxruntime-common/dist/esm/index.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/index.js",
+    "bytes": 1036,
+    "sha256": "ad23f6d6ce2c99c449031f24a5181f259516c64a9a67428c98a8539b857729bd"
+  },
+  "node_modules/onnxruntime-common/dist/esm/inference-session-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/inference-session-impl.js",
+    "bytes": 8309,
+    "sha256": "152a68fec003104e6109da54f46cd082f4d7860d54970541b7688f55527814fe"
+  },
+  "node_modules/onnxruntime-common/dist/esm/inference-session.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/inference-session.js",
+    "bytes": 348,
+    "sha256": "3ad4271a88edb3d242dc1e0e7bbf66510f9a56eff874c433b3b37f900ac007b1"
+  },
+  "node_modules/onnxruntime-common/dist/esm/onnx-model.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/onnx-model.js",
+    "bytes": 145,
+    "sha256": "9e9dc8678be0ea04575a542894508db355a4f9f2155ac7f4c17a697c5f843382"
+  },
+  "node_modules/onnxruntime-common/dist/esm/onnx-value.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/onnx-value.js",
+    "bytes": 145,
+    "sha256": "33dc232498753fc9026dfa44c99440cb1a6d29f3e53e1ad2fb8b696705158f06"
+  },
+  "node_modules/onnxruntime-common/dist/esm/package.json": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/package.json",
+    "bytes": 18,
+    "sha256": "e3d5a4a2d8551aa52c5a01d2a0efb2e06a2d9711b4f5c5f1d20de6e21807e2cd"
+  },
+  "node_modules/onnxruntime-common/dist/esm/tensor-conversion-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/tensor-conversion-impl.js",
+    "bytes": 7938,
+    "sha256": "930fab2a1e294b31be89ee9650e51a8d25cf9925dc40a3084a0d2ecf9d8dfbb3"
+  },
+  "node_modules/onnxruntime-common/dist/esm/tensor-conversion.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/tensor-conversion.js",
+    "bytes": 152,
+    "sha256": "8c43ec1d061ab71032a1b28f45d85ef95f8d7bd2d4cd71d059e96d83e3a8f422"
+  },
+  "node_modules/onnxruntime-common/dist/esm/tensor-factory-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/tensor-factory-impl.js",
+    "bytes": 11002,
+    "sha256": "cf5606fe23461e01bff59c2d72ac47d74e652548718f1e5fab07a22b441379b4"
+  },
+  "node_modules/onnxruntime-common/dist/esm/tensor-factory.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/tensor-factory.js",
+    "bytes": 149,
+    "sha256": "68b9f4f4573f25012ce8a4f73c9a2cee3a28db91de8bbb0a20ddb08bcba33c4b"
+  },
+  "node_modules/onnxruntime-common/dist/esm/tensor-impl-type-mapping.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/tensor-impl-type-mapping.js",
+    "bytes": 2706,
+    "sha256": "20bd5ddb858954cf071bace6c7a6628c8e311433798ec172f4c778bebd81d407"
+  },
+  "node_modules/onnxruntime-common/dist/esm/tensor-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/tensor-impl.js",
+    "bytes": 16091,
+    "sha256": "6a749be63055f9d21069566b1515412484a3a03448ca20427c8f8d29328a2843"
+  },
+  "node_modules/onnxruntime-common/dist/esm/tensor-utils-impl.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/tensor-utils-impl.js",
+    "bytes": 1920,
+    "sha256": "87d3e07c153616138c2f57846545eea9c47957c714d50c0264696bdc293e6732"
+  },
+  "node_modules/onnxruntime-common/dist/esm/tensor-utils.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/tensor-utils.js",
+    "bytes": 147,
+    "sha256": "7acfdb2f8403ae84b7ae62d55d6eeb01519108be8874337b317b911ed60190cd"
+  },
+  "node_modules/onnxruntime-common/dist/esm/tensor.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/tensor.js",
+    "bytes": 286,
+    "sha256": "721d24a538de5333057bfc423bc00c3453a1c483f4495c857d0a6f9b8f2d330e"
+  },
+  "node_modules/onnxruntime-common/dist/esm/trace.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/trace.js",
+    "bytes": 1392,
+    "sha256": "338f8099123f2fe8ca04273ff6c5ad37a298f234cf4b5b84acc23c155470fd61"
+  },
+  "node_modules/onnxruntime-common/dist/esm/type-helper.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/type-helper.js",
+    "bytes": 146,
+    "sha256": "3e2588c6a5ee7b9755e199eef10c6aa2e777d0366ea47d27953657a5638deeae"
+  },
+  "node_modules/onnxruntime-common/dist/esm/version.js": {
+    "url": "https://unpkg.com/onnxruntime-common@1.21.0/dist/esm/version.js",
+    "bytes": 263,
+    "sha256": "33f812a981510b8f89931ccbcbe326fa94900db2d27d42afb920659b067a6a16"
+  }
+}

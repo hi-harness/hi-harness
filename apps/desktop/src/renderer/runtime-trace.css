@@ -1,0 +1,110 @@
+.runtime-trace-hint,
+.runtime-trace-id {
+  color: var(--muted);
+  font-size: 12px;
+}
+.runtime-trace-group {
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.runtime-trace-group > summary {
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.runtime-trace-group > summary:is(:hover, :focus-visible) {
+  background: var(--list-row-hover);
+}
+.runtime-trace-group summary > span + span {
+  margin-left: 16px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.runtime-trace-id {
+  font-family: ui-monospace, monospace;
+}
+.runtime-trace-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+.runtime-trace-table th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 500;
+}
+.runtime-trace-table th:first-child {
+  width: 48%;
+}
+.runtime-trace-table th:nth-child(2) {
+  width: 90px;
+}
+.runtime-trace-table td,
+.runtime-trace-table th {
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.runtime-trace-table tr:hover,
+.runtime-trace-table tr:focus-visible {
+  background: var(--hover);
+}
+.runtime-trace-name {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: ui-monospace, monospace;
+}
+.runtime-trace-duration {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.runtime-trace-track {
+  height: 8px;
+  background: var(--subtle);
+  border-radius: 2px;
+}
+.runtime-trace-bar {
+  display: block;
+  min-width: 1px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--blue);
+}
+.runtime-trace-error {
+  color: var(--red, #d93025);
+}
+.runtime-trace-error .runtime-trace-bar {
+  background: var(--red, #d93025);
+}
+.runtime-trace-controls {
+  display: flex;
+  gap: 4px;
+}
+.runtime-trace-controls button {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.runtime-trace-controls button[aria-pressed='true'] {
+  color: var(--blue);
+  border-color: currentColor;
+}
+.runtime-trace-scroll {
+  overflow-x: auto;
+}
+.runtime-trace-table {
+  min-width: 570px;
+}
+.runtime-trace-table th:first-child {
+  width: 38%;
+}
+.runtime-trace-table th:nth-child(3) {
+  width: 80px;
+}

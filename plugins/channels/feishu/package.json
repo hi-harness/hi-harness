@@ -1,0 +1,63 @@
+{
+  "name": "@hh/channel-feishu",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --build",
+    "typecheck": "tsc --build --pretty false"
+  },
+  "dependencies": {
+    "@hh/contracts": "workspace:*",
+    "@hh/plugin-sdk": "workspace:*",
+    "zod": "4.1.12",
+    "@hh/fs": "workspace:*",
+    "@hh/credentials": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.5"
+  },
+  "hhPlugin": {
+    "ui": {
+      "ownerExport": "settingsPlugin",
+      "defaultLocale": "zh-CN",
+      "contractVersion": 1,
+      "entries": {
+        "desktop": "index.js"
+      },
+      "contributions": [
+        {
+          "id": "message-priority",
+          "kind": "slot",
+          "target": "connections.detail.feishu",
+          "mode": "append",
+          "label": "消息关注",
+          "labels": {
+            "en": "Message rules"
+          },
+          "order": 10
+        },
+        {
+          "id": "watched-docs",
+          "kind": "slot",
+          "target": "connections.detail.feishu",
+          "mode": "append",
+          "label": "文档关注",
+          "labels": {
+            "en": "Watched docs"
+          },
+          "order": 20
+        }
+      ]
+    }
+  }
+}

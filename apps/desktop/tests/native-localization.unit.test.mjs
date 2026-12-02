@@ -1,0 +1,29 @@
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import { resolve } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const native = fileURLToPath(new URL('../native/', import.meta.url));
+const han = /\p{Script=Han}/u;
+// Match both literal arguments and mask only the Chinese one. An English argument
+// or another hard-coded string on the same line is still checked.
+const localized = /(DesktopLanguage\.text\(\s*")((?:\\.|[^"\\])*)("\s*,\s*"(?:\\.|[^"\\])*"\s*\))/g;
+
+test('all native desktop Swift sources use bilingual text for Chinese interface strings', () => {
+  const misses = [];
+  for (const file of readdirSync(native, { recursive: true }).filter((path) =>
+    path.endsWith('.swift'),
+  )) {
+    const source = readFileSync(resolve(native, file), 'utf8');
+    const visible = source.replace(
+      localized,
+      (_, start, chinese, end) => start + chinese.replace(/[^\r\n]/g, ' ') + end,
+    );
+    for (const [index, line] of visible.split('\n').entries()) {
+      if (!line.trimStart().startsWith('//') && han.test(line))
+        misses.push(file + ':' + (index + 1) + ' ' + line.trim());
+    }
+  }
+  assert.deepEqual(misses, []);
+});

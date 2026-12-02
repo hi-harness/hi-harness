@@ -1,0 +1,776 @@
+{
+  "documents": [
+    {
+      "id": "crm_import",
+      "title": "云杉 CRM 客户同步",
+      "text": "同步器每批成功写入后保存游标。若客户端掉线，恢复后从最后一个成功批次接着处理。客户编号和源记录版本共同构成幂等键，重新收到同一记录不会重复创建。"
+    },
+    {
+      "id": "crm_export",
+      "title": "云杉 CRM 客户导出",
+      "text": "导出进程不保留中间文件。进程中断后丢弃临时压缩包，用户重新发起导出时从第一条记录开始生成，已下载的历史文件仍可读取。"
+    },
+    {
+      "id": "maple_ios",
+      "title": "枫叶 iOS 验收分工",
+      "text": "枫叶 iOS 客户端的升级、权限弹窗和冒烟验收由林沫负责。测试包走内部 TestFlight。设备兼容问题先发到 iOS 验收群。"
+    },
+    {
+      "id": "maple_android",
+      "title": "枫叶 Android 验收分工",
+      "text": "枫叶 Android 客户端的升级、权限弹窗和冒烟验收由林末负责。测试包走内部应用分发。设备兼容问题先发到 Android 验收群。"
+    },
+    {
+      "id": "maple_auth",
+      "title": "枫叶登录接口责任表",
+      "text": "枫叶服务端的身份校验和会话刷新由林沫协助验证，主负责人是方岑。客户端冒烟的设备矩阵另有独立负责人。"
+    },
+    {
+      "id": "pine_dau",
+      "title": "松塔日活指标定义",
+      "text": "daily_active_users 按自然日统计，事件时间使用北京时间。只有当天完成一次有效页面访问的账号计入，同账号使用多设备仍只计一次。"
+    },
+    {
+      "id": "pine_paid",
+      "title": "松塔付费指标定义",
+      "text": "daily_paid_users 按自然日统计，事件时间使用北京时间。当天成功扣款至少一次的账号计入，重复购买不增加人数。仅打开页面没有付款的用户不计入。"
+    },
+    {
+      "id": "jade_prod",
+      "title": "翡翠网关正式发布排期",
+      "text": "生产变更窗口定在 10 月 14 日北京时间 10:30。先升级南区的一个实例做检查，确认通过后再扩到其余实例。"
+    },
+    {
+      "id": "jade_staging",
+      "title": "翡翠网关联调演练排期",
+      "text": "联调环境演练定在 10 月 14 日北京时间 16:00。只检查测试账号的接入和回滚，执行期间不调整生产实例。"
+    },
+    {
+      "id": "p2_cache",
+      "title": "雨滴桌面 P2 离线缓存",
+      "text": "离线预览缓存按最后一次访问时间计算，连续 72 小时未读取就可清理。清理缩略图不删除用户原始文件，下一次浏览时按需重新生成。"
+    },
+    {
+      "id": "p2_backup",
+      "title": "雨滴桌面 P2 备份策略",
+      "text": "后台为项目配置生成快照，保留最近 30 天的可恢复版本。清理时删除过期快照，但至少保留一个完整备份。"
+    },
+    {
+      "id": "tide_mute",
+      "title": "潮汐 S4 临时停发记录",
+      "text": "由于机房迁移，S4 订阅本周四 18:00 至周五 09:00 暂停发送故障短信。订阅和告警规则保持原样，窗口结束后会恢复投递。"
+    },
+    {
+      "id": "tide_keep",
+      "title": "潮汐 S5 迁移保障安排",
+      "text": "S5 的短信投递在机房迁移期间照常进行。周四 18:00 增派值班人员处理告警，故障分组仍按现有规则聚合。"
+    },
+    {
+      "id": "bridge_direct",
+      "title": "CloudBridge 桌面直连认证",
+      "text": "CloudBridge 的 direct 模式通过 OAuth 设备授权登录。用户在浏览器确认后，桌面客户端轮询授权结果并保存短期访问令牌。"
+    },
+    {
+      "id": "bridge_extension",
+      "title": "CloudBridge 扩展认证",
+      "text": "CloudBridge 的 extension 模式在设置中填写项目 API key。扩展读取授权项目标识后即可上传结果，不会弹出浏览器授权。"
+    },
+    {
+      "id": "moon_otp",
+      "title": "月轮登录验证码处置",
+      "text": "一次性校验码有效期为 5 分钟。过期后重新提交原码会被拒绝，用户可以在登录页再次请求新验证码。"
+    },
+    {
+      "id": "moon_invite",
+      "title": "月轮项目邀请链接处置",
+      "text": "项目邀请链接有效期为 48 小时。失效的链接不能恢复，只有项目管理员能创建一条新邀请；接受旧链接不会增加成员。"
+    },
+    {
+      "id": "hill_vector",
+      "title": "远山语义索引换代",
+      "text": "上线新版文本向量前，写入端同时维护旧向量库和影子库。用同一批查询验证命中后切换读流量，原向量库保留一周便于回退。"
+    },
+    {
+      "id": "hill_keyword",
+      "title": "远山全文索引换代",
+      "text": "全文分词规则更新时，在独立目录离线重建倒排索引。校验文档计数后原子更换索引目录，期间写入链路只维护原索引。"
+    },
+    {
+      "id": "route_delivered",
+      "title": "航线履约订单口径",
+      "text": "fulfilled_orders 只包含已经确认送达的交易。即使包裹曾经出库，订单若在确认送达前被取消，也不会纳入履约统计。"
+    },
+    {
+      "id": "route_net",
+      "title": "航线净成交额口径",
+      "text": "net_revenue 按已确认支付金额减去已完成退款金额计算。退款申请进入审核时只记录事件，退款结算后才冲减金额。"
+    },
+    {
+      "id": "bay_share",
+      "title": "星湾文档分享权限",
+      "text": "通过只读分享链接访问的成员能查看正文和已有评论。复制链接不会授予编辑、导出或删除权限，权限仍由文档所有者控制。"
+    },
+    {
+      "id": "bay_admin",
+      "title": "星湾工作区管理员权限",
+      "text": "工作区管理员可以打包导出本空间内的文档元数据。外部空间和个人私有草稿不在导出范围，普通成员没有此能力。"
+    },
+    {
+      "id": "shell_csv",
+      "title": "贝壳 CSV 文本导入",
+      "text": "旧版财务系统的逗号分隔文件默认按 GB18030 解码，也可手动改成 UTF-8。首行作为字段名，错误行单独标记后继续导入。"
+    },
+    {
+      "id": "shell_json",
+      "title": "贝壳 JSON 文本导入",
+      "text": "结构化 JSON 文件只接受 UTF-8。导入时先验证根元素是对象或数组，整个文件校验通过后再开始写入。"
+    },
+    {
+      "id": "shell_conflict",
+      "title": "贝壳 CSV 字段冲突",
+      "text": "批量更新时若同一外部编号已被两名编辑修改，保留客户端送来的版本作为草稿。工作区记录保持当前版本，等待管理员处理冲突。"
+    },
+    {
+      "id": "bay_conflict",
+      "title": "星湾多人文档冲突",
+      "text": "对同一个段落发生并发编辑时，将两个版本并列展示。任一有写权限的成员可以提交合并结果，原段落暂时锁定。"
+    },
+    {
+      "id": "heron_worker",
+      "title": "白鹭嵌入队列调度",
+      "text": "前台发起即时搜索时优先处理检索。批量向量化会等交互请求排空后再继续，每批结束写入进度，避免导入长期占住查询资源。"
+    },
+    {
+      "id": "heron_launch",
+      "title": "白鹭进程启动策略",
+      "text": "开机时自动启动桌面托盘程序并打开轻量状态探针。批量向量化进程只由导入任务触发，托盘启动本身不会开始扫描文件。"
+    },
+    {
+      "id": "sketch_preview",
+      "title": "素描客户端断网预览",
+      "text": "历史预览采用本地缓存。用户在飞行模式下仍能查看已打开过的缩略图，未浏览过的项目只显示占位图，联网后再补齐。"
+    },
+    {
+      "id": "sketch_draft",
+      "title": "素描客户端断网编辑",
+      "text": "断网时用户可以新建并编辑文字草稿。修改留存在本机日志，网络恢复后将编辑操作同步到服务端。"
+    },
+    {
+      "id": "key_rotate",
+      "title": "蓝舟访问凭据切换验收",
+      "text": "新旧凭据同时有效的阶段只能标记为进行中。确认所有调用者已切换，并吊销旧凭据后，才能把切换任务更新为已完成。"
+    },
+    {
+      "id": "key_renew",
+      "title": "蓝舟临时访问续期",
+      "text": "临时凭据到期前可以延长使用期限。管理员批准续期后保留原凭据编号，生效时间从原到期点向后延长，不涉及同时发两把凭据。"
+    },
+    {
+      "id": "atlas_snapshot",
+      "title": "Atlas 项目概览归档",
+      "text": "概览归档只写项目简介、待办和链接地址。链接指向的图片和附件不随压缩包导出，需要单独下载保存。"
+    },
+    {
+      "id": "atlas_full",
+      "title": "Atlas 项目完整归档",
+      "text": "完整归档会同时导出项目简介、待办、原始图片和附件。产物按周轮转，最近两份可通过管理员入口下载。"
+    },
+    {
+      "id": "mist_shop",
+      "title": "晨雾季度商家目标",
+      "text": "晨雾计划第三季度新增活跃商家 12,000 家，第四季度目标为 15,000 家。以首次完成商品上架并产生有效访问的店铺作为新增活跃商家。"
+    },
+    {
+      "id": "mist_order",
+      "title": "晨雾季度订单目标",
+      "text": "晨雾计划第三季度达到有效订单 21,000 笔，第四季度目标为 25,000 笔。已取消和测试订单不计入有效订单。"
+    },
+    {
+      "id": "lighthouse_quotes",
+      "title": "灯塔知识片段定位",
+      "text": "召回接口返回章节路径和原文字符位置。使用者可以依据 start_offset 与 end_offset 把片段对应回文档里的具体句子。"
+    },
+    {
+      "id": "lighthouse_summary",
+      "title": "灯塔资料摘要生成",
+      "text": "资料导入后可选调用模型生成一段内容概述。摘要单独存放并记录文档版本，阅读摘要时只显示原始文档标题。"
+    },
+    {
+      "id": "cider_apac",
+      "title": "苹果汁 APAC 网关限制",
+      "text": "针对 APAC 区域，接口 burst limit 是每账号 120 次请求，窗口 10 秒。超限返回 429。配额计数不会在同一账号的客户端间拆开。"
+    },
+    {
+      "id": "cider_eu",
+      "title": "苹果汁 EU 网关限制",
+      "text": "针对 EU 区域，接口 burst limit 是每账号 80 次请求，窗口 10 秒。超限返回 429。不同项目共用同一个账号时仍合并计数。"
+    },
+    {
+      "id": "sable_recall",
+      "title": "黑貂检索初排",
+      "text": "文本索引先给出关键词列表，向量库再给出语义近邻列表。初排阶段根据各列表中的名次合并结果，同一资源只保留一个候选。"
+    },
+    {
+      "id": "hard_cache_mac18",
+      "title": "苔原客户端缓存规则",
+      "text": "1.8 版 macOS 预览缓存的未访问清理阈值是 48 小时。清理仅删除派生缩略图。"
+    },
+    {
+      "id": "hard_cache_mac19",
+      "title": "苔原客户端缓存规则",
+      "text": "1.9 版 macOS 预览缓存的未访问清理阈值是 72 小时。清理仅删除派生缩略图。"
+    },
+    {
+      "id": "hard_cache_win18",
+      "title": "苔原客户端缓存规则",
+      "text": "1.8 版 Windows 预览缓存的未访问清理阈值是 24 小时。清理仅删除派生缩略图。"
+    },
+    {
+      "id": "hard_cache_win19",
+      "title": "苔原客户端缓存规则",
+      "text": "1.9 版 Windows 预览缓存的未访问清理阈值是 96 小时。清理仅删除派生缩略图。"
+    },
+    {
+      "id": "hard_window_pre15",
+      "title": "杉岭数据节点操作窗口",
+      "text": "预发布环境在 7 月 15 日 10:10 至 10:50 开放升级窗口，操作完成后核对副本状态。"
+    },
+    {
+      "id": "hard_window_prod15",
+      "title": "杉岭数据节点操作窗口",
+      "text": "生产环境在 7 月 15 日 19:10 至 19:50 开放升级窗口，操作完成后核对副本状态。"
+    },
+    {
+      "id": "hard_window_pre16",
+      "title": "杉岭数据节点操作窗口",
+      "text": "预发布环境在 7 月 16 日 19:10 至 19:50 开放升级窗口，操作完成后核对副本状态。"
+    },
+    {
+      "id": "hard_window_prod16",
+      "title": "杉岭数据节点操作窗口",
+      "text": "生产环境在 7 月 16 日 10:10 至 10:50 开放升级窗口，操作完成后核对副本状态。"
+    },
+    {
+      "id": "hard_notify_prod_current",
+      "title": "灰鸥短信路由规则",
+      "text": "生产环境现行策略，严重告警恢复后发送一条恢复短信，告警升级时不追加短信。"
+    },
+    {
+      "id": "hard_notify_prod_old",
+      "title": "灰鸥短信路由规则",
+      "text": "生产环境已废弃策略，严重告警恢复后不发送恢复短信，告警升级时追加一条短信。"
+    },
+    {
+      "id": "hard_notify_sandbox_current",
+      "title": "灰鸥短信路由规则",
+      "text": "沙盒环境现行策略，严重告警恢复后不发送恢复短信，告警升级时追加一条短信。"
+    },
+    {
+      "id": "hard_notify_sandbox_old",
+      "title": "灰鸥短信路由规则",
+      "text": "沙盒环境已废弃策略，严重告警恢复后发送一条恢复短信，告警升级时不追加短信。"
+    },
+    {
+      "id": "hard_atlasq_nx71m",
+      "title": "云汐报表指标记录",
+      "text": "指标 NX-71M 按退款进入结算时点归入当日，失败重试的退款在完成结算时计一次。"
+    },
+    {
+      "id": "hard_atlasq_nx71n",
+      "title": "云汐报表指标记录",
+      "text": "指标 NX-71N 按退款提交申请时点归入当日，失败重试的退款在提交时计一次。"
+    },
+    {
+      "id": "hard_atlasq_nx17m",
+      "title": "云汐报表指标记录",
+      "text": "指标 NX-17M 按退款审核完成时点归入当日，失败重试的退款在完成审核时计一次。"
+    },
+    {
+      "id": "hard_atlasq_nx17n",
+      "title": "云汐报表指标记录",
+      "text": "指标 NX-17N 按原订单支付时点归入当日，失败重试的退款归到原支付日期。"
+    },
+    {
+      "id": "hard_access_viewer_current",
+      "title": "流萤项目共享规则",
+      "text": "共享配置已生效。查看者可以读取项目概览和评论，禁止导出附件，允许复制项目链接。"
+    },
+    {
+      "id": "hard_access_viewer_proposal",
+      "title": "流萤项目共享规则",
+      "text": "共享配置处于评审中。提案允许查看者导出附件，禁止复制项目链接，允许读取评论。"
+    },
+    {
+      "id": "hard_access_editor_current",
+      "title": "流萤项目共享规则",
+      "text": "共享配置已生效。编辑者可以读取项目概览和评论，允许导出附件，允许复制项目链接。"
+    },
+    {
+      "id": "hard_access_editor_proposal",
+      "title": "流萤项目共享规则",
+      "text": "共享配置处于评审中。提案禁止编辑者导出附件，允许复制项目链接，允许读取评论。"
+    },
+    {
+      "id": "hard_vectors_cpu_cn",
+      "title": "镜台向量服务参数",
+      "text": "CPU 中文路由使用 mtx-cn-q8，最大输入 384 tokens，输出 384 维，超限交给切分器。"
+    },
+    {
+      "id": "hard_vectors_cpu_en",
+      "title": "镜台向量服务参数",
+      "text": "CPU 英文路由使用 mtx-en-q8，最大输入 512 tokens，输出 384 维，超限交给切分器。"
+    },
+    {
+      "id": "hard_vectors_gpu_cn",
+      "title": "镜台向量服务参数",
+      "text": "GPU 中文路由使用 mtx-cn-fp16，最大输入 512 tokens，输出 768 维，超限交给切分器。"
+    },
+    {
+      "id": "hard_vectors_gpu_en",
+      "title": "镜台向量服务参数",
+      "text": "GPU 英文路由使用 mtx-en-fp16，最大输入 384 tokens，输出 768 维，超限交给切分器。"
+    },
+    {
+      "id": "hard_checkpoint_push_disconnect",
+      "title": "石桥离线同步恢复",
+      "text": "上行同步遇到网络断开会保留最近确认的检查点。网络恢复后从已确认位置继续发送。"
+    },
+    {
+      "id": "hard_checkpoint_pull_disconnect",
+      "title": "石桥离线同步恢复",
+      "text": "下行同步遇到网络断开会丢弃本轮检查点。网络恢复后重新读取远端对象清单。"
+    },
+    {
+      "id": "hard_checkpoint_push_denied",
+      "title": "石桥离线同步恢复",
+      "text": "上行同步遇到授权拒绝会丢弃本轮检查点，任务置为等待授权。授权恢复后全量发送。"
+    },
+    {
+      "id": "hard_checkpoint_pull_denied",
+      "title": "石桥离线同步恢复",
+      "text": "下行同步遇到授权拒绝会保留最近确认的检查点，任务置为等待授权。授权恢复后继续读取。"
+    },
+    {
+      "id": "hard_archive_n1_daily",
+      "title": "霜叶归档计划",
+      "text": "N1 工作区每天 03:20 产出归档，保留 14 天。日归档保存元数据和评论，附件单独维护。"
+    },
+    {
+      "id": "hard_archive_n1_weekly",
+      "title": "霜叶归档计划",
+      "text": "N1 工作区每周三 03:20 产出归档，保留 42 天。周归档保存元数据、评论和附件。"
+    },
+    {
+      "id": "hard_archive_n2_daily",
+      "title": "霜叶归档计划",
+      "text": "N2 工作区每天 04:20 产出归档，保留 42 天。日归档保存元数据和评论，附件单独维护。"
+    },
+    {
+      "id": "hard_archive_n2_weekly",
+      "title": "霜叶归档计划",
+      "text": "N2 工作区每周三 04:20 产出归档，保留 14 天。周归档保存元数据、评论和附件。"
+    },
+    {
+      "id": "hard_quota_apac_s1",
+      "title": "雪鹤连接入口配额",
+      "text": "APAC 入口的 S1 账号每 30 秒允许 240 次调用，配额仅跨同一账号的连接共享。"
+    },
+    {
+      "id": "hard_quota_apac_s2",
+      "title": "雪鹤连接入口配额",
+      "text": "APAC 入口的 S2 账号每 30 秒允许 420 次调用，配额仅跨同一账号的连接共享。"
+    },
+    {
+      "id": "hard_quota_eu_s1",
+      "title": "雪鹤连接入口配额",
+      "text": "EU 入口的 S1 账号每 30 秒允许 420 次调用，配额仅跨同一账号的连接共享。"
+    },
+    {
+      "id": "hard_quota_eu_s2",
+      "title": "雪鹤连接入口配额",
+      "text": "EU 入口的 S2 账号每 30 秒允许 240 次调用，配额仅跨同一账号的连接共享。"
+    },
+    {
+      "id": "hard_tokens_kv83_live",
+      "title": "沙藤检索过滤行为",
+      "text": "事件 key 为 KV-83Q，线上运行中的索引丢弃已撤回的资料，保留草稿状态的资料。"
+    },
+    {
+      "id": "hard_tokens_kv38_live",
+      "title": "沙藤检索过滤行为",
+      "text": "事件 key 为 KV-38Q，线上运行中的索引保留已撤回的资料，丢弃草稿状态的资料。"
+    },
+    {
+      "id": "hard_tokens_kv83_preview",
+      "title": "沙藤检索过滤行为",
+      "text": "事件 key 为 KV-83Q，预览索引保留已撤回的资料，丢弃草稿状态的资料。"
+    },
+    {
+      "id": "hard_tokens_kv38_preview",
+      "title": "沙藤检索过滤行为",
+      "text": "事件 key 为 KV-38Q，预览索引丢弃已撤回的资料，保留草稿状态的资料。"
+    }
+  ],
+  "queries": [
+    {
+      "id": "P01",
+      "category": "paraphrase",
+      "text": "客户资料同步做到一半断了，云杉怎么接续并避免建两遍？",
+      "relevant": ["crm_import"]
+    },
+    {
+      "id": "P02",
+      "category": "paraphrase",
+      "text": "如果同一人早上用手机、晚上用电脑访问松塔，活跃人数怎么算？",
+      "relevant": ["pine_dau"]
+    },
+    {
+      "id": "P03",
+      "category": "paraphrase",
+      "text": "星湾把资料发给访客，但又想让对方只能看内容和留言，用什么权限？",
+      "relevant": ["bay_share"]
+    },
+    {
+      "id": "P04",
+      "category": "paraphrase",
+      "text": "贝壳批量修改碰到别人先改了同一记录，如何避免覆盖对方的数据？",
+      "relevant": ["shell_conflict"]
+    },
+    {
+      "id": "P05",
+      "category": "paraphrase",
+      "text": "灯塔找到一条信息以后，我想回到材料的对应句子，需要看哪些返回字段？",
+      "relevant": ["lighthouse_quotes"]
+    },
+    {
+      "id": "P06",
+      "category": "paraphrase",
+      "text": "黑貂怎么把字面匹配的清单和意思相似的清单整理成一份？",
+      "relevant": ["sable_recall"]
+    },
+    {
+      "id": "I01",
+      "category": "identifier",
+      "text": "枫叶 iOS 的冒烟验收找谁？",
+      "relevant": ["maple_ios"]
+    },
+    {
+      "id": "I02",
+      "category": "identifier",
+      "text": "枫叶 Android 的冒烟验收找谁？",
+      "relevant": ["maple_android"]
+    },
+    {
+      "id": "I03",
+      "category": "identifier",
+      "text": "daily_paid_users 的计数条件是什么？",
+      "relevant": ["pine_paid"]
+    },
+    {
+      "id": "I04",
+      "category": "identifier",
+      "text": "fulfilled_orders 包不包含发出后、到货前取消的交易？",
+      "relevant": ["route_delivered"]
+    },
+    {
+      "id": "I05",
+      "category": "identifier",
+      "text": "net_revenue 在退款还处于审核时会扣掉这笔钱吗？",
+      "relevant": ["route_net"]
+    },
+    {
+      "id": "I06",
+      "category": "identifier",
+      "text": "start_offset 和 end_offset 是哪个能力的结果字段？",
+      "relevant": ["lighthouse_quotes"]
+    },
+    {
+      "id": "N01",
+      "category": "numerical_time",
+      "text": "翡翠生产网关在 10 月 14 日几点开始升级？",
+      "relevant": ["jade_prod"]
+    },
+    {
+      "id": "N02",
+      "category": "numerical_time",
+      "text": "翡翠联调演练在 10 月 14 日安排在哪个时段？",
+      "relevant": ["jade_staging"]
+    },
+    {
+      "id": "N03",
+      "category": "numerical_time",
+      "text": "雨滴 P2 缩略图一直没人打开，多久后能删？",
+      "relevant": ["p2_cache"]
+    },
+    {
+      "id": "N04",
+      "category": "numerical_time",
+      "text": "雨滴的配置恢复点能追溯到多少天以前？",
+      "relevant": ["p2_backup"]
+    },
+    {
+      "id": "N05",
+      "category": "numerical_time",
+      "text": "晨雾第三季度要新增多少完成上架的活跃店铺？",
+      "relevant": ["mist_shop"]
+    },
+    {
+      "id": "N06",
+      "category": "numerical_time",
+      "text": "晨雾第四季度的有效订单目标是多少笔？",
+      "relevant": ["mist_order"]
+    },
+    {
+      "id": "S01",
+      "category": "negation_status",
+      "text": "迁移那天潮汐哪个订阅会暂时收不到短信，什么时候恢复？",
+      "relevant": ["tide_mute"]
+    },
+    {
+      "id": "S02",
+      "category": "negation_status",
+      "text": "迁移期间潮汐哪个订阅的短信还是正常送达？",
+      "relevant": ["tide_keep"]
+    },
+    {
+      "id": "S03",
+      "category": "negation_status",
+      "text": "月轮的数字登录校验码已经无效了，用户还能自己再要一个吗？",
+      "relevant": ["moon_otp"]
+    },
+    {
+      "id": "S04",
+      "category": "negation_status",
+      "text": "月轮的加入项目地址过期了，普通人能把旧链接救回来吗？",
+      "relevant": ["moon_invite"]
+    },
+    {
+      "id": "S05",
+      "category": "negation_status",
+      "text": "蓝舟旧密钥还没废掉，新旧都能用，这时候算换完了吗？",
+      "relevant": ["key_rotate"]
+    },
+    {
+      "id": "S06",
+      "category": "negation_status",
+      "text": "Atlas 的哪种归档只留附件网址，压缩包里没有附件本身？",
+      "relevant": ["atlas_snapshot"]
+    },
+    {
+      "id": "M01",
+      "category": "mixed_language",
+      "text": "CloudBridge direct mode 要走 device OAuth 吗？",
+      "relevant": ["bridge_direct"]
+    },
+    {
+      "id": "M02",
+      "category": "mixed_language",
+      "text": "CloudBridge extension 配 API key 还是在 browser 授权？",
+      "relevant": ["bridge_extension"]
+    },
+    {
+      "id": "M03",
+      "category": "mixed_language",
+      "text": "贝壳历史财务 CSV 出现 garbled text，默认应该用哪个字符集读？",
+      "relevant": ["shell_csv"]
+    },
+    {
+      "id": "M04",
+      "category": "mixed_language",
+      "text": "贝壳导入 JSON 支持 non-UTF-8 encoding 吗？",
+      "relevant": ["shell_json"]
+    },
+    {
+      "id": "M05",
+      "category": "mixed_language",
+      "text": "APAC gateway 的 burst limit 是多少，超了 HTTP status 是啥？",
+      "relevant": ["cider_apac"]
+    },
+    {
+      "id": "M06",
+      "category": "mixed_language",
+      "text": "EU gateway 同一个 account 跨项目会合并 rate limit 吗？",
+      "relevant": ["cider_eu"]
+    },
+    {
+      "id": "L01",
+      "category": "low_overlap",
+      "text": "老版本检索要维持可用，新版上线前要先跑一段两套数据，远山这套做法在哪？",
+      "relevant": ["hill_vector"]
+    },
+    {
+      "id": "L02",
+      "category": "low_overlap",
+      "text": "远山想先在旁路造好一套新词表检索数据，再一次性换掉线上入口，这个方案怎么写的？",
+      "relevant": ["hill_keyword"]
+    },
+    {
+      "id": "L03",
+      "category": "low_overlap",
+      "text": "白鹭有人正等搜索结果时，大量历史资料的后台计算会让路吗？",
+      "relevant": ["heron_worker"]
+    },
+    {
+      "id": "L04",
+      "category": "low_overlap",
+      "text": "素描在飞机上可以翻看哪些以前的图稿？",
+      "relevant": ["sketch_preview"]
+    },
+    {
+      "id": "L05",
+      "category": "low_overlap",
+      "text": "没有网络时想先把想法敲下来，素描回到有网的地方会怎么处理？",
+      "relevant": ["sketch_draft"]
+    },
+    {
+      "id": "L06",
+      "category": "low_overlap",
+      "text": "云杉把客户资料打成压缩包的任务挂了，第二次跑是接着剩下的部分还是重来？",
+      "relevant": ["crm_export"]
+    },
+    {
+      "id": "hard_01",
+      "category": "version_platform",
+      "text": "苔原 1.8 的 Mac 缩略图多久没人看才会被回收？",
+      "relevant": ["hard_cache_mac18"]
+    },
+    {
+      "id": "hard_02",
+      "category": "version_platform",
+      "text": "苔原 1.9 的 Windows 端，离线图片几天没打开会触发清理？",
+      "relevant": ["hard_cache_win19"]
+    },
+    {
+      "id": "hard_03",
+      "category": "environment_date",
+      "text": "7 月 15 日给杉岭生产节点动手的允许时段是什么？",
+      "relevant": ["hard_window_prod15"]
+    },
+    {
+      "id": "hard_04",
+      "category": "environment_date",
+      "text": "杉岭预发布节点 7 月 16 日当天的维护起止时刻是多少？",
+      "relevant": ["hard_window_pre16"]
+    },
+    {
+      "id": "hard_05",
+      "category": "stale_current",
+      "text": "灰鸥的正式环境目前在严重问题消除后还会给人发短信吗？",
+      "relevant": ["hard_notify_prod_current"]
+    },
+    {
+      "id": "hard_06",
+      "category": "stale_current",
+      "text": "灰鸥沙盒目前的规则是问题解除时发信，还是问题升级时发信？",
+      "relevant": ["hard_notify_sandbox_current"]
+    },
+    {
+      "id": "hard_07",
+      "category": "opaque_identifier",
+      "text": "云汐 NX-71N 的退款数据归到哪天？",
+      "relevant": ["hard_atlasq_nx71n"]
+    },
+    {
+      "id": "hard_08",
+      "category": "opaque_identifier",
+      "text": "云汐 NX-17M 如何给重复尝试的退款记账？",
+      "relevant": ["hard_atlasq_nx17m"]
+    },
+    {
+      "id": "hard_09",
+      "category": "stale_current",
+      "text": "流萤当前给查看者开了下载附件的权限吗？",
+      "relevant": ["hard_access_viewer_current"]
+    },
+    {
+      "id": "hard_10",
+      "category": "stale_current",
+      "text": "如果正在讨论的流萤编辑者权限调整通过，编辑者还能打包附件吗？",
+      "relevant": ["hard_access_editor_proposal"]
+    },
+    {
+      "id": "hard_11",
+      "category": "mixed_language",
+      "text": "镜台 zh 走 CPU 的 embedding 输入上限和向量维度各是多少？",
+      "relevant": ["hard_vectors_cpu_cn"]
+    },
+    {
+      "id": "hard_12",
+      "category": "mixed_language",
+      "text": "镜台走 GPU 的英文 embedding 用哪个 checkpoint，token window 有多大？",
+      "relevant": ["hard_vectors_gpu_en"]
+    },
+    {
+      "id": "hard_13",
+      "category": "negation_status",
+      "text": "石桥给远端传文件时掉线，重新连上能否从上次成功的地方往后传？",
+      "relevant": ["hard_checkpoint_push_disconnect"]
+    },
+    {
+      "id": "hard_14",
+      "category": "negation_status",
+      "text": "石桥向远端取数据被判定没有权限，恢复权限后需要从头读吗？",
+      "relevant": ["hard_checkpoint_pull_denied"]
+    },
+    {
+      "id": "hard_15",
+      "category": "environment_date",
+      "text": "霜叶 N1 每周那份压缩包什么时候生成，多久到期？",
+      "relevant": ["hard_archive_n1_weekly"]
+    },
+    {
+      "id": "hard_16",
+      "category": "environment_date",
+      "text": "霜叶 N2 天天做的备份包几点出来，内含附件吗？",
+      "relevant": ["hard_archive_n2_daily"]
+    },
+    {
+      "id": "hard_17",
+      "category": "numeric_scope",
+      "text": "雪鹤亚洲太平洋入口的 S2，每半分钟最多发几次请求？",
+      "relevant": ["hard_quota_apac_s2"]
+    },
+    {
+      "id": "hard_18",
+      "category": "numeric_scope",
+      "text": "雪鹤欧区 S2 每半分钟放行 240 次还是 420 次？",
+      "relevant": ["hard_quota_eu_s2"]
+    },
+    {
+      "id": "hard_19",
+      "category": "opaque_identifier",
+      "text": "KV-83Q 在线上是否仍召回撤回后的资料？",
+      "relevant": ["hard_tokens_kv83_live"]
+    },
+    {
+      "id": "hard_20",
+      "category": "opaque_identifier",
+      "text": "在沙藤试运行用的 preview index 中，KV-38Q 的草稿会被筛掉吗？",
+      "relevant": ["hard_tokens_kv38_preview"]
+    },
+    {
+      "id": "hard_21",
+      "category": "multi_positive",
+      "text": "我要对照苔原 Mac 客户端 1.8 和 1.9 的缩略图回收间隔，各是多少？",
+      "relevant": ["hard_cache_mac18", "hard_cache_mac19"]
+    },
+    {
+      "id": "hard_22",
+      "category": "multi_positive",
+      "text": "对比杉岭生产环境在 7 月 15 日和次日的升级时段，分别几点开始？",
+      "relevant": ["hard_window_prod15", "hard_window_prod16"]
+    },
+    {
+      "id": "hard_23",
+      "category": "multi_positive",
+      "text": "灰鸥线上严重告警消除后发不发短信，这条规则从旧版到现在怎么改了？",
+      "relevant": ["hard_notify_prod_old", "hard_notify_prod_current"]
+    },
+    {
+      "id": "hard_24",
+      "category": "multi_positive",
+      "text": "镜台中文文本分别跑 CPU 和 GPU 时，输入限制和输出维度各是什么？",
+      "relevant": ["hard_vectors_cpu_cn", "hard_vectors_gpu_cn"]
+    }
+  ]
+}
