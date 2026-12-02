@@ -162,7 +162,7 @@ export function InstalledSetupView() {
           setLoginOptions(value);
           if (!value.accountStatus.session) return;
           setAccount(value.accountStatus.session);
-          setStep('configure');
+          if (hasSetup(value.accountStatus.session.account.providerId)) setStep('configure');
           if (!autoEnterStarted.current) {
             autoEnterStarted.current = true;
             await prepareAfterLogin(value.accountStatus.session);
@@ -215,7 +215,7 @@ export function InstalledSetupView() {
     rememberLoginAccount(result.session.account);
     setAccount(result.session);
     setError('');
-    setStep('configure');
+    if (hasSetup(result.session.account.providerId)) setStep('configure');
     loginProvider.current = input && 'providerId' in input ? input.providerId : undefined;
     await prepareAfterLogin(result.session);
   }

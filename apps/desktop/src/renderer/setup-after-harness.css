@@ -275,9 +275,11 @@ html:has(.onboarding .setup-progress) {
 
 /* Steps two through four share the same header and footer positions. */
 .onboarding.onboarding-agent-select {
-  padding-block: 68px 24px;
+  padding-block: 60px;
 }
 .onboarding-agent-select .onboarding-panel:has(> .setup-progress) {
+  align-self: center;
+  height: min(100%, 590px);
   justify-content: flex-start;
   min-width: 0;
   padding-block: 0;
@@ -420,9 +422,22 @@ html:has(.onboarding .setup-progress) {
 @media (max-width: 740px) {
   .onboarding.onboarding-agent-select:has(.setup-progress) {
     grid-template-columns: minmax(0, 1fr);
-    padding: 64px 24px 18px;
+    padding: 56px 24px;
   }
   .onboarding-agent-select:has(.setup-progress) > .welcome-story {
     display: none;
   }
+}
+
+.onboarding .onboarding-panel:has(> .setup-progress):has(.login-form) {
+  align-self: center;
+  justify-content: safe center;
+}
+.onboarding.setup-followup .setup-followup-scroll {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+}
+.setup-followup-scroll > .setup-suite {
+  flex-shrink: 0;
 }

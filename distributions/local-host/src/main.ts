@@ -43,6 +43,24 @@ async function main(
 ) {
   const [command, directory, resources, nonce, port] = process.argv.slice(2);
   if (!directory || !resources) throw new Error('desktop_host_arguments_required');
+  if (command === 'inspect-onboarding-codex') {
+    const { createHarnessInstallations } = await import(
+      '@hh/runtime-service/harness-installations'
+    );
+    const text = await readLocalConfigText(join(directory, 'desktop-settings.json'), {
+      optional: true,
+    });
+    const login = z
+      .object({
+        isolatedCodexHome: z.boolean().default(true),
+        reuseLocalCodexLogin: z.boolean().optional(),
+        localCodexAccountKey: z.string().optional(),
+      })
+      .parse(JSON.parse(text ?? '{}'));
+    const status = await createHarnessInstallations(directory, resources, login).codexStatus(true);
+    process.stdout.write(JSON.stringify(status));
+    return;
+  }
   if (command === 'serve' || command === 'serve-setup') {
     if (!nonce || !/^[a-zA-Z0-9-]{1,100}$/.test(nonce)) throw new Error('desktop_nonce_required');
     startupPhase('launch_configuration');

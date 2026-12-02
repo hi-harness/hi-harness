@@ -31,7 +31,6 @@ private struct InstalledSetupSave: Decodable {
     private let location: DesktopLocation
     private var web: WKWebView!
     private var inspection: Task<[String: Any], Error>?
-    private var firstRunCodex: Task<RuntimeCodexStatus, Error>?
     var transferredWindow = false
     private var busy = false
 
@@ -178,9 +177,6 @@ private struct InstalledSetupSave: Decodable {
         }
         if action == "inspect" { return try await inspectCodex() }
         if action == "loginOptions", !settingsOnly {
-            if runtime.usesManagedCodex, firstRunCodex == nil {
-                firstRunCodex = Task { try await runtime.codexStatus() }
-            }
             let status = try await account(["action": "session"])
             let providers = try await account(["action": "providers"])
             return ["accountStatus": status, "providers": providers]
@@ -220,15 +216,17 @@ private struct InstalledSetupSave: Decodable {
                 _ = try await account(["action": "session"])
                 guard try accounts.identity.current() != nil else { throw BridgeError(code: "unauthenticated") }
                 if runtime.usesManagedCodex {
-                    let early = try? await firstRunCodex?.value
-                    firstRunCodex = nil
+                    let early = try? JSONDecoder().decode(RuntimeCodexStatus.self, from: await runtime.onboardingScan?.value ?? Data())
                     let cli: RuntimeCodexStatus
                     if let early, early.cliAvailability == "available", FileManager.default.isExecutableFile(atPath: early.selectedPath) {
                         cli = early
                     } else {
                         cli = try await runtime.codexStatus()
                     }
-                    if cli.installOnFirstLogin && cli.issue == .missing { try await runtime.installCodexCli() }
+                    if cli.installOnFirstLogin && cli.issue == .missing {
+                        runtime.onboardingScan = nil
+                        try await runtime.installCodexCli()
+                    }
                 }
             }
             var updated = value.settings
@@ -316,6 +314,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
                 let settings = try runtime.launchSettings()
                 if settings == nil || settings?.firstRunSetupPending == true {
                     updateStartupStatus(DesktopLanguage.startupPreparingSetup, progress: .indeterminate)
+                    runtime.beginOnboardingScan()
                     config = try await runtime.start(setup: true)
                     guard !quitting else { return }
                     try showSetup(runtime.readSettings())
@@ -621,6 +620,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             window.onLaunchContentReady = { [weak self] in self?.revealStartupWindow($0) }
         }
         if fromSetup, let source = setup {
+            window.onboardingScan = runtime.onboardingScan
+            runtime.onboardingScan = nil
             let reveal = window.onLaunchContentReady
             window.onLaunchContentReady = { visible in source.close(); reveal?(visible) }
             source.transferredWindow = true

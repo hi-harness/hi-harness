@@ -96,6 +96,10 @@ enum InstalledError: LocalizedError {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw HarnessSetupError(code: "harness_unavailable") }
         return data
     }
+    var onboardingScan: Task<Data, Error>?
+    func beginOnboardingScan() {
+        onboardingScan = Task { try await host("inspect-onboarding-codex") }
+    }
     func codexStatus() async throws -> RuntimeCodexStatus {
         try JSONDecoder().decode(RuntimeCodexStatus.self, from: await codexRequest("?view=selected"))
     }

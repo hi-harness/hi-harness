@@ -24,6 +24,10 @@
       "types": "./dist/native-runtime.d.ts",
       "import": "./dist/native-runtime.js"
     },
+    "./harness-installations": {
+      "types": "./dist/install/harness-tools.d.ts",
+      "import": "./dist/install/harness-tools.js"
+    },
     "./launch-control": {
       "types": "./dist/launch/control.d.ts",
       "import": "./dist/launch/control.js"
