@@ -4,7 +4,7 @@
 
 ## 桌面端选择
 
-Codex 可以复用本机已就绪的环境。Pi 随桌面构建提供，需要可访问的模型。OpenClaw 和 OpenCode 则需要各自可用的运行时连接。
+Codex 可以复用本机已就绪的环境。Pi 驱动连接服务主机上兼容的 Pi CLI，同时需要可访问的模型。OpenClaw 和 OpenCode 则需要各自可用的运行时连接。
 
 ## 可用操作
 
@@ -15,7 +15,7 @@ Codex 可以复用本机已就绪的环境。Pi 随桌面构建提供，需要�
 | 驱动     | 使用方需要提供                                       | 参考模块                           |
 | -------- | ---------------------------------------------------- | ---------------------------------- |
 | Codex    | 能正常运行的 Codex 环境和目标账户的认证。            | `packages/harness-driver-codex`    |
-| Pi       | 为内置运行时配置的可访问模型。                       | `packages/harness-driver-pi`       |
+| Pi       | 服务主机上的兼容 Pi CLI，以及可访问的模型。          | `packages/harness-driver-pi`       |
 | OpenClaw | 可访问的 Gateway，以及集成需要的智能体或配置档绑定。 | `packages/harness-driver-openclaw` |
 | OpenCode | 正常工作的 OpenCode 运行时及其配置档对应的连接信息。 | `packages/harness-driver-opencode` |
 
