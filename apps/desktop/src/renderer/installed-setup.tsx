@@ -608,7 +608,7 @@ export function InstalledSetupView() {
               </div>
             )}
             {settings?.codexPath && (
-              <details className="codex-path">
+              <details className="codex-path ui-disclosure">
                 <summary>{t('settings.installedSetup.showCodexPath')}</summary>
                 <code>{settings.codexPath}</code>
               </details>
@@ -637,7 +637,6 @@ export function InstalledSetupView() {
               ) : (
                 t('settings.installedSetup.saveSettings')
               )}
-              <span aria-hidden="true">↗</span>
             </button>
             <div className="setup-footer">
               <button

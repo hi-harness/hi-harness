@@ -95,7 +95,7 @@ export function RuntimeModelList({
             return (
               <li className="runtime-model-item" key={modelKey(model)}>
                 <div>
-                  <span className="runtime-model-name" title={model.id}>
+                  <span className="runtime-model-name" data-ui-tooltip={model.id}>
                     {model.name}
                   </span>
                   <small className="runtime-model-source">{modelSourceLabel(model)}</small>

@@ -1,0 +1,198 @@
+/*
+ * 官方 reset 的 margin:0 会覆盖浏览器为 dialog 提供的 auto margin。
+ * 居中的内容弹窗显式定位，避免依赖 UA 默认值；侧边 Drawer 和可拖动工具窗保留原布局。
+ */
+dialog[open],
+dialog.drawer[open],
+.run-modal-layer > .run-modal {
+  border: var(--hh-overlay-border-width) solid var(--border);
+}
+
+dialog[open]:not(.drawer):not(.developer-tools),
+dialog.drawer[open]:is(
+  .prd-dialog,
+  .pet-confirm-dialog,
+  .storage-confirm,
+  .profile-popup,
+  .reference-preview,
+  .reference-library,
+  .event-attention-drawer
+) {
+  --hh-dialog-gutter: clamp(12px, 2.5vmin, 32px);
+  --hh-dialog-available-width: calc(100vw - var(--hh-dialog-gutter) * 2);
+  --hh-dialog-available-height: calc(100dvh - var(--hh-dialog-gutter) * 2);
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  min-width: 0;
+  max-width: var(--hh-dialog-available-width);
+  max-height: var(--hh-dialog-available-height);
+  overscroll-behavior: contain;
+}
+
+dialog.settings-dialog[open] {
+  width: min(var(--hh-dialog-width), var(--hh-dialog-available-width));
+  height: min(740px, var(--hh-dialog-available-height));
+  min-height: 0;
+}
+
+dialog.run-modal[open] {
+  width: min(calc(var(--hh-dialog-width) * 0.9), var(--hh-dialog-available-width));
+  height: min(540px, var(--hh-dialog-available-height));
+  min-height: 0;
+}
+
+dialog.goal-detail-dialog[open] {
+  min-height: min(428px, var(--hh-dialog-available-height));
+}
+
+/* 下侧留白由详情内容区的内距提供，操作区只补上侧间距。 */
+.prd-dialog > .detail-panel > :is(.detail-actions, .idea-detail-actions):last-child {
+  margin-block-start: var(--hh-space-6);
+}
+
+:is(
+  .settings-form-actions,
+  .prd-dialog :is(.detail-actions, .idea-detail-actions, .goal-create-form footer),
+  .memory-dialog-footer,
+  .memory-detail-actions
+) > .pill {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--hh-button-height);
+  padding-block: var(--spacing);
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 大型设置、文档与详情弹窗以自身投影和轻雾化背景分层。 */
+dialog[open]:is(
+  .settings-dialog,
+  .settings-form-dialog,
+  .memory-dialog,
+  .run-modal,
+  .skill-modal,
+  .prd-dialog,
+  .profile-popup,
+  .reference-preview,
+  .reference-library,
+  .event-attention-drawer
+) {
+  border-radius: var(--hh-overlay-radius);
+  box-shadow: var(--hh-dialog-shadow);
+}
+
+dialog[open]:is(
+  .settings-dialog,
+  .settings-form-dialog,
+  .memory-dialog,
+  .run-modal,
+  .skill-modal,
+  .prd-dialog,
+  .profile-popup,
+  .reference-preview,
+  .reference-library,
+  .event-attention-drawer
+)::backdrop,
+.run-modal-layer > .run-scrim,
+.run-modal-layer > .run-scrim:hover {
+  background: rgb(255 255 255 / 30%);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+
+/* ::backdrop 不继承 dialog 的自定义属性，按文档主题直接设置对应底色。 */
+:root:is(.dark, [data-theme='dark']) dialog[open]:is(
+  .settings-dialog,
+  .settings-form-dialog,
+  .memory-dialog,
+  .run-modal,
+  .skill-modal,
+  .prd-dialog,
+  .profile-popup,
+  .reference-preview,
+  .reference-library,
+  .event-attention-drawer
+)::backdrop,
+:root:is(.dark, [data-theme='dark']) .run-modal-layer > .run-scrim,
+:root:is(.dark, [data-theme='dark']) .run-modal-layer > .run-scrim:hover {
+  background: rgb(24 24 27 / 30%);
+}
+
+/* 少量历史内容弹窗使用原有 scrim 容器，保留它的点击关闭和拦截层。 */
+.run-modal-layer {
+  --hh-dialog-gutter: clamp(12px, 2.5vmin, 32px);
+  --hh-dialog-available-width: calc(100vw - var(--hh-dialog-gutter) * 2);
+  --hh-dialog-available-height: calc(100dvh - var(--hh-dialog-gutter) * 2);
+  padding: var(--hh-dialog-gutter);
+}
+
+.run-modal-layer > .run-modal {
+  width: min(var(--hh-dialog-width), var(--hh-dialog-available-width));
+  height: min(600px, var(--hh-dialog-available-height));
+  min-width: 0;
+  min-height: 0;
+  max-width: var(--hh-dialog-available-width);
+  max-height: var(--hh-dialog-available-height);
+  box-shadow: var(--hh-dialog-shadow);
+}
+
+/* 这些确认窗本身已居中；补齐短视口滚动，保留原有确认蒙层。 */
+dialog.drawer[open]:is(.pet-confirm-dialog, .storage-confirm) {
+  overflow-y: auto;
+}
+
+/* 原 settings 单列规则会被后载的 refinement 两列规则覆盖，在弹窗作用域补齐。 */
+@media (max-width: 640px) {
+  dialog.settings-dialog[open] > .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    min-height: 0;
+  }
+
+  .settings-dialog .settings-sidebar {
+    min-width: 0;
+    padding: 12px 16px;
+    overflow: hidden;
+    border-right: 0;
+    border-bottom: var(--hh-divider-width) solid var(--line);
+  }
+
+  .settings-dialog .settings-sidebar h1 {
+    margin: 0 0 8px;
+  }
+
+  .settings-dialog .settings-sidebar nav {
+    display: flex;
+    gap: 4px;
+    max-width: 100%;
+    padding: 4px;
+    margin: -4px;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .settings-dialog .settings-sidebar button {
+    flex: 0 0 auto;
+    width: auto;
+    gap: 8px;
+    white-space: nowrap;
+  }
+
+  .settings-dialog .settings-heading {
+    padding: 12px 16px;
+  }
+
+  .settings-dialog .settings-heading h2 {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  /* 运行详情原本已上下堆叠；按可用高度分配列表，避免短窗的 100px 下限挤掉正文。 */
+  dialog.run-modal .run-inspector,
+  .settings-dialog .settings-run-detail .run-inspector {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 32%) minmax(0, 1fr);
+  }
+}

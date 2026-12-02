@@ -1,3 +1,4 @@
+import { Tabs } from '@heroui/react/tabs';
 import { presentation, setupHost } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { t } from './locale.js';
@@ -6,6 +7,9 @@ import { useEffect, useRef, useState, type DragEvent } from 'react';
 import type { SkillPackage, SkillSummary } from '@hh/client-sdk';
 import { client } from './chat-client.js';
 import { Drawer } from './components.js';
+import { UiEmptyState } from './ui-empty-state.js';
+import { UiSearchField } from './ui-search-field.js';
+import { UiSwitch } from './ui-switch.js';
 
 type SkillFile = { path: string; file: File };
 const synced = presentation?.skillSource;
@@ -266,165 +270,174 @@ export function SkillsPanel() {
       }}
       onDrop={drop}
     >
-      <div className="page-top">
-        <h1>{t('settings.skills.skills')}</h1>
-      </div>
-      <div className="skills-filter">
-        <input
-          className="skills-search"
-          type="search"
-          placeholder={t('settings.skills.searchSkills')}
-          value={query}
-          onChange={(event) => setQuery(event.currentTarget.value)}
-        />
-        <div className="skills-tabs" role="tablist">
-          {(
-            [
-              ['workspace', t('settings.skills.personal')],
-              ['builtin', t('settings.skills.official')],
-              ...(synced ? [[synced.id, synced.label] as const] : []),
-            ] as const
-          ).map(([source, label]) => (
-            <button
-              key={source}
-              role="tab"
-              aria-selected={tab === source}
-              onClick={() => {
-                setTab(source);
-                // The sync result is a one-off message; leaving the tab dismisses it.
-                if (!busy) setNotice('');
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <button
-          className="pill primary skills-add"
-          disabled={busy}
-          title={t('settings.skills.youCanAlsoDropA')}
-          onClick={() => picker.current?.click()}
-        >
-          {busy ? (
-            <LoadingLabel>{t('settings.skills.working')}</LoadingLabel>
-          ) : (
-            t('settings.skills.installSkill')
-          )}
-        </button>
-        <input
-          ref={picker}
-          type="file"
-          multiple
-          hidden
-          disabled={busy}
-          aria-label={t('settings.skills.chooseASkillFolder')}
-          {...{ webkitdirectory: '' }}
-          onChange={(event) => {
-            const sources = Array.from(event.currentTarget.files ?? []).map((file) => ({
-              path: file.webkitRelativePath.split('/').slice(1).join('/') || file.name,
-              file,
-            }));
-            event.currentTarget.value = '';
-            if (sources.length) void install(async () => sources);
-          }}
-        />
-      </div>
-      <details className="skills-scope">
-        <summary>
-          <span aria-hidden="true">ⓘ </span>
-          {t('settings.skills.mainChatAndGoalsAll')}
-        </summary>
-        <p>{t('settings.skills.skillSettingsApplyToMain')}</p>
-      </details>
-      {dragging && (
-        <div className="skills-drop-hint">{t('settings.skills.dropToInstallTheSkill')}</div>
-      )}
-      {synced && tab === synced.id && (
-        <div className="skills-sync-row">
-          <button className="pill skills-sync" disabled={busy} onClick={() => void syncSkills()}>
+      <Tabs
+        selectedKey={tab}
+        onSelectionChange={(key) => {
+          setTab(String(key));
+          // The sync result is a one-off message; leaving the tab dismisses it.
+          if (!busy) setNotice('');
+        }}
+      >
+        <div className="skills-filter">
+          <UiSearchField
+            className="skills-search"
+            ariaLabel={t('settings.skills.searchSkills')}
+            placeholder={t('settings.skills.searchSkills')}
+            value={query}
+            onChange={setQuery}
+          />
+          <Tabs.ListContainer>
+            <Tabs.List className="skills-tabs" aria-label={t('settings.skills.skills')}>
+              {(
+                [
+                  ['workspace', t('settings.skills.personal')],
+                  ['builtin', t('settings.skills.official')],
+                  ...(synced ? [[synced.id, synced.label] as const] : []),
+                ] as const
+              ).map(([source, label]) => (
+                <Tabs.Tab key={source} id={source}>
+                  {label}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              ))}
+            </Tabs.List>
+          </Tabs.ListContainer>
+          <button
+            className="pill primary skills-add"
+            disabled={busy}
+            data-ui-tooltip={t('settings.skills.youCanAlsoDropA')}
+            onClick={() => picker.current?.click()}
+          >
             {busy ? (
-              <LoadingLabel>{t('settings.skills.syncing')}</LoadingLabel>
+              <LoadingLabel>{t('settings.skills.working')}</LoadingLabel>
             ) : (
-              synced.syncLabel(setupHost())
+              t('settings.skills.installSkill')
             )}
           </button>
-          {notice && !error && (
-            <span className="skills-notice" role="status">
-              {notice}
-            </span>
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            disabled={busy}
+            aria-label={t('settings.skills.chooseASkillFolder')}
+            {...{ webkitdirectory: '' }}
+            onChange={(event) => {
+              const sources = Array.from(event.currentTarget.files ?? []).map((file) => ({
+                path: file.webkitRelativePath.split('/').slice(1).join('/') || file.name,
+                file,
+              }));
+              event.currentTarget.value = '';
+              if (sources.length) void install(async () => sources);
+            }}
+          />
+        </div>
+        <details className="skills-scope">
+          <summary>
+            <span aria-hidden="true">ⓘ </span>
+            {t('settings.skills.mainChatAndGoalsAll')}
+          </summary>
+          <p>{t('settings.skills.skillSettingsApplyToMain')}</p>
+        </details>
+        {dragging && (
+          <div className="skills-drop-hint">{t('settings.skills.dropToInstallTheSkill')}</div>
+        )}
+        <Tabs.Panel id={tab}>
+          {synced && tab === synced.id && (
+            <div className="skills-sync-row">
+              <button className="pill skills-sync" disabled={busy} onClick={() => void syncSkills()}>
+                {busy ? (
+                  <LoadingLabel>{t('settings.skills.syncing')}</LoadingLabel>
+                ) : (
+                  synced.syncLabel(setupHost())
+                )}
+              </button>
+              {notice && !error && (
+                <span className="skills-notice" role="status">
+                  {notice}
+                </span>
+              )}
+            </div>
           )}
-        </div>
-      )}
-      {error && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
-      {!items && !error && (
-        <p role="status">
-          <LoadingLabel>{t('settings.skills.loadingSkills')}</LoadingLabel>
-        </p>
-      )}
-      {shown?.length === 0 && (
-        <p className="empty-state">
-          {query
-            ? t('settings.skills.noMatchingSkills')
-            : tab === 'workspace'
-              ? t('settings.skills.noPersonalSkillsYetDrop')
-              : synced && tab === synced.id
-                ? synced.emptyLabel(setupHost())
-                : t('settings.skills.noOfficialSkillsYet')}
-        </p>
-      )}
-      {shown && shown.length > 0 && (
-        <div className="skills-grid">
-          {shown.map((skill) => {
-            const title = skill.displayName ?? skill.name;
-            const overridden = skill.overridden;
-            return (
-              <div className="memory-card skill-row" key={`${skill.source}:${skill.name}`}>
-                <button
-                  className="skill-open memory-card-main"
-                  aria-label={t('settings.skills.viewSkill', {
-                    title: title,
-                    value: sourceLabel(skill.source),
-                  })}
-                  aria-haspopup="dialog"
-                  disabled={busy}
-                  onClick={() => {
-                    setError('');
-                    setSelected(skill);
-                  }}
-                >
-                  <span className="memory-card-main">
-                    <strong>{title}</strong>
-                    <p>{skill.description}</p>
-                  </span>
-                  <span className="skill-source">{sourceLabel(skill.source)}</span>
-                  {overridden && <small>{t('settings.skills.overridden')}</small>}
-                </button>
-                <button
-                  className="memory-switch"
-                  role="switch"
-                  aria-label={`${title} (${sourceLabel(skill.source)})`}
-                  aria-checked={skill.enabled && !overridden}
-                  disabled={busy || overridden}
-                  title={
-                    overridden
-                      ? t('settings.skills.overridden')
-                      : skill.enabled
-                        ? t('settings.skills.disableSkill')
-                        : t('settings.skills.enableSkill')
-                  }
-                  onClick={() =>
-                    void change(() => client.setSkillEnabled(skill.name, !skill.enabled))
-                  }
-                />
-              </div>
-            );
-          })}
-        </div>
-      )}
+          {error && (
+            <p className="runtime-error" role="alert">
+              {error}
+            </p>
+          )}
+          {!items && !error && (
+            <p role="status">
+              <LoadingLabel>{t('settings.skills.loadingSkills')}</LoadingLabel>
+            </p>
+          )}
+          {shown?.length === 0 && (
+            <UiEmptyState
+              size="sm"
+              title={query
+                ? t('settings.skills.noMatchingSkills')
+                : tab === 'workspace'
+                  ? t('settings.skills.noPersonalSkillsYetDrop')
+                  : synced && tab === synced.id
+                    ? synced.emptyLabel(setupHost())
+                    : t('settings.skills.noOfficialSkillsYet')}
+            />
+          )}
+          {shown && shown.length > 0 && (
+            <div className="skills-grid">
+              {shown.map((skill) => {
+                const title = skill.displayName ?? skill.name;
+                const overridden = skill.overridden;
+                return (
+                  <div
+                    className="skill-row tab-card"
+                    data-disabled={busy || undefined}
+                    key={`${skill.source}:${skill.name}`}
+                  >
+                    <button
+                      type="button"
+                      className="skill-open tab-card-hit"
+                      aria-label={t('settings.skills.viewSkill', {
+                        title: title,
+                        value: sourceLabel(skill.source),
+                      })}
+                      aria-haspopup="dialog"
+                      disabled={busy}
+                      onClick={() => {
+                        setError('');
+                        setSelected(skill);
+                      }}
+                    >
+                      <span className="skill-open-content tab-card-body">
+                        <span className="skill-copy">
+                          <strong>{title}</strong>
+                          <span className="skill-description">{skill.description}</span>
+                        </span>
+                        <span className="skill-source">{sourceLabel(skill.source)}</span>
+                        {overridden && <small>{t('settings.skills.overridden')}</small>}
+                      </span>
+                    </button>
+                    <UiSwitch
+                      role="switch"
+                      aria-label={`${title} (${sourceLabel(skill.source)})`}
+                      checked={skill.enabled && !overridden}
+                      disabled={busy || overridden}
+                      data-ui-tooltip={
+                        overridden
+                          ? t('settings.skills.overridden')
+                          : skill.enabled
+                            ? t('settings.skills.disableSkill')
+                            : t('settings.skills.enableSkill')
+                      }
+                      onClick={() =>
+                        void change(() => client.setSkillEnabled(skill.name, !skill.enabled))
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </Tabs.Panel>
+      </Tabs>
       <OverlayPresence>
         {selected && (
           <SkillDetail

@@ -1,3 +1,4 @@
+import { Input } from '@heroui/react/input';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import type {
@@ -9,6 +10,7 @@ import { installedWindows, windowsRequest } from './desktop-bridge.js';
 import { desktopIdentity } from './account-client.js';
 import { memoryClient } from './chat-client.js';
 import { t } from './locale.js';
+import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { UiSelect } from './ui-select.js';
 
@@ -206,8 +208,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
   const checkingLocal = downloading && downloadedBytes >= (status?.localDownloadBytes ?? Infinity);
 
   return (
-    <section className="memory-settings settings-group" aria-label={t('settings.embedding.title')}>
-      <h2>{t('settings.embedding.title')}</h2>
+    <SettingsFieldGroup title={t('settings.embedding.title')} cardClassName="memory-settings">
       {children}
       {status && (
         <>
@@ -346,7 +347,8 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
               >
                 <label className="settings-form-field">
                   {t('settings.embedding.endpoint')}
-                  <input
+                  <Input
+                    variant="secondary"
                     name="endpoint"
                     type="url"
                     spellCheck={false}
@@ -357,7 +359,8 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
                 </label>
                 <label className="settings-form-field">
                   {t('settings.embedding.model')}
-                  <input
+                  <Input
+                    variant="secondary"
                     name="model"
                     maxLength={256}
                     defaultValue={status.custom?.model}
@@ -366,7 +369,8 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
                 </label>
                 <label className="settings-form-field">
                   {t('settings.embedding.dimensions')}
-                  <input
+                  <Input
+                    variant="secondary"
                     name="dimensions"
                     type="number"
                     min={1}
@@ -378,7 +382,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
                 </label>
                 <label className="settings-form-field">
                   {t('settings.embedding.key')}
-                  <input name="apiKey" type="password" autoComplete="off" maxLength={4096} />
+                  <Input variant="secondary" name="apiKey" type="password" autoComplete="off" maxLength={4096} />
                 </label>
               </fieldset>
               <p className="memory-settings-hint">{t('settings.embedding.consentCustom')}</p>
@@ -456,6 +460,6 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
           {error}
         </p>
       )}
-    </section>
+    </SettingsFieldGroup>
   );
 }

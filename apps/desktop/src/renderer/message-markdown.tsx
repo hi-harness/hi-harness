@@ -114,7 +114,7 @@ function FileReference({
         type="button"
         className="markdown-file-link"
         data-file-path={path}
-        title={`${action}：${path}`}
+        data-ui-tooltip={`${action}：${path}`}
         aria-label={`${action}：${path}`}
         onClick={() => void activate()}
       >
@@ -237,7 +237,7 @@ function componentsFor(
         return <>{children}</>;
       }
       return url.protocol === 'http:' || url.protocol === 'https:' ? (
-        <a href={url.href} title={title} rel="noreferrer">
+        <a href={url.href} data-ui-tooltip={title} rel="noreferrer">
           {label}
         </a>
       ) : (

@@ -1040,7 +1040,7 @@ export function HarnessSettingsPanel({
                                     'settings.harnessSettings.codexInstallationIsIncompleteRepair',
                                   )}
                                 </p>
-                                <details>
+                                <details className="ui-disclosure">
                                   <summary>
                                     {t('settings.harnessSettings.technicalDetails')}
                                   </summary>

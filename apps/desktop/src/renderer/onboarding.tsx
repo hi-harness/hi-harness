@@ -872,7 +872,7 @@ export function OnboardingCard({
             className="welcome-dismiss"
             onClick={onDismiss}
             aria-label={t('settings.onboarding.dismiss')}
-            title={t('settings.onboarding.dismiss')}
+            data-ui-tooltip={t('settings.onboarding.dismiss')}
           >
             <Icon name="close" />
           </button>

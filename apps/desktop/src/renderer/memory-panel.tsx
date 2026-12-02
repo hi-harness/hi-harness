@@ -1,5 +1,6 @@
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
+import { UiSwitch } from './ui-switch.js';
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type {
   MemoryDocument,
@@ -24,7 +25,9 @@ import {
 import { createGraphDragMotion } from './memory-graph-motion.js';
 import { memoryTypeFilterOptions, type MemoryTypeFilter } from './memory-type-options.js';
 import { MessageMarkdown } from './message-markdown.js';
+import { UiSearchField } from './ui-search-field.js';
 import { UiSelect } from './ui-select.js';
+import { UiTooltip } from './ui-tooltip.js';
 import './memory-panel.css';
 
 const types = {
@@ -202,7 +205,7 @@ function GraphTaskLog({
     </>
   );
   return hasBuiltGraph ? (
-    <details className="memory-graph-log memory-graph-log-compact">
+    <details className="memory-graph-log memory-graph-log-compact ui-disclosure">
       <summary>{t('desktop.graph.viewBuildLog')}</summary>
       <div>{contents}</div>
     </details>
@@ -510,7 +513,7 @@ function GraphCanvas({
         {hasFactNodes && (
           <button
             aria-pressed={showFacts}
-            title={t('desktop.graph.toggleFacts')}
+            data-ui-tooltip={t('desktop.graph.toggleFacts')}
             onClick={() => setShowFacts((value) => !value)}
           >
             {t('desktop.memory.fact')}
@@ -677,7 +680,7 @@ function GraphCanvas({
         </g>
       </svg>
       {hoveredNode && !drag.current && (
-        <div
+        <UiTooltip as="div" wrap
           className={`memory-graph-card ${hoveredNode.type.toLowerCase()}${hoveredOnRight ? ' left' : ''}`}
           role="status"
         >
@@ -690,12 +693,12 @@ function GraphCanvas({
           {hoveredFacts.map((fact) => (
             <p key={fact.factId}>{short(fact.statement, 46)}</p>
           ))}
-        </div>
+        </UiTooltip>
       )}
       {selectedNode && (
         <button
           className="memory-graph-inspect"
-          title={selectedNode.name}
+          data-ui-tooltip={selectedNode.name}
           onClick={() => onInspect(selectedNode.id)}
         >
           <span>{selectedNode.name}</span>
@@ -1017,17 +1020,14 @@ export function MemoryPanel({
   return (
     <section className="memory-panel" aria-label={t('desktop.graph.localMemory')}>
       <div className="memory-toolbar">
-        <div className="memory-search-field memory-graph-search">
-          <Icon name="search" />
-          <input
-            aria-label={t('desktop.graph.search')}
-            type="search"
-            placeholder={t('desktop.graph.search')}
-            maxLength={200}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
+        <UiSearchField
+          className="memory-graph-search"
+          ariaLabel={t('desktop.graph.search')}
+          placeholder={t('desktop.graph.search')}
+          maxLength={200}
+          value={query}
+          onChange={setQuery}
+        />
         <div className="memory-toolbar-actions">
           <UiSelect
             label={t('desktop.memory.filter')}
@@ -1045,12 +1045,11 @@ export function MemoryPanel({
           {graphVisible && data && status && (
             <span className="memory-graph-toggle">
               {t('desktop.graph.toggle')}
-              <button
+              <UiSwitch
                 type="button"
-                className="memory-switch"
                 role="switch"
                 aria-label={t('desktop.graph.toggle')}
-                aria-checked={status.graph.configuredEnabled}
+                checked={status.graph.configuredEnabled}
                 aria-disabled={loading || graphSetting !== 'ready' || retryState === 'submitting'}
                 onClick={() => void toggleGraph()}
               />
@@ -1152,7 +1151,7 @@ export function MemoryPanel({
                           t('desktop.graph.checkModel'))}{' '}
                       {t('desktop.graph.searchStillAvailable')}
                     </p>
-                    <details>
+                    <details className="ui-disclosure">
                       <summary>{t('desktop.graph.modelSource')}</summary>
                       <p>{t('desktop.graph.supportedModels')}</p>
                     </details>

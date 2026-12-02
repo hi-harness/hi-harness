@@ -4,6 +4,22 @@ import WebKit
 import UniformTypeIdentifiers
 import UserNotifications
 
+// 只在真实标题栏高度内接收拖动，不把整个 WebView 设为可拖动。
+private final class DesktopTitlebarDragView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        for kind in kinds {
+            guard let button = window?.standardWindowButton(kind),
+                  !button.isHiddenOrHasHiddenAncestor else { continue }
+            if convert(button.bounds, from: button).contains(local) { return nil }
+        }
+        return super.hitTest(point)
+    }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
+}
+
 // Bundled UI, or the explicitly selected development origin, may invoke this bridge.
 // 原生宿主管理账号凭据，安装版通过私有管道同步诊断会话，凭据不进入 WebView。
 @MainActor final class DesktopWindow: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply, WKURLSchemeHandler, WKNavigationDelegate, WKUIDelegate {
@@ -37,6 +53,8 @@ import UserNotifications
     }
     private let config: CollectorConfig
     private var window: NSWindow!
+    private var titlebarDragHeight: NSLayoutConstraint?
+    private var windowButtonBounds: [ObjectIdentifier: NSRect] = [:]
     private var developerToolsWindow: NSWindow?
     private weak var developerToolsWebView: WKWebView?
     private var startupComposerLogged = false
@@ -171,10 +189,23 @@ import UserNotifications
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
-        window.backgroundColor = NSColor(calibratedWhite: 0.988, alpha: 1)
+        window.backgroundColor = NSColor(srgbRed: 249.0 / 255.0, green: 249.0 / 255.0, blue: 249.0 / 255.0, alpha: 1)
         window.title = "hi harness"; window.minSize = NSSize(width: 580, height: 540)
         window.center()
         return window
+    }
+
+    // 标题栏位于 WebKit 之上，只接收已解析的导航背景，不改变窗口交互。
+    static func applyWindowTheme(_ input: [String: Any], to window: NSWindow?) -> Bool {
+        guard let window, let color = input["background"] as? String,
+              color.range(of: #"^#[0-9a-fA-F]{6}$"#, options: .regularExpression) != nil,
+              let rgb = UInt32(color.dropFirst(), radix: 16),
+              let dark = input["dark"] as? Bool else { return false }
+        window.backgroundColor = NSColor(srgbRed: CGFloat((rgb >> 16) & 0xff) / 255,
+                                         green: CGFloat((rgb >> 8) & 0xff) / 255,
+                                         blue: CGFloat(rgb & 0xff) / 255, alpha: 1)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        return true
     }
 
     func show(reusing original: NSWindow? = nil) {
@@ -204,6 +235,10 @@ import UserNotifications
         let oldContent = original?.contentView
         window = original ?? Self.makeWindow()
         if original != nil {
+            window.styleMask.insert(.fullSizeContentView)
+            window.titleVisibility = .hidden
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
             window.title = "hi harness"
             window.minSize = NSSize(width: 580, height: 540)
         }
@@ -213,7 +248,7 @@ import UserNotifications
         }
         presenceTimer?.tolerance = 3
         queuePresence()
-        // Keep WebKit below the system titlebar so its transparent area stays draggable.
+        // WebKit 铺满窗口；页面控件通过真实 inset 避让全宽标题拖动带。
         let content = NSView()
         window.contentView = content
         content.addSubview(web)
@@ -222,10 +257,27 @@ import UserNotifications
             web.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             web.bottomAnchor.constraint(equalTo: content.bottomAnchor),
-            NSLayoutConstraint(item: web, attribute: .top, relatedBy: .equal, toItem: window.contentLayoutGuide, attribute: .top, multiplier: 1, constant: 0),
+            web.topAnchor.constraint(equalTo: content.topAnchor),
         ])
+        let topDrag = DesktopTitlebarDragView()
+        content.addSubview(topDrag)
+        topDrag.translatesAutoresizingMaskIntoConstraints = false
+        let dragHeight = topDrag.heightAnchor.constraint(equalToConstant: 0)
+        titlebarDragHeight = dragHeight
+        NSLayoutConstraint.activate([
+            topDrag.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            topDrag.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+            topDrag.topAnchor.constraint(equalTo: content.topAnchor),
+            dragHeight,
+        ])
+        content.layoutSubtreeIfNeeded()
+        let inset = nativeTitlebarInset()
+        dragHeight.constant = inset
+        web.configuration.userContentController.addUserScript(WKUserScript(
+            source: "window.__hhNativeTitlebarInset = \(Double(inset));",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         if let oldContent {
-            oldContent.frame = content.bounds
+            oldContent.frame = content.convert(window.contentLayoutRect, from: nil)
             oldContent.autoresizingMask = [.width, .height]
             content.addSubview(oldContent, positioned: .above, relativeTo: web)
             let previous = onLaunchContentReady
@@ -241,6 +293,7 @@ import UserNotifications
             window.ignoresMouseEvents = true
             window.orderFront(nil)
         }
+        positionWindowButtons()
         web.load(URLRequest(url: location.entry(page: initialPage)))
         companion.onOpen = { [weak self] item in
             guard let self else { return }
@@ -339,6 +392,57 @@ import UserNotifications
         tools.makeKeyAndOrderFront(nil)
     }
     private func closeDeveloperTools() { developerToolsWindow?.close() }
+    private func positionWindowButtons() {
+        guard let window, !window.styleMask.contains(.fullScreen),
+              let content = window.contentView else { return }
+        let kinds: [NSWindow.ButtonType] = [.closeButton, .miniaturizeButton, .zoomButton]
+        let buttons = kinds.compactMap { window.standardWindowButton($0) }
+        guard buttons.count == kinds.count, buttons.allSatisfy({ button in
+            let bounds = windowButtonBounds[ObjectIdentifier(button)] ?? button.bounds
+            return button.superview != nil && button.window === window &&
+                (10...24).contains(bounds.width) && (10...24).contains(bounds.height)
+        }) else { return }
+        // 缩放真实系统控件的原绘制坐标，不替换 target/action、无障碍或悬停行为。
+        // 缓存原 bounds 防止更新时重复缩小；未知尺寸保持系统布局，全屏位置也交给系统。
+        for (index, button) in buttons.enumerated() {
+            guard let parent = button.superview else { continue }
+            let id = ObjectIdentifier(button)
+            let bounds = windowButtonBounds[id] ?? button.bounds
+            windowButtonBounds[id] = bounds
+            let width: CGFloat = 12
+            let height = (bounds.height * width / bounds.width * window.backingScaleFactor).rounded() / window.backingScaleFactor
+            let target = NSRect(
+                x: content.bounds.minX + 8 + CGFloat(index) * 18,
+                y: content.isFlipped ? content.bounds.minY + 9 : content.bounds.maxY - 9 - height,
+                width: width, height: height)
+            let frame = parent.convert(target, from: content)
+            if button.frame != frame { button.frame = frame }
+            if button.bounds != bounds { button.bounds = bounds }
+        }
+    }
+    private func nativeTitlebarInset() -> CGFloat {
+        guard let window, !window.styleMask.contains(.fullScreen),
+              let content = window.contentView else { return 0 }
+        let layout = content.convert(window.contentLayoutRect, from: nil)
+        return max(0, content.isFlipped ? layout.minY - content.bounds.minY : content.bounds.maxY - layout.maxY)
+    }
+    private func updateNativeTitlebar(_ notification: Notification) {
+        guard let changed = notification.object as? NSWindow, changed === window else { return }
+        positionWindowButtons()
+        let inset = nativeTitlebarInset()
+        titlebarDragHeight?.constant = inset
+        webView?.callAsyncJavaScript(
+            "window.__hhNativeTitlebarInset = inset; window.dispatchEvent(new CustomEvent('hh-native-titlebar-inset', { detail: inset }))",
+            arguments: ["inset": Double(inset)], in: nil, in: .page
+        ) { _ in }
+    }
+    func windowDidResize(_ notification: Notification) { updateNativeTitlebar(notification) }
+    func windowDidEnterFullScreen(_ notification: Notification) { updateNativeTitlebar(notification) }
+    func windowDidExitFullScreen(_ notification: Notification) { updateNativeTitlebar(notification) }
+    func windowDidUpdate(_ notification: Notification) {
+        guard let changed = notification.object as? NSWindow, changed === window else { return }
+        positionWindowButtons()
+    }
     func windowWillClose(_ notification: Notification) {
         guard let closed = notification.object as? NSWindow, closed === developerToolsWindow else { return }
         developerToolsWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "hh", contentWorld: .page)
@@ -559,6 +663,11 @@ import UserNotifications
               let method = input["method"] as? String else { replyHandler(nil, "invalid_request"); return }
         let fromDeveloperTools = source === developerToolsWebView
         guard source === webView || fromDeveloperTools else { replyHandler(nil, "invalid_request"); return }
+        if method == "setWindowTheme" {
+            guard Self.applyWindowTheme(input, to: source.window) else { replyHandler(nil, "invalid_request"); return }
+            replyHandler(NSNull(), nil)
+            return
+        }
         if fromDeveloperTools {
             if method == "closeDeveloperTools" {
                 replyHandler(NSNull(), nil)

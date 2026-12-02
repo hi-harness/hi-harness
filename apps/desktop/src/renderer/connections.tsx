@@ -10,7 +10,7 @@ import { desktopLanguage, t } from './locale.js';
 import { SettingsListCount } from './settings.js';
 import { SettingsListRow } from './settings-list-row.js';
 import { installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   AccountSessionView,
   ChannelApplication,
@@ -32,6 +32,7 @@ import {
 } from './native-channels.js';
 
 import type { CliState } from '../setup-api.js';
+import './connections-home.css';
 
 export function useConnectorCliStatus(connectionScope: string | undefined) {
   const [status, setStatus] = useState<CliState['status']>();
@@ -129,6 +130,8 @@ export function ConnectionsPanel({
   const [subscriptionRevision, setSubscriptionRevision] = useState(0);
   const [createdNotice, setCreatedNotice] = useState(false);
   const [marketOpen, setMarketOpen] = useState(false);
+  const marketTrigger = useRef<HTMLButtonElement>(null);
+  const marketOrigin = useRef<HTMLButtonElement>(null);
   const [marketApp, setMarketApp] = useState<ChannelApplication>();
   const [error, setError] = useState('');
   const [catalogError, setCatalogError] = useState('');
@@ -621,6 +624,37 @@ export function ConnectionsPanel({
     ...detailTabs.items.filter((item) => item.plugin && item.id !== 'core.connection'),
   ];
   const currentPanel = contributions.find((item) => item.id === pluginPage);
+  const emptyAccounts = Boolean(items && !catalogError && !accountRows?.length);
+  const emptyHome = !onboarding && emptyAccounts;
+  const connectedCount = visibleItems?.filter(connected).length ?? 0;
+  const addConnection = (
+    <button
+      ref={marketTrigger}
+      type="button"
+      className="pill primary market-add"
+      onClick={({ currentTarget }) => {
+        currentTarget.focus({ preventScroll: true });
+        marketOrigin.current = currentTarget;
+        setMarketOpen(true);
+      }}
+    >
+      {t('market.browse')}
+    </button>
+  );
+  function closeMarket() {
+    setMarketOpen(false);
+    const trigger = marketOrigin.current;
+    marketOrigin.current = null;
+    if (trigger) {
+      requestAnimationFrame(() => {
+        // 市场中完成授权后，操作可能从居中空态移到页头。
+        const nextTrigger = marketTrigger.current;
+        if (!trigger.isConnected && nextTrigger?.offsetWidth) {
+          nextTrigger.focus({ preventScroll: true });
+        }
+      });
+    }
+  }
   function entry(title: string, open: () => void, icon: IconName = 'apps', description?: string) {
     return (
       <button key={title} className="cap-entry" onClick={open}>
@@ -636,32 +670,24 @@ export function ConnectionsPanel({
     );
   }
   return (
-    <section className="page channel-page grouped-settings">
-      <SettingsListCount>
-        <span className="channel-home-heading">
-          {items && (
-            <span>
-              {t('settings.connections.connectedCount', {
-                count: visibleItems?.filter(connected).length ?? 0,
-              })}
-            </span>
-          )}
-          {!onboarding && (
-            <button
-              type="button"
-              className="pill primary market-add"
-              onClick={() => setMarketOpen(true)}
-            >
-              <Icon name="plus" />
-              {t('market.browse')}
-            </button>
-          )}
-        </span>
-      </SettingsListCount>
+    <section
+      className="page channel-page grouped-settings"
+      data-empty-accounts={emptyHome || undefined}
+    >
+      {!emptyHome && (
+        <SettingsListCount>
+          <span className="channel-home-heading">
+            {items && (onboarding || connectedCount > 0) && (
+              <span>{t('settings.connections.connectedCount', { count: connectedCount })}</span>
+            )}
+            {!onboarding && addConnection}
+          </span>
+        </SettingsListCount>
+      )}
       {marketOpen && (
         <ApplicationPicker
           composioOnly={onboarding}
-          onClose={() => setMarketOpen(false)}
+          onClose={closeMarket}
           add={addAccount}
           resume={
             authorization.busyId
@@ -714,13 +740,15 @@ export function ConnectionsPanel({
           title={t('settings.connections.loadingConnectionStatus')}
         />
       ) : (
-        !accountRows?.length && (
+        emptyAccounts && (
           <ConnectionState
             compact
             icon="link"
             title={t('market.noAccounts')}
             description={t('connection.homeEmptyHelp')}
-          />
+          >
+            {emptyHome && addConnection}
+          </ConnectionState>
         )
       )}
       <div className={onboarding ? 'channel-account-list' : 'settings-group connection-list'}>
@@ -1013,7 +1041,7 @@ export function ConnectionsPanel({
                                         <dt>{t('settings.connections.lastFetch')}</dt>
                                         <dd>
                                           {lastSuccessAt ? (
-                                            <time dateTime={lastSuccessAt} title={lastSuccessAt}>
+                                            <time dateTime={lastSuccessAt} data-ui-tooltip={lastSuccessAt}>
                                               {sourceTime(lastSuccessAt)}
                                             </time>
                                           ) : (
@@ -1027,7 +1055,7 @@ export function ConnectionsPanel({
                                         <dt>{t('settings.connections.latestEvent')}</dt>
                                         <dd>
                                           {lastEventAt ? (
-                                            <time dateTime={lastEventAt} title={lastEventAt}>
+                                            <time dateTime={lastEventAt} data-ui-tooltip={lastEventAt}>
                                               {sourceTime(lastEventAt)}
                                             </time>
                                           ) : (

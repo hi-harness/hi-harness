@@ -234,6 +234,16 @@ export interface OutputSettings {
   quietEnd: number;
   mutedItems: string[];
 }
+export const defaultOutputQuietHours = {
+  quietStartMinute: 0,
+  quietEndMinute: 0,
+  quietStart: 22,
+  quietEnd: 8,
+} as const satisfies Pick<
+  OutputSettings,
+  'quietStart' | 'quietStartMinute' | 'quietEnd' | 'quietEndMinute'
+>;
+
 export interface OutputService {
   request(
     context: RequestContext,

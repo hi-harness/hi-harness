@@ -3,6 +3,8 @@ import { Icon } from './components.js';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel, LoadingSpinner } from './loading.js';
 import { useDesktopUpdate } from './desktop-update.js';
+import { SettingsFormLabel, SettingsFormRow } from './settings-form-row.js';
+import { UiSwitch } from './ui-switch.js';
 
 declare const __HH_BUILD_INFO__: {
   version: string;
@@ -11,11 +13,46 @@ declare const __HH_BUILD_INFO__: {
   builtAt: string;
 };
 
+export function AutoDownloadUpdateSetting() {
+  const labelId = useId();
+  const { update, actionPending, statusLoading, statusFailed, autoDownloadError, act } =
+    useDesktopUpdate();
+  const enabled = update?.autoDownloadEnabled;
+
+  return (
+    <SettingsFormRow
+      label={t('settings.version.autoDownload')}
+      labelId={labelId}
+      action={typeof enabled === 'boolean' ? (
+        <UiSwitch
+          as="input"
+          aria-labelledby={labelId}
+          checked={enabled}
+          disabled={actionPending}
+          onChange={(event) => void act('desktopSetAutoDownload', event.target.checked)}
+        />
+      ) : (
+        <small className="muted" role="status">
+          {statusLoading ? (
+            <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
+          ) : (
+            t(
+              statusFailed ? 'settings.version.statusFailed' : 'settings.version.autoDownloadUnavailable',
+            )
+          )}
+        </small>
+      )}
+    >
+      {autoDownloadError && <p className="runtime-error" role="alert">{autoDownloadError}</p>}
+    </SettingsFormRow>
+  );
+}
+
 export function BuildInfo() {
   const info = __HH_BUILD_INFO__;
   const notesId = useId();
   const [notesOpen, setNotesOpen] = useState(false);
-  const { update, available, checking, busy, actionPending, progress, phaseLabel, error, act } =
+  const { update, available, checking, busy, progress, phaseLabel, error, act } =
     useDesktopUpdate();
   const result = update?.result;
   const showNotes = available || result?.state === 'up_to_date';
@@ -48,7 +85,7 @@ export function BuildInfo() {
     <section className="desktop-build-info" aria-label={t('settings.version.info')}>
       <details className="build-details">
         <summary>
-          <span>{t('settings.version.heading')}</span>
+          <SettingsFormLabel>{t('settings.version.heading')}</SettingsFormLabel>
           <span className="version-number">{update?.packageVersion || info.version}</span>
           <Icon name="chevron" />
         </summary>
@@ -56,7 +93,7 @@ export function BuildInfo() {
           <div>
             <dt>{t('settings.version.builtAt')}</dt>
             <dd>
-              <time dateTime={info.builtAt} title={t('settings.version.builtAt')}>
+              <time dateTime={info.builtAt} data-ui-tooltip={t('settings.version.builtAt')}>
                 {new Date(info.builtAt).toLocaleString(desktopLanguage(), { hourCycle: 'h23' })}
               </time>
             </dd>
@@ -64,26 +101,11 @@ export function BuildInfo() {
           <div>
             <dt>{t('settings.version.branch')}</dt>
             <dd>
-              <span title={info.branch}>{info.branch}</span>
-              <code title={info.revision}>{info.revision.slice(0, 7)}</code>
+              <span data-ui-tooltip={info.branch}>{info.branch}</span>
+              <code data-ui-tooltip={info.revision}>{info.revision.slice(0, 7)}</code>
             </dd>
           </div>
         </dl>
-        {update?.autoDownloadEnabled !== undefined && (
-          <label className="desktop-update-preference">
-            {t('settings.version.autoDownload')}
-            <span className="toggle">
-              <input
-                type="checkbox"
-                role="switch"
-                checked={update.autoDownloadEnabled}
-                disabled={actionPending}
-                onChange={(event) => void act('desktopSetAutoDownload', event.target.checked)}
-              />
-              <span aria-hidden="true" />
-            </span>
-          </label>
-        )}
         {update?.supported && (
           <div className="desktop-update">
             <div className="desktop-update-heading">
@@ -182,7 +204,7 @@ export function BuildInfo() {
                     {t('settings.version.lastChecked')}{' '}
                     <time
                       dateTime={update.checkedAt ?? undefined}
-                      title={checkedAt.toLocaleString(desktopLanguage())}
+                      data-ui-tooltip={checkedAt.toLocaleString(desktopLanguage())}
                     >
                       {checkedAt.toLocaleTimeString(desktopLanguage(), {
                         hour: '2-digit',

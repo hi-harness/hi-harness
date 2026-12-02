@@ -40,7 +40,7 @@
   width: calc(100% - 30px);
   min-height: 33px;
   padding: 4px 0 4px 10px;
-  border-left: 1px solid var(--line);
+  border-left: var(--hh-divider-width) solid var(--line);
   text-align: left;
 }
 .chat-run-related strong {

@@ -1,12 +1,15 @@
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-import { taskDisplayState, taskStatusLabels, taskStatusOrder } from './task-status.js';
+import { taskDisplayState, taskStatusOrder } from './task-status.js';
+import { TaskStatusChip } from './task-status-chip.js';
 import { TaskConfirmationPanel } from './task-confirmation.js';
 import { useState } from 'react';
 import type { GoalEditResult } from '@hh/client-sdk';
+import { TextArea } from '@heroui/react/textarea';
 import { TaskEditor, TaskConditions, type TaskActions } from './goal-task-editor.js';
 import type { Goal, Task } from '@hh/contracts';
 import { taskUrgency } from './task-time.js';
+import { Icon } from './components.js';
 
 export function GoalRules({
   goal,
@@ -106,7 +109,9 @@ export function GoalRules({
                   {t('desktop.goal.rules')}
                   {index + 1}
                 </label>
-                <textarea
+                <TextArea
+                  variant="secondary"
+                  fullWidth
                   id={`goal-rule-${index}`}
                   autoFocus
                   rows={4}
@@ -160,7 +165,7 @@ export function GoalRules({
             ) : (
               <button
                 type="button"
-                className="goal-rule"
+                className="goal-rule tab-card"
                 disabled={!!edit}
                 aria-label={t('desktop.goal.editRule', {
                   number: String(index + 1),
@@ -216,24 +221,26 @@ export function GoalTasks({
     <section className="goal-detail-section" aria-label={t('desktop.task.title')}>
       <div className="goal-section-heading">
         <h3>{t('desktop.task.title')}</h3>
-        {counts && (
-          <span>
-            {done} / {counts.reduce((n, row) => n + row.count, 0)}
-            {t('desktop.task.completed')}
-          </span>
-        )}
+        <div className="goal-section-actions">
+          {counts && (
+            <span>
+              {done} / {counts.reduce((n, row) => n + row.count, 0)}
+              {t('desktop.task.completed')}
+            </span>
+          )}
+          <button
+            className="pill"
+            type="button"
+            disabled={!!editing}
+            onClick={() => {
+              setEditing('new');
+              setFeedback('');
+            }}
+          >
+            {t('desktop.task.add')}
+          </button>
+        </div>
       </div>
-      <button
-        className="pill"
-        type="button"
-        disabled={!!editing}
-        onClick={() => {
-          setEditing('new');
-          setFeedback('');
-        }}
-      >
-        {t('desktop.task.add')}
-      </button>
       {editing && (
         <TaskEditor
           key={editing === 'new' ? 'new' : editing.taskId}
@@ -253,24 +260,7 @@ export function GoalTasks({
       {!tasks.length && <p className="goal-detail-empty">{t('desktop.task.empty')}</p>}
       <ul className="goal-task-list">
         {ordered.map((task) => {
-          const status =
-            task.state === 'awaiting_confirmation'
-              ? 'confirmation'
-              : task.state === 'in_progress'
-                ? 'in_progress'
-                : task.state === 'closed'
-                  ? 'closed'
-                  : task.state === 'done'
-                    ? 'done'
-                    : task.state === 'open'
-                      ? task.blockedBy.length
-                        ? 'waiting'
-                        : 'open'
-                      : 'other';
-          const label =
-            status === 'waiting'
-              ? t('desktop.goal.waitingDependencies')
-              : taskStatusLabels[task.state];
+          const waiting = task.state === 'open' && task.blockedBy.length > 0;
           const urgency = taskUrgency(task);
           const meta = task.createdAt
             ? t('desktop.goal.createdAt', {
@@ -287,44 +277,43 @@ export function GoalTasks({
               })
             : '';
           return (
-            <li key={task.taskId} className={`goal-task goal-task-${status}`}>
-              <details>
-                <summary className="goal-task-summary">
-                  <div className="goal-task-heading">
-                    <span className="goal-task-status">
-                      <i aria-hidden="true" />
-                      {label}
+            <li key={task.taskId} className="goal-task tab-card">
+              <details className="tab-card-hit">
+                <summary className="goal-task-summary tab-card-hit">
+                  <span className="goal-task-summary-content tab-card-body">
+                    <span className="goal-task-heading">
+                      <TaskStatusChip state={task.state} waiting={waiting} />
+                      <Icon name="chevron" />
                     </span>
-                    <span className="goal-task-disclosure" aria-hidden="true">
-                      ⌄
+                    <span className="goal-task-title">
+                      {urgency.label && (
+                        <span
+                          className={`task-urgency task-urgency-${urgency.tone}`}
+                          data-ui-tooltip={urgency.label}
+                          aria-label={urgency.label}
+                          role="img"
+                        />
+                      )}
+                      {task.title}
                     </span>
-                  </div>
-                  <p className="goal-task-title">
-                    <span
-                      className={`task-urgency task-urgency-${urgency.tone}`}
-                      title={urgency.label}
-                      aria-label={urgency.label}
-                      role="img"
-                    />
-                    {task.title}
-                  </p>
-                  {status === 'waiting' && (
-                    <p className="goal-task-dependency">
-                      {t('desktop.goal.waitingOn')}
-                      {task.blockedBy
-                        .map(
-                          (id) =>
-                            tasks.find((item) => item.taskId === id)?.title ??
-                            t('desktop.task.dependencies'),
-                        )
-                        .join('、')}
-                    </p>
-                  )}
-                  {meta && (
-                    <time className="goal-task-created" dateTime={task.createdAt}>
-                      {meta}
-                    </time>
-                  )}
+                    {waiting && (
+                      <span className="goal-task-dependency">
+                        {t('desktop.goal.waitingOn')}
+                        {task.blockedBy
+                          .map(
+                            (id) =>
+                              tasks.find((item) => item.taskId === id)?.title ??
+                              t('desktop.task.dependencies'),
+                          )
+                          .join('、')}
+                      </span>
+                    )}
+                    {meta && (
+                      <time className="goal-task-created" dateTime={task.createdAt}>
+                        {meta}
+                      </time>
+                    )}
+                  </span>
                 </summary>
                 <div className="goal-task-detail">
                   {task.state === 'awaiting_confirmation' && (

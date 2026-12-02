@@ -1,7 +1,9 @@
 import { desktopLanguage, t } from './locale.js';
 import { useEffect, useRef, useState } from 'react';
+import { Checkbox } from '@heroui/react/checkbox';
 import type { SessionReferenceSource } from '@hh/contracts';
 import { Drawer, Icon } from './components.js';
+import { UiSearchField } from './ui-search-field.js';
 import {
   expandReferenceProject,
   isSearchableReferenceSource,
@@ -154,25 +156,22 @@ export function SessionReferenceLibrary({
           </button>
         ))}
       </div>
-      <label className="reference-library-search">
-        <Icon name="search" />
-        <input
-          ref={search}
-          type="search"
-          aria-label={t('desktop.referenceLibrary.searchHistory')}
-          placeholder={t('desktop.referenceLibrary.search')}
-          maxLength={200}
-          value={query}
-          disabled={busy}
-          onChange={(event) => setQuery(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
-            event.preventDefault();
-            event.stopPropagation();
-            onClose();
-          }}
-        />
-      </label>
+      <UiSearchField
+        className="reference-library-search"
+        ref={search}
+        ariaLabel={t('desktop.referenceLibrary.searchHistory')}
+        placeholder={t('desktop.referenceLibrary.search')}
+        maxLength={200}
+        value={query}
+        isDisabled={busy}
+        onChange={setQuery}
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
+          event.preventDefault();
+          event.stopPropagation();
+          onClose();
+        }}
+      />
       <div
         className="reference-library-list"
         ref={list}
@@ -203,32 +202,31 @@ export function SessionReferenceLibrary({
                   (value) => value.sourceId === item.source.id && value.id === item.id,
                 );
                 return (
-                  <label
-                    className="reference-library-row"
+                  <Checkbox
                     key={JSON.stringify([item.source.id, item.id])}
+                    aria-label={t('desktop.referenceLibrary.quoteTitle', {
+                      title: String(item.title),
+                    })}
+                    isSelected={checked}
+                    isDisabled={busy || (!checked && selected.length >= limit)}
+                    onChange={() => toggle(item.source.id, item.id)}
                   >
-                    <input
-                      type="checkbox"
-                      aria-label={t('desktop.referenceLibrary.quoteTitle', {
-                        title: String(item.title),
-                      })}
-                      checked={checked}
-                      disabled={busy || (!checked && selected.length >= limit)}
-                      onChange={() => toggle(item.source.id, item.id)}
-                    />
-                    {item.source.iconUrl && (
-                      <img className="chat-reference-icon" src={item.source.iconUrl} alt="" />
-                    )}
-                    <span title={item.title}>{item.title}</span>
-                    {item.updatedAt && (
-                      <time dateTime={item.updatedAt}>
-                        {new Date(item.updatedAt).toLocaleDateString(desktopLanguage(), {
-                          month: 'numeric',
-                          day: 'numeric',
-                        })}
-                      </time>
-                    )}
-                  </label>
+                    <Checkbox.Content className="reference-library-row">
+                      <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                      {item.source.iconUrl && (
+                        <img className="chat-reference-icon" src={item.source.iconUrl} alt="" />
+                      )}
+                      <span className="reference-library-row-title" data-ui-tooltip={item.title}>{item.title}</span>
+                      {item.updatedAt && (
+                        <time dateTime={item.updatedAt}>
+                          {new Date(item.updatedAt).toLocaleDateString(desktopLanguage(), {
+                            month: 'numeric',
+                            day: 'numeric',
+                          })}
+                        </time>
+                      )}
+                    </Checkbox.Content>
+                  </Checkbox>
                 );
               })}
               {request === 'failed' && (

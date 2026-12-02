@@ -2,6 +2,7 @@ import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './components.js';
+import { UiSwitch } from './ui-switch.js';
 import {
   notificationSubscriptions,
   setNotificationSubscription,
@@ -66,7 +67,6 @@ export function NotificationApplicationList({ onSaved }: { onSaved(count: number
           disabled={!subscriptions || busy}
           onClick={() => void save(addNotificationApplication)}
         >
-          <Icon name="plus" />
           {t('settings.notificationSubscriptions.addApp')}
         </button>
       </div>
@@ -83,24 +83,23 @@ export function NotificationApplicationList({ onSaved }: { onSaved(count: number
               <span className="notification-app-icon">
                 {app.icon ? <img src={app.icon} alt="" /> : <Icon name="computer" />}
               </span>
-              <span className="notification-app-name" title={app.name}>
+              <span className="notification-app-name" data-ui-tooltip={app.name}>
                 {app.name}
               </span>
               <button
                 type="button"
                 className="notification-app-remove"
                 aria-label={t('settings.notificationSubscriptions.removeApp', { name: app.name })}
-                title={t('settings.notificationSubscriptions.removeApp', { name: app.name })}
+                data-ui-tooltip={t('settings.notificationSubscriptions.removeApp', { name: app.name })}
                 disabled={busy}
                 onClick={() => void save(() => removeNotificationApplication(app.appId))}
               >
                 <Icon name="trash" />
               </button>
-              <button
+              <UiSwitch
                 type="button"
-                className="notification-app-switch"
                 role="switch"
-                aria-checked={app.enabled}
+                checked={app.enabled}
                 aria-label={t('settings.notificationSubscriptions.subscribeToNotificationsFrom', {
                   name: app.name,
                 })}
@@ -108,9 +107,7 @@ export function NotificationApplicationList({ onSaved }: { onSaved(count: number
                 onClick={() =>
                   void save(() => setNotificationSubscription(app.appId, !app.enabled))
                 }
-              >
-                <span />
-              </button>
+              />
             </div>
           ))}
           {subscriptions.applications.length === 0 && (

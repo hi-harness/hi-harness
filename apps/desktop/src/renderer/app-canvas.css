@@ -1,0 +1,78 @@
+/* 内容画板仅在左侧保留留白与圆角，上、下、右承接窗口外壳。 */
+.desktop-app {
+  --canvas-gutter: var(--hh-space-2);
+  --sidebar-content-top: var(--hh-space-4);
+  --assistant-panel-width: 320px;
+  --assistant-archive-panel-width: min(var(--assistant-panel-width), calc(100vw - var(--desktop-rail-width)));
+  background: var(--navigation);
+}
+.desktop-app > .rail,
+.desktop-app .chat-drawer {
+  border-right: 0;
+  padding-top: var(--sidebar-content-top);
+}
+.desktop-app > .rail nav {
+  padding-top: 0;
+}
+/* 会话列表和目标侧栏共用导航分隔线，起点避开窗口按钮区。 */
+.desktop-app:has(> .session-column.is-open:not([hidden]), > .app-main > .goal-page:not([hidden])) > .rail::after {
+  content: '';
+  position: absolute;
+  top: var(--sidebar-content-top);
+  right: 0;
+  bottom: 0;
+  width: var(--hh-divider-width);
+  background: var(--line);
+  pointer-events: none;
+}
+.desktop-app > .app-main {
+  min-height: 0;
+  margin: 0;
+  border: 0;
+  border-radius: var(--hh-card-radius) 0 0 var(--hh-card-radius);
+  background: var(--app);
+  overflow: hidden;
+  isolation: isolate;
+}
+.desktop-app:has(> .session-column:not([hidden])) > .app-main {
+  border-left: var(--hh-card-border-width) solid transparent;
+}
+/* 将描边放在画板裁剪区外，使细边能完整跨过原生标题带的透明顶边。 */
+.desktop-app > .session-column:not([hidden])::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: calc(0px - var(--hh-native-titlebar-inset, 0px));
+  bottom: 0;
+  left: 100%;
+  box-sizing: border-box;
+  width: var(--hh-card-radius);
+  border: var(--hh-card-border-width) solid var(--border);
+  border-right: 0;
+  border-radius: var(--hh-card-radius) 0 0 var(--hh-card-radius);
+  pointer-events: none;
+}
+/* 收起时留白计入 rail，导航与底部入口居中于整块底板；展开后留白跟随会话列。 */
+.desktop-app:has(> .session-column.is-open:not([hidden])) > .app-main {
+  margin-left: var(--canvas-gutter);
+}
+.desktop-app > .session-column.is-open:not([hidden])::after {
+  left: calc(100% + var(--canvas-gutter));
+}
+/* 手柄覆盖画板左侧边缘，沿用会话列原有拖动、键盘与宽度持久化。 */
+.desktop-app .session-resize-handle {
+  top: var(--hh-card-radius);
+  bottom: var(--hh-card-radius);
+  right: calc(-1 * var(--canvas-gutter) - 6px);
+  width: 12px;
+}
+.desktop-app .session-resize-handle::after {
+  inset: 0 auto 0 6px;
+  width: var(--hh-divider-width);
+  border-radius: var(--hh-menu-item-radius);
+}
+@media (max-width: 680px) {
+  .desktop-app {
+    --canvas-gutter: var(--hh-space-1);
+  }
+}

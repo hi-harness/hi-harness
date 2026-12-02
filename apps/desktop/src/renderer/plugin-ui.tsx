@@ -1,4 +1,5 @@
 import { desktopBridge } from './desktop-bridge.js';
+import { Tabs } from '@heroui/react/tabs';
 import { t } from './locale.js';
 import { desktopLanguage } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -406,7 +407,12 @@ export function PluginSurface({
           {error}
         </p>
       )}
-      <div className="plugin-surface" ref={container} hidden={Boolean(error)} />
+      <div
+        className="plugin-surface"
+        data-idea-placement={idea && placement}
+        ref={container}
+        hidden={Boolean(error)}
+      />
       {error && fallback}
     </>
   );
@@ -433,6 +439,18 @@ export function PluginTabs({
 }) {
   const [selected, setSelected] = useState('core.sources');
   const current = items.find((item) => item.id === selected) ?? items[0];
+  const content = current?.plugin ? (
+    unavailableContent ?? (
+      <PluginSurface
+        key={current.plugin.activationId + current.contributionId}
+        item={current}
+        session={session}
+        navigate={navigate}
+        {...(connectionId ? { connectionId } : {})}
+        fallback={current.id.startsWith('core.') ? children : undefined}
+      />
+    )
+  ) : children;
   return (
     <section className="plugin-tabs-page">
       {errors.map((error) => (
@@ -440,45 +458,38 @@ export function PluginTabs({
           {error}
         </p>
       ))}
-      {items.length > 1 && (
-        <div
-          className="plugin-tabs"
-          role="tablist"
-          aria-label={
-            connectionId
-              ? t('settings.pluginUi.connectionDetails')
-              : t('settings.pluginUi.connectionsPage')
-          }
+      {current && items.length > 1 ? (
+        <Tabs
+          className="hh-underline-tabs plugin-tab-layout"
+          variant="secondary"
+          selectedKey={current.id}
+          onSelectionChange={(key) => setSelected(String(key))}
         >
-          {items.map((item) => (
-            <button
-              key={item.id}
-              role="tab"
-              aria-selected={current?.id === item.id}
-              className={'pill ' + (current?.id === item.id ? 'primary' : '')}
-              onClick={() => setSelected(item.id)}
+          <Tabs.ListContainer>
+            <Tabs.List
+              className="plugin-tabs"
+              aria-label={
+                connectionId
+                  ? t('settings.pluginUi.connectionDetails')
+                  : t('settings.pluginUi.connectionsPage')
+              }
             >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
-      {notice}
-      {current?.plugin ? (
-        <section className="plugin-tab-content" role="tabpanel" aria-label={current.label}>
-          {unavailableContent ?? (
-            <PluginSurface
-              key={current.plugin.activationId + current.contributionId}
-              item={current}
-              session={session}
-              navigate={navigate}
-              {...(connectionId ? { connectionId } : {})}
-              fallback={current.id.startsWith('core.') ? children : undefined}
-            />
-          )}
-        </section>
+              {items.map((item) => (
+                <Tabs.Tab key={item.id} id={item.id}>
+                  {item.label}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              ))}
+            </Tabs.List>
+          </Tabs.ListContainer>
+          {notice}
+          <Tabs.Panel className="plugin-tab-content" id={current.id}>{content}</Tabs.Panel>
+        </Tabs>
       ) : (
-        children
+        <>
+          {notice}
+          {current?.plugin ? <section className="plugin-tab-content">{content}</section> : content}
+        </>
       )}
     </section>
   );

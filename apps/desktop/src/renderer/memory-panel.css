@@ -5,6 +5,7 @@
 }
 .memory-graph-search {
   flex: 1 1 min(100%, 300px);
+  min-inline-size: 0;
 }
 .memory-agent {
   color: var(--muted);
@@ -13,8 +14,9 @@
 }
 .memory-view-switch button {
   border: 1px solid var(--line);
-  padding: 8px 12px;
-  border-radius: 10px;
+  min-height: var(--hh-button-height-sm);
+  padding: 0 var(--hh-button-padding-x);
+  border-radius: var(--hh-button-radius);
 }
 .memory-graph-toggle {
   display: flex;
@@ -25,25 +27,26 @@
   white-space: nowrap;
 }
 .memory-graph-toggle .memory-switch {
-  width: 36px;
+  width: calc(var(--spacing) * 10);
 }
 .memory-graph-toggle .memory-switch[aria-disabled='true'] {
-  opacity: 0.55;
+  opacity: var(--hh-disabled-opacity);
   cursor: default;
 }
 .memory-view-switch {
   display: flex;
   background: var(--subtle);
-  border-radius: 12px;
-  padding: 3px;
+  border-radius: var(--hh-button-radius);
+  padding: var(--spacing);
 }
 .memory-view-switch button {
   border-color: transparent;
 }
 .memory-view-switch button[aria-pressed='true'] {
-  background: var(--white);
-  border-color: var(--line);
-  font-weight: 600;
+  background: var(--segment);
+  border-color: transparent;
+  box-shadow: var(--hh-control-shadow);
+  font-weight: 500;
 }
 .memory-capabilities {
   display: flex;
@@ -67,7 +70,7 @@
   background: var(--muted);
 }
 .memory-capability[data-ready='true']::before {
-  background: var(--green);
+  background: var(--hh-success-ink);
 }
 .memory-capability strong {
   color: var(--ink);
@@ -75,13 +78,10 @@
 }
 .memory-graph-log {
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--hh-card-radius);
   padding: 12px 16px;
   font-size: 12px;
   color: var(--muted);
-}
-.memory-graph-log-compact > summary {
-  cursor: pointer;
 }
 .memory-graph-log-compact > div {
   margin-top: 8px;
@@ -101,8 +101,11 @@
 }
 .memory-graph-log header button {
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 6px 10px;
+  border-radius: var(--hh-button-radius);
+  min-height: var(--hh-button-height-sm);
+  padding: 0 var(--hh-button-padding-x);
+  background: var(--default);
+  color: var(--default-foreground);
   color: var(--ink);
 }
 .memory-graph-log ul {
@@ -144,7 +147,7 @@
   padding: 32px;
   background: var(--subtle);
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--hh-card-radius);
   color: var(--muted);
 }
 .memory-empty strong {
@@ -166,10 +169,10 @@
   min-height: 210px;
   padding: 20px;
   border-radius: 12px;
-  background: color-mix(in srgb, var(--subtle) 42%, var(--white));
+  background: color-mix(in srgb, var(--subtle) 42%, var(--surface));
 }
 .memory-graph-empty > button {
-  background: var(--white);
+  background: var(--surface);
   color: var(--ink);
 }
 .memory-graph-load-state {
@@ -182,18 +185,18 @@
   gap: 8px;
 }
 .memory-graph-load-actions .pill:not(.primary) {
-  border: 1px solid var(--line);
-  background: var(--white);
-  color: var(--ink);
+  border: 0;
+  background: var(--default);
+  color: var(--default-foreground);
 }
 .memory-graph-load-actions .pill:not(.primary):hover {
-  border-color: var(--muted);
+  background: var(--default-hover);
 }
 .memory-error {
   border-radius: 10px;
   padding: 12px;
   background: var(--subtle);
-  color: #b5473b;
+  color: var(--danger);
 }
 .memory-graph-workspace {
   display: grid;
@@ -205,7 +208,7 @@
 }
 .memory-graph-frame {
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--hh-card-radius);
   overflow: hidden;
   min-width: 0;
 }
@@ -254,11 +257,23 @@
   color: var(--muted);
 }
 .memory-graph-canvas {
+  --graph-paper: #f5f6f8;
+  --graph-grid: #dce0e6;
+  --graph-label: #4e5664;
+  --graph-edge: #aab2bf;
+  --graph-node-stroke-base: var(--surface);
   position: relative;
   height: 480px;
-  background-color: var(--subtle);
-  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-color: var(--graph-paper);
+  background-image: radial-gradient(var(--graph-grid) 0.85px, transparent 0.85px);
   background-size: 20px 20px;
+}
+:root:is(.dark, [data-theme='dark']) .memory-graph-canvas {
+  --graph-paper: var(--surface-secondary);
+  --graph-grid: var(--line);
+  --graph-label: var(--ink);
+  --graph-edge: var(--muted);
+  --graph-node-stroke-base: var(--ink);
 }
 .memory-graph-canvas svg {
   width: 100%;
@@ -285,7 +300,7 @@
   font-size: 10px;
   text-anchor: middle;
   paint-order: stroke;
-  stroke: var(--subtle);
+  stroke: var(--graph-paper);
   stroke-width: 3px;
 }
 .memory-graph-scope,
@@ -294,10 +309,10 @@
   position: absolute;
   display: flex;
   padding: 4px;
-  border: 1px solid var(--line);
-  background: var(--white);
-  border-radius: 10px;
-  box-shadow: 0 2px 8px #00000008;
+  border: 0;
+  background: var(--overlay);
+  border-radius: var(--hh-menu-radius);
+  box-shadow: var(--hh-overlay-shadow);
   z-index: 1;
 }
 .memory-graph-scope {
@@ -325,9 +340,10 @@
 }
 .memory-graph-scope button,
 .memory-graph-tools button {
-  padding: 6px 10px;
-  border-radius: 7px;
-  font-size: 12px;
+  min-height: var(--hh-button-height-sm);
+  padding: 0 var(--hh-button-padding-x);
+  border-radius: var(--hh-button-radius);
+  font-size: var(--hh-font-size-base);
 }
 .memory-graph-scope button[aria-pressed='true'] {
   background: var(--subtle);
@@ -335,12 +351,12 @@
 }
 .memory-graph-detail {
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--hh-card-radius);
   padding: 14px;
   max-height: 566px;
   overflow: auto;
   font-size: 12px;
-  background: var(--white);
+  background: var(--surface);
 }
 .memory-graph-detail header,
 .memory-source-document header {
@@ -360,7 +376,7 @@
 }
 .memory-graph-detail article {
   padding: 14px 0;
-  border-top: 1px solid var(--line);
+  border-top: var(--hh-divider-width) solid var(--line);
 }
 .memory-fact-tags {
   display: flex;
@@ -401,7 +417,7 @@
   border-radius: 16px;
   padding: 16px;
   text-align: left;
-  background: var(--white);
+  background: var(--surface);
 }
 .memory-library-item:is(:hover, :focus-visible):enabled {
   background: var(--list-row-hover);
@@ -430,7 +446,7 @@
 }
 .memory-source-document {
   border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--hh-card-radius);
   padding: 20px;
   background: var(--subtle);
   max-height: 500px;
@@ -462,11 +478,6 @@
     height: 360px;
   }
 }
-.memory-graph-canvas {
-  --graph-paper: #f5f6f8;
-  background-color: var(--graph-paper);
-  background-image: radial-gradient(#dce0e6 0.85px, transparent 0.85px);
-}
 .memory-node {
   --node: #8467a3;
   transition: opacity 180ms ease-out;
@@ -480,26 +491,21 @@
 .memory-node.resource {
   --node: #4c8a7c;
 }
-.memory-node .memory-node-body {
-  fill: #fff;
-  stroke: color-mix(in srgb, var(--node) 60%, #b7bdc5);
-  stroke-width: 1px;
-}
 .memory-node .memory-node-halo {
   fill: var(--node);
   opacity: 0;
 }
 .memory-node .memory-node-label {
   font-size: 13px;
-  fill: #4e5664;
+  fill: var(--graph-label);
   paint-order: stroke;
   stroke: var(--graph-paper);
   stroke-width: 3px;
   stroke-linejoin: round;
 }
 .memory-edge {
-  color: #b7bec9;
-  opacity: 0.73;
+  color: var(--graph-edge);
+  opacity: 0.85;
   pointer-events: none;
   transition: opacity 180ms ease-out;
 }
@@ -639,8 +645,8 @@
 /* Nodes read by type and weight at a glance: tinted for every node, solid for the ones that carry
    several facts. */
 .memory-node .memory-node-body {
-  fill: color-mix(in srgb, var(--node) 14%, #fff);
-  stroke: color-mix(in srgb, var(--node) 78%, #fff);
+  fill: color-mix(in srgb, var(--node) 14%, var(--surface));
+  stroke: color-mix(in srgb, var(--node) 78%, var(--graph-node-stroke-base));
   stroke-width: 1.2px;
 }
 .memory-node.major .memory-node-body {
@@ -654,11 +660,7 @@
   font-weight: 600;
   fill: var(--ink);
 }
-.memory-edge {
-  color: #aab2bf;
-  opacity: 0.85;
-}
-.memory-graph-card {
+.memory-graph-card.hh-tooltip {
   position: absolute;
   top: 12px;
   right: 12px;
@@ -667,10 +669,8 @@
   gap: 4px;
   width: min(280px, calc(100% - 200px));
   padding: 10px 12px;
-  border: 1px solid var(--line);
+  border: var(--hh-card-border-width) solid var(--line);
   border-left: 3px solid var(--node, #8467a3);
-  border-radius: 10px;
-  background: var(--white);
   box-shadow: 0 4px 14px #0000000f;
   font-size: 12px;
   pointer-events: none;
@@ -689,14 +689,14 @@
 }
 .memory-graph-card span {
   font-size: 11px;
-  color: var(--muted);
+  opacity: 0.82;
 }
 .memory-graph-card p {
   margin: 0;
-  color: #4e5664;
+  opacity: 0.82;
   line-height: 1.45;
 }
-.memory-graph-card.left {
+.memory-graph-card.hh-tooltip.left {
   top: 60px;
   right: auto;
   left: 12px;

@@ -1,0 +1,112 @@
+/* 同类菜单保留 6px 安全内距，焦点环仍完整落在浮层中，不改变普通按钮或定位。 */
+.model-picker-panel,
+.ui-select-options,
+.account-dropdown-options,
+.permission-list,
+.sidechat-create-menu,
+.session-pin-menu,
+.goal-action-list,
+.artifact-menu,
+.message-context-menu {
+  padding: calc(var(--spacing) * 1.5);
+}
+
+/* 单行菜单更紧凑，带说明的权限、模型与选择项仍可按内容自然增高。 */
+.account-dropdown-options > button,
+.ui-select-option,
+.permission-list > button,
+.sidechat-create-menu > button,
+.session-pin-menu > button,
+.goal-action-list > button,
+.artifact-menu > :is(button, a),
+.message-context-menu > button,
+.model-picker-row,
+.model-picker-choice,
+.model-picker-more,
+.model-picker-level,
+.model-picker-footer button {
+  min-height: calc(var(--spacing) * 7.5);
+}
+.account-dropdown-options > button,
+.ui-select-option,
+.permission-list > button,
+.sidechat-create-menu > button,
+.session-pin-menu > button,
+.goal-action-list > button,
+.artifact-menu > :is(button, a),
+.message-context-menu > button,
+.model-picker-choice,
+.model-picker-more,
+.model-picker-level {
+  padding-block: var(--spacing);
+}
+.account-dropdown-options > button,
+.sidechat-create-menu > button,
+.session-pin-menu > button,
+.model-picker-choice,
+.model-picker-more {
+  gap: calc(var(--spacing) * 2);
+}
+.ui-select-option + .ui-select-option,
+.model-picker-row + .model-picker-row {
+  margin-top: calc(var(--spacing) * 0.5);
+}
+
+/* footer 的底部距离由 panel 的 6px 内边距提供，避免与浮层圆角相切。 */
+.model-picker-footer {
+  flex: none;
+  margin: calc(var(--spacing) * 1.5) 0 0;
+  padding: calc(var(--spacing) * 1.5) 0 0;
+}
+.model-picker-footer button {
+  width: 100%;
+  padding: var(--spacing) calc(var(--spacing) * 2.5);
+  border-radius: var(--hh-menu-item-radius);
+}
+
+/* 单行操作菜单共用 14px 图标，菜单项仍按原行高承接点击。 */
+:is(
+  .account-dropdown-options,
+  .sidechat-create-menu,
+  .session-pin-menu,
+  .goal-action-list,
+  .artifact-menu,
+  .message-context-menu,
+  .settings-hover-popover[role='menu']
+) > :is(button, a) > svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: inherit;
+}
+
+/* 复合菜单图标继承同项文字颜色，保留各自布局所需的尺寸。 */
+.model-picker-choice > svg,
+.model-picker-more > svg,
+.model-picker-level > svg,
+.model-picker-adjust > svg,
+.model-picker-footer button > svg,
+.ui-select-option > svg,
+.ui-select-option .ui-select-indicator > svg,
+.chat-reference-options > [role='option'] > svg {
+  color: inherit;
+}
+
+/* 触控设备继续保留较大的目标，不强制使用鼠标菜单的紧凑行高。 */
+@media (pointer: coarse) {
+  .account-dropdown-options > button,
+  .ui-select-option,
+  .permission-list > button,
+  .sidechat-create-menu > button,
+  .session-pin-menu > button,
+  .goal-action-list > button,
+  .artifact-menu > :is(button, a),
+  .message-context-menu > button,
+  .model-picker-row,
+  .model-picker-choice,
+  .model-picker-more,
+  .model-picker-level,
+  .model-picker-footer button {
+    min-height: calc(var(--spacing) * 10);
+  }
+}

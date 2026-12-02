@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from './components.js';
+import { UiTooltip } from './ui-tooltip.js';
 import type { ChatNavigationTurn } from './chat-timeline.js';
 import './chat-messages.css';
 
@@ -371,7 +372,7 @@ export function ChatMessages({
             ))}
           </nav>
           {preview && previewTurn && (
-            <div
+            <UiTooltip as="div" wrap
               className="chat-turn-preview"
               style={{ top: preview.top }}
               onKeyDown={(event) => {
@@ -401,7 +402,7 @@ export function ChatMessages({
                   <span>{attachmentSummary(previewTurn.reply.text)}</span>
                 </button>
               )}
-            </div>
+            </UiTooltip>
           )}
         </div>
       )}

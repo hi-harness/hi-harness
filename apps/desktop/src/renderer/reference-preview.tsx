@@ -62,7 +62,7 @@ export function ReferencePreview({
       </div>
       <div className="reference-preview-body">
         {reference.sourceUrl && (
-          <details className="reference-preview-link">
+          <details className="reference-preview-link ui-disclosure">
             <summary>{t('desktop.referencePreview.originalLink')}</summary>
             <div>{reference.sourceUrl}</div>
           </details>

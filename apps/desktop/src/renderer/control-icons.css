@@ -1,0 +1,25 @@
+/* HeroUI 默认控件图标与业务图标隔离；尺寸由对应控件 slot 按需覆盖。 */
+svg:is([data-slot='search-field-search-icon'], [data-slot='select-default-indicator']) {
+  stroke: none;
+}
+
+svg.hh-control-icon {
+  display: block;
+  width: var(--hh-control-icon-size, 16px);
+  height: var(--hh-control-icon-size, 16px);
+  flex-shrink: 0;
+  overflow: visible;
+  fill: none;
+  stroke: none;
+  stroke-width: 0;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+svg.hh-control-icon[data-control-icon='check'] > polyline {
+  stroke-width: max(var(--hh-icon-min-stroke-units), calc(1px * var(--hh-control-check-stroke, var(--hh-icon-stroke, 2))));
+}
+
+svg.hh-control-icon[data-control-icon='minus'] > line {
+  stroke-width: max(var(--hh-icon-min-stroke-units), 3px);
+}

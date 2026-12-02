@@ -1,6 +1,9 @@
 import { desktopIdentity } from './account-client.js';
 import { IconButton } from './components.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Key } from 'react';
+import { ListBox } from '@heroui/react/list-box';
+import { I18nProvider } from '@heroui/react/rac';
+import { Select } from '@heroui/react/select';
 import {
   backgroundBudgetLimits,
   type BackgroundBudgetSnapshot,
@@ -9,6 +12,9 @@ import {
 } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { desktopLanguage, t } from './locale.js';
+import { SettingsFormRow } from './settings-form-row.js';
+import { SettingsTimeSelect } from './settings-time-select.js';
+import { UiSwitch } from './ui-switch.js';
 
 function formatBudgetReset(cycleEnd: string, timezone: string) {
   const date = new Date(cycleEnd);
@@ -87,6 +93,8 @@ export function BackgroundBudgetCard({
   const [saved, setSaved] = useState(false);
   const [saving, setSaving] = useState(false);
   const [refresh, setRefresh] = useState(0);
+  const [limitPortal, setLimitPortal] = useState<HTMLDialogElement>();
+  const limitTrigger = useRef<HTMLButtonElement>(null);
   const generation = useRef(0);
   const savingRef = useRef(false);
   useEffect(() => {
@@ -198,6 +206,7 @@ export function BackgroundBudgetCard({
           {t(error === 'save' ? 'budget.saveError' : 'budget.loadError')}{' '}
           <button
             type="button"
+            className="settings-row-action"
             disabled={saving}
             onClick={() => (error === 'save' ? void submit() : setRefresh((v) => v + 1))}
           >
@@ -261,80 +270,75 @@ export function BackgroundBudgetCard({
               void submit();
             }}
           >
-            <div className="budget-setting-row">
-              <div className="budget-setting-copy">
-                <label htmlFor="budget-limit">{t('budget.limit')}</label>
-                <small id="budget-limit-help">{t('budget.limitHelp')}</small>
-              </div>
-              <select
-                id="budget-limit"
-                aria-describedby="budget-limit-help"
-                disabled={saving}
-                value={limit}
-                onChange={(e) => {
-                  setDraftLimit(e.target.value);
-                  setSaved(false);
-                }}
-              >
-                {backgroundBudgetLimits.map((value) => (
-                  <option key={value} value={value}>
-                    {format(value)} Token
-                  </option>
-                ))}
-                <option value="unlimited">{t('budget.unlimited')}</option>
-              </select>
-            </div>
-            <div className="budget-setting-row">
-              <div className="budget-setting-copy">
-                <label htmlFor="budget-reset-hour">{t('budget.resetTime')}</label>
-                <small id="budget-reset-help">{t('budget.resetHelp')}</small>
-              </div>
-              <div
-                className="budget-time-picker"
-                role="group"
-                aria-label={t('budget.resetTime')}
-                aria-describedby="budget-reset-help"
-              >
-                <select
-                  id="budget-reset-hour"
-                  aria-label={t('budget.resetHour')}
-                  disabled={saving}
-                  value={resetTime.slice(0, 2)}
-                  onChange={(e) => {
-                    setDraftResetTime(`${e.target.value}:${resetTime.slice(3, 5)}`);
+            <SettingsFormRow
+              className="budget-setting-row"
+              label={t('budget.limit')}
+              labelId="budget-limit-label"
+              description={<span id="budget-limit-help">{t('budget.limitHelp')}</span>}
+              action={(
+                <Select
+                  aria-labelledby="budget-limit-label"
+                  aria-describedby="budget-limit-help"
+                  className="budget-limit-select"
+                  variant="secondary"
+                  isDisabled={saving}
+                  value={limit}
+                  onOpenChange={(open: boolean) => {
+                    if (open) setLimitPortal(limitTrigger.current?.closest('dialog') ?? undefined);
+                  }}
+                  onChange={(next: Key | null) => {
+                    if (typeof next !== 'string') return;
+                    setDraftLimit(next);
                     setSaved(false);
                   }}
                 >
-                  {Array.from({ length: 24 }, (_, hour) => {
-                    const value = String(hour).padStart(2, '0');
-                    return (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    );
-                  })}
-                </select>
-                <span aria-hidden="true">:</span>
-                <select
-                  aria-label={t('budget.resetMinute')}
-                  disabled={saving}
-                  value={resetTime.slice(3, 5)}
-                  onChange={(e) => {
-                    setDraftResetTime(`${resetTime.slice(0, 2)}:${e.target.value}`);
-                    setSaved(false);
-                  }}
-                >
-                  {Array.from({ length: 60 }, (_, minute) => {
-                    const value = String(minute).padStart(2, '0');
-                    return (
-                      <option key={value} value={value}>
-                        {value}
-                      </option>
-                    );
-                  })}
-                </select>
-              </div>
-            </div>
+                  <Select.Trigger ref={limitTrigger}>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover
+                    className="budget-limit-popover"
+                    placement="bottom end"
+                    isNonModal
+                    {...(limitPortal && {
+                      boundaryElement: limitPortal,
+                      UNSTABLE_portalContainer: limitPortal,
+                    })}
+                  >
+                    <ListBox>
+                      {backgroundBudgetLimits.map((value) => (
+                        <ListBox.Item key={value} id={String(value)}>
+                          {format(value)} Token
+                        </ListBox.Item>
+                      ))}
+                      <ListBox.Item id="unlimited">{t('budget.unlimited')}</ListBox.Item>
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+              )}
+            />
+            <SettingsFormRow
+              className="budget-setting-row"
+              label={t('budget.resetTime')}
+              description={<span id="budget-reset-help">{t('budget.resetHelp')}</span>}
+              action={(
+                <I18nProvider locale={desktopLanguage()}>
+                  <SettingsTimeSelect
+                    hideLabel
+                    label={t('budget.resetTime')}
+                    descriptionId="budget-reset-help"
+                    hour={Number(resetTime.slice(0, 2))}
+                    minute={Number(resetTime.slice(3, 5))}
+                    disabled={saving}
+                    onTime={(hour, minute) => {
+                      const time = [hour, minute].map((value) => String(value).padStart(2, '0'));
+                      setDraftResetTime(time.join(':'));
+                      setSaved(false);
+                    }}
+                  />
+                </I18nProvider>
+              )}
+            />
             {changed && (
               <div className="budget-form-actions">
                 <button
@@ -352,22 +356,23 @@ export function BackgroundBudgetCard({
               {t('budget.saved')}
             </p>
           )}
-          <div className="budget-setting-row">
-            <div className="budget-setting-copy">
-              <label htmlFor="budget-reminders">{t('budget.remindersEnabled')}</label>
-              <small id="budget-reminders-help">{t('budget.remindersHelp')}</small>
-            </div>
-            <input
-              id="budget-reminders"
-              className="budget-switch"
-              aria-describedby="budget-reminders-help"
-              type="checkbox"
-              role="switch"
-              checked={pendingReminder ?? snapshot.remindersEnabled}
-              disabled={saving}
-              onChange={(e) => void changeReminder(e.target.checked)}
-            />
-          </div>
+          <SettingsFormRow
+            className="budget-setting-row"
+            label={t('budget.remindersEnabled')}
+            labelId="budget-reminders-label"
+            description={<span id="budget-reminders-help">{t('budget.remindersHelp')}</span>}
+            action={(
+              <UiSwitch
+                as="input"
+                id="budget-reminders"
+                aria-labelledby="budget-reminders-label"
+                aria-describedby="budget-reminders-help"
+                checked={pendingReminder ?? snapshot.remindersEnabled}
+                disabled={saving}
+                onChange={(e) => void changeReminder(e.target.checked)}
+              />
+            )}
+          />
           <div className="budget-coverage">
             {(['user', 'background', 'unknown'] as const).map((source) => (
               <div key={source}>

@@ -5,6 +5,7 @@ import { Drawer, Icon } from './components.js';
 import { EventForm, readableName } from './channel-event-form.js';
 import { LoadingLabel } from './loading.js';
 import { t } from './locale.js';
+import { UiSearchField } from './ui-search-field.js';
 
 export function CapabilityDirectory({
   connection,
@@ -100,19 +101,17 @@ export function CapabilityDirectory({
               <h2>{title}</h2>
               {account}
             </header>
-            <label className="cap-search">
-              <Icon name="search" />
-              <input
-                type="search"
+            <div className="cap-search">
+              <UiSearchField
                 ref={search}
                 value={input}
                 maxLength={500}
-                aria-label={title}
+                ariaLabel={title}
                 placeholder={t(events ? 'cap.findEvents' : 'cap.findTools')}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={setInput}
               />
               <kbd>/</kbd>
-            </label>
+            </div>
           </>
         )}
         {eventId && <header className="cap-form-context">{account}</header>}

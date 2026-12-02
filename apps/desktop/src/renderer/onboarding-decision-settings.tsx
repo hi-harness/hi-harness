@@ -1,3 +1,4 @@
+import { Input } from '@heroui/react/input';
 import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from './desktop-presentation.js';
 import { t } from './locale.js';
@@ -252,7 +253,8 @@ export function OnboardingDecisionSettings({
             <>
               <label>
                 {t('settings.decisionSettings.decisionModel')}
-                <input
+                <Input
+                  variant="secondary"
                   value={draft.model}
                   readOnly={draft.provider === 'openai-decisions'}
                   required={!selected?.modelOptional}
@@ -262,7 +264,8 @@ export function OnboardingDecisionSettings({
               </label>
               <label>
                 {t('settings.decisionSettings.endpoint')}
-                <input
+                <Input
+                  variant="secondary"
                   type="url"
                   value={draft.endpoint}
                   required
@@ -273,7 +276,8 @@ export function OnboardingDecisionSettings({
               {needsKey && (
                 <label>
                   API Key
-                  <input
+                  <Input
+                    variant="secondary"
                     type="password"
                     autoComplete="off"
                     value={useSavedKey ? '••••••••••••' : key}

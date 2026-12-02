@@ -8,18 +8,29 @@ import react from '@vitejs/plugin-react';
 import { desktopVersion } from '../../scripts/build/desktop-version.mjs';
 import { desktopSyncProxy } from './dev/sync-proxy.mjs';
 import { desktopAccounts } from './dev/accounts.mjs';
+import { styleWorkbench } from './dev/style-workbench.mjs';
 
 const { hhDesktopPresentation: desktopPresentation, hhDesktopMessages } = JSON.parse(
   readFileSync(resolve(distributionRoot, 'package.json'), 'utf8'),
 ) as { hhDesktopPresentation?: string; hhDesktopMessages?: string };
 
-// Browser development only: the native app keeps credentials in its Swift transport.
+// 工作台整页预览复用浏览器开发传输；凭据仍只由本机服务端持有。
+const workbenchData = process.env['HH_UI_SOURCE_ROOT'] && process.env['HH_DATA_DIR'];
+const workbenchMarker = workbenchData ? resolve(workbenchData, 'ui-workbench-preview.json') : undefined;
+const workbenchOptions = workbenchMarker && existsSync(workbenchMarker)
+  ? JSON.parse(readFileSync(workbenchMarker, 'utf8')) as { connectionFile?: string }
+  : undefined;
+const workbenchConnectionFile = process.env['HH_UI_PREVIEW_CONNECTION_FILE'] ??
+  (workbenchData && typeof workbenchOptions?.connectionFile === 'string'
+    ? resolve(workbenchData, workbenchOptions.connectionFile)
+    : undefined);
+// 普通 native 开发保持 Swift 传输；仅工作台源码联调启用同源页面预览。
 const configuredFile =
-  process.env['HH_DESKTOP_NATIVE_DEV'] === '1'
+  workbenchConnectionFile ?? (process.env['HH_DESKTOP_NATIVE_DEV'] === '1'
     ? undefined
-    : (process.env['HH_DESKTOP_CONNECTION_FILE'] ?? process.env['HH_RUNTIME_CONNECTION_FILE']);
+    : (process.env['HH_DESKTOP_CONNECTION_FILE'] ?? process.env['HH_RUNTIME_CONNECTION_FILE']));
 const file = configuredFile ? resolve(configuredFile) : undefined;
-const connection = file
+const connection = file && (!workbenchConnectionFile || existsSync(file))
   ? (JSON.parse(readFileSync(file, 'utf8')) as { url: string; token: string; agentId?: string })
   : undefined;
 if (connection) {
@@ -68,6 +79,7 @@ export default defineConfig({
   },
   resolve: { dedupe: ['react', 'react-dom'] },
   plugins: [
+    styleWorkbench(),
     {
       name: 'hh-distribution-presentation',
       enforce: 'pre',
@@ -106,14 +118,17 @@ export default defineConfig({
       ? [
           syncProxy!,
           accounts!.plugin(() => syncProxy!.closeConnections()),
-          {
+        ]
+      : []),
+    ...(file && (connection || workbenchConnectionFile)
+      ? [{
             name: 'hh-desktop-identity',
             configureServer(server) {
               server.watcher.add(file!);
               const restart = (changed: string) => {
                 if (resolve(changed) === file) {
                   // Retire the old scope immediately, even if the replacement file is invalid.
-                  accounts!.deactivate();
+                  accounts?.deactivate();
                   syncProxy?.closeBundle();
                   void server.restart();
                 }
@@ -122,8 +137,7 @@ export default defineConfig({
               server.watcher.on('unlink', restart);
               server.watcher.on('add', restart);
             },
-          },
-        ]
+          }]
       : []),
   ],
   base: './',

@@ -155,7 +155,7 @@ function TraceGroup({ trace, open = false }: { trace: DebugTrace; open?: boolean
                 <tr
                   key={span.spanId}
                   className={span.status === 2 ? 'runtime-trace-error' : ''}
-                  title={info}
+                  data-ui-tooltip={info}
                   tabIndex={0}
                   aria-label={info}
                 >

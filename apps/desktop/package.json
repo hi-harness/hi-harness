@@ -23,6 +23,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@heroui/react": "3.2.8",
+    "@internationalized/date": "3.12.4",
+    "@react-aria/ssr": "3.10.1",
+    "@react-aria/utils": "3.34.1",
+    "@react-spectrum/provider": "3.11.1",
+    "tailwindcss": "4.3.5",
     "@cfworker/json-schema": "4.1.7",
     "@hh/prompts": "workspace:*",
     "@hh/plugin-sdk": "workspace:*",

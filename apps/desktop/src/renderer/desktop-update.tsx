@@ -13,6 +13,7 @@ import {
 } from 'react';
 import { desktopIdentity } from './account-client.js';
 import { Icon } from './components.js';
+import { UiTooltip } from './ui-tooltip.js';
 
 type DesktopUpdateStatus = {
   supported: boolean;
@@ -75,22 +76,25 @@ function useNativeDesktopUpdate() {
   const [update, setUpdate] = useState<DesktopUpdateStatus>();
   const pendingAction = useRef<UpdateAction>(undefined);
   const [pending, setPending] = useState<UpdateAction>();
-  const [error, setError] = useState('');
+  const [failed, setFailed] = useState<UpdateAction | 'status'>();
   useEffect(() => {
     if (!native) return;
     let awaitingSnapshot = true;
     const onStatus = (event: Event) => {
       awaitingSnapshot = false;
       setUpdate((event as CustomEvent<DesktopUpdateStatus>).detail);
-      setError('');
+      setFailed((previous) => previous === 'desktopSetAutoDownload' ? previous : undefined);
     };
     window.addEventListener('hh-update-status', onStatus);
     void native.postMessage({ method: 'desktopUpdateStatus', identity: desktopIdentity() }).then(
       (value) => {
-        if (awaitingSnapshot) setUpdate(value as DesktopUpdateStatus);
+        if (!awaitingSnapshot) return;
+        const status = value as DesktopUpdateStatus | null;
+        if (typeof status?.supported === 'boolean') setUpdate(status);
+        else setFailed('status');
       },
       () => {
-        if (awaitingSnapshot) setError(t('settings.version.statusFailed'));
+        if (awaitingSnapshot) setFailed('status');
       },
     );
     return () => {
@@ -101,18 +105,25 @@ function useNativeDesktopUpdate() {
 
   async function act(method: UpdateAction, enabled?: boolean) {
     if (!native || pendingAction.current) return;
+    if (method === 'desktopSetAutoDownload' && typeof update?.autoDownloadEnabled !== 'boolean') return;
     if (method !== 'desktopSetAutoDownload' && (update?.busy || update?.checking)) return;
     pendingAction.current = method;
     setPending(method);
-    setError('');
+    setFailed(undefined);
     try {
       const result = await native.postMessage({
         method,
         identity: desktopIdentity(),
         ...(enabled !== undefined && { enabled }),
       });
-      if (native === windowsUpdateBridge && method === 'desktopCheckUpdates')
+      if (method === 'desktopSetAutoDownload') {
+        const preference = (result as DesktopUpdateStatus | null)?.autoDownloadEnabled;
+        if (typeof preference === 'boolean') {
+          setUpdate((previous) => previous && { ...previous, autoDownloadEnabled: preference });
+        }
+      } else if (native === windowsUpdateBridge && method === 'desktopCheckUpdates') {
         setUpdate(result as DesktopUpdateStatus);
+      }
     } catch {
       if (native === windowsUpdateBridge && method === 'desktopCheckUpdates')
         setUpdate(
@@ -124,7 +135,7 @@ function useNativeDesktopUpdate() {
               error: 'check_failed',
             },
         );
-      setError(t(actionErrors[method]));
+      setFailed(method);
     } finally {
       pendingAction.current = undefined;
       setPending(undefined);
@@ -134,6 +145,12 @@ function useNativeDesktopUpdate() {
   const available = update?.result?.state === 'update_available';
   const checking = pending === 'desktopCheckUpdates' || Boolean(update?.checking);
   const busy = Boolean(pending || update?.busy || checking);
+  const statusFailed = failed === 'status';
+  const error = statusFailed
+    ? t('settings.version.statusFailed')
+    : failed
+      ? t(actionErrors[failed])
+      : '';
   const progress = update?.phase === 'downloading' ? (update.downloadPercent ?? 0) : undefined;
   const phaseLabel =
     update?.phase === 'verifying'
@@ -153,7 +170,10 @@ function useNativeDesktopUpdate() {
     actionPending: pending !== undefined,
     progress,
     phaseLabel,
-    error,
+    statusLoading: Boolean(native && !update && !statusFailed),
+    statusFailed,
+    autoDownloadError: failed === 'desktopSetAutoDownload' ? error : '',
+    error: failed === 'desktopSetAutoDownload' ? '' : error,
     act,
   };
 }
@@ -225,7 +245,7 @@ export function DesktopUpdateButton() {
         )}
       </button>
       <div className="rail-update-tooltip" id={tooltipId} role="tooltip">
-        <div className="rail-update-card">
+        <UiTooltip as="div" className="rail-update-card" wrap>
           {phase ? (
             <strong>{phase}</strong>
           ) : (
@@ -242,7 +262,7 @@ export function DesktopUpdateButton() {
               {(update.updateError || error) && <small>{update.updateError || error}</small>}
             </>
           )}
-        </div>
+        </UiTooltip>
       </div>
     </div>
   );

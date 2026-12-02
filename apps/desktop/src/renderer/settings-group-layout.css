@@ -1,0 +1,72 @@
+.settings-field-group {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-field-group-heading {
+  margin-inline: 14px;
+  overflow-wrap: anywhere;
+}
+
+.settings-field-group-heading-copy {
+  display: grid;
+  gap: 4px;
+}
+
+.settings-field-group-heading h3:not(.settings-form-label) {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+
+.settings-field-group-heading p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.settings-field-group-card {
+  min-width: 0;
+}
+
+.settings-field-group-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-block: 12px;
+}
+
+.settings-field-group-card[data-heading-inside] {
+  padding-block: 14px;
+}
+
+.settings-field-group-card[data-heading-inside] > .settings-field-group-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+}
+
+.settings-field-group-card[data-heading-inside] > .settings-field-group-heading > .settings-field-group-heading-copy {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.settings-field-group-heading > .settings-field-group-actions {
+  max-width: 100%;
+  margin-inline-start: auto;
+  padding: 0;
+}
+
+.settings-body .settings-general > :is(.settings-field-group, .settings-preferences, .general-local-list, .main-chat-appearance) {
+  margin-block-start: 24px;
+}
+
+.settings-body .grouped-settings:has(.settings-field-group) {
+  row-gap: 24px;
+}
+

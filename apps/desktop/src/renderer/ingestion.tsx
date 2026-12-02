@@ -3,6 +3,7 @@ import { OverlayPresence } from './overlay-presence.js';
 import { desktopBridge, windowsHost } from './desktop-bridge.js';
 import { desktopLanguage, t } from './locale.js';
 import { useEffect, useRef, useState } from 'react';
+import { TextArea } from '@heroui/react/textarea';
 import type {
   ChannelConnectionView,
   EventRecord,
@@ -21,7 +22,7 @@ import {
   eventState,
   needsReceiptReview,
 } from './activity.js';
-import { Drawer, Icon } from './components.js';
+import { Drawer, Icon, IconButton } from './components.js';
 import { DecisionRequestDrawer } from './decision-request.js';
 import { copyRequest } from './event-reference.js';
 import { MessageMarkdown } from './message-markdown.js';
@@ -379,13 +380,12 @@ export function IngestionPanel({
                 label={actionsLabel}
                 className="activity-actions-popover"
                 trigger={
-                  <button
-                    className="icon-button event-menu-trigger"
-                    type="button"
-                    aria-label={actionsLabel}
-                  >
-                    <Icon name="more" />
-                  </button>
+                  <IconButton
+                    className="event-menu-trigger"
+                    icon="more"
+                    label={actionsLabel}
+                    title=""
+                  />
                 }
               >
                 {(close) => (
@@ -511,7 +511,9 @@ export function IngestionPanel({
               {activeGoals.length === 0 && <p>{t('settings.ingestion.noActiveGoalsCreateOne')}</p>}
               <label>
                 {t('settings.ingestion.additionalNotesOptional')}
-                <textarea
+                <TextArea
+                  variant="secondary"
+                  fullWidth
                   rows={3}
                   placeholder={t('settings.ingestion.whatInformationShouldTheGoal')}
                   value={attentionNote}

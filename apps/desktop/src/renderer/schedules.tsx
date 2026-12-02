@@ -3,7 +3,8 @@ import { OverlayPresence } from './overlay-presence.js';
 import { BackgroundBudgetNotice } from './background-budget.js';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentPropsWithRef } from 'react';
+import { Tabs } from '@heroui/react/tabs';
 import type { Schedule } from '@hh/contracts';
 import cronstrue from 'cronstrue';
 import 'cronstrue/locales/zh_CN.js';
@@ -97,30 +98,27 @@ function ScheduleItem({
   return (
     <div className="schedule-item">
       <button
+        className="tab-card"
         type="button"
         aria-haspopup="dialog"
         onClick={(event) => onOpen(schedule.scheduleId, event.currentTarget)}
       >
-        <span className="schedule-icon" aria-hidden="true">
-          <Icon name="calendar" />
-        </span>
         <span className="schedule-item-text">
           <strong>{title}</strong>
-          <span className="schedule-frequency">{frequency(schedule.rule)}</span>
-          {next && (
-            <time dateTime={next}>
-              {t('settings.schedules.next')} {scheduleTime(next, schedule.timezone)}
-            </time>
-          )}
-          {schedule.state === 'completed' && schedule.lastFiredAt && (
-            <time dateTime={schedule.lastFiredAt}>
-              {scheduleTime(schedule.lastFiredAt, schedule.timezone)}
-            </time>
-          )}
-          {schedule.state === 'cancelled' && <small>{t('settings.schedules.canceled')}</small>}
-        </span>
-        <span className="schedule-expand">
-          <Icon name="chevron" />
+          <span className="schedule-item-meta">
+            <span>{frequency(schedule.rule)}</span>
+            {next && (
+              <time dateTime={next}>
+                {t('settings.schedules.next')} {scheduleTime(next, schedule.timezone)}
+              </time>
+            )}
+            {schedule.state === 'completed' && schedule.lastFiredAt && (
+              <time dateTime={schedule.lastFiredAt}>
+                {scheduleTime(schedule.lastFiredAt, schedule.timezone)}
+              </time>
+            )}
+            {schedule.state === 'cancelled' && <span>{t('settings.schedules.canceled')}</span>}
+          </span>
         </span>
       </button>
       {pause && <BackgroundBudgetNotice pause={pause} />}
@@ -159,14 +157,14 @@ function ScheduleDetails({ schedule, onClose }: { schedule: Schedule; onClose():
           )}
         </div>
         {instruction.join('\n').trim() && (
-          <details open className="settings-fold schedule-instructions">
-            <summary>{t('settings.refinement.instructions')}</summary>
+          <section className="schedule-detail-section schedule-instructions">
+            <h4>{t('settings.refinement.instructions')}</h4>
             <div>{instruction.join('\n').trim()}</div>
-          </details>
+          </section>
         )}
         {pause && <BackgroundBudgetNotice pause={pause} onOpen={onClose} />}
-        <details className="settings-fold">
-          <summary>{t('settings.refinement.scheduleRule')}</summary>
+        <section className="schedule-detail-section">
+          <h4>{t('settings.refinement.scheduleRule')}</h4>
           <dl>
             <div>
               <dt>{t('settings.schedules.deliveryAndSession')}</dt>
@@ -197,7 +195,7 @@ function ScheduleDetails({ schedule, onClose }: { schedule: Schedule; onClose():
               </div>
             )}
           </dl>
-        </details>
+        </section>
       </div>
     </Drawer>
   );
@@ -302,33 +300,12 @@ export function SchedulesPanel({
   const history =
     schedules?.filter((s) => s.state === 'completed' || s.state === 'cancelled') ?? [];
   const selected = schedules?.find((schedule) => schedule.scheduleId === selectedId);
-  return (
-    <div
-      ref={list}
-      className="schedules-list"
-      aria-label={t('settings.schedules.schedules')}
-      tabIndex={-1}
-      onKeyDown={(event) => {
-        if (selected && event.key === 'Escape') event.stopPropagation();
-      }}
-    >
-      <div className="panel-scope-tabs" role="group" aria-label={t('settings.schedules.schedules')}>
-        <button
-          type="button"
-          aria-pressed={!showAll}
-          onClick={() => setShowAll(false)}
-          title={
-            goalId
-              ? t('settings.schedules.showingSchedulesCreatedInThis')
-              : t('settings.schedules.showingSchedulesCreatedInMain')
-          }
-        >
-          {t('settings.refinement.currentChat')}
-        </button>
-        <button type="button" aria-pressed={showAll} onClick={() => setShowAll(true)}>
-          {t('settings.refinement.allSchedules')}
-        </button>
-      </div>
+  const scope = showAll ? 'all' : 'current';
+  const currentScopeHint = goalId
+    ? t('settings.schedules.showingSchedulesCreatedInThis')
+    : t('settings.schedules.showingSchedulesCreatedInMain');
+  const scheduleContent = (
+    <>
       {error && (
         <div className="schedule-notice" role="status">
           <p>
@@ -389,6 +366,41 @@ export function SchedulesPanel({
           onLoad={() => setPages((value) => value + 1)}
         />
       )}
+    </>
+  );
+  return (
+    <div
+      ref={list}
+      className="schedules-list"
+      aria-label={t('settings.schedules.schedules')}
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (selected && event.key === 'Escape') event.stopPropagation();
+      }}
+    >
+      <Tabs
+        className="hh-underline-tabs"
+        variant="secondary"
+        selectedKey={scope}
+        onSelectionChange={(key: string | number) => setShowAll(key === 'all')}
+      >
+        <Tabs.ListContainer>
+          <Tabs.List aria-label={t('settings.schedules.schedules')}>
+            <Tabs.Tab
+              id="current"
+              render={(props: ComponentPropsWithRef<'div'>) => <div {...props} data-ui-tooltip={currentScopeHint} />}
+            >
+              {t('settings.refinement.currentChat')}
+              <Tabs.Indicator />
+            </Tabs.Tab>
+            <Tabs.Tab id="all">
+              {t('settings.refinement.allSchedules')}
+              <Tabs.Indicator />
+            </Tabs.Tab>
+          </Tabs.List>
+        </Tabs.ListContainer>
+        <Tabs.Panel id={scope}>{scheduleContent}</Tabs.Panel>
+      </Tabs>
       <OverlayPresence>
         {selected && <ScheduleDetails schedule={selected} onClose={closeDetails} />}
       </OverlayPresence>

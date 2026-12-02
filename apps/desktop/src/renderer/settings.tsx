@@ -16,17 +16,17 @@ import { Icon, IconButton, SettingsDetailContext, type IconName } from './compon
 import { PluginIcon, type PluginUiItem } from './plugin-ui.js';
 
 export const settingsNavigation = [
-  ['about', 'settings.nav.general', 'person'],
-  ['output-rules', 'settings.output.title', 'moon'],
-  ['connections', 'settings.nav.connections', 'apps'],
+  ['about', 'settings.nav.general', 'gear'],
+  ['output-rules', 'settings.output.title', 'file-check'],
+  ['connections', 'settings.nav.connections', 'plug-connection'],
   ['runtime', 'settings.nav.runtime', 'terminal'],
-  ['models', 'settings.nav.models', 'computer'],
+  ['models', 'settings.nav.models', 'chip'],
   ['model-usage', 'settings.nav.usage', 'chart'],
   ['memory-store', 'settings.nav.memory', 'memory'],
-  ['skills', 'settings.nav.skills', 'list'],
-  ['pets', 'settings.nav.pets', 'person'],
+  ['skills', 'settings.nav.skills', 'wrench'],
+  ['pets', 'settings.nav.pets', 'robot-companion'],
   ['plugins', 'settings.nav.plugins', 'puzzle'],
-  ['activity', 'settings.nav.activity', 'clock'],
+  ['activity', 'settings.nav.activity', 'history'],
   ['storage-space', 'settings.nav.storage', 'storage'],
 ] as const satisfies readonly (readonly [string, MessageKey, IconName])[];
 

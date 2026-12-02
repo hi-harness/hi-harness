@@ -1,0 +1,11 @@
+/* 非会话页面隐藏原助手头部，内容不再为居中的角色预留整排。 */
+.desktop-app > .app-main:not(:has(> .chat-view:not([hidden]))) > .app-header {
+  display: none;
+}
+.desktop-app > .app-main > .page:not([hidden]) {
+  --nonchat-page-top: calc(var(--spacing) * 8);
+  padding-top: var(--nonchat-page-top);
+}
+.desktop-app > .app-main > .page.card-tab:has(> .card-tab-surface > .card-tab-header) {
+  padding-top: 0;
+}

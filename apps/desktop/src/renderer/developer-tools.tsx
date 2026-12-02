@@ -1,3 +1,4 @@
+import { Tabs } from '@heroui/react/tabs';
 import { IconButton } from './components.js';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -20,6 +21,8 @@ import { desktopLanguage, t } from './locale.js';
 import { dateText, moveDate } from './model-usage.js';
 import { RuntimeTracePanel } from './runtime-trace.js';
 import { ModelReceiptBody, PromptPreview } from './prompt-preview.js';
+import { UiSwitch } from './ui-switch.js';
+import { UiSelect } from './ui-select.js';
 import './developer-tools.css';
 
 const n = (value: number | null | undefined) =>
@@ -507,61 +510,58 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
   return (
     <>
       <div className="developer-toolbar">
-        <label className="developer-session-picker">
+        <div className="developer-session-picker">
           <span>{t('desktop.developerTools.conversationFilter')}</span>
-          <select
-            value={sessionId}
-            onChange={(e) => {
-              setSessionId(e.target.value);
+          <UiSelect
+            appearance="compact"
+            label={t('desktop.developerTools.conversationFilter')}
+            value={sessionId || 'all-sessions'}
+            onChange={(next) => {
+              setSessionId(next === 'all-sessions' ? '' : next);
               setStage('');
               setSelected(undefined);
               setConversationError('');
             }}
-          >
-            <option value="">{t('desktop.developerTools.allConversations')}</option>
-            {sessionId && !sessions.has(sessionId) && (
-              <option value={sessionId}>
-                {t('desktop.developerTools.conversationWithoutUsage')}
-              </option>
-            )}
-            {sessionOptions.map(({ id, title, total }) => (
-              <option key={id} value={id}>
-                {title} · {n(total)} Token
-              </option>
-            ))}
-          </select>
-        </label>
-        <select
-          aria-label={t('desktop.developerTools.dateRange')}
-          value={days}
-          onChange={(e) => {
+            options={[
+              { value: 'all-sessions', label: t('desktop.developerTools.allConversations') },
+              ...(sessionId && !sessions.has(sessionId)
+                ? [{ value: sessionId, label: t('desktop.developerTools.conversationWithoutUsage') }]
+                : []),
+              ...sessionOptions.map(({ id, title, total }) => ({
+                value: id, label: `${title} · ${n(total)} Token`,
+              })),
+            ]}
+          />
+        </div>
+        <UiSelect
+          appearance="compact"
+          label={t('desktop.developerTools.dateRange')}
+          value={String(days)}
+          onChange={(next) => {
             setReport(undefined);
-            setDays(Number(e.target.value));
+            setDays(Number(next));
           }}
-        >
-          {[1, 7, 30].map((day) => (
-            <option key={day} value={day}>
-              {t('settings.modelUsage.lastDays', { d: day })}
-            </option>
-          ))}
-        </select>
-        <select
+          options={[1, 7, 30].map((day) => ({
+            value: String(day), label: t('settings.modelUsage.lastDays', { d: day }),
+          }))}
+        />
+        <UiSelect
           className="developer-stage-picker"
-          aria-label={t('desktop.developerTools.filterByStage')}
-          value={stage}
-          onChange={(e) => {
+          appearance="compact"
+          label={t('desktop.developerTools.filterByStage')}
+          value={stage || 'all-stages'}
+          onChange={(next) => {
             setSelected(undefined);
-            setStage(e.target.value as ModelUsageStage | '');
+            setStage(next === 'all-stages' ? '' : (next as ModelUsageStage));
           }}
-        >
-          <option value="">{t('desktop.developerTools.allStages')}</option>
-          {stage && !stages.has(stage) && <option value={stage}>{stageLabel(stage)}</option>}
-          {availableStages.map(({ key, total }) => (
-            <option key={key} value={key}>
-              {stageLabel(key)} · {n(total)} Token
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: 'all-stages', label: t('desktop.developerTools.allStages') },
+            ...(stage && !stages.has(stage) ? [{ value: stage, label: stageLabel(stage) }] : []),
+            ...availableStages.map(({ key, total }) => ({
+              value: key, label: `${stageLabel(key)} · ${n(total)} Token`,
+            })),
+          ]}
+        />
         <IconButton
           icon="refresh"
           label={t('settings.modelUsage.refreshModelUsage')}
@@ -619,16 +619,16 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
                       onClick={() => selectRecord(item.id)}
                     >
                       <span className="developer-item-label">
-                        <strong title={title}>{title}</strong>
+                        <strong data-ui-tooltip={title}>{title}</strong>
                         <small>
                           {(title === stageName ? '' : stageName + ' · ') + (item.model ?? '—')}
                         </small>
                       </span>
                       <span className="developer-operation-meta">
-                        <b title={run ? t('desktop.developerTools.runUsage') : undefined}>
+                        <b data-ui-tooltip={run ? t('desktop.developerTools.runUsage') : undefined}>
                           {tokens} Token
                         </b>
-                        <time dateTime={item.occurredAt} title={item.occurredAt}>
+                        <time dateTime={item.occurredAt} data-ui-tooltip={item.occurredAt}>
                           {observationTime(item.occurredAt)}
                         </time>
                       </span>
@@ -642,7 +642,7 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
                           {triggerLabel(item.trigger.kind)}
                         </span>
                         {item.trigger.summary && (
-                          <span title={item.trigger.summary}>{item.trigger.summary}</span>
+                          <span data-ui-tooltip={item.trigger.summary}>{item.trigger.summary}</span>
                         )}
                       </div>
                     )}
@@ -665,7 +665,7 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
                                 {step.call?.usage && (
                                   <span>{n(totalFor(step.call.usage))} Token</span>
                                 )}
-                                <time dateTime={step.at} title={step.at}>
+                                <time dateTime={step.at} data-ui-tooltip={step.at}>
                                   {observationTime(step.at, true)}
                                 </time>
                               </button>
@@ -687,7 +687,7 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
                                           : 'desktop.developerTools.toolReturned',
                                   )}
                                 </span>
-                                <span title={step.text}>
+                                <span data-ui-tooltip={step.text}>
                                   {step.text}
                                   {step.kind === 'tool' &&
                                     step.elapsedMs !== undefined &&
@@ -696,7 +696,7 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
                                         ? (step.elapsedMs / 1000).toFixed(1) + ' s'
                                         : String(step.elapsedMs) + ' ms')}
                                 </span>
-                                <time dateTime={step.at} title={step.at}>
+                                <time dateTime={step.at} data-ui-tooltip={step.at}>
                                   {observationTime(step.at)}
                                 </time>
                               </div>
@@ -837,48 +837,53 @@ function DeveloperToolsContent() {
     }
   }
   return (
-    <>
-      <div className="developer-top">
-        <nav
-          className="developer-tabs"
-          aria-label={t('desktop.developerTools.developerToolsViews')}
-        >
-          <button aria-pressed={tab === 'models'} onClick={() => setTab('models')}>
+    <Tabs
+      className="developer-tabs hh-underline-tabs"
+      variant="secondary"
+      selectedKey={tab}
+      onSelectionChange={(key) => setTab(key === 'trace' ? 'trace' : 'models')}
+    >
+      <Tabs.ListContainer>
+        <Tabs.List aria-label={t('desktop.developerTools.developerToolsViews')}>
+          <Tabs.Tab id="models">
             {t('desktop.developerTools.modelObservations')}
-          </button>
-          <button aria-pressed={tab === 'trace'} onClick={() => setTab('trace')}>
+            <Tabs.Indicator />
+          </Tabs.Tab>
+          <Tabs.Tab id="trace">
             {t('desktop.developerTools.runtimeTrace')}
-          </button>
-        </nav>
-        <label
-          className="developer-capture-toggle"
-          title={t('desktop.developerTools.captureOnOpen')}
-        >
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label={t('desktop.developerTools.retainPromptsLocally')}
-            checked={settings?.enabled ?? false}
-            disabled={saving || (!settings && !error)}
-            onChange={() => void toggleCapture()}
-          />
-          {t(
-            settings?.enabled
-              ? 'desktop.developerTools.captureOn'
-              : 'desktop.developerTools.retainPromptsLocally',
-          )}
-        </label>
-      </div>
+            <Tabs.Indicator />
+          </Tabs.Tab>
+        </Tabs.List>
+      </Tabs.ListContainer>
+      <label
+        className="developer-capture-toggle"
+        data-ui-tooltip={t('desktop.developerTools.captureOnOpen')}
+      >
+        <UiSwitch
+          as="input"
+          aria-label={t('desktop.developerTools.retainPromptsLocally')}
+          checked={settings?.enabled ?? false}
+          disabled={saving || (!settings && !error)}
+          onChange={() => void toggleCapture()}
+        />
+        {t(
+          settings?.enabled
+            ? 'desktop.developerTools.captureOn'
+            : 'desktop.developerTools.retainPromptsLocally',
+        )}
+      </label>
       {error && (
         <p className="developer-note" role="alert">
           {t('desktop.developerTools.couldNotChangeCaptureSettings')}
         </p>
       )}
-      {tab === 'models' ? (
-        <ModelInspector captureEnabled={settings?.enabled} />
-      ) : (
-        <RuntimeTracePanel />
-      )}
+      <Tabs.Panel id={tab}>
+        {tab === 'models' ? (
+          <ModelInspector captureEnabled={settings?.enabled} />
+        ) : (
+          <RuntimeTracePanel />
+        )}
+      </Tabs.Panel>
       {settings && (
         <footer className="developer-footer">
           {t('desktop.developerTools.retentionLimits', {
@@ -889,7 +894,7 @@ function DeveloperToolsContent() {
           {settings.enabled && ' · ' + t('desktop.developerTools.captureContinuesAfterClose')}
         </footer>
       )}
-    </>
+    </Tabs>
   );
 }
 

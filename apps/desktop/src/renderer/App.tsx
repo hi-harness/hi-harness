@@ -1,4 +1,3 @@
-import { useDesktopLanguage } from './locale.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import {
@@ -12,11 +11,13 @@ import { OverlayPresence } from './overlay-presence.js';
 import { isModelUsagePage } from './model-usage-navigation.js';
 import { LoadingLabel } from './loading.js';
 import { SessionColumn } from './session-column.js';
+import { NavigationIcon } from './navigation-icon.js';
 import { OnboardingGate, OnboardingCard } from './onboarding.js';
 import { onboardingKey, readOnboarding } from './onboarding-state.js';
 import { DeveloperTools } from './developer-tools.js';
 import { useLaunchContent } from './launch-content.js';
 import { Sidechats } from './sidechats.js';
+import { UiTooltip } from './ui-tooltip.js';
 import {
   SettingsDialog,
   settingsNavigation,
@@ -27,14 +28,16 @@ import { DiagnosticsDialog } from './diagnostics.js';
 import { StorageSpacePanel, useStorageSpace } from './storage-space.js';
 import { recordMonitoringView } from './monitoring.js';
 import { LanguageSettings } from './language-settings.js';
+import { AppearanceSettings } from './appearance-settings.js';
 import {
   MainChatAppearanceSettings,
+  MainChatCardContent,
   mainChatColorKey,
   mainChatColorStyle,
   readMainChatColor,
 } from './main-chat-appearance.js';
-import { desktopAgentName, desktopLanguage, t } from './locale.js';
-import { BuildInfo } from './build-info.js';
+import { desktopAgentName, desktopLanguage, t, useDesktopLanguage } from './locale.js';
+import { AutoDownloadUpdateSetting, BuildInfo } from './build-info.js';
 import { DesktopUpdateButton, DesktopUpdateProvider } from './desktop-update.js';
 import { appendDraftText, ConversationDrafts } from './composer-draft.js';
 import { ChatView, type AttentionNavigation, type MainDraftRequest } from './chat.js';
@@ -45,7 +48,8 @@ import { GoalUpdatesPanel, useGoalUpdates } from './goal-updates.js';
 import { dataScopeKey } from '@hh/contracts';
 import { GoalRules, GoalTasks } from './goal-detail.js';
 import { ItemsPage } from './items-page.js';
-import { GoalActions, GoalPage, goalStatus } from './goal-page.js';
+import { GoalActions, GoalPage } from './goal-page.js';
+import { GoalStatusChip } from './goal-status-chip.js';
 import { PartnerArchive } from './partner-archive.js';
 import { OutputRulesSettings } from './output-rules-settings.js';
 import { MemorySettingsPage } from './memory-settings.js';
@@ -59,6 +63,7 @@ import type {
   ChatSnapshot,
 } from '@hh/contracts';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Drawer, Icon, SettingsDetailContext } from './components.js';
 import { IngestionPanel } from './ingestion.js';
 import {
@@ -67,7 +72,6 @@ import {
   useConnectorCliStatus,
   type ConnectionStatusCache,
 } from './connections.js';
-import { MessagePreview } from './message-markdown.js';
 import { AccountGate, AccountPanel, AccountMenu } from './accounts.js';
 import { desktopIdentity } from './account-client.js';
 import { PluginsPanel } from './plugins.js';
@@ -78,6 +82,7 @@ import { DecisionSettingsPanel } from './decision-settings.js';
 import { CodexIsolationSettings } from './codex-isolation.js';
 import { HarnessSettingsPanel, type CodexCliProgress } from './harness-settings.js';
 import { ModelUsagePanel } from './model-usage.js';
+import { SettingsFormGroup, SettingsFormLabel } from './settings-form-row.js';
 import { composePluginUi, PluginSurface, PluginTabs, usePluginUi } from './plugin-ui.js';
 
 const navigation = [
@@ -85,7 +90,7 @@ const navigation = [
   ['ideas', 'settings.App.ideas', 'rail-ideas'],
   ['goals', 'settings.App.goals', 'goals'],
   ['updates', 'settings.App.progress', 'progress-feed'],
-  ['todo', 'settings.App.tasks', 'checklist'],
+  ['todo', 'settings.App.tasks', 'rail-items'],
   ...settingsNavigation,
 ] as const;
 type Page = string;
@@ -290,7 +295,7 @@ function GoalRuntimeDetail({
       {failed && <p role="status">{t('settings.App.couldNotRefreshShowingThe')}</p>}
       <div className="goal-timeline-heading">
         <h3>{t('settings.App.activity')}</h3>
-        <span>{goalStatus[state]}</span>
+        <GoalStatusChip state={state} />
       </div>
       <ol className="goal-timeline">
         {[...progress]
@@ -409,35 +414,47 @@ function GoalRuntimeDetail({
   );
 }
 
-function GeneralSettingsActions(
+function GeneralSettingsAccount(
   props: Pick<
     React.ComponentProps<typeof AccountPanel>,
     'session' | 'onAccountChange' | 'onAgentChange'
   >,
 ) {
-  const [detail, setDetail] = useState<'account' | 'feedback' | null>(null);
+  const [open, setOpen] = useState(false);
   return (
     <>
-      <div className="settings-general-group settings-general-actions">
-        <button className="settings-profile-link" onClick={() => setDetail('account')}>
+      <SettingsFormGroup className="settings-general-group settings-general-actions">
+        <button type="button" className="settings-profile-link" onClick={() => setOpen(true)}>
           <AccountAvatar account={props.session.account} />
           <span>
-            <strong>{accountDisplayName(props.session.account.displayName)}</strong>
+            <SettingsFormLabel>{accountDisplayName(props.session.account.displayName)}</SettingsFormLabel>
             <small>{t('settings.general.account')}</small>
           </span>
           <Icon name="chevron" />
         </button>
-        <button className="settings-feedback-link" onClick={() => setDetail('feedback')}>
-          <Icon name="chat" />
-          <span>{t('settings.general.feedback')}</span>
-          <Icon name="chevron" />
-        </button>
-      </div>
+      </SettingsFormGroup>
+      {createPortal(
+        <SettingsDetailContext.Provider value={null}>
+          <OverlayPresence>
+            {open && <AccountPanel {...props} onClose={() => setOpen(false)} />}
+          </OverlayPresence>
+        </SettingsDetailContext.Provider>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+function GeneralSettingsFeedback() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="settings-feedback-link" onClick={() => setOpen(true)}>
+        <SettingsFormLabel>{t('settings.general.feedback')}</SettingsFormLabel>
+        <Icon name="chevron" />
+      </button>
       <OverlayPresence>
-        {detail === 'account' && <AccountPanel {...props} onClose={() => setDetail(null)} />}
-      </OverlayPresence>
-      <OverlayPresence>
-        {detail === 'feedback' && <DiagnosticsDialog onClose={() => setDetail(null)} />}
+        {open && <DiagnosticsDialog onClose={() => setOpen(false)} />}
       </OverlayPresence>
     </>
   );
@@ -509,6 +526,7 @@ function PersonalAgentApp({
   const [mainGreeting, setMainGreeting] = useState(0);
   const [mainReplyPreview, setMainReplyPreview] = useState('');
   const [mainChatColor, setMainChatColor] = useState(() => readMainChatColor(localStorage));
+  const mainChatPreview = mainReplyPreview || t('chat.greeting', { agent: agentName });
   const mainChatLabel = t('settings.App.chatWithAgent', { agent: agentName });
   const [account, setAccount] = useState(session.account);
   useEffect(() => {
@@ -1040,7 +1058,7 @@ function PersonalAgentApp({
             <IdeaChoice
               key={key}
               idea={idea}
-              starter={placement === 'starters'}
+              placement={placement}
               onChoose={() => {
                 close?.();
                 setSelectedIdea(idea);
@@ -1056,8 +1074,9 @@ function PersonalAgentApp({
       <GoalActions
         goal={goal}
         busy={goalUpdating}
-        onOpenChat={() => openGoalChat(goal)}
-        {...(inDetail && { onManage: () => setGoalManaging(true) })}
+        {...(inDetail
+          ? { onManage: () => setGoalManaging(true) }
+          : { onOpenChat: () => openGoalChat(goal) })}
         onEdit={() => {
           void client.goalDraft(goal.goalId).then(
             (draft) => composeMainDraft(draft.text),
@@ -1272,7 +1291,9 @@ function PersonalAgentApp({
       harnessRevision={harnessRevision}
       modelSettingsRevision={modelSettingsRevision}
       hidden={page !== 'chat' || chatTarget.kind !== 'main'}
-      onLatestAssistantMessageChange={showChatSessions ? setMainReplyPreview : undefined}
+      onLatestAssistantMessageChange={
+        showChatSessions || settingsPage === 'about' ? setMainReplyPreview : undefined
+      }
       initialDraft={mainDraft}
       draftAddition={additions.find((item) => item.goalId === null)}
       onDraftAdditionConsumed={consumeAddition}
@@ -1358,7 +1379,7 @@ function PersonalAgentApp({
           modelSettingsRevision={modelSettingsRevision}
           goal={{ goalId: chatTarget.goalId, title: chatGoal?.title ?? chatTarget.title }}
           {...(chatGoal && {
-            goalStatusLabel: goalStatus[chatGoal.state],
+            goalState: chatGoal.state,
             onOpenGoal: () => setSelectedId(chatGoal.goalId),
           })}
           draftAddition={additions.find((item) => item.goalId === chatTarget.goalId)}
@@ -1379,33 +1400,36 @@ function PersonalAgentApp({
         />
       )}
       {page === 'updates' && (
-        <section className="page items-page" aria-labelledby="updates-title">
-          <h1 id="updates-title">{t('settings.App.progress')}</h1>
-          <GoalUpdatesPanel
-            key={scopeKey}
-            feed={goalUpdates}
-            onIdeas={() => navigate('ideas')}
-            onGoal={(goalId) => {
-              setSelectedId(goalId);
-              return true;
-            }}
-          />
+        <section className="page card-tab updates-page" aria-labelledby="updates-title">
+          <div className="card-tab-surface">
+            <header className="card-tab-header">
+              <h1 id="updates-title">{t('settings.App.progress')}</h1>
+            </header>
+            <GoalUpdatesPanel
+              key={scopeKey}
+              feed={goalUpdates}
+              onIdeas={() => navigate('ideas')}
+              onGoal={(goalId) => {
+                setSelectedId(goalId);
+                return true;
+              }}
+            />
+          </div>
         </section>
       )}
       {itemsOpened && (
-        <section className="page items-page" aria-labelledby="items-title" hidden={page !== 'todo'}>
-          <h1 id="items-title">{t('settings.App.tasks')}</h1>
-          <ItemsPage
-            key={scopeKey}
-            agentName={agentName}
-            versions={versions}
-            scopeKey={scopeKey}
-            goals={goals}
-            onOpenGoal={setSelectedId}
-            onCompose={composeItemDraft}
-            active={page === 'todo'}
-          />
-        </section>
+        <ItemsPage
+          key={scopeKey}
+          agentName={agentName}
+          versions={versions}
+          scopeKey={scopeKey}
+          goals={goals}
+          onOpenGoal={setSelectedId}
+          goalDetailOpen={Boolean(selectedGoal)}
+          goalDetailError={selectedId && !selectedGoal ? goalActionError : ''}
+          onCompose={composeItemDraft}
+          active={page === 'todo'}
+        />
       )}
       {page === 'goals' && (
         <GoalPage
@@ -1428,35 +1452,35 @@ function PersonalAgentApp({
     <>
       {settingsPage === 'about' && (
         <section className="page settings-general">
-          <GeneralSettingsActions
+          <GeneralSettingsAccount
             session={{ account, agent }}
             onAccountChange={setAccount}
             onAgentChange={setAgent}
           />
-          <section className="general-local-tools" aria-labelledby="general-local-tools-title">
-            <h2 id="general-local-tools-title">{t('settings.general.localTools')}</h2>
-            <div className="settings-general-group connection-list general-local-list">
-              {(desktopBridge() || installedWindows()) && (
-                <EgoLiteInstall cache={desktopSettingsCache} />
-              )}
-              {windowsHost() && !installedWindows() && <WindowsEgoLiteNotice />}
-              <ComputerUseAccessPanel key={connectionScope} />
-            </div>
-          </section>
+          <SettingsFormGroup className="settings-general-group connection-list general-local-list">
+            {(desktopBridge() || installedWindows()) && (
+              <EgoLiteInstall cache={desktopSettingsCache} inGeneralSettings />
+            )}
+            {windowsHost() && !installedWindows() && <WindowsEgoLiteNotice inGeneralSettings />}
+            <ComputerUseAccessPanel key={connectionScope} />
+          </SettingsFormGroup>
           <MainChatAppearanceSettings
+            avatar={<Avatar />}
+            agentName={agentName}
+            message={mainChatPreview}
             color={mainChatColor}
             onChange={(color) => {
               localStorage.setItem(mainChatColorKey, color);
               setMainChatColor(color);
             }}
-            avatar={<Avatar />}
-            agentName={agentName}
-            message={mainReplyPreview || t('chat.greeting', { agent: agentName })}
           />
-          <div className="settings-general-group settings-preferences">
+          <SettingsFormGroup className="settings-general-group settings-preferences">
+            <AppearanceSettings />
             <LanguageSettings />
+            <GeneralSettingsFeedback />
+            <AutoDownloadUpdateSetting />
             <BuildInfo />
-          </div>
+          </SettingsFormGroup>
         </section>
       )}
       {settingsPage === 'storage-space' &&
@@ -1574,7 +1598,7 @@ function PersonalAgentApp({
                           );
                       }}
                     >
-                      <Icon name="rail-chat" />
+                      <NavigationIcon name="rail-chat" active={page === 'chat'} />
                       {unreadLabel && <span className="unread-dot" aria-hidden="true" />}
                     </button>
                     {!compactChats && (
@@ -1598,14 +1622,13 @@ function PersonalAgentApp({
                 <button
                   key={id}
                   className={`nav-button ${page === id ? 'active' : ''}`}
-                  title={label}
                   aria-label={label + unreadLabel}
                   aria-current={page === id ? 'page' : undefined}
                   onClick={() => navigate(id)}
                 >
-                  <Icon name={navigation.find(([key]) => key === id)?.[2] ?? 'apps'} />
+                  <NavigationIcon name={navigation.find(([key]) => key === id)?.[2] ?? 'apps'} active={page === id} />
                   {unreadLabel && <span className="unread-dot" aria-hidden="true" />}
-                  <span className="tooltip">{label}</span>
+                  <UiTooltip className="hh-inline-tooltip" aria-hidden="true">{label}</UiTooltip>
                 </button>
               );
             })}
@@ -1636,6 +1659,7 @@ function PersonalAgentApp({
               visible={showChatSessions}
               query={sessionQuery}
               onQueryChange={setSessionQuery}
+              onConfigureRuntime={() => navigate('runtime')}
               selectedId={
                 chatTarget.kind === 'history' ? chatTarget.snapshot.conversationId : undefined
               }
@@ -1653,23 +1677,17 @@ function PersonalAgentApp({
                 style={mainChatColorStyle(mainChatColor)}
                 aria-current={chatTarget.kind === 'main' ? 'page' : undefined}
                 aria-label={mainChatLabel}
-                title={mainChatLabel}
+                data-ui-tooltip={mainChatLabel}
                 onClick={() => {
                   setMainGreeting(performance.now());
                   navigate('chat');
                 }}
               >
-                <span className="main-chat-avatar" aria-hidden="true">
-                  <Avatar greeting={mainGreeting} onReadyChange={setRailAvatarReady} />
-                </span>
-                <span className="main-chat-copy">
-                  <span className="main-chat-label">{agentName}</span>
-                  <span className="main-chat-preview">
-                    <MessagePreview
-                      text={mainReplyPreview || t('chat.greeting', { agent: agentName })}
-                    />
-                  </span>
-                </span>
+                <MainChatCardContent
+                  avatar={<Avatar greeting={mainGreeting} onReadyChange={setRailAvatarReady} />}
+                  agentName={agentName}
+                  message={mainChatPreview}
+                />
                 {unread.main && (
                   <span
                     className="unread-dot"
@@ -1700,7 +1718,7 @@ function PersonalAgentApp({
                               : ''
                           }
                           aria-label={t('settings.App.openGoalSession', { title: goal.title })}
-                          title={goal.title}
+                          data-ui-tooltip={goal.title}
                           onClick={() => openGoalChat(goal)}
                         >
                           <span className="goal-session-label">
@@ -1744,13 +1762,13 @@ function PersonalAgentApp({
             <button
               className="persona"
               aria-label={t('settings.App.returnToMainChat')}
-              title={t('settings.App.mainChat')}
+              data-ui-tooltip={t('settings.App.mainChat')}
               onClick={() => navigate('chat')}
             >
               <span className="persona-avatar">
                 <Avatar />
               </span>
-              <strong>{agentName}</strong>
+              <strong data-ui-tooltip={agentName}>{agentName}</strong>
             </button>
           )}
         </header>
@@ -1796,7 +1814,7 @@ function PersonalAgentApp({
                         : t('settings.App.refreshStorage')
                     }
                     aria-busy={storageSpace.busy === 'refresh'}
-                    title={t('settings.App.refreshStorage')}
+                    data-ui-tooltip={t('settings.App.refreshStorage')}
                     disabled={Boolean(storageSpace.busy)}
                     onClick={storageSpace.refresh}
                   >
@@ -1866,12 +1884,10 @@ function PersonalAgentApp({
             )}
             <button
               type="button"
-              className="goal-modal-continue"
+              className="pill goal-modal-continue"
               onClick={() => openGoalChat(selectedGoal)}
             >
-              <Icon name="chat" />
-              <span>{t('settings.App.openSession')}</span>
-              <Icon name="chevron" />
+              {t('settings.App.openSession')}
             </button>
             <GoalRuntimeDetail
               key={selectedGoal.goalId}

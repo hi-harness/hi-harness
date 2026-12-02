@@ -2,6 +2,7 @@ import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useRef, useState } from 'react';
 import type { Task, TaskConfirmationReply } from '@hh/contracts';
+import { TextArea } from '@heroui/react/textarea';
 import { client } from './chat-client.js';
 import { MessageMarkdown } from './message-markdown.js';
 
@@ -46,7 +47,6 @@ export function TaskConfirmationPanel({
   }
   return (
     <section className="task-confirmation" aria-label={t('desktop.task.awaiting')}>
-      <p className="item-meta">{t('desktop.task.awaitingDelivery')}</p>
       <h3>{request.question}</h3>
       <MessageMarkdown text={request.context} />
       <h4>{t('desktop.task.proposal')}</h4>
@@ -57,7 +57,9 @@ export function TaskConfirmationPanel({
         {request.inputPrompt
           ? t('desktop.task.required', { field: String(request.inputPrompt) })
           : t('desktop.task.feedback')}
-        <textarea
+        <TextArea
+          variant="secondary"
+          fullWidth
           rows={3}
           required={!!request.inputPrompt}
           value={feedback}

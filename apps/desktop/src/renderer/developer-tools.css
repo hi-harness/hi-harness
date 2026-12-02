@@ -1,7 +1,7 @@
 .developer-tools {
   --dev-accent: #176cce;
   --dev-panel: color-mix(in srgb, var(--surface, #fff) 96%, #7a97b4);
-  --dev-selection: color-mix(in srgb, var(--surface, #fff) 88%, #5a9ae7);
+  --dev-selection: var(--hover-pressed);
   --dev-line: var(--line, #e2e5e9);
   color: var(--ink, #202124);
   background: var(--surface, #fff);
@@ -29,14 +29,13 @@
   resize: both;
 }
 .developer-title,
-.developer-top,
 .developer-toolbar,
 .developer-summary {
   display: flex;
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
-  border-bottom: 1px solid var(--dev-line);
+  border-bottom: var(--hh-divider-width) solid var(--dev-line);
 }
 .developer-title {
   justify-content: space-between;
@@ -52,8 +51,7 @@
   line-height: 1;
   min-width: 28px;
 }
-.developer-tools button,
-.developer-tools select {
+.developer-tools button:not(.ui-select, .icon-button) {
   font: inherit;
   color: inherit;
   background: transparent;
@@ -64,35 +62,38 @@
 .developer-tools button {
   cursor: pointer;
 }
-.developer-tools button:hover {
+.developer-tools button:not(.ui-select, .icon-button, [aria-pressed='true']):enabled:hover {
   background: var(--hover, #f4f6f9);
 }
-.developer-tools button:disabled {
-  opacity: 0.5;
-  cursor: default;
+.developer-tools button:not(.ui-select, .icon-button):disabled {
+  opacity: var(--hh-disabled-opacity);
+  cursor: var(--cursor-disabled);
 }
-.developer-tools :is(button, select, input, summary):focus-visible {
+.developer-tools :is(button, input, summary):not(.ui-select, .icon-button):focus-visible {
   outline: 2px solid var(--muted, #777);
   outline-offset: -1px;
 }
-.developer-top {
-  justify-content: space-between;
-  min-height: 39px;
-  padding-block: 0;
-}
 .developer-tabs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  flex: 1;
+  min-height: 0;
+}
+.developer-tabs > .tabs__list-container {
+  margin-inline-start: 14px;
+}
+.developer-tabs > .tabs__panel {
+  grid-area: 3 / 1 / 4 / -1;
   display: flex;
-  gap: 6px;
+  flex-direction: column;
+  min-height: 0;
 }
-.developer-tabs button {
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  padding: 7px 8px;
+.developer-tabs > .developer-note {
+  grid-area: 2 / 1 / 3 / -1;
 }
-.developer-tabs button[aria-pressed='true'] {
-  color: var(--dev-accent);
-  border-bottom-color: currentColor;
+.developer-tabs > .developer-footer {
+  grid-area: 4 / 1 / 5 / -1;
 }
 .developer-toolbar,
 .developer-summary {
@@ -102,6 +103,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  margin-inline: 10px 14px;
   color: var(--muted, #666);
   white-space: nowrap;
 }
@@ -138,7 +140,7 @@
 }
 .developer-browser {
   background: var(--dev-panel);
-  border-right: 1px solid var(--dev-line);
+  border-right: var(--hh-divider-width) solid var(--dev-line);
 }
 .developer-list-head,
 .developer-prompt-head,
@@ -171,7 +173,7 @@
   white-space: nowrap;
   font-weight: 650;
 }
-.developer-session-picker > select {
+.developer-session-picker > .ui-select {
   width: 100%;
   min-width: 0;
 }
@@ -188,7 +190,7 @@
   padding: 0 7px 8px;
 }
 .developer-operation {
-  border-bottom: 1px solid var(--dev-line);
+  border-bottom: var(--hh-divider-width) solid var(--dev-line);
   padding: 5px 0;
 }
 .developer-operation[data-active='true'] {
@@ -242,7 +244,7 @@
 .developer-activity-list {
   margin: 4px 2px 3px 11px;
   padding-left: 5px;
-  border-left: 1px solid var(--dev-line);
+  border-left: var(--hh-divider-width) solid var(--dev-line);
 }
 .developer-activity,
 .developer-tools .developer-request {
@@ -295,7 +297,7 @@
     .developer-source-options button
   ) {
   background: var(--dev-selection);
-  color: var(--dev-accent);
+  color: var(--ink-selected);
 }
 .developer-size-bar,
 .developer-size-bar > span {
@@ -342,7 +344,7 @@
   margin: 0;
 }
 .developer-footer {
-  border-top: 1px solid var(--dev-line);
+  border-top: var(--hh-divider-width) solid var(--dev-line);
 }
 .developer-prompt {
   padding: 12px 14px;
@@ -459,7 +461,7 @@
   overflow-wrap: anywhere;
 }
 .developer-prompt-block[open] > summary {
-  border-bottom: 1px solid var(--dev-line);
+  border-bottom: var(--hh-divider-width) solid var(--dev-line);
   background: var(--dev-panel);
 }
 .developer-prompt-block-body,
@@ -490,6 +492,6 @@
   }
   .developer-browser {
     border-right: 0;
-    border-bottom: 1px solid var(--dev-line);
+    border-bottom: var(--hh-divider-width) solid var(--dev-line);
   }
 }

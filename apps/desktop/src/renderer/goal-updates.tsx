@@ -1,12 +1,16 @@
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { dataScopeKey, type DataScope, type GoalUpdate } from '@hh/contracts';
 import { client } from './chat-client.js';
-import { Icon, Drawer, PageEmptyPrompt } from './components.js';
-import { MessageMarkdown } from './message-markdown.js';
+import { Button } from '@heroui/react/button';
+import { Icon, Drawer } from './components.js';
+import { UiEmptyState } from './ui-empty-state.js';
+import { MessageMarkdown, MessagePreview } from './message-markdown.js';
 import { EvidenceLinks } from './followup-links.js';
+import { TopicIcon } from './topic-icon.js';
+import './goal-updates-grid.css';
 
 function readUpdateIds(key: string): Set<string> {
   try {
@@ -134,6 +138,7 @@ export function GoalUpdatesPanel({
   const { items, cursor, loading, loadingMore, error, more } = feed;
   const [selected, setSelected] = useState<GoalUpdate>();
   const [goalError, setGoalError] = useState(false);
+  const updateTimeId = useId();
 
   function openUpdate(item: GoalUpdate) {
     setGoalError(false);
@@ -147,110 +152,138 @@ export function GoalUpdatesPanel({
   }
   if (!loading && !items.length && !cursor && !error) {
     return (
-      <PageEmptyPrompt
-        message={t('desktop.goal.updatesEmpty')}
-        action={t('desktop.goal.startWithIdeas')}
-        onAction={onIdeas}
-      />
+      <UiEmptyState title={t('desktop.goal.updatesEmpty')} media={<Icon name="progress-feed" />}>
+        <Button type="button" variant="secondary" className="ui-empty-action" onPress={onIdeas}>
+          {t('desktop.goal.startWithIdeas')}
+        </Button>
+      </UiEmptyState>
     );
   }
   return (
-    <div className="items-pane items-progress">
-      <div className="items-pane-body">
-        {error && (
-          <p role="alert" className="followup-error">
-            {error}
-          </p>
-        )}
-        {loading && (
-          <p role="status">
-            <LoadingLabel>{t('desktop.goal.updatesLoading')}</LoadingLabel>
-          </p>
-        )}
-        {goalError && !selected && (
-          <p role="alert" className="followup-error">
-            {t('desktop.goal.openFailed')}
-          </p>
-        )}
-        {items.map((item) => (
-          <article className="goal-update" key={item.updateId}>
-            <span className="update-kind" aria-label={t('desktop.goal.activity')}>
-              <Icon name="globe" />
-            </span>
-            <div className="update-content">
-              <div className="update-heading">
-                <h3 className="update-title">
-                  <button type="button" onClick={() => openUpdate(item)}>
-                    <span>{item.title}</span>
-                    <Icon name="chevron" />
-                  </button>
-                </h3>
-                <time dateTime={item.publishedAt}>{formatUpdateTime(item.publishedAt)}</time>
-              </div>
-              <div className="update-preview">
-                <MessageMarkdown text={item.content} />
-              </div>
-              {item.card && (
-                <button
-                  type="button"
-                  className="update-result"
-                  onClick={() => openUpdate(item)}
-                  aria-label={t('desktop.goal.viewNamed', { title: String(item.title) })}
-                >
-                  <UpdateMetrics card={item.card} compact />
-                </button>
-              )}
-              <button type="button" className="update-goal" onClick={() => openGoal(item.goalId)}>
-                <Icon name="goals" />
-                <span>{item.goalTitle}</span>
-              </button>
-            </div>
-          </article>
-        ))}
-        {cursor && (
-          <button className="pill" disabled={loadingMore} onClick={() => void more()}>
-            {loadingMore ? (
-              <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
-            ) : (
-              t('desktop.goal.olderUpdates')
-            )}
-          </button>
-        )}
-        <OverlayPresence>
-          {selected && (
-            <Drawer
-              title={selected.title}
-              className="prd-dialog update-detail-dialog"
-              onClose={() => {
-                setSelected(undefined);
-                setGoalError(false);
-              }}
-            >
-              <MessageMarkdown text={selected.content} />
-              {selected.card && (
-                <div className="update-result">
-                  <UpdateMetrics card={selected.card} />
-                </div>
-              )}
-              <EvidenceLinks refs={selected.evidenceRefs} />
-              {goalError && (
-                <p role="alert" className="followup-error">
-                  {t('desktop.goal.openFailed')}
-                </p>
-              )}
+    <div className="updates-feed items-progress">
+      {error && (
+        <p role="alert" className="followup-error">
+          {error}
+        </p>
+      )}
+      {loading && (
+        <p role="status">
+          <LoadingLabel>{t('desktop.goal.updatesLoading')}</LoadingLabel>
+        </p>
+      )}
+      {goalError && !selected && (
+        <p role="alert" className="followup-error">
+          {t('desktop.goal.openFailed')}
+        </p>
+      )}
+      {items.length > 0 && (
+        <div className="card-tab-grid update-list">
+          {items.map((item) => (
+            <article className="tab-card update-card" key={item.updateId}>
               <button
                 type="button"
-                className="update-goal update-detail-goal"
-                onClick={() => openGoal(selected.goalId)}
+                className="tab-card-hit update-card-open"
+                aria-haspopup="dialog"
+                aria-label={t('desktop.goal.viewNamed', { title: item.title })}
+                aria-describedby={`${updateTimeId}-${item.updateId}`}
+                onClick={() => openUpdate(item)}
               >
-                <Icon name="goals" />
-                <span>{selected.goalTitle}</span>
-                <Icon name="chevron" />
+                <span className="tab-card-body update-card-body">
+                  <TopicIcon kind="progress" />
+                  <span className="update-card-copy">
+                    <span className="update-card-heading">
+                      <strong>{item.title}</strong>
+                      <time id={`${updateTimeId}-${item.updateId}`} dateTime={item.publishedAt}>
+                        {formatUpdateTime(item.publishedAt)}
+                      </time>
+                    </span>
+                    <span className="update-card-preview">
+                      <MessagePreview text={item.content} />
+                    </span>
+                  </span>
+                </span>
               </button>
-            </Drawer>
+              <div className="update-card-actions">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="pill update-goal"
+                  aria-haspopup="dialog"
+                  data-ui-tooltip={item.goalTitle}
+                  onPress={() => openGoal(item.goalId)}
+                >
+                  <span>{item.goalTitle}</span>
+                </Button>
+                {item.card && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="pill update-card-metrics"
+                    aria-haspopup="dialog"
+                    onPress={() => openUpdate(item)}
+                  >
+                    <small>{item.card.title}</small>
+                    {item.card.metrics.map((metric, index) => (
+                      <span className="update-card-metric" key={index}>
+                        <span>{metric.label}</span>
+                        <strong>{metric.value}</strong>
+                      </span>
+                    ))}
+                  </Button>
+                )}
+              </div>
+            </article>
+          ))}
+        </div>
+      )}
+      {cursor && (
+        <button className="pill" disabled={loadingMore} onClick={() => void more()}>
+          {loadingMore ? (
+            <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
+          ) : (
+            t('desktop.goal.olderUpdates')
           )}
-        </OverlayPresence>
-      </div>
+        </button>
+      )}
+      <OverlayPresence>
+        {selected && (
+          <Drawer
+            title={selected.title}
+            className="prd-dialog update-detail-dialog"
+            onClose={() => {
+              setSelected(undefined);
+              setGoalError(false);
+            }}
+          >
+            <MessageMarkdown text={selected.content} />
+            {selected.card && (
+              <div className="update-result">
+                <UpdateMetrics card={selected.card} />
+              </div>
+            )}
+            <EvidenceLinks refs={selected.evidenceRefs} />
+            {goalError && (
+              <p role="alert" className="followup-error">
+                {t('desktop.goal.openFailed')}
+              </p>
+            )}
+            <footer className="detail-actions">
+              <Button
+                type="button"
+                variant="secondary"
+                className="pill"
+                fullWidth
+                aria-haspopup="dialog"
+                onPress={() => openGoal(selected.goalId)}
+              >
+                {selected.goalTitle}
+              </Button>
+            </footer>
+          </Drawer>
+        )}
+      </OverlayPresence>
     </div>
   );
 }
@@ -259,13 +292,7 @@ function formatUpdateTime(value: string) {
   const time = date.toLocaleTimeString(desktopLanguage(), { hour: '2-digit', minute: '2-digit' });
   return `${date.toDateString() === new Date().toDateString() ? t('desktop.goal.today') : date.toLocaleDateString(desktopLanguage(), { month: 'long', day: 'numeric' })} ${time}`;
 }
-function UpdateMetrics({
-  card,
-  compact = false,
-}: {
-  card: NonNullable<GoalUpdate['card']>;
-  compact?: boolean;
-}) {
+function UpdateMetrics({ card }: { card: NonNullable<GoalUpdate['card']> }) {
   return (
     <>
       <small>{card.title}</small>
@@ -273,12 +300,8 @@ function UpdateMetrics({
         <div className="update-metric" key={index}>
           <div>
             <strong>{metric.label}</strong>
-            {!compact && (
-              <>
-                <p>{metric.target}</p>
-                <p>{metric.note}</p>
-              </>
-            )}
+            <p>{metric.target}</p>
+            <p>{metric.note}</p>
           </div>
           <b>{metric.value}</b>
         </div>

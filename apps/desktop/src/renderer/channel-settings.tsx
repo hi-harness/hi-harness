@@ -14,6 +14,7 @@ import { ConnectionState } from './connection-progress.js';
 import { LoadingLabel } from './loading.js';
 import { Drawer, Icon } from './components.js';
 import { desktopLanguage, t } from './locale.js';
+import { UiSearchField } from './ui-search-field.js';
 
 function Brand({
   presentation,
@@ -173,16 +174,13 @@ export function ApplicationPicker({
           ) : (
             <h2>{t('market.title')}</h2>
           )}
-          <label className="market-search">
-            <Icon name="search" />
-            <input
-              type="search"
-              aria-label={t('settings.connections.searchApplications')}
-              placeholder={t('settings.connections.searchApplications')}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
+          <UiSearchField
+            className="market-search"
+            ariaLabel={t('settings.connections.searchApplications')}
+            placeholder={t('settings.connections.searchApplications')}
+            value={search}
+            onChange={setSearch}
+          />
         </header>
         {showFeatured && (
           <section>
@@ -255,14 +253,13 @@ export function ApplicationPicker({
                     setCategoriesOpen(false);
                   }}
                 >
-                  <input
-                    type="search"
-                    aria-label={t('market.findCategory')}
+                  <UiSearchField
+                    ariaLabel={t('market.findCategory')}
                     placeholder={t('market.findCategory')}
                     value={categoryQuery}
-                    onChange={(e) => setCategoryQuery(e.target.value)}
+                    onChange={setCategoryQuery}
                   />
-                  <div>
+                  <div className="market-category-list">
                     {filteredCategories.map((c) => (
                       <button
                         key={c}
@@ -460,7 +457,6 @@ export function ConnectionSettings({
         </h3>
         {onAdd && (
           <button className="pill primary cap-add" onClick={onAdd}>
-            <Icon name="plus" />
             {t('cap.add')}
           </button>
         )}

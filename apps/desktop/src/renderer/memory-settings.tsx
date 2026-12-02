@@ -1,3 +1,5 @@
+import { TextArea } from '@heroui/react/textarea';
+import { Input } from '@heroui/react/input';
 import { EmbeddingSettings } from './embedding-settings.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -5,7 +7,9 @@ import { useEffect, useState } from 'react';
 import type { MemoryDirectGenerationConfig, MemoryGenerationModelSelection } from '@hh/client-sdk';
 import { client, memoryClient } from './chat-client.js';
 import { graphSettingsChanged } from './memory-panel.js';
+import { SettingsFieldGroup } from './settings-field-group.js';
 import { UiSelect } from './ui-select.js';
+import { UiSwitch } from './ui-switch.js';
 import type {
   MemoryGenerationSettings,
   MemoryGraphModelSelection,
@@ -301,8 +305,10 @@ export function MemorySettingsPage() {
       className="page memory-settings-page grouped-settings"
       aria-label={t('settings.memorySettings.memorySettings')}
     >
-      <section className="memory-settings settings-group">
-        <h2>{t('settings.memorySettings.memoryGeneration')}</h2>
+      <SettingsFieldGroup
+        title={t('settings.memorySettings.memoryGeneration')}
+        cardClassName="memory-settings"
+      >
         <div className="memory-settings-row">
           <UiSelect
             label={t('settings.memorySettings.memoryGenerationModel')}
@@ -314,28 +320,19 @@ export function MemorySettingsPage() {
         </div>
         {selectedKey === 'direct' && (
           <div className="memory-settings-direct">
-            <label className="memory-settings-field">
-              {t('settings.memorySettings.protocol')}
-              <select
-                value={draft.protocol}
-                aria-label={t('settings.memorySettings.apiProtocol')}
-                onChange={(event) =>
-                  setDraft({
-                    ...draft,
-                    protocol: event.target.value as DirectDraft['protocol'],
-                  })
-                }
-              >
-                {protocols.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <UiSelect
+              label={t('settings.memorySettings.protocol')}
+              accessibleLabel={t('settings.memorySettings.apiProtocol')}
+              value={draft.protocol}
+              options={protocols.map(([value, label]) => ({ value, label }))}
+              onChange={(protocol) =>
+                setDraft({ ...draft, protocol: protocol as DirectDraft['protocol'] })
+              }
+            />
             <label className="memory-settings-field">
               {t('settings.memorySettings.endpoint')}
-              <input
+              <Input
+                variant="secondary"
                 value={draft.endpoint}
                 placeholder="https://…/v1/chat/completions"
                 aria-label={t('settings.memorySettings.memoryGenerationEndpoint')}
@@ -344,7 +341,8 @@ export function MemorySettingsPage() {
             </label>
             <label className="memory-settings-field">
               {t('settings.memorySettings.model')}
-              <input
+              <Input
+                variant="secondary"
                 value={draft.model}
                 placeholder={t('settings.memorySettings.modelExample')}
                 aria-label={t('settings.memorySettings.memoryGenerationModelId')}
@@ -353,7 +351,8 @@ export function MemorySettingsPage() {
             </label>
             <label className="memory-settings-field">
               {t('settings.memorySettings.credentialOptional')}
-              <input
+              <Input
+                variant="secondary"
                 type="password"
                 autoComplete="off"
                 placeholder={
@@ -368,7 +367,8 @@ export function MemorySettingsPage() {
             </label>
             <label className="memory-settings-field">
               {t('settings.memorySettings.extraRequestHeadersOneHeader')}
-              <textarea
+              <TextArea
+                variant="secondary"
                 placeholder={
                   retainingCredentials && direct?.hasExtraHeaders
                     ? t('settings.memorySettings.leaveBlankToKeepExisting')
@@ -420,7 +420,7 @@ export function MemorySettingsPage() {
             {error}
           </p>
         )}
-      </section>
+      </SettingsFieldGroup>
       <GraphSettings
         options={modelOptions}
         value={
@@ -568,18 +568,19 @@ function GraphSettings({
         : undefined;
 
   return (
-    <section className="memory-settings settings-group">
-      <h2>{t('settings.memorySettings.graphExtraction')}</h2>
+    <SettingsFieldGroup
+      title={t('settings.memorySettings.graphExtraction')}
+      cardClassName="memory-settings"
+    >
       {graph && (
         <>
           <div className="memory-settings-row memory-settings-switch-row">
             <span>{t('settings.memorySettings.enableGraph')}</span>
-            <button
+            <UiSwitch
               type="button"
-              className="memory-switch"
               role="switch"
               aria-label={t('settings.memorySettings.enableGraph')}
-              aria-checked={graph.configuredEnabled}
+              checked={graph.configuredEnabled}
               disabled={saving}
               onClick={() =>
                 void update(async () => {
@@ -618,6 +619,6 @@ function GraphSettings({
           {error}
         </p>
       )}
-    </section>
+    </SettingsFieldGroup>
   );
 }

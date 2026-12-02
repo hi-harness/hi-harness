@@ -44,7 +44,7 @@ export function PermissionMenu({
         type="button"
         className={`permission-trigger icon-button${danger ? ' danger' : ''}${busy ? ' switching' : ''}`}
         aria-label={label}
-        title={label}
+        data-ui-tooltip={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-busy={busy}

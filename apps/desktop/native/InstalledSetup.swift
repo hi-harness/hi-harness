@@ -42,7 +42,7 @@ private struct InstalledSetupSave: Decodable {
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 780), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         super.init()
         window.title = settingsOnly ? DesktopLanguage.text("hi harness · 执行器设置", "hi harness · Runtime settings") : DesktopLanguage.text("欢迎使用 hi harness", "Welcome to hi harness")
-        window.titlebarAppearsTransparent = true; window.backgroundColor = NSColor(calibratedWhite: 0.988, alpha: 1)
+        window.titlebarAppearsTransparent = true; window.backgroundColor = NSColor(srgbRed: 249.0 / 255.0, green: 249.0 / 255.0, blue: 249.0 / 255.0, alpha: 1)
         window.isReleasedWhenClosed = false; window.minSize = NSSize(width: 680, height: 660); window.delegate = self
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
@@ -97,6 +97,11 @@ private struct InstalledSetupSave: Decodable {
         if !settingsOnly, body["method"] as? String == "openPermissions" {
             let opened = NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
             replyHandler(nil, opened ? nil : "unavailable")
+            return
+        }
+        if body["method"] as? String == "setWindowTheme" {
+            guard DesktopWindow.applyWindowTheme(body, to: window) else { replyHandler(nil, "invalid_request"); return }
+            replyHandler(NSNull(), nil)
             return
         }
         if body["method"] as? String == "launchContentReady" {

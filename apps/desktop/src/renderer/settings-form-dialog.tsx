@@ -8,6 +8,7 @@ export function SettingsFormDialog({
   title,
   children,
   className,
+  returnFocusTo,
   leadingAction,
   onClose,
   onSubmit,
@@ -18,11 +19,12 @@ export function SettingsFormDialog({
   title: string;
   children: ReactNode;
   className?: string;
+  returnFocusTo?: HTMLElement;
   onClose(): void;
 } & (
   | {
       onSubmit(form: HTMLFormElement): void | Promise<void>;
-      submitLabel: string;
+      submitLabel: ReactNode;
       submitDisabled?: boolean;
       busy?: boolean;
       leadingAction?: ReactNode;
@@ -39,7 +41,7 @@ export function SettingsFormDialog({
   const titleId = useId();
   useLayoutEffect(() => {
     const element = dialog.current!;
-    const trigger = document.activeElement;
+    const trigger = returnFocusTo ?? document.activeElement;
     element.showModal();
     const first = element.querySelector<HTMLElement>(
       '.settings-form-body :is(input:not([type="hidden"]), textarea, select, [role="combobox"]):not(:disabled):not([hidden])',
@@ -49,11 +51,16 @@ export function SettingsFormDialog({
       element.close();
       // The same commit can re-enable the button that opened this form.
       queueMicrotask(() => {
-        if (!element.open && trigger instanceof HTMLElement && trigger.isConnected)
+        if (
+          !element.open &&
+          trigger instanceof HTMLElement &&
+          trigger.isConnected &&
+          (!returnFocusTo || document.activeElement === document.body)
+        )
           trigger.focus({ preventScroll: true });
       });
     };
-  }, []);
+  }, [returnFocusTo]);
 
   return createPortal(
     <dialog
@@ -94,10 +101,10 @@ export function SettingsFormDialog({
         {onSubmit && (
           <footer className="settings-form-actions">
             {leadingAction}
-            <button type="button" onClick={onClose} disabled={busy}>
+            <button className="pill" type="button" onClick={onClose} disabled={busy}>
               {t('desktop.action.cancel')}
             </button>
-            <button type="submit" disabled={busy || submitDisabled}>
+            <button className="pill primary" type="submit" disabled={busy || submitDisabled}>
               {submitLabel}
             </button>
           </footer>

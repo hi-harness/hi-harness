@@ -78,7 +78,7 @@
 .setup-suite {
   border: 1px solid var(--line);
   border-radius: 18px;
-  background: var(--white);
+  background: var(--surface);
   padding: 16px 20px;
   margin-bottom: 12px;
 }
@@ -91,31 +91,29 @@
   font-size: 13px;
   line-height: 1.55;
 }
-.setup-suite select {
-  display: block;
-  width: 100%;
-  margin-top: 6px;
-  padding: 8px;
-  border-radius: 8px;
-}
 .setup-suite .channel-page {
   padding: 0;
   min-height: 0;
 }
 html:has(.onboarding .setup-progress) {
-  color-scheme: light;
+  --setup-cool-glow: #eaf3fc;
+  --setup-warm-glow: #fff1e4;
   background:
     radial-gradient(
       ellipse min(36vw, 360px) min(39vh, 300px) at calc(50% - min(9vw, 100px)) 40%,
-      #eaf3fc,
+      var(--setup-cool-glow),
       transparent 100%
     ),
     radial-gradient(
       ellipse min(38vw, 390px) min(40vh, 320px) at calc(50% + min(9vw, 100px)) 51%,
-      #fff1e4,
+      var(--setup-warm-glow),
       transparent 100%
     ),
     var(--app);
+}
+html:is(.dark, [data-theme='dark']):has(.onboarding .setup-progress) {
+  --setup-cool-glow: #202c3f;
+  --setup-warm-glow: #30251e;
 }
 .onboarding:has(.setup-progress) {
   position: relative;
@@ -233,7 +231,7 @@ html:has(.onboarding .setup-progress) {
   height: 24px;
 }
 .setup-market .detail-panel {
-  background: var(--white);
+  background: var(--overlay);
 }
 .setup-market .detail-head > span {
   font-size: 20px;

@@ -1,6 +1,5 @@
 import { presentation } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
-import { PetTransferIcon } from './pet-transfer-icon.js';
 import { petText } from './pet-text.js';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -12,6 +11,8 @@ import { petBridge, type PetState } from './pet-client.js';
 import { desktopBridge, installedWindows } from './desktop-bridge.js';
 import { IconButton, Drawer, Icon } from './components.js';
 import { PetPreview } from './pet-preview.js';
+import { UiSwitch } from './ui-switch.js';
+import { UiTooltip } from './ui-tooltip.js';
 import {
   exportPetArchive,
   importPetArchive,
@@ -263,6 +264,9 @@ export function usePetLibraryTools({
       setMessage(t('settings.petLibraryTools.theSizeChangeIsUnconfirmed'), 'warning');
     }
   }
+  const importPetLabel = t('settings.petLibraryTools.importPet');
+  const importFolderLabel = t('settings.petLibraryTools.importFolder');
+  const exportPetLabel = t('settings.petLibraryTools.exportSelectedPet');
   return {
     dragging,
     dropHandlers: {
@@ -304,11 +308,14 @@ export function usePetLibraryTools({
         )}
         <button
           className="pet-icon-button"
-          aria-label={t('settings.petLibraryTools.importPet')}
+          aria-label={importPetLabel}
           disabled={blocked}
           onClick={() => file.current?.click()}
         >
-          <PetTransferIcon direction="import" />
+          <Icon name="import" />
+          <UiTooltip className="pet-toolbar-tooltip" aria-hidden="true">
+            {importPetLabel}
+          </UiTooltip>
         </button>
         <input
           hidden
@@ -323,11 +330,14 @@ export function usePetLibraryTools({
         />
         <button
           className="pet-icon-button"
-          aria-label={t('settings.petLibraryTools.importFolder')}
+          aria-label={importFolderLabel}
           disabled={blocked}
           onClick={() => folder.current?.click()}
         >
           <Icon name="folder" />
+          <UiTooltip className="pet-toolbar-tooltip" aria-hidden="true">
+            {importFolderLabel}
+          </UiTooltip>
         </button>
         <input
           hidden
@@ -345,11 +355,14 @@ export function usePetLibraryTools({
         {selected && selected.id !== state?.catalog?.defaultPetId && (
           <button
             className="pet-icon-button"
-            aria-label={t('settings.petLibraryTools.exportSelectedPet')}
+            aria-label={exportPetLabel}
             disabled={blocked || !selected || selected.status !== 'available'}
             onClick={() => void exportPet()}
           >
-            <PetTransferIcon direction="export" />
+            <Icon name="export" />
+            <UiTooltip className="pet-toolbar-tooltip" aria-hidden="true">
+              {exportPetLabel}
+            </UiTooltip>
           </button>
         )}
       </div>
@@ -366,7 +379,7 @@ export function usePetLibraryTools({
             className="pet-icon-button"
             type="button"
             aria-label={t('settings.petLibraryTools.resetTo100')}
-            title={t('settings.petLibraryTools.resetTo100')}
+            data-ui-tooltip={t('settings.petLibraryTools.resetTo100')}
             disabled={blocked || scaleValue === 100}
             onClick={() => void scale(100)}
           >
@@ -387,8 +400,8 @@ export function usePetLibraryTools({
         />
         <label className="pet-label-toggle">
           <span>{t('settings.petLibraryTools.automaticallyHideTheLabel')}</span>
-          <input
-            type="checkbox"
+          <UiSwitch
+            as="input"
             role="switch"
             checked={state?.labelAutoHide ?? false}
             disabled={blocked}

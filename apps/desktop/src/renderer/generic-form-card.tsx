@@ -1,4 +1,8 @@
 import { useRef, useState } from 'react';
+import { Button } from '@heroui/react/button';
+import { Input } from '@heroui/react/input';
+import { RadioGroup } from '@heroui/react/radio-group';
+import { TextArea } from '@heroui/react/textarea';
 import {
   genericFormSchema,
   genericFormTemplateId,
@@ -6,6 +10,7 @@ import {
   type ChatCard,
 } from '@hh/contracts';
 import { CardDateRange } from './card-date-range.js';
+import { CardChoice } from './card-choice.js';
 import { advanceCardTextField } from './card-keyboard.js';
 import { t } from './locale.js';
 
@@ -103,31 +108,44 @@ function FormFields({ card, submit, refresh, initial }: Props & { initial: Form 
               </p>
             )
           )}
-          {q.questionType === 'single' || q.questionType === 'multiple' ? (
+          {q.questionType === 'single' ? (
+            <RadioGroup
+              className="card-choices"
+              name={card.payload.cardId + '-' + index}
+              aria-label={q.title}
+              isDisabled={busy || Boolean(response)}
+              value={String(q.options?.findIndex((option) => option.value === q.value) ?? -1)}
+              onChange={(value) => {
+                const option = q.options?.[Number(value)];
+                if (option) edit(index, { value: option.value });
+              }}
+            >
+              {q.options?.map((option, i) => (
+                <CardChoice
+                  key={i}
+                  value={String(i)}
+                  label={option.label}
+                  disabled={option.disabled}
+                />
+              ))}
+            </RadioGroup>
+          ) : q.questionType === 'multiple' ? (
             <div className="card-choices">
               {q.options?.map((option, i) => (
-                <label key={i}>
-                  <input
-                    type={q.questionType === 'single' ? 'radio' : 'checkbox'}
-                    name={card.payload.cardId + '-' + index}
-                    checked={
-                      q.questionType === 'single'
-                        ? q.value === option.value
-                        : (q.values ?? []).includes(option.value)
-                    }
-                    disabled={option.disabled}
-                    onChange={(event) => {
-                      if (q.questionType === 'single') edit(index, { value: option.value });
-                      else
-                        edit(index, {
-                          values: event.target.checked
-                            ? [...(q.values ?? []), option.value]
-                            : (q.values ?? []).filter((v) => v !== option.value),
-                        });
-                    }}
-                  />
-                  <span>{option.label}</span>
-                </label>
+                <CardChoice
+                  key={i}
+                  name={card.payload.cardId + '-' + index}
+                  label={option.label}
+                  selected={(q.values ?? []).includes(option.value)}
+                  disabled={option.disabled || busy || Boolean(response)}
+                  onChange={(checked) =>
+                    edit(index, {
+                      values: checked
+                        ? [...(q.values ?? []), option.value]
+                        : (q.values ?? []).filter((value) => value !== option.value),
+                    })
+                  }
+                />
               ))}
             </div>
           ) : q.questionType === 'date' ? (
@@ -139,7 +157,9 @@ function FormFields({ card, submit, refresh, initial }: Props & { initial: Form 
             />
           ) : q.questionType === 'textarea' ? (
             <div className="card-long-answer">
-              <textarea
+              <TextArea
+                variant="secondary"
+                fullWidth
                 aria-label={q.title}
                 placeholder={q.placeholder}
                 value={q.value ?? ''}
@@ -150,7 +170,9 @@ function FormFields({ card, submit, refresh, initial }: Props & { initial: Form 
               </span>
             </div>
           ) : (
-            <input
+            <Input
+              variant="secondary"
+              fullWidth
               type="text"
               aria-label={q.title}
               placeholder={q.placeholder}
@@ -167,13 +189,19 @@ function FormFields({ card, submit, refresh, initial }: Props & { initial: Form 
       ) : (
         <footer>
           {initial.canSkip && !card.payload.interactionLock?.disallowSkip && (
-            <button type="button" disabled={busy} onClick={() => void send('skip')}>
+            <Button
+              type="button"
+              className="pill"
+              variant="secondary"
+              isDisabled={busy}
+              onPress={() => void send('skip')}
+            >
               {t('desktop.cards.skip')}
-            </button>
+            </Button>
           )}
-          <button type="submit" disabled={busy}>
+          <Button type="submit" className="pill primary" variant="primary" isDisabled={busy}>
             {busy ? t('desktop.questionnaire.submitting') : t('desktop.cards.submit')}
-          </button>
+          </Button>
         </footer>
       )}
       {unconfirmed && !response && <p role="alert">{t('desktop.cards.unconfirmed')}</p>}

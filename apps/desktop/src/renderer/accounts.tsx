@@ -1,3 +1,4 @@
+import { Input } from '@heroui/react/input';
 import { SetupProgress, WelcomeStory } from './setup-frame.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { useResultToast } from './result-toast.js';
@@ -19,7 +20,7 @@ import {
   type DesktopAccountStatus,
 } from './account-client.js';
 import { client } from './chat-client.js';
-import { Drawer, Icon } from './components.js';
+import { Drawer, Icon, IconButton } from './components.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { AccountAvatar, accountDisplayName, prepareAccountAvatar } from './account-avatar.js';
 import { PetAvatar as Avatar } from './pet-avatar.js';
@@ -303,7 +304,7 @@ export function AccountPanel({
         <button
           type="button"
           className="account-edit-name"
-          title={editLabel}
+          data-ui-tooltip={editLabel}
           aria-label={label + ' · ' + editLabel}
           disabled={busy || (editingName !== undefined && !editing)}
           hidden={editing}
@@ -366,7 +367,8 @@ export function AccountPanel({
                 if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault();
               }}
             >
-              <input
+              <Input
+                variant="secondary"
                 autoFocus
                 aria-label={t(
                   agent ? 'settings.accounts.newPaName' : 'settings.accounts.displayNickname',
@@ -382,25 +384,18 @@ export function AccountPanel({
                   setNameError('');
                 }}
               />
-              <button
-                className="icon-button"
+              <IconButton
+                icon="check"
+                label={saveLabel}
                 type="submit"
-                aria-label={saveLabel}
-                title={saveLabel}
                 disabled={!canSave}
-              >
-                <Icon name="check" />
-              </button>
-              <button
-                className="icon-button"
-                type="button"
-                aria-label={t('desktop.action.cancel')}
-                title={t('desktop.action.cancel')}
+              />
+              <IconButton
+                icon="close"
+                label={t('desktop.action.cancel')}
                 disabled={busy}
                 onClick={finishName}
-              >
-                <Icon name="close" />
-              </button>
+              />
             </form>
             {nameError && (
               <p className="runtime-error" role="alert">
@@ -492,7 +487,8 @@ export function AccountPanel({
   return (
     <Drawer
       title={t('settings.accounts.accountAndPa')}
-      className="account-settings-panel"
+      className="prd-dialog account-settings-panel"
+      focusTitleOnOpen
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -512,7 +508,7 @@ export function AccountPanel({
               disabled={busy}
               accept="image/png,image/jpeg,image/webp,image/gif"
               aria-label={t('settings.accounts.uploadAvatar')}
-              title={
+              data-ui-tooltip={
                 t('settings.accounts.uploadAvatar') + ' · ' + t('settings.accounts.avatarHint')
               }
               onChange={(event) => {
@@ -631,7 +627,8 @@ export function AccountPanel({
         >
           <label className="settings-form-field">
             {t('settings.accounts.newPaName')}
-            <input
+            <Input
+              variant="secondary"
               name="agentName"
               placeholder={t('settings.accounts.forExampleWorkAssistantOr')}
               required
@@ -675,7 +672,8 @@ export function AccountPanel({
           />
           <label className="settings-form-field">
             {t('settings.accounts.currentPassword')}
-            <input
+            <Input
+              variant="secondary"
               name="currentPassword"
               type="password"
               autoComplete="current-password"
@@ -691,7 +689,8 @@ export function AccountPanel({
           </label>
           <label className="settings-form-field">
             {t('settings.accounts.newPassword')}
-            <input
+            <Input
+              variant="secondary"
               name="newPassword"
               type="password"
               autoComplete="new-password"
@@ -708,7 +707,8 @@ export function AccountPanel({
           </label>
           <label className="settings-form-field">
             {t('settings.accounts.confirmNewPassword')}
-            <input
+            <Input
+              variant="secondary"
               name="confirmNewPassword"
               type="password"
               autoComplete="new-password"
@@ -777,7 +777,7 @@ export function AccountMenu({
         className="account-switch"
         ref={trigger}
         aria-label={t('settings.accounts.accountMenu') + ': ' + label}
-        title={label}
+        data-ui-tooltip={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls="account-dropdown"
@@ -796,7 +796,8 @@ export function AccountMenu({
           <div className="account-dropdown" data-overlay-surface>
             <div className="account-dropdown-card">
               <div className="account-dropdown-profile">
-                <strong>{label}</strong>
+                <AccountAvatar account={account} />
+                <strong data-ui-tooltip={label}>{label}</strong>
               </div>
               <div
                 className="account-dropdown-options"

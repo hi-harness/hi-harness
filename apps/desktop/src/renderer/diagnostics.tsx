@@ -6,6 +6,7 @@ import { IconButton, Drawer } from './components.js';
 import { desktopIdentity } from './account-client.js';
 import { client } from './chat-client.js';
 import { UiSelect } from './ui-select.js';
+import { DateInput } from './date-input.js';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const hours = Array.from({ length: 24 }, (_, n) => ({ value: pad(n), label: pad(n) }));
@@ -38,12 +39,12 @@ function TimeField({
     <fieldset className="diagnostics-time-field" disabled={disabled}>
       <legend>{label}</legend>
       <div className="diagnostics-time-controls">
-        <input
-          type="date"
+        <DateInput
           aria-label={t('settings.diagnostics.date', { label: label })}
           required
-          value={date}
-          onChange={(event) => onChange(`${event.target.value}T${time}`)}
+          disabled={disabled}
+          value={date ?? ''}
+          onValueChange={(next) => onChange(`${next}T${time}`)}
         />
         <UiSelect
           label={t('settings.diagnostics.hour')}

@@ -1,0 +1,239 @@
+/* 同一外壳与底部节奏用于真实 ChatView 和工作台 SceneGallery。 */
+.chat-view {
+  --chat-max-width: var(--hh-chat-content-width, 800px);
+  --hh-chat-column-inset: 0px;
+}
+@media (max-width: 900px) {
+  .chat-view:has(> .chat-messages-layout.has-turns) {
+    --hh-chat-column-inset: 16px;
+  }
+}
+.chat-view:has(> .chat-messages-layout.is-navigation-inset) {
+  --hh-chat-column-inset: 24px;
+}
+.chat-view > :is(.chat-messages-layout, .composer-dock) {
+  justify-self: center;
+  width: 100%;
+  max-width: var(--hh-chat-content-width, 800px);
+  min-width: 0;
+}
+.chat-view > .chat-messages-layout {
+  padding-inline: var(--hh-chat-column-inset) 0;
+}
+.chat-view .chat-messages-viewport > .messages {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 0;
+}
+/* 底座实际覆盖到列底部；同一导航预留用于消息和输入框，避免边缘错位。 */
+.chat-view > .composer-dock {
+  position: relative;
+  padding: calc(var(--spacing) * 3) 0 max(calc(var(--spacing) * 3), env(safe-area-inset-bottom, 0px)) var(--hh-chat-column-inset);
+  background: var(--app);
+  pointer-events: auto;
+}
+/* 上缘渐隐消息，输入框与底部安全区域继续完全遮挡。 */
+.chat-view > .composer-dock::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 100%;
+  height: calc(var(--spacing) * 10);
+  background: linear-gradient(to bottom, transparent, var(--app));
+  pointer-events: none;
+}
+.wb-chat-fragment {
+  width: 100%;
+  max-width: var(--hh-chat-content-width, 800px);
+  margin-inline: auto;
+}
+.composer {
+  --composer-toolbar-font-size: calc(var(--hh-font-size-base) - 1px);
+  --composer-toolbar-icon-size: calc(var(--hh-icon-size) * 0.875);
+  --composer-toolbar-gap: calc(var(--spacing) * 0.5);
+  --composer-input-min-height: var(--hh-button-height-lg);
+  min-width: 0;
+  padding: 14px 10px 8px;
+  border: var(--hh-card-border-width) solid var(--field-border);
+  border-radius: var(--hh-card-radius);
+  background: var(--field-background);
+  box-shadow: var(--hh-composer-shadow, 0 2px 6px var(--shadow-soft), 0 8px 24px -12px var(--shadow-deep));
+}
+.composer .composer-input-row {
+  min-width: 0;
+  min-height: var(--composer-input-min-height);
+  padding-inline: var(--spacing);
+  gap: calc(var(--spacing) * 2);
+}
+.composer :is(textarea, .reference-composer) {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--composer-input-min-height);
+  max-height: 160px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--field-foreground);
+  box-shadow: none;
+  font-size: var(--hh-font-size-base);
+  line-height: 1.5;
+}
+.composer :is(.composer-settings, .wb-composer-footer) {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: var(--hh-button-height-sm);
+  margin-top: calc(var(--spacing) * 1.5);
+  gap: var(--spacing) var(--composer-toolbar-gap);
+  font-size: var(--composer-toolbar-font-size);
+}
+.composer-primary-actions > :is(.composer-execution, .composer-model) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+.composer-primary-actions .ui-select {
+  width: auto;
+  max-width: 100%;
+}
+.composer .composer-execution {
+  border-radius: var(--hh-control-radius);
+  background: transparent;
+}
+.composer-execution > .composer-model {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+}
+.composer :is(.composer-settings, .wb-composer-footer) .ui-select {
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--hh-button-height-sm);
+  padding: var(--spacing) calc(var(--spacing) * 1.5);
+  gap: var(--spacing);
+  border: 0;
+  border-radius: var(--hh-control-radius);
+  background: transparent;
+  color: var(--muted);
+  box-shadow: none;
+  font-size: inherit;
+  line-height: 1.5;
+}
+.composer :is(.composer-settings, .wb-composer-footer) .ui-select > .ui-select-value {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.composer :is(.composer-settings, .wb-composer-footer) .ui-select:focus-visible {
+  box-shadow: var(--hh-focus-ring);
+}
+.composer .composer-add,
+.composer .permission-trigger {
+  flex: none;
+  justify-content: center;
+  width: var(--hh-button-height-sm);
+  height: var(--hh-button-height-sm);
+  padding: 0;
+  border-radius: var(--hh-control-radius);
+}
+.composer :is(.composer-add, .permission-trigger):not(.danger) {
+  color: var(--ink);
+}
+.composer :is(.composer-add, .permission-trigger) > svg {
+  width: var(--hh-icon-size);
+  height: var(--hh-icon-size);
+}
+.composer :is(.model-picker-trigger, .send, .stop-execution) > :is(svg, .model-picker-icon) {
+  width: var(--composer-toolbar-icon-size);
+  height: var(--composer-toolbar-icon-size);
+}
+/* 安全入口在加号后；浮层按整条工具栏限宽，避免沿用旧右侧锚点。 */
+.composer .permission-menu {
+  flex: none;
+}
+.composer .permission-list {
+  right: auto;
+  left: calc(var(--hh-button-height-sm) + var(--composer-toolbar-gap));
+  width: min(320px, calc(100% - var(--hh-button-height-sm) - var(--composer-toolbar-gap)));
+  max-width: calc(100vw - var(--spacing) * 6);
+}
+.composer .attachment-drafts {
+  padding: 0;
+  margin-bottom: calc(var(--spacing) * 3);
+  gap: calc(var(--spacing) * 2);
+}
+.composer-primary-actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+  gap: calc(var(--spacing) * 2);
+}
+.composer-primary-actions > .pill {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--hh-button-height-sm);
+  padding-block: var(--spacing);
+  font-size: inherit;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* 四周各留 2px，默认呈现 28px 的按钮色块，并保留 32px 点击区。 */
+.composer button.icon-button:is(.send, .stop-execution) {
+  flex: none;
+  width: var(--hh-button-height-sm);
+  height: var(--hh-button-height-sm);
+  padding: 0;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+.composer button.send:not(.stop-execution) {
+  border-radius: 50%;
+  background-color: var(--hh-primary-background);
+  color: var(--hh-primary-foreground);
+  box-shadow: inset 0 0 0 1px var(--hh-primary-border);
+}
+.composer button.send:not(.stop-execution):disabled {
+  background-color: var(--hh-composer-disabled-background);
+  background-image: none;
+  color: var(--muted);
+  box-shadow: none;
+  opacity: 1;
+  cursor: var(--cursor-disabled);
+}
+.composer button.send:not(.stop-execution):focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--hh-primary-border), var(--hh-focus-ring);
+}
+
+/* 消息正文共用行高；代码和表格维持已有1.6密度及其原有内距。 */
+:is(.chat-view, .wb-chat-fragment) .bubble {
+  line-height: var(--hh-message-line-height, 1.6);
+}
+:is(.chat-view, .wb-chat-fragment) .bubble .message-markdown,
+:is(.chat-view, .wb-chat-fragment) .bubble .message-markdown :is(p, li) {
+  line-height: inherit;
+}
+:is(.chat-view, .wb-chat-fragment) .bubble .message-markdown > p:not(:first-child) {
+  margin-block-start: calc(var(--spacing) * 2);
+}
+:is(.chat-view, .wb-chat-fragment) .bubble .message-markdown > p:not(:last-child) {
+  margin-block-end: calc(var(--spacing) * 2);
+}
+:is(.chat-view, .wb-chat-fragment) .bubble .message-markdown li + li {
+  margin-top: var(--spacing);
+}
+:is(.chat-view, .wb-chat-fragment) .bubble .message-markdown :is(pre, .markdown-table) {
+  line-height: 1.6;
+}

@@ -1,3 +1,4 @@
+import { TextArea } from '@heroui/react/textarea';
 import { localizePluginDisplay } from '@hh/plugin-sdk/browser';
 import { desktopLanguage, t } from './locale.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
@@ -222,7 +223,8 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                     >
                       <label className="settings-form-field">
                         {t('plugins.configLabel')}
-                        <textarea
+                        <TextArea
+                          variant="secondary"
                           className="plugin-config-input"
                           value={draft}
                           onChange={(event) => {

@@ -10,6 +10,7 @@ import { petBridge, readPetState, type PetState } from './pet-client.js';
 import { PetFrame } from './pet-sprite.js';
 import { PetPreview } from './pet-preview.js';
 import { usePetLibraryTools } from './pet-library-tools.js';
+import { UiSwitch } from './ui-switch.js';
 
 export function PetsPanel() {
   const [state, setState] = useState<PetState>();
@@ -196,7 +197,7 @@ export function PetsPanel() {
                   <button
                     type="button"
                     className="pet-icon-button pet-card-delete"
-                    title={t('settings.pets.deletePet')}
+                    data-ui-tooltip={t('settings.pets.deletePet')}
                     aria-label={t('settings.pets.deleteNamedPet', { pet: petText(item).name })}
                     disabled={library.blocked}
                     onClick={() => library.requestDelete(item)}
@@ -214,7 +215,7 @@ export function PetsPanel() {
               <h3>{selectedText.name}</h3>
               <span>v{selected.version}</span>
             </div>
-            <p className="pet-description" title={selectedText.description}>
+            <p className="pet-description" data-ui-tooltip={selectedText.description}>
               {selectedText.description}
             </p>
             {selected.status === 'available' && selected.definition ? (
@@ -326,8 +327,8 @@ function PetVisibilityControl({
     <div className="pet-visibility">
       <label className="pet-label-toggle">
         <span>{t('settings.pets.showDesktopPet')}</span>
-        <input
-          type="checkbox"
+        <UiSwitch
+          as="input"
           role="switch"
           checked={visible ?? false}
           disabled={visible === undefined || saving}

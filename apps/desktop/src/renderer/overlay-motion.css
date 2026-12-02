@@ -8,18 +8,16 @@ dialog[open],
   animation: overlay-enter 200ms cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 dialog[open] {
-  border-radius: 16px;
+  border-radius: var(--hh-overlay-radius);
 }
 dialog[open]::backdrop,
 .run-scrim,
 .run-scrim:hover {
-  background: rgb(28 30 34 / 20%);
-  -webkit-backdrop-filter: blur(10px);
-  backdrop-filter: blur(10px);
+  background: var(--hh-backdrop);
   animation: overlay-backdrop-enter 200ms ease-out;
 }
 .run-modal-layer > .run-modal {
-  border-radius: 16px;
+  border-radius: var(--hh-overlay-radius);
 }
 dialog[data-overlay-closing],
 .settings-subpage[data-overlay-closing],
@@ -32,12 +30,9 @@ dialog[data-overlay-closing]::backdrop,
 .run-modal-layer[data-overlay-closing] > .run-scrim {
   animation: overlay-backdrop-exit 180ms ease-in forwards;
 }
-.ui-select-menu,
-.card-date-editor {
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--white) 88%, transparent);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+.ui-select-menu {
+  border-radius: var(--hh-menu-radius);
+  background: var(--overlay);
 }
 :is(.ui-select-menu, .card-date-editor)[data-state='open'] {
   animation: overlay-enter 160ms ease-out;
@@ -46,10 +41,24 @@ dialog[data-overlay-closing]::backdrop,
   animation: overlay-exit 140ms ease-in;
 }
 .account-dropdown-card {
-  border-radius: 12px;
-  background: color-mix(in srgb, var(--white) 88%, transparent);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  border-radius: var(--hh-menu-radius);
+  background: var(--overlay);
+}
+/* 菜单/选择器浮层共用弹窗细描边，不给内部字段和选项重复加边。 */
+:is(
+  .ui-select-menu,
+  .account-dropdown-card,
+  .model-picker-panel,
+  .sidechat-create-menu,
+  .session-pin-menu,
+  .goal-action-list,
+  .permission-list,
+  .inspiration-popover,
+  .message-context-menu,
+  .artifact-menu,
+  .chat-reference-menu
+) {
+  border: var(--hh-overlay-border-width) solid var(--border);
 }
 @keyframes overlay-enter {
   from {
@@ -74,25 +83,17 @@ dialog[data-overlay-closing]::backdrop,
 @keyframes overlay-backdrop-enter {
   from {
     opacity: 0;
-    -webkit-backdrop-filter: blur(0);
-    backdrop-filter: blur(0);
   }
   to {
     opacity: 1;
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
   }
 }
 @keyframes overlay-backdrop-exit {
   from {
     opacity: 1;
-    -webkit-backdrop-filter: blur(10px);
-    backdrop-filter: blur(10px);
   }
   to {
     opacity: 0;
-    -webkit-backdrop-filter: blur(0);
-    backdrop-filter: blur(0);
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -114,8 +115,6 @@ dialog[data-overlay-closing]::backdrop,
   .artifact-menu,
   .chat-reference-menu
 ) {
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--white) 88%, transparent);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
+  border-radius: var(--hh-menu-radius);
+  background: var(--overlay);
 }

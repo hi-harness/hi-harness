@@ -1,5 +1,6 @@
 import * as Popover from '@radix-ui/react-popover';
 import { useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import { UiTooltip } from './ui-tooltip.js';
 
 type HoverPopoverProps = {
   open: boolean;
@@ -166,7 +167,9 @@ export function HoverPopover(props: HoverPopoverProps) {
             items[next]?.focus();
           }}
         >
-          {props.kind === 'menu' ? props.children(dismiss) : props.children}
+          {props.kind === 'menu' ? props.children(dismiss) : (
+            <UiTooltip as="div" wrap>{props.children}</UiTooltip>
+          )}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Input } from '@heroui/react/input';
 import { client } from './chat-client.js';
 import { t } from './locale.js';
 import { UiSelect } from './ui-select.js';
@@ -47,7 +48,8 @@ export function OllamaDecisionFields({
     <>
       <label className="settings-form-field">
         {t('settings.ollama.address')}
-        <input
+        <Input
+          variant="secondary"
           type="url"
           required
           value={endpoint}

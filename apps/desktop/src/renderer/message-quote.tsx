@@ -8,6 +8,7 @@ import { desktopIdentity } from './account-client.js';
 import { attachmentRequest, attachmentSummary } from './attachments.js';
 import { messageTime } from './message-time.js';
 import { EventReference } from './event-reference.js';
+import { UiTooltip } from './ui-tooltip.js';
 import './message-quote.css';
 
 export function QuoteBlock({
@@ -55,7 +56,7 @@ export function QuoteBlock({
           type="button"
           className="quote-icon-button"
           aria-label={t('desktop.quotes.remove')}
-          title={t('desktop.quotes.remove')}
+          data-ui-tooltip={t('desktop.quotes.remove')}
           onClick={onRemove}
         >
           <Icon name="close" />
@@ -107,7 +108,7 @@ export function QuoteBlock({
             className="message-quote-expand"
             aria-expanded={expanded}
             aria-label={expanded ? t('desktop.quotes.collapse') : t('desktop.quotes.expand')}
-            title={expanded ? t('desktop.quotes.collapse') : t('desktop.quotes.expand')}
+            data-ui-tooltip={expanded ? t('desktop.quotes.collapse') : t('desktop.quotes.expand')}
           >
             <Icon name="chevron" />
           </button>
@@ -142,26 +143,50 @@ export function QuotableMessage({
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
+    keyboard: boolean;
     image?: { path: string; messageImage: boolean } | undefined;
     file?: string | undefined;
   }>();
   const [fileError, setFileError] = useState('');
   const contextMenu = useRef<HTMLDivElement>(null);
+  const menuOrigin = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!menu) return;
-    contextMenu.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    const items = () => Array.from(
+      contextMenu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [],
+    );
+    if (menu.keyboard) items()[0]?.focus({ preventScroll: true });
     const dismiss = (event: Event) => {
       if (!contextMenu.current?.contains(event.target as Node)) setMenu(undefined);
     };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenu(undefined);
+    const keyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        if (contextMenu.current?.contains(document.activeElement)) {
+          menuOrigin.current?.focus({ preventScroll: true });
+        }
+        setMenu(undefined);
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      const buttons = items();
+      if (!buttons.length) return;
+      const current = buttons.findIndex((button) => button === document.activeElement);
+      const positions = {
+        Home: 0,
+        End: buttons.length - 1,
+        ArrowDown: (current + 1) % buttons.length,
+        ArrowUp: current <= 0 ? buttons.length - 1 : current - 1,
+      } as const;
+      event.preventDefault();
+      buttons[positions[event.key as keyof typeof positions]]?.focus({ preventScroll: true });
     };
     document.addEventListener('pointerdown', dismiss);
-    document.addEventListener('keydown', escape);
+    document.addEventListener('keydown', keyDown);
     window.addEventListener('scroll', dismiss, true);
     return () => {
       document.removeEventListener('pointerdown', dismiss);
-      document.removeEventListener('keydown', escape);
+      document.removeEventListener('keydown', keyDown);
       window.removeEventListener('scroll', dismiss, true);
     };
   }, [menu]);
@@ -217,32 +242,41 @@ export function QuotableMessage({
     if (current && body.current?.contains(current.anchorNode)) current.removeAllRanges();
     onQuote(input);
   }
+  function openContextMenu(target: Element, x: number, y: number, keyboard: boolean) {
+    const image = target.closest<HTMLElement>('[data-image-path]');
+    const file = target.closest<HTMLElement>('[data-file-path]')?.dataset.filePath;
+    menuOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setFileError('');
+    setMenu({
+      x: Math.min(x, window.innerWidth - 180),
+      y: Math.max(8, Math.min(y, window.innerHeight - (file ? 240 : image ? 190 : 150))),
+      keyboard,
+      image: image?.dataset.imagePath
+        ? { path: image.dataset.imagePath, messageImage: image.dataset.messageImage === 'true' }
+        : undefined,
+      file,
+    });
+  }
   return (
-    <div className="quotable-message">
+    <div
+      className="quotable-message"
+      onKeyDown={(event) => {
+        if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
+        const target = event.target;
+        if (!enabled || !(target instanceof Element) || contextMenu.current?.contains(target)) return;
+        event.preventDefault();
+        const rect = target.getBoundingClientRect();
+        openContextMenu(target, rect.left, rect.bottom, true);
+      }}
+    >
       {message.quote && <QuoteBlock quote={message.quote} agentName={agentName} onJump={onJump} />}
       <div
         ref={body}
         onContextMenu={(event) => {
           if (!enabled) return;
           event.preventDefault();
-          const image = (event.target as HTMLElement).closest<HTMLElement>('[data-image-path]');
-          const file = (event.target as HTMLElement).closest<HTMLElement>('[data-file-path]')
-            ?.dataset.filePath;
-          setFileError('');
-          setMenu({
-            x: Math.min(event.clientX, window.innerWidth - 180),
-            y: Math.max(
-              8,
-              Math.min(event.clientY, window.innerHeight - (file ? 240 : image ? 190 : 150)),
-            ),
-            image: image?.dataset.imagePath
-              ? {
-                  path: image.dataset.imagePath,
-                  messageImage: image.dataset.messageImage === 'true',
-                }
-              : undefined,
-            file,
-          });
+          const target = event.target instanceof Element ? event.target : event.currentTarget;
+          openContextMenu(target, event.clientX, event.clientY, false);
         }}
         className="quotable-message-body"
         onMouseUp={() => {
@@ -279,7 +313,7 @@ export function QuotableMessage({
           <time
             className="message-action-time"
             dateTime={message.createdAt}
-            title={new Date(message.createdAt).toLocaleString('zh-CN', { hourCycle: 'h23' })}
+            data-ui-tooltip={new Date(message.createdAt).toLocaleString('zh-CN', { hourCycle: 'h23' })}
           >
             {messageTime(message.createdAt)}
           </time>
@@ -290,9 +324,9 @@ export function QuotableMessage({
             onClick={() => quote({ mode: 'message', messageId: message.id })}
           >
             <Icon name="reply" />
-            <span className="tooltip" aria-hidden="true">
+            <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
               {quoteLabel}
-            </span>
+            </UiTooltip>
           </button>
           <button
             type="button"
@@ -303,9 +337,9 @@ export function QuotableMessage({
             <Icon
               name={copyState === 'copied' ? 'check' : copyState === 'failed' ? 'close' : 'copy'}
             />
-            <span className="tooltip" aria-hidden="true">
+            <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
               {copyLabel}
-            </span>
+            </UiTooltip>
           </button>
         </div>
       )}
@@ -420,7 +454,7 @@ export function QuotableMessage({
           type="button"
           className="quote-selection-action quote-icon-button"
           aria-label={t('desktop.quotes.quoteSelection')}
-          title={t('desktop.quotes.quoteSelection')}
+          data-ui-tooltip={t('desktop.quotes.quoteSelection')}
           style={{ left: selection.x, top: selection.y }}
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => quote({ mode: 'selection', messageId: message.id, text: selection.text })}

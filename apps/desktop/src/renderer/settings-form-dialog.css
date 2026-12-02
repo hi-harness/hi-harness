@@ -5,8 +5,8 @@ dialog.settings-form-dialog {
   padding: 0;
   border: 1px solid var(--line);
   border-radius: 16px;
-  color: var(--ink);
-  background: var(--white);
+  color: var(--overlay-foreground);
+  background: var(--overlay);
   box-shadow: 0 16px 56px rgb(0 0 0 / 16%);
   overflow: hidden;
 }
@@ -34,20 +34,6 @@ dialog.settings-form-dialog {
   font-weight: 600;
   line-height: 1.35;
 }
-.settings-form-heading .icon-button {
-  flex: none;
-  width: 28px;
-  height: 28px;
-  min-height: 0;
-  padding: 5px;
-  border-radius: 50%;
-  background: var(--subtle);
-  color: var(--muted);
-}
-.settings-form-heading .icon-button:hover {
-  color: var(--ink);
-  background: var(--hover);
-}
 .settings-form-body {
   display: grid;
   align-content: start;
@@ -56,6 +42,9 @@ dialog.settings-form-dialog {
   padding: 4px 22px 18px;
   overflow: auto;
   overscroll-behavior: contain;
+}
+.settings-form-body:has(+ .settings-form-actions) {
+  padding-block-end: 0;
 }
 .settings-form-body p {
   margin: 0;
@@ -71,8 +60,11 @@ dialog.settings-form-dialog {
 }
 .settings-form-body
   :is(
-    input:not([type='checkbox'], [type='radio'], [type='hidden']),
-    textarea,
+    input:not(
+      [type='checkbox'], [type='radio'], [type='hidden'], [hidden],
+      .input, .search-field__input, .input-group__input, .hh-date-input-value, [data-hh-date-proxy]
+    ),
+    textarea:not(.textarea),
     select,
     .ui-select-field-trigger
   ) {
@@ -82,24 +74,27 @@ dialog.settings-form-dialog {
   padding: 7px 10px;
   border: 1px solid var(--request-border);
   border-radius: 8px;
-  background: var(--white);
+  background: var(--field-background);
   color: var(--ink);
   font: inherit;
   font-weight: 400;
 }
 .settings-form-body
   :is(
-    input:not([type='checkbox'], [type='radio']),
-    textarea,
+    input:not(
+      [type='checkbox'], [type='radio'], [type='hidden'], [hidden],
+      .input, .search-field__input, .input-group__input, .hh-date-input-value, [data-hh-date-proxy]
+    ),
+    textarea:not(.textarea),
     select,
     .ui-select-field-trigger
   ):focus {
   border-color: var(--muted);
   outline: none;
 }
-.settings-form-dialog
+.settings-form-body
   :is(
-    button:not(.ui-select-field-trigger),
+    button:not(.ui-select-field-trigger, .checkbox__content, .search-field__clear-button, .select__trigger),
     input[type='checkbox'],
     input[type='radio']
   ):focus-visible {
@@ -110,33 +105,10 @@ dialog.settings-form-dialog {
   color: #af3733;
 }
 .settings-form-actions {
+  align-items: stretch;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-.settings-form-actions > button {
-  min-height: 32px;
-  padding: 6px 14px;
-  border: 0;
-  border-radius: 8px;
-  background: var(--subtle);
-  color: var(--ink);
-  font-size: 13px;
-  font-weight: 500;
-}
-.settings-form-actions > button:hover:not(:disabled) {
-  background: var(--hover);
-}
-.settings-form-actions > button[type='submit'] {
-  color: var(--white);
-  background: var(--blue);
-}
-.settings-form-actions > button[type='submit']:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--blue) 88%, black);
-}
-.settings-form-actions > button:disabled {
-  opacity: 0.48;
-  cursor: default;
+  padding-block: var(--hh-space-6);
 }
 
 .settings-key-heading {

@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
+import './vendor/heroui-3.2.8.min.css';
 import { reportRendererError } from './monitoring.js';
-import { hhColors } from '@hh/design-tokens';
+import { initializeDesktopColorMode, isWorkbenchPagePreview } from './desktop-color-mode.js';
+import { applyWorkbenchMode, readWorkbenchMode } from './style-workbench-mode.js';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
@@ -8,22 +10,53 @@ import { DeveloperToolsWindow } from './developer-tools.js';
 import { InstalledSetupView } from './installed-setup.js';
 import { desktopLanguage } from './locale.js';
 import { PetProvider } from './pet-avatar.js';
+import { UiTooltipLayer } from './ui-tooltip-layer.js';
 import './styles.css';
 import './pets.css';
 import './ui-refinement.css';
+import './native-controls.css';
 import './overlay-motion.css';
+import './date-controls.css';
+import './field-variants.css';
+import './responsive-controls.css';
+import './dialog-layout.css';
+import './ui-switch.css';
+import './card-tabs.css';
+import './ideas.css';
+import './composer-refinement.css';
+import './app-canvas.css';
+import './assistant-presentation.css';
+import './hover-states.css';
+import './settings-surfaces.css';
+import './selection-typography.css';
+import './menu-spacing.css';
+import './native-titlebar.js';
+import './nonchat-layout.css';
 
-for (const [name, value] of Object.entries(hhColors))
-  document.documentElement.style.setProperty(`--${name}`, value);
+if (import.meta.env.DEV && (location.hash === '#ui-workbench' || isWorkbenchPagePreview())) {
+  applyWorkbenchMode(readWorkbenchMode());
+} else {
+  initializeDesktopColorMode();
+}
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Desktop root element is missing');
 desktopLanguage();
 const desktopRoot = createRoot(root, { onUncaughtError: (error) => reportRendererError(error) });
-if (location.hash === '#developer-tools' && window.webkit?.messageHandlers?.hh) {
+if (import.meta.env.DEV && location.hash === '#ui-workbench') {
+  void import('./style-workbench.js').then(({ StyleWorkbench }) => {
+    desktopRoot.render(
+      <StrictMode>
+        <StyleWorkbench />
+        <UiTooltipLayer />
+      </StrictMode>,
+    );
+  });
+} else if (location.hash === '#developer-tools' && window.webkit?.messageHandlers?.hh) {
   desktopRoot.render(
     <StrictMode>
       <DeveloperToolsWindow />
+      <UiTooltipLayer />
     </StrictMode>,
   );
 } else if (import.meta.env.DEV && import.meta.env.VITE_HH_QUESTION_PREVIEW === '1') {
@@ -31,6 +64,7 @@ if (location.hash === '#developer-tools' && window.webkit?.messageHandlers?.hh) 
     desktopRoot.render(
       <StrictMode>
         <UserQuestionPreview />
+        <UiTooltipLayer />
       </StrictMode>,
     );
   });
@@ -40,6 +74,7 @@ if (location.hash === '#developer-tools' && window.webkit?.messageHandlers?.hh) 
       <PetProvider>
         {['#setup', '#setup-settings'].includes(location.hash) ? <InstalledSetupView /> : <App />}
       </PetProvider>
+      <UiTooltipLayer />
     </StrictMode>,
   );
 }
