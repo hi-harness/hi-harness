@@ -22,51 +22,19 @@ class StoreTests(unittest.TestCase):
                     ("tenant", "one", "NEVER_PASSWORD"),
                 )
                 for owner in ["one", "two"]:
-                    state = {
-                        "conversations": [
-                            {
-                                "conversationId": "same-id",
-                                "title": owner,
-                                "purpose": "goal" if owner == "two" else "main",
-                            }
-                        ],
-                        "messages": [{"text": "NEVER_MESSAGE"}],
+                    view = {
+                        "conversationId": "same-id",
+                        "title": "Updated main" if owner == "one" else owner,
+                        "purpose": "goal" if owner == "two" else "main",
                     }
                     db.execute(
                         "INSERT INTO records VALUES(?,?,?,?,?,?)",
-                        (
-                            "tenant",
-                            owner,
-                            "default",
-                            "conversation_state_v1",
-                            "main",
-                            json.dumps(state),
-                        ),
+                        ("tenant", owner, "default", "conversation-views", "same-id", json.dumps(view)),
                     )
-                    if owner == "one":
-                        db.execute(
-                            "INSERT INTO records VALUES(?,?,?,?,?,?)",
-                            (
-                                "tenant",
-                                owner,
-                                "default",
-                                "conversation-control",
-                                "main",
-                                "{}",
-                            ),
-                        )
-                        view = {**state["conversations"][0], "title": "Updated main"}
-                        db.execute(
-                            "INSERT INTO records VALUES(?,?,?,?,?,?)",
-                            (
-                                "tenant",
-                                owner,
-                                "default",
-                                "conversation-views",
-                                "same-id",
-                                json.dumps(view),
-                            ),
-                        )
+                    db.execute(
+                        "INSERT INTO records VALUES(?,?,?,?,?,?)",
+                        ("tenant", owner, "default", "conversation-messages", "message", '{"text":"NEVER_MESSAGE"}'),
+                    )
                     sessions = [
                         {
                             "sessionId": owner,

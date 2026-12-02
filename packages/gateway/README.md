@@ -4,8 +4,6 @@
 
 成功登录或恢复已验证的桌面账号会话后，通知 Runtime Service 后台预热当前 PA 的技能目录。登录、会话响应和鉴权不等待预热。
 
-`GET /v1/conversations/storage-version` 返回当前账号与助手的实际会话存储版本。`POST` 同路径提交 `{"version":"old"}` 或 `{"version":"new"}` 可手动切换，`{"version":"auto"}` 自动升级并尊重该助手手动保留旧版的选择。响应中的 `version` 始终为实际的 `old` 或 `new`。两条路由共用会话的账号鉴权。
-
 `POST /v1/conversations/:id/artifacts` 在账号与 PA 鉴权后委托 Conversations 批量保存产物，返回 HTTP 200 和按顺序回填 id 的数组。沿用 JSON 128 KiB 上限、错误格式及请求排空；不接受原生工具专用凭据。字段和追加语义见[会话产物上报](../../docs/api/conversation-artifacts.md)。
 
 `GET /v1/pets?petApiVersion=1` 和按版本/digest 定位的 Pet 素材接口使用普通账号鉴权，拒绝 Runtime extension 凭据；Pet 端口由 Runtime 合并发行目录与账号导入目录后注入。资源响应为 `no-store` / `nosniff`，不暴露模块或文件系统路径。

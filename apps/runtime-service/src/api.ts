@@ -39,9 +39,7 @@ export interface ExecutionFactoryInput {
   storage: StorageService;
 }
 export interface RuntimeServiceDependencies {
-  /** Desktop runs optional event index DDL in the visible post-ready upgrade stage. */
   backgroundSubagentRecovery?: boolean;
-  deferEventQueueIndexes?: boolean;
   embeddingTransport?: import('@hh/memory').EmbeddingTransport;
   embeddingSettings?: import('@hh/gateway').GatewayServices['embeddingSettings'];
   resolvePetArchive?: import('@hh/gateway').GatewayDependencies['resolvePetArchive'];
@@ -225,7 +223,6 @@ export interface HhConfigFile {
   startup?: {
     manageEmbedding?: boolean;
     backgroundSubagentRecovery?: boolean;
-    deferEventQueueIndexes?: boolean;
     ignoreUnknownIngestionChannels?: boolean;
   };
   logLevel?: LogThreshold;

@@ -116,3 +116,18 @@ test('persisted receipts are not drained under a different principal or account'
   await f.bridge.resume(context);
   assert.equal((await f.queue.snapshot(context)).turns.length, 1);
 });
+
+test('a child receipt without a current parent stays untouched when recovery resumes', async (t) => {
+  const f = await fixture(t);
+  await f.bridge.observe(context, { ...f.activity, conversationId: 'missing-parent' });
+  const read = t.mock.method(f.options.runtimes, 'readSubagentResult');
+  const errors = t.mock.method(f.options, 'onError');
+  const receipts = () =>
+    f.storage.transaction(context, (tx) => tx.list('runtime-subagent-results', { limit: 100 }));
+  const before = await receipts();
+  await f.bridge.resume(context);
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(errors.mock.callCount(), 0);
+  assert.equal(f.bridge.isIdle(), true);
+  assert.deepEqual(await receipts(), before);
+});

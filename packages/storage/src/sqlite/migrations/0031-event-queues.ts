@@ -1,4 +1,4 @@
-export const eventQueueIndexes = [
+const eventQueueIndexes = [
   {
     name: 'records_inbox_target_time',
     sql: `CREATE INDEX IF NOT EXISTS records_inbox_target_time ON records (

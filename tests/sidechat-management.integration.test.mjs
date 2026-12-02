@@ -45,7 +45,6 @@ async function fixture(t, { models, readHistorySession, defaultModel } = {}) {
   };
   const options = { storage, runtimes, defaultModel };
   let bundle = createRuntimeConversationService(options);
-  await bundle.conversations.setStorageVersion(owner, 'new');
   t.after(async () => {
     await bundle.close();
     await storage.close();

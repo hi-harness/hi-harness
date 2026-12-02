@@ -4,9 +4,7 @@ import type {
   JsonValue,
   MessageContent,
   MessageView,
-  ChatSnapshot,
   ConversationHistoryQuery,
-  ConversationRunDetail,
 } from '@hh/contracts';
 import type { RRegex } from 'rregex';
 import {
@@ -119,7 +117,6 @@ async function read<T>(request: HistoryRead): Promise<T> {
 type Cursor = {
   day: number;
   row: number;
-  offset: number;
   run: string;
   message: number;
   block: number;
@@ -129,7 +126,6 @@ type Cursor = {
 const initial: Cursor = {
   day: 0,
   row: 0,
-  offset: 0,
   run: '',
   message: 0,
   block: 0,
@@ -171,11 +167,10 @@ function resume(): Cursor {
     typeof c.run !== 'string' ||
     c.run.length > 512 ||
     typeof c.done !== 'boolean' ||
-    ![c.offset, c.message, c.block, c.seq].every(Number.isSafeInteger) ||
+    ![c.message, c.block, c.seq].every(Number.isSafeInteger) ||
     !Number.isFinite(c.day) ||
     !Number.isSafeInteger(c.row) ||
     c.row < 0 ||
-    c.offset < 0 ||
     c.message < 0 ||
     c.block < 0 ||
     c.seq < -1
@@ -184,17 +179,9 @@ function resume(): Cursor {
   return c;
 }
 
-type Aggregate = {
-  version: number;
-  conversations?: { conversationId: string }[];
-  messages?: MessageView[];
-  runIndex?: Record<string, string>;
-  runtimeRuns?: Record<string, ConversationRunDetail>;
-};
 async function search() {
   const hits: Hit[] = [];
-  const initialCursor = resume();
-  let pos = { ...initialCursor },
+  let pos = resume(),
     scannedBytes = 0,
     scannedRecords = 0,
     scannedRuns = 0;
@@ -204,7 +191,6 @@ async function search() {
     changed = false,
     reason = '';
   let skippedCount = 0;
-  let legacySequenceGap = false;
   const skipped: { collection: string; id: string; bytes: number }[] = [];
   let firstAt = '',
     lastAt = '',
@@ -283,92 +269,14 @@ async function search() {
     ]);
     if (found) hits.push(found);
   }
-  let aggregate: Aggregate | undefined;
   async function scan() {
-    let snapshot: ChatSnapshot | undefined;
-    let aggregateLoaded = false;
-    async function loadAggregate() {
-      if (!aggregateLoaded) {
-        aggregateLoaded = true;
-        aggregate = await source('conversation_state_v1', 'main');
-        if (aggregate && ![1, 2, 3].includes(aggregate.version)) {
-          incomplete = true;
-          aggregate = undefined;
-        }
-      }
-      return aggregate;
-    }
-    async function visible(id: string) {
-      if (aggregate) return aggregate.conversations?.some((c) => c.conversationId === id);
-      if (await read<boolean>({ op: 'view', id })) return true;
-      if (q.runId && (await source('conversation-run-index', q.runId)) === id) return true;
-      if (await loadAggregate())
-        return aggregate!.conversations?.some((c) => c.conversationId === id);
-      if (more || incomplete) return false;
-      const old = await source('conversations', id);
-      if (old && old.principalId === principal && old.snapshot?.conversationId === id) {
-        snapshot = old.snapshot;
-        return true;
-      }
-      return false;
-    }
-    if (!q.runId) {
-      await loadAggregate();
-      if (more || incomplete) return;
-      if (q.conversationId && !(await visible(q.conversationId))) {
-        if (incomplete || more) return;
-        throw new NotFound();
-      }
-    }
-    if (!q.runId && !aggregate && !snapshot && !(await read<boolean>({ op: 'indexed' }))) {
-      incomplete = true;
-      return;
-    }
+    if (
+      !q.runId &&
+      q.conversationId &&
+      !(await read<boolean>({ op: 'view', id: q.conversationId }))
+    )
+      throw new NotFound();
     if (!q.sessionId && !q.runId) {
-      if (aggregate || snapshot) {
-        const messages = aggregate?.messages ?? snapshot?.messages ?? [];
-        let previousSeq = pos.message > 0 ? pos.seq : -1;
-        for (
-          let i = latest ? messages.length - 1 : pos.message;
-          i >= 0 && i < messages.length;
-          i += latest ? -1 : 1
-        ) {
-          if (!budget() || (latest && (latestCount >= 16 || i < pos.message))) return;
-          const original = messages[i]!;
-          const m: MessageView =
-            'conversationId' in original
-              ? original
-              : {
-                  conversationId: snapshot!.conversationId,
-                  messageId: original.id,
-                  seq: i + 1,
-                  role: ['platform', 'session', 'event'].includes(original.origin ?? '')
-                    ? 'system'
-                    : original.role,
-                  text: original.text,
-                  createdAt: original.createdAt,
-                  ...(original.runId ? { originRunId: original.runId } : {}),
-                };
-          scannedRecords++;
-          if (!latest) {
-            pos.message = i + 1;
-            changed = true;
-          }
-          if (m.conversationId !== q.conversationId) continue;
-          if (!latest) {
-            if (m.seq <= previousSeq && m.seq <= pos.seq && m.seq > (q.afterSeq ?? -1)) {
-              legacySequenceGap = true;
-              incomplete = true;
-            }
-            previousSeq = Math.max(previousSeq, m.seq);
-          }
-          if (m.seq <= pos.seq) continue;
-          inspect(m, m.role === 'user' && m.origin == null ? 'human' : 'other', 0);
-          if (latest) latestCount++;
-          else pos.seq = m.seq;
-        }
-        return;
-      }
       const timed = !!(q.from || q.to);
       let seq = latest ? Number.MAX_SAFE_INTEGER : pos.seq,
         day = latest ? 1e10 : pos.day,
@@ -434,47 +342,23 @@ async function search() {
       return;
     }
     let seenSession = false;
-    async function run(id: string, summary?: NonNullable<ChatSnapshot['runs']>[number]) {
+    async function run(id: string) {
       scannedRuns++;
       const previousSkips = skippedCount;
       const advance = () => {
-        pos = { ...initial, offset: pos.offset + 1, run: id, done: true };
+        pos = { ...initial, run: id, done: true };
         changed = true;
       };
-      if (q.sessionId && summary?.sessionId && summary.sessionId !== q.sessionId) {
+      const ledger = await source('conversation-runs', id);
+      if (more) return;
+      if (ledger && ledger.principalId !== principal) throw new NotFound();
+      if (q.sessionId && ledger?.binding && ledger.binding.bindingId !== q.sessionId) {
+        if (q.runId) throw new NotFound();
         advance();
         return;
       }
-      let ownedSession: string | undefined;
-      const inline = () =>
-        aggregate?.version === 1 &&
-        aggregate.runtimeRuns &&
-        Object.hasOwn(aggregate.runtimeRuns, id)
-          ? aggregate.runtimeRuns[id]
-          : undefined;
-      let detail = inline();
-      if (!detail) {
-        const ledger = await source('conversation-runs', id);
-        if (more) return;
-        if (ledger && ledger.principalId !== principal) throw new NotFound();
-        // Native bindingId is the archived Run's runtime sessionId. For pre-binding
-        // records the inline Run, if present, remains authoritative.
-        ownedSession = ledger?.binding?.bindingId;
-        const session = ledger?.run?.sessionId ?? ownedSession;
-        if (q.sessionId && session && session !== q.sessionId) {
-          if (q.runId) throw new NotFound();
-          advance();
-          return;
-        }
-        if (ledger?.run) detail = ledger;
-        else if (skippedCount === previousSkips) {
-          detail = await source('conversation-run-details', id);
-          if (!detail && q.runId && !more && skippedCount === previousSkips) {
-            await loadAggregate();
-            detail = inline();
-          }
-        }
-      }
+      const detail =
+        skippedCount === previousSkips ? await source('conversation-run-details', id) : undefined;
       if (more) return;
       if (!detail) {
         if (q.runId && !incomplete && previousSkips === skippedCount) throw new NotFound();
@@ -489,18 +373,7 @@ async function search() {
         ) {
           if (q.runId) throw new NotFound();
         } else {
-          if (
-            q.runId &&
-            !(ownedSession && ownedSession === r.sessionId) &&
-            !(await visible(r.conversationId))
-          ) {
-            if (incomplete || more) return;
-            throw new NotFound();
-          }
-          if (
-            snapshot &&
-            !(snapshot.runs?.some((item) => item.runId === id) || snapshot.runId === id)
-          )
+          if (q.runId && !(await read<boolean>({ op: 'view', id: r.conversationId })))
             throw new NotFound();
           seenSession = true;
           const same = pos.run === id;
@@ -542,33 +415,6 @@ async function search() {
       return;
     }
     const inclusive = !!pos.run && !pos.done;
-    if (aggregate || snapshot) {
-      // Existing aggregate dictionaries have insertion order and no per-session index.
-      // Count every inspected mapping, including other conversations, against the Run budget.
-      const inline = aggregate?.version === 1 ? aggregate.runtimeRuns : undefined;
-      const ids = snapshot ? undefined : Object.keys(inline ?? aggregate?.runIndex ?? {});
-      const total = snapshot?.runs?.length ?? ids?.length ?? 0;
-      while (pos.offset < total && scannedRuns < runLimit) {
-        if (!budget()) return;
-        const id = snapshot ? snapshot.runs![pos.offset]!.runId : ids![pos.offset]!;
-        if (
-          !snapshot &&
-          (inline ? inline[id]?.run.conversationId : aggregate?.runIndex?.[id]) !== q.conversationId
-        ) {
-          scannedRuns++;
-          pos = { ...initial, offset: pos.offset + 1, run: id, done: true };
-          changed = true;
-          continue;
-        }
-        await run(id, snapshot?.runs?.[pos.offset]);
-        if (more) return;
-      }
-      if (pos.offset < total) {
-        reason = 'run_limit';
-        more = true;
-      } else if (!seenSession && !q.cursor && !incomplete) throw new NotFound();
-      return;
-    }
     const ids = await read<{ id: string }[]>({
       op: 'runs',
       conversation: q.conversationId!,
@@ -613,7 +459,7 @@ async function search() {
   if (!reason && incomplete) reason = 'incomplete_coverage';
   const cursor =
     changed && (more || timedOut)
-      ? simple && (pos.seq > initialCursor.seq || (!aggregate && pos.message === 0))
+      ? simple
         ? String(pos.seq)
         : Buffer.from(JSON.stringify([signature, pos])).toString('base64url')
       : undefined;
@@ -631,11 +477,9 @@ async function search() {
           reason,
           message: timedOut
             ? timeoutHint
-            : legacySequenceGap
-              ? 'Legacy message pagination skipped an out-of-order sequence. Results are partial.'
-              : incomplete && !more
-                ? 'Some source records could not be checked. The results cover only the records examined.'
-                : 'Search limit reached. Continue with nextCursor or narrow the scope.',
+            : incomplete && !more
+              ? 'Some source records could not be checked. The results cover only the records examined.'
+              : 'Search limit reached. Continue with nextCursor or narrow the scope.',
         }
       : {}),
   });

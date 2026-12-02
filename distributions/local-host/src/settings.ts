@@ -92,7 +92,6 @@ export async function prepareDesktop(
       startup: {
         manageEmbedding: true,
         backgroundSubagentRecovery: true,
-        deferEventQueueIndexes: true,
         ignoreUnknownIngestionChannels: true,
       },
       gateway: { host: '127.0.0.1', port: 0, allowedOrigins: [] },
@@ -122,7 +121,6 @@ export async function prepareDesktop(
     config.startup ??= {
       manageEmbedding: true,
       backgroundSubagentRecovery: true,
-      deferEventQueueIndexes: true,
       ignoreUnknownIngestionChannels: true,
     };
     await writeJson(configFile, config);

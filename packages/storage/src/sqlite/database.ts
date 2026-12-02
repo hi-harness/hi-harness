@@ -1,11 +1,10 @@
 import { GoalListVersions } from './goal-versions.js';
 import { createHistoryReader } from './history-read.js';
-import { createLogger, observeSqliteQueue } from '@hh/observability';
+import { observeSqliteQueue } from '@hh/observability';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { prepareLocalDatabaseFile, preparePrivateFile } from '@hh/fs';
 import type { SqliteStorageHandle, SqliteStorageOptions } from '../api.js';
-import { eventQueueIndexes } from './migrations/0031-event-queues.js';
 import { migrate } from './migrate.js';
 import { createGoalStore } from './goals.js';
 import { createTaskStore } from './tasks.js';
@@ -15,10 +14,6 @@ import { createAccountStore } from './accounts.js';
 import { assertAccountScope, assertDataScope } from '@hh/contracts';
 
 export interface SqliteStorageAdapterHandle extends SqliteStorageHandle {
-  readonly eventQueueIndexesReady: boolean;
-  ensureEventQueueIndexes(
-    onProgress?: (completed: number, total: number) => void | Promise<void>,
-  ): Promise<void>;
   /** Bind a trusted SQLite adapter to this connection's queue. Do not nest queued calls. */
   runSqlite<T>(operation: (database: DatabaseSync) => T | Promise<T>): Promise<T>;
 }
@@ -49,18 +44,6 @@ export async function openSqliteStorage(
     }
     const result = migrate(database, typeof options === 'string' ? undefined : options);
     database.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
-    const indexExists = (name: string) =>
-      Boolean(
-        database
-          .prepare(
-            "SELECT 1 FROM sqlite_schema WHERE type='index' AND name=? AND tbl_name='records'",
-          )
-          .get(name),
-      );
-    // A previous desktop launch may have recorded v31 but not finished its deferred indexes.
-    if (typeof options === 'string' || !options.deferEventQueueIndexes)
-      for (const index of eventQueueIndexes) if (!indexExists(index.name)) database.exec(index.sql);
-    let eventQueueIndexesReady = eventQueueIndexes.every((index) => indexExists(index.name));
     let closed = false;
     let tail: Promise<unknown> = Promise.resolve();
     let closing: Promise<void> | undefined;
@@ -80,41 +63,6 @@ export async function openSqliteStorage(
     const progress = createGoalProgressStore(database);
     const accounts = createAccountStore(database);
     return {
-      get eventQueueIndexesReady() {
-        return eventQueueIndexesReady;
-      },
-      ensureEventQueueIndexes: (onProgress) =>
-        run(async () => {
-          if (eventQueueIndexesReady) return;
-          let completed = eventQueueIndexes.filter((index) => indexExists(index.name)).length;
-          for (const index of eventQueueIndexes) {
-            if (indexExists(index.name)) continue;
-            await onProgress?.(completed, eventQueueIndexes.length);
-            const started = performance.now();
-            const log = createLogger('storage');
-            log.info('storage.event_index_started', { index: index.name });
-            database.exec('BEGIN IMMEDIATE');
-            try {
-              database.exec(index.sql);
-              database.exec('COMMIT');
-            } catch (error) {
-              database.exec('ROLLBACK');
-              log.error('storage.event_index_failed', {
-                index: index.name,
-                elapsedMs: Math.round(performance.now() - started),
-              });
-              throw error;
-            }
-            log.info('storage.event_index_completed', {
-              index: index.name,
-              elapsedMs: Math.round(performance.now() - started),
-            });
-            recordCache.clear();
-            completed += 1;
-            await onProgress?.(completed, eventQueueIndexes.length);
-          }
-          eventQueueIndexesReady = true;
-        }),
       runSqlite: (operation) =>
         run(async () => {
           const version = () =>
