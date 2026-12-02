@@ -20,6 +20,7 @@ const settings = z.strictObject({
   }),
 });
 const stored = settings.extend({
+  models: z.array(z.string()).optional(),
   secretRef: z.uuid().optional(),
   verified: z.boolean().optional(),
 });
@@ -44,8 +45,8 @@ export function registerMediaModelSettings(
     return row && { ...stored.parse(row.value), revision: row.revision };
   }
   function view(row: NonNullable<Awaited<ReturnType<typeof read>>>) {
-    const { secretRef, ...config } = row;
-    return { ...config, verified: config.verified === true, hasApiKey: Boolean(secretRef) };
+    const { secretRef, models, ...config } = row;
+    return { ...config, ...(models && { models }), verified: config.verified === true, hasApiKey: Boolean(secretRef) };
   }
   const discovery = z.strictObject({
     baseUrl: settings.shape.baseUrl,
@@ -121,6 +122,21 @@ export function registerMediaModelSettings(
     },
   });
   api.http.register({
+    method: 'POST',
+    path: '/models/refresh',
+    async handle({ body }) {
+      const input = z.strictObject({ expectedRevision: z.number().int().positive() }).parse(body);
+      const previous = await read();
+      if (!previous || previous.revision !== input.expectedRevision)
+        throw new ApplicationError('conflict', 'Model settings changed');
+      const { revision, secretRef, verified, ...config } = previous;
+      const models = await discover(config.baseUrl, undefined, previous);
+      const value = { ...config, models, ...(secretRef && { secretRef }), verified: verified === true };
+      const row = await api.storage.put({ id: recordId(), expectedRevision: revision, value });
+      return { body: view({ ...value, revision: row.revision }) };
+    },
+  });
+  api.http.register({
     method: 'GET',
     path: '/settings',
     async handle() {
@@ -154,17 +170,22 @@ export function registerMediaModelSettings(
         previous.baseUrl === config.baseUrl &&
         apiKey === undefined &&
         (!config.enabled || (previous.secretRef && previous.verified));
-      if (
-        !clearing &&
-        !onlyToggle &&
-        (apiKey === null ||
-          !(await discover(config.baseUrl, apiKey, previous)).includes(config.model))
-      )
-        throw new ApplicationError('invalid_request', 'Select an available model');
+      let models = clearing ? undefined : previous?.models;
+      if (!clearing && !onlyToggle) {
+        if (apiKey === null) throw new ApplicationError('invalid_request', 'Enter an API key');
+        models = await discover(config.baseUrl, apiKey, previous);
+        if (!models.includes(config.model))
+          throw new ApplicationError('invalid_request', 'Select an available model');
+      }
       const fresh = apiKey ? randomUUID() : undefined;
       const secretRef = fresh ?? (apiKey === undefined ? previous?.secretRef : undefined);
       const verified = !clearing && (!onlyToggle || previous?.verified === true);
-      const value = { ...config, verified, ...(secretRef ? { secretRef } : {}) };
+      const value = {
+        ...config,
+        ...(models && { models }),
+        verified,
+        ...(secretRef ? { secretRef } : {}),
+      };
       if (fresh && apiKey) await api.secrets.write(fresh, apiKey);
       let row;
       try {
