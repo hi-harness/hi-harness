@@ -1,3 +1,4 @@
+import { SetupModelCheck } from './setup-model-card.js';
 import { useResultToast } from './result-toast.js';
 import { desktopLanguage, t } from './locale.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
@@ -23,7 +24,8 @@ const failure = (error: unknown) => {
 };
 export function RuntimeConversationModels({
   title,
-  description,
+  kind,
+  onModelsChanged,
   label,
   value,
   options,
@@ -35,7 +37,8 @@ export function RuntimeConversationModels({
   onSave,
 }: {
   title: string;
-  description: string;
+  kind: string;
+  onModelsChanged(): void;
   label: string;
   value: string;
   options: readonly { value: string; label: string; detail?: string; disabled?: boolean }[];
@@ -46,70 +49,45 @@ export function RuntimeConversationModels({
   nextRunNote: string;
   onSave(key: string): Promise<boolean>;
 }) {
-  const [draft, setDraft] = useState<string>();
+  const [editing, setEditing] = useState(false);
   const { showToast, toast } = useResultToast();
   const selected = options.find((option) => option.value === value);
-  const available = options.some((option) => !option.disabled);
-  const canSave =
-    draft !== undefined &&
-    draft !== value &&
-    options.some((option) => option.value === draft && !option.disabled);
+  const customTitle = t('settings.modelSettings.customModels');
   return (
-    <section className="runtime-conversation-models settings-group" aria-label={title}>
-      <header className="model-settings-header">
-        <div>
-          <h2>{title}</h2>
-          <p>{description}</p>
-        </div>
-        <button
-          type="button"
-          className="pill"
-          aria-haspopup="dialog"
-          disabled={disabled || busy || !available}
-          onClick={() => setDraft(value)}
-        >
-          {t(value ? 'settings.modelSettings.edit' : 'settings.decisionSettings.configure')}
-        </button>
+    <section className="setup-suite setup-main-picker" aria-label={title}>
+      <header>
+        <strong>{title}</strong>
+        {(kind === 'codex' || kind === 'pi') && (
+          <button
+            type="button"
+            className="account-link"
+            aria-haspopup="dialog"
+            onClick={() => setEditing(true)}
+          >
+            {customTitle}
+          </button>
+        )}
+        <SetupModelCheck ready={Boolean(selected && !selected.disabled && !error)} />
       </header>
-      <dl className="model-configuration-summary">
-        <dt>{t('desktop.chat.model')}</dt>
-        <dd>
-          {selected?.label ??
-            (available ? t('settings.decisionSettings.unconfigured') : placeholder)}
-        </dd>
-      </dl>
-      {draft === undefined && error && (
-        <p role="alert" className="runtime-error">
-          {error}
-        </p>
-      )}
-      {draft === undefined && nextRunNote && <p className="run-muted">{nextRunNote}</p>}
-      {draft !== undefined && (
-        <SettingsFormDialog
-          title={title}
-          onClose={() => setDraft(undefined)}
-          submitLabel={t('desktop.action.save')}
-          submitDisabled={disabled || !canSave}
-          busy={busy}
-          onSubmit={async () => {
-            if (canSave && (await onSave(draft))) {
-              setDraft(undefined);
-              showToast(t('settings.modelSettings.modelSaved'));
-            }
-          }}
-        >
-          <UiSelect
-            label={t('desktop.chat.model')}
-            accessibleLabel={label}
-            value={draft}
-            options={options}
-            placeholder={placeholder}
-            disabled={busy || disabled}
-            onChange={setDraft}
+      <UiSelect
+        label={label}
+        appearance="compact"
+        value={value}
+        options={options}
+        placeholder={placeholder}
+        disabled={disabled || busy || !options.some((o) => !o.disabled)}
+        onChange={async (key) => {
+          if (await onSave(key)) showToast(t('settings.modelSettings.modelSaved'));
+        }}
+      />
+      {error && <p role="alert">{error}</p>}
+      {nextRunNote && <p className="run-muted">{nextRunNote}</p>}
+      {editing && (
+        <SettingsFormDialog title={customTitle} onClose={() => setEditing(false)}>
+          <ModelSettingsPanel
+            protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
+            onChanged={onModelsChanged}
           />
-          <p>{description}</p>
-          {nextRunNote && <p className="run-muted">{nextRunNote}</p>}
-          {error && <p role="alert">{error}</p>}
         </SettingsFormDialog>
       )}
       {toast}

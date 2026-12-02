@@ -73,26 +73,27 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
     const serviceFor = (url: string) =>
       services.find((service) => service.url === url.replace(/\/+$/, ''));
     const section = document.createElement('section');
-    section.className = 'settings-group runtime-conversation-models';
-    section.innerHTML = `<header class="model-settings-header"><div><h2></h2><p></p></div><button type="button" class="pill" aria-haspopup="dialog"></button></header><dl class="model-configuration-summary"><dt>${image ? sourceLabel : providerLabel}</dt><dd data-provider></dd><dt>${locale === 'en' ? 'Model' : '模型'}</dt><dd data-model></dd></dl>`;
-    section.querySelector('h2')!.textContent = title;
-    section.querySelector('p')!.textContent = description;
+    section.innerHTML = `<button type="button" class="setup-suite setup-model-card" aria-haspopup="dialog"><strong></strong><span class="setup-card-actions"><span data-action></span><span class="setup-model-check" data-ready="false"></span></span><span class="setup-model-caption"></span><span class="setup-model-description"></span></button>`;
+    section.querySelector('strong')!.textContent = title;
+    section.querySelector('.setup-model-description')!.textContent = description;
     const edit = section.querySelector('button')!;
-    const summary = section.querySelector('[data-model]')!;
+    const action = section.querySelector('[data-action]')!;
+    const check = section.querySelector<HTMLElement>('.setup-model-check')!;
+    const summary = section.querySelector('.setup-model-caption')!;
     element.append(section);
     let current: Saved | null = null,
       loaded = false,
       dialog: HTMLDialogElement | undefined;
     function render(value: JsonValue) {
       current = value as Saved | null;
-      section.querySelector('[data-provider]')!.textContent =
+      const source =
         image && nativeAvailable && !current?.enabled
           ? native
           : current && (!image || current.enabled)
             ? (serviceFor(current.baseUrl)?.name ?? custom)
             : t.unset;
-      edit.textContent = current?.hasApiKey ? t.edit : t.configure;
-      summary.textContent =
+      action.textContent = current?.hasApiKey ? t.edit : t.configure;
+      const model =
         image && !current?.enabled
           ? nativeAvailable
             ? locale === 'en'
@@ -106,6 +107,17 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
                 : t.pending
               : t.disabled
             : t.unset;
+      summary.textContent = source === model ? source : [source, model].join(' · ');
+      const ready =
+        image && !current?.enabled
+          ? nativeAvailable
+          : Boolean(current?.enabled && current.verified && current.hasApiKey);
+      check.dataset.ready = String(ready);
+      check.textContent = ready ? '✓' : '!';
+      check.setAttribute(
+        'aria-label',
+        ready ? (locale === 'en' ? 'Ready' : '已就绪') : locale === 'en' ? 'Not ready' : '未就绪',
+      );
       loaded = true;
     }
     async function load() {
@@ -341,7 +353,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       loadSavedModels();
       (builtinChoice?.checked ? builtinChoice : (externalChoice ?? provider)).focus();
     }
-    edit.textContent = t.configure;
+    action.textContent = t.configure;
     edit.onclick = async () => {
       if (image || !loaded) await load();
       if (loaded && !dialog && !ctx.signal.aborted) open();

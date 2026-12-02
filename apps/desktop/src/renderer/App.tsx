@@ -77,7 +77,6 @@ import { DecisionSettingsPanel } from './decision-settings.js';
 import { CodexIsolationSettings } from './codex-isolation.js';
 import { HarnessSettingsPanel, type CodexCliProgress } from './harness-settings.js';
 import { ModelUsagePanel } from './model-usage.js';
-import { ModelSettingsPanel } from './model-settings.js';
 import { composePluginUi, PluginSurface, PluginTabs, usePluginUi } from './plugin-ui.js';
 
 const navigation = [
@@ -1495,13 +1494,7 @@ function PersonalAgentApp({
       {settingsPage === 'models' && (
         <section className="page unified-model-settings grouped-settings">
           <div ref={setModelSettingsContainer} />
-          <div className="pa-model-settings">
-            <ModelSettingsPanel
-              protocols={['responses', 'chat-completions']}
-              onChanged={() => setModelSettingsRevision((value) => value + 1)}
-            />
-          </div>
-          <DecisionSettingsPanel />
+          <DecisionSettingsPanel onboarding />
           {featureOptions('settings.models')}
         </section>
       )}

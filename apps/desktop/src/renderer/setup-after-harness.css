@@ -279,7 +279,7 @@ html:has(.onboarding .setup-progress) {
   height: 264px;
 }
 
-.onboarding .setup-model-card {
+.setup-model-card {
   width: 100%;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
