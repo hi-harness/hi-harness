@@ -1,3 +1,4 @@
+import { mediaServices, type MediaKind } from './media-providers.js';
 import { readMediaResponse } from './media-response.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -32,7 +33,11 @@ const update = settings.extend({
     .nullable()
     .optional(),
 });
-export function registerMediaModelSettings(api: PluginHostContext, mediaModel: RegExp) {
+export function registerMediaModelSettings(
+  api: PluginHostContext,
+  mediaModel: RegExp,
+  kind: MediaKind,
+) {
   const recordId = () => api.request.principalId;
   async function read() {
     const row = await api.storage.get(recordId());
@@ -52,10 +57,28 @@ export function registerMediaModelSettings(api: PluginHostContext, mediaModel: R
     previous: Awaited<ReturnType<typeof read>>,
   ) {
     let key = apiKey;
-    if (!key && previous?.secretRef && new URL(baseUrl).origin === new URL(previous.baseUrl).origin)
+    if (
+      !key &&
+      previous?.secretRef &&
+      baseUrl.replace(/\/+$/, '') === previous.baseUrl.replace(/\/+$/, '')
+    )
       key = (await api.secrets.read(previous.secretRef)) ?? undefined;
     if (!key) throw new ApplicationError('invalid_request', 'Enter an API key');
-    const response = await fetch(baseUrl.replace(/\/+$/, '') + '/models', {
+    const base = baseUrl.replace(/\/+$/, '');
+    const host = new URL(base).hostname;
+    const routerImages = host === 'openrouter.ai' && kind === 'image';
+    const signal = AbortSignal.any([api.signal, AbortSignal.timeout(12000)]);
+    // OpenRouter's catalog is public. Authenticate before presenting models.
+    if (routerImages) {
+      const check = await fetch(base + '/key', {
+        headers: { authorization: 'Bearer ' + key },
+        redirect: 'error',
+        signal,
+      });
+      await check.body?.cancel();
+      if (!check.ok) throw new ApplicationError('forbidden', 'OpenRouter key verification failed');
+    }
+    const response = await fetch(base + (routerImages ? '/images/models' : '/models'), {
       headers: { authorization: 'Bearer ' + key },
       redirect: 'error',
       signal: AbortSignal.any([api.signal, AbortSignal.timeout(12000)]),
@@ -78,10 +101,11 @@ export function registerMediaModelSettings(api: PluginHostContext, mediaModel: R
     } catch {
       throw new ApplicationError('unavailable', 'Invalid model catalog');
     }
-    const official = new URL(baseUrl).hostname === 'api.openai.com';
+    const official = mediaServices(kind).some((service) => new URL(service.url).hostname === host);
     const ids = catalog.data
       .map((item) => item.id)
       .filter((id) => settings.shape.model.safeParse(id).success);
+    if (routerImages) return [...new Set(ids)].sort();
     const matching = ids.filter((id) => mediaModel.test(id));
     // Compatible services may publish deployment aliases without modality metadata.
     return [...new Set(!official && !matching.length ? ids : matching)].sort();
@@ -117,7 +141,7 @@ export function registerMediaModelSettings(api: PluginHostContext, mediaModel: R
       if (
         previous?.secretRef &&
         apiKey === undefined &&
-        new URL(config.baseUrl).origin !== new URL(previous.baseUrl).origin
+        config.baseUrl.replace(/\/+$/, '') !== previous.baseUrl.replace(/\/+$/, '')
       )
         throw new ApplicationError('invalid_request', 'Re-enter the API key for the new service');
       const clearing =

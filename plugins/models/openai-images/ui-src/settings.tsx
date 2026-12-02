@@ -1,8 +1,9 @@
 import { mediaModelForm } from '@hh/plugin-sdk/browser';
 export const mount = mediaModelForm({
-  zh: ['生图模型', '对话通过此模型生成图片。支持 OpenAI Images 兼容服务。'],
+  kind: 'image',
+  zh: ['生图模型', '可使用 GPT 内置生图，也可选择独立供应商供当前聊天模型调用。'],
   en: [
     'Image generation model',
-    'Generate images in chat using an OpenAI Images compatible service.',
+    'Use built-in GPT image generation or a separately configured provider.',
   ],
 });

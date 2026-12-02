@@ -1,3 +1,4 @@
+import { mediaServices, type MediaKind } from './media-providers.js';
 import type { PluginUiModule } from './browser.js';
 import type { JsonValue } from '@hh/contracts';
 
@@ -43,7 +44,7 @@ const labels = {
     loadFailed: 'Could not load. Select Configure to retry.',
   },
 };
-type Definition = { zh: [string, string]; en: [string, string] };
+type Definition = { kind: MediaKind; zh: [string, string]; en: [string, string] };
 type Saved = {
   enabled: boolean;
   model: string;
@@ -57,19 +58,32 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
     const locale = ctx.locale === 'en' ? 'en' : 'zh';
     const t = labels[locale],
       [title, description] = definition[locale];
+    const services = mediaServices(definition.kind);
+    const image = definition.kind === 'image';
+    const native = locale === 'en' ? 'GPT built-in (when available)' : 'GPT 内置（支持生图的会话）';
+    const custom = locale === 'en' ? 'Custom compatible service' : '自定义兼容服务';
+    const providerLabel = locale === 'en' ? 'Provider' : '供应商';
+    const serviceFor = (url: string) =>
+      services.find((service) => service.url === url.replace(/\/+$/, ''));
     const section = document.createElement('section');
     section.className = 'settings-group runtime-conversation-models';
-    section.innerHTML = `<header class="model-settings-header"><div><h2></h2><p></p></div><button type="button" class="pill" aria-haspopup="dialog"></button></header><dl class="model-configuration-summary"><dt>${locale === 'en' ? 'Model' : '模型'}</dt><dd></dd></dl>`;
+    section.innerHTML = `<header class="model-settings-header"><div><h2></h2><p></p></div><button type="button" class="pill" aria-haspopup="dialog"></button></header><dl class="model-configuration-summary"><dt>${providerLabel}</dt><dd data-provider></dd><dt>${locale === 'en' ? 'Model' : '模型'}</dt><dd data-model></dd></dl>`;
     section.querySelector('h2')!.textContent = title;
     section.querySelector('p')!.textContent = description;
     const edit = section.querySelector('button')!;
-    const summary = section.querySelector('dd')!;
+    const summary = section.querySelector('[data-model]')!;
     element.append(section);
     let current: Saved | null = null,
       loaded = false,
       dialog: HTMLDialogElement | undefined;
     function render(value: JsonValue) {
       current = value as Saved | null;
+      section.querySelector('[data-provider]')!.textContent =
+        image && !current?.enabled
+          ? native
+          : current
+            ? (serviceFor(current.baseUrl)?.name ?? custom)
+            : t.unset;
       edit.textContent = current?.hasApiKey ? t.edit : t.configure;
       summary.textContent = current?.hasApiKey
         ? current.enabled
@@ -97,7 +111,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       modal.className = 'settings-form-dialog';
       modal.setAttribute('aria-label', title);
       modal.innerHTML = `<form><header class="settings-form-heading"><h2></h2></header>
-        <div class="settings-form-body"><label class="settings-form-field">API Key<input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
+        <div class="settings-form-body"><label class="settings-form-field">${providerLabel}<select name="provider"></select></label><label class="settings-form-field">API Key<input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
         <label class="settings-form-field">${t.base}<input type="url" name="endpoint" required spellcheck="false"></label>
         <label class="settings-form-field" data-choice>${t.select}<select name="model"></select></label>
         <label data-enabled><input type="checkbox" name="enabled"> ${t.enabled}</label>
@@ -105,6 +119,10 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         <footer class="settings-form-actions"><button type="button" data-clear>${t.clear}</button><button type="button" data-cancel>${t.cancel}</button><button type="submit"></button></footer></form>`;
       const form = modal.querySelector('form')!;
       const key = form.elements.namedItem('key') as HTMLInputElement;
+      const provider = form.elements.namedItem('provider') as HTMLSelectElement;
+      if (image) provider.add(new Option(native, 'native'));
+      for (const service of services) provider.add(new Option(service.name, service.url));
+      provider.add(new Option(custom, 'custom'));
       const url = form.elements.namedItem('endpoint') as HTMLInputElement;
       const enabled = form.elements.namedItem('enabled') as HTMLInputElement;
       const model = form.elements.namedItem('model') as HTMLSelectElement;
@@ -118,19 +136,33 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       let verified = false,
         busy = false;
       url.value = current?.baseUrl ?? 'https://api.openai.com/v1';
+      provider.value =
+        image && !current?.enabled ? 'native' : (serviceFor(url.value)?.url ?? 'custom');
       key.placeholder = current?.hasApiKey ? t.savedKey : 'API Key';
       enabled.checked = current?.hasApiKey ? current.enabled : true;
       modal.querySelector('h2')!.textContent = title;
       function refresh() {
         // Explicit display keeps the host's grid field style from overriding hidden.
-        choice.style.display = verified ? '' : 'none';
-        enableRow.style.display = verified ? '' : 'none';
-        clear.hidden = !current?.hasApiKey;
-        key.disabled = url.disabled = model.disabled = enabled.disabled = clear.disabled = busy;
-        submit.textContent = verified ? t.save : busy ? t.checking : t.verify;
+        const builtin = provider.value === 'native';
+        key.parentElement!.style.display = builtin ? 'none' : '';
+        url.parentElement!.style.display = provider.value === 'custom' ? '' : 'none';
+        choice.style.display = !builtin && verified ? '' : 'none';
+        enableRow.style.display = !image && verified ? '' : 'none';
+        clear.hidden = builtin || !current?.hasApiKey || current.baseUrl !== url.value;
+        provider.disabled =
+          key.disabled =
+          url.disabled =
+          model.disabled =
+          enabled.disabled =
+          clear.disabled =
+            busy;
+        url.disabled = busy || provider.value !== 'custom';
+        submit.textContent = builtin || verified ? t.save : busy ? t.checking : t.verify;
         const reuse = current?.hasApiKey && url.value.trim() === current.baseUrl;
         submit.disabled =
-          busy || (verified ? !model.value : !url.validity.valid || (!key.value.trim() && !reuse));
+          busy ||
+          (!builtin &&
+            (verified ? !model.value : !url.validity.valid || (!key.value.trim() && !reuse)));
       }
       function invalidate() {
         verified = false;
@@ -138,6 +170,19 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         status.textContent = '';
         refresh();
       }
+      provider.onchange = () => {
+        key.value = '';
+        url.value =
+          provider.value === 'custom'
+            ? current && !serviceFor(current.baseUrl)
+              ? current.baseUrl
+              : ''
+            : provider.value;
+        url.required = provider.value === 'custom';
+        key.placeholder =
+          current?.hasApiKey && current.baseUrl === url.value ? t.savedKey : 'API Key';
+        invalidate();
+      };
       key.oninput = url.oninput = invalidate;
       model.onchange = refresh;
       cancel.onclick = end;
@@ -195,11 +240,20 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         cancel.disabled = saving;
         status.textContent = '';
         try {
-          if (saving) {
+          if (provider.value === 'native') {
+            if (current?.enabled)
+              await apply({
+                enabled: false,
+                model: current.model,
+                baseUrl: current.baseUrl,
+                expectedRevision: current.revision,
+              });
+            else end();
+          } else if (saving) {
             await apply({
               ...credentials,
               model: model.value,
-              enabled: enabled.checked,
+              enabled: image || enabled.checked,
               expectedRevision: current?.revision ?? null,
             });
           } else {
@@ -213,6 +267,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
             for (const id of ids) if (typeof id === 'string') model.add(new Option(id, id));
             if (
               current?.verified &&
+              current.baseUrl === url.value &&
               Array.from(model.options).some((o) => o.value === current!.model)
             )
               model.value = current.model;
@@ -230,7 +285,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       document.body.append(modal);
       refresh();
       modal.showModal();
-      key.focus();
+      provider.focus();
     }
     edit.textContent = t.configure;
     edit.onclick = async () => {

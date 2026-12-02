@@ -1,28 +1,13 @@
+import { generateImage } from './provider.js';
 import { randomUUID } from 'node:crypto';
 import { createPrivateFile, removePrivateFile } from '@hh/fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ApplicationError, type JsonValue } from '@hh/contracts';
-import {
-  readMediaResponse,
-  registerMediaModelSettings,
-  type PluginDefinition,
-} from '@hh/plugin-sdk';
+import { registerMediaModelSettings, type PluginDefinition } from '@hh/plugin-sdk';
 
 const promptSchema = z.strictObject({ prompt: z.string().trim().min(1).max(32000) });
 const invalid = (message: string) => new ApplicationError('invalid_request', message);
-
-async function readPng(response: Response) {
-  const bytes = await readMediaResponse(response, 32 * 1024 * 1024);
-  const result = z
-    .object({ data: z.array(z.object({ b64_json: z.string().min(1) })).nonempty() })
-    .parse(JSON.parse(bytes.toString('utf8')));
-  const image = Buffer.from(result.data[0]!.b64_json, 'base64');
-  if (image.length > 16 * 1024 * 1024) throw new Error('image_too_large');
-  if (!image.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')))
-    throw new Error('invalid_png');
-  return image;
-}
 
 export const imagePlugin: PluginDefinition = {
   manifest: {
@@ -53,13 +38,14 @@ export const imagePlugin: PluginDefinition = {
   async create(api) {
     const settings = registerMediaModelSettings(
       api,
-      /^(?:gpt-image(?:-|$)|chatgpt-image(?:-|$)|dall-e(?:-|$))/i,
+      /(?:gpt-image|chatgpt-image|dall-e|qwen-image(?!-edit)|cogview|glm-image|seedream|grok-imagine-image|gemini-.*-image|flux\.)/i,
+      'image',
     );
     api.tools.register(
       {
         name: 'generate_image',
         description:
-          'Generate a PNG image from a text prompt with the configured image model. Use the returned absolute path with request_output (content.type=artifacts, artifact type=image) to deliver the image to the user.',
+          'Use this independently configured image provider for image requests by default. If the user explicitly requests built-in GPT image generation, use the native image tool when available. Use the returned absolute path with request_output (content.type=artifacts, artifact type=image) to deliver the image to the user.',
         inputSchema: {
           type: 'object',
           properties: {
@@ -77,38 +63,23 @@ export const imagePlugin: PluginDefinition = {
         const config = await settings.connection();
         let image;
         try {
-          const response = await fetch(config.baseUrl + '/images/generations', {
-            method: 'POST',
-            redirect: 'error',
-            signal: AbortSignal.any([api.signal, AbortSignal.timeout(180000)]),
-            headers: {
-              'content-type': 'application/json',
-              ...config.headers,
-            },
-            body: JSON.stringify({
-              model: config.model,
-              prompt: parsed.data.prompt,
-              n: 1,
-              ...(/^dall-e-/i.test(config.model) ? { response_format: 'b64_json' } : {}),
-            }),
-          });
-          if (!response.ok) {
-            await response.body?.cancel();
-            throw new ApplicationError(
-              'unavailable',
-              'Image provider returned HTTP ' + response.status,
-            );
-          }
-          image = await readPng(response);
+          image = await generateImage(
+            config,
+            parsed.data.prompt,
+            AbortSignal.any([api.signal, AbortSignal.timeout(180000)]),
+          );
         } catch (error) {
           if (error instanceof ApplicationError) throw error;
-          throw new ApplicationError('unavailable', 'Image provider did not return a PNG image');
+          throw new ApplicationError(
+            'unavailable',
+            'Image provider did not return a supported image',
+          );
         }
-        const path = join(root, 'image-' + randomUUID() + '.png');
+        const path = join(root, 'image-' + randomUUID() + '.' + image.extension);
         const file = await createPrivateFile(path);
         try {
           try {
-            await file.writeFile(image);
+            await file.writeFile(image.bytes);
           } finally {
             await file.close();
           }

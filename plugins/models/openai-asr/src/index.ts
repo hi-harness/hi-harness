@@ -49,7 +49,8 @@ export const audioPlugin: PluginDefinition = {
   async create(api) {
     const settings = registerMediaModelSettings(
       api,
-      /^(?:whisper(?:-|$)|gpt-.*-transcribe(?:-|$))/i,
+      /(?:whisper|^gpt-.*-transcribe(?:-|$)|SenseVoice|TeleSpeechASR)/i,
+      'asr',
     );
     api.tools.register(
       {

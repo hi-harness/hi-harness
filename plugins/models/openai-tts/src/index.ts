@@ -50,7 +50,11 @@ export const audioPlugin: PluginDefinition = {
     ],
   },
   async create(api) {
-    const settings = registerMediaModelSettings(api, /^(?:tts(?:-|$)|gpt-.*-tts(?:-|$))/i);
+    const settings = registerMediaModelSettings(
+      api,
+      /(?:^tts(?:-|$)|^gpt-.*-tts(?:-|$)|CosyVoice2)/i,
+      'tts',
+    );
     api.tools.register(
       {
         name: 'read_aloud',
@@ -80,7 +84,11 @@ export const audioPlugin: PluginDefinition = {
           body: JSON.stringify({
             model: config.model,
             input: parsed.data.text,
-            voice: parsed.data.voice ?? 'alloy',
+            voice:
+              parsed.data.voice ??
+              (new URL(config.baseUrl).hostname === 'api.siliconflow.cn'
+                ? config.model + ':alex'
+                : 'alloy'),
             response_format: 'wav',
           }),
         }).catch(() => {
