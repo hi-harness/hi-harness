@@ -4,13 +4,13 @@
 
 Pi 将模型请求被拒、授权失败、限流和服务端错误映射为可展示的失败原因。模型明确提示 Chat Completions 无法同时使用工具与推理时，宿主可提示改用 Responses。Pi 调用 OpenAI 官方 Responses 接口时为宿主工具显式使用非严格模式；工具执行时仍按宿主的完整参数规则校验。Responses 返回的工具参数定义错误单独归类。运行记录仅保存原因分类。
 
-`PiDriver` 使用 `@earendil-works/pi-coding-agent` 1.5.2 的公开 SDK。宿主 systemPrompt 通过 `before_agent_start` 完整替换；扩展工具直接调用共同接口的回调。Pi 自带 read/bash/edit/write；不扫描 Pi 的 skills、AGENTS.md、插件、模型或登录文件。技能和长期记忆仍由宿主的上下文与工具提供。
+`PiDriver` 使用外部 Pi CLI 的 RPC 和 Extension 接口。宿主 systemPrompt 通过 `before_agent_start` 完整替换；扩展工具直接调用共同接口的回调。Pi 自带 read/bash/edit/write；不扫描 Pi 的 skills、AGENTS.md、插件、模型或登录文件。技能和长期记忆仍由宿主的上下文与工具提供。
 
 支持 Responses、Chat Completions，自定义模型缺少容量信息时沿用宿主预算：上下文 131072、输出 8192。这是运行预算假设，不是对模型实际容量的保证。`describe` 和 `listModels` 无需预先选择模型；执行时须选择已配置模型。
 
 默认 ask：bash、edit、write 通过现有 `DriverExecution.approve` 等待授权；full 跳过这些审批，auto 明确拒绝。这里是工具调用审批，不提供操作系统沙箱。宿主业务工具继续走各自授权。流式文本、工具事件、累计用量、重试和压缩事件映射到共同接口；支持停止与当前运行中追加要求。
 
-宿主可提供 `shellEnvironment`：每次获准执行 Bash 后调用 `prepare(signal)`，返回值覆盖合并到该子进程的环境，不修改宿主 `process.env`；准备失败或取消时不启动命令。新建和恢复的 Pi 会话使用相同入口，Driver 释放时调用 `dispose()` 清理宿主拥有的资源。代理、凭据和账号隔离由宿主实现，SDK 不读取业务登录。真实 Pi SDK 配合合成模型端点的验证见 [Pi Bash 环境集成测试](../../harness-driver-pi/tests/shell-environment.integration.test.mjs)。
+宿主可提供 `shellEnvironment`：每次获准执行 Bash 后调用 `prepare(signal)`，返回值覆盖合并到该子进程的环境，不修改宿主 `process.env`；准备失败或取消时不启动命令。新建和恢复的 Pi 会话使用相同入口，Driver 释放时调用 `dispose()` 清理宿主拥有的资源。代理、凭据和账号隔离由宿主实现，SDK 不读取业务登录。外部 Pi CLI 配合合成模型端点的验证见 [Pi Bash 环境集成测试](../../harness-driver-pi/tests/shell-environment.integration.test.mjs)。
 
 不传 `sessionDir` 时会话仅保存在当前进程，`resume` 不支持；重启后由宿主重新编译历史创建会话。传入绝对路径时使用官方 SessionManager JSONL，支持现有历史列表、读取与 continueConversation/resumeSession 接口，范围限定在该目录和 Profile cwd；宿主负责目录授权与隔离。原生 ID 和版本保持稳定，Run 身份保存在官方 custom entry 中，展示历史只返回用户与助手文本，恢复推理上下文交给官方 SDK。Pi 自动压缩保留，完成后发出 `context.compacted` 供宿主下一轮补充上下文。
 

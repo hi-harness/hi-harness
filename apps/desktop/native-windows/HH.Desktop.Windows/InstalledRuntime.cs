@@ -179,7 +179,7 @@ internal sealed partial class InstalledRuntime : IDisposable
         _ = ObserveCodexRestarts(ready[6..]);
     }
 
-    internal Task ApplyCodex(bool repair) => SendWorkerCommand(repair ? "{\"kind\":\"apply_codex_cli\",\"repair\":true}" : "{\"kind\":\"apply_codex_cli\",\"repair\":false}");
+    internal Task ApplyCodex() => SendWorkerCommand("{\"kind\":\"apply_codex_account\"}");
     internal Task ApplyEmbedding() => !OwnsLocalRuntime ? Task.FromException(new InvalidOperationException("unavailable")) : SendWorkerCommand("{\"kind\":\"apply_embedding_settings\"}");
     private Task SendWorkerCommand(string command)
     {

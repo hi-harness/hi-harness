@@ -385,6 +385,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const entry = live.get(key);
     if (
       entry &&
+      entry.adapter.isCurrent?.() !== false &&
       entry.contextSnapshot !== undefined &&
       entry.continuationKey &&
       !openings.has(key) &&
@@ -414,6 +415,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const configuration = runtimeSessionConfigurationKey(pack.runtime);
     if (
       current?.view.profileId === profileId &&
+      current.adapter.isCurrent?.() !== false &&
       !current.unconfirmedRunId &&
       !current.promptUpdateUnconfirmed &&
       current.principalId === context.principalId &&
@@ -436,6 +438,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         delete current.unconfirmedRunId;
         if (
           current.view.profileId === profileId &&
+          current.adapter.isCurrent?.() !== false &&
           current.principalId === context.principalId &&
           current.configuration === configuration
         )
@@ -443,6 +446,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
       const canReuse =
         current?.view.profileId === profileId &&
+        current.adapter.isCurrent?.() !== false &&
         !current.unconfirmedRunId &&
         !current.promptUpdateUnconfirmed &&
         current.principalId === context.principalId;
@@ -847,7 +851,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     ) {
       if (run.state === 'unknown_outcome') current.unconfirmedRunId = runId;
       else if (
-        current.releaseAfterRun &&
+        (current.releaseAfterRun || current.adapter.isCurrent?.() === false) &&
         (run.state === 'succeeded' || run.state === 'failed' || run.state === 'cancelled')
       ) {
         try {
@@ -1779,6 +1783,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const current = live.get(identity(context, id));
     const sameSelection =
       current?.view.profileId === profileId &&
+      current.adapter.isCurrent?.() !== false &&
       current.principalId === context.principalId &&
       current.view.model?.id === selected.runtimeModel?.id &&
       current.view.model?.provider === selected.runtimeModel?.provider &&

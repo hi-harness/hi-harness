@@ -14,9 +14,11 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
     let identity: DesktopIdentity
     private let config: CollectorConfig
     private let transport: LocalTransport
+    private let ownsManagementTarget: (CollectorConfig) -> Bool
     private var identityChanging = false
     private var loginTask: Task<DesktopCredential, Error>?
-    init(config: CollectorConfig, transport: LocalTransport = LocalTransport(), requiresLogin: Bool = true) {
+    init(config: CollectorConfig, transport: LocalTransport = LocalTransport(), requiresLogin: Bool = true, ownsManagementTarget: @escaping (CollectorConfig) -> Bool = { _ in false }) {
+        self.ownsManagementTarget = ownsManagementTarget
         self.config = config; self.transport = transport
         identity = DesktopIdentity(config: config, requiresLogin: requiresLogin)
     }
@@ -128,10 +130,18 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
     func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> (Data, HTTPURLResponse) {
         let version = identity.revision
         var request = CollectorApp.request(config, path)
-        let selected = anonymous ? nil : try (credential ?? identity.current())
+        var selected = anonymous ? nil : try (credential ?? identity.current())
+        if let active = selected, !active.local, ownsManagementTarget(config),
+           (path == "/v1/harness-installations" || path.hasPrefix("/v1/harness-installations/")),
+           !path.hasSuffix("/connect") {
+            // Verify that the signed-in account is still active before using the owned worker's device credential.
+            _ = try await self.request("/v1/auth/session", credential: active)
+            guard version == identity.revision, ownsManagementTarget(config) else { throw BridgeError(code: "identity_changed") }
+            selected = identity.local
+        }
         request.setValue(selected.map { "Bearer " + $0.token }, forHTTPHeaderField: "Authorization")
         request.setValue(selected?.agentId, forHTTPHeaderField: "X-Agent-Id")
-        request.timeoutInterval = 120
+        request.timeoutInterval = path.hasPrefix("/v1/harness-installations/") ? 1200 : 120
         request.httpMethod = post ? "POST" : "GET"
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let archive {

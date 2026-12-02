@@ -71,7 +71,7 @@ test('OpenCode plugin preserves optional arguments and native callback identitie
 });
 test('OpenCode plugin rejects unsupported schema and hook scopes before initialization', () => {
   const ext = extension();
-  ext.tools[0].inputSchema.properties.value.format = 'date';
+  ext.tools[0].inputSchema.properties.value.format = 'unrecognized-format';
   assert.throws(() => createOpenCodePlugin({ extension: ext }), /format/);
   assert.throws(
     () =>
@@ -81,12 +81,41 @@ test('OpenCode plugin rejects unsupported schema and hook scopes before initiali
     /cannot intercept/,
   );
 });
+test('OpenCode exposes the recursive JSON value used by the output tool', async () => {
+  const ext = extension();
+  const ref = { $ref: '#/$defs/data' };
+  ext.tools[0].inputSchema = {
+    type: 'object',
+    properties: { data: ref },
+    required: ['data'],
+    additionalProperties: false,
+    $defs: {
+      data: {
+        anyOf: [
+          { type: 'string' },
+          { type: 'array', items: ref },
+          {
+            type: 'object',
+            propertyNames: { type: 'string' },
+            additionalProperties: ref,
+          },
+        ],
+      },
+    },
+  };
+  const { tool } = await createOpenCodePlugin({ extension: ext })();
+  const data = { nested: ['one', { two: 'three' }] };
+  assert.deepEqual(tool.probe.args.data.parse(data), data);
+  assert.throws(() => tool.probe.args.data.parse({ nested: [false] }));
+});
 test('OpenCode exposes product-style parameters and validates the original schema', async () => {
   const ext = extension();
   ext.tools[0].inputSchema = {
     $schema: 'http://json-schema.org/draft-07/schema#',
     type: 'object',
     properties: {
+      due: { type: 'string', format: 'date' },
+      weight: { type: 'number', exclusiveMinimum: 0, exclusiveMaximum: 1 },
       selection: {
         anyOf: [
           { type: 'string', const: 'all' },
@@ -104,6 +133,9 @@ test('OpenCode exposes product-style parameters and validates the original schem
     additionalProperties: false,
   };
   const plugin = await createOpenCodePlugin({ extension: ext })();
+  assert.equal(plugin.tool.probe.args.due.unwrap().meta().format, 'date');
+  assert.equal(plugin.tool.probe.args.weight.safeParse(0).success, false);
+  assert.equal(plugin.tool.probe.args.weight.safeParse(0.5).success, true);
   const tool = plugin.tool.probe;
   const published = z.toJSONSchema(z.object(tool.args));
   assert.equal(published.properties.selection.default, 'all');

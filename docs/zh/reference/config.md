@@ -14,3 +14,13 @@
 ## 追溯配置来源
 
 文件路径解析和可覆盖项见 `apps/runtime-service/src/config-paths.js`。公版构建默认值从 `distributions/public/distribution.json` 开始查看。模型和来源凭据应通过相应的设置流程录入；导出配置示例或提交问题报告前移除凭据。
+
+## Runtime 安装管理权限
+
+独立部署时，在 `hh.json` 的 `accounts` 或 `HH_ACCOUNTS_JSON` 中给运维凭据设置 `manageHarnesses`，可以下载安装、更新 Codex、选择执行入口和查看本机 Codex 登录状态。例如，添加下面这条账号配置，并将 token 替换为私有随机值。
+
+```json
+{ "tenantId": "team", "accountId": "operator", "token": "<私有随机令牌>", "manageHarnesses": true }
+```
+
+升级后，未配置该字段的已有凭据保留账号访问权限，默认没有安装管理权限。登录用户可以查询各 CLI 是否可用，并把已安装的 OpenCode、OpenClaw 连接到自己的 Agent。已配置的外部 endpoint 继续直接使用。安装版 Desktop 在自己启动的本地 Runtime 上使用既有设备凭据办理机级操作，包括 SSO 登录后；连接独立 Runtime 时，使用所选账号在目标 Runtime 上的权限。

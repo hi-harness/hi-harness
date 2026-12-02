@@ -46,6 +46,7 @@ export interface RuntimeProfileConfiguration
     | BuiltDriver<'openclaw' | 'opencode'>;
 }
 export interface RuntimeHarnessOptions extends RuntimeHostOptions {
+  harnessInstallations?: import('./api.js').RuntimeServiceDependencies['harnessInstallations'];
   profiles: readonly RuntimeProfileConfiguration[];
   shellEnvironment?: (context: RequestContext) => ShellEnvironment;
   completeInference(

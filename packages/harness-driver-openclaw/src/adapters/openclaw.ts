@@ -620,6 +620,8 @@ export class OpenClawDriver implements DriverPort {
         // Gateway labels are unique: configuration equality must not merge sessions.
         label: 'harness:' + snapshot.fingerprint + ':' + bindingId,
       },
+      // A newly started gateway loads its agent database on the first session.
+      { timeoutMs: this.options.timeoutMs ?? 120000 },
     );
     if (!result.key || !result.sessionId) throw new Error('Missing native OpenClaw binding');
     await this.bindBridge(result.sessionId, result.key, snapshot);

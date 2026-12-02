@@ -158,6 +158,10 @@ for (const { directory, manifest } of workspaces) {
         // SDK fingerprints and native Driver metadata/output stay independent of product file APIs.
         const harnessFile = [
           'packages/harness-adapter/src/session-bindings.ts',
+          // Private CLI lifetime directories and native session paths belong to the standalone Driver.
+          'packages/harness-driver-pi/src/adapters/pi-rpc.ts',
+          'packages/harness-driver-pi/src/adapters/pi.ts',
+          'packages/harness-driver-pi/src/pi-extension.ts',
           'packages/harness-driver-pi/src/adapters/pi-tool-output.ts',
           'packages/harness-driver-codex/src/adapters/codex.ts',
           'packages/harness-driver-codex/src/adapters/codex-desktop-projects.ts',

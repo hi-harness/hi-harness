@@ -1,3 +1,4 @@
+import { piInstallations } from './fixtures/pi-cli.mjs';
 import assert from 'node:assert/strict';
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -200,6 +201,7 @@ test(
     };
     storage = await openSqliteStorage({ dataRoot: root });
     assembled = await assembleRuntime(storage, owner, runtimeFile, {
+      harnessInstallations: piInstallations,
       storage,
       sharedProfiles: true,
       backgroundSubagentRecovery: true,
@@ -648,19 +650,19 @@ test(
     await writeFile(
       rpcFile,
       String.raw`
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
-const log = process.argv[2];
+const [log, entry] = process.argv.slice(2);
 let thread;
 let count = 0;
 const send = (message) => console.log(JSON.stringify(message));
-createInterface({ input: process.stdin }).on('line', (line) => {
+createInterface({ input: process.stdin }).on('line', async (line) => {
   const { id, method, params } = JSON.parse(line);
   const reply = (result) => send({ id, result });
   if (id === undefined) return;
   const input = params.input?.[0]?.text;
-  const turnLabel = typeof input === 'string' ? [...input.matchAll(/Reply to (first|second|third)/g)].at(-1)?.[1] : undefined;
-  appendFileSync(log, JSON.stringify({ pid: process.pid, method, thread: params.threadId, turnLabel }) + '\n');
+  const turnLabel = typeof input === 'string' ? [...input.matchAll(/Reply to (first|second|third|fourth|fifth)/g)].at(-1)?.[1] : undefined;
+  appendFileSync(log, JSON.stringify({ pid: process.pid, entry, method, thread: params.threadId, turnLabel }) + '\n');
   switch (method) {
     case 'initialize': return reply({ userAgent: 'codex/0.171.0' });
     case 'model/list': return reply({ data: [{ model: 'fixture', displayName: 'Fixture', isDefault: true }] });
@@ -679,6 +681,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       const turnId = String(process.pid) + '-' + ++count;
       reply({ turn: { id: turnId } });
       send({ method: 'turn/started', params: { threadId: thread, turn: { id: turnId } } });
+      if (turnLabel === 'fourth')
+        while (!existsSync(log + '.finish')) await new Promise(resolve => setTimeout(resolve, 20));
       send({ method: 'item/completed', params: { threadId: thread, turnId, item: { type: 'agentMessage', id: turnId, text: 'fixture answer' } } });
       return send({ method: 'turn/completed', params: { threadId: thread, turn: { id: turnId, status: 'completed' } } });
     }
@@ -697,8 +701,6 @@ createInterface({ input: process.stdin }).on('line', (line) => {
             kind: 'codex',
             cwd: root,
             codexHome: root,
-            command: process.execPath,
-            commandArgs: [rpcFile, rpcLog],
           },
         ],
       }),
@@ -720,9 +722,13 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       await storage.close();
       await rm(root, { recursive: true, force: true });
     });
+    let entry = 'A';
     assembled = await assembleRuntime(storage, owner, runtimeFile, {
       storage,
       sharedProfiles: true,
+      harnessInstallations: {
+        discover: async () => ({ command: process.execPath, args: [rpcFile, rpcLog, entry] }),
+      },
       backgroundSubagentRecovery: true,
     });
     gateway = await startGateway(
@@ -827,6 +833,24 @@ createInterface({ input: process.stdin }).on('line', (line) => {
       );
       assert.equal(recorded[attached].thread, thread);
     }
+    const fourth = send('fourth');
+    await t.waitFor(async () =>
+      assert.ok(
+        (await events()).some((e) => e.method === 'turn/start' && e.turnLabel === 'fourth'),
+      ),
+    );
+    entry = 'B';
+    await assembled.runtimes.invalidateManagedEntry('codex');
+    await writeFile(rpcLog + '.finish', '');
+    await fourth;
+    const fifth = await send('fifth');
+    assert.ok(fifth.messages.some((message) => message.clientMessageId === 'first'));
+    const switched = (await events()).filter((e) => e.method === 'turn/start');
+    const a = switched.filter((e) => e.turnLabel === 'fourth');
+    const b = switched.filter((e) => e.turnLabel === 'fifth');
+    assert.deepEqual([...new Set(a.map((e) => e.entry))], ['A']);
+    assert.deepEqual([...new Set(b.map((e) => e.entry))], ['B']);
+    assert.notEqual(a.at(-1).pid, b.at(-1).pid);
     const route = '/v1/runtime-profiles/codex/default-connection';
     const invalid = await fetch(gateway.url + route, {
       method: 'POST',

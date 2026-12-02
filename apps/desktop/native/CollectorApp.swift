@@ -13,7 +13,7 @@ struct CollectorConfig: Decodable {
     var devCodexIsolation: DevCodexIsolation? = nil
     var devEnvironmentSnapshotPath: String? = nil
     #if HH_DESKTOP_DEV
-    var devCodexStatus: DevCodexStatus? = nil
+
     #endif
 }
 
@@ -32,49 +32,7 @@ extension RuntimeConnection {
 }
 
 #if HH_DESKTOP_DEV
-struct DevCodexStatus: Decodable {
-    let profileFile: String
-    let node: String
-    let host: String
-    let searchPath: String
-    let codexHome: String?
 
-    @MainActor private func run(_ command: String, directory: URL, input: Data, timeout: Int = 40, onLine: (@MainActor (String) -> Void)? = nil) async throws -> Data {
-        let resources = Bundle.main.bundleURL.appendingPathComponent("Contents/Resources")
-        var env = DesktopCommand.commandEnvironment(resources: resources, shellPath: searchPath)
-        env["PATH"] = searchPath
-        env["CODEX_HOME"] = codexHome
-        let result = try await DesktopCommand.command(node, [host, command, directory.path, resources.path],
-            env: env, input: input, mergeError: false, timeoutSeconds: timeout, onOutputLine: onLine)
-        guard result.code == 0 else {
-            if command == "dev-codex-cli-update" { throw HarnessSetupError.codexUpdate(result.output) }
-            throw BridgeError(code: "unavailable")
-        }
-        return Data(result.output.utf8)
-    }
-
-    @MainActor func read(directory: URL, configuration: DevCodexIsolation?) async throws -> [String: Any] {
-        let input = if let configuration {
-            try JSONEncoder().encode(configuration.updateRequest)
-        } else {
-            try JSONEncoder().encode(profileFile)
-        }
-        let data = try await run("dev-codex-cli-status", directory: directory, input: input)
-        guard let status = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw BridgeError(code: "unavailable") }
-        return status
-    }
-
-    @MainActor func update(directory: URL, configuration: DevCodexIsolation, version: String?, progress: @escaping @MainActor (CodexCliProgress) -> Void) async throws -> Bool {
-        var request: [String: Any] = configuration.updateRequest
-        request["version"] = version as Any? ?? NSNull()
-        let input = try JSONSerialization.data(withJSONObject: request)
-        let result = try await run("dev-codex-cli-update", directory: directory, input: input, timeout: 1_450) { line in
-            if let event = try? JSONDecoder().decode(CodexCliProgress.self, from: Data(line.utf8)) { progress(event) }
-        }
-        struct Installed: Decodable { let changed: Bool }
-        return try JSONDecoder().decode(Installed.self, from: result).changed
-    }
-}
 #endif
 
 // Only the development coordinator supplies these private paths.
@@ -329,10 +287,7 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                         window.storageDirectory = URL(fileURLWithPath: storagePath, isDirectory: true)
                     }
                     DesktopDevelopmentLaunch.remember(configPath: configPath, location: location, chatOnly: chatOnly, bundlePath: Bundle.main.bundleURL.path, dataDirectory: window.storageDirectory)
-                    if let probe = config.devCodexStatus {
-                        let directory = URL(fileURLWithPath: config.statusPath).deletingLastPathComponent()
-                        window.configureDevCodexCli(probe, directory: directory, configuration: config.devCodexIsolation)
-                    }
+
                     if let isolation = config.devCodexIsolation,
                        isolation.canSetIsolation != false,
                        let enabled = try? isolation.enabled() {

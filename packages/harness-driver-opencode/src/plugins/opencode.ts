@@ -6,11 +6,18 @@ import type { Extension, Json, Snapshot } from '@hh/harness-adapter/driver';
 import { NativeExtensionHost } from '@hh/harness-adapter/driver';
 
 /** Convert the supported JSON Schema vocabulary without silently dropping constraints. */
-function schema(value: Json): z.ZodType {
+function schema(value: Json, references: Map<string, z.ZodType>): z.ZodType {
   if (!value || typeof value !== 'object' || Array.isArray(value))
     throw new Error('Expected JSON Schema object');
+  if (typeof value.$ref === 'string') {
+    const target = references.get(value.$ref);
+    if (!target || Object.keys(value).length !== 1)
+      throw new Error('Unsupported OpenCode schema reference');
+    return target;
+  }
   const allowed = new Set([
     'type',
+    'propertyNames',
     'properties',
     'required',
     'additionalProperties',
@@ -23,6 +30,8 @@ function schema(value: Json): z.ZodType {
     'default',
     'minimum',
     'maximum',
+    'exclusiveMinimum',
+    'exclusiveMaximum',
     'minLength',
     'maxLength',
     'minItems',
@@ -34,11 +43,23 @@ function schema(value: Json): z.ZodType {
   ]);
   for (const key of Object.keys(value))
     if (!allowed.has(key)) throw new Error('Unsupported OpenCode schema keyword: ' + key);
+  if (
+    value.propertyNames !== undefined &&
+    !(
+      value.type === 'object' &&
+      typeof value.propertyNames === 'object' &&
+      value.propertyNames !== null &&
+      !Array.isArray(value.propertyNames) &&
+      value.propertyNames.type === 'string' &&
+      Object.keys(value.propertyNames).length === 1
+    )
+  )
+    throw new Error('Unsupported OpenCode propertyNames constraint');
   let result: z.ZodType;
   if (Array.isArray(value.anyOf)) {
     if (Object.keys(value).some((key) => !['anyOf', 'description', 'default'].includes(key)))
       throw new Error('Combined OpenCode anyOf constraint unsupported');
-    result = z.union(value.anyOf.map(schema));
+    result = z.union(value.anyOf.map((item) => schema(item, references)));
   } else if (value.const !== undefined) {
     if (
       (value.const !== null && typeof value.const === 'object') ||
@@ -49,7 +70,15 @@ function schema(value: Json): z.ZodType {
   } else if (Array.isArray(value.enum)) {
     if (!value.enum.length || value.enum.some((v) => typeof v === 'object' && v !== null))
       throw new Error('Unsupported enum');
-    for (const key of ['minimum', 'maximum', 'minLength', 'maxLength', 'pattern'])
+    for (const key of [
+      'minimum',
+      'maximum',
+      'exclusiveMinimum',
+      'exclusiveMaximum',
+      'minLength',
+      'maxLength',
+      'pattern',
+    ])
       if (value[key] !== undefined) throw new Error('Combined enum constraint unsupported');
     if (
       value.enum.some((v) =>
@@ -78,6 +107,8 @@ function schema(value: Json): z.ZodType {
         let number = value.type === 'integer' ? z.number().int() : z.number();
         if (typeof value.minimum === 'number') number = number.min(value.minimum);
         if (typeof value.maximum === 'number') number = number.max(value.maximum);
+        if (typeof value.exclusiveMinimum === 'number') number = number.gt(value.exclusiveMinimum);
+        if (typeof value.exclusiveMaximum === 'number') number = number.lt(value.exclusiveMaximum);
         result = number;
         break;
       }
@@ -89,7 +120,7 @@ function schema(value: Json): z.ZodType {
         break;
       case 'array': {
         if (!value.items) throw new Error('Array items required');
-        let array = z.array(schema(value.items));
+        let array = z.array(schema(value.items, references));
         if (typeof value.minItems === 'number') array = array.min(value.minItems);
         if (typeof value.maxItems === 'number') array = array.max(value.maxItems);
         result = array;
@@ -105,20 +136,20 @@ function schema(value: Json): z.ZodType {
         const shape: Record<string, z.ZodType> = {};
         const required = Array.isArray(value.required) ? value.required : [];
         for (const [name, definition] of Object.entries(properties ?? {})) {
-          const item = schema(definition);
+          const item = schema(definition, references);
           shape[name] = required.includes(name) ? item : item.optional();
         }
         const object = z.object(shape);
         if (value.additionalProperties === false) result = object.strict();
         else if (value.additionalProperties === undefined || value.additionalProperties === true)
           result = object.passthrough();
-        else result = object.catchall(schema(value.additionalProperties));
+        else result = object.catchall(schema(value.additionalProperties, references));
         break;
       }
       default:
         throw new Error('Unsupported OpenCode schema type');
     }
-  if (value.format !== undefined && !['date-time', 'email'].includes(String(value.format)))
+  if (value.format !== undefined && !['date', 'date-time', 'email'].includes(String(value.format)))
     throw new Error('Unsupported OpenCode schema format: ' + String(value.format));
   // OpenCode publishes the Zod shape. The original JSON Schema still validates
   // every tool call in the native extension host and the control bridge.
@@ -136,6 +167,7 @@ export function openCodeToolArguments(
   for (const tool of tools) {
     const allowed = new Set([
       '$schema',
+      '$defs',
       'type',
       'properties',
       'required',
@@ -147,7 +179,21 @@ export function openCodeToolArguments(
     // Native OpenCode wraps the raw shape in z.object; its root cannot represent catchall constraints.
     if (tool.inputSchema.additionalProperties !== false)
       throw new Error('OpenCode root schema requires additionalProperties: false');
-    const converted = schema({ ...tool.inputSchema, additionalProperties: false });
+    const { $defs = {}, ...root } = tool.inputSchema;
+    if (!$defs || typeof $defs !== 'object' || Array.isArray($defs))
+      throw new Error('Invalid OpenCode schema definitions');
+    const references = new Map<string, z.ZodType>();
+    const targets = new Map<string, z.ZodType>();
+    for (const name of Object.keys($defs)) {
+      const ref = '#/$defs/' + name.replaceAll('~', '~0').replaceAll('/', '~1');
+      references.set(
+        ref,
+        z.lazy(() => targets.get(name)!),
+      );
+    }
+    for (const [name, definition] of Object.entries($defs))
+      targets.set(name, schema(definition, references));
+    const converted = schema({ ...root, additionalProperties: false }, references);
     if (!(converted instanceof z.ZodObject)) throw new Error('Tool schema must be object');
     args.set(tool.name, converted.shape);
   }

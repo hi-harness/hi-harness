@@ -84,10 +84,10 @@ export async function hideOldCodexThreads(
   }
 }
 
-export async function restoreOldCodexThreads(directory: string, command: string) {
+export async function restoreOldCodexThreads(directory: string, command: () => Promise<string>) {
   const ledger = await readLedger(directory);
   if (!ledger.size) return { restored: 0, remaining: 0 };
-  const harness = openHarness(directory, command);
+  const harness = openHarness(directory, await command());
   try {
     const workspace = await harness.workspace();
     const archived = new Set((await archivedThreads(workspace, true)).map(({ id }) => id));

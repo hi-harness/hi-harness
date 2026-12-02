@@ -1,3 +1,6 @@
+import { isLocalExecutableFile } from '@hh/fs';
+import { homedir } from 'node:os';
+import { harnessKinds } from '../install/harness-tools.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './followups.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
@@ -161,6 +164,10 @@ export async function startRuntimeService(
   dependencies = { ...dependencies, installedPlugins: installed };
   if (config.gateway.publicUrl && !config.accounts.length && !dependencies.authenticate)
     throw new Error('Public Gateway requires explicit service authentication');
+  // Auto-generated credentials belong to the OS owner of a private installation.
+  const privateGateway =
+    !config.gateway.publicUrl &&
+    ['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1');
   if (config.ingestionConfigPath && !dependencies.ingestion) {
     if (config.accounts.length > 1 && !config.ingestionScope)
       throw new Error('Configure ingestionScope when multiple accounts are enabled');
@@ -196,7 +203,14 @@ export async function startRuntimeService(
               : {}),
             accounts: config.accounts.length
               ? config.accounts
-              : [{ tenantId: scope.tenantId, accountId: scope.accountId, token: options.token }],
+              : [
+                  {
+                    tenantId: scope.tenantId,
+                    accountId: scope.accountId,
+                    token: options.token,
+                    manageHarnesses: privateGateway,
+                  },
+                ],
           },
           { ...dependencies, ingestion: options },
         ),
@@ -210,6 +224,7 @@ export async function startRuntimeService(
           tenantId: 'default',
           accountId: 'local-user',
           token: await runtimeToken(config.storage.dataRoot),
+          manageHarnesses: privateGateway,
         },
       ],
     };
@@ -550,6 +565,12 @@ async function startWithProvider(
     },
     (home) => prepareIsolatedCodexLogin(home, process.env.HH_LIVE_CODEX_HOME),
     runHarnessInference,
+    async () => {
+      const entry = await dependencies.harnessInstallations?.discover('codex');
+      if (!entry?.command.includes('/ChatGPT.app/')) return entry?.command;
+      const standalone = join(homedir(), '.local/bin/codex');
+      return (await isLocalExecutableFile(standalone)) ? standalone : undefined;
+    },
   );
   let memoryStore: Awaited<ReturnType<typeof createMemoryService>> | undefined;
   let enterpriseContextRefresh: ReturnType<typeof startLoop> | undefined;
@@ -849,6 +870,9 @@ async function startWithProvider(
           scheduler: () => processing?.scheduler,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
+          ...(dependencies.harnessInstallations
+            ? { harnessInstallations: dependencies.harnessInstallations }
+            : {}),
           backgroundSubagentRecovery: dependencies.backgroundSubagentRecovery === true,
           ...(dependencies.createConversationIntegration
             ? { createConversationIntegration: dependencies.createConversationIntegration }
@@ -2148,6 +2172,73 @@ async function startWithProvider(
         return goalDefaultSchedules.created(context, id);
       },
     });
+    let stopping: Promise<void> | undefined;
+    const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
+      async connection(scope: DataScope) {
+        const context = await agents.resolve(
+          { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
+          scope.agentId,
+        );
+        await publishNative(context, true);
+        return join(nativeDirectory(nativeKey(context)), 'runtime-goals.json');
+      },
+      register(profile) {
+        if (stopping) throw new Error('runtime_host_closed');
+        nativeRuntime!.runtimes.registerHarnessProfile(profile);
+      },
+    };
+    const installs = dependencies.harnessInstallations;
+    const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
+      installs && {
+        async canManage(context, bearer) {
+          if (dependencies.canManageHarnesses) return dependencies.canManageHarnesses(context);
+          return (
+            !dependencies.authenticate &&
+            config.accounts.some(
+              (account) => account.manageHarnesses === true && sameToken(account.token, bearer),
+            )
+          );
+        },
+        async codexStatus(context) {
+          const status = await installs.codexStatus();
+          const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
+          return active && active !== status.runningPath
+            ? { ...status, pendingPath: status.runningPath, runningPath: active }
+            : status;
+        },
+        async configureCodex(action, value) {
+          const changed =
+            action === 'select'
+              ? await installs.selectCodex(value)
+              : await installs.updateCodex(value);
+          if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
+        },
+        async status() {
+          const rows = await Promise.all(
+            harnessKinds.map(async (kind) => [kind, Boolean(await installs.discover(kind))]),
+          );
+          return Object.fromEntries(rows);
+        },
+        async install(kind) {
+          const before = kind === 'codex' ? await installs.discover(kind) : undefined;
+          const { version, command } = await installs.install(kind);
+          if (kind === 'codex' && before?.command !== command)
+            await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
+          return { version };
+        },
+        async connect(context, kind) {
+          if (context.principalId !== context.scope.accountId)
+            throw new ApplicationError(
+              'forbidden',
+              'Only the account owner can connect its hosted Harness',
+            );
+          if (!localRuntimes || !dependencies.connectManagedHarness)
+            throw new ApplicationError('unavailable', 'harness_unavailable');
+          return {
+            profileId: await dependencies.connectManagedHarness(localRuntimes, context.scope, kind),
+          };
+        },
+      };
     gateway = await startGateway(config.gateway, {
       conversations,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
@@ -2171,6 +2262,7 @@ async function startWithProvider(
         ? {
             services: {
               ...desktopGoals,
+              ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
               memory: profileFiles,
               memoryWiki: memoryWikiPort,
@@ -2266,6 +2358,7 @@ async function startWithProvider(
         : {
             services: {
               ...desktopGoals,
+              ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
               models: modelSettings.api,
               modelUsage,
@@ -2365,27 +2458,6 @@ async function startWithProvider(
       },
     });
     startupPhase(dependencies, 'gateway_listening');
-    let stopping: Promise<void> | undefined;
-    const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
-      async scope(token, agentId) {
-        const context = await authenticate(token, agentId);
-        await authorizeLocal(context);
-        return context.scope;
-      },
-      async connection(scope: DataScope) {
-        const context = await agents.resolve(
-          { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
-          scope.agentId,
-        );
-        await authorizeLocal(context);
-        await publishNative(context, true);
-        return join(nativeDirectory(nativeKey(context)), 'runtime-goals.json');
-      },
-      register(profile) {
-        if (stopping) throw new Error('runtime_host_closed');
-        nativeRuntime!.runtimes.registerHarnessProfile(profile);
-      },
-    };
     if (localRuntimes) await dependencies.startLocalRuntimes?.(localRuntimes);
     if (!dependencies.authenticate) {
       enterpriseContextRefresh = startLoop(

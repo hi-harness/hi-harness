@@ -22,9 +22,7 @@ export async function runInstalledService(data, resources, pipe) {
   commands.on('line', (line) => {
     if (
       !stopping &&
-      (line === '{"kind":"apply_embedding_settings"}' ||
-        line === '{"kind":"apply_codex_cli","repair":true}' ||
-        line === '{"kind":"apply_codex_cli","repair":false}')
+      (line === '{"kind":"apply_embedding_settings"}' || line === '{"kind":"apply_codex_account"}')
     )
       worker?.stdin.write(line + '\n');
   });
@@ -57,7 +55,7 @@ export async function runInstalledService(data, resources, pipe) {
         return;
       }
       if (!stopping) {
-        transport = accountPipe(ready, data, key);
+        transport = accountPipe(ready, data, key, true, true);
         if (originalServiceId && originalServiceId !== transport.serviceId)
           throw new Error('runtime_workspace_changed');
         await listenAccountPipe(transport, pipe, readyLabel);

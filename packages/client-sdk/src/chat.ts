@@ -319,6 +319,20 @@ export function createChatClient(transport: ChatTransport) {
       if (profileId) query.set('profileId', profileId);
       return request<ChatProfile[]>('/v1/runtime-profiles' + (query.size ? '?' + query : ''));
     },
+    codexInstallation: () =>
+      request<import('@hh/contracts').CodexInstallationStatus>('/v1/harness-installations/codex'),
+    selectCodexEntry: (path: string) =>
+      request<void>('/v1/harness-installations/codex/select', 'POST', { value: path }),
+    updateCodex: (version: string) =>
+      request<void>('/v1/harness-installations/codex/update', 'POST', { value: version }),
+    harnessInstallations: () =>
+      request<Record<'pi' | 'codex' | 'openclaw' | 'opencode' | 'canManage', boolean>>(
+        '/v1/harness-installations',
+      ),
+    installHarness: (kind: 'pi' | 'codex' | 'openclaw' | 'opencode') =>
+      request<{ version: string }>('/v1/harness-installations/' + kind + '/install', 'POST', {}),
+    connectHarness: (kind: 'openclaw' | 'opencode') =>
+      request<{ profileId: string }>('/v1/harness-installations/' + kind + '/connect', 'POST', {}),
     startDesktopDefault: (retry: boolean) =>
       request<ChatProfile>('/v1/runtime-profiles/codex/default-connection', 'POST', { retry }),
     sidechatPermission: (profileId: string) =>

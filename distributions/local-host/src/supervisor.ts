@@ -2,7 +2,7 @@ import { fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createLogger } from '@hh/observability';
-import { prepareAgentWorkspace, writePrivateTextFile } from '@hh/fs';
+import { prepareAgentWorkspace } from '@hh/fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -26,7 +26,7 @@ export async function superviseRuntime(options: {
   resources: string;
   setup: boolean;
   monitoringWorker?: DesktopMonitorWorker | undefined;
-  prepare(detectedCodex: string | undefined): ReturnType<typeof prepareLocalLaunch>;
+  prepare(): ReturnType<typeof prepareLocalLaunch>;
 }): Promise<number> {
   const { entry, directory, resources, monitoringWorker } = options;
   const log = createLogger('desktop-supervisor');
@@ -101,7 +101,6 @@ export async function superviseRuntime(options: {
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   process.stdin.once('end', stop);
-  let currentLaunch: Awaited<ReturnType<typeof prepareLocalLaunch>> | undefined;
   const commands = createInterface({ input: process.stdin, crlfDelay: Infinity });
   commands.on('line', (line) => {
     if (stopping || line.length > 8192) return;
@@ -113,13 +112,8 @@ export async function superviseRuntime(options: {
       }
       const value = JSON.parse(line);
       const target = child;
-      if (value?.kind === 'apply_codex_cli') {
-        if (
-          (value.repair === true || (await currentLaunch?.needsCliRestart())) &&
-          target === child &&
-          target?.connected
-        )
-          target.send({ type: 'hh.restart' }, () => {});
+      if (value?.kind === 'apply_codex_account' && target?.connected) {
+        target.send({ type: 'hh.restart' }, () => {});
       } else if (value?.kind === 'apply_embedding_settings' && target?.connected) {
         target.send({ type: 'hh.applyEmbedding' }, () => {});
       } else if (breadcrumbBatchSchema.safeParse(value).success) {
@@ -135,7 +129,7 @@ export async function superviseRuntime(options: {
           .safeParse(value).success
       ) {
         report(value);
-      } else if (target?.connected) target.send({ type: 'hh.connect', request: value }, () => {});
+      }
     })().catch(() => log.warn('runtime.invalid_control_message'));
   });
   process.stdin.resume();
@@ -143,13 +137,10 @@ export async function superviseRuntime(options: {
   const env = { ...process.env };
   try {
     while (!stopping) {
-      const launch = await options.prepare(env.HH_DESKTOP_DETECTED_CODEX);
+      const launch = await options.prepare();
       if (stopping) return 0;
-      currentLaunch = launch;
       for (const warning of launch.warnings)
         log.warn('desktop.feature_unavailable', { reason: warning });
-      if (launch.memoryCommand) env.HH_MEMORY_CODEX_COMMAND = launch.memoryCommand;
-      else delete env.HH_MEMORY_CODEX_COMMAND;
       const id = randomUUID();
       const startedAt = new Date().toISOString();
       const diagnosticFile = 'runtime-' + id + '.json';
@@ -231,18 +222,6 @@ export async function superviseRuntime(options: {
             log.error('desktop.ready_publication_failed');
             worker.stdin?.end();
           });
-          return;
-        }
-        if (
-          value.type === 'hh.connected' &&
-          'id' in value &&
-          z.string().uuid().safeParse(value.id).success &&
-          'result' in value
-        ) {
-          void writePrivateTextFile(
-            join(directory, 'collector', 'harness-' + value.id + '.json'),
-            JSON.stringify(value.result),
-          ).catch(() => log.warn('runtime.control_reply_failed'));
           return;
         }
         if (

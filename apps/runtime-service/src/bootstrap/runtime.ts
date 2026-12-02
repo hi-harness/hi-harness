@@ -154,6 +154,7 @@ export async function assembleRuntime(
     onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
     onTaskChanged?(context: RequestContext, taskId: string): Promise<void>;
     sharedProfiles?: boolean;
+    harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
     backgroundSubagentRecovery?: boolean;
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
@@ -195,7 +196,12 @@ export async function assembleRuntime(
     if (Array.isArray(raw.profiles)) {
       migrateProfile = integration?.prepareProfileMigration?.(raw.profiles);
       const selected = selectedHarnesses();
-      raw.profiles = raw.profiles.filter(
+      if (raw.profiles.length === 0 && integration?.harnessInstallations)
+        raw.profiles = selected
+          .filter((kind) => kind === 'pi' || kind === 'codex')
+          .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
+      const configuredProfiles = raw.profiles as unknown[];
+      raw.profiles = configuredProfiles.filter(
         (profile) =>
           profile !== null &&
           typeof profile === 'object' &&
@@ -567,6 +573,9 @@ export async function assembleRuntime(
   let subagentResults: ReturnType<typeof createSubagentResults>;
   const log = createLogger('runtime-host');
   const runtimes = createRuntimeHost({
+    ...(integration?.harnessInstallations
+      ? { harnessInstallations: integration.harnessInstallations }
+      : {}),
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
     get sidechatToolNames() {

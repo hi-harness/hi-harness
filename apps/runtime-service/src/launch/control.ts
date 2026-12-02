@@ -7,6 +7,11 @@ export interface RuntimeLaunchInput {
   resources: string;
   env: Record<string, string>;
   memoryEnvironment: Record<string, string>;
+  codexLogin?: {
+    isolatedCodexHome?: boolean | undefined;
+    reuseLocalCodexLogin?: boolean | undefined;
+    localCodexAccountKey?: string | undefined;
+  };
   diagnostics?: { logPath: string; build: import('@hh/contracts').JsonValue };
 }
 export interface RuntimeReady {
@@ -20,4 +25,3 @@ export const configurationRestartExitCode = 76;
 export const embeddingRestartExitCode = 77;
 
 export { installedPlugins } from '../installed-plugins.js';
-export { findHarnessTool } from './harness-tools.js';
