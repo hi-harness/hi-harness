@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>Turn Codex, Pi, or OpenClaw into a personal agent that remembers the plan and follows up for you.</strong></p>
+<p align="center"><strong>Turn the Harness you already use into a proactive personal assistant.</strong></p>
 
 <p align="center">Open Source · Bring Your Own Harness · Proactive AI</p>
 
@@ -30,98 +30,117 @@
 
 ## Why hi harness?
 
-Your Harness can do the work. Between conversations, you still have to notice what changed and ask it to pick up where it left off.
+Codex, Pi, and OpenClaw can already do a lot once you ask. But between conversations, it’s usually up to you to spot a change, remember where you left off, and start the next round of work.
 
-Give hi harness a goal. It keeps the plan and decisions together, follows up on relevant changes, and reaches out when you need to weigh in.
+We built hi harness because an assistant should be able to notice what changed, keep a goal moving, and learn how you work. When a decision needs your attention, it should bring you in.
 
-## Built to work beyond the conversation
+hi harness gives the Harness you already use that ability.
+
+## Core capabilities
 
 <p align="center"><img src="docs/assets/readme/capabilities-en.gif" width="840" alt="Your assistant acts on new information, follows goals between conversations, carries context forward, and notifies you when it matters."></p>
 
 <p align="center">Proactive action · Continuous follow-up · Persistent memory · Selective notifications</p>
 
-## Meet your personal assistant
+## Meet hi bot
 
-From your desktop, open a goal to see what moved forward and what needs a decision.
-
-<p align="center"><a href="https://github.com/user-attachments/assets/757df03d-48fa-49c3-8b6f-0ae78d23bb04"><img src="docs/assets/readme/film-cover-en.webp" width="760" alt="Play the hi harness product film (1 min 36 sec)"></a></p>
-
-<details>
-<summary>Play the hi harness product film (1 min 36 sec)</summary>
+hi bot is your desktop companion in hi harness. It keeps you up to date, brings important changes to your attention, and lets you weigh in without keeping a chat window open.
 
 https://github.com/user-attachments/assets/757df03d-48fa-49c3-8b6f-0ae78d23bb04
 
-</details>
-
 [Explore the interactive demo →](https://hi-harness.xiaohongshu.com/?page=demo%2Findex.html)
 
-## Open by design
+## Open and extensible
 
-- **Keep your Harness.** Use Codex, Pi, OpenClaw, or OpenCode with its own tools and permissions.
-- **Connect your apps.** Choose the sources your assistant can follow, including Feishu documents.
-- **Choose where it runs.** Keep the desktop app and service on your Mac, or host the service separately.
-- **Extend it.** Add tools and channels with plugins, or connect another Harness through the adapter.
+- **Bring your own Harness.** Codex, Pi, OpenClaw, and OpenCode keep their own tools and permissions.
+- **Connect your apps.** Follow Feishu documents you authorize. With event decisions enabled, relevant edits can trigger a follow-up.
+- **Choose where to run it.** Run the desktop client and Runtime Service together, or host the service separately.
+- **Build on it.** Add connections and tools with a Channel Plugin, or integrate another Harness through the Harness Adapter.
 
 ## Getting Started
 
-### 1. Install hi harness
+### Installation
 
-| Platform                                                                                                          | How to get started                                                                                                                                                                                                                                                                   |
-| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| <img src="docs/assets/readme/links/apple.svg" width="16" height="16" alt=""> **macOS** · Apple silicon, macOS 14+ | Have a release DMG? Follow the [installation guide](docs/guides/install.md). To try the app from a checkout, use [Run from source](#run-from-source).                                                                                                                                |
-| <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** · x64                | With Node.js 22.19+, pnpm 10.32.1, and the .NET 10 SDK installed, run `pnpm install --frozen-lockfile`, then `pnpm build:desktop`. Connect the portable client to a running service. [Windows build instructions](docs/developers/source-dev.md#build-the-standalone-desktop-client) |
+| Platform                                                                                     | Requirements             | Installation                                                                           |
+| -------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------- |
+| <img src="docs/assets/readme/links/apple.svg" width="16" height="16" alt=""> **macOS**       | Apple silicon, macOS 14+ | [Installation guide](docs/guides/install.md)                                           |
+| <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | x64                      | [Build from source](docs/developers/source-dev.md#build-the-standalone-desktop-client) |
 
-[GitHub Releases](https://github.com/hi-harness/hi-harness/releases) is the place to check for packaged downloads. No installer has been published there yet.
-
-### 2. Connect your Harness
-
-Open the runtime settings. Choose your signed-in Codex installation, a compatible Pi CLI with a model provider, an OpenClaw Gateway, or an OpenCode service. Select a model and send a message in the main chat to verify the connection. [Harness and model setup](docs/guides/runtime-model.md)
-
-### 3. Give it a goal
-
-Tell the assistant what you want to keep working on and when to check back. Open **Goals** to see the conversation, outstanding tasks, and progress in one place. For scheduled follow-ups, keep the Runtime Service running. [Walk through your first goal](docs/guides/first-goal.md)
+[GitHub Releases](https://github.com/hi-harness/hi-harness/releases)
 
 ### Run from source
 
-For desktop development on macOS, install Xcode Command Line Tools, Node.js 22.19 or later, and pnpm 10.32.1. From the root of your checkout, run
+Both platforms require Node.js 22.19+ and pnpm 10.32.1. Install dependencies from the repository root.
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev
 ```
 
-This starts the local development service and opens the desktop app. For service-only development, use `pnpm runtime:dev`.
+| Platform                                                                                     | Required tool            | Command and result                                                                              |
+| -------------------------------------------------------------------------------------------- | ------------------------ | ----------------------------------------------------------------------------------------------- |
+| <img src="docs/assets/readme/links/apple.svg" width="16" height="16" alt=""> **macOS**       | Xcode Command Line Tools | `pnpm dev`<br>Start the desktop app and local Runtime Service.                                  |
+| <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | .NET 10 SDK              | `pnpm build:desktop`<br>Build the desktop client, then connect it to a running Runtime Service. |
+
+For service-only development on macOS, run `pnpm runtime:dev`.
+
+### Connect your Harness
+
+Open runtime settings and connect Codex, Pi CLI, an OpenClaw Gateway, or an OpenCode service. [Harness and model setup](docs/guides/runtime-model.md)
+
+### Create your first goal
+
+Tell hi bot what you’d like it to follow. The goal keeps the conversation, tasks, and progress together.
+
+You can also schedule a follow-up. Keep the Runtime Service online so hi bot can pick up the work at the time you choose. [Your first goal](docs/guides/first-goal.md)
 
 ### Self-hosting
 
-The desktop client can connect to a Runtime Service on another machine. From the repository root, build a distributable bundle for the target operating system and architecture.
+Build the Runtime Service on a machine with the same operating system and architecture as the host:
 
 ```sh
 pnpm install --frozen-lockfile
 pnpm build:runtime ./runtime-bundle
 ```
 
-Copy the whole bundle to the host, preserving symbolic links. Set up the service configuration, account credentials, and Harness on that host. From the deployed bundle, start `./hh-runtime` on macOS or `.\hh-runtime.cmd` on Windows, then connect the desktop client. [Deployment guide](docs/developers/source-dev.md#build-and-start-the-runtime-service) · [Service configuration](docs/reference/config.md)
+Copy the whole bundle to the host, preserving symbolic links. Configure the service, account credentials, and Harness there. Start the service from the bundle directory, then connect your desktop client.
+
+macOS:
+
+```sh
+./hh-runtime
+```
+
+Windows:
+
+```powershell
+.\hh-runtime.cmd
+```
+
+[Deployment guide](docs/developers/source-dev.md#build-and-start-the-runtime-service) · [Service configuration](docs/reference/config.md)
 
 ## Documentation
 
-| Guide                                                                     | What you’ll find                                                                                         |
-| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| [User guides](https://hi-harness.xiaohongshu.com/?page=docs%2Findex.html) | Set up the desktop app, track goals, schedule follow-ups, and find saved memories.                       |
-| [App connections](docs/guides/sources.md)                                 | Authorize a source, follow a document, and see whether a change triggers work on a goal.                 |
-| [Harness Adapter](docs/developers/adapter.md)                             | Connect a Harness and understand session identity, capability discovery, and run results.                |
-| [Plugin development](docs/developers/plugin.md)                           | Build an extension or message source using the plugin manifest and host permissions.                     |
-| [Architecture walkthrough](docs/developers/request.md)                    | Trace a goal from a client request through the gateway to its conversation, tasks, and progress records. |
-| [SDK and protocols](docs/reference/sdk.md)                                | Find the client, plugin, and Harness contracts for your integration.                                     |
-| [Build and deployment](docs/developers/source-dev.md)                     | Build the desktop client and Runtime Service independently and run them on separate machines.            |
+| Guide                                                                     | Topics                                                 |
+| ------------------------------------------------------------------------- | ------------------------------------------------------ |
+| [User guides](https://hi-harness.xiaohongshu.com/?page=docs%2Findex.html) | Goals, schedules, memory, and notifications            |
+| [App connections](docs/guides/sources.md)                                 | Authorization, sources, and events                     |
+| [Harness Adapter](docs/developers/adapter.md)                             | Harness integration, sessions, and execution contracts |
+| [Plugin development](docs/developers/plugin.md)                           | Tools, channels, and plugin permissions                |
+| [Architecture](docs/developers/request.md)                                | Core data model and request flow                       |
+| [SDK and protocols](docs/reference/sdk.md)                                | Client interfaces and integration contracts            |
+| [Build and deployment](docs/developers/source-dev.md)                     | Desktop client and Runtime Service builds              |
 
 ## Community & Contributing
 
-A new Harness driver brings another agent into hi harness. A connector lets an assistant follow a new source. Both are welcome, along with product improvements, bug fixes, clearer guides, and feedback from using the app.
+We’re building hi harness in the open and would love to hear how you use a proactive assistant.
 
-- [Report a bug](https://github.com/hi-harness/hi-harness/issues/new?title=Bug%3A%20) with your platform, Harness, and the smallest set of steps that reproduces it.
-- [Request a feature or integration](https://github.com/hi-harness/hi-harness/issues/new?title=Feature%20request%3A%20) and describe what you’d like your assistant to do.
-- [Read the contribution guide](docs/developers/contribute.md) to find the module that owns your change and the checks to run before review.
+New Harness integrations, app connections, and plugins are welcome, as are bug fixes, product improvements, and better docs.
+
+- [Report a bug](https://github.com/hi-harness/hi-harness/issues/new?title=Bug%3A%20) with your environment and steps to reproduce it.
+- [Suggest a feature](https://github.com/hi-harness/hi-harness/issues/new?title=Feature%20request%3A%20) you’d like to use.
+- [Read the contribution guide](docs/developers/contribute.md) to get a change ready for review.
+
+You can also reach us here.
 
 <p>
   <a href="https://x.com/hi_harness"><img src="docs/assets/readme/links/x.png" alt="Follow hi harness on X" width="52" height="28"></a>&nbsp;
@@ -158,4 +177,4 @@ Code, documentation, and integration contributions are credited in the [GitHub c
 
 ## License
 
-hi harness is licensed under the [Apache License, Version 2.0](https://github.com/hi-harness/hi-harness/blob/main/LICENSE). You may use, modify, and redistribute it under the terms in the repository’s LICENSE file.
+hi harness is licensed under the [Apache License 2.0](https://github.com/hi-harness/hi-harness/blob/main/LICENSE).
