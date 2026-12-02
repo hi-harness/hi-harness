@@ -214,8 +214,8 @@ export async function saveDesktopSettings(
   const config = (await readJson(file)) as HhConfigFile;
   const previous = (await readJson(join(directory, 'desktop-settings.json'))) as DesktopSettings;
   settings.isolatedCodexHome ??= previous.isolatedCodexHome;
-  if (previous.chosenCodexPath === settings.codexPath)
-    settings.chosenCodexPath = previous.chosenCodexPath;
+  settings.codexPath = previous.codexPath;
+  settings.chosenCodexPath = previous.chosenCodexPath;
   settings.reuseLocalCodexLogin = settings.isolatedCodexHome
     ? (settings.reuseLocalCodexLogin ?? previous.reuseLocalCodexLogin)
     : undefined;
@@ -304,7 +304,6 @@ export async function writeLaunchConfiguration(
 ) {
   const settings = await prepareDesktop(directory, resources);
   if (!setup) await applyCodexAccountChange(directory, settings);
-  const codexPath = setup ? '' : settings.codexPath;
   const reuseLocalCodexLogin = settings.isolatedCodexHome && settings.reuseLocalCodexLogin === true;
   let runtimeConfigured = false;
   if (!setup) {
@@ -344,9 +343,7 @@ export async function writeLaunchConfiguration(
                     localCodexAccountKey: settings.localCodexAccountKey,
                   }
                 : {}),
-              ...(reuseLocalCodexLogin || codexPath.includes('/codex-cli/CodexCLI.app/')
-                ? { commandArgs: ['--no-daemon'] }
-                : {}),
+              ...(reuseLocalCodexLogin ? { commandArgs: ['--no-daemon'] } : {}),
             },
           ]
         : []),
@@ -372,7 +369,6 @@ export async function writeLaunchConfiguration(
   return {
     ingestion,
     runtimeConfigured,
-    codexPath,
     codexLogin: { isolatedCodexHome, reuseLocalCodexLogin: reuseLogin, localCodexAccountKey },
   };
 }

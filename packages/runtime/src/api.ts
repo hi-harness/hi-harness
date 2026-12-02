@@ -68,6 +68,7 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
     open(): import('@hh/harness-adapter').Harness | Promise<import('@hh/harness-adapter').Harness>;
   };
   resourceEndpoint?: string;
+  managedEntry?: boolean;
   artifactRoot?: string;
   nativeInference?: {
     check(): Promise<void>;
@@ -92,7 +93,11 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
           startup: { attemptId: string; startedAt: number };
         }
     ),
-  ): Promise<{ harness: import('@hh/harness-adapter').Harness; close(): Promise<void> }>;
+  ): Promise<{
+    harness: import('@hh/harness-adapter').Harness;
+    entryPath?: string;
+    close(): Promise<void>;
+  }>;
 }
 export interface RuntimeSubagentActivity {
   profileId: string;
@@ -197,6 +202,8 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     childThreadId: string,
   ): Promise<import('@hh/harness-adapter').RunResult | null>;
   /** Register a trusted host-owned profile without restarting conversations. */
+  invalidateManagedEntry(kind: RuntimeProfile['kind']): Promise<void>;
+  defaultEntryPath(context: RequestContext, kind: RuntimeProfile['kind']): string | undefined;
   registerProfile(profile: RuntimeProfileConfiguration): void;
   list(context: RequestContext): RuntimeProfile[];
   /** Cached desktop status. Undefined means the profile follows ordinary readiness checks. */

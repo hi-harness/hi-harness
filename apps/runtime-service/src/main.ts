@@ -212,7 +212,6 @@ async function main(
     if (supervised) {
       const ready: RuntimeReady = {
         url: service.url,
-        codexPath: (await installations.discover('codex'))?.command ?? '',
         dataRoot: config.storage.dataRoot,
         canRestart: Boolean(service.tryPauseForRestart),
       };

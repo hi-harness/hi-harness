@@ -20,7 +20,22 @@ struct CodexRestoreResult: Decodable { let restored: Int?; let remaining: Int? }
 private struct CodexRestoreResponse: Decodable { let codexRestore: CodexRestoreResult? }
 struct RuntimeReady: Decodable {
     let nonce: String; let config: CollectorConfig; let warnings: [String]?
-    let codexPath: String?; let canApplyCodex: Bool?; let workerPid: Int?
+    let canApplyCodex: Bool?; let workerPid: Int?
+}
+struct RuntimeCodexStatus: Decodable {
+    let runningPath: String
+    let pendingPath: String?
+    let currentVersion: String?
+    let cliAvailability: String
+    let loginStatus: String
+    let requiresLocalLogin: Bool
+    let canRepair: Bool
+    let installOnFirstLogin: Bool
+    var selectedPath: String { pendingPath ?? runningPath }
+    var issue: CodexEnvironmentIssue? {
+        guard cliAvailability == "available" else { return cliAvailability == "unavailable" ? .missing : .invalid }
+        return requiresLocalLogin && ["signedOut", "unknown"].contains(loginStatus) ? .loginRequired : nil
+    }
 }
 enum InstalledError: LocalizedError {
     case message(String, reason: StaticString? = nil)
@@ -72,43 +87,40 @@ enum InstalledError: LocalizedError {
               let host = URL(string: current.url)?.host, ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) else { return false }
         return true
     }
-    private func codexRequest(_ action: String = "", post: Bool = false) async throws -> [String: Any] {
+    private func codexRequest(_ action: String = "", post: Bool = false) async throws -> Data {
         guard let config = runningRuntime()?.config else { throw HarnessSetupError(code: "runtime_unavailable") }
         var request = CollectorApp.request(config, "/v1/harness-installations/codex" + action)
         request.timeoutInterval = post ? 1200 : 60
         if post { request.httpMethod = "POST"; request.httpBody = Data("{}".utf8); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         let (data, response) = try await URLSession.shared.data(for: request)
-        guard (response as? HTTPURLResponse)?.statusCode == 200,
-              let value = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw HarnessSetupError(code: "harness_unavailable") }
-        return value
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw HarnessSetupError(code: "harness_unavailable") }
+        return data
     }
-    func checkedRuntimeCodexPath() async throws -> String { try await codexRequest()["runningPath"] as? String ?? "" }
-    func runningCodexReady() async throws -> Bool {
-        let path = try await checkedRuntimeCodexPath()
-        return await codexIssue(path, settings: try readSettings()) == nil
+    func codexStatus() async throws -> RuntimeCodexStatus {
+        try JSONDecoder().decode(RuntimeCodexStatus.self, from: await codexRequest())
     }
-    func runningCodexHealth() async throws -> Bool { try await codexRequest()["cliAvailability"] as? String == "available" }
-    func installCodexCli() async throws -> String {
+    func runningCodexReady() async throws -> Bool { try await codexStatus().issue == nil }
+    func runningCodexHealth() async throws -> Bool { try await codexStatus().cliAvailability == "available" }
+    func installCodexCli() async throws {
+        codexCliProgress = CodexCliProgress(phase: .installing)
+        defer { codexCliProgress = nil }
         _ = try await codexRequest("/install", post: true)
-        return try await checkedRuntimeCodexPath()
     }
-    private func activateCodex(_ path: String, repair: Bool, waitForActivation: Bool = false) async throws {
-        guard let running = runningRuntime(), running.canApplyCodex == true,
-              repair || running.codexPath != path, codexActivation == nil else {
+    private func activateCodexAccount(waitForActivation: Bool) async throws {
+        guard let running = runningRuntime(), running.canApplyCodex == true, codexActivation == nil else {
             if waitForActivation { throw HarnessSetupError(code: "codex_activation_failed") }
             return
         }
-        let request = try JSONSerialization.data(withJSONObject: ["kind": "apply_codex_cli", "repair": repair])
+        let request = try JSONSerialization.data(withJSONObject: ["kind": "apply_codex_account"])
         try await writeCommand(request + Data([10]))
         let deadline = ContinuousClock.now + .seconds(60)
         let activation = Task { [weak self] in
             defer { self?.codexActivation = nil }
             while !Task.isCancelled, let self, self.child?.isRunning == true {
                 if waitForActivation && ContinuousClock.now >= deadline { return }
-                if let state = self.runningRuntime(), state.codexPath == path, state.workerPid != running.workerPid {
-                    let settings = try? self.readSettings()
-                    let issue = if let settings { await self.codexIssue(path, settings: settings) }
-                                else { CodexEnvironmentIssue.invalid }
+                if let state = self.runningRuntime(), state.workerPid != running.workerPid {
+                    let issue: CodexEnvironmentIssue?
+                    do { issue = try await self.codexStatus().issue } catch { issue = .invalid }
                     if !Task.isCancelled { self.onCodexCliApplied?(issue) }
                     return
                 }
@@ -118,7 +130,7 @@ enum InstalledError: LocalizedError {
         codexActivation = activation
         if waitForActivation {
             await activation.value
-            guard let state = runningRuntime(), state.codexPath == path, state.workerPid != running.workerPid else {
+            guard let state = runningRuntime(), state.workerPid != running.workerPid else {
                 throw HarnessSetupError(code: "codex_activation_failed")
             }
         }
@@ -131,11 +143,6 @@ enum InstalledError: LocalizedError {
         var env = environment
         if isolated { env["CODEX_HOME"] = directory.appendingPathComponent("codex-home").path }
         return env
-    }
-    func checkCodex(_ path: String, isolated: Bool, includeLogin: Bool = true) async throws -> (version: String, loginStatus: String?) {
-        let status = try await codexRequest()
-        guard let version = status["currentVersion"] as? String, status["runningPath"] as? String == path else { throw CodexEnvironmentIssue.missing }
-        return (version, includeLogin ? status["loginStatus"] as? String : nil)
     }
     func login(_ path: String, isolated: Bool, stagingHome: URL? = nil) async throws {
         guard loginProcess == nil else { throw HarnessSetupError(code: "conflict") }
@@ -168,7 +175,7 @@ enum InstalledError: LocalizedError {
         guard try readSettings().isolatedCodexHome == true, let running = runningRuntime(),
               running.canApplyCodex == true,
               codexActivation == nil else { throw HarnessSetupError(code: "unavailable") }
-        let path = try await checkedRuntimeCodexPath()
+        let path = try await codexStatus().selectedPath
         guard !path.isEmpty else { throw HarnessSetupError(code:"harness_unavailable") }
         let pending = directory.appendingPathComponent("codex-account-change.json")
         guard !FileManager.default.fileExists(atPath: pending.path) else { throw HarnessSetupError(code: "conflict") }
@@ -195,17 +202,10 @@ enum InstalledError: LocalizedError {
         }
         guard stillCurrent() else { throw HarnessSetupError(code: "identity_changed") }
         _ = try await host("queue-codex-account", input: JSONEncoder().encode(request))
-        try await activateCodex(path, repair: true, waitForActivation: waitForActivation)
+        try await activateCodexAccount(waitForActivation: waitForActivation)
     }
 
     func cancelLogin() { if let loginProcess, loginProcess.isRunning { loginProcess.terminate() } }
-    func localCodexAccountKey() async throws -> String? {
-        struct Status: Decodable { let localAccountKey: String? }
-        return try JSONDecoder().decode(Status.self, from: await host("codex-auth-status")).localAccountKey
-    }
-    func canReuseCodexLogin() async throws -> Bool {
-        try await localCodexAccountKey() != nil
-    }
     private var settingsFile: URL { directory.appendingPathComponent("desktop-settings.json") }
 
     func launchSettings() throws -> DesktopLaunchSettings? {
@@ -221,26 +221,6 @@ enum InstalledError: LocalizedError {
     func readSettings() throws -> InstalledSettings {
         try JSONDecoder().decode(InstalledSettings.self, from: Data(contentsOf: settingsFile))
     }
-    func codexIssue(_ path: String, settings: InstalledSettings) async -> CodexEnvironmentIssue? {
-        await inspectCodex(path, settings: settings).issue
-    }
-    func inspectCodex(_ path: String, settings: InstalledSettings) async -> (issue: CodexEnvironmentIssue?, version: String?, usingLocalAccount: Bool) {
-        do {
-            let (version, loginStatus) = try await checkCodex(path, isolated: settings.isolatedCodexHome == true, includeLogin: !usesManagedCodex)
-            if usesManagedCodex { return (nil, version, false) }
-            if settings.isolatedCodexHome == true, settings.reuseLocalCodexLogin == true {
-                if let key = try? await localCodexAccountKey(),
-                   settings.localCodexAccountKey == nil || settings.localCodexAccountKey == key {
-                    return (nil, version, true)
-                }
-                return (.loginRequired, version, false)
-            }
-            return (loginStatus == "chatgpt" ? nil : .loginRequired, version, false)
-        } catch let issue as CodexEnvironmentIssue { return (issue, nil, false) }
-        catch { return (.invalid, nil, false) }
-    }
-    var activeCodexPath: String { runningRuntime()?.codexPath ?? "" }
-
     func previewOldCodexThreads() async throws -> [String] {
         struct Preview: Decodable { let ids: [String] }
         let data = try await host("codex-archive-preview")

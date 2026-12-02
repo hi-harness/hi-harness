@@ -22,7 +22,7 @@ internal sealed partial class InstalledRuntime
 }
 
 internal sealed class WindowsCodex(string data, string resources, string node, string entry,
-    Func<string?, CancellationToken, Task> requireIdentity, Func<bool, Task>? applyCodex = null) : IDisposable
+    Func<string?, CancellationToken, Task> requireIdentity, Func<Task>? applyCodex = null) : IDisposable
 {
     private readonly SafeFileHandle job = RuntimeWorker.CreateJob();
     private event Action? ScopeChanged;
@@ -56,7 +56,6 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
             if (changingCodex) throw new InvalidOperationException("conflict");
             acquired = changingCodex = true;
             using var ready = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(data, "desktop-ready.json")));
-            string running = ready.RootElement.GetProperty("codexPath").GetString() ?? "";
             bool canApply = applyCodex != null && ready.RootElement.TryGetProperty("canApplyCodex", out var capability)
                 && capability.ValueKind == JsonValueKind.True;
             bool change = method == "changeCodexAccount";
@@ -76,6 +75,9 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
             start.Environment["HH_WINDOWS_SECRET_HELPER"] = Environment.ProcessPath;
             object? argument = null;
             if (login) {
+                using var selected = JsonDocument.Parse(await Run(Host("codex-login-entry"), true) ?? throw new IOException());
+                string running = selected.RootElement.GetProperty("path").GetString() ?? "";
+                await requireIdentity(value.GetProperty("identity").GetString(), scope.Token);
                 if (!Path.IsPathFullyQualified(running) || !running.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException("codex_unavailable");
                 using var settings = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(data, "desktop-settings.json")));
@@ -99,7 +101,7 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
                         throw;
                     }
                     await Run(Host("queue-codex-account"), forward: true, new { mode });
-                    if (canApply) await applyCodex!(true);
+                    if (canApply) await applyCodex!();
                     return null;
                 }
                 if (isolatedHome)
@@ -111,7 +113,7 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
                 start = Host("queue-codex-account");
             }
             var response = await Run(start, !login, argument);
-            if (canApply && change) await applyCodex!(true);
+            if (canApply && change) await applyCodex!();
             return response;
 
             ProcessStartInfo Host(string command)

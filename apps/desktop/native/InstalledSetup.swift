@@ -127,39 +127,23 @@ private struct InstalledSetupSave: Decodable {
     private func inspectCodex() async throws -> [String: Any] {
         if let inspection { return try await inspection.value }
         let pending = Task { @MainActor [self] () throws -> [String: Any] in
-            settings.codexPath = try await runtime.checkedRuntimeCodexPath()
-            var status: [String: Any]
-            do {
-                let isolated = settings.isolatedCodexHome == true
-                let inspectLogin = settingsOnly || !runtime.usesManagedCodex
-                let (version, loginStatus) = try await runtime.checkCodex(settings.codexPath, isolated: isolated, includeLogin: inspectLogin)
-                var reuseLocalLogin = false
-                let inspectReuse = settings.reuseLocalCodexLogin == true
-                if inspectLogin && isolated && inspectReuse {
-                    reuseLocalLogin = try await runtime.canReuseCodexLogin()
-                }
-                status = ["state": !inspectLogin || loginStatus == "chatgpt" || reuseLocalLogin ? "ready" : "login",
-                          "version": version, "reused": reuseLocalLogin]
-                status["loginStatus"] = reuseLocalLogin ? "localChatgpt" : loginStatus
-                if reuseLocalLogin {
-                    status["detail"] = DesktopLanguage.text("hi harness 的会话保存在独立目录。", "hi harness stores its sessions in a separate directory.")
-                } else if !inspectLogin {
-                    status["detail"] = DesktopLanguage.codexReadyForModels
-                }
-            } catch {
-                let issue = (error as? CodexEnvironmentIssue) ?? .invalid
-                if case .missing = issue {
-                    status = ["state": "missing", "detail": issue.localizedDescription]
-                } else {
-                    status = ["state": "failed", "detail": issue.localizedDescription]
-                }
-            }
-            #if arch(arm64)
-            status["canRepair"] = status["state"] as? String == "missing" || status["state"] as? String == "failed"
-            #endif
             let accountStatus: Any = settingsOnly ? ["session": NSNull(), "revision": NSNull()] : try await account(["action": "session"])
+            let cli = try await runtime.codexStatus()
+            var status: [String: Any] = ["state": "ready", "canRepair": cli.canRepair,
+                                         "loginStatus": cli.loginStatus, "reused": cli.loginStatus == "localChatgpt"]
+            status["version"] = cli.currentVersion
+            if let issue = cli.issue {
+                status["state"] = issue == .missing ? "missing" : issue == .loginRequired ? "login" : "failed"
+                if issue != .loginRequired { status["detail"] = issue.localizedDescription }
+            } else if cli.loginStatus == "localChatgpt" {
+                status["detail"] = DesktopLanguage.text("hi harness 的会话保存在独立目录。", "hi harness stores its sessions in a separate directory.")
+            } else if !cli.requiresLocalLogin {
+                status["detail"] = DesktopLanguage.codexReadyForModels
+            }
+            var displayed = settings
+            displayed.codexPath = cli.selectedPath
             let providers: Any = settingsOnly ? ["items": []] : try await account(["action": "providers"])
-            return ["accountStatus": accountStatus, "providers": providers, "settings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)),
+            return ["accountStatus": accountStatus, "providers": providers, "settings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(displayed)),
                     "decisionProviders": try runtime.decisionProviders(), "defaults": try JSONSerialization.jsonObject(with: JSONEncoder().encode(defaultDecision)), "codex": status]
         }
         inspection = pending; defer { inspection = nil }
@@ -194,15 +178,14 @@ private struct InstalledSetupSave: Decodable {
             return try await account(["action": "logout", "identity": accounts.identity.revision])
         case "repairCodex":
             do {
-                let path = try await runtime.installCodexCli()
+                try await runtime.installCodexCli()
                 if let inspection { _ = try await inspection.value }
-                settings.codexPath = path
                 return try await inspectCodex()
             } catch let error as HarnessSetupError {
                 throw InstalledError.message(error.code == "codex_release_unavailable" ? DesktopLanguage.text("暂时无法查询 Codex 安装包，请检查网络后重试。", "Could not find the Codex installer. Check your connection and try again.") : DesktopLanguage.text("未能修复 Codex，请检查网络后重试。", "Could not repair Codex. Check your connection and try again."))
             }
         case "loginCodex":
-            try await runtime.login(settings.codexPath, isolated: settings.isolatedCodexHome == true)
+            try await runtime.login(try await runtime.codexStatus().selectedPath, isolated: settings.isolatedCodexHome == true)
             settings.reuseLocalCodexLogin = false
             return try await inspectCodex()
         case "instructions":
@@ -215,10 +198,12 @@ private struct InstalledSetupSave: Decodable {
             if !settingsOnly {
                 _ = try await account(["action": "session"])
                 guard try accounts.identity.current() != nil else { throw BridgeError(code: "unauthenticated") }
+                if runtime.usesManagedCodex {
+                    let cli = try await runtime.codexStatus()
+                    if cli.installOnFirstLogin && cli.issue == .missing { try await runtime.installCodexCli() }
+                }
             }
-            // Keep executable discovery and credential reuse under the native host's control.
             var updated = value.settings
-            updated.codexPath = settings.codexPath
             updated.isolatedCodexHome = value.settings.isolatedCodexHome ?? settings.isolatedCodexHome
             updated.reuseLocalCodexLogin = settings.reuseLocalCodexLogin
             if updated.isolatedCodexHome == true && settings.isolatedCodexHome != true {
@@ -556,9 +541,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         }
         guard !quitting else { return }
         self.config = config
-        var settings = try runtime.readSettings()
-        settings.codexPath = runtime.activeCodexPath
-        let resolvedSettings = settings
+        let resolvedSettings = try runtime.readSettings()
         // Rebuild the native transport when the owned service restarts; it retains server history.
         let window = DesktopWindow(config: config, location: try DesktopLocation(arguments: []), initialPage: initialPage, requiresLogin: true, startupWarnings: runtime.warnings.filter { $0 != "codex_missing" } + startupWarnings, updates: updates)
         window.ownsManagementTarget = { [runtime] target in runtime.ownsManagementTarget(target) }

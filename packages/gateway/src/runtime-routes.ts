@@ -63,7 +63,7 @@ export async function routeRuntime(
         'Runtime installation management requires an administrator credential',
       );
     if (parts.length === 3 && kind === 'codex' && request.method === 'GET') {
-      send(await service.codexStatus());
+      send(await service.codexStatus(context));
       return true;
     }
     if (parts.length === 4 && request.method === 'POST') {

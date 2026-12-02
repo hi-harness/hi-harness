@@ -101,7 +101,6 @@ export async function superviseRuntime(options: {
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
   process.stdin.once('end', stop);
-  let currentLaunch: Awaited<ReturnType<typeof prepareLocalLaunch>> | undefined;
   const commands = createInterface({ input: process.stdin, crlfDelay: Infinity });
   commands.on('line', (line) => {
     if (stopping || line.length > 8192) return;
@@ -113,13 +112,8 @@ export async function superviseRuntime(options: {
       }
       const value = JSON.parse(line);
       const target = child;
-      if (value?.kind === 'apply_codex_cli') {
-        if (
-          (value.repair === true || (await currentLaunch?.needsCliRestart())) &&
-          target === child &&
-          target?.connected
-        )
-          target.send({ type: 'hh.restart' }, () => {});
+      if (value?.kind === 'apply_codex_account' && target?.connected) {
+        target.send({ type: 'hh.restart' }, () => {});
       } else if (value?.kind === 'apply_embedding_settings' && target?.connected) {
         target.send({ type: 'hh.applyEmbedding' }, () => {});
       } else if (breadcrumbBatchSchema.safeParse(value).success) {
@@ -145,7 +139,6 @@ export async function superviseRuntime(options: {
     while (!stopping) {
       const launch = await options.prepare();
       if (stopping) return 0;
-      currentLaunch = launch;
       for (const warning of launch.warnings)
         log.warn('desktop.feature_unavailable', { reason: warning });
       const id = randomUUID();

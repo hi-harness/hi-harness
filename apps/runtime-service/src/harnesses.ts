@@ -72,14 +72,25 @@ function configureRuntimeProfile(
     if (!options.harnessInstallations || (native.command && native.command !== kind)) return {};
     const selected = await options.harnessInstallations.discover(kind);
     if (!selected) throw new Error('harness_cli_missing');
+    const commandArgs = [...selected.args, ...(native.commandArgs ?? [])];
+    if (
+      kind === 'codex' &&
+      selected.command.endsWith('/CodexCLI.app/Contents/MacOS/codex') &&
+      !commandArgs.includes('--no-daemon')
+    )
+      commandArgs.push('--no-daemon');
     return {
       command: selected.command,
-      commandArgs: [...selected.args, ...(native.commandArgs ?? [])],
+      commandArgs,
     };
   }
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   return {
     ...base,
+    managedEntry:
+      configured.kind === 'codex' &&
+      !!options.harnessInstallations &&
+      (!configured.options.command || configured.options.command === 'codex'),
     modelProtocols: protocols,
     desktopDefaultConnection: requireConnection === true,
     boundToolOrigin: configured.kind === 'codex' || configured.kind === 'pi',
@@ -215,6 +226,7 @@ function configureRuntimeProfile(
           : undefined;
       recordStartup?.({ phase: timing ? 'timing_receiver_ready' : 'timing_receiver_unavailable' });
       let harness: Harness;
+      let entryPath: string | undefined;
       try {
         if (config.kind === 'registered' && extension)
           harness = config.create(
@@ -228,10 +240,12 @@ function configureRuntimeProfile(
           );
         else if (config.kind === 'codex') {
           const native = nativeSession ? nativeCodexOptions(config) : config.options;
+          const resolved = await entry('codex', native);
+          entryPath = resolved.command;
           recordStartup?.({ phase: 'spawn_requested' });
           harness = createHarness('codex', {
             ...native,
-            ...(await entry('codex', native)),
+            ...resolved,
             ...(onConnectionLost ? { onConnectionLost } : {}),
             ...(onConnectionRestored ? { onConnectionRestored } : {}),
             ...(startup ? { reconnectOnDisconnect: true } : {}),
@@ -243,7 +257,12 @@ function configureRuntimeProfile(
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
               : {}),
             ...(timing
-              ? { commandArgs: [...(native.commandArgs ?? []), ...timing.commandArgs] }
+              ? {
+                  commandArgs: [
+                    ...(resolved.commandArgs ?? native.commandArgs ?? []),
+                    ...timing.commandArgs,
+                  ],
+                }
               : {}),
             ...(nativeSession
               ? {
@@ -300,7 +319,7 @@ function configureRuntimeProfile(
         await close();
         throw error;
       }
-      return { harness, close };
+      return { harness, close, ...(entryPath ? { entryPath } : {}) };
     },
   };
 }

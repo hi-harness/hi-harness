@@ -238,6 +238,8 @@ export interface RuntimeApproval {
 }
 
 export interface RuntimeAdapter {
+  /** A retired connection can finish its bound Run but cannot start a new session. */
+  isCurrent?(): boolean;
   /** With a run handle, query the connection executing that run. */
   capabilities(handle?: RuntimeRunHandle): Promise<RuntimeCapabilities>;
   createSession(input: CreateRuntimeSessionInput): Promise<RuntimeSession>;
@@ -290,6 +292,8 @@ export function runtimeSessionConfigurationKey(
 
 export interface CodexInstallationStatus {
   requiresLocalLogin: boolean;
+  installOnFirstLogin: boolean;
+  pendingPath?: string;
   canApplyCodex: boolean;
   runningPath: string;
   candidates: string[];

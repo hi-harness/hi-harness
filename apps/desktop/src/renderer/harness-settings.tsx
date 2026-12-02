@@ -1,5 +1,5 @@
 import { OverlayPresence } from './overlay-presence.js';
-import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
+import { desktopBridge, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { t } from './locale.js';
@@ -212,7 +212,7 @@ export function HarnessSettingsPanel({
 }) {
   const bridge = useRef(desktopBridge()).current;
   const windows = Boolean(windowsHost());
-  const hasWindowsCodex = windows && (installedWindows() || window.__hhWindowsCodex === true);
+  const hasWindowsCodex = windows && window.__hhWindowsCodex === true;
   const codexBridge = bridge ?? (hasWindowsCodex ? windowsCodexBridge : undefined);
   const platformName = windows
     ? 'Windows'
@@ -290,7 +290,7 @@ export function HarnessSettingsPanel({
     setCodexCheck((value) => value + 1);
   }
   const lastKnownVersion = codex === null ? cache.codex.value?.currentVersion : undefined;
-  const codexDescription = !codexBridge
+  const codexDescription = !localHarnesses?.canManage
     ? t(windows ? 'settings.codex.windowsDevStatus' : 'settings.codex.desktopStatus')
     : codex === undefined
       ? t('settings.codex.checkingStatus')
@@ -870,19 +870,22 @@ export function HarnessSettingsPanel({
                           ))}
                         </ul>
                       )}
-                      {kind === 'codex' && codexBridge && localHarnesses?.canManage && (
+                      {kind === 'codex' && localHarnesses?.canManage && (
                         <div className="grouped-settings cr-groups">
                           <div className="settings-group cr-account-group">
-                            {codex?.accountManageable && codex.cliAvailability === 'available' && (
-                              <CodexAccount
-                                bridge={codexBridge}
-                                status={codex}
-                                busy={codexBusy || selection.selectionLocked}
-                                checking={readingCodex}
-                                refresh={recheckCodex}
-                                manualRestart={hasWindowsCodex && !codex.canApplyCodex}
-                              />
-                            )}
+                            {codexBridge &&
+                              (hasWindowsCodex || settingsAvailable) &&
+                              codex?.accountManageable &&
+                              codex.cliAvailability === 'available' && (
+                                <CodexAccount
+                                  bridge={codexBridge}
+                                  status={codex}
+                                  busy={codexBusy || selection.selectionLocked}
+                                  checking={readingCodex}
+                                  refresh={recheckCodex}
+                                  manualRestart={hasWindowsCodex && !codex.canApplyCodex}
+                                />
+                              )}
                             {catalog}
                             {hasWindowsCodex && !codex?.accountManageable && loggingIn && (
                               <button
@@ -977,7 +980,7 @@ export function HarnessSettingsPanel({
                                 {codex?.candidates && codex.candidates.length > 1 && (
                                   <select
                                     aria-label={t('settings.onboarding.chooseCodexCli')}
-                                    value={codex.runningPath}
+                                    value={codex.pendingPath ?? codex.runningPath}
                                     onChange={async (event) => {
                                       try {
                                         await client.selectCodexEntry(event.target.value);
@@ -1135,12 +1138,11 @@ export function HarnessSettingsPanel({
                           onChanged={onModelsChanged}
                         />
                       )}
-                      {(kind !== 'codex' || !codexBridge || !localHarnesses?.canManage) &&
-                        catalog && (
-                          <div className="grouped-settings cr-groups">
-                            <div className="settings-group cr-account-group">{catalog}</div>
-                          </div>
-                        )}
+                      {(kind !== 'codex' || !localHarnesses?.canManage) && catalog && (
+                        <div className="grouped-settings cr-groups">
+                          <div className="settings-group cr-account-group">{catalog}</div>
+                        </div>
+                      )}
                     </div>
                     <footer className="channel-detail-footer">{connectAction}</footer>
                   </Drawer>
@@ -1163,7 +1165,7 @@ export function HarnessSettingsPanel({
         )}
       </div>
       <p className="runtime-help">{t('desktop.chat.runtimeAppliesNext')}</p>
-      {!codexBridge && (
+      {!localHarnesses?.canManage && !codexBridge && (
         <p className="runtime-help">
           {t(
             platformName

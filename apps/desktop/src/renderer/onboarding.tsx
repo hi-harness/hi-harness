@@ -44,7 +44,7 @@ async function onboardingCodexStatus() {
         : ('login' as const),
     canInstall: status.canRepair,
     detail: '',
-    path: status.runningPath,
+    path: status.pendingPath ?? status.runningPath,
     version: status.currentVersion ?? '',
     signedIn,
     ...(status.localAccountKey ? { localAccountKey: status.localAccountKey } : {}),

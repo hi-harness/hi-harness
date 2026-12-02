@@ -3,7 +3,7 @@ import { createRuntimeSecretStore } from '@hh/credentials';
 import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import type { HhConfigFile } from '@hh/runtime-service';
 import type { RuntimeReady, RuntimeLaunchInput } from '@hh/runtime-service/launch-control';
-import { decisionSecretKey, readDesktopSettings, writeLaunchConfiguration } from './settings.js';
+import { decisionSecretKey, writeLaunchConfiguration } from './settings.js';
 import { selectedMemoryEnvironment } from './memory-environment.js';
 
 export async function prepareLocalLaunch(
@@ -21,7 +21,7 @@ export async function prepareLocalLaunch(
     ).catch(() => process.stderr.write('desktop.device_environment_unavailable\n'));
   }
   const secrets = createRuntimeSecretStore(join(directory, 'auth/model-tokens.json'));
-  const { ingestion, runtimeConfigured, codexPath, codexLogin } = await writeLaunchConfiguration(
+  const { ingestion, runtimeConfigured, codexLogin } = await writeLaunchConfiguration(
     directory,
     resources,
     setup,
@@ -76,9 +76,6 @@ export async function prepareLocalLaunch(
   return {
     input,
     warnings,
-    async needsCliRestart() {
-      return (await readDesktopSettings(directory)).codexPath !== codexPath;
-    },
     async ready(info: RuntimeReady, workerPid: number) {
       if (hh.gateway?.port === 0) {
         const current: HhConfigFile = JSON.parse((await readLocalConfigText(configFile))!);
@@ -95,7 +92,6 @@ export async function prepareLocalLaunch(
           nonce,
           workerPid,
           hostPid: process.pid,
-          codexPath: info.codexPath ?? codexPath,
           canApplyCodex: info.canRestart,
           warnings,
           config: {

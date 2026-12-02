@@ -587,7 +587,7 @@ async function installRelease(
   return command;
 }
 
-async function distributionPolicy(resources: string) {
+export async function distributionPolicy(resources: string) {
   const text = await readLocalConfigText(join(resources, 'codex-distribution.json'), {
     optional: true,
     maxBytes: 4096,

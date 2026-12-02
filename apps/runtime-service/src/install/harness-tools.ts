@@ -23,6 +23,7 @@ import {
   needsUpdate,
   validateCodexUpdate,
   distributionCodex,
+  distributionPolicy,
   findWindowsCodex,
   isUsableCodex,
   selectCodexRelease,
@@ -229,16 +230,23 @@ export function createHarnessInstallations(
       });
       stored = await readLocalConfigText(selectionFile);
     }
+    return parseSelection(stored);
+  }
+  function parseSelection(stored: string | undefined) {
     const value: unknown = JSON.parse(stored ?? '{}');
     return typeof value === 'string'
       ? { selected: value, fallback: undefined }
       : z.object({ selected: z.string().optional(), fallback: z.string().optional() }).parse(value);
   }
   async function saveSelection(path: string) {
-    const previous = await selection();
-    await updatePrivateTextFile(selectionFile, () =>
-      JSON.stringify({ ...previous, selected: path }),
-    );
+    await selection();
+    let changed = false;
+    await updatePrivateTextFile(selectionFile, (current) => {
+      const previous = parseSelection(current);
+      changed = previous.selected !== path;
+      return JSON.stringify({ ...previous, selected: path });
+    });
+    return changed;
   }
   const tools = join(directory, 'harnesses', 'tools');
   const root = (kind: Exclude<InstallKind, 'codex'>) =>
@@ -361,10 +369,11 @@ export function createHarnessInstallations(
   }
   return {
     async codexStatus(): Promise<CodexInstallationStatus> {
-      const [selected, all, release] = await Promise.all([
+      const [selected, all, release, policy] = await Promise.all([
         discover('codex'),
         codexCandidates(),
         releaseForStatus(directory),
+        distributionPolicy(resources),
       ]);
       const local = login.isolatedCodexHome ? await readLocalCodexLogin() : undefined;
       const loginStatus =
@@ -380,7 +389,8 @@ export function createHarnessInstallations(
               )
             : 'unknown';
       return {
-        requiresLocalLogin: !(await isLocalRegularFile(join(resources, 'codex-distribution.json'))),
+        requiresLocalLogin: !policy,
+        installOnFirstLogin: policy?.mode === 'download',
         canApplyCodex: true,
         runningPath: selected?.command ?? '',
         candidates: all,
@@ -401,12 +411,12 @@ export function createHarnessInstallations(
     },
     async selectCodex(path: string) {
       if (!(await codexCandidates()).includes(path)) throw new Error('harness_unknown_entry');
-      await saveSelection(path);
+      return saveSelection(path);
     },
     async updateCodex(version: string) {
       validateCodexUpdate(version);
       const path = await selectCodexRelease(directory, version);
-      await saveSelection(path);
+      return saveSelection(path);
     },
     discover,
     install(kind: InstallKind) {

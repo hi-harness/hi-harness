@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
-import { createRuntimeSecretStore, readLocalCodexLogin } from '@hh/credentials';
+import { createRuntimeSecretStore } from '@hh/credentials';
+import { readLocalConfigText } from '@hh/fs';
 import { configureLogging, createLogger } from '@hh/observability';
 import { databaseBusyExitCode } from '@hh/runtime-service/launch-control';
 import {
@@ -56,6 +57,27 @@ async function main(
     });
     return;
   }
+  async function selectedCodexPath() {
+    const ready = JSON.parse(
+      (await readLocalConfigText(join(directory!, 'desktop-ready.json')))!,
+    ).config;
+    const url = new URL('/v1/harness-installations/codex', ready.url);
+    if (url.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))
+      throw new Error('desktop_runtime_not_local');
+    const response = await fetch(url, {
+      headers: {
+        Authorization: 'Bearer ' + ready.token,
+        ...(ready.agentId ? { 'X-Agent-Id': ready.agentId } : {}),
+      },
+      redirect: 'error',
+      signal: AbortSignal.timeout(60000),
+    });
+    if (!response.ok) throw new Error('desktop_codex_status_unavailable');
+    const status = z
+      .object({ runningPath: z.string(), pendingPath: z.string().optional() })
+      .parse(await response.json());
+    return status.pendingPath ?? status.runningPath;
+  }
   const secrets = createRuntimeSecretStore(join(directory, 'auth/model-tokens.json'));
   if (command === 'prepare') {
     process.stdout.write(JSON.stringify(await prepareDesktop(directory, resources)) + '\n');
@@ -68,7 +90,7 @@ async function main(
     let codexRestore;
     if (settings.isolatedCodexHome === false) {
       try {
-        codexRestore = await restoreOldCodexThreads(directory, settings.codexPath);
+        codexRestore = await restoreOldCodexThreads(directory, selectedCodexPath);
       } catch {
         // Settings are already saved. Leave the archive ledger available for reconciliation.
         codexRestore = { remaining: null };
@@ -80,14 +102,13 @@ async function main(
     if (!settings.isolatedCodexHome) throw new Error('desktop_codex_isolation_required');
     const ids =
       command === 'codex-archive-confirm' ? codexArchiveIds.parse(await input()) : undefined;
-    const result = await hideOldCodexThreads(directory, settings.codexPath, ids);
+    const result = await hideOldCodexThreads(directory, await selectedCodexPath(), ids);
     process.stdout.write(JSON.stringify(result) + '\n');
   } else if (command === 'queue-codex-account') {
     await queueCodexAccountChange(directory, await input());
     process.stdout.write('{}\n');
-  } else if (command === 'codex-auth-status') {
-    const local = await readLocalCodexLogin();
-    process.stdout.write(JSON.stringify({ localAccountKey: local?.accountKey }) + '\n');
+  } else if (command === 'codex-login-entry') {
+    process.stdout.write(JSON.stringify({ path: await selectedCodexPath() }) + '\n');
   } else if (command === 'bundle') {
     await writeDesktopBundle(directory, resources, distributableHeaders);
     process.stdout.write('{}\n');

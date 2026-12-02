@@ -2199,12 +2199,19 @@ async function startWithProvider(
             )
           );
         },
-        async codexStatus() {
-          return installs.codexStatus();
+        async codexStatus(context) {
+          const status = await installs.codexStatus();
+          const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
+          return active && active !== status.runningPath
+            ? { ...status, pendingPath: status.runningPath, runningPath: active }
+            : status;
         },
         async configureCodex(action, value) {
-          if (action === 'select') await installs.selectCodex(value);
-          else await installs.updateCodex(value);
+          const changed =
+            action === 'select'
+              ? await installs.selectCodex(value)
+              : await installs.updateCodex(value);
+          if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
         },
         async status() {
           const rows = await Promise.all(
@@ -2213,7 +2220,10 @@ async function startWithProvider(
           return Object.fromEntries(rows);
         },
         async install(kind) {
-          const { version } = await installs.install(kind);
+          const before = kind === 'codex' ? await installs.discover(kind) : undefined;
+          const { version, command } = await installs.install(kind);
+          if (kind === 'codex' && before?.command !== command)
+            await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
           return { version };
         },
         async connect(context, kind) {
