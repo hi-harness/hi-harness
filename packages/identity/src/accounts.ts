@@ -17,12 +17,12 @@ const context = (account: StoredAccount): AccountRequestContext => ({
   traceId: randomUUID(),
 });
 const email = z.email().max(254);
-function credentials(input: AccountCredentials, registration = false) {
+function credentials(input: AccountCredentials, requireEmail = false) {
   const username = typeof input.username === 'string' ? input.username.trim().toLowerCase() : '';
   // Old local accounts retain their original login name and password-change flow.
   const validUsername =
     email.safeParse(username).success ||
-    (!registration && /^[a-z0-9][a-z0-9_.-]{2,63}$/.test(username));
+    (!requireEmail && /^[a-z0-9][a-z0-9_.-]{2,63}$/.test(username));
   if (
     !validUsername ||
     typeof input.password !== 'string' ||
@@ -48,7 +48,10 @@ function derive(password: string, salt: string): Promise<Buffer> {
 }
 
 /** Local service accounts. Passwords use salted scrypt; only token hashes are persisted. */
-export function createAccountAuthentication(store: AccountStore): AccountAuthentication {
+export function createAccountAuthentication(
+  store: AccountStore,
+  checkTransferWorkspace?: (owner: AccountRequestContext) => Promise<void>,
+): AccountAuthentication {
   async function publicAccount(account: StoredAccount): Promise<AccountView> {
     const avatarDataUrl = await store.avatarDataUrl(account.tenantId, account.accountId);
     return {
@@ -153,7 +156,7 @@ export function createAccountAuthentication(store: AccountStore): AccountAuthent
       }
       return issue(account);
     },
-    async register(input) {
+    async register(input, guest) {
       const { username, password } = credentials(input, true);
       return verify(username, async () => {
         const salt = randomBytes(16).toString('hex');
@@ -165,13 +168,14 @@ export function createAccountAuthentication(store: AccountStore): AccountAuthent
           passwordHash: `scrypt$${salt}$${key.toString('hex')}`,
           createdAt: new Date().toISOString(),
         };
+        if (guest) return issue(await store.claimGuest(account, guest, true));
         if (!(await store.create(account)))
           throw new ApplicationError('conflict', 'Username is already registered');
         return issue(account);
       });
     },
-    async login(input) {
-      const { username, password } = credentials(input);
+    async login(input, guest) {
+      const { username, password } = credentials(input, Boolean(guest));
       return verify(username, async () => {
         const account = await store.find(username);
         const [, salt, stored] = account?.passwordHash?.split('$') ?? [];
@@ -190,7 +194,8 @@ export function createAccountAuthentication(store: AccountStore): AccountAuthent
           throw new ApplicationError('unauthenticated', 'Incorrect username or password');
         }
         failed.delete(username);
-        return issue(account);
+        if (guest) await checkTransferWorkspace?.(context(account));
+        return issue(guest ? await store.claimGuest(account, guest, false) : account);
       });
     },
     async authenticate(token) {

@@ -37,6 +37,7 @@ export { readTextFileSync } from './read-text-sync.js';
 export { publishPrivateEntries } from './private-entries.js';
 export {
   prepareAgentWorkspace,
+  localDirectoryHasEntries,
   isVisibleDirectoryName,
   listDirectories,
   listRegularFiles,

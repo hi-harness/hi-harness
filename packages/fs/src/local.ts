@@ -216,6 +216,17 @@ export async function prepareAgentWorkspace(directory: string): Promise<void> {
     throw new Error('Agent workspace must be a directory');
 }
 
+/** A missing or empty workspace has no files to protect during an ownership change. */
+export async function localDirectoryHasEntries(directory: string): Promise<boolean> {
+  requireAbsolute(directory);
+  try {
+    return (await readdir(directory)).length > 0;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
 /** Names of the direct subdirectories; a missing directory has none. Symbolic links are skipped. */
 export async function listDirectories(directory: string): Promise<string[]> {
   requireAbsolute(directory);

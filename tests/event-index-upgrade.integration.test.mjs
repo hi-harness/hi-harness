@@ -21,7 +21,7 @@ test('deferred indexes survive interruption and retry missing indexes even at cu
   const options = await fixture();
   let storage = await openSqliteStorage(options);
   t.after(() => storage.close());
-  assert.equal(storage.schemaVersion, 34);
+  assert.equal(storage.schemaVersion, 35);
   assert.equal(storage.eventQueueIndexesReady, false);
   await assert.rejects(
     storage.ensureEventQueueIndexes((completed) => {

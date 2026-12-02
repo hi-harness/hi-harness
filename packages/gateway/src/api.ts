@@ -25,6 +25,7 @@ export interface GatewayDependencies {
   authenticate(token: string, agentId?: string): Promise<RequestContext>;
   agents?: AgentDirectory;
   accounts?: AccountAuthentication;
+  localGuestForToken?(token: string): Promise<{ tenantId: string; accountId: string } | undefined>;
   externalLogin?: ExternalAccountLogin;
   onAccountSession?(context: RequestContext): void;
   verifyAccountSession?(

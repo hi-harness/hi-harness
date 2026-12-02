@@ -5,6 +5,7 @@ export type ErrorCode =
   | 'not_found'
   | 'background_target_mismatch'
   | 'conflict'
+  | 'local_data_conflict'
   | 'codex_thread_busy'
   | 'sidechat_running'
   | 'cursor_expired'
