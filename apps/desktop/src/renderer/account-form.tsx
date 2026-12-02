@@ -1,4 +1,4 @@
-import type { AccountLoginProviderView } from '@hh/contracts';
+import type { AccountLoginProviderView, AccountView } from '@hh/contracts';
 import { desktopAgentName, desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useState, type ReactNode } from 'react';
@@ -8,6 +8,12 @@ export interface AccountSubmission {
   input: { username: string; password: string; displayName?: string; agentName?: string };
 }
 export type AccountLoginProvider = AccountLoginProviderView;
+
+const lastUsernameKey = 'hh.desktop.lastUsername';
+
+export function rememberLoginAccount(account: AccountView | undefined) {
+  if (account?.kind === 'registered') localStorage.setItem(lastUsernameKey, account.username);
+}
 
 function loginProviderLabel(provider: AccountLoginProvider) {
   const locale = desktopLanguage();
@@ -52,14 +58,21 @@ export function AccountForm({
 }) {
   const [emailMode, setEmailMode] = useState(false);
   const [mode, setMode] = useState(initialMode);
-  const [username, setUsername] = useState('');
-  const [displayName, setDisplayName] = useState('');
+  const [registrationEmail, setRegistrationEmail] = useState(
+    () => `hi-${crypto.randomUUID().slice(-12)}@example.com`,
+  );
+  const [loginUsername, setLoginUsername] = useState(
+    () => localStorage.getItem(lastUsernameKey) ?? '',
+  );
+  const [nickname, setNickname] = useState<string>();
+  const displayName = nickname ?? t('settings.accountForm.defaultNickname');
   const [agentName, setAgentName] = useState('');
   const [password, setPassword] = useState('');
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const register = mode === 'register';
+  const username = register ? registrationEmail : loginUsername;
   const hasProviders = providers.length > 0 && Boolean(onExternalLogin);
   const canSwitchToEmail = hasProviders && !providers.some((p) => p.exclusive);
   const showEmail = !hasProviders || (canSwitchToEmail && emailMode);
@@ -131,6 +144,7 @@ export function AccountForm({
           disabled={busy}
           onClick={() => {
             setEmailMode(!showEmail);
+            setVisible(false);
             setError('');
             setPassword('');
           }}
@@ -151,7 +165,9 @@ export function AccountForm({
                 className={mode === value ? 'selected' : ''}
                 disabled={busy}
                 onClick={() => {
+                  if (value === mode) return;
                   setMode(value);
+                  setVisible(false);
                   setError('');
                   setPassword('');
                 }}
@@ -189,7 +205,10 @@ export function AccountForm({
               maxLength={254}
               disabled={busy}
               placeholder={register ? 'you@example.com' : undefined}
-              onChange={(event) => setUsername(event.target.value)}
+              onChange={(event) => {
+                if (register) setRegistrationEmail(event.target.value);
+                else setLoginUsername(event.target.value);
+              }}
             />
           </label>
           {register && (
@@ -203,7 +222,7 @@ export function AccountForm({
                 maxLength={80}
                 placeholder={t('settings.accountForm.whatShouldWeCallYou')}
                 disabled={busy}
-                onChange={(event) => setDisplayName(event.target.value)}
+                onChange={(event) => setNickname(event.target.value)}
               />
             </label>
           )}
@@ -284,7 +303,7 @@ export function LocalNameForm({
   submit: (name: string) => Promise<void>;
   onBusyChange?: (busy: boolean) => void;
 }) {
-  const [name, setName] = useState('');
+  const [name, setName] = useState(() => t('settings.accountForm.defaultNickname'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   return (

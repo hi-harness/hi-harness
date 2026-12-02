@@ -11,6 +11,7 @@ import {
   AccountForm,
   LocalNameForm,
   accountErrorText,
+  rememberLoginAccount,
   type AccountLoginProvider,
   type AccountSubmission,
 } from './account-form.js';
@@ -201,6 +202,7 @@ export function InstalledSetupView() {
       ...(input ? { input } : {}),
     });
     if (!result.session) throw new Error('unauthenticated');
+    rememberLoginAccount(result.session.account);
     setAccount(result.session);
     setError('');
     setStep('configure');

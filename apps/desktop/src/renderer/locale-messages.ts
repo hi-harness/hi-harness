@@ -929,10 +929,12 @@ export const zhCN = {
   'settings.computerUseAccess.revocationUnconfirmed':
     '暂时无法确认撤销结果，请重新打开通用设置查看。',
   'settings.computerUseAccess.computerUseAppPermissions': '本机应用权限',
+  'settings.computerUseAccess.noneAllowed': '暂无长期授权',
+  'settings.computerUseAccess.allowedCount': '已授权 {count} 项',
   'settings.computerUseAccess.theseAppsAreAlwaysAllowed':
     'Agent 可直接操作以下应用。撤销后，新的操作需要再次授权。',
   'settings.computerUseAccess.noPersistentPermissionsSelectAlways':
-    '暂无长期授权。使用应用时选择“始终允许此应用”即可在这里管理。',
+    '首次使用应用时，选择“始终允许此应用”即可在这里管理授权。',
   'settings.computerUseAccess.runtime': '执行器 · {profile}',
   'settings.computerUseAccess.revoking': '正在撤销…',
   'settings.computerUseAccess.revokeAccess': '撤销授权',
@@ -1371,6 +1373,7 @@ export const zhCN = {
   'settings.accountForm.email': '邮箱',
   'settings.accountForm.emailOrUsername': '邮箱或用户名',
   'settings.accountForm.yourNickname': '你的昵称',
+  'settings.accountForm.defaultNickname': '主人',
   'settings.accountForm.whatShouldWeCallYou': '希望怎么称呼你',
   'settings.accountForm.password': '密码',
   'settings.accountForm.atLeast10Characters': '至少 10 位字符',
@@ -3676,10 +3679,12 @@ export const en = {
   'settings.computerUseAccess.revocationUnconfirmed':
     'Could not confirm the change. Reopen General settings to check.',
   'settings.computerUseAccess.computerUseAppPermissions': 'Local app permissions',
+  'settings.computerUseAccess.noneAllowed': 'No saved permissions',
+  'settings.computerUseAccess.allowedCount': 'Saved permissions: {count}',
   'settings.computerUseAccess.theseAppsAreAlwaysAllowed':
     'Your agent can operate these apps. Revoking access prompts for approval on future runs.',
   'settings.computerUseAccess.noPersistentPermissionsSelectAlways':
-    'No persistent permissions. Select Always allow this app when you first use an app.',
+    'Select “Always allow this app” the first time you use an app to manage its access here.',
   'settings.computerUseAccess.runtime': 'Runtime · {profile}',
   'settings.computerUseAccess.revoking': 'Revoking…',
   'settings.computerUseAccess.revokeAccess': 'Revoke access',
@@ -4170,6 +4175,7 @@ export const en = {
   'settings.accountForm.email': 'Email',
   'settings.accountForm.emailOrUsername': 'Email or username',
   'settings.accountForm.yourNickname': 'Your nickname',
+  'settings.accountForm.defaultNickname': 'Owner',
   'settings.accountForm.whatShouldWeCallYou': 'What should we call you?',
   'settings.accountForm.password': 'Password',
   'settings.accountForm.atLeast10Characters': 'At least 10 characters',

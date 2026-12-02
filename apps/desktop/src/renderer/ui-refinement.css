@@ -1356,9 +1356,8 @@ dialog.run-modal:not([open]) {
   .settings-subpage > .settings-subpage-body {
     padding: 16px;
   }
-  .settings-heading,
-  .settings-subpage-body > .detail-panel {
-    padding: 0;
+  .settings-heading {
+    padding: 18px 16px 4px;
   }
   .settings-subpage-nav {
     padding: 18px 16px;

@@ -46,7 +46,18 @@ export function ComputerUseAccessPanel() {
         <Icon name="shield" />
       </span>
       <div className="local-access-content">
-        <h3 id="local-access-title">{t('settings.computerUseAccess.computerUseAppPermissions')}</h3>
+        <div className="local-access-heading">
+          <h3 id="local-access-title">
+            {t('settings.computerUseAccess.computerUseAppPermissions')}
+          </h3>
+          {loaded && (
+            <span className="settings-list-status" role="status">
+              {grants.length
+                ? t('settings.computerUseAccess.allowedCount', { count: grants.length })
+                : t('settings.computerUseAccess.noneAllowed')}
+            </span>
+          )}
+        </div>
         {loaded && (
           <p className="local-access-hint">
             {t(

@@ -604,6 +604,11 @@
   line-height: 1.8;
   text-align: center;
 }
+.usage-range-error {
+  margin: 6px 0 0;
+  color: var(--red, #d93025);
+  font-size: 12px;
+}
 .usage-error {
   padding: 12px;
   border: 1px solid var(--line);
