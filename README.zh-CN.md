@@ -1,11 +1,6 @@
 <p align="right"><a href="README.md">English</a> · <strong>简体中文</strong></p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/brand-dark.png">
-    <img src="docs/assets/readme/brand-light.png" width="326" alt="hi harness">
-  </picture>
-</p>
+<h1 align="center"><img src="website/assets/brand.png" width="54" height="54" align="absmiddle" alt=""> hi harness</h1>
 
 <p align="center"><strong>让你熟悉的 Harness 成为主动工作的个人助手。</strong></p>
 
