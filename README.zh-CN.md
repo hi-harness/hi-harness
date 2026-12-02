@@ -7,7 +7,7 @@
   </picture>
 </p>
 
-<p align="center"><strong>把 Codex、Pi 或 OpenClaw 变成你的个人助手，记住计划，帮你跟进下一步。</strong></p>
+<p align="center"><strong>让你熟悉的 Harness 成为主动工作的个人助手。</strong></p>
 
 <p align="center">开源 · 自选 Harness · 主动式 AI</p>
 
@@ -30,98 +30,125 @@
 
 ## 为什么做 hi harness？
 
-Harness 能替你执行任务。可一段对话结束后，留意变化、记住上次的决定、提醒它接着做，往往还是你的事。
+Codex、Pi、OpenClaw 等 Harness 已经具备了强大的执行能力，但我们与 AI 的交互方式仍然以对话为主：人发起任务，AI 执行任务，对话结束，工作也随之停止。
 
-把目标交给 hi harness，它会记住计划和决定，到了约定的时间或遇到相关变化就接着跟进，需要你判断时再来找你。
+我们希望改变这种交互方式。AI 应该能够主动感知信息、持续推进目标、积累对用户的理解，并在真正需要人参与时发起协作。
 
-## 对话结束，工作还能继续
+hi harness 为现有 Harness 提供了这些能力。你无需更换熟悉的工具，就能拥有一个主动工作的个人助手。
+
+## 核心能力
 
 <p align="center"><img src="docs/assets/readme/capabilities-zh.gif" width="840" alt="助手根据新信息主动工作，在对话之间跟进目标，沿用记忆，并在需要时提醒你。"></p>
 
 <p align="center">主动处理 · 持续跟进 · 完整记忆 · 通知门控</p>
 
-## 认识你的个人助手
+## 认识小嗨
 
-从桌面上的小嗨回到目标，就能看到事情推进到了哪里、还有什么需要你决定。
-
-<p align="center"><a href="https://github.com/user-attachments/assets/e35cefe3-14a4-4793-8b88-4965ceabc7c4"><img src="docs/assets/readme/film-cover-zh.webp" width="760" alt="播放 hi harness 产品视频（1 分 24 秒）"></a></p>
-
-<details>
-<summary>播放 hi harness 产品视频（1 分 24 秒）</summary>
+小嗨（hi bot）是 hi harness 的桌面伙伴。无需时刻打开对话窗口，你也能了解工作进展、接收重要提醒，并随时参与决策。
 
 https://github.com/user-attachments/assets/e35cefe3-14a4-4793-8b88-4965ceabc7c4
 
-</details>
-
 [体验官网互动演示 →](https://hi-harness.xiaohongshu.com/?page=zh%2Fdemo%2Findex.html)
 
-## 按你的方式使用
+## 开放与扩展
 
-- **沿用熟悉的 Harness。** Codex、Pi、OpenClaw 和 OpenCode 都可以接入，继续使用各自的工具和权限。
-- **连接日常应用。** 你决定助手能关注哪些来源，例如授权它跟进一篇飞书文档的变化。
-- **选择部署位置。** 桌面端和运行服务可以一起跑在 Mac 上，也可以把服务单独部署。
-- **扩展助手。** 用插件接入工具和消息渠道，或通过适配器支持另一种 Harness。
+- **自选 Harness**：支持 Codex、Pi、OpenClaw 和 OpenCode，沿用各自的工具与权限。
+- **应用连接**：关注已授权的飞书文档。启用事件决策后，相关变化可以触发目标跟进。
+- **灵活部署**：桌面客户端与 Runtime Service 可一体运行，也可独立部署。
+- **开放架构**：通过 Channel Plugin 扩展应用连接与工具，通过 Harness Adapter 接入更多 Harness。
 
 ## 快速开始
 
-### 1. 安装 hi harness
+### 安装
 
-| 平台                                                                                                                     | 上手方式                                                                                                                                                                                                                                 |
-| ------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| <img src="docs/assets/readme/links/apple.svg" width="16" height="16" alt=""> **macOS** · Apple 芯片，macOS 14 或更高版本 | 已有发行版 DMG 时，按照 [macOS 安装指南](docs/zh/guides/install.md)安装。如果手头是源码，可以直接[从源码运行](#从源码运行)。                                                                                                             |
-| <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** · x64                       | 安装 Node.js 22.19 或更高版本、pnpm 10.32.1 和 .NET 10 SDK，依次运行 `pnpm install --frozen-lockfile` 和 `pnpm build:desktop`，再将便携桌面客户端连接到运行中的服务。[Windows 构建指南](docs/zh/developers/source-dev.md#构建独立桌面端) |
+| 平台                                                                                         | 系统要求                 | 安装方式                                                      |
+| -------------------------------------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------- |
+| <img src="docs/assets/readme/links/apple.svg" width="16" height="16" alt=""> **macOS**       | Apple Silicon，macOS 14+ | [安装指南](docs/zh/guides/install.md)                         |
+| <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | x64                      | [从源码构建](docs/zh/developers/source-dev.md#构建独立桌面端) |
 
-安装包的发布情况可以在 [GitHub Releases](https://github.com/hi-harness/hi-harness/releases) 查看，目前该页面还没有可下载的安装包。
-
-### 2. 连接已有的 Harness
-
-打开运行时设置，选择已登录的 Codex、配好模型服务的 Pi CLI，或填入已有 OpenClaw Gateway、OpenCode 服务的连接信息。选好模型后，在主聊天里发一条消息，收到回复就说明连接成功。[配置 Harness 和模型](docs/zh/guides/runtime-model.md)
-
-### 3. 开始跟进一个目标
-
-告诉助手你想持续关注什么，以及希望它什么时候回来跟进。打开「目标」，就能在同一处找到相关对话、待办和进展。安排了定时跟进后，请让运行服务保持在线。[跟进你的第一个目标](docs/zh/guides/first-goal.md)
+[GitHub Releases](https://github.com/hi-harness/hi-harness/releases)
 
 ### 从源码运行
 
-在 macOS 上开发桌面端，需要 Xcode Command Line Tools、Node.js 22.19 或更高版本，以及 pnpm 10.32.1。进入仓库根目录，执行以下命令。
+两个平台都需要 Node.js 22.19+ 和 pnpm 10.32.1。先在仓库根目录安装依赖。
 
 ```sh
 pnpm install --frozen-lockfile
-pnpm dev
 ```
 
-这会启动本地开发服务并打开桌面应用。只开发服务端时，运行 `pnpm runtime:dev` 即可。
+| 平台                                                                                         | 额外工具                 | 命令与用途                                                           |
+| -------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------- |
+| <img src="docs/assets/readme/links/apple.svg" width="16" height="16" alt=""> **macOS**       | Xcode Command Line Tools | `pnpm dev`<br>启动桌面端和本地 Runtime Service。                     |
+| <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | .NET 10 SDK              | `pnpm build:desktop`<br>构建桌面端，启动后连接已有 Runtime Service。 |
 
-### 独立部署运行服务
+在 macOS 上只开发服务端时，运行 `pnpm runtime:dev`。
 
-桌面客户端可以连接另一台机器上的 Runtime Service。在与目标主机操作系统、架构相同的环境中，从仓库根目录构建可分发的服务包。
+### 连接 Harness
 
-```sh
+在设置中选择并配置你的 Harness，完成连接后即可开始使用。
+
+支持 Codex、Pi CLI、OpenClaw 和 OpenCode。
+
+[Harness 与模型配置指南](docs/zh/guides/runtime-model.md)
+
+### 创建第一个目标
+
+告诉小嗨你希望持续跟进什么。相关对话、待办和进展将统一保存在目标中。
+
+你也可以设置定时跟进，让小嗨在指定时间主动推进工作。定时任务需要 Runtime Service 保持在线。
+
+[目标使用指南](docs/zh/guides/first-goal.md)
+
+### 独立部署
+
+Runtime Service 支持独立构建与部署，桌面客户端可连接远程服务。
+
+```bash
 pnpm install --frozen-lockfile
 pnpm build:runtime ./runtime-bundle
 ```
 
-将整个服务包复制到目标主机并保留符号链接，在主机上配置服务、账号凭据和 Harness。进入部署目录，macOS 执行 `./hh-runtime`，Windows 执行 `.\hh-runtime.cmd`，然后从桌面端连接服务。[部署指南](docs/zh/developers/source-dev.md#构建并启动运行服务) · [服务配置](docs/zh/reference/config.md)
+在与目标主机操作系统、架构一致的环境中构建，将完整服务包复制至目标主机并保留符号链接。
+
+完成服务、账号及 Harness 配置后，在部署目录启动服务。
+
+macOS：
+
+```bash
+./hh-runtime
+```
+
+Windows：
+
+```powershell
+.\hh-runtime.cmd
+```
+
+[部署指南](docs/zh/developers/source-dev.md#构建并启动运行服务) · [服务配置](docs/zh/reference/config.md)
 
 ## 文档
 
-| 文档                                                                        | 可以查到什么                                                     |
-| --------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| [使用指南](https://hi-harness.xiaohongshu.com/?page=docs%2Fzh%2Findex.html) | 设置桌面助手、跟进目标、安排定时任务和查找记忆。                 |
-| [应用连接](docs/zh/guides/sources.md)                                       | 授权消息来源、关注文档，并查看变化是否触发目标跟进。             |
-| [Harness Adapter](docs/zh/developers/adapter.md)                            | 接入 Harness，理解会话标识、能力查询和执行结果。                 |
-| [插件开发](docs/zh/developers/plugin.md)                                    | 从插件清单和宿主权限入手，编写扩展或消息来源插件。               |
-| [架构导读：一次请求的路径](docs/zh/developers/request.md)                   | 从客户端一路追踪到网关，了解目标、会话、待办和进展记录如何关联。 |
-| [SDK 与协议](docs/zh/reference/sdk.md)                                      | 查找客户端、插件和 Harness 集成所用的接口约定。                  |
-| [构建与部署](docs/zh/developers/source-dev.md)                              | 分别构建桌面客户端和运行服务，并部署到不同机器上。               |
+| 文档                                                                        | 简介                                      |
+| --------------------------------------------------------------------------- | ----------------------------------------- |
+| [使用指南](https://hi-harness.xiaohongshu.com/?page=docs%2Fzh%2Findex.html) | 目标管理、定时任务、记忆与通知            |
+| [应用连接](docs/zh/guides/sources.md)                                       | 应用授权、消息渠道与事件订阅              |
+| [Harness Adapter](docs/zh/developers/adapter.md)                            | Harness 接入、会话管理与执行契约          |
+| [插件开发](docs/zh/developers/plugin.md)                                    | 工具、消息渠道与插件开发                  |
+| [架构导读](docs/zh/developers/request.md)                                   | 核心领域模型与请求链路                    |
+| [SDK 与协议](docs/zh/reference/sdk.md)                                      | 客户端接口与集成协议                      |
+| [构建与部署](docs/zh/developers/source-dev.md)                              | 桌面客户端与 Runtime Service 的构建及部署 |
 
 ## 社区与贡献
 
-如果你正在用另一种 Harness，欢迎为它编写驱动。如果你希望助手能关注新的应用，欢迎接入消息来源或开发插件。功能改进、Bug 修复、文档补充和实际使用反馈也都可以从这里开始。
+我们希望 hi harness 成为一个开放的个人助手基础设施，与社区一起探索 AI 主动工作的更多可能性。
 
-- [报告 Bug](https://github.com/hi-harness/hi-harness/issues/new?title=Bug%3A%20) 时，写明平台、使用的 Harness，以及能复现问题的最少步骤。
-- [提出功能或接入建议](https://github.com/hi-harness/hi-harness/issues/new?title=Feature%20request%3A%20) 时，说明你希望助手能帮你完成什么。
-- 准备提交代码或文档时，先看[贡献指南](docs/zh/developers/contribute.md)，找到改动所属模块和评审前需要执行的检查。
+无论是新的 Harness 接入、应用连接、插件开发，还是功能改进、Bug 修复和文档完善，我们都欢迎你的参与。
+
+- [报告 Bug](https://github.com/hi-harness/hi-harness/issues/new?title=Bug%3A%20)：请附上运行环境与复现步骤。
+- [功能建议](https://github.com/hi-harness/hi-harness/issues/new?title=Feature%20request%3A%20)：分享你的需求与想法。
+- [贡献指南](docs/zh/developers/contribute.md)：了解项目的开发与贡献流程。
+
+欢迎通过以下渠道与我们交流。
 
 <p>
   <a href="https://x.com/hi_harness"><img src="docs/assets/readme/links/x.png" alt="在 X 上关注 hi harness" width="52" height="28"></a>&nbsp;
@@ -158,4 +185,4 @@ pnpm build:runtime ./runtime-bundle
 
 ## 许可证
 
-hi harness 使用 [Apache License 2.0](https://github.com/hi-harness/hi-harness/blob/main/LICENSE)。你可以依照仓库 LICENSE 文件中的条款使用、修改和再分发本项目。
+本项目采用 [Apache License 2.0](https://github.com/hi-harness/hi-harness/blob/main/LICENSE) 开源协议。
