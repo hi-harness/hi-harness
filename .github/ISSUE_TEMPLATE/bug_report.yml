@@ -1,6 +1,6 @@
 name: Bug report
 description: Report something that did not work as expected.
-labels: ["bug"]
+labels: ['bug']
 
 body:
   - type: markdown
@@ -50,7 +50,7 @@ body:
     attributes:
       label: Environment
       description: Include your operating system and harness if relevant.
-      placeholder: "Example: macOS 15, Codex"
+      placeholder: 'Example: macOS 15, Codex'
 
   - type: textarea
     id: evidence

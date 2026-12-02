@@ -1,6 +1,6 @@
 name: Feature request
 description: Suggest a new capability or an improvement to the way hi harness works.
-labels: ["enhancement"]
+labels: ['enhancement']
 
 body:
   - type: markdown
