@@ -82,6 +82,7 @@ async function fetchRelease(
   directory: string,
   source: ReleaseSource,
   githubVersion?: string,
+  timeout = 7000,
 ): Promise<Release | null> {
   let metadata: Release;
   try {
@@ -92,7 +93,7 @@ async function fetchRelease(
     const response = await fetch(url, {
       headers: { accept: source === 'openai' ? 'application/json' : 'application/vnd.github+json' },
       redirect: 'error',
-      signal: AbortSignal.timeout(7_000),
+      signal: AbortSignal.timeout(timeout),
     });
     if (!response.ok) return null;
     const release = releaseSchema.parse(await response.json());
@@ -445,6 +446,7 @@ export async function selectCodexRelease(
             directory,
             source,
             foundRelease ? (expectedVersion ?? undefined) : undefined,
+            30000,
           );
     if (!release) continue;
     if (expectedVersion !== null && release.version !== expectedVersion) {

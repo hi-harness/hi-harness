@@ -74,13 +74,17 @@ async function fetchArchive(
       '=https',
       '--proto-redir',
       '=https',
+      '--connect-timeout',
+      '15',
+      '--retry',
+      '2',
       '--max-time',
       '600',
       '--output',
       archive,
       url,
     ],
-    { timeout: 610000, windowsHide: true },
+    { timeout: 900000, windowsHide: true },
   );
   if ((await hashLocalFile(archive, algorithm, algorithm === 'sha256' ? 'hex' : 'base64')) !== hash)
     throw new Error('harness_install_integrity');
