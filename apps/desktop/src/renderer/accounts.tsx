@@ -143,7 +143,10 @@ function SignInPage() {
 export function AccountGate({
   children,
 }: {
-  children: (session: AccountSessionView) => ReactNode;
+  children: (
+    session: AccountSessionView,
+    onUpdated: (updated: AccountSessionView) => void,
+  ) => ReactNode;
 }) {
   const [status, setStatus] = useState<DesktopAccountStatus>();
   const [error, setError] = useState('');
@@ -206,7 +209,8 @@ export function AccountGate({
     };
   }, [retry]);
   useLaunchContent(Boolean(error || (status && !status.session)));
-  if (status?.session) return children(status.session);
+  if (status?.session)
+    return children(status.session, (session) => setStatus({ ...status, session }));
   if (status && !error) return <SignInPage />;
   return (
     <main className="account-welcome">

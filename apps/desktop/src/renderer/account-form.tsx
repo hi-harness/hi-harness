@@ -324,11 +324,13 @@ export function AccountForm({
 }
 
 export function LocalNameForm({
+  initialName,
   transferGuest,
   submit,
   submitEmail,
   onBusyChange,
 }: {
+  initialName?: string;
   transferGuest?: string | undefined;
   submit: (name: string) => Promise<void>;
   submitEmail: ((value: AccountSubmission) => Promise<void>) | undefined;
@@ -336,7 +338,7 @@ export function LocalNameForm({
 }) {
   const [emailMode, setEmailMode] = useState(false);
   const [nickname, setName] = useState<string>();
-  const name = nickname ?? t('settings.accountForm.defaultNickname');
+  const name = nickname ?? initialName ?? t('settings.accountForm.defaultNickname');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (emailMode && submitEmail)

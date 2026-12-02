@@ -44,7 +44,7 @@ export function SetupProgress({ step, back }: { step: number; back?: (step: numb
         {labels.map((label, i) => (
           <Fragment key={i}>
             {i > 0 && <i />}
-            {back && i > 0 && i + 1 < step ? (
+            {back && i + 1 < step ? (
               <button onClick={() => back(i + 1)}>{label}</button>
             ) : (
               <span

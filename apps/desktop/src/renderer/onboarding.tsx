@@ -24,7 +24,8 @@ import {
   type ChatProfile,
   type RuntimeKind,
 } from '@hh/contracts';
-import { desktopIdentity } from './account-client.js';
+import { LocalNameForm } from './account-form.js';
+import { accountRequest, desktopIdentity } from './account-client.js';
 import { client, runtimeConnection, runtimeRecoveryRevision } from './chat-client.js';
 import { harnessLabels, runtimeIcons, type CodexCliProgress } from './harness-settings.js';
 import { WelcomeStory, SetupProgress } from './setup-frame.js';
@@ -68,15 +69,19 @@ type AgentScan = {
 
 export function OnboardingGate({
   session,
+  onUpdated,
   children,
 }: {
   session: AccountSessionView;
+  onUpdated: (session: AccountSessionView) => void;
   children: ReactNode;
 }) {
   const scan = useRef<AgentScan>(undefined);
   const [revision, setRevision] = useState(0);
   const key = onboardingKey(session);
   const [stage, setStage] = useState(() => readOnboarding(localStorage, key));
+  useLaunchContent(stage === 'welcome');
+  const [lastSelection, setLastSelection] = useState<string>();
   useEffect(() => {
     const sync = (event: StorageEvent) => {
       if (event.key === key) setStage(readOnboarding(localStorage, key));
@@ -111,11 +116,31 @@ export function OnboardingGate({
       />
     );
   }
-  function advance(next: 'agent' | 'access' | 'models' | 'guide') {
+  function advance(next: 'welcome' | 'agent' | 'access' | 'models' | 'guide') {
     if (next === 'guide') localStorage.removeItem(key + ':kind');
     if (next === 'guide') localStorage.removeItem(profileKey);
     localStorage.setItem(key, next);
     setStage(next);
+  }
+  if (stage === 'welcome') {
+    return (
+      <main className="onboarding">
+        <WelcomeStory agentName={desktopAgentName(session.agent)} />
+        <section className="onboarding-panel" aria-label={t('setup.askName')}>
+          <SetupProgress step={1} />
+          <LocalNameForm
+            initialName={session.account.displayName}
+            submitEmail={undefined}
+            submit={async (displayName) => {
+              if (displayName !== session.account.displayName) {
+                onUpdated(await accountRequest('updateProfile', { displayName }));
+              }
+              advance('agent');
+            }}
+          />
+        </section>
+      </main>
+    );
   }
   if (stage === 'access' || stage === 'models')
     return (
@@ -135,8 +160,15 @@ export function OnboardingGate({
       scan={scan}
       revision={revision}
       recheck={() => setRevision((value) => value + 1)}
-      initialProfile={preferredProfile || localStorage.getItem(key + ':kind') || ''}
+      onBack={(selection) => {
+        setLastSelection(selection);
+        advance('welcome');
+      }}
+      initialProfile={
+        lastSelection || preferredProfile || localStorage.getItem(key + ':kind') || ''
+      }
       onEnter={(profileId, kind) => {
+        setLastSelection(undefined);
         if (kind) localStorage.setItem(key + ':kind', kind);
         else localStorage.removeItem(key + ':kind');
         if (profileId) localStorage.setItem(profileKey, profileId);
@@ -153,6 +185,7 @@ function AgentSelection({
   scan,
   revision,
   recheck,
+  onBack,
   onEnter,
 }: {
   agentName: string;
@@ -160,6 +193,7 @@ function AgentSelection({
   scan: React.RefObject<AgentScan | undefined>;
   revision: number;
   recheck(): void;
+  onBack(selection: string): void;
   onEnter(profileId?: string, kind?: RuntimeKind): void;
 }) {
   useLaunchContent(true);
@@ -438,7 +472,10 @@ function AgentSelection({
     <main className="onboarding onboarding-agent-select">
       <WelcomeStory agentName={agentName} />
       <section className="onboarding-panel" aria-label={t('settings.onboarding.selectAnAgent')}>
-        <SetupProgress step={2} />
+        <SetupProgress
+          step={2}
+          back={() => onBack(typeof selection === 'string' ? selection : 'codex')}
+        />
         <div className="setup-form harness-pick">
           <div className="auth-title">
             <h2>

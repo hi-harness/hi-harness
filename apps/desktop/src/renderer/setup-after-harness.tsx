@@ -333,7 +333,7 @@ export function SetupAfterHarness({
   codexStatus?: Promise<{ signedIn: boolean } | undefined> | undefined;
   preferredKind?: RuntimeKind | undefined;
   preferredProfile: string;
-  advance(next: 'agent' | 'access' | 'models' | 'guide'): void;
+  advance(next: 'welcome' | 'agent' | 'access' | 'models' | 'guide'): void;
 }) {
   useLaunchContent(true);
   const access = stage === 'access';
@@ -383,7 +383,7 @@ export function SetupAfterHarness({
       <section className="onboarding-panel setup-followup-content" key={stage}>
         <SetupProgress
           step={access ? 3 : 4}
-          back={(step) => advance(step === 2 ? 'agent' : 'access')}
+          back={(step) => advance(step === 1 ? 'welcome' : step === 2 ? 'agent' : 'access')}
         />
         <div className="auth-title">
           <h2>{t(access ? 'setup.access' : 'setup.models')}</h2>
