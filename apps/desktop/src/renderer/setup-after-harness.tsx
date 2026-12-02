@@ -7,14 +7,14 @@ import { useEffect, useState } from 'react';
 import type { AccountSessionView, RuntimeModel, RuntimeModelSelection } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { ConnectionsPanel, useChannelAuthorization, useConnectorCliStatus } from './connections.js';
-import { composePluginUi, PluginSurface, usePluginUi } from './plugin-ui.js';
+import { usePluginUi } from './plugin-ui.js';
 import { DecisionSettingsPanel } from './decision-settings.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { UiSelect } from './ui-select.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { notificationStatus, openNotificationPermissions } from './native-channels.js';
 import { modelKey } from './model-catalog.js';
-import { desktopAgentName, desktopLanguage, t } from './locale.js';
+import { desktopAgentName, t } from './locale.js';
 import { useLaunchContent } from './launch-content.js';
 import './setup-after-harness.css';
 
@@ -108,11 +108,9 @@ function AccessStep({ session }: { session: AccountSessionView }) {
 }
 
 function ModelsStep({
-  session,
   preferredProfile,
   finish,
 }: {
-  session: AccountSessionView;
   preferredProfile: string;
   finish(): void;
 }) {
@@ -123,14 +121,6 @@ function ModelsStep({
   const [revision, retry] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const plugins = usePluginUi();
-  const images = composePluginUi(
-    'settings.models',
-    'slot',
-    [],
-    plugins.items,
-    desktopLanguage(),
-  ).items.find((item) => item.plugin?.pluginId === 'openai-images');
   useEffect(() => {
     let active = true;
     async function load() {
@@ -290,7 +280,6 @@ function ModelsStep({
                 />
               </div>
             )}
-            {images && <PluginSurface item={images} session={session} navigate={() => {}} />}
           </SettingsFormDialog>
         )}
         <DecisionSettingsPanel onboarding />
@@ -340,11 +329,7 @@ export function SetupAfterHarness({
             <AccessStep session={session} />
           </div>
         ) : (
-          <ModelsStep
-            session={session}
-            preferredProfile={preferredProfile}
-            finish={() => advance('guide')}
-          />
+          <ModelsStep preferredProfile={preferredProfile} finish={() => advance('guide')} />
         )}
         {access && (
           <footer>
