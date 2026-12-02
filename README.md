@@ -131,8 +131,8 @@ We’re building hi harness in the open and would love to hear how you use a pro
 
 New Harness integrations, app connections, and plugins are welcome, as are bug fixes, product improvements, and better docs.
 
-- [Report a bug](https://github.com/hi-harness/hi-harness/issues/new?template=bug.md) with your environment and steps to reproduce it.
-- [Request a feature](https://github.com/hi-harness/hi-harness/issues/new?template=feature.md) or [suggest an improvement](https://github.com/hi-harness/hi-harness/issues/new?template=optimization.md).
+- [Report a bug](https://github.com/hi-harness/hi-harness/issues/new?template=bug_report.yml) with your environment and steps to reproduce it.
+- [Request a feature or suggest an improvement](https://github.com/hi-harness/hi-harness/issues/new?template=feature_request.yml).
 - [Ask a question in Discussions](https://github.com/hi-harness/hi-harness/discussions/categories/q-a) or [discuss an idea](https://github.com/hi-harness/hi-harness/discussions/categories/ideas).
 - [Read the contribution guide](CONTRIBUTING.md) before opening a pull request. See the [code of conduct](CODE_OF_CONDUCT.md) and [private security reporting instructions](SECURITY.md).
 

@@ -1,0 +1,59 @@
+name: Bug report
+description: Report something that did not work as expected.
+labels: ["bug"]
+
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove credentials, private messages, and personal information from logs and screenshots.
+        For a suspected vulnerability, follow the [security policy](https://github.com/hi-harness/hi-harness/blob/main/SECURITY.md).
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Tell us what you tried, what you expected, and what happened instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: If it happens intermittently, describe what you were doing when it occurred.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Choose the closest match if you know it.
+      options:
+        - Client (desktop app and interface)
+        - Runtime (service, tasks, and scheduling)
+        - Context (goals, conversations, and memory)
+        - Decision (event triggers and routing)
+        - Adapter (Codex, Pi, OpenClaw, and OpenCode)
+        - Channels (connected apps and messaging)
+        - Other or not sure
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Which hi harness release or commit are you using?
+
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Include your operating system and harness if relevant.
+      placeholder: "Example: macOS 15, Codex"
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs or screenshots
+      description: Include only the relevant excerpt or image, with private details removed.
