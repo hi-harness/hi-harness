@@ -8,7 +8,7 @@ import type {
   SidechatSummary,
   SidechatWorkspace,
 } from '@hh/contracts';
-import { Icon } from './components.js';
+import { Icon, PanelEmptyState } from './components.js';
 import { LoadingLabel } from './loading.js';
 import { UiSelect } from './ui-select.js';
 import { sidechatDisplayTitle } from './chat-timeline.js';
@@ -498,10 +498,11 @@ export function Sidechats({
               <p className="sidechat-empty">{t('desktop.sidechats.emptyArchive')}</p>
             )}
             {emptyList && !showArchived && workspace.sources.length > 0 && (
-              <div className="sidechat-welcome">
-                <Icon name="sidechats" />
-                <h3>{t('desktop.sidechats.welcomeTitle')}</h3>
-                <p>{t('desktop.sidechats.welcomeDescription')}</p>
+              <PanelEmptyState
+                icon="sidechats"
+                title={t('desktop.sidechats.welcomeTitle')}
+                description={t('desktop.sidechats.welcomeDescription')}
+              >
                 <button
                   type="button"
                   disabled={createDisabled}
@@ -509,7 +510,7 @@ export function Sidechats({
                 >
                   {t('settings.App.newSideChat')}
                 </button>
-              </div>
+              </PanelEmptyState>
             )}
             {!workspace.sources.length && (
               <p className="sidechat-empty">{t('desktop.sidechats.noRuntime')}</p>

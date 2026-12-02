@@ -2297,6 +2297,8 @@ export const zhCN = {
   'desktop.activity.failedTools': '{count} 次失败',
   'desktop.chat.all': '全部',
   'desktop.chat.emptyHistory': '暂无执行记录',
+  'desktop.chat.emptyHistoryDescription': '在对话里发条消息，就能在这里查看执行进度和结果。',
+  'desktop.chat.goToChat': '去聊天',
   'desktop.chat.unhandledMessages': '暂不处理的消息',
   'desktop.chat.goalRunTrace': '目标会话的执行过程',
   'desktop.chat.mainRunTrace': '主聊的执行过程',
@@ -5171,6 +5173,9 @@ export const en = {
   'desktop.activity.failedTools': '{count} failed',
   'desktop.chat.all': 'All',
   'desktop.chat.emptyHistory': 'No runs yet',
+  'desktop.chat.emptyHistoryDescription':
+    'Send a message in the chat to see progress and results here.',
+  'desktop.chat.goToChat': 'Go to chat',
   'desktop.chat.unhandledMessages': 'Messages deferred for later',
   'desktop.chat.goalRunTrace': 'Goal conversation trace',
   'desktop.chat.mainRunTrace': 'Main chat trace',

@@ -105,6 +105,27 @@ export function IconButton({
     </button>
   );
 }
+export function PanelEmptyState({
+  icon,
+  title,
+  description,
+  children,
+}: {
+  icon: IconName;
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="panel-empty-state">
+      <Icon name={icon} />
+      <h3>{title}</h3>
+      <p>{description}</p>
+      {children}
+    </div>
+  );
+}
+
 export function PageEmptyPrompt({
   message,
   action,
