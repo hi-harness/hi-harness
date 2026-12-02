@@ -8,6 +8,7 @@ import { client } from './chat-client.js';
 import { ConnectionsPanel, useChannelAuthorization, useConnectorCliStatus } from './connections.js';
 import { composePluginUi, PluginSurface, usePluginUi } from './plugin-ui.js';
 import { DecisionSettingsPanel } from './decision-settings.js';
+import { SettingsFormDialog } from './settings-form-dialog.js';
 import { UiSelect } from './ui-select.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { notificationStatus, openNotificationPermissions } from './native-channels.js';
@@ -116,6 +117,7 @@ function ModelsStep({
 }) {
   const [catalog, setCatalog] = useState<{ profileId: string; models: RuntimeModel[] }>();
   const [kind, setKind] = useState('');
+  const [editingMain, setEditingMain] = useState(false);
   const [choice, setChoice] = useState('');
   const [revision, retry] = useState(0);
   const [error, setError] = useState('');
@@ -225,41 +227,56 @@ function ModelsStep({
   return (
     <>
       <div className="setup-followup-scroll">
-        <details name="setup-models" className="setup-suite setup-model-disclosure">
-          <summary>{t('setup.mainModel')}</summary>
-          {catalog?.models.length ? (
-            <UiSelect
-              label={t('setup.modelFor', { profile: catalog.profileId })}
-              value={choice}
-              disabled={busy}
-              onChange={setChoice}
-              options={catalog.models.map((m) => ({ value: modelKey(m), label: m.name }))}
-            />
-          ) : (
-            <p role="status">
-              {error || t(catalog ? 'desktop.chat.noModels' : 'desktop.chat.loading')}
-            </p>
-          )}
-          {error && catalog?.models.length ? <p role="alert">{error}</p> : null}
-          {(error || catalog?.models.length === 0) && (
-            <button className="account-link" onClick={() => retry((n) => n + 1)}>
-              {t('settings.onboarding.checkAgain')}
-            </button>
-          )}
-          {(kind === 'codex' || kind === 'pi') && (
-            <div className="setup-custom-models">
-              <ModelSettingsPanel
-                providerFirst
-                protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
-                onChanged={() => retry((n) => n + 1)}
-              />
+        <section className="setup-suite setup-core-model">
+          <header className="model-settings-header">
+            <div>
+              <h2>{t('setup.mainModel')}</h2>
+              <p>
+                {catalog?.models.find((m) => modelKey(m) === choice)?.name ||
+                  error ||
+                  t(catalog ? 'desktop.chat.noModels' : 'desktop.chat.loading')}
+              </p>
             </div>
-          )}
-        </details>
-        <details name="setup-models" className="setup-suite setup-model-disclosure">
-          <summary>{t('settings.decisionSettings.eventDecisionModel')}</summary>
+            <button className="pill" aria-haspopup="dialog" onClick={() => setEditingMain(true)}>
+              {t('settings.decisionSettings.configure')}
+            </button>
+          </header>
+        </section>
+        {editingMain && (
+          <SettingsFormDialog title={t('setup.mainModel')} onClose={() => setEditingMain(false)}>
+            {catalog?.models.length ? (
+              <UiSelect
+                label={t('setup.modelFor', { profile: catalog.profileId })}
+                value={choice}
+                disabled={busy}
+                onChange={setChoice}
+                options={catalog.models.map((m) => ({ value: modelKey(m), label: m.name }))}
+              />
+            ) : (
+              <p role="status">
+                {error || t(catalog ? 'desktop.chat.noModels' : 'desktop.chat.loading')}
+              </p>
+            )}
+            {error && catalog?.models.length ? <p role="alert">{error}</p> : null}
+            {(error || catalog?.models.length === 0) && (
+              <button className="account-link" onClick={() => retry((n) => n + 1)}>
+                {t('settings.onboarding.checkAgain')}
+              </button>
+            )}
+            {(kind === 'codex' || kind === 'pi') && (
+              <div className="setup-custom-models">
+                <ModelSettingsPanel
+                  providerFirst
+                  protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
+                  onChanged={() => retry((n) => n + 1)}
+                />
+              </div>
+            )}
+          </SettingsFormDialog>
+        )}
+        <div className="setup-suite setup-core-model">
           <DecisionSettingsPanel onboarding />
-        </details>
+        </div>
         {images && (
           <details name="setup-models" className="setup-suite setup-model-disclosure">
             <summary>{images.label}</summary>

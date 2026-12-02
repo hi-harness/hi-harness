@@ -84,11 +84,17 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
         <div>
           <h2>{title}</h2>
           <p>
-            {t(
-              onboarding
-                ? 'setup.eventHint'
-                : 'settings.decisionSettings.decideWhetherNewMessagesNeed',
-            )}
+            {onboarding
+              ? saved?.enabled
+                ? [providerLabel(saved.provider, selected), saved.model].filter(Boolean).join(' · ')
+                : saved
+                  ? t(
+                      saved.revision === null
+                        ? 'settings.decisionSettings.unconfigured'
+                        : 'settings.decisionSettings.disabled',
+                    )
+                  : t('settings.decisionSettings.loadingDecisionSettings')
+              : t('settings.decisionSettings.decideWhetherNewMessagesNeed')}
           </p>
         </div>
         {saved && (
@@ -120,7 +126,7 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
             {t('settings.decisionSettings.reload')}
           </button>
         ))}
-      {saved && (
+      {saved && !onboarding && (
         <dl className="model-configuration-summary">
           <dt>{t('settings.decisionSettings.decisionService')}</dt>
           <dd>
