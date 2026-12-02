@@ -2208,8 +2208,8 @@ async function startWithProvider(
             )
           );
         },
-        async codexStatus(context) {
-          const status = await installs.codexStatus();
+        async codexStatus(context, selectedOnly) {
+          const status = await installs.codexStatus(selectedOnly);
           const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
           return active && active !== status.runningPath
             ? { ...status, pendingPath: status.runningPath, runningPath: active }
@@ -2224,7 +2224,10 @@ async function startWithProvider(
         },
         async status() {
           const rows = await Promise.all(
-            harnessKinds.map(async (kind) => [kind, Boolean(await installs.discover(kind))]),
+            harnessKinds.map(async (kind) => [
+              kind,
+              Boolean(await installs.discover(kind, kind === 'codex')),
+            ]),
           );
           return Object.fromEntries(rows);
         },

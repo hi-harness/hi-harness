@@ -335,7 +335,8 @@ export function LocalNameForm({
   onBusyChange?: (busy: boolean) => void;
 }) {
   const [emailMode, setEmailMode] = useState(false);
-  const [name, setName] = useState(() => t('settings.accountForm.defaultNickname'));
+  const [nickname, setName] = useState<string>();
+  const name = nickname ?? t('settings.accountForm.defaultNickname');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (emailMode && submitEmail)

@@ -218,13 +218,16 @@ internal class Setup {
             "$p=Get-AppxPackage -Name {{PACKAGE_ID}} | Where-Object { $_.Publisher -eq $env:HH_SETUP_PUBLISHER -and $_.Version -eq '{{VERSION}}' }; " +
             "if ($null -eq $p -or $p.Status -ne 'Ok') { exit 1 }; " +
             "$desktop=[Environment]::GetFolderPath([Environment+SpecialFolder]::DesktopDirectory); " +
-            "if (!$desktop) { exit 1 }; $name=if ($p.Name -eq 'HH.Desktop.Public') { 'hiharness.lnk' } else { 'hi harness.lnk' }; $path=Join-Path $desktop $name; " +
+            "if (!$desktop) { exit 1 }; $path=Join-Path $desktop 'hi harness.lnk'; " +
             "$shell=New-Object -ComObject WScript.Shell; $link=$shell.CreateShortcut($path); " +
             "$target=Join-Path $env:windir 'explorer.exe'; $launch='shell:AppsFolder\\' + $p.PackageFamilyName + '!HH'; " +
+            "if ((Test-Path -LiteralPath $path) -and ($link.TargetPath -ne $target -or $link.Arguments -ne $launch)) { " +
+            "$edition=if ($p.Name -eq 'HH.Desktop.Public') { 'Public' } else { 'Employee' }; $path=Join-Path $desktop ('hi harness (' + $edition + ').lnk'); $link=$shell.CreateShortcut($path) }; " +
             "if ((Test-Path -LiteralPath $path) -and ($link.TargetPath -ne $target -or $link.Arguments -ne $launch)) { exit 1 }; " +
             "$link.TargetPath=$target; $link.Arguments=$launch; " +
             "$link.IconLocation=(Join-Path $p.InstallLocation 'HH.Desktop.Windows.exe') + ',0'; " +
-            "$link.Save(); exit 0 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
+            "$link.Save(); if ($p.Name -eq 'HH.Desktop.Public') { $old=Join-Path $desktop 'hiharness.lnk'; " +
+            "if (Test-Path -LiteralPath $old) { $prior=$shell.CreateShortcut($old); if ($prior.TargetPath -eq $target -and $prior.Arguments -eq $launch) { Remove-Item -LiteralPath $old } } }; exit 0 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }";
         var start = new ProcessStartInfo(Shell, "-NoLogo -NoProfile -NonInteractive -Command \"" + cmd + "\"") {
             UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Environment.SystemDirectory
         };

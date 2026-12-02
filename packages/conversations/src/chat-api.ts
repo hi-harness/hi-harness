@@ -70,7 +70,7 @@ export interface ChatService {
   profiles(
     context: RequestContext,
     kind?: RuntimeKind,
-    desktopMain?: boolean,
+    desktopMain?: boolean | 'selection',
     profileId?: string,
   ): Promise<readonly ChatProfile[]>;
   /** 读取或创建主聊元数据，保留已选 Runtime，不打开底层 Session。 */

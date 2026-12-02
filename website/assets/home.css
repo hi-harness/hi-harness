@@ -80,7 +80,7 @@
   --heading: clamp(1.85rem, 2.85vw, 2.65rem);
   --display: clamp(3.5rem, 6.65vw, 6.25rem);
   --mark: url('/assets/brand.png');
-  --pet: url('/assets/xiaohai.png');
+  --pet: url('/assets/hi.png');
   --lift: 0 18px 55px -22px rgb(0 0 0 / 17%);
 }
 :root[data-theme='dark'] {

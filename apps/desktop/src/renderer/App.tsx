@@ -1,3 +1,4 @@
+import { useDesktopLanguage } from './locale.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import {
@@ -80,11 +81,11 @@ import { ModelUsagePanel } from './model-usage.js';
 import { composePluginUi, PluginSurface, PluginTabs, usePluginUi } from './plugin-ui.js';
 
 const navigation = [
-  ['chat', t('settings.App.mainChat'), 'rail-chat'],
-  ['ideas', t('settings.App.ideas'), 'rail-ideas'],
-  ['goals', t('settings.App.goals'), 'goals'],
-  ['updates', t('settings.App.progress'), 'progress-feed'],
-  ['todo', t('settings.App.tasks'), 'checklist'],
+  ['chat', 'settings.App.mainChat', 'rail-chat'],
+  ['ideas', 'settings.App.ideas', 'rail-ideas'],
+  ['goals', 'settings.App.goals', 'goals'],
+  ['updates', 'settings.App.progress', 'progress-feed'],
+  ['todo', 'settings.App.tasks', 'checklist'],
   ...settingsNavigation,
 ] as const;
 type Page = string;
@@ -443,6 +444,7 @@ function GeneralSettingsActions(
 }
 
 export function App() {
+  useDesktopLanguage();
   return (
     <AccountGate>
       {(session) => (
@@ -704,10 +706,9 @@ function PersonalAgentApp({
     'app.navigation',
     'page',
     navigation.map(([id, label], order) => {
-      const settingsLabel = settingsNavigation.find(([key]) => key === id)?.[1];
       return {
         id,
-        label: settingsLabel ? t(settingsLabel) : label,
+        label: t(label),
         order,
         replaceable: ['connections', 'activity', 'about'].includes(id),
       };

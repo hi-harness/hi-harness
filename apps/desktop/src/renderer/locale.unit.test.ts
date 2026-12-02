@@ -18,8 +18,9 @@ test('English messages preserve the named parameters of the Chinese messages', (
   }
 });
 
-test('legacy and empty preferences use Chinese, while a saved English choice survives initialization', async (context) => {
+test('system language supplies the default and saved changes apply immediately', async (context) => {
   const nativeWindow = {
+    navigator: { language: 'zh-Hant-TW' },
     __hhDesktopLanguage: undefined as unknown,
     webkit: {
       messageHandlers: {
@@ -44,6 +45,12 @@ test('legacy and empty preferences use Chinese, while a saved English choice sur
       assert.equal(desktopAgentName({ name: 'HH', usesDefaultName: true }), '小嗨');
       assert.equal(desktopAgentName({ name: 'HH' }), 'HH');
     }
+    nativeWindow.navigator.language = 'de-DE';
+    initializeLanguage();
+    assert.equal(desktopLanguage(), 'en');
+    nativeWindow.__hhDesktopLanguage = 'zh-CN';
+    initializeLanguage();
+    assert.equal(desktopLanguage(), 'zh-CN');
     assert.equal(nativeWindow.webkit.messageHandlers.hh.postMessage.mock.callCount(), 0);
 
     await saveDesktopLanguage('en');
@@ -51,7 +58,7 @@ test('legacy and empty preferences use Chinese, while a saved English choice sur
       { method: 'setDesktopLanguage', locale: 'en' },
     ]);
     assert.equal(preferredDesktopLanguage(), 'en');
-    assert.equal(desktopLanguage(), 'zh-CN');
+    assert.equal(desktopLanguage(), 'en');
 
     nativeWindow.__hhDesktopLanguage = 'en';
     initializeLanguage();
@@ -91,7 +98,7 @@ test('installed Windows loads the host language and saves changes through WebVie
   assert.equal(t('settings.nav.general'), 'General');
   await saveDesktopLanguage('zh-CN');
   assert.equal(preferredDesktopLanguage(), 'zh-CN');
-  assert.equal(desktopLanguage(), 'en');
+  assert.equal(desktopLanguage(), 'zh-CN');
   documentElement.lang = 'zh-CN';
   initializeLanguage();
   assert.equal(t('settings.nav.general'), '通用');

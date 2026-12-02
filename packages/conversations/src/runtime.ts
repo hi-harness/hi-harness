@@ -1996,6 +1996,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           if (desktopMain && p.kind === 'codex') {
             const status = options.runtimes.desktopDefaultStatus?.(context, p.profileId);
             if (status) return status;
+            if (desktopMain === 'selection') return { ...p, availability: 'unavailable' as const };
           }
           try {
             return {

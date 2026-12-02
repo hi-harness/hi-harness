@@ -39,7 +39,7 @@
     "@hh/pet-blue-cat": "workspace:*",
     "@hh/pet-classic": "workspace:*",
     "@hh/pet-fox-homie": "workspace:*",
-    "@hh/pet-xiaohai": "workspace:*",
+    "@hh/pet-hi": "workspace:*",
     "@hh/local-runtime-host": "workspace:*"
   }
 }

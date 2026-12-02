@@ -257,7 +257,7 @@ export function needsUpdate(version: string | null | undefined, recommendedVersi
   return Boolean(current[4]);
 }
 
-async function versionForStatus(path: string, timeout = probeTimeout) {
+export async function versionForStatus(path: string, timeout = probeTimeout) {
   try {
     return await codexVersion(path, timeout);
   } catch (error) {
@@ -315,13 +315,21 @@ export async function isUsableCodex(
   expectedVersion?: string,
   timeout = probeTimeout,
 ) {
+  return (await usableCodexVersion(path, expectedVersion, timeout)) !== undefined;
+}
+
+export async function usableCodexVersion(
+  path: string,
+  expectedVersion?: string,
+  timeout = probeTimeout,
+) {
   const version = await versionForStatus(path, timeout);
-  return (
-    typeof version === 'string' &&
-    (expectedVersion === undefined || version === expectedVersion) &&
-    (await codexHelperFailures(path, timeout)).length === 0 &&
-    (await canStartAppServer(path, timeout))
-  );
+  if (!version || (expectedVersion !== undefined && version !== expectedVersion)) return;
+  const [failures, starts] = await Promise.all([
+    codexHelperFailures(path, timeout),
+    canStartAppServer(path, timeout),
+  ]);
+  if (!failures.length && starts) return version;
 }
 
 export async function managedCodexEntries(directory: string, resources?: string) {

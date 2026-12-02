@@ -1,3 +1,4 @@
+import { windowsHost } from './desktop-bridge.js';
 import { hasChatGptLogin } from './account-client.js';
 import { SetupModelCard } from './setup-model-card.js';
 import { OllamaDecisionFields } from './ollama-decision-fields.js';
@@ -63,7 +64,10 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
       const [value, items, loggedIn] = await Promise.all([
         client.decisionSettings(),
         client.decisionProviders(),
-        hasChatGptLogin().catch(() => false),
+        client
+          .codexInstallation(true)
+          .then((status) => !['unknown', 'signedOut'].includes(status.loginStatus))
+          .catch(() => (windowsHost() ? hasChatGptLogin().catch(() => false) : false)),
       ]);
       setChatGpt(loggedIn);
       setProviders(items);

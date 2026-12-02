@@ -3,8 +3,13 @@ import { Icon } from './components.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { desktopIdentity } from './account-client.js';
 import { WelcomeStory, SetupProgress } from './setup-frame.js';
-import { useEffect, useState } from 'react';
-import type { AccountSessionView, RuntimeModel, RuntimeModelSelection } from '@hh/contracts';
+import { useEffect, useMemo, useState } from 'react';
+import type {
+  AccountSessionView,
+  RuntimeKind,
+  RuntimeModel,
+  RuntimeModelSelection,
+} from '@hh/contracts';
 import { client } from './chat-client.js';
 import { ConnectionsPanel, useChannelAuthorization, useConnectorCliStatus } from './connections.js';
 import { usePluginUi } from './plugin-ui.js';
@@ -107,7 +112,34 @@ function AccessStep({ session }: { session: AccountSessionView }) {
   );
 }
 
-function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; finish(): void }) {
+async function readSetupModels(preferredProfile: string, preferredKind?: RuntimeKind) {
+  const [main, profiles] = await Promise.all([
+    client.mainConversation(),
+    client.profiles(preferredKind, true, preferredProfile || undefined),
+  ]);
+  const ready = profiles.filter((p) => p.availability === 'ready');
+  const profileId = preferredProfile || (preferredKind ? undefined : main.runtimeProfileId);
+  const profile = profileId
+    ? profiles.find((p) => p.profileId === profileId)
+    : preferredKind
+      ? (ready[0] ?? profiles[0])
+      : (ready.find((p) => p.kind === 'codex') ?? ready[0]);
+  if (!profile) throw Error();
+  const models = (await client.models(profile.profileId)).filter((m) => m.available !== false);
+  return { main, profile, models };
+}
+
+function ModelsStep({
+  readModels,
+  preferredKind,
+  preferredProfile,
+  finish,
+}: {
+  preferredKind?: RuntimeKind | undefined;
+  preferredProfile: string;
+  readModels(revision: number): ReturnType<typeof readSetupModels>;
+  finish(): void;
+}) {
   const [catalog, setCatalog] = useState<{ profileId: string; models: RuntimeModel[] }>();
   const [kind, setKind] = useState('');
   const [editingMain, setEditingMain] = useState(false);
@@ -119,20 +151,9 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
     let active = true;
     async function load() {
       setError('');
-      const [main, profiles] = await Promise.all([
-        client.mainConversation(),
-        client.profiles(undefined, true, preferredProfile || undefined),
-      ]);
-      const ready = profiles.filter((p) => p.availability === 'ready');
-      const profileId = preferredProfile || main.runtimeProfileId;
-      const profile = profileId
-        ? profiles.find((p) => p.profileId === profileId)
-        : (ready.find((p) => p.kind === 'codex') ?? ready[0]);
-      if (!profile) throw Error();
+      const { main, profile, models } = await readModels(revision);
       if (!active) return;
       setKind(profile.kind);
-      const models = (await client.models(profile.profileId)).filter((m) => m.available !== false);
-      if (!active) return;
       const luna =
         profile.kind === 'codex' &&
         (models.find((m) => m.source === 'native' && /(?:^|[-/ ])luna(?:$|[-/ ])/i.test(m.id)) ??
@@ -150,7 +171,7 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
     return () => {
       active = false;
     };
-  }, [revision, preferredProfile]);
+  }, [revision, readModels]);
 
   async function applySelection(profileId: string, model: RuntimeModelSelection | null) {
     if (!profileId) {
@@ -281,7 +302,9 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
         <button
           className="account-link"
           disabled={busy}
-          onClick={() => void applySelection(preferredProfile, null)}
+          onClick={() =>
+            void applySelection(preferredKind ? (catalog?.profileId ?? '') : preferredProfile, null)
+          }
         >
           {t('setup.skip')}
         </button>
@@ -296,16 +319,62 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
 export function SetupAfterHarness({
   session,
   stage,
+  pendingRuntime,
+  codexStatus,
+  preferredKind,
   preferredProfile,
   advance,
 }: {
   session: AccountSessionView;
   stage: 'access' | 'models';
+  pendingRuntime?: boolean;
+  codexStatus?: Promise<{ signedIn: boolean } | undefined> | undefined;
+  preferredKind?: RuntimeKind | undefined;
   preferredProfile: string;
   advance(next: 'agent' | 'access' | 'models' | 'guide'): void;
 }) {
   useLaunchContent(true);
   const access = stage === 'access';
+  const readModels = useMemo(() => {
+    let cached: { revision: number; result: ReturnType<typeof readSetupModels> } | undefined;
+    return (revision: number) => {
+      if (cached?.revision === revision) return cached.result;
+      const result = readSetupModels(preferredProfile, preferredKind);
+      cached = { revision, result };
+      void result.catch(() => {
+        if (cached?.result === result) cached = undefined;
+      });
+      return result;
+    };
+  }, [
+    preferredProfile,
+    preferredKind,
+    session.account.tenantId,
+    session.account.accountId,
+    session.agent.agentId,
+  ]);
+  useEffect(() => {
+    if (!access || pendingRuntime || preferredKind !== 'codex' || !desktopBridge()) return;
+    let current = true;
+    const login = codexStatus
+      ? codexStatus.then((status) => status?.signedIn)
+      : client
+          .codexInstallation(true)
+          .then(
+            (status) =>
+              !!status.currentVersion &&
+              status.loginStatus !== 'unknown' &&
+              status.loginStatus !== 'signedOut',
+          );
+    void login
+      .then((signedIn) => {
+        if (current && signedIn) return readModels(0);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [access, pendingRuntime, preferredKind, codexStatus, readModels]);
   return (
     <main className="onboarding onboarding-agent-select setup-followup">
       <WelcomeStory agentName={desktopAgentName(session.agent)} />
@@ -319,10 +388,27 @@ export function SetupAfterHarness({
         </div>
         {access ? (
           <div className="setup-followup-scroll">
-            <AccessStep session={session} />
+            {pendingRuntime ? (
+              <>
+                <NotificationAccess />
+                <section className="setup-suite">
+                  <h2>{t('settings.nav.connections')}</h2>
+                  <p role="status">{t('first.loading')}</p>
+                </section>
+              </>
+            ) : (
+              <AccessStep session={session} />
+            )}
           </div>
+        ) : pendingRuntime ? (
+          <p role="status">{t('first.loading')}</p>
         ) : (
-          <ModelsStep preferredProfile={preferredProfile} finish={() => advance('guide')} />
+          <ModelsStep
+            readModels={readModels}
+            preferredKind={preferredKind}
+            preferredProfile={preferredProfile}
+            finish={() => advance('guide')}
+          />
         )}
         {access && (
           <footer>

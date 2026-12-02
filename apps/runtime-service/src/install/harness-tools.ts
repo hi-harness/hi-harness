@@ -25,7 +25,8 @@ import {
   distributionCodex,
   distributionPolicy,
   findWindowsCodex,
-  isUsableCodex,
+  usableCodexVersion,
+  versionForStatus,
   selectCodexRelease,
   supported,
   systemTool,
@@ -180,7 +181,7 @@ export async function probeHarness(kind: InstallKind, entry: Entry) {
         }
       });
     }
-    if (kind === 'codex' && !(await isUsableCodex(entry.command))) return;
+    if (kind === 'codex') return await usableCodexVersion(entry.command);
     return await withPrivateTempDirectory(async (home) => {
       const options = {
         env: installEnvironment(home),
@@ -194,7 +195,7 @@ export async function probeHarness(kind: InstallKind, entry: Entry) {
       });
       const version = /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(result.stdout)?.[0];
       if (!version) return;
-      if (kind !== 'codex') {
+      {
         const command = kind === 'opencode' ? 'serve' : 'gateway';
         const help = await exec(entry.command, [...entry.args, command, '--help'], {
           ...options,
@@ -235,8 +236,14 @@ export function createHarnessInstallations(
   function parseSelection(stored: string | undefined) {
     const value: unknown = JSON.parse(stored ?? '{}');
     return typeof value === 'string'
-      ? { selected: value, fallback: undefined }
-      : z.object({ selected: z.string().optional(), fallback: z.string().optional() }).parse(value);
+      ? { selected: value, fallback: undefined, lastVerified: undefined }
+      : z
+          .object({
+            selected: z.string().optional(),
+            fallback: z.string().optional(),
+            lastVerified: z.string().optional(),
+          })
+          .parse(value);
   }
   async function saveSelection(path: string) {
     await selection();
@@ -257,6 +264,7 @@ export function createHarnessInstallations(
       if (saved.selected && isAbsolute(saved.selected)) yield direct(saved.selected);
       for (const entry of await managedCodexEntries(directory, resources))
         yield direct(entry.command);
+      if (saved.lastVerified && isAbsolute(saved.lastVerified)) yield direct(saved.lastVerified);
       if (saved.fallback && isAbsolute(saved.fallback)) yield direct(saved.fallback);
     } else {
       yield managedEntry(kind, root(kind));
@@ -317,16 +325,52 @@ export function createHarnessInstallations(
             );
     }
   }
-  async function discover(kind: InstallKind) {
+  // Discovery and the Codex detail request can overlap. Share each live CLI probe.
+  const probes = new Map<string, Promise<string | null | undefined>>();
+  function probe(kind: InstallKind, entry: Entry) {
+    const key = JSON.stringify([kind, entry.command, entry.args]);
+    const existing = probes.get(key);
+    if (existing) return existing;
+    const result = probeHarness(kind, entry).finally(() => probes.delete(key));
+    probes.set(key, result);
+    return result;
+  }
+  type Found = Entry & { version: string };
+  let findingCodex: Promise<Found | undefined> | undefined;
+  let inspectingCodex: Promise<Found | undefined> | undefined;
+  function discover(kind: InstallKind, versionOnly = false) {
+    if (kind !== 'codex') return find(kind);
+    if (versionOnly)
+      return (inspectingCodex ??= find(kind, true).finally(() => {
+        inspectingCodex = undefined;
+      }));
+    return (findingCodex ??= find(kind).finally(() => {
+      findingCodex = undefined;
+    }));
+  }
+  async function find(kind: InstallKind, versionOnly = false) {
     if (!selectedHarnesses().includes(kind)) return;
+    const seen = new Set<string>();
     for await (const entry of candidates(kind)) {
+      const key = JSON.stringify(entry);
+      if (seen.has(key)) continue;
+      seen.add(key);
       if (
         !(await isLocalExecutableFile(entry.command)) ||
         (entry.args[0] && !(await isLocalRegularFile(entry.args[0])))
       )
         continue;
-      const version = await probeHarness(kind, entry);
-      if (version) return { ...entry, version };
+      const version = versionOnly
+        ? await versionForStatus(entry.command)
+        : await probe(kind, entry);
+      if (version) {
+        if (kind === 'codex' && (await selection()).lastVerified !== entry.command) {
+          await updatePrivateTextFile(selectionFile, (current) =>
+            JSON.stringify({ ...parseSelection(current), lastVerified: entry.command }),
+          );
+        }
+        return { ...entry, version };
+      }
     }
   }
   const pending = new Map<
@@ -355,26 +399,33 @@ export function createHarnessInstallations(
     return result;
   }
   async function codexCandidates() {
-    const all = new Set<string>();
+    const entries = new Map<string, Promise<string | null | undefined>>();
     for await (const entry of candidates('codex')) {
       if (
-        !all.has(entry.command) &&
+        !entries.has(entry.command) &&
         !entry.args.length &&
-        (await isLocalExecutableFile(entry.command)) &&
-        (await isUsableCodex(entry.command))
+        (await isLocalExecutableFile(entry.command))
       )
-        all.add(entry.command);
+        entries.set(entry.command, probe('codex', entry));
     }
-    return [...all];
+    const verified = await Promise.all(
+      Array.from(entries, async ([command, pendingVersion]) => {
+        const version = await pendingVersion;
+        return version ? { command, version } : undefined;
+      }),
+    );
+    return verified.filter((item) => item !== undefined);
   }
   return {
-    async codexStatus(): Promise<CodexInstallationStatus> {
-      const [selected, all, release, policy] = await Promise.all([
-        discover('codex'),
-        codexCandidates(),
-        releaseForStatus(directory),
+    async codexStatus(selectedOnly = false): Promise<CodexInstallationStatus> {
+      const [all, release, policy] = await Promise.all([
+        selectedOnly
+          ? discover('codex', true).then((entry) => (entry ? [entry] : []))
+          : codexCandidates(),
+        selectedOnly ? undefined : releaseForStatus(directory),
         distributionPolicy(resources),
       ]);
+      const selected = selectedHarnesses().includes('codex') ? all[0] : undefined;
       const local = login.isolatedCodexHome ? await readLocalCodexLogin() : undefined;
       const loginStatus =
         login.reuseLocalCodexLogin && login.isolatedCodexHome
@@ -393,24 +444,27 @@ export function createHarnessInstallations(
         installOnFirstLogin: policy?.mode === 'download',
         canApplyCodex: true,
         runningPath: selected?.command ?? '',
-        candidates: all,
+        candidates: all.map((entry) => entry.command),
         currentVersion: selected?.version ?? null,
         cliAvailability: selected ? 'available' : 'unavailable',
         loginStatus,
         accountManageable: login.isolatedCodexHome === true,
         preferLocalAccount: login.reuseLocalCodexLogin === undefined,
         ...(local ? { localAccountKey: local.accountKey } : {}),
-        recommendedVersion: release.recommendedVersion,
-        latestVersionIsCached: release.latestVersionIsCached,
+        recommendedVersion: release?.recommendedVersion ?? null,
+        latestVersionIsCached: release?.latestVersionIsCached ?? false,
         canRepair: supported && !selected,
         canUpdate:
-          !!selected && !!release.release && needsUpdate(selected.version, release.release.version),
+          !!selected &&
+          !!release?.release &&
+          needsUpdate(selected.version, release.release.version),
         helperFailures: [],
         restartRequired: false,
       };
     },
     async selectCodex(path: string) {
-      if (!(await codexCandidates()).includes(path)) throw new Error('harness_unknown_entry');
+      if (!(await codexCandidates()).some((entry) => entry.command === path))
+        throw new Error('harness_unknown_entry');
       return saveSelection(path);
     },
     async updateCodex(version: string) {

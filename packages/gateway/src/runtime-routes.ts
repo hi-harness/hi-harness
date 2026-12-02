@@ -63,7 +63,7 @@ export async function routeRuntime(
         'Runtime installation management requires an administrator credential',
       );
     if (parts.length === 3 && kind === 'codex' && request.method === 'GET') {
-      send(await service.codexStatus(context));
+      send(await service.codexStatus(context, url.searchParams.get('view') === 'selected'));
       return true;
     }
     if (parts.length === 4 && request.method === 'POST') {
@@ -956,7 +956,10 @@ export async function routeRuntime(
     if (kinds.length && (kinds.length !== 1 || !kind || !isRuntimeKind(kind)))
       throw new ChannelError('invalid_input');
     const view = url.searchParams.getAll('view');
-    if (view.length && (view.length !== 1 || view[0] !== 'main'))
+    if (
+      view.length &&
+      (view.length !== 1 || (view[0] !== 'main' && !(view[0] === 'selection' && kind === 'codex')))
+    )
       throw new ChannelError('invalid_input');
     const profileIds = url.searchParams.getAll('profileId');
     const [profileId] = profileIds;
@@ -968,7 +971,14 @@ export async function routeRuntime(
         !/^[a-zA-Z0-9_-]{1,100}$/.test(profileId))
     )
       throw new ChannelError('invalid_input');
-    send(await conversations.profiles(context, kind, view.length !== 0, profileId));
+    send(
+      await conversations.profiles(
+        context,
+        kind,
+        view[0] === 'selection' ? 'selection' : view.length !== 0,
+        profileId,
+      ),
+    );
     return true;
   }
   if (

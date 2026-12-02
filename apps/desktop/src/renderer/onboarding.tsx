@@ -25,7 +25,7 @@ import {
   type RuntimeKind,
 } from '@hh/contracts';
 import { desktopIdentity } from './account-client.js';
-import { client, runtimeConnection } from './chat-client.js';
+import { client, runtimeConnection, runtimeRecoveryRevision } from './chat-client.js';
 import { harnessLabels, runtimeIcons, type CodexCliProgress } from './harness-settings.js';
 import { WelcomeStory, SetupProgress } from './setup-frame.js';
 import { EnvironmentProgress } from './installed-setup.js';
@@ -40,7 +40,7 @@ import { SetupAfterHarness } from './setup-after-harness.js';
 const codexInstallSelection = Symbol('codex-install-selection');
 
 async function onboardingCodexStatus() {
-  const status = await client.codexInstallation();
+  const status = await client.codexInstallation(true);
   const signedIn = !['unknown', 'signedOut'].includes(status.loginStatus);
   return {
     state: !status.currentVersion
@@ -59,6 +59,13 @@ async function onboardingCodexStatus() {
   };
 }
 
+type AgentScan = {
+  key: string;
+  catalog: { kind: RuntimeKind; read: ReturnType<typeof client.profiles> }[];
+  detection: ReturnType<typeof client.harnessInstallations>;
+  codex: Promise<Awaited<ReturnType<typeof onboardingCodexStatus>> | undefined>;
+};
+
 export function OnboardingGate({
   session,
   children,
@@ -66,8 +73,19 @@ export function OnboardingGate({
   session: AccountSessionView;
   children: ReactNode;
 }) {
+  const scan = useRef<AgentScan>(undefined);
+  const [revision, setRevision] = useState(0);
   const key = onboardingKey(session);
   const [stage, setStage] = useState(() => readOnboarding(localStorage, key));
+  useEffect(() => {
+    const sync = (event: StorageEvent) => {
+      if (event.key === key) setStage(readOnboarding(localStorage, key));
+    };
+    window.addEventListener('storage', sync);
+    setStage(readOnboarding(localStorage, key));
+    return () => window.removeEventListener('storage', sync);
+  }, [key]);
+  const preferredKind = runtimeKinds.find((kind) => kind === localStorage.getItem(key + ':kind'));
   const profileKey = key + ':profile';
   const preferredProfile = localStorage.getItem(profileKey) ?? '';
   const [reviewLogin, setReviewLogin] = useState(false);
@@ -94,6 +112,7 @@ export function OnboardingGate({
     );
   }
   function advance(next: 'agent' | 'access' | 'models' | 'guide') {
+    if (next === 'guide') localStorage.removeItem(key + ':kind');
     if (next === 'guide') localStorage.removeItem(profileKey);
     localStorage.setItem(key, next);
     setStage(next);
@@ -104,6 +123,8 @@ export function OnboardingGate({
         session={session}
         stage={stage}
         advance={advance}
+        preferredKind={preferredKind}
+        codexStatus={scan.current?.codex}
         preferredProfile={preferredProfile}
       />
     );
@@ -111,8 +132,13 @@ export function OnboardingGate({
   return (
     <AgentSelection
       agentName={desktopAgentName(session.agent)}
-      initialProfile={preferredProfile}
-      onEnter={(profileId) => {
+      scan={scan}
+      revision={revision}
+      recheck={() => setRevision((value) => value + 1)}
+      initialProfile={preferredProfile || localStorage.getItem(key + ':kind') || ''}
+      onEnter={(profileId, kind) => {
+        if (kind) localStorage.setItem(key + ':kind', kind);
+        else localStorage.removeItem(key + ':kind');
         if (profileId) localStorage.setItem(profileKey, profileId);
         else localStorage.removeItem(profileKey);
         advance('access');
@@ -124,18 +150,25 @@ export function OnboardingGate({
 function AgentSelection({
   agentName,
   initialProfile,
+  scan,
+  revision,
+  recheck,
   onEnter,
 }: {
   agentName: string;
   initialProfile: string;
-  onEnter(profileId?: string): void;
+  scan: React.RefObject<AgentScan | undefined>;
+  revision: number;
+  recheck(): void;
+  onEnter(profileId?: string, kind?: RuntimeKind): void;
 }) {
   useLaunchContent(true);
   const bridge = useRef(desktopBridge()).current;
-  const { reconnecting, revision: connectionRevision } = useSyncExternalStore(
+  const { reconnecting } = useSyncExternalStore(
     runtimeConnection.subscribe,
     runtimeConnection.getSnapshot,
   );
+  const connectionRevision = runtimeRecoveryRevision();
   const [confirmedProfiles, setProfiles] = useState<ChatProfile[]>();
   const profiles = confirmedProfiles ?? [];
   const [installed, setInstalled] = useState<Record<string, boolean>>({});
@@ -157,7 +190,6 @@ function AgentSelection({
   const [codexError, setCodexError] = useState('');
   const codexActionPending = useRef(false);
   const recheckingLogin = useRef(false);
-  const attemptedLocal = useRef<string | undefined>(undefined);
   const [codexProgress, setCodexProgress] = useState<CodexCliProgress | null>(null);
   useEffect(() => {
     const update = (event: Event) => {
@@ -171,10 +203,10 @@ function AgentSelection({
   const [unverified, setUnverified] = useState<RuntimeKind[]>([]);
   const [selection, setSelected] = useState<string | typeof codexInstallSelection>(initialProfile);
   const [catalogFailed, setCatalogFailed] = useState(false);
-  const [catalogPending, setCatalogPending] = useState(true);
+  const [pendingKinds, setPendingKinds] = useState<readonly RuntimeKind[]>(runtimeKinds);
+  const catalogPending = pendingKinds.length > 0;
   const [detectionPending, setDetectionPending] = useState(Boolean(bridge));
   const [codexPending, setCodexPending] = useState(Boolean(bridge));
-  const [revision, setRevision] = useState(0);
   const setup = useHarnessSetup();
   const busy = Object.keys(setup.active).length > 0;
   const actionPending = useRef(false);
@@ -182,8 +214,11 @@ function AgentSelection({
   const loading = catalogPending || detectionPending || codexPending;
   const ready = profiles.filter(
     (item) =>
-      item.availability === 'ready' &&
-      (item.kind !== 'codex' || !bridge || !installed.canManage || codex?.state === 'ready'),
+      (item.availability === 'ready' || (item.kind === 'codex' && codex?.state === 'ready')) &&
+      (item.kind !== 'codex' ||
+        !bridge ||
+        (!codexPending && !codex && !installed.canManage) ||
+        codex?.state === 'ready'),
   );
   const selectable = [...ready];
   if (bridge && codex?.state === 'login') {
@@ -193,35 +228,61 @@ function AgentSelection({
     selectable.find((item) =>
       selection === codexInstallSelection
         ? codexAction !== 'install' && item.kind === 'codex'
-        : item.profileId === selection,
+        : item.profileId === selection || item.kind === selection,
     )?.profileId ?? '';
 
+  const pendingSelection = runtimeKinds.find(
+    (kind) =>
+      kind === selection &&
+      (pendingKinds.includes(kind) ||
+        (kind === 'codex' && codexPending) ||
+        (detectionPending && (kind === 'openclaw' || kind === 'opencode'))),
+  );
   useEffect(() => {
     let active = true;
     const identity = desktopIdentity();
     const current = () => active && desktopIdentity() === identity;
-    setCatalogPending(true);
+    setPendingKinds(runtimeKinds);
+    setCatalogFailed(false);
     setDetectionPending(true);
     setCodexPending(Boolean(bridge));
     setUnverified([]);
 
-    const catalogRead = client
-      .profiles()
-      .then((items) => {
-        if (!current()) return;
-        setProfiles(items);
-        setCatalogFailed(false);
-      })
-      .catch(() => {
-        if (!current()) return;
-        setCatalogFailed(true);
-      })
-      .finally(() => {
-        if (current()) setCatalogPending(false);
-      });
+    const key = JSON.stringify([identity, revision, connectionRevision, setup.revision]);
+    if (scan.current?.key !== key) {
+      const catalog = runtimeKinds.map((kind) => ({
+        kind,
+        read: client.profiles(kind, bridge && kind === 'codex' ? 'selection' : false),
+      }));
+      const detection = client.harnessInstallations();
+      const codex = bridge
+        ? onboardingCodexStatus().catch(async (error) => {
+            if (!(await detection).canManage) return undefined;
+            throw error;
+          })
+        : Promise.resolve(undefined);
+      scan.current = { key, catalog, detection, codex };
+    }
+    const snapshot = scan.current;
+    void Promise.all(
+      snapshot.catalog.map(async ({ kind, read }) => {
+        try {
+          const items = await read;
+          if (current())
+            setProfiles((previous) => [
+              ...(previous ?? []).filter((p) => p.kind !== kind),
+              ...items.filter((p) => p.kind === kind),
+            ]);
+        } catch {
+          if (current()) setCatalogFailed(true);
+        } finally {
+          if (current()) setPendingKinds((previous) => previous.filter((item) => item !== kind));
+        }
+      }),
+    );
 
     {
-      const detection = client.harnessInstallations();
+      const detection = snapshot.detection;
       void (async () => {
         try {
           const detected = await detection;
@@ -236,24 +297,8 @@ function AgentSelection({
       if (bridge)
         void (async () => {
           try {
-            if (!(await detection).canManage) {
-              if (current()) setCodex(undefined);
-              return;
-            }
-            const status = await onboardingCodexStatus();
-            if (!current()) return;
-            setCodex(status);
-            // A path repair can restart the worker after the initial catalog read.
-            if (status.state === 'ready' || status.state === 'login') {
-              await catalogRead;
-              if (!current()) return;
-              const updated = await client.profiles('codex');
-              if (current())
-                setProfiles((previous) => [
-                  ...(previous ?? []).filter((item) => item.kind !== 'codex'),
-                  ...updated,
-                ]);
-            }
+            const status = await snapshot.codex;
+            if (current()) setCodex(status);
           } catch {
             if (!current()) return;
             setUnverified((previous) => [...previous, 'codex']);
@@ -273,11 +318,12 @@ function AgentSelection({
   const refreshCodex = useCallback(async () => {
     if (!bridge || !installed.canManage) return;
     const identity = desktopIdentity();
+    scan.current = undefined;
     const status = await onboardingCodexStatus();
     if (desktopIdentity() !== identity) return;
     setCodex(status);
     if (status.state === 'ready' || status.state === 'login') {
-      const items = await client.profiles('codex');
+      const items = await client.profiles('codex', 'selection');
       if (desktopIdentity() === identity) {
         setProfiles((previous) => [
           ...(previous ?? []).filter((item) => item.kind !== 'codex'),
@@ -291,18 +337,11 @@ function AgentSelection({
     const refreshApplied = () => {
       if (!codexActionPending.current) void refreshCodex().catch(() => {});
     };
-    const refreshFocus = () => {
-      if (actionPending.current || codexActionPending.current) return;
-      if (codexOpen) refreshApplied();
-      else setRevision((value) => value + 1);
-    };
-    window.addEventListener('focus', refreshFocus);
     window.addEventListener('hh-codex-cli-applied', refreshApplied);
     return () => {
-      window.removeEventListener('focus', refreshFocus);
       window.removeEventListener('hh-codex-cli-applied', refreshApplied);
     };
-  }, [codexOpen, refreshCodex]);
+  }, [refreshCodex]);
 
   async function connect(kind: RuntimeKind) {
     if (
@@ -365,32 +404,16 @@ function AgentSelection({
     } finally {
       if (recheckingLogin.current) {
         recheckingLogin.current = false;
-        setRevision((value) => value + 1);
+        recheck();
       }
       codexActionPending.current = false;
       setCodexAction(undefined);
       setCodexProgress(null);
     }
   }
-  useEffect(() => {
-    const key = codex?.localAccountKey;
-    if (
-      reconnecting ||
-      codex?.state !== 'login' ||
-      !key ||
-      !codex.preferLocalAccount ||
-      codexPending ||
-      codexActionPending.current
-    )
-      return;
-    if (attemptedLocal.current === key) return;
-    attemptedLocal.current = key;
-    void configureCodex('local', key);
-  }, [codex, codexPending, reconnecting]);
-
   async function checkAgain() {
     if (codexAction !== 'login') {
-      setRevision((value) => value + 1);
+      recheck();
       return;
     }
     if (recheckingLogin.current) return;
@@ -431,7 +454,7 @@ function AgentSelection({
             aria-label={t('settings.onboarding.mainChatAgent')}
           >
             {runtimeKinds.map((kind) => {
-              const nativeCodex = kind === 'codex' && !!bridge && installed.canManage;
+              const nativeCodex = kind === 'codex' && !!bridge && (!!codex || installed.canManage);
               const entries =
                 nativeCodex && codex?.state === 'login'
                   ? selectable.filter((item) => item.kind === 'codex').slice(0, 1)
@@ -439,7 +462,7 @@ function AgentSelection({
               const progress = setup.active[kind];
               const managed = kind === 'openclaw' || kind === 'opencode';
               const checking =
-                (!confirmedProfiles && catalogPending) ||
+                pendingKinds.includes(kind) ||
                 (nativeCodex && !codex && codexPending) ||
                 (managed && installed[kind] === undefined && detectionPending);
               const unavailableLabel = checking
@@ -455,12 +478,7 @@ function AgentSelection({
                       : 'settings.onboarding.disconnected';
               const renderRow = (item?: ChatProfile, showCodexControls = nativeCodex) => {
                 const activeCodex = showCodexControls ? codex : undefined;
-                const applyingLocal =
-                  activeCodex?.state === 'login' &&
-                  activeCodex.preferLocalAccount &&
-                  !!activeCodex.localAccountKey &&
-                  (attemptedLocal.current !== activeCodex.localAccountKey ||
-                    codexAction === 'local');
+                const applyingLocal = activeCodex?.state === 'login' && codexAction === 'local';
                 const showSignedIn = activeCodex?.signedIn === true;
                 const showLogin = activeCodex?.state === 'login' && !showSignedIn && !applyingLocal;
                 const loginAccountKey = showLogin ? activeCodex.localAccountKey : undefined;
@@ -696,6 +714,22 @@ function AgentSelection({
                   </div>
                 );
               };
+              if (checking && !entries.length && !progress && !codexAction)
+                return (
+                  <button
+                    key={kind}
+                    type="button"
+                    role="radio"
+                    aria-checked={selection === kind}
+                    className="harness-pick-row"
+                    onClick={() => setSelected(kind)}
+                  >
+                    <img src={runtimeIcons[kind]} alt="" />
+                    <strong>{harnessLabels[kind]}</strong>
+                    <small>{t('settings.onboarding.checking')}</small>
+                    <span className="harness-pick-radio" aria-hidden="true" />
+                  </button>
+                );
               return entries.length
                 ? entries.map((item, index) => renderRow(item, nativeCodex && index === 0))
                 : renderRow();
@@ -724,8 +758,14 @@ function AgentSelection({
             </button>
             <button
               className="pill primary auth-submit"
-              disabled={reconnecting || !!busy || !selected}
-              onClick={() => onEnter(selected)}
+              disabled={!!busy || (!selected && !pendingSelection)}
+              onClick={() =>
+                onEnter(
+                  selected || undefined,
+                  selectable.find((entry) => entry.profileId === selected)?.kind ??
+                    pendingSelection,
+                )
+              }
             >
               {t('settings.accountForm.next')}
             </button>

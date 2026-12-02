@@ -30,12 +30,15 @@ function openSync(options: SyncOptions) {
 // and use the same transport without a conversation while a settings view needs it.
 const observers = new Set<() => void>();
 let connectionState = { reconnecting: false, revision: 0 };
+let recoveryRevision = 0;
+export const runtimeRecoveryRevision = () => recoveryRevision;
 let chatSync: SyncConnection | undefined;
 let idleSync: SyncConnection | undefined;
 function observeState(state: SyncState) {
   if (state === 'connecting') return;
   const reconnecting = state === 'reconnecting';
   if (state !== 'connected' && reconnecting === connectionState.reconnecting) return;
+  if (state === 'connected' && connectionState.reconnecting) recoveryRevision++;
   connectionState = {
     reconnecting,
     revision: connectionState.revision + Number(state === 'connected'),

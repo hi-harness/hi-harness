@@ -1,3 +1,4 @@
+import { LanguageSettings } from './language-settings.js';
 import { Fragment } from 'react';
 import { PetAvatar as Avatar } from './pet-avatar.js';
 import { t } from './locale.js';
@@ -37,23 +38,26 @@ export function SetupProgress({ step, back }: { step: number; back?: (step: numb
     '04 ' + t('setup.models'),
   ];
   return (
-    <nav className="onboarding-steps setup-progress" aria-label={t('setup.progress')}>
-      {labels.map((label, i) => (
-        <Fragment key={i}>
-          {i > 0 && <i />}
-          {back && i > 0 && i + 1 < step ? (
-            <button onClick={() => back(i + 1)}>{label}</button>
-          ) : (
-            <span
-              aria-current={i + 1 === step ? 'step' : undefined}
-              className={i + 1 === step ? 'current' : ''}
-            >
-              {label}
-            </span>
-          )}
-        </Fragment>
-      ))}
-    </nav>
+    <>
+      <LanguageSettings login />
+      <nav className="onboarding-steps setup-progress" aria-label={t('setup.progress')}>
+        {labels.map((label, i) => (
+          <Fragment key={i}>
+            {i > 0 && <i />}
+            {back && i > 0 && i + 1 < step ? (
+              <button onClick={() => back(i + 1)}>{label}</button>
+            ) : (
+              <span
+                aria-current={i + 1 === step ? 'step' : undefined}
+                className={i + 1 === step ? 'current' : ''}
+              >
+                {label}
+              </span>
+            )}
+          </Fragment>
+        ))}
+      </nav>
+    </>
   );
 }
 export function WelcomeStory({ agentName }: { agentName: string }) {

@@ -5642,7 +5642,12 @@ dialog > .result-toast-region {
   justify-content: flex-end;
 }
 .login-language-settings .language-settings-actions > .ui-select {
-  min-width: 0;
+  min-width: max-content;
+  background: #e2f5fa;
+  color: #15596b;
+  border: 1px solid #b5dfe8;
+  padding-inline: 12px;
+  gap: 7px;
 }
 .ui-select-option-text:has(.ui-select-option-prefix) {
   display: flex;

@@ -26,7 +26,7 @@ export async function superviseRuntime(options: {
   resources: string;
   setup: boolean;
   monitoringWorker?: DesktopMonitorWorker | undefined;
-  prepare(): ReturnType<typeof prepareLocalLaunch>;
+  prepare(setup: boolean): ReturnType<typeof prepareLocalLaunch>;
 }): Promise<number> {
   const { entry, directory, resources, monitoringWorker } = options;
   const log = createLogger('desktop-supervisor');
@@ -75,6 +75,8 @@ export async function superviseRuntime(options: {
     /* Optional telemetry never owns Runtime availability. */
   });
   let child: ReturnType<typeof spawn> | undefined;
+  let setup = options.setup;
+  let promoting = false;
   let stopping = false;
   let forced = false;
   let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -112,7 +114,15 @@ export async function superviseRuntime(options: {
       }
       const value = JSON.parse(line);
       const target = child;
-      if (value?.kind === 'apply_codex_account' && target?.connected) {
+      if (value?.kind === 'finish_first_setup' && setup && !promoting && target?.stdin) {
+        promoting = true;
+        log.info('desktop.setup_worker_draining');
+        target.stdin.end();
+        deadline = setTimeout(() => {
+          if (target.pid && target.exitCode === null && target.signalCode === null)
+            killGroup(target.pid);
+        }, shutdownMs);
+      } else if (value?.kind === 'apply_codex_account' && target?.connected) {
         target.send({ type: 'hh.restart' }, () => {});
       } else if (value?.kind === 'apply_embedding_settings' && target?.connected) {
         target.send({ type: 'hh.applyEmbedding' }, () => {});
@@ -137,7 +147,7 @@ export async function superviseRuntime(options: {
   const env = { ...process.env };
   try {
     while (!stopping) {
-      const launch = await options.prepare();
+      const launch = await options.prepare(setup);
       if (stopping) return 0;
       for (const warning of launch.warnings)
         log.warn('desktop.feature_unavailable', { reason: warning });
@@ -247,8 +257,7 @@ export async function superviseRuntime(options: {
         await Promise.race([once(child.stderr, 'end'), delay(100)]);
       if (pendingLine) remember(pendingLine);
       const restarting =
-        !options.setup &&
-        (code === configurationRestartExitCode || code === embeddingRestartExitCode);
+        !setup && (code === configurationRestartExitCode || code === embeddingRestartExitCode);
       report(
         {
           kind: 'runtime_stopped',
@@ -258,7 +267,7 @@ export async function superviseRuntime(options: {
           endedAt: new Date().toISOString(),
           code,
           signal,
-          expected: stopping || restarting || code === databaseBusyExitCode,
+          expected: stopping || promoting || restarting || code === databaseBusyExitCode,
           diagnosticFile: reports ? diagnosticFile : undefined,
           stderrTail,
         },
@@ -266,6 +275,15 @@ export async function superviseRuntime(options: {
       );
       child = undefined;
       if (stopping) return forced || restarting ? 0 : (code ?? 1);
+      if (promoting) {
+        clearTimeout(deadline);
+        if (signal || code !== 0) return code || 1;
+        setup = false;
+        promoting = false;
+        log.info('desktop.setup_worker_exited');
+        expires = Date.now() + databaseWaitMs;
+        continue;
+      }
       // The Windows owner must rebind the account pipe before publishing a new worker.
       if (process.platform === 'win32' && restarting) return code!;
       if (restarting) {

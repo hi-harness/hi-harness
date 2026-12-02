@@ -103,7 +103,7 @@
     },
     {
       "kind": "pet",
-      "module": "@hh/pet-xiaohai",
+      "module": "@hh/pet-hi",
       "manifestExport": "./manifest"
     },
     {
@@ -140,6 +140,6 @@
     }
   ],
   "desktop": {
-    "defaultPetId": "xiaohai-companion"
+    "defaultPetId": "hi"
   }
 }

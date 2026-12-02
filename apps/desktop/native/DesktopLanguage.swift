@@ -9,10 +9,10 @@ enum DesktopLanguage: String {
     private static let preferenceKey = "hh.desktop.language"
 
     static var preferred: Self {
-        UserDefaults.standard.string(forKey: preferenceKey).flatMap(Self.init(rawValue:)) ?? .simplifiedChinese
+        UserDefaults.standard.string(forKey: preferenceKey).flatMap(Self.init(rawValue:)) ?? ((Locale.preferredLanguages.first ?? "").split(whereSeparator: { $0 == "-" || $0 == "_" }).first?.lowercased() == "zh" ? .simplifiedChinese : .english)
     }
 
-    private static let active = preferred
+    private static var active: Self { preferred }
     static var languageTag: String { active.rawValue }
     static func text(_ chinese: String, _ english: String) -> String {
         active == .english ? english : chinese

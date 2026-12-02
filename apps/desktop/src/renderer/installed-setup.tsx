@@ -1,8 +1,10 @@
+import { useDesktopLanguage } from './locale.js';
 import { BrandMark, SetupProgress } from './setup-frame.js';
 import { hasSetup } from './desktop-presentation.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { desktopAgentName, t } from './locale.js';
 import { FirstLogin, FirstRunFrame } from './desktop-presentation.js';
+import { SetupAfterHarness } from './setup-after-harness.js';
 import { LanguageSettings } from './language-settings.js';
 import { LoadingLabel } from './loading.js';
 import { useLaunchContent } from './launch-content.js';
@@ -15,12 +17,16 @@ import {
   type AccountLoginProvider,
   type AccountSubmission,
 } from './account-form.js';
-import type { AccountSessionView, DesktopDecisionContribution } from '@hh/contracts';
+import {
+  runtimeKinds,
+  type AccountSessionView,
+  type DesktopDecisionContribution,
+} from '@hh/contracts';
 import type { DesktopAccountStatus } from './account-client.js';
 import { Icon } from './components.js';
 import { onboardingKey, readOnboarding } from './onboarding-state.js';
 import { PetAvatar as Avatar } from './pet-avatar.js';
-import type { CodexCliProgress } from './harness-settings.js';
+import { harnessLabels, runtimeIcons, type CodexCliProgress } from './harness-settings.js';
 import { codexLoginLabel, type CodexLoginStatus } from './codex-status.js';
 
 interface Decision {
@@ -105,7 +111,10 @@ export function EnvironmentProgress({ progress }: { progress: CodexCliProgress }
 }
 
 export function InstalledSetupView() {
+  useDesktopLanguage();
   const settingsOnly = location.hash === '#setup-settings';
+  const [preferredKind, setPreferredKind] = useState('');
+  const [followup, setFollowup] = useState<'access' | 'models'>();
   const autoEnterStarted = useRef(false);
   const loginProvider = useRef<string>(undefined);
   const [step, setStep] = useState<'account' | 'configure'>(settingsOnly ? 'configure' : 'account');
@@ -154,6 +163,11 @@ export function InstalledSetupView() {
           if (!value.accountStatus.session) return;
           setAccount(value.accountStatus.session);
           setStep('configure');
+          if (!autoEnterStarted.current) {
+            autoEnterStarted.current = true;
+            await prepareAfterLogin(value.accountStatus.session);
+          }
+          return;
         }
         return inspect();
       };
@@ -161,10 +175,6 @@ export function InstalledSetupView() {
         .then((value) => {
           if (active && value) {
             accept(value);
-            if (!settingsOnly && value.accountStatus.session && !autoEnterStarted.current) {
-              autoEnterStarted.current = true;
-              void save(value.settings, value.accountStatus.session);
-            }
           }
         })
         .catch((error) => {
@@ -175,10 +185,9 @@ export function InstalledSetupView() {
         });
     };
     check();
-    window.addEventListener('focus', check);
+
     return () => {
       active = false;
-      window.removeEventListener('focus', check);
     };
   }, [settingsOnly]);
   async function action(name: string) {
@@ -222,8 +231,10 @@ export function InstalledSetupView() {
     }
   }
   async function inspectAndSave(session: AccountSessionView) {
-    const inspected = state ?? (await inspect());
-    if (!state) accept(inspected);
+    const inspected =
+      await call<Pick<SetupState, 'settings' | 'decisionProviders' | 'defaults'>>(
+        'firstRunSettings',
+      );
     const currentSettings = settings ?? inspected.settings;
     const presets =
       loginProvider.current && currentSettings.decision.provider === inspected.defaults.provider
@@ -269,7 +280,7 @@ export function InstalledSetupView() {
         settings: configured,
         token: '',
       });
-      setAccount(undefined);
+      if (settingsOnly) setAccount(undefined);
     } catch (error) {
       setError(failureText(error));
     } finally {
@@ -331,6 +342,28 @@ export function InstalledSetupView() {
       </FirstRunFrame>
     );
   }
+  if (followup && account && !settingsOnly) {
+    return (
+      <>
+        <SetupAfterHarness
+          session={account}
+          stage={followup}
+          pendingRuntime
+          preferredProfile=""
+          advance={(next) => {
+            localStorage.setItem(onboardingKey(account), next);
+            setFollowup(next === 'access' || next === 'models' ? next : undefined);
+          }}
+        />
+        {error && (
+          <div role="alert">
+            {error}{' '}
+            <button onClick={() => void prepareAfterLogin(account)}>{t('first.retry')}</button>
+          </div>
+        )}
+      </>
+    );
+  }
   return (
     <main className="onboarding">
       <aside className="welcome-story">
@@ -374,7 +407,7 @@ export function InstalledSetupView() {
           step === 'account' ? t('setup.askName') : t('settings.installedSetup.setUpYourAgent')
         }
       >
-        {step === 'account' && <LanguageSettings login disabled={signingIn || Boolean(busy)} />}
+        {settingsOnly && <LanguageSettings login />}
         {!settingsOnly && <SetupProgress step={step === 'account' ? 1 : 2} />}
         {step === 'account' ? (
           !loginProviders ? (
@@ -396,16 +429,34 @@ export function InstalledSetupView() {
         ) : !settingsOnly ? (
           <div className="setup-form">
             <div className="auth-title">
-              <h2>{t('settings.installedSetup.prepareToSelectAnAgent')}</h2>
-              <p role="status">
-                {busy || detecting || codexProgress ? (
-                  <LoadingLabel>
-                    {t('settings.installedSetup.checkingAvailableAgents')}
-                  </LoadingLabel>
-                ) : (
-                  t('settings.installedSetup.youReSignedInSelect')
-                )}
-              </p>
+              <h2>
+                {agentName}
+                {t('settings.onboarding.chooseYourMainChatAgent')}
+              </h2>
+            </div>
+            <div
+              className="harness-pick-list"
+              role="radiogroup"
+              aria-label={t('settings.onboarding.mainChatAgent')}
+            >
+              {runtimeKinds.map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  role="radio"
+                  aria-checked={preferredKind === kind}
+                  className="harness-pick-row"
+                  onClick={() => {
+                    setPreferredKind(kind);
+                    if (account) localStorage.setItem(onboardingKey(account) + ':kind', kind);
+                  }}
+                >
+                  <img src={runtimeIcons[kind]} alt="" />
+                  <strong>{harnessLabels[kind]}</strong>
+                  <small>{t('settings.onboarding.checking')}</small>
+                  <span className="harness-pick-radio" aria-hidden="true" />
+                </button>
+              ))}
             </div>
             {codexProgress && (
               <div className="codex-update-progress" role="status">
@@ -441,15 +492,20 @@ export function InstalledSetupView() {
                 {error}
               </p>
             )}
-            {!busy && (
-              <button
-                className="pill primary auth-submit"
-                disabled={!settings}
-                onClick={() => void save()}
-              >
-                {t('settings.installedSetup.continue')}
-              </button>
-            )}
+            <button
+              className="pill primary auth-submit"
+              disabled={!preferredKind || !account}
+              onClick={() => {
+                if (!account) return;
+                const key = onboardingKey(account);
+                localStorage.removeItem(key + ':profile');
+                localStorage.setItem(key + ':kind', preferredKind);
+                localStorage.setItem(key, 'access');
+                setFollowup('access');
+              }}
+            >
+              {t('settings.accountForm.next')}
+            </button>
           </div>
         ) : (
           <form

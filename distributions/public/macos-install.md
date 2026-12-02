@@ -1,10 +1,10 @@
 # hi harness 公版 macOS 安装与更新
 
-公版应用文件名为 `hiharness.app`。它使用 `~/Library/Application Support/hiharness` 保存配置、账号和会话，可与员工版同时安装。旧公版曾与员工版共用 `HH` 目录。首次切换到隔离版时，请重新完成公版设置；原目录及其中的历史保留在原处。
+公版应用文件名为 `hi harness.app`。它使用 `~/Library/Application Support/hiharness` 保存配置、账号和会话。如需同时安装同名员工版，请将公版和员工版放在不同的应用程序子目录。旧公版曾与员工版共用 `HH` 目录。首次切换到隔离版时，请重新完成公版设置；原目录及其中的历史保留在原处。
 
 支持 Apple Silicon Mac 和 macOS 14 或更新版本。打开 DMG，将应用拖入「应用程序」，推出磁盘映像后从「应用程序」启动。
 
-带 `-sit.` 版本号的测试包使用 `hiharness-sit.app`，账号和会话保存在 `~/Library/Application Support/hiharness-sit`，可与公版正式包并排安装。
+带 `-sit.` 版本号的测试包使用 `hi harness-sit.app`，账号和会话保存在 `~/Library/Application Support/hiharness-sit`，可与公版正式包并排安装。
 
 ## 首次使用
 

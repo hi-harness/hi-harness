@@ -52,8 +52,7 @@ async function main(
       setup: command === 'serve-setup',
       monitoringWorker,
       entry: join(dirname(process.argv[1]!), 'runtime.js'),
-      prepare: () =>
-        prepareLocalLaunch(directory, resources, nonce, command === 'serve-setup', port),
+      prepare: (setup) => prepareLocalLaunch(directory, resources, nonce, setup, port),
     });
     return;
   }
@@ -83,10 +82,12 @@ async function main(
     process.stdout.write(JSON.stringify(await prepareDesktop(directory, resources)) + '\n');
   } else if (command === 'configure' || command === 'set-codex-isolation') {
     const value = await input();
+    const saving = performance.now();
     const settings =
       command === 'configure'
         ? await saveDesktopSettings(directory, value, secrets)
         : await saveCodexIsolation(directory, z.boolean().parse(value));
+    const settingsMs = Math.round(performance.now() - saving);
     let codexRestore;
     if (settings.isolatedCodexHome === false) {
       try {
@@ -96,7 +97,7 @@ async function main(
         codexRestore = { remaining: null };
       }
     }
-    process.stdout.write(JSON.stringify({ ...settings, codexRestore }) + '\n');
+    process.stdout.write(JSON.stringify({ ...settings, codexRestore, settingsMs }) + '\n');
   } else if (command === 'codex-archive-preview' || command === 'codex-archive-confirm') {
     const settings = await prepareDesktop(directory, resources);
     if (!settings.isolatedCodexHome) throw new Error('desktop_codex_isolation_required');
