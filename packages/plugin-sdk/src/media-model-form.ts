@@ -60,14 +60,21 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       [title, description] = definition[locale];
     const services = mediaServices(definition.kind);
     const image = definition.kind === 'image';
-    const native = locale === 'en' ? 'GPT built-in (when available)' : 'GPT 内置（支持生图的会话）';
+    const native = locale === 'en' ? 'Use GPT built-in image generation' : '使用 GPT 内置生图';
+    const sourceLabel = locale === 'en' ? 'Image source' : '生图来源';
+    const external = locale === 'en' ? 'Use external provider' : '使用外部供应商';
+    const signIn =
+      locale === 'en'
+        ? 'Sign in to Codex with ChatGPT to use this option.'
+        : '使用 ChatGPT 账号登录 Codex 后可选。';
+    let nativeAvailable = false;
     const custom = locale === 'en' ? 'Custom compatible service' : '自定义兼容服务';
     const providerLabel = locale === 'en' ? 'Provider' : '供应商';
     const serviceFor = (url: string) =>
       services.find((service) => service.url === url.replace(/\/+$/, ''));
     const section = document.createElement('section');
     section.className = 'settings-group runtime-conversation-models';
-    section.innerHTML = `<header class="model-settings-header"><div><h2></h2><p></p></div><button type="button" class="pill" aria-haspopup="dialog"></button></header><dl class="model-configuration-summary"><dt>${providerLabel}</dt><dd data-provider></dd><dt>${locale === 'en' ? 'Model' : '模型'}</dt><dd data-model></dd></dl>`;
+    section.innerHTML = `<header class="model-settings-header"><div><h2></h2><p></p></div><button type="button" class="pill" aria-haspopup="dialog"></button></header><dl class="model-configuration-summary"><dt>${image ? sourceLabel : providerLabel}</dt><dd data-provider></dd><dt>${locale === 'en' ? 'Model' : '模型'}</dt><dd data-model></dd></dl>`;
     section.querySelector('h2')!.textContent = title;
     section.querySelector('p')!.textContent = description;
     const edit = section.querySelector('button')!;
@@ -79,25 +86,37 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
     function render(value: JsonValue) {
       current = value as Saved | null;
       section.querySelector('[data-provider]')!.textContent =
-        image && !current?.enabled
+        image && nativeAvailable && !current?.enabled
           ? native
-          : current
+          : current && (!image || current.enabled)
             ? (serviceFor(current.baseUrl)?.name ?? custom)
             : t.unset;
       edit.textContent = current?.hasApiKey ? t.edit : t.configure;
-      summary.textContent = current?.hasApiKey
-        ? current.enabled
-          ? current.verified
-            ? current.model
-            : t.pending
-          : t.disabled
-        : t.unset;
+      summary.textContent =
+        image && !current?.enabled
+          ? nativeAvailable
+            ? locale === 'en'
+              ? 'Current GPT session'
+              : '跟随 GPT 会话'
+            : t.unset
+          : current?.hasApiKey
+            ? current.enabled
+              ? current.verified
+                ? current.model
+                : t.pending
+              : t.disabled
+            : t.unset;
       loaded = true;
     }
     async function load() {
       edit.disabled = true;
       try {
-        render(await ctx.client.request('GET', '/settings'));
+        const [value, available] = await Promise.all([
+          ctx.client.request('GET', '/settings'),
+          image ? ctx.canUseNativeGptImages?.().catch(() => false) : false,
+        ]);
+        nativeAvailable = available === true;
+        render(value);
       } catch {
         loaded = false;
         summary.textContent = t.loadFailed;
@@ -111,7 +130,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       modal.className = 'settings-form-dialog';
       modal.setAttribute('aria-label', title);
       modal.innerHTML = `<form><header class="settings-form-heading"><h2></h2></header>
-        <div class="settings-form-body"><label class="settings-form-field">${providerLabel}<select name="provider"></select></label><label class="settings-form-field">API Key<input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
+        <div class="settings-form-body">${image ? `<div class="settings-form-field" role="radiogroup" aria-label="${sourceLabel}"><span>${sourceLabel}</span><label><input type="radio" name="imageSource" value="native"> ${native}</label>${nativeAvailable ? '' : `<small>${signIn}</small>`}<label><input type="radio" name="imageSource" value="external"> ${external}</label></div>` : ''}<label class="settings-form-field">${providerLabel}<select name="provider"></select></label><label class="settings-form-field">API Key<input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
         <label class="settings-form-field">${t.base}<input type="url" name="endpoint" required spellcheck="false"></label>
         <label class="settings-form-field" data-choice>${t.select}<select name="model"></select></label>
         <label data-enabled><input type="checkbox" name="enabled"> ${t.enabled}</label>
@@ -120,7 +139,13 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       const form = modal.querySelector('form')!;
       const key = form.elements.namedItem('key') as HTMLInputElement;
       const provider = form.elements.namedItem('provider') as HTMLSelectElement;
-      if (image) provider.add(new Option(native, 'native'));
+      const builtinChoice = form.querySelector<HTMLInputElement>('[value="native"]');
+      const externalChoice = form.querySelector<HTMLInputElement>('[value="external"]');
+      if (builtinChoice && externalChoice) {
+        builtinChoice.checked = nativeAvailable && !current?.enabled;
+        externalChoice.checked = !builtinChoice.checked;
+        builtinChoice.onchange = externalChoice.onchange = invalidate;
+      }
       for (const service of services) provider.add(new Option(service.name, service.url));
       provider.add(new Option(custom, 'custom'));
       const url = form.elements.namedItem('endpoint') as HTMLInputElement;
@@ -136,16 +161,18 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       let verified = false,
         busy = false;
       url.value = current?.baseUrl ?? 'https://api.openai.com/v1';
-      provider.value =
-        image && !current?.enabled ? 'native' : (serviceFor(url.value)?.url ?? 'custom');
+      provider.value = serviceFor(url.value)?.url ?? 'custom';
       key.placeholder = current?.hasApiKey ? t.savedKey : 'API Key';
       enabled.checked = current?.hasApiKey ? current.enabled : true;
       modal.querySelector('h2')!.textContent = title;
       function refresh() {
         // Explicit display keeps the host's grid field style from overriding hidden.
-        const builtin = provider.value === 'native';
+        const builtin = builtinChoice?.checked === true;
+        if (builtinChoice) builtinChoice.disabled = busy || !nativeAvailable;
+        if (externalChoice) externalChoice.disabled = busy;
+        provider.parentElement!.style.display = builtin ? 'none' : '';
         key.parentElement!.style.display = builtin ? 'none' : '';
-        url.parentElement!.style.display = provider.value === 'custom' ? '' : 'none';
+        url.parentElement!.style.display = !builtin && provider.value === 'custom' ? '' : 'none';
         choice.style.display = !builtin && verified ? '' : 'none';
         enableRow.style.display = !image && verified ? '' : 'none';
         clear.hidden = builtin || !current?.hasApiKey || current.baseUrl !== url.value;
@@ -156,7 +183,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
           enabled.disabled =
           clear.disabled =
             busy;
-        url.disabled = busy || provider.value !== 'custom';
+        url.disabled = builtin || busy || provider.value !== 'custom';
         submit.textContent = builtin || verified ? t.save : busy ? t.checking : t.verify;
         const reuse = current?.hasApiKey && url.value.trim() === current.baseUrl;
         submit.disabled =
@@ -230,7 +257,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         e.preventDefault();
         e.stopPropagation();
         if (submit.disabled) return;
-        const saving = verified;
+        const saving = builtinChoice?.checked || verified;
         const credentials = {
           baseUrl: url.value.trim(),
           ...(key.value.trim() ? { apiKey: key.value.trim() } : {}),
@@ -240,7 +267,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         cancel.disabled = saving;
         status.textContent = '';
         try {
-          if (provider.value === 'native') {
+          if (builtinChoice?.checked) {
             if (current?.enabled)
               await apply({
                 enabled: false,
@@ -285,11 +312,11 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       document.body.append(modal);
       refresh();
       modal.showModal();
-      provider.focus();
+      (builtinChoice?.checked ? builtinChoice : (externalChoice ?? provider)).focus();
     }
     edit.textContent = t.configure;
     edit.onclick = async () => {
-      if (!loaded) await load();
+      if (image || !loaded) await load();
       if (loaded && !dialog && !ctx.signal.aborted) open();
     };
     void load();

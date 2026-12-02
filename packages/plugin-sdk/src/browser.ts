@@ -28,6 +28,7 @@ export interface PluginUiInstance {
   beforeSubmit?(): Promise<void>;
 }
 export interface PluginUiContext {
+  canUseNativeGptImages?(): Promise<boolean>;
   chat?: PluginChatState & PluginChatActions;
   accountProviderId?: string;
   pluginId: string;

@@ -1,4 +1,9 @@
-import { desktopBridge } from './desktop-bridge.js';
+import {
+  desktopBridge,
+  installedWindows,
+  windowsHost,
+  windowsCodexBridge,
+} from './desktop-bridge.js';
 import { t } from './locale.js';
 import { desktopLanguage } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -175,6 +180,23 @@ export function PluginSurface({
         if (typeof module.mount !== 'function') throw new Error('Invalid UI entry');
         const initialChat = chatRef.current;
         const instance = await module.mount(element, {
+          ...(item.plugin?.definition.contributions.some(
+            (c) => c.id === item.contributionId && c.target === 'settings.models',
+          ) && {
+            async canUseNativeGptImages() {
+              assertActive();
+              const bridge =
+                desktopBridge() ??
+                (windowsHost() && (installedWindows() || window.__hhWindowsCodex)
+                  ? windowsCodexBridge
+                  : undefined);
+              const status = (await bridge?.postMessage({ method: 'codexCliStatus', identity })) as
+                | { loginStatus?: string }
+                | undefined;
+              assertActive();
+              return status?.loginStatus === 'chatgpt' || status?.loginStatus === 'localChatgpt';
+            },
+          }),
           ...(connectionId &&
             item.plugin?.definition.contributions.some(
               (c) => c.id === item.contributionId && c.target.startsWith('connections.manage.'),

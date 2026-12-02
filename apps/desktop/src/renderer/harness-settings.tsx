@@ -1,5 +1,10 @@
 import { OverlayPresence } from './overlay-presence.js';
-import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
+import {
+  desktopBridge,
+  installedWindows,
+  windowsHost,
+  windowsCodexBridge,
+} from './desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { t } from './locale.js';
@@ -22,13 +27,6 @@ import { SettingsFormDialog } from './settings-form-dialog.js';
 import { SettingsListRow } from './settings-list-row.js';
 import type { CodexCliAvailability, CodexLoginStatus } from '@hh/contracts';
 import { codexReleaseLabel, codexStatusSummary } from './codex-status.js';
-
-const windowsCodexBridge = {
-  async postMessage(input: unknown) {
-    const result = await windowsRequest('windowsCodex', JSON.stringify(input));
-    return result === null ? null : JSON.parse(result);
-  },
-};
 
 export const harnessLabels = {
   pi: 'Pi',
