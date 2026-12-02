@@ -235,7 +235,7 @@ import UserNotifications
             oldContent.autoresizingMask = [.width, .height]
             content.addSubview(oldContent, positioned: .above, relativeTo: web)
             // Hide only changing setup content while the replacement page prepares.
-            let selectors = ".onboarding-panel, .welcome-story h1"
+            let selectors = ".onboarding-panel > :not(.setup-progress):not(.login-language-settings), .welcome-story h1"
             let handoffScript = WKUserScript(source: """
                 const handoffStyle = document.createElement('style');
                 handoffStyle.id = 'hh-setup-handoff';
