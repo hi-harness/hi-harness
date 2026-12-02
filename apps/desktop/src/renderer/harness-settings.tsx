@@ -3,6 +3,12 @@ import { desktopBridge, windowsHost, windowsRequest } from './desktop-bridge.js'
 import { CodexAccount } from './codex-account.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { t } from './locale.js';
+import {
+  HarnessSetupProgress,
+  setupHarness,
+  setupLabel,
+  useHarnessSetup,
+} from './harness-setup-progress.js';
 import { LoadingLabel } from './loading.js';
 import {
   Fragment,
@@ -93,7 +99,7 @@ const codexUpdateLabel = {
   installing: t('settings.harnessSettings.installingAndCheckingCodexCli'),
   activating: t('settings.onboarding.activatingCodex'),
 };
-type Feedback = { state: 'connecting' | 'success' | 'error'; message: string };
+type Feedback = { state: 'success' | 'error'; message: string };
 
 // Keep only the current identity's settings snapshot, including reads still in flight.
 type SettingsRead<T> = { value?: T | undefined; pending?: Promise<T>; failed?: boolean };
@@ -260,6 +266,7 @@ export function HarnessSettingsPanel({
     cache.installed.failed ? t('settings.harnessSettings.couldNotLoadLocalConfiguration') : '',
   );
   const [revision, setRevision] = useState(0);
+  const setup = useHarnessSetup();
   const [feedback, setFeedback] = useState<Partial<Record<LocalHarness, Feedback>>>({});
   const [localHarnesses, setLocalHarnesses] = useState<
     Awaited<ReturnType<typeof client.harnessInstallations>> | null | undefined
@@ -353,6 +360,7 @@ export function HarnessSettingsPanel({
     modelSettingsRevision,
     defaultConnectionRevision,
     connectionRevision,
+    setup.revision,
     selection.desktopMain,
     tenantId,
     accountId,
@@ -403,7 +411,7 @@ export function HarnessSettingsPanel({
     return () => {
       active = false;
     };
-  }, [revision, connectionRevision, tenantId, accountId, agentId]);
+  }, [revision, connectionRevision, setup.revision, tenantId, accountId, agentId]);
 
   useEffect(() => {
     let active = true;
@@ -561,14 +569,12 @@ export function HarnessSettingsPanel({
   }
 
   async function connect(kind: LocalHarness) {
-    if (feedback[kind]?.state === 'connecting') return;
-    const report = (state: 'connecting' | 'success' | 'error', message: string) =>
+    if (setup.active[kind]) return;
+    const report = (state: 'success' | 'error', message: string) =>
       setFeedback((current) => ({ ...current, [kind]: { state, message } }));
-    report('connecting', t('settings.harnessSettings.settingUp') + harnessLabels[kind] + '…');
+    setFeedback((current) => ({ ...current, [kind]: undefined }));
     try {
-      if (!localHarnesses?.[kind]) await client.installHarness(kind);
-      const result =
-        kind === 'opencode' || kind === 'openclaw' ? await client.connectHarness(kind) : undefined;
+      const result = await setupHarness(kind, !!localHarnesses?.[kind]);
       const items = await client.profiles(kind);
       cache.profiles[kind] = { value: items };
       setProfiles((current) => ({ ...current, [kind]: items }));
@@ -583,15 +589,17 @@ export function HarnessSettingsPanel({
       const code = failure instanceof Error ? failure.message : String(failure);
       report(
         'error',
-        code.includes('harness_cli_missing')
-          ? t('settings.harnessSettings.couldNotFindAUsable') +
+        code === 'harness_install_failed'
+          ? t('settings.harnessSettings.installFailed')
+          : code.includes('harness_cli_missing')
+            ? t('settings.harnessSettings.couldNotFindAUsable') +
               harnessLabels[kind] +
               t('settings.harnessSettings.cliInstallItThenSelect')
-          : code.includes('harness_connect_timeout')
-            ? t('settings.harnessSettings.setupIsStillInProgress')
-            : t('settings.harnessSettings.couldNotConnectTo') +
-              harnessLabels[kind] +
-              t('settings.harnessSettings.reopenRuntimeSettingsAndTry'),
+            : code.includes('harness_connect_timeout')
+              ? t('settings.harnessSettings.setupIsStillInProgress')
+              : t('settings.harnessSettings.couldNotConnectTo') +
+                harnessLabels[kind] +
+                t('settings.harnessSettings.reopenRuntimeSettingsAndTry'),
       );
     } finally {
       cache.profiles[kind] = { value: cache.profiles[kind]?.value };
@@ -655,7 +663,7 @@ export function HarnessSettingsPanel({
           const local =
             kind === 'openclaw' || kind === 'opencode' || kind === 'pi' || kind === 'codex';
           const activity = local ? feedback[kind] : undefined;
-          const connecting = activity?.state === 'connecting';
+          const progress = setup.active[kind];
           const status =
             result === null ? (
               t('settings.harnessSettings.unknown')
@@ -675,8 +683,8 @@ export function HarnessSettingsPanel({
           const description = kind === 'codex' ? codexDescription : descriptions[kind];
           const statusText = needsAttention
             ? t('settings.harnessSettings.actionNeeded')
-            : connecting
-              ? t('settings.harnessSettings.connecting2')
+            : progress
+              ? setupLabel(progress)
               : status;
           const showConnect =
             local &&
@@ -692,19 +700,21 @@ export function HarnessSettingsPanel({
             <button
               className="channel-connect"
               aria-label={`${t('settings.harnessSettings.connect')} ${harnessLabels[kind]}`}
-              disabled={connecting || setupUnavailable}
+              disabled={!!progress || setupUnavailable}
               onClick={() => {
                 setSelectedKind(kind);
                 void connect(kind);
               }}
             >
-              {connecting
-                ? t('settings.harnessSettings.connecting2')
-                : t(
-                    localHarnesses?.[kind] === false
-                      ? 'settings.harnessSettings.installCli'
-                      : 'settings.harnessSettings.connect',
-                  )}
+              {progress ? (
+                <LoadingLabel>{setupLabel(progress)}</LoadingLabel>
+              ) : (
+                t(
+                  localHarnesses?.[kind] === false
+                    ? 'settings.harnessSettings.installCli'
+                    : 'settings.harnessSettings.connect',
+                )
+              )}
             </button>
           );
           const selectable = ready && !profileErrors[kind] && !needsAttention && !installCodex;
@@ -835,7 +845,11 @@ export function HarnessSettingsPanel({
                           </span>
                         </div>
                       </div>
-                      {kind !== 'codex' && <p>{description}</p>}
+                      {progress ? (
+                        <HarnessSetupProgress progress={progress} />
+                      ) : (
+                        kind !== 'codex' && <p>{description}</p>
+                      )}
                       {(profileErrors[kind] || (kind === 'codex' && codexHealthError)) && (
                         <p role="alert">
                           {t('settings.harnessSettings.couldNotLoadConnectionStatus')}
@@ -1109,7 +1123,7 @@ export function HarnessSettingsPanel({
                           </details>
                         </div>
                       )}
-                      {local && !activity && (
+                      {local && !activity && !progress && (
                         <p>
                           {localHarnesses === undefined
                             ? t('settings.harnessSettings.lookingForAvailableCliTools')
@@ -1126,7 +1140,7 @@ export function HarnessSettingsPanel({
                       {local && localError && localHarnesses && (
                         <p role="alert">{t('settings.harnessSettings.couldNotDetectCliTools')}</p>
                       )}
-                      {activity && (
+                      {activity && !progress && (
                         <p role={activity.state === 'error' ? 'alert' : 'status'}>
                           {activity.message}
                         </p>
@@ -1144,7 +1158,9 @@ export function HarnessSettingsPanel({
                         </div>
                       )}
                     </div>
-                    <footer className="channel-detail-footer">{connectAction}</footer>
+                    {!progress && (
+                      <footer className="channel-detail-footer">{connectAction}</footer>
+                    )}
                   </Drawer>
                 )}
               </OverlayPresence>
