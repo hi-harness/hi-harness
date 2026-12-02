@@ -144,7 +144,10 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       if (builtinChoice && externalChoice) {
         builtinChoice.checked = nativeAvailable && !current?.enabled;
         externalChoice.checked = !builtinChoice.checked;
-        builtinChoice.onchange = externalChoice.onchange = invalidate;
+        builtinChoice.onchange = externalChoice.onchange = () => {
+          invalidate();
+          loadSavedModels();
+        };
       }
       for (const service of services) provider.add(new Option(service.name, service.url));
       provider.add(new Option(custom, 'custom'));
@@ -165,6 +168,11 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       key.placeholder = current?.hasApiKey ? t.savedKey : 'API Key';
       enabled.checked = current?.hasApiKey ? current.enabled : true;
       modal.querySelector('h2')!.textContent = title;
+      const reusableKey = () =>
+        Boolean(current?.hasApiKey && url.value.trim() === current.baseUrl && !key.value.trim());
+      function loadSavedModels() {
+        if (!builtinChoice?.checked && reusableKey() && !busy && !verified) form.requestSubmit();
+      }
       function refresh() {
         // Explicit display keeps the host's grid field style from overriding hidden.
         const builtin = builtinChoice?.checked === true;
@@ -173,7 +181,9 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         provider.parentElement!.style.display = builtin ? 'none' : '';
         key.parentElement!.style.display = builtin ? 'none' : '';
         url.parentElement!.style.display = !builtin && provider.value === 'custom' ? '' : 'none';
-        choice.style.display = !builtin && verified ? '' : 'none';
+        if (!verified && reusableKey() && !model.options.length)
+          model.add(new Option(current?.model ?? t.select, ''));
+        choice.style.display = !builtin && (verified || reusableKey()) ? '' : 'none';
         enableRow.style.display = !image && verified ? '' : 'none';
         clear.hidden = builtin || !current?.hasApiKey || current.baseUrl !== url.value;
         provider.disabled =
@@ -184,7 +194,16 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
           clear.disabled =
             busy;
         url.disabled = builtin || busy || provider.value !== 'custom';
-        submit.textContent = builtin || verified ? t.save : busy ? t.checking : t.verify;
+        submit.textContent =
+          builtin || verified
+            ? t.save
+            : busy
+              ? t.checking
+              : reusableKey()
+                ? locale === 'en'
+                  ? 'Reload models'
+                  : '刷新模型列表'
+                : t.verify;
         const reuse = current?.hasApiKey && url.value.trim() === current.baseUrl;
         submit.disabled =
           busy ||
@@ -209,8 +228,12 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         key.placeholder =
           current?.hasApiKey && current.baseUrl === url.value ? t.savedKey : 'API Key';
         invalidate();
+        loadSavedModels();
       };
-      key.oninput = url.oninput = invalidate;
+      key.oninput = url.oninput = () => {
+        invalidate();
+        loadSavedModels();
+      };
       model.onchange = refresh;
       cancel.onclick = end;
       modal.onkeydown = (e) => {
@@ -312,6 +335,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       document.body.append(modal);
       refresh();
       modal.showModal();
+      loadSavedModels();
       (builtinChoice?.checked ? builtinChoice : (externalChoice ?? provider)).focus();
     }
     edit.textContent = t.configure;

@@ -2,16 +2,17 @@ import { Icon } from './components.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { desktopIdentity } from './account-client.js';
 import { WelcomeStory, SetupProgress } from './setup-frame.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AccountSessionView, RuntimeModel, RuntimeModelSelection } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { ConnectionsPanel, useChannelAuthorization, useConnectorCliStatus } from './connections.js';
-import { usePluginUi } from './plugin-ui.js';
-import { OnboardingDecisionSettings } from './onboarding-decision-settings.js';
+import { composePluginUi, PluginSurface, usePluginUi } from './plugin-ui.js';
+import { DecisionSettingsPanel } from './decision-settings.js';
+import { UiSelect } from './ui-select.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { notificationStatus, openNotificationPermissions } from './native-channels.js';
 import { modelKey } from './model-catalog.js';
-import { desktopAgentName, t } from './locale.js';
+import { desktopAgentName, desktopLanguage, t } from './locale.js';
 import { useLaunchContent } from './launch-content.js';
 import './setup-after-harness.css';
 
@@ -104,17 +105,29 @@ function AccessStep({ session }: { session: AccountSessionView }) {
   );
 }
 
-function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; finish(): void }) {
+function ModelsStep({
+  session,
+  preferredProfile,
+  finish,
+}: {
+  session: AccountSessionView;
+  preferredProfile: string;
+  finish(): void;
+}) {
   const [catalog, setCatalog] = useState<{ profileId: string; models: RuntimeModel[] }>();
   const [kind, setKind] = useState('');
   const [choice, setChoice] = useState('');
   const [revision, retry] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [decisionDirty, setDecisionDirty] = useState(false);
-  const [decisionBusy, setDecisionBusy] = useState(false);
-  const decision = useRef<HTMLDivElement>(null);
-  const entering = useRef(false);
+  const plugins = usePluginUi();
+  const images = composePluginUi(
+    'settings.models',
+    'slot',
+    [],
+    plugins.items,
+    desktopLanguage(),
+  ).items.find((item) => item.plugin?.pluginId === 'openai-images');
   useEffect(() => {
     let active = true;
     async function load() {
@@ -209,32 +222,19 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
       ...(accountProviderId && { accountProviderId }),
     });
   }
-  function enter() {
-    if (!decisionDirty) {
-      void saveMain();
-      return;
-    }
-    const form = decision.current?.querySelector('form');
-    if (!form || !form.reportValidity()) return;
-    entering.current = true;
-    form.requestSubmit();
-  }
   return (
     <>
       <div className="setup-followup-scroll">
-        <section className="setup-suite">
-          <h2>{t('setup.mainModel')}</h2>
+        <details name="setup-models" className="setup-suite setup-model-disclosure">
+          <summary>{t('setup.mainModel')}</summary>
           {catalog?.models.length ? (
-            <label>
-              {t('setup.modelFor', { profile: catalog.profileId })}
-              <select value={choice} disabled={busy} onChange={(e) => setChoice(e.target.value)}>
-                {catalog.models.map((m) => (
-                  <option key={modelKey(m)} value={modelKey(m)}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <UiSelect
+              label={t('setup.modelFor', { profile: catalog.profileId })}
+              value={choice}
+              disabled={busy}
+              onChange={setChoice}
+              options={catalog.models.map((m) => ({ value: modelKey(m), label: m.name }))}
+            />
           ) : (
             <p role="status">
               {error || t(catalog ? 'desktop.chat.noModels' : 'desktop.chat.loading')}
@@ -247,43 +247,35 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
             </button>
           )}
           {(kind === 'codex' || kind === 'pi') && (
-            <details className="setup-provider">
-              <summary>{t('settings.modelSettings.customModels')}</summary>
+            <div className="setup-custom-models">
               <ModelSettingsPanel
-                actionsOnly
+                providerFirst
                 protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
                 onChanged={() => retry((n) => n + 1)}
               />
-            </details>
+            </div>
           )}
-        </section>
-        <div ref={decision} className="setup-suite">
-          <OnboardingDecisionSettings
-            onboarding
-            onChange={() => setDecisionDirty(true)}
-            onBusy={setDecisionBusy}
-            onSaved={() => {
-              setDecisionDirty(false);
-              if (entering.current) {
-                entering.current = false;
-                void saveMain();
-              }
-            }}
-            onSaveFailed={() => {
-              entering.current = false;
-            }}
-          />
-        </div>
+        </details>
+        <details name="setup-models" className="setup-suite setup-model-disclosure">
+          <summary>{t('settings.decisionSettings.eventDecisionModel')}</summary>
+          <DecisionSettingsPanel onboarding />
+        </details>
+        {images && (
+          <details name="setup-models" className="setup-suite setup-model-disclosure">
+            <summary>{images.label}</summary>
+            <PluginSurface item={images} session={session} navigate={() => {}} />
+          </details>
+        )}
       </div>
       <footer className="setup-final-actions">
         <button
           className="account-link"
-          disabled={busy || decisionBusy}
+          disabled={busy}
           onClick={() => void applySelection(preferredProfile, null)}
         >
           {t('setup.skip')}
         </button>
-        <button className="pill primary" disabled={!choice || busy || decisionBusy} onClick={enter}>
+        <button className="pill primary" disabled={!choice || busy} onClick={() => void saveMain()}>
           {t('setup.saveEnter')}
         </button>
       </footer>
@@ -320,7 +312,11 @@ export function SetupAfterHarness({
             <AccessStep session={session} />
           </div>
         ) : (
-          <ModelsStep preferredProfile={preferredProfile} finish={() => advance('guide')} />
+          <ModelsStep
+            session={session}
+            preferredProfile={preferredProfile}
+            finish={() => advance('guide')}
+          />
         )}
         {access && (
           <footer>

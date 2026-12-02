@@ -1,3 +1,5 @@
+import imageEntry from '../../../plugins/models/openai-images/dist/ui/index.js?url&no-inline';
+import imagePackage from '../../../plugins/models/openai-images/package.json';
 // Development-only: real onboarding components, synthetic account/bridge, no model or personal data.
 import React, { useState, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -82,6 +84,7 @@ window.webkit = {
           }
         }
         if (method === 'detectHarnesses') return { openclaw: false, opencode: false };
+        if (method === 'codexCliStatus') return { loginStatus: healthy ? 'chatgpt' : 'signedOut' };
         if (method === 'onboardingCodexStatus') {
           if (mode === 'health-failure') throw Error('fixture-health-failure');
           return {
@@ -109,7 +112,48 @@ window.webkit = {
     },
   },
 };
-client.pluginUi = async () => ({ revision: 'fixture', items: [], ideas: [] });
+const imagePlugin = {
+  pluginId: 'openai-images',
+  version: imagePackage.version,
+  activationId: 'fixture-images',
+  definition: { ...imagePackage.hhPlugin.ui, entry: 'index.js' },
+};
+const importMap = document.createElement('script');
+importMap.type = 'importmap';
+importMap.textContent = JSON.stringify({
+  imports: {
+    ['hh://app/hh-plugins/fixture/openai-images/' +
+    imagePackage.version +
+    '/fixture-images/index.js']: new URL(imageEntry, location.href).href,
+  },
+});
+document.head.append(importMap);
+client.pluginUi = async () => ({ revision: 'fixture', items: [imagePlugin], ideas: [] });
+let imageSettings = null;
+client.pluginRequest = async (plugin, method, path, body) => {
+  if (plugin !== imagePlugin.pluginId) throw Error('fixture-plugin');
+  if (path === '/models') return ['demo-image'];
+  if (path === '/settings' && method === 'GET') return imageSettings;
+  if (path === '/settings' && method === 'POST') {
+    const { apiKey, expectedRevision, ...rest } = body;
+    return (imageSettings = {
+      ...rest,
+      hasApiKey: apiKey !== null,
+      verified: true,
+      revision: (expectedRevision ?? 0) + 1,
+    });
+  }
+  throw Error('fixture-route');
+};
+const customModels = [];
+client.modelConfigurations = async () => customModels;
+client.discoverGptModels = async () => ['demo-chat'];
+client.saveModelConfiguration = async ({ apiKey, ...row }) => {
+  const item = { ...row, revision: 1, hasApiKey: Boolean(apiKey) };
+  customModels.push(item);
+  return item;
+};
+
 client.channelApplications = async () => ({ items: [], nextCursor: null });
 client.mainConversation = async () => ({
   conversationId: 'fixture',
@@ -117,6 +161,12 @@ client.mainConversation = async () => ({
   runtimeModel: selectedModel,
 });
 client.models = async () => [
+  ...customModels.map((m) => ({
+    id: m.model,
+    name: m.name,
+    configurationId: m.id,
+    available: true,
+  })),
   {
     provider: 'fixture',
     id: 'demo',
@@ -126,20 +176,33 @@ client.models = async () => [
     isDefault: true,
   },
 ];
-client.decisionSettings = async () => ({
+let decisionSettings = {
   ...settings.decision,
-  revision: 0,
+  provider: 'openai-decisions',
+  endpoint: 'https://api.openai.com/v1/decisions',
+  model: 'gpt-6-luna',
+  revision: null,
   inherited: true,
   hasApiKey: false,
-});
+};
+client.decisionSettings = async () => decisionSettings;
 client.decisionProviders = async () => [
   {
-    providerId: 'openai',
-    label: 'OpenAI',
-    defaultEndpoint: 'https://api.openai.com/v1/decisions',
+    providerId: 'openai-decisions',
+    label: 'OpenAI Decisions',
     defaultModel: 'gpt-6-luna',
+    defaultEndpoint: 'https://api.openai.com/v1/decisions',
   },
+  { providerId: 'compatible', label: '自定义兼容服务', defaultModel: '', defaultEndpoint: '' },
 ];
+client.testDecisionSettings = async () => ({ ok: true });
+client.saveDecisionSettings = async ({ apiKey, expectedRevision, ...draft }) =>
+  (decisionSettings = {
+    ...draft,
+    hasApiKey: Boolean(apiKey) || decisionSettings.hasApiKey,
+    revision: (expectedRevision ?? 0) + 1,
+    inherited: false,
+  });
 client.profiles = async (kind) => {
   if (mode === 'load-failure') throw Error('fixture');
   return kind ? profiles.filter((p) => p.kind === kind) : profiles;

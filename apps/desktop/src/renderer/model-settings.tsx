@@ -1,5 +1,5 @@
 import { useResultToast } from './result-toast.js';
-import { t } from './locale.js';
+import { desktopLanguage, t } from './locale.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './components.js';
@@ -121,10 +121,12 @@ export function ModelSettingsPanel({
   protocols,
   onChanged,
   actionsOnly = false,
+  providerFirst = false,
 }: {
   protocols: readonly RuntimeModelProtocol[];
   onChanged(): void;
   actionsOnly?: boolean;
+  providerFirst?: boolean;
 }) {
   const [items, setItems] = useState<RuntimeModelConfiguration[]>([]);
   const [importing, setImporting] = useState(false);
@@ -219,6 +221,7 @@ export function ModelSettingsPanel({
         <ModelForm
           key={editing?.id ?? 'new'}
           value={editing}
+          providerFirst={providerFirst}
           protocols={protocols}
           onCancel={() => setEditing(undefined)}
           onSaved={async () => {
@@ -318,11 +321,13 @@ export function ModelSettingsPanel({
 }
 function ModelForm({
   value,
+  providerFirst,
   protocols,
   onSaved,
   onCancel,
 }: {
   value: RuntimeModelConfiguration | null;
+  providerFirst: boolean;
   protocols: readonly RuntimeModelProtocol[];
   onSaved(): Promise<void>;
   onCancel(): void;
@@ -335,6 +340,17 @@ function ModelForm({
     [editingKey, setEditingKey] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
+  const zh = desktopLanguage() !== 'en';
+  const manual = zh ? '自定义兼容服务' : 'Custom compatible service';
+  const presets = [
+    { name: 'OpenAI', url: 'https://api.openai.com/v1', protocol: 'responses' },
+    { name: 'xAI', url: 'https://api.x.ai/v1', protocol: 'responses' },
+    { name: 'DeepSeek', url: 'https://api.deepseek.com/v1', protocol: 'chat-completions' },
+    { name: 'SiliconFlow', url: 'https://api.siliconflow.cn/v1', protocol: 'chat-completions' },
+  ].filter((p) => protocols.some((protocol) => protocol === p.protocol));
+  const [provider, setProvider] = useState(presets[0]?.url ?? 'custom');
+  const [ids, setIds] = useState<string[]>();
+  const url = provider === 'custom' ? baseUrl : provider;
   const [id] = useState(value?.id ?? crypto.randomUUID());
   async function submit() {
     if (busy) return;
@@ -347,7 +363,7 @@ function ModelForm({
         name: name.trim(),
         model: model.trim(),
         protocol,
-        baseUrl: baseUrl.trim(),
+        baseUrl: !value && providerFirst ? url.trim() : baseUrl.trim(),
         ...(editingKey ? { apiKey: key.trim() || null } : {}),
       });
       await onSaved();
@@ -357,6 +373,119 @@ function ModelForm({
       setBusy(false);
     }
   }
+  if (!value && providerFirst)
+    return (
+      <SettingsFormDialog
+        title={t('settings.modelSettings.addModel')}
+        onClose={onCancel}
+        busy={busy}
+        onSubmit={async () => {
+          if (ids) {
+            await submit();
+            return;
+          }
+          setBusy(true);
+          setError('');
+          try {
+            const catalog = await client.discoverGptModels({ baseUrl: url, apiKey: key.trim() });
+            if (catalog.length) setIds(catalog);
+            else setError(zh ? '该供应商没有返回可选模型。' : 'No available models.');
+          } catch {
+            setError(t('settings.modelSettings.gptDiscoveryFailed'));
+          } finally {
+            setBusy(false);
+          }
+        }}
+        submitDisabled={!key.trim() || !url.trim() || Boolean(ids && !model)}
+        submitLabel={
+          ids
+            ? t('settings.modelSettings.saveModel')
+            : zh
+              ? '验证 Key 并获取模型'
+              : 'Verify key and get models'
+        }
+      >
+        <UiSelect
+          label={zh ? '供应商' : 'Provider'}
+          value={provider}
+          disabled={busy}
+          options={[
+            ...presets.map((p) => ({ label: p.name, value: p.url })),
+            { label: manual, value: 'custom' },
+          ]}
+          onChange={(next) => {
+            setProvider(next);
+            setBaseUrl(next === 'custom' ? '' : next);
+            setKey('');
+            setModel('');
+            setName('');
+            setIds(undefined);
+            setError('');
+            setProtocol(
+              (presets.find((p) => p.url === next)?.protocol as RuntimeModelProtocol) ??
+                protocols[0]!,
+            );
+          }}
+        />
+        <label className="settings-form-field">
+          API Key
+          <input
+            type="password"
+            autoComplete="new-password"
+            required
+            disabled={busy}
+            value={key}
+            onChange={(e) => {
+              setKey(e.target.value);
+              setEditingKey(true);
+              setIds(undefined);
+              setModel('');
+              setError('');
+            }}
+          />
+        </label>
+        {provider === 'custom' && (
+          <>
+            <label className="settings-form-field">
+              {t('settings.modelSettings.serviceUrl')}
+              <input
+                type="url"
+                required
+                disabled={busy}
+                value={baseUrl}
+                onChange={(e) => {
+                  setBaseUrl(e.target.value);
+                  setIds(undefined);
+                  setModel('');
+                }}
+              />
+            </label>
+            {protocols.length > 1 && (
+              <UiSelect
+                label={t('settings.modelSettings.protocol')}
+                value={protocol}
+                options={protocols.map((p) => ({ label: p, value: p }))}
+                disabled={busy}
+                onChange={(v) => setProtocol(v as RuntimeModelProtocol)}
+              />
+            )}
+          </>
+        )}
+        {ids && (
+          <UiSelect
+            label={t('settings.modelSettings.modelId')}
+            value={model}
+            disabled={busy}
+            options={ids.map((id) => ({ label: id, value: id }))}
+            onChange={(id) => {
+              setModel(id);
+              setName(id);
+            }}
+          />
+        )}
+        {error && <p role="alert">{error}</p>}
+      </SettingsFormDialog>
+    );
   return (
     <SettingsFormDialog
       title={t(value ? 'settings.modelSettings.editModel' : 'settings.modelSettings.addModel')}

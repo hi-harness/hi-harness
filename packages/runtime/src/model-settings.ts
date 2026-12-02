@@ -182,11 +182,17 @@ export function createRuntimeModelSettings(options: {
   }
   const api: RuntimeModelSettings = {
     async discoverGptModels(context, input) {
-      const parsed = credentialSchema.safeParse(input);
+      const parsed = z
+        .union([
+          credentialSchema,
+          credentialSchema.options[0].extend({ baseUrl: inputSchema.shape.baseUrl }),
+        ])
+        .safeParse(input);
       if (!parsed.success)
         throw new ApplicationError('invalid_request', 'Invalid OpenAI credential');
       const key = await importKey(context, parsed.data);
-      const response = await fetch(openAiUrl + '/models', {
+      const base = 'baseUrl' in parsed.data ? parsed.data.baseUrl.replace(/\/+$/, '') : openAiUrl;
+      const response = await fetch(base + '/models', {
         headers: { authorization: 'Bearer ' + key },
         redirect: 'error',
         signal: AbortSignal.timeout(10000),
@@ -211,7 +217,7 @@ export function createRuntimeModelSettings(options: {
         ...new Set(
           catalog.data.data
             .map((m) => m.id)
-            .filter((id) => text.safeParse(id).success && isGptModel(id)),
+            .filter((id) => text.safeParse(id).success && (base !== openAiUrl || isGptModel(id))),
         ),
       ].sort();
     },

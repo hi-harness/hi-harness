@@ -44,7 +44,7 @@ function providerLabel(provider: string, selected?: DesktopDecisionContribution)
     : (selected?.label ?? provider);
 }
 
-export function DecisionSettingsPanel() {
+export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boolean } = {}) {
   const [saved, setSaved] = useState<DecisionModelConfiguration>();
   const [providers, setProviders] = useState<readonly DesktopDecisionContribution[]>([]);
   const [editing, setEditing] = useState(false);
@@ -83,7 +83,13 @@ export function DecisionSettingsPanel() {
       <header className="model-settings-header">
         <div>
           <h2>{title}</h2>
-          <p>{t('settings.decisionSettings.decideWhetherNewMessagesNeed')}</p>
+          <p>
+            {t(
+              onboarding
+                ? 'setup.eventHint'
+                : 'settings.decisionSettings.decideWhetherNewMessagesNeed',
+            )}
+          </p>
         </div>
         {saved && (
           <button
@@ -164,6 +170,11 @@ export function DecisionSettingsPanel() {
       {editing && saved && (
         <DecisionSettingsEditor
           saved={saved}
+          initialProvider={
+            onboarding && saved.inherited && !saved.enabled
+              ? providers.find((p) => p.providerId === 'jev')
+              : undefined
+          }
           providers={providers}
           onClose={(reload) => {
             setEditing(false);
@@ -183,20 +194,22 @@ export function DecisionSettingsPanel() {
 
 function DecisionSettingsEditor({
   saved,
+  initialProvider,
   providers,
   onSaved,
   onClose,
 }: {
   saved: DecisionModelConfiguration;
+  initialProvider: DesktopDecisionContribution | undefined;
   providers: readonly DesktopDecisionContribution[];
   onSaved(value: DecisionModelConfiguration): void;
   onClose(reload: boolean): void;
 }) {
   const [draft, setDraft] = useState<SaveDecisionModelConfiguration>({
     enabled: true,
-    provider: saved.provider,
-    model: saved.model,
-    endpoint: saved.endpoint,
+    provider: initialProvider?.providerId ?? saved.provider,
+    model: initialProvider?.defaultModel ?? saved.model,
+    endpoint: initialProvider ? (initialProvider.defaultEndpoint ?? '') : saved.endpoint,
     expectedRevision: saved.revision,
   });
   const [key, setKey] = useState('');
@@ -281,6 +294,25 @@ function DecisionSettingsEditor({
       ) : (
         <>
           <label className="settings-form-field">
+            {t('settings.decisionSettings.apiKey')}
+            <input
+              type="password"
+              autoComplete="off"
+              value={useSavedKey ? '••••••••••••' : key}
+              required={!useSavedKey}
+              disabled={busy}
+              placeholder={t('settings.decisionSettings.enterApiKey')}
+              onFocus={(e) => {
+                if (useSavedKey) e.currentTarget.select();
+              }}
+              onChange={(e) => {
+                setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
+                setEditingKey(true);
+                setError('');
+              }}
+            />
+          </label>
+          <label className="settings-form-field">
             {t('settings.decisionSettings.decisionModel')}
             <input
               value={draft.model}
@@ -301,25 +333,6 @@ function DecisionSettingsEditor({
                 update({ endpoint: e.target.value });
                 setKey('');
                 setEditingKey(false);
-              }}
-            />
-          </label>
-          <label className="settings-form-field">
-            {t('settings.decisionSettings.apiKey')}
-            <input
-              type="password"
-              autoComplete="off"
-              value={useSavedKey ? '••••••••••••' : key}
-              required={!useSavedKey}
-              disabled={busy}
-              placeholder={t('settings.decisionSettings.enterApiKey')}
-              onFocus={(e) => {
-                if (useSavedKey) e.currentTarget.select();
-              }}
-              onChange={(e) => {
-                setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
-                setEditingKey(true);
-                setError('');
               }}
             />
           </label>
