@@ -70,7 +70,11 @@ export function desktopAccounts(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
       signal: AbortSignal.timeout(
-        streamStorage || (method === 'POST' && path.endsWith('/reconnect')) ? 600_000 : 120_000,
+        method === 'POST' && path.startsWith('/v1/harness-installations/')
+          ? 1_200_000
+          : streamStorage || (method === 'POST' && path.endsWith('/reconnect'))
+            ? 600_000
+            : 120_000,
       ),
     });
     if (
