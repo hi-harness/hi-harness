@@ -2241,10 +2241,7 @@ async function startWithProvider(
         },
         async status() {
           const rows = await Promise.all(
-            harnessKinds.map(async (kind) => [
-              kind,
-              Boolean(await installs.discover(kind, kind === 'codex')),
-            ]),
+            harnessKinds.map(async (kind) => [kind, Boolean(await installs.discover(kind, true))]),
           );
           return Object.fromEntries(rows);
         },

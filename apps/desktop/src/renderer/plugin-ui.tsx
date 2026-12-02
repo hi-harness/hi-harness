@@ -1,3 +1,5 @@
+import { createRoot } from 'react-dom/client';
+import { UiSelect } from './ui-select.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { desktopLanguage } from './locale.js';
@@ -8,10 +10,47 @@ import type { PluginChatState, PluginChatActions, PluginUiInstance } from '@hh/p
 import { composePluginUi, type PluginUiItem, type PluginUiModule } from '@hh/plugin-sdk/browser';
 import { Icon } from './components.js';
 import { client } from './chat-client.js';
-import { desktopIdentity, hasChatGptLogin } from './account-client.js';
+import { desktopIdentity } from './account-client.js';
 
 export { composePluginUi };
 export type { PluginUiItem };
+
+export function mountPluginSelect(select: HTMLSelectElement, label: string) {
+  const container = document.createElement('div');
+  select.after(container);
+  select.hidden = true;
+  select.style.display = 'none';
+  const root = createRoot(container);
+  const update = () =>
+    root.render(
+      <UiSelect
+        label=""
+        accessibleLabel={label}
+        value={select.value}
+        disabled={select.disabled}
+        options={Array.from(select.options)
+          .filter((option) => option.value)
+          .map((option) => ({
+            value: option.value,
+            label: option.text,
+            disabled: option.disabled,
+          }))}
+        onChange={(value) => {
+          select.value = value;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          update();
+        }}
+      />,
+    );
+  update();
+  return {
+    update,
+    unmount() {
+      root.unmount();
+      container.remove();
+    },
+  };
+}
 
 function pluginAssetUrl(plugin: PluginUiView, path: string, identity = desktopIdentity()) {
   const base =
@@ -175,12 +214,14 @@ export function PluginSurface({
         if (typeof module.mount !== 'function') throw new Error('Invalid UI entry');
         const initialChat = chatRef.current;
         const instance = await module.mount(element, {
+          mountSelect: mountPluginSelect,
           ...(item.plugin?.definition.contributions.some(
             (c) => c.id === item.contributionId && c.target === 'settings.models',
           ) && {
             async canUseNativeGptImages() {
               assertActive();
-              const available = await hasChatGptLogin(identity);
+              const status = await client.codexInstallation(true);
+              const available = ['chatgpt', 'localChatgpt'].includes(status.loginStatus);
               assertActive();
               return available;
             },

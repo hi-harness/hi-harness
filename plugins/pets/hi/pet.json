@@ -5,7 +5,7 @@
   "contractVersion": 1,
   "implementation": "implemented",
   "name": "小嗨",
-  "description": "头顶小绿芽的蓝色气泡伙伴，陪你工作、等待和休息。",
+  "description": "小嗨会一直陪伴你。",
   "pet": {
     "schemaVersion": 2,
     "renderer": "sprite-sheet",
@@ -178,7 +178,7 @@
     "translations": {
       "en": {
         "name": "hi",
-        "description": "A blue bubble with a little green sprout on its head, ready to keep you company while you work, wait, or rest."
+        "description": "Hi will always be by your side."
       }
     }
   }

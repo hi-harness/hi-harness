@@ -1,3 +1,4 @@
+import { transitionSetup } from './setup-transition.js';
 import { useDesktopLanguage } from './locale.js';
 import { BrandMark, SetupProgress } from './setup-frame.js';
 import { hasSetup } from './desktop-presentation.js';
@@ -124,6 +125,57 @@ export function InstalledSetupView() {
   const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState('');
   const [detecting, setDetecting] = useState(true);
+  const [scanResults, setScanResults] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (settingsOnly) return;
+    let active = true;
+    void call<{ loginStatus: string; currentVersion?: string } | null>('scanResult', {
+      kind: 'codex',
+    })
+      .then((value) => {
+        if (!active || !value) return;
+        const label = !value.currentVersion
+          ? 'settings.onboarding.notInstalled'
+          : ['unknown', 'signedOut'].includes(value.loginStatus)
+            ? 'settings.onboarding.needsConfiguration'
+            : 'settings.codexAccount.signedIn';
+        setScanResults((previous) => ({ ...previous, codex: label }));
+      })
+      .catch(() => {
+        if (active)
+          setScanResults((previous) => ({ ...previous, codex: 'settings.onboarding.unverified' }));
+      });
+    void call<Record<string, boolean> | null>('scanResult', { kind: 'others' })
+      .then((value) => {
+        if (!active || !value) return;
+        setScanResults((previous) => ({
+          ...previous,
+          ...Object.fromEntries(
+            Object.entries(value).map(([kind, installed]) => [
+              kind,
+              installed
+                ? 'settings.onboarding.needsConfiguration'
+                : 'settings.onboarding.notInstalled',
+            ]),
+          ),
+        }));
+      })
+      .catch(() => {
+        if (active)
+          setScanResults((previous) => ({
+            ...previous,
+            ...Object.fromEntries(
+              runtimeKinds
+                .filter((kind) => kind !== 'codex')
+                .map((kind) => [kind, 'settings.onboarding.unverified']),
+            ),
+          }));
+      });
+    return () => {
+      active = false;
+    };
+  }, [settingsOnly]);
+
   const [codexProgress, setCodexProgress] = useState<CodexCliProgress | null>(null);
   useEffect(() => {
     const onProgress = (event: Event) =>
@@ -142,7 +194,7 @@ export function InstalledSetupView() {
     setState(value);
     if (value.accountStatus.session) {
       setAccount(value.accountStatus.session);
-      setStep('configure');
+      transitionSetup(() => setStep('configure'));
     }
     setSettings((previous) =>
       previous ? { ...previous, codexPath: value.settings.codexPath } : value.settings,
@@ -159,7 +211,7 @@ export function InstalledSetupView() {
           setLoginOptions(value);
           if (!value.accountStatus.session) return;
           setAccount(value.accountStatus.session);
-          if (hasSetup(value.accountStatus.session.account.providerId)) setStep('configure');
+          transitionSetup(() => setStep('configure'));
           if (!autoEnterStarted.current) {
             autoEnterStarted.current = true;
             await prepareAfterLogin(value.accountStatus.session);
@@ -212,7 +264,8 @@ export function InstalledSetupView() {
     rememberLoginAccount(result.session.account);
     setAccount(result.session);
     setError('');
-    if (hasSetup(result.session.account.providerId)) setStep('configure');
+    // Keep the submitted form visible until the real agent page is ready.
+    // Do not insert a second, non-interactive copy of the agent list during handoff.
     loginProvider.current = input && 'providerId' in input ? input.providerId : undefined;
     await prepareAfterLogin(result.session);
   }
@@ -340,7 +393,8 @@ export function InstalledSetupView() {
     );
   }
   return (
-    <main className="onboarding">
+    <main className="onboarding setup-fixed-shell">
+      <LanguageSettings login />
       <aside className="welcome-story">
         <div className="welcome-wordmark">
           <BrandMark />
@@ -348,7 +402,7 @@ export function InstalledSetupView() {
         </div>
         <div className="welcome-companion">
           <div className="welcome-orbit">
-            <Avatar />
+            <Avatar continuityKey="hh-onboarding-pet-playback" />
           </div>
           <span className="welcome-name">{agentName}</span>
         </div>
@@ -382,8 +436,7 @@ export function InstalledSetupView() {
           step === 'account' ? t('setup.askName') : t('settings.installedSetup.setUpYourAgent')
         }
       >
-        {settingsOnly && <LanguageSettings login />}
-        {!settingsOnly && <SetupProgress step={step === 'account' ? 1 : 2} />}
+        {!settingsOnly && <SetupProgress step={step === 'account' ? 1 : 2} languageInShell />}
         {step === 'account' ? (
           !loginProviders ? (
             error ? null : (
@@ -402,7 +455,7 @@ export function InstalledSetupView() {
             />
           )
         ) : !settingsOnly ? (
-          <div className="setup-form">
+          <div className="setup-form" aria-busy={detecting || Boolean(busy)}>
             <div className="auth-title">
               <h2>
                 {agentName}
@@ -415,19 +468,17 @@ export function InstalledSetupView() {
               aria-label={t('settings.onboarding.mainChatAgent')}
             >
               {runtimeKinds.map((kind) => (
-                <button
-                  key={kind}
-                  type="button"
-                  role="radio"
-                  aria-checked={false}
-                  className="harness-pick-row"
-                  disabled
-                >
+                <div key={kind} className="harness-pick-row off" aria-busy={!scanResults[kind]}>
                   <img src={runtimeIcons[kind]} alt="" />
                   <strong>{harnessLabels[kind]}</strong>
-                  <small>{t('settings.onboarding.checking')}</small>
-                  <span className="harness-pick-radio" aria-hidden="true" />
-                </button>
+                  <small role="status">
+                    {scanResults[kind] ? (
+                      t(scanResults[kind] as Parameters<typeof t>[0])
+                    ) : (
+                      <LoadingLabel>{t('settings.onboarding.checking')}</LoadingLabel>
+                    )}
+                  </small>
+                </div>
               ))}
             </div>
             {codexProgress && (
@@ -464,8 +515,14 @@ export function InstalledSetupView() {
                 {error}
               </p>
             )}
-            <button className="pill primary auth-submit" disabled>
-              {t('settings.accountForm.next')}
+            <button
+              className="pill primary auth-submit"
+              disabled={!error || detecting || Boolean(busy)}
+              onClick={() => {
+                if (account) void prepareAfterLogin(account);
+              }}
+            >
+              {error ? t('first.retry') : t('settings.accountForm.next')}
             </button>
           </div>
         ) : (

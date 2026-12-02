@@ -1,8 +1,11 @@
+import { beginSetupWelcome } from './setup-transition.js';
+import { LoadingLabel } from './loading.js';
+import { OverlayPresence } from './overlay-presence.js';
 import { SetupModelCheck } from './setup-model-card.js';
 import { Icon } from './components.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { desktopIdentity } from './account-client.js';
-import { WelcomeStory, SetupProgress } from './setup-frame.js';
+import { SetupPage, SetupProgress } from './setup-frame.js';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   AccountSessionView,
@@ -71,7 +74,7 @@ function NotificationAccess() {
           )}
         </small>
         <button
-          className="pill"
+          className="pill setup-open-settings"
           aria-label={t('setup.disk') + ' · ' + t('setup.settings')}
           onClick={() => {
             setError(false);
@@ -94,8 +97,7 @@ function AccessStep({ session }: { session: AccountSessionView }) {
   return (
     <>
       {desktopBridge() && <NotificationAccess />}
-      <section className="setup-suite">
-        <h2>{t('settings.nav.connections')}</h2>
+      <section className="setup-suite setup-connections-suite">
         <ConnectionsPanel
           onboarding
           cache={cache}
@@ -174,6 +176,8 @@ function ModelsStep({
   }, [revision, readModels]);
 
   async function applySelection(profileId: string, model: RuntimeModelSelection | null) {
+    if (busy) return;
+    const welcome = beginSetupWelcome();
     if (!profileId) {
       finish();
       return;
@@ -212,6 +216,7 @@ function ModelsStep({
       }
       finish();
     } catch {
+      welcome.cancel();
       setError(t('setup.saveFailed'));
     } finally {
       setBusy(false);
@@ -283,21 +288,23 @@ function ModelsStep({
             )}
           </div>
         </section>
-        {editingMain && (
-          <SettingsFormDialog
-            title={t('settings.modelSettings.customModels')}
-            onClose={() => setEditingMain(false)}
-          >
-            {(kind === 'codex' || kind === 'pi') && (
-              <div className="setup-custom-models">
-                <ModelSettingsPanel
-                  protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
-                  onChanged={() => retry((n) => n + 1)}
-                />
-              </div>
-            )}
-          </SettingsFormDialog>
-        )}
+        <OverlayPresence>
+          {editingMain && (
+            <SettingsFormDialog
+              title={t('settings.modelSettings.customModels')}
+              onClose={() => setEditingMain(false)}
+            >
+              {(kind === 'codex' || kind === 'pi') && (
+                <div className="setup-custom-models">
+                  <ModelSettingsPanel
+                    protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
+                    onChanged={() => retry((n) => n + 1)}
+                  />
+                </div>
+              )}
+            </SettingsFormDialog>
+          )}
+        </OverlayPresence>
         <DecisionSettingsPanel onboarding />
       </div>
       <footer className="setup-final-actions">
@@ -310,8 +317,13 @@ function ModelsStep({
         >
           {t('setup.skip')}
         </button>
-        <button className="pill primary" disabled={!choice || busy} onClick={() => void saveMain()}>
-          {t('setup.saveEnter')}
+        <button
+          className="pill primary"
+          aria-busy={busy}
+          disabled={!choice || busy}
+          onClick={() => void saveMain()}
+        >
+          {busy ? <LoadingLabel>{t('setup.starting')}</LoadingLabel> : t('setup.saveEnter')}
         </button>
       </footer>
     </>
@@ -378,8 +390,10 @@ export function SetupAfterHarness({
     };
   }, [access, pendingRuntime, preferredKind, codexStatus, readModels]);
   return (
-    <main className="onboarding onboarding-agent-select setup-followup">
-      <WelcomeStory agentName={desktopAgentName(session.agent)} />
+    <SetupPage
+      className="onboarding onboarding-agent-select setup-followup"
+      agentName={desktopAgentName(session.agent)}
+    >
       <section className="onboarding-panel setup-followup-content" key={stage}>
         <SetupProgress
           step={access ? 3 : 4}
@@ -423,6 +437,6 @@ export function SetupAfterHarness({
           </footer>
         )}
       </section>
-    </main>
+    </SetupPage>
   );
 }

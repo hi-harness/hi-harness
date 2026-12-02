@@ -124,10 +124,36 @@ const changes =
   typeof window !== 'undefined' && !desktopBridge() && typeof BroadcastChannel === 'function'
     ? new BroadcastChannel('hh-desktop-identity')
     : undefined;
+const identityTransitionKey = 'hh.identity-transition';
+try {
+  if (sessionStorage.getItem(identityTransitionKey))
+    document.documentElement.dataset.identityTransition = '';
+} catch {
+  /* Storage may be unavailable. */
+}
 changes?.addEventListener('message', () => location.reload());
 export function reloadIdentity() {
   changes?.postMessage('changed');
   history.replaceState(null, '', '#chat');
-  location.reload();
+  const root = document.getElementById('root');
+  if (!desktopBridge() || !root || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    location.reload();
+    return;
+  }
+  try {
+    sessionStorage.setItem(identityTransitionKey, '1');
+  } catch {
+    /* Optional motion. */
+  }
+  root.inert = true;
+  const animation = root.animate([{ opacity: 1 }, { opacity: 0 }], {
+    duration: 600,
+    easing: 'ease-in-out',
+    fill: 'forwards',
+  });
+  void animation.finished.then(
+    () => location.reload(),
+    () => location.reload(),
+  );
 }
 if (import.meta.hot) import.meta.hot.dispose(() => changes?.close());

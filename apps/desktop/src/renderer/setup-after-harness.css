@@ -321,7 +321,6 @@ html:has(.onboarding .setup-progress) {
   justify-content: flex-start;
 }
 
-
 .setup-model-card {
   width: 100%;
   display: grid;
@@ -446,4 +445,341 @@ html:has(.onboarding .setup-progress) {
 }
 .setup-followup .connection-state.compact {
   padding-block: 8px;
+}
+
+.onboarding button.pill.primary:enabled,
+.onboarding button.pill.primary:enabled:is(:hover, :active, :focus-visible) {
+  background: var(--blue);
+  color: white;
+  filter: none;
+  opacity: 1;
+}
+
+.onboarding .pill.primary:disabled {
+  background: var(--hover);
+  color: var(--muted);
+  filter: none;
+}
+
+.onboarding-account-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.onboarding-account-actions > .cr-actions {
+  margin: 0;
+}
+.onboarding-account-actions > .onboarding-sign-out {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+/* The shell stays in place across all four steps; only its middle content changes. */
+.onboarding.setup-fixed-shell {
+  height: 100dvh;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+  overflow: hidden;
+  padding-block: 60px;
+}
+.onboarding.setup-fixed-shell .onboarding-panel:has(> .setup-progress) {
+  position: relative;
+  align-self: center;
+  height: min(100%, 590px);
+  padding-block: 38px 64px;
+  justify-content: flex-start;
+}
+.onboarding.setup-fixed-shell .setup-progress {
+  position: absolute;
+  inset: 0 0 auto;
+  margin: 0;
+}
+.onboarding.setup-fixed-shell .onboarding-panel footer {
+  position: absolute;
+  inset: auto 0 0;
+}
+.onboarding.setup-fixed-shell .onboarding-panel > .login-form {
+  margin-block: auto;
+  position: static;
+}
+.onboarding.setup-fixed-shell .login-form > .auth-submit {
+  position: absolute;
+  bottom: 0;
+  left: 28%;
+  width: 44%;
+  margin: 0;
+}
+.onboarding.setup-fixed-shell .login-form > .account-link {
+  position: absolute;
+  bottom: -30px;
+  right: 0;
+}
+
+html:has(.setup-fixed-shell),
+body:has(.setup-fixed-shell) {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.onboarding.setup-fixed-shell > .login-language-settings {
+  position: absolute;
+  top: 20px;
+  right: clamp(12px, 4vw, 56px);
+  z-index: 2;
+}
+
+/* Keep all four connector rows visible in the fixed onboarding content region. */
+.setup-followup .setup-connections-suite {
+  position: relative;
+  padding: 10px 14px;
+}
+.setup-connections-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+.setup-connections-heading > h2 {
+  margin: 0;
+}
+.setup-connections-heading > small {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.setup-connections-heading .channel-home-heading {
+  margin: 0;
+}
+.setup-followup .setup-connections-suite .channel-account-list {
+  margin-top: 0;
+  gap: 2px;
+}
+.setup-followup .setup-connections-suite .settings-list-entry {
+  min-height: 52px;
+  padding-inline: 6px;
+}
+.setup-followup .setup-connections-suite .settings-list-row {
+  min-height: 52px;
+  padding-block: 6px;
+  gap: 10px;
+  border-radius: 8px;
+  background: transparent;
+}
+.setup-connections-suite .settings-list-entry:has(.settings-list-row:is(:hover, :focus-visible)) {
+  background: #f0f7ff;
+}
+.setup-connections-suite .settings-list-row:is(:hover, :focus-visible) {
+  background: transparent;
+}
+.setup-connections-suite .settings-list-copy strong {
+  font-size: 14px;
+}
+.setup-connections-suite .settings-list-copy small {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.setup-permission > div {
+  min-width: 0;
+}
+.setup-permission .setup-open-settings {
+  flex-shrink: 0;
+  border: 1px solid #b8d7fa;
+  border-radius: 9px;
+  background: #edf5ff;
+  color: var(--blue);
+  padding: 7px 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.setup-permission .setup-open-settings:enabled:is(:hover, :focus-visible) {
+  background: #dfedff;
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.setup-connections-suite .settings-list-entry > .channel-connect {
+  flex: 0 0 92px;
+  width: 92px;
+  padding-inline: 0;
+  text-align: center;
+}
+
+/* The access cards use the panel width, without the settings page's extra gutters. */
+.setup-followup-content > .auth-title {
+  flex: none;
+  margin: 0 0 8px;
+}
+.setup-followup-content > .auth-title h2 {
+  margin: 0;
+}
+.setup-connections-suite .channel-page.grouped-settings {
+  width: 100%;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+}
+.setup-connections-heading h2 {
+  font-weight: 600;
+}
+
+/* Shared card edges; connector actions and chevrons each have a stable column. */
+.setup-followup .setup-connections-suite {
+  padding: 12px 16px;
+}
+.setup-followup .setup-connections-suite .settings-list-entry {
+  padding-inline: 0;
+}
+.setup-followup .setup-connections-suite .settings-list-entry:has(> .channel-connect) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px 14px;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 0;
+}
+.setup-connections-suite .settings-list-row:has(+ .channel-connect) {
+  grid-template-columns: 32px minmax(0, 1fr);
+}
+.setup-connections-suite .settings-list-entry > .channel-connect {
+  justify-self: end;
+  text-align: right;
+}
+.setup-connections-suite .settings-list-entry > svg {
+  justify-self: end;
+}
+
+.onboarding .setup-final-actions button.pill.primary[aria-busy='true'] {
+  background: var(--blue);
+  color: white;
+  opacity: 1;
+}
+
+/* One rounded hover surface for the entire connector, including its action. */
+.setup-followup .setup-connections-suite .settings-list-entry {
+  transition: background-color 160ms ease;
+}
+.setup-followup .setup-connections-suite .settings-list-entry:is(:hover, :focus-within) {
+  background: #f0f7ff;
+}
+.setup-followup
+  .setup-connections-suite
+  .settings-list-entry
+  > :is(.settings-list-row, .channel-connect):is(:hover, :focus-visible, :active) {
+  background: transparent;
+}
+
+/* Connector names and connection status share a text column, not a narrow row. */
+.connector-dialog .channel-detail-identity {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  column-gap: 16px;
+  row-gap: 6px;
+  align-items: center;
+}
+.connector-dialog .channel-detail-identity > .channel-logo {
+  grid-column: 1;
+  grid-row: 1 / 3;
+  width: 56px;
+  height: 56px;
+}
+.connector-dialog .channel-detail-identity > div:not(.channel-logo) {
+  grid-column: 2;
+  min-width: 0;
+}
+.connector-dialog .channel-detail-identity h2 {
+  margin: 0;
+  font-size: 22px;
+  line-height: 1.3;
+  word-break: normal;
+  overflow-wrap: normal;
+}
+.connector-dialog .channel-detail-identity > .channel-status {
+  grid-column: 2;
+  margin: 0;
+  white-space: normal;
+}
+
+.setup-complete-welcome {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  display: grid;
+  place-items: center;
+  background: #fcfcfc;
+  pointer-events: none;
+}
+.setup-complete-welcome h1 {
+  margin: 0;
+  color: var(--ink, #202020);
+  font-size: clamp(28px, 4vw, 42px);
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+.setup-complete-welcome > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  text-align: center;
+}
+.setup-complete-pet {
+  /* Greet frames occupy y=43..172 inside a 200px transparent canvas. */
+  width: 180px;
+  height: 124px;
+  position: relative;
+  overflow: hidden;
+}
+.setup-complete-pet > * {
+  position: absolute;
+  top: -35px;
+  left: 6px;
+  width: 180px;
+  height: 180px;
+}
+
+.restart-onboarding-link {
+  align-self: center;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--muted);
+  background: transparent;
+}
+
+/* Signed-out forms keep their controls in flow; fixed setup footers do not apply. */
+.onboarding.signed-out-welcome {
+  position: relative;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+.onboarding.signed-out-welcome > .login-language-settings {
+  position: absolute;
+  top: 20px;
+  right: clamp(12px, 4vw, 56px);
+  z-index: 2;
+}
+.onboarding.signed-out-welcome .onboarding-panel {
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.onboarding.signed-out-welcome .login-form {
+  margin: 0;
+}
+.onboarding.signed-out-welcome .restart-onboarding-link {
+  position: static;
+  align-self: center;
+  margin: 16px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+html:has(.signed-out-welcome),
+body:has(.signed-out-welcome) {
+  height: 100%;
+  overflow: hidden;
 }

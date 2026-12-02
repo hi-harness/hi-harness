@@ -97,8 +97,10 @@ enum InstalledError: LocalizedError {
         return data
     }
     var onboardingScan: Task<Data, Error>?
+    var onboardingInstallationsScan: Task<Data, Error>?
     func beginOnboardingScan() {
         onboardingScan = Task { try await host("inspect-onboarding-codex") }
+        onboardingInstallationsScan = Task { try await host("inspect-onboarding-harnesses") }
     }
     func codexStatus() async throws -> RuntimeCodexStatus {
         try JSONDecoder().decode(RuntimeCodexStatus.self, from: await codexRequest("?view=selected"))
@@ -356,6 +358,9 @@ enum InstalledError: LocalizedError {
         commandQueue.async {
             if fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 { try? handle.write(contentsOf: command) }
         }
+    }
+    func finishOnboarding() async throws {
+        try await writeCommand(Data("{\"kind\":\"finish_onboarding\"}\n".utf8))
     }
     private var incidentPending = false
     private func writeCommand(_ data: Data) async throws {

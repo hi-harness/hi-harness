@@ -17,6 +17,7 @@ import UserNotifications
     private var storagePreview: (id: String, revision: String, logs: [DesktopStorageFile], packages: [DesktopStorageFile])?
     var onCodexAccountChange: ((String, String?, Bool, @escaping () -> Bool) async throws -> Void)?
     var onboardingScan: Task<Data, Error>?
+    var onboardingInstallationsScan: Task<Data, Error>?
     var onCancelCodexLogin: (() -> Void)?
     var onApplyEmbeddingSettings: (() async throws -> Void)?
     var onSetCodexIsolation: ((Bool) async throws -> Void)?
@@ -28,6 +29,7 @@ import UserNotifications
     var checkCodexConnection = false
     var onCheckCodexHealth: (() async throws -> Bool)?
     var codexWarning: CodexEnvironmentIssue?
+    var onFinishOnboarding: (() async throws -> Void)?
     var onFirstDesktopPaint: (() -> Void)?
     var codexCliProgress: CodexCliProgress? { didSet { publishCodexCliProgress() } }
     private lazy var channelActions = installedChannelActions(config)
@@ -206,7 +208,9 @@ import UserNotifications
         window = original ?? Self.makeWindow()
         if original != nil {
             window.title = "hi harness"
-            window.minSize = NSSize(width: 580, height: 540)
+            if window.styleMask.contains(.resizable) {
+                window.minSize = NSSize(width: 580, height: 540)
+            }
         }
         window.delegate = self
         presenceTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
@@ -226,13 +230,55 @@ import UserNotifications
             NSLayoutConstraint(item: web, attribute: .top, relatedBy: .equal, toItem: window.contentLayoutGuide, attribute: .top, multiplier: 1, constant: 0),
         ])
         if let oldContent {
+            web.alphaValue = 0
             oldContent.frame = content.bounds
             oldContent.autoresizingMask = [.width, .height]
             content.addSubview(oldContent, positioned: .above, relativeTo: web)
+            // Hide only changing setup content while the replacement page prepares.
+            let selectors = ".onboarding-panel, .welcome-story h1"
+            let handoffScript = WKUserScript(source: """
+                const handoffStyle = document.createElement('style');
+                handoffStyle.id = 'hh-setup-handoff';
+                handoffStyle.textContent = '\(selectors) { opacity: 0 !important; }';
+                document.documentElement.append(handoffStyle);
+                """, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+            web.configuration.userContentController.addUserScript(handoffScript)
             let previous = onLaunchContentReady
-            onLaunchContentReady = { [weak oldContent] window in
-                oldContent?.removeFromSuperview()
-                previous?(window)
+            onLaunchContentReady = { [weak oldContent, weak web] window in
+                guard let web else { return }
+                let reveal = {
+                    // This preparation applies to the first handoff only, not later account reloads.
+                    let scripts = web.configuration.userContentController.userScripts.filter { $0 !== handoffScript }
+                    web.configuration.userContentController.removeAllUserScripts()
+                    scripts.forEach { web.configuration.userContentController.addUserScript($0) }
+                    // The shell and pet remain fully visible; only the right content fades.
+                    web.alphaValue = 1
+                    oldContent?.removeFromSuperview()
+                    web.evaluateJavaScript("""
+                        document.getElementById('hh-setup-handoff')?.remove();
+                        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                            document.querySelectorAll('\(selectors)').forEach(node => {
+                                node.animate([{opacity: 0}, {opacity: 1}], {duration: 900, easing: 'ease-in-out'});
+                            });
+                        }
+                        """, completionHandler: nil)
+                    previous?(window)
+                }
+                // Paint the incoming shell before switching surfaces, so unchanged text
+                // and the pet do not disappear while the hidden view catches up.
+                web.layoutSubtreeIfNeeded()
+                let paint = WKSnapshotConfiguration()
+                paint.afterScreenUpdates = true
+                web.takeSnapshot(with: paint) { _, _ in
+                    guard let outgoing = oldContent as? WKWebView else { reveal(); return }
+                    outgoing.callAsyncJavaScript("""
+                        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+                            const animations = Array.from(document.querySelectorAll('\(selectors)')).map(node =>
+                                node.animate([{opacity: 1}, {opacity: 0}], {duration: 600, easing: 'ease-in-out', fill: 'forwards'}));
+                            await Promise.all(animations.map(animation => animation.finished.catch(() => {})));
+                        }
+                        """, arguments: [:], in: nil, in: .page) { _ in reveal() }
+                }
             }
         } else if onLaunchContentReady == nil {
             window.makeKeyAndOrderFront(nil)
@@ -285,7 +331,6 @@ import UserNotifications
             self.window.makeKeyAndOrderFront(nil); NSApplication.shared.activate(ignoringOtherApps: true)
             self.webView?.callAsyncJavaScript("location.hash = 'pets'", arguments: [:], in: nil, in: .page) { _ in }
         }
-        pets.start { [weak self] in self?.companion.show() }
         CollectorApp.petAppLink?.attach(self)
     }
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -347,7 +392,10 @@ import UserNotifications
         developerToolsWebView = nil
         developerToolsWindow = nil
     }
-    @objc private func showCompanion() { companion.togglePanel() }
+    @objc private func showCompanion() {
+        guard companionPageReady else { return }
+        companion.togglePanel()
+    }
     private func cancelAssets() { for task in assetTasks.values { task.cancel() }; assetTasks.removeAll() }
     private func closeImagePreviews() { imagePreviews.forEach { $0.close() }; imagePreviews.removeAll() }
     func notifyLanguageRestartFailed() {
@@ -736,6 +784,15 @@ import UserNotifications
                   let stack = input["stack"] as? String, stack.count <= 4000 else { throw BridgeError(code: "invalid_request") }
             onMonitoring?(["kind": "native_incident", "code": code, "message": message, "stack": stack]); return NSNull()
         }
+        if method == "finishOnboarding" {
+            try await onFinishOnboarding?()
+            window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+            window.contentMinSize = NSSize(width: 580, height: 540)
+            window.styleMask.insert(.resizable)
+            window.collectionBehavior.remove(.fullScreenNone)
+            window.standardWindowButton(.zoomButton)?.isEnabled = true
+            return NSNull()
+        }
         if method == "launchContentReady" {
             let show = onLaunchContentReady
             onLaunchContentReady = nil
@@ -762,6 +819,7 @@ import UserNotifications
         if method == "setDesktopLanguage" {
             guard let value = input["locale"] as? String, let language = DesktopLanguage(rawValue: value) else { throw BridgeError(code: "invalid_request") }
             language.save()
+            if let webView { DesktopLanguage.install(in: webView.configuration) }
             return NSNull()
         }
         if method == "account" { return try await account(input) }
@@ -853,6 +911,12 @@ import UserNotifications
             if collectNotifications { collector.refresh() }
             return duration.map { $0 as Any } ?? NSNull()
         case "companionReady":
+            if !companionPageReady {
+                pets.start { [weak self] in
+                    guard let self, self.companionPageReady else { return }
+                    self.companion.show()
+                }
+            }
             companionPageReady = true
             if pendingPetSettings { openPetSettings() }
             publishUnread()
@@ -1130,8 +1194,19 @@ import UserNotifications
             return NSNull()
         case "chatRequest":
             guard let path = input["path"] as? String, path.count < 600,
-                  path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode)/(?:install|connect))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions/create|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|chat/skills(?:/[a-z0-9][a-z0-9-]{0,63}(?:/(?:enabled|delete))?)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil,
+                  path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode)/(?:install|connect))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions/create|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|chat/skills(?:/[a-z0-9][a-z0-9-]{0,63}(?:/(?:enabled|delete))?)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil,
                   let verb = input["verb"] as? String, ["GET", "POST"].contains(verb) else { throw BridgeError(code: "invalid_request") }
+            if verb == "GET", path == "/v1/harness-installations",
+               try identity.current()?.local == true, let scan = onboardingInstallationsScan {
+                let revision = identity.revision
+                onboardingInstallationsScan = nil
+                if let data = try? await scan.value,
+                   var status = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                    guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+                    status["canManage"] = true
+                    return status
+                }
+            }
             if verb == "GET", path == "/v1/harness-installations/codex?view=selected",
                try identity.current()?.local == true, let scan = onboardingScan {
                 let revision = identity.revision
@@ -1248,6 +1323,7 @@ import UserNotifications
             pendingCompanionItem = nil
             pendingCompanionTarget = nil
             pendingBudgetPage = false
+            companion.hideForIdentityChange()
             companion.resetIdentity()
             pets.identityChanged()
         }

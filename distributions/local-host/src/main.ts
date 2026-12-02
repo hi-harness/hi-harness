@@ -43,6 +43,23 @@ async function main(
 ) {
   const [command, directory, resources, nonce, port] = process.argv.slice(2);
   if (!directory || !resources) throw new Error('desktop_host_arguments_required');
+  if (command === 'inspect-onboarding-harnesses') {
+    const { createHarnessInstallations, probeHarnessVersion } = await import(
+      '@hh/runtime-service/harness-installations'
+    );
+    const installations = createHarnessInstallations(directory, resources);
+    const kinds = ['pi', 'openclaw', 'opencode'] as const;
+    const found = await Promise.all([
+      ...kinds.map(
+        async (kind) => [kind, Boolean(await installations.discover(kind, true))] as const,
+      ),
+      probeHarnessVersion({ command: 'claude', args: [] }).then(
+        (version) => ['claude-code', Boolean(version)] as const,
+      ),
+    ]);
+    process.stdout.write(JSON.stringify(Object.fromEntries(found)));
+    return;
+  }
   if (command === 'inspect-onboarding-codex') {
     const { createHarnessInstallations } = await import(
       '@hh/runtime-service/harness-installations'
@@ -53,7 +70,7 @@ async function main(
     const login = z
       .object({
         isolatedCodexHome: z.boolean().default(true),
-        reuseLocalCodexLogin: z.boolean().optional(),
+        reuseLocalCodexLogin: z.boolean().default(true),
         localCodexAccountKey: z.string().optional(),
       })
       .parse(JSON.parse(text ?? '{}'));
