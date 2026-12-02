@@ -275,46 +275,8 @@
   margin: 6px 12px;
 }
 
-.sidechat-list:has(.sidechat-welcome) {
+.sidechat-list:has(> .panel-empty-state) {
   display: flex;
   flex: 1;
   flex-direction: column;
-}
-.sidechat-welcome {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 20px 8px;
-  text-align: center;
-}
-.sidechat-welcome > svg {
-  width: 32px;
-  height: 32px;
-  color: var(--muted);
-}
-.sidechat-welcome h3 {
-  margin: 8px 0 4px;
-  font-size: 15px;
-  font-weight: 600;
-}
-.sidechat-welcome p {
-  max-width: 13em;
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1.55;
-  text-wrap: balance;
-}
-.sidechat-welcome button {
-  margin-top: 14px;
-  padding: 8px 16px;
-  border-radius: 999px;
-  background: var(--subtle);
-  font-size: 13px;
-  font-weight: 600;
-}
-.sidechat-welcome button:is(:hover, :focus-visible):enabled {
-  background: var(--hover);
 }
