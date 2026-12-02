@@ -4,7 +4,7 @@
 
 ## 检查安装包
 
-桌面安装包支持 Apple 芯片和 macOS 14 或更高版本。在「关于本机」确认芯片和系统版本。向发行方获取公版 DMG 和同一版本的 SHA-256 校验值。如果你使用的是源码，请参阅[从源码运行](../developers/source-dev.md)。
+桌面安装包支持 Apple 芯片和 macOS 14 或更高版本。在「关于本机」确认芯片和系统版本。前往 [GitHub Releases](https://github.com/hi-harness/hi-harness/releases) 查找 macOS 安装包，用同一版本的 SHA-256 校验值核对 DMG。如果你使用的是源码，请参阅[从源码运行](../developers/source-dev.md)。
 
 ## 打开应用
 

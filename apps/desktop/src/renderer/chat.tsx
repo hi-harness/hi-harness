@@ -2843,9 +2843,7 @@ export function ChatView({
           <RuntimeConversationModels
             key={chat?.conversationId + ':' + profileId}
             title={
-              goal
-                ? t('settings.App.goalModelTitle', { title: goal.title })
-                : t('setup.mainModel')
+              goal ? t('settings.App.goalModelTitle', { title: goal.title }) : t('setup.mainModel')
             }
             kind={selectedProfile?.kind ?? chat?.kind ?? ''}
             onModelsChanged={() => setCatalogRevision((n) => n + 1)}

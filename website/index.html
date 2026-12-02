@@ -13,7 +13,7 @@
     <link rel="stylesheet" href="/assets/home.css" />
     <link rel="stylesheet" href="/docs/controls.css" />
   </head>
-  <body id="main" data-pending-hint="{{pendingHint}}">
+  <body id="main">
     {{icons}}
     <a class="skip" href="#intro">{{skipDemo}}</a>
     <header class="masthead">
@@ -23,9 +23,8 @@
         >
         <nav class="primary-nav" aria-label="{{mainNav}}">
           <a href="#intro">{{product}}</a
-          ><button type="button" data-pending aria-describedby="nav-note">GitHub</button
-          ><a href="{{docsUrl}}">{{docs}}</a><a href="#faq">{{faq}}</a
-          ><small class="pending-note" id="nav-note" role="status"></small>
+          ><a href="https://github.com/hi-harness/hi-harness">GitHub</a
+          ><a href="{{docsUrl}}">{{docs}}</a><a href="#faq">{{faq}}</a>
         </nav>
         {{controls}}
       </div>
@@ -256,17 +255,11 @@
           <div class="download-copy">
             <h2 id="download-title">{{downloadTitle}}</h2>
             <p>{{downloadLead}}</p>
-            <button
-              class="button download-cta"
-              type="button"
-              data-pending
-              aria-describedby="download-note"
-            >
+            <a class="button download-cta" href="https://github.com/hi-harness/hi-harness/releases">
               <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg
               >{{download}}
-            </button>
-            <small>{{platform}}</small
-            ><small class="pending-note" id="download-note" role="status"></small>
+            </a>
+            <small>{{platform}}</small>
           </div>
         </div>
       </section>
@@ -282,14 +275,17 @@
       </div>
       <div class="footer-links">
         <span class="eyebrow">{{community}}</span>
-        <div class="pending-resources">
-          <button type="button" data-pending aria-describedby="resource-note">GitHub</button
-          ><button type="button" data-pending aria-describedby="resource-note">Discord</button
-          ><button type="button" data-pending aria-describedby="resource-note">X</button
-          ><button type="button" data-pending aria-describedby="resource-note">Reddit</button
-          ><a href="{{docsUrl}}">{{docs}}</a>
+        <div>
+          <a href="https://github.com/hi-harness/hi-harness">GitHub</a>
+          <a href="https://github.com/hi-harness/hi-harness/discussions/categories/q-a"
+            >{{communityQA}}</a
+          >
+          <a href="https://x.com/hi_harness">X</a>
+          <a href="https://www.youtube.com/channel/UCrzC-pmmJ6nQc5JlHmxUvPw">YouTube</a>
+          <a href="https://www.reddit.com/user/hi_harness/">Reddit</a>
+          <a href="mailto:hi.harness.official@gmail.com">{{communityEmail}}</a>
+          <a href="{{docsUrl}}">{{docs}}</a>
         </div>
-        <small class="pending-note" id="resource-note" role="status"></small>
       </div>
     </footer>
     <script id="demo-copy" type="application/json">
