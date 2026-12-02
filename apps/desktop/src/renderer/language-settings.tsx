@@ -78,7 +78,7 @@ export function LanguageSettings({ login = false, disabled = false } = {}) {
               : label
           }
           appearance="compact"
-          triggerIcon={<Icon name="globe" />}
+          triggerIcon={login ? <Icon name="globe" /> : undefined}
           hideTriggerValue={login}
           value={preferred}
           options={options}

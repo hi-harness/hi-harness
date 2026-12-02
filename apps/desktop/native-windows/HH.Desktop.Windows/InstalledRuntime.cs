@@ -94,7 +94,7 @@ internal sealed partial class InstalledRuntime : IDisposable
             "pet.chatWith" => english ? "Chat with {0}" : "和 {0} 聊聊",
             "pet.mute" => english ? "Mute for one hour" : "安静一小时",
             "pet.resume" => english ? "Resume notifications" : "恢复提醒",
-            "pet.manage" => english ? "Manage pets…" : "管理 Pet…",
+            "pet.manage" => english ? "Manage pets…" : "管理宠物…",
             "pet.preferenceSaveFailed" => english ? "Could not save the pet preference." : "无法保存桌宠偏好。",
             "tray.hidePet" => english ? "Hide desktop pet" : "隐藏桌宠",
             "tray.showPet" => english ? "Show desktop pet" : "显示桌宠",

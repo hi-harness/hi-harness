@@ -31,11 +31,11 @@ private struct PetPreference: Codable { let desiredPetId: String }
         do {
             guard let bundle else { throw PetError.unavailable }
             bundled = try PetResource.bundled(at: bundle)
-        } catch { bundled = nil; notice = DesktopLanguage.text("默认 Pet 无法加载，请重新安装客户端。", "Could not load the default pet. Reinstall hi harness.") }
+        } catch { bundled = nil; notice = DesktopLanguage.text("默认宠物无法加载，请重新安装客户端。", "Could not load the default pet. Reinstall hi harness.") }
         resource = bundled
         if let directory, FileManager.default.fileExists(atPath: directory.appendingPathComponent("selection.json").path) {
             do { desiredPetId = try JSONDecoder().decode(PetPreference.self, from: Data(contentsOf: directory.appendingPathComponent("selection.json"))).desiredPetId }
-            catch { notice = DesktopLanguage.text("无法读取 Pet 偏好；正在使用默认 Pet。", "Could not read your pet preference. The default pet is active.") }
+            catch { notice = DesktopLanguage.text("无法读取宠物偏好；正在使用默认宠物。", "Could not read your pet preference. The default pet is active.") }
         }
     }
     func start(onReady: @escaping () -> Void) {
@@ -54,7 +54,7 @@ private struct PetPreference: Codable { let desiredPetId: String }
     func identityChanged() {
         generation += 1; identity = nil; catalog = nil; decoded = [:]
         resource = bundled; revision = UUID().uuidString
-        notice = DesktopLanguage.text("正在确认当前身份可用的 Pet…", "Checking which pets are available for this account…")
+        notice = DesktopLanguage.text("正在确认当前身份可用的宠物…", "Checking which pets are available for this account…")
         onChanged?()
         Task { [weak self] in await self?.refresh() }
     }
@@ -125,13 +125,13 @@ private struct PetPreference: Codable { let desiredPetId: String }
                 cacheStartupAnimation(loaded)
             }
             decoded = [loaded.item.key: loaded]
-            notice = available == nil ? DesktopLanguage.text("所选 Pet 已不可用，暂时使用默认 Pet；原偏好已保留。", "Your selected pet is unavailable. The default pet is active and your preference is saved.") : ""
+            notice = available == nil ? DesktopLanguage.text("所选宠物已不可用，暂时使用默认宠物；原偏好已保留。", "Your selected pet is unavailable. The default pet is active and your preference is saved.") : ""
         } catch {
             guard operation == generation, refreshingIdentity == accounts?.identity.revision else { return }
             if (try? accounts?.identity.current()) == nil || (error as? BridgeError)?.code == "unauthenticated" {
                 if resource?.item.key != bundled?.item.key || catalog != nil { revision = UUID().uuidString }
-                resource = bundled; catalog = nil; notice = DesktopLanguage.text("登录后可选择 Pet。", "Sign in to choose a pet.")
-            } else { notice = DesktopLanguage.text("暂时无法确认 Pet 目录，保留当前外观。请稍后重试。", "Could not verify the pet catalog. Your current appearance is active. Try again later.") }
+                resource = bundled; catalog = nil; notice = DesktopLanguage.text("登录后可选择宠物。", "Sign in to choose a pet.")
+            } else { notice = DesktopLanguage.text("暂时无法确认宠物目录，保留当前外观。请稍后重试。", "Could not verify the pet catalog. Your current appearance is active. Try again later.") }
         }
     }
     private func cacheStartupAnimation(_ resource: PetResource) {

@@ -128,3 +128,5 @@ GET /v1/tasks/:taskId 按认证范围读取单条 Task，未找到或无权查�
 桌面自动异常使用独立的账号接口 `/v1/diagnostics/reports`。GET 返回 `{available, scope, principalId}`，桌面核对采集时的账号与 PA 后 POST 已脱敏的 JSON，正文限 5 MiB。旧队列可以附带文件或通知的已有回执。持久接收后返回 HTTP 202 和 `{reportId}`；未注册后端 hook 时 GET 返回不可用，POST 返回 404。账号归属由网关建立，客户端不可覆盖。
 
 技能路由按当前发行注册的来源 ID 校验读取、删除和同步请求。同步入口沿用 `POST /v1/skills/<来源 ID>-sync` 和桌面 `/v1/chat/skills/` 别名。无注册来源时仅接受内置和个人来源，内置技能只读。
+
+本机桌面宿主持配置凭据读取登录方式时也能取得当前未登录空间的标识。邮箱认证提交 transferGuest 表示主动转入，网关重新核实设备凭据；匿名注册、其他账号会话及公网部署均不能凭空间标识认领本机数据。

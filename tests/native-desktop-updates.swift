@@ -45,6 +45,9 @@ private final class ReleaseProtocol: URLProtocol {
         testConfig.testVersion = "0.1.7-sit.20261105.1"
         let testResult = try await DesktopReleaseChecker(config: testConfig).check()
         precondition(testResult.state == "test_build" && testResult.currentVersion == testConfig.testVersion)
+        let standalone = DesktopReleaseConfig(version: testConfig.version, build: testConfig.build, manifestURL: nil, testVersion: testConfig.testVersion)
+        let standaloneResult = try await DesktopReleaseChecker(config: standalone).check()
+        precondition(standaloneResult.state == "test_build" && standaloneResult.currentVersion == testConfig.testVersion)
         testConfig.testVersion = "0.1.9-sit.20261105.1"
         do { _ = try await DesktopReleaseChecker(config: testConfig).check(); fatalError("Expected mismatched test version rejection") }
         catch { precondition((error as? ReleaseCheckError) == .invalidConfiguration) }

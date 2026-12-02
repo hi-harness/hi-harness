@@ -229,6 +229,8 @@ export function Sidechats({
     sidechatDisplayTitle(title).toLocaleLowerCase().includes(needle);
   const sessions = workspace?.sessions.filter((session) => session.archived === showArchived) ?? [];
   const folders = workspace?.folders ?? [];
+  const emptyList =
+    !needle && !folders.length && !sessions.length && !workspace?.pendingOrigins && !error;
   const foldersById = new Map(folders.map((folder) => [folder.id, folder]));
   const visibleFolders = new Set<string>();
   for (const folder of folders)
@@ -240,6 +242,7 @@ export function Sidechats({
       for (const ancestor of folderAncestors(foldersById, session.folderId))
         visibleFolders.add(ancestor.id);
   const canDrag = !creating && !edit && !moving && !moveUnconfirmed;
+  const createDisabled = !workspace || !canDrag || Boolean(dragged);
   function finishDrag() {
     clearTimeout(dragHover.current?.timer);
     dragHover.current = undefined;
@@ -454,7 +457,7 @@ export function Sidechats({
             <span className="sidechat-drop-hint">{t('desktop.sidechats.dropAtRoot')}</span>
           )}
           <SidechatCreateMenu
-            disabled={!workspace || !canDrag || Boolean(dragged)}
+            disabled={createDisabled}
             onCreateChat={(anchor) => void createChat(anchor)}
             onCreateFolder={(anchor) =>
               setEdit({ kind: 'folder-create', id: crypto.randomUUID(), anchor })
@@ -486,12 +489,28 @@ export function Sidechats({
           <>
             {rows(sessions.filter((session) => !session.folderId && matches(session.title)))}
             {folderRows(null)}
-            {!sessions.some((session) => matches(session.title)) &&
-              !workspace.folders.some((folder) => matches(folder.name)) && (
-                <p className="sidechat-empty">
-                  {t(needle ? 'settings.App.noMatchingSessions' : 'desktop.sidechats.empty')}
-                </p>
+            {needle &&
+              !sessions.some((session) => matches(session.title)) &&
+              !visibleFolders.size && (
+                <p className="sidechat-empty">{t('settings.App.noMatchingSessions')}</p>
               )}
+            {emptyList && showArchived && (
+              <p className="sidechat-empty">{t('desktop.sidechats.emptyArchive')}</p>
+            )}
+            {emptyList && !showArchived && workspace.sources.length > 0 && (
+              <div className="sidechat-welcome">
+                <Icon name="sidechats" />
+                <h3>{t('desktop.sidechats.welcomeTitle')}</h3>
+                <p>{t('desktop.sidechats.welcomeDescription')}</p>
+                <button
+                  type="button"
+                  disabled={createDisabled}
+                  onClick={(event) => void createChat(event.currentTarget)}
+                >
+                  {t('settings.App.newSideChat')}
+                </button>
+              </div>
+            )}
             {!workspace.sources.length && (
               <p className="sidechat-empty">{t('desktop.sidechats.noRuntime')}</p>
             )}

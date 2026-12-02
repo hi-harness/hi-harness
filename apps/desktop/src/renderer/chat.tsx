@@ -14,7 +14,7 @@ import { OverlayPresence } from './overlay-presence.js';
 import { BackgroundBudgetNotice } from './background-budget.js';
 import { PluginSurface, composePluginUi } from './plugin-ui.js';
 import type { PluginUiView, ChatExtensionLabel } from '@hh/contracts';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, CSSProperties } from 'react';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel, LoadingSpinner } from './loading.js';
 import './attachments.css';
@@ -89,7 +89,7 @@ import type {
 import { createPortal } from 'react-dom';
 import { ModelPicker } from './model-picker.js';
 import type { RuntimeSelection } from './harness-settings.js';
-import { UiSelect } from './ui-select.js';
+import { RuntimeConversationModels } from './model-settings.js';
 import { SettingsDetailContext, Drawer, Icon } from './components.js';
 import { PetAvatar as Avatar, chatPetAction } from './pet-avatar.js';
 import { MessageMarkdown } from './message-markdown.js';
@@ -881,6 +881,7 @@ export function ChatView({
     [runsOpen, setRunsOpen] = useState(false),
     [stopping, setStopping] = useState(false),
     [panelTab, setPanelTab] = useState<'runs' | 'schedules' | 'archive'>('runs'),
+    [keyboardTabHint, setKeyboardTabHint] = useState(false),
     [selectedArtifact, setSelectedArtifact] = useState<ConversationArtifact>(),
     [allRuns, setAllRuns] = useState(false),
     [visibleRunCount, setVisibleRunCount] = useState(30),
@@ -901,12 +902,14 @@ export function ChatView({
   const selectedProfile = profiles.find((profile) => profile.profileId === profileId);
   const activeCatalog = catalog?.profileId === profileId ? catalog : undefined;
   const models = chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
-  const catalogSelection = chat?.model ? modelKey(chat.model) : '';
-  const listedSelection = models.some((model) => modelKey(model) === catalogSelection);
-  const unlistedCodexSelection = chat?.kind === 'codex' && !listedSelection;
-  const selectedModelKey = unlistedCodexSelection ? '' : catalogSelection;
+  const selectedModelKey = chat?.model ? modelKey(chat.model) : '';
+  const listedModel = models.find((model) => modelKey(model) === selectedModelKey);
+  const listedSelection = Boolean(listedModel);
   const canUseModel = Boolean(
-    chat?.model ? selectedModelKey || active(chat) : historyKind && historyKind !== 'pi',
+    active(chat) ||
+      (historyKind && historyKind !== 'pi' && historyKind !== 'codex' && !models.length) ||
+      (chat?.model &&
+        (listedModel ? listedModel.available !== false : !historyKind && chat.kind !== 'codex')),
   );
   const chatRef = useRef<ChatSnapshot | undefined>(initialChat);
   const selectionPending = useRef(false);
@@ -1082,6 +1085,7 @@ export function ChatView({
       setChat(next);
       if (desktopMain && runtimeSwitch)
         setProfiles([{ ...runtimeSwitch.target, availability: 'ready' }]);
+      return next;
     } catch (error) {
       if (version === viewVersion.current) {
         setError(
@@ -1136,6 +1140,19 @@ export function ChatView({
     modelSettingsContainer,
     modelSettingsRevision,
   ]);
+  useEffect(() => {
+    if (
+      !hidden &&
+      historyKind &&
+      chat &&
+      !chat.model &&
+      activeCatalog &&
+      !activeCatalog.error &&
+      activeCatalog.items.some((item) => item.available !== false)
+    ) {
+      void open(chat.profileId);
+    }
+  }, [hidden, historyKind, chat?.conversationId, chat?.model, activeCatalog]);
   function loadProfiles(profileId?: string) {
     const pending = profilesRequest.current;
     if (pending && pending.profileId === profileId) return pending.result;
@@ -2085,12 +2102,7 @@ export function ChatView({
   const modelsError = activeCatalog?.error;
   const modelPlaceholder = modelsLoading
     ? t('desktop.chat.loading')
-    : modelsError ||
-      (historyKind && historyKind !== 'pi'
-        ? t('desktop.chat.keepOriginalModel')
-        : models.length
-          ? t('desktop.chat.chooseModel')
-          : t('desktop.chat.noModels'));
+    : modelsError || (models.length ? t('desktop.chat.chooseModel') : t('desktop.chat.noModels'));
   const modelOptions = [
     ...(chat?.model && selectedModelKey && !listedSelection
       ? [
@@ -2117,15 +2129,16 @@ export function ChatView({
       disabled: model.available === false,
     })),
   ];
-  const selectModel = (key: string) => {
+  const selectModel = async (key: string) => {
     const selected = models.find((model) => modelKey(model) === key);
-    if (!selected || selected.available === false) return;
-    void open(profileId, {
+    if (!selected || selected.available === false) return false;
+    const updated = await open(profileId, {
       id: selected.id,
       ...(selected.provider ? { provider: selected.provider } : {}),
       ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
       ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
     });
+    return Boolean(updated);
   };
   const selectionLocked = switching;
   const modelAccessibleLabel = goal
@@ -2402,10 +2415,18 @@ export function ChatView({
         aria-describedby={controlPrefix + 'chat-connection-state'}
         aria-expanded={runsOpen}
         aria-controls={controlPrefix + 'execution-history'}
-        onClick={() => {
+        onClick={(event) => {
           setPetGreeting(performance.now());
           if (runsOpen) closeRuns();
-          else setRunsOpen(true);
+          else {
+            setRunsOpen(true);
+            if (event.detail === 0)
+              requestAnimationFrame(() =>
+                document
+                  .getElementById(`${controlPrefix}assistant-tab-${panelTab}`)
+                  ?.focus({ preventScroll: true }),
+              );
+          }
         }}
       >
         <span className="persona-avatar">
@@ -2453,20 +2474,41 @@ export function ChatView({
   };
   const profileContent = (
     <>
-      <div className="runs-tabs" role="tablist" aria-label={t('desktop.chat.assistantInfo')}>
+      <div
+        className="runs-tabs"
+        role="tablist"
+        aria-label={t('desktop.chat.assistantInfo')}
+        data-keyboard-hint={keyboardTabHint || undefined}
+        onFocus={(event) => setKeyboardTabHint(event.target.matches(':focus-visible'))}
+        onBlur={() => setKeyboardTabHint(false)}
+        onPointerMove={keyboardTabHint ? () => setKeyboardTabHint(false) : undefined}
+        style={
+          {
+            '--tab-count': panelTabs.length,
+            '--tab-index': panelTabs.findIndex((tab) => tab === panelTab),
+          } as CSSProperties
+        }
+      >
         {panelTabs.map((tab, index) => (
           <button
             key={tab}
             id={`${controlPrefix}assistant-tab-${tab}`}
             role="tab"
+            aria-label={t(
+              tab === 'runs'
+                ? 'desktop.chat.runHistory'
+                : tab === 'schedules'
+                  ? 'desktop.chat.scheduledTasks'
+                  : 'desktop.chat.partnerArchive',
+            )}
             aria-selected={panelTab === tab}
             aria-controls={`${controlPrefix}assistant-panel-${tab}`}
             tabIndex={panelTab === tab ? 0 : -1}
-            className={panelTab === tab ? 'active' : ''}
             onClick={() => selectPanelTab(tab)}
             onKeyDown={(event) => {
               if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
               event.preventDefault();
+              setKeyboardTabHint(true);
               const last = panelTabs.length - 1;
               const next =
                 panelTabs[
@@ -2481,15 +2523,11 @@ export function ChatView({
             }}
           >
             <Icon name={tab === 'runs' ? 'list' : tab === 'schedules' ? 'clock' : 'person'} />
-            {tab === 'runs'
-              ? t('desktop.chat.runHistory')
-              : tab === 'schedules'
-                ? t('desktop.chat.scheduledTasks')
-                : t('desktop.chat.partnerArchive')}
           </button>
         ))}
       </div>
       <div
+        key={panelTab}
         className="assistant-panel-content"
         id={`${controlPrefix}assistant-panel-${panelTab}`}
         role="tabpanel"
@@ -2784,27 +2822,30 @@ export function ChatView({
         )}
       {modelSettingsContainer &&
         createPortal(
-          <section className="conversation-settings" aria-label={t('desktop.chat.modelSettings')}>
-            <UiSelect
-              label={t('desktop.chat.model')}
-              accessibleLabel={modelAccessibleLabel}
-              placeholder={modelPlaceholder}
-              value={selectedModelKey}
-              disabled={!chat || selectionLocked || modelsLoading || !models.length}
-              onChange={selectModel}
-              options={modelOptions}
-            />
-            {error && (
-              <p className="runtime-error" role="alert">
-                {error}
-              </p>
+          <RuntimeConversationModels
+            key={chat?.conversationId + ':' + profileId}
+            title={
+              goal
+                ? t('settings.App.goalModelTitle', { title: goal.title })
+                : t('settings.App.runtimeModel')
+            }
+            description={t(
+              goal ? 'settings.App.goalModelSummary' : 'settings.App.mainModelSummary',
             )}
-            {(active(chat) || chat?.status === 'queued') && (
-              <p className="run-muted">
-                {goal ? t('desktop.chat.goalModelAppliesNext') : t('desktop.chat.modelAppliesNext')}
-              </p>
-            )}
-          </section>,
+            label={modelAccessibleLabel}
+            value={selectedModelKey}
+            options={modelOptions}
+            placeholder={modelPlaceholder}
+            busy={selectionLocked}
+            disabled={!chat || modelsLoading}
+            error={error}
+            nextRunNote={
+              active(chat) || chat?.status === 'queued'
+                ? t(goal ? 'desktop.chat.goalModelAppliesNext' : 'desktop.chat.modelAppliesNext')
+                : ''
+            }
+            onSave={selectModel}
+          />,
           modelSettingsContainer,
         )}
       <div className="chat-header-controls" ref={chatHeader}>
@@ -3414,7 +3455,7 @@ export function ChatView({
               {active(chat) && (
                 <button
                   type="button"
-                  className="send stop-execution icon-button"
+                  className="stop-execution icon-button"
                   aria-label={stopping ? t('desktop.chat.runStopping') : t('desktop.chat.stopRun')}
                   title={stopping ? t('desktop.chat.stopping') : t('desktop.chat.stopRun')}
                   disabled={stopping}
@@ -3464,7 +3505,10 @@ export function ChatView({
           id={controlPrefix + 'execution-history'}
           aria-label={t('desktop.chat.assistantPanel')}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') closeRuns();
+            if (event.key === 'Escape' && !event.defaultPrevented) {
+              event.preventDefault();
+              closeRuns();
+            }
           }}
         >
           <button

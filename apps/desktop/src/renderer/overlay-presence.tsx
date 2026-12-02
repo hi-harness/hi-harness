@@ -6,31 +6,33 @@ export const OverlayClosingContext = createContext(false);
 export function OverlayPresence({ children }: { children: ReactNode }) {
   const host = useRef<HTMLDivElement>(null);
   const previous = useRef<ReactNode>(null);
-  const [exiting, setExiting] = useState<ReactNode>(null);
-  const content = children || exiting || previous.current;
+  const [exited, setExited] = useState(false);
+  const content = children || (!exited && previous.current);
   useLayoutEffect(() => {
     if (children) {
       previous.current = children;
-      setExiting(null);
+      setExited(false);
       return;
     }
     if (!previous.current) return;
+    const finish = () => {
+      previous.current = null;
+      setExited(true);
+    };
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      finish();
+      return;
+    }
     const elements = [
       ...(host.current?.querySelectorAll<HTMLElement>(
         'dialog, [role="dialog"], .run-modal-layer, .settings-subpage, [data-overlay-surface]',
       ) ?? []),
     ];
-    setExiting(previous.current);
-    previous.current = null;
-    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      setExiting(null);
-      return;
-    }
     for (const element of elements) {
       element.dataset.overlayClosing = '';
       element.inert = true;
     }
-    const timer = window.setTimeout(() => setExiting(null), 180);
+    const timer = window.setTimeout(finish, 180);
     return () => {
       window.clearTimeout(timer);
       for (const element of elements) {

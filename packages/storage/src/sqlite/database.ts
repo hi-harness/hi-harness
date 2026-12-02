@@ -84,6 +84,9 @@ export async function openSqliteStorage(
           }
         }),
       accounts: {
+        currentGuestId: (tenantId) => run(() => accounts.currentGuestId(tenantId)),
+        claimGuest: (account, guest, registration) =>
+          run(() => accounts.claimGuest(account, guest, registration)),
         create: (account) => run(() => accounts.create(account)),
         find: (username) => run(() => accounts.find(username)),
         findExternal: (provider, subject) => run(() => accounts.findExternal(provider, subject)),

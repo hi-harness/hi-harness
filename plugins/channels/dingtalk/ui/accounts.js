@@ -14,6 +14,25 @@ export function accountsPanel(element, context) {
     button.className = className;
     return button;
   }
+  function refreshAuthorizationButton(accountId) {
+    const label = text('刷新授权', 'Refresh authorization');
+    const control = button('', () => run('refreshAccount', accountId), 'icon-button');
+    control.type = 'button';
+    control.title = label;
+    control.setAttribute('aria-label', label);
+    const ns = 'http://www.w3.org/2000/svg';
+    const icon = document.createElementNS(ns, 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(ns, 'path');
+    path.setAttribute(
+      'd',
+      'M20 7v5h-5M4 17v-5h5M5.3 8a7.5 7.5 0 0 1 12.3-2L20 9m-1.3 7a7.5 7.5 0 0 1-12.3 2L4 15',
+    );
+    icon.append(path);
+    control.append(icon);
+    return control;
+  }
   function paragraph(value) {
     const p = document.createElement('p');
     p.textContent = value;
@@ -243,11 +262,7 @@ export function accountsPanel(element, context) {
           (account.authorizationExpiresAt
             ? ' ' + new Date(account.authorizationExpiresAt).toLocaleString(context.locale)
             : ''),
-        button(
-          text('刷新授权', 'Refresh authorization'),
-          () => run('refreshAccount', account.id),
-          'channel-account-refresh',
-        ),
+        refreshAuthorizationButton(account.id),
       );
       row.append(actions, expiry);
       element.append(row);

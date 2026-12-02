@@ -63,6 +63,12 @@ export interface StoredLoginSession {
   expiresAt: string;
 }
 export interface AccountStore {
+  currentGuestId(tenantId: string): Promise<string>;
+  claimGuest(
+    account: StoredAccount,
+    guest: { tenantId: string; accountId: string },
+    registration: boolean,
+  ): Promise<StoredAccount>;
   create(account: StoredAccount): Promise<boolean>;
   find(username: string): Promise<StoredAccount | null>;
   findExternal(provider: string, subject: string): Promise<StoredAccount | null>;

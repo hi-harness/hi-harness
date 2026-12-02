@@ -9,6 +9,8 @@ import type {
 } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { UiSelect } from './ui-select.js';
+import { SettingsFormDialog } from './settings-form-dialog.js';
+import { useResultToast } from './result-toast.js';
 
 function failure(error: unknown) {
   const code = error instanceof Error ? error.message : '';
@@ -36,220 +38,308 @@ function testFailure(result: { reason?: string; httpStatus?: number }, account: 
   return t('settings.decisionSettings.theDecisionServiceIsUnavailable');
 }
 
+function providerLabel(provider: string, selected?: DesktopDecisionContribution) {
+  return provider === 'deployment'
+    ? t('settings.decisionSettings.deployment')
+    : (selected?.label ?? provider);
+}
+
 export function DecisionSettingsPanel() {
   const [saved, setSaved] = useState<DecisionModelConfiguration>();
-  const [draft, setDraft] = useState<SaveDecisionModelConfiguration>();
   const [providers, setProviders] = useState<readonly DesktopDecisionContribution[]>([]);
-  const [key, setKey] = useState('');
-  const [editingKey, setEditingKey] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [feedback, setFeedback] = useState<{
-    message: string;
-    role: 'alert' | 'status';
-  }>();
-  function load(value: DecisionModelConfiguration) {
-    setSaved(value);
-    setDraft({
-      enabled: true,
-      provider: value.provider,
-      endpoint: value.endpoint,
-      model: value.model,
-      expectedRevision: value.revision,
-    });
-    setKey('');
-    setEditingKey(false);
-  }
+  const [editing, setEditing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const { showToast, toast } = useResultToast();
+
   async function refresh() {
-    setBusy(true);
-    setFeedback(undefined);
+    setLoading(true);
+    setError('');
     try {
       const [value, items] = await Promise.all([
         client.decisionSettings(),
         client.decisionProviders(),
       ]);
       setProviders(items);
-      load(value);
-    } catch (error) {
-      setFeedback({ message: failure(error), role: 'alert' });
+      setSaved(value);
+    } catch (cause) {
+      setError(failure(cause));
     } finally {
-      setBusy(false);
+      setLoading(false);
     }
   }
   useEffect(() => {
     void refresh();
   }, []);
-  function update(value: Partial<SaveDecisionModelConfiguration>) {
-    setDraft((current) => current && { ...current, ...value });
-    setFeedback(undefined);
-  }
-  const selected = providers.find((p) => p.providerId === draft?.provider);
+
+  const selected = providers.find((p) => p.providerId === saved?.provider);
+  const deployment = saved?.provider === 'deployment';
   const account = selected?.authentication === 'account';
-  const deployment = draft?.provider === 'deployment';
-  const hasKey =
-    saved?.hasApiKey && saved.provider === draft?.provider && saved.endpoint === draft?.endpoint;
-  const useSavedKey = Boolean(hasKey && !editingKey);
+  const empty = t('settings.decisionSettings.unconfigured');
+  const inherited = t('settings.decisionSettings.deployment');
+  const title = t('settings.decisionSettings.eventDecisionModel');
+  return (
+    <section className="decision-model-settings settings-group" aria-label={title}>
+      <header className="model-settings-header">
+        <div>
+          <h2>{title}</h2>
+          <p>{t('settings.decisionSettings.decideWhetherNewMessagesNeed')}</p>
+        </div>
+        {saved && (
+          <button
+            type="button"
+            className="pill"
+            aria-haspopup="dialog"
+            disabled={loading}
+            onClick={() => setEditing(true)}
+          >
+            {t(
+              saved.enabled || saved.revision !== null
+                ? 'settings.modelSettings.edit'
+                : 'settings.decisionSettings.configure',
+            )}
+          </button>
+        )}
+      </header>
+      {error && (
+        <p role="alert" className="runtime-error">
+          {error}
+        </p>
+      )}
+      {!saved &&
+        (loading ? (
+          <LoadingLabel>{t('settings.decisionSettings.loadingDecisionSettings')}</LoadingLabel>
+        ) : (
+          <button type="button" className="pill" onClick={() => void refresh()}>
+            {t('settings.decisionSettings.reload')}
+          </button>
+        ))}
+      {saved && (
+        <dl className="model-configuration-summary">
+          <dt>{t('settings.decisionSettings.decisionService')}</dt>
+          <dd>
+            {providerLabel(saved.provider, selected)}
+            <span className="decision-state">
+              {t(
+                saved.enabled
+                  ? 'settings.decisionSettings.enabled'
+                  : saved.revision === null
+                    ? 'settings.decisionSettings.unconfigured'
+                    : 'settings.decisionSettings.disabled',
+              )}
+            </span>
+          </dd>
+          <dt>{t('settings.decisionSettings.decisionModel')}</dt>
+          <dd>
+            {saved.model ||
+              (deployment
+                ? inherited
+                : selected?.modelOptional || account
+                  ? t('settings.decisionSettings.serviceDefault')
+                  : empty)}
+          </dd>
+          <dt>{t('settings.decisionSettings.endpoint')}</dt>
+          <dd>
+            {saved.endpoint ||
+              (deployment
+                ? inherited
+                : account
+                  ? t('settings.decisionSettings.managedEndpoint')
+                  : empty)}
+          </dd>
+          <dt>{t('settings.decisionSettings.apiKey')}</dt>
+          <dd>
+            {deployment
+              ? inherited
+              : account
+                ? t('settings.decisionSettings.accountAuth')
+                : t(
+                    saved.hasApiKey
+                      ? 'settings.decisionSettings.configured'
+                      : 'settings.decisionSettings.unconfigured',
+                  )}
+          </dd>
+        </dl>
+      )}
+      {editing && saved && (
+        <DecisionSettingsEditor
+          saved={saved}
+          providers={providers}
+          onClose={(reload) => {
+            setEditing(false);
+            if (reload) void refresh();
+          }}
+          onSaved={(value) => {
+            setSaved(value);
+            setEditing(false);
+            showToast(t('settings.decisionSettings.savedTheNextEventWill'));
+          }}
+        />
+      )}
+      {toast}
+    </section>
+  );
+}
+
+function DecisionSettingsEditor({
+  saved,
+  providers,
+  onSaved,
+  onClose,
+}: {
+  saved: DecisionModelConfiguration;
+  providers: readonly DesktopDecisionContribution[];
+  onSaved(value: DecisionModelConfiguration): void;
+  onClose(reload: boolean): void;
+}) {
+  const [draft, setDraft] = useState<SaveDecisionModelConfiguration>({
+    enabled: true,
+    provider: saved.provider,
+    model: saved.model,
+    endpoint: saved.endpoint,
+    expectedRevision: saved.revision,
+  });
+  const [key, setKey] = useState('');
+  const [editingKey, setEditingKey] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [reload, setReload] = useState(false);
+  const { showToast, toast } = useResultToast();
+  const selected = providers.find((p) => p.providerId === draft.provider);
+  const account = selected?.authentication === 'account';
+  const deployment = draft.provider === 'deployment';
+  const useSavedKey =
+    saved.hasApiKey &&
+    saved.provider === draft.provider &&
+    saved.endpoint === draft.endpoint &&
+    !editingKey;
+
+  function update(value: Partial<SaveDecisionModelConfiguration>) {
+    setDraft((current) => ({ ...current, ...value }));
+    setError('');
+  }
   async function submit(test: boolean) {
-    if (!draft) return;
     if (!account && !deployment && !useSavedKey && !key.trim()) {
-      setFeedback({ role: 'alert', message: t('settings.decisionSettings.enterAnApiKey') });
+      setError(t('settings.decisionSettings.enterAnApiKey'));
       return;
     }
     setBusy(true);
-    setFeedback(undefined);
+    setError('');
     const input = {
       ...draft,
-      enabled: true,
       ...(!account && !deployment && !useSavedKey ? { apiKey: key.trim() } : {}),
     };
     try {
       if (test) {
         const result = await client.testDecisionSettings(input);
         if (result.ok)
-          setFeedback({
-            role: 'status',
-            message: t('settings.decisionSettings.connectedTheDecisionServiceReturned'),
-          });
+          showToast(t('settings.decisionSettings.connectedTheDecisionServiceReturned'));
         else {
           if (
             hasSetup(selected?.loginProviderId) &&
             (result.httpStatus === 401 || result.httpStatus === 403)
           )
             window.dispatchEvent(new Event('hh-verify-provider-session'));
-          setFeedback({ role: 'alert', message: testFailure(result, Boolean(account)) });
+          setError(testFailure(result, Boolean(account)));
         }
-      } else {
-        load(await client.saveDecisionSettings(input));
-        setFeedback({
-          role: 'status',
-          message: t('settings.decisionSettings.savedTheNextEventWill'),
-        });
-      }
-    } catch (error) {
-      setFeedback({ role: 'alert', message: failure(error) });
+      } else onSaved(await client.saveDecisionSettings(input));
+    } catch (cause) {
+      if (!test || (cause instanceof Error && cause.message === 'conflict')) setReload(true);
+      setError(failure(cause));
     } finally {
       setBusy(false);
     }
   }
   return (
-    <section
-      className="decision-model-settings"
-      aria-label={t('settings.decisionSettings.eventDecisionModel')}
+    <SettingsFormDialog
+      title={t('settings.decisionSettings.eventDecisionModel')}
+      onClose={() => onClose(reload)}
+      onSubmit={() => submit(false)}
+      submitLabel={t('desktop.action.save')}
+      busy={busy}
+      submitDisabled={!selected}
     >
-      <div className="model-settings-header">
-        <div>
-          <h2>{t('settings.decisionSettings.eventDecisionModel')}</h2>
-          <p>{t('settings.decisionSettings.decideWhetherNewMessagesNeed')}</p>
-        </div>
-      </div>
-      {!draft && feedback && (
-        <p role="alert" className="runtime-error">
-          {feedback.message}
-        </p>
-      )}
-      {!draft ? (
-        <p className="run-muted">
-          {busy ? (
-            <LoadingLabel>{t('settings.decisionSettings.loadingDecisionSettings')}</LoadingLabel>
-          ) : (
-            t('settings.decisionSettings.decisionSettingsAreUnavailable')
-          )}
-        </p>
+      <UiSelect
+        label={t('settings.decisionSettings.decisionService')}
+        value={draft.provider}
+        disabled={busy}
+        options={providers.map((p) => ({
+          value: p.providerId,
+          label: providerLabel(p.providerId, p),
+        }))}
+        onChange={(provider) => {
+          const p = providers.find((item) => item.providerId === provider)!;
+          update({ provider, endpoint: p.defaultEndpoint ?? '', model: p.defaultModel });
+          setKey('');
+          setEditingKey(false);
+        }}
+      />
+      {account ? (
+        <p>{t('settings.decisionSettings.usesTheCurrentAccountAuthorization')}</p>
+      ) : deployment ? (
+        <p>{t('settings.decisionSettings.usesDeploymentSettingsSelectAnother')}</p>
       ) : (
-        <form
-          className="model-settings-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submit(false);
+        <>
+          <label className="settings-form-field">
+            {t('settings.decisionSettings.decisionModel')}
+            <input
+              value={draft.model}
+              readOnly={draft.provider === 'openai-decisions'}
+              required={!selected?.modelOptional}
+              disabled={busy}
+              onChange={(e) => update({ model: e.target.value })}
+            />
+          </label>
+          <label className="settings-form-field">
+            {t('settings.decisionSettings.endpoint')}
+            <input
+              type="url"
+              value={draft.endpoint}
+              required
+              disabled={busy}
+              onChange={(e) => {
+                update({ endpoint: e.target.value });
+                setKey('');
+                setEditingKey(false);
+              }}
+            />
+          </label>
+          <label className="settings-form-field">
+            {t('settings.decisionSettings.apiKey')}
+            <input
+              type="password"
+              autoComplete="off"
+              value={useSavedKey ? '••••••••••••' : key}
+              required={!useSavedKey}
+              disabled={busy}
+              placeholder={t('settings.decisionSettings.enterApiKey')}
+              onFocus={(e) => {
+                if (useSavedKey) e.currentTarget.select();
+              }}
+              onChange={(e) => {
+                setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
+                setEditingKey(true);
+                setError('');
+              }}
+            />
+          </label>
+        </>
+      )}
+      <div className="decision-test">
+        <button
+          type="button"
+          className="pill"
+          disabled={busy || !selected}
+          onClick={(event) => {
+            if (event.currentTarget.form?.reportValidity()) void submit(true);
           }}
         >
-          <UiSelect
-            label={t('settings.decisionSettings.decisionService')}
-            value={draft.provider}
-            disabled={busy}
-            options={providers.map((p) => ({ value: p.providerId, label: p.label }))}
-            onChange={(provider) => {
-              const p = providers.find((item) => item.providerId === provider)!;
-              update({ provider, endpoint: p.defaultEndpoint ?? '', model: p.defaultModel });
-              setKey('');
-              setEditingKey(false);
-            }}
-          />
-          {account ? (
-            <p className="run-muted">
-              {t('settings.decisionSettings.usesTheCurrentAccountAuthorization')}
-            </p>
-          ) : deployment ? (
-            <p className="run-muted">
-              {t('settings.decisionSettings.usesDeploymentSettingsSelectAnother')}
-            </p>
-          ) : (
-            <>
-              <label>
-                {t('settings.decisionSettings.decisionModel')}
-                <input
-                  value={draft.model}
-                  readOnly={draft.provider === 'openai-decisions'}
-                  required={!selected?.modelOptional}
-                  disabled={busy}
-                  onChange={(e) => update({ model: e.target.value })}
-                />
-              </label>
-              <label>
-                {t('settings.decisionSettings.endpoint')}
-                <input
-                  type="url"
-                  value={draft.endpoint}
-                  required
-                  disabled={busy}
-                  onChange={(e) => update({ endpoint: e.target.value })}
-                />
-              </label>
-              <label>
-                API Key
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={useSavedKey ? '••••••••••••' : key}
-                  required={!useSavedKey}
-                  disabled={busy}
-                  placeholder={t('settings.decisionSettings.enterApiKey')}
-                  onFocus={(e) => {
-                    if (useSavedKey) e.currentTarget.select();
-                  }}
-                  onChange={(e) => {
-                    setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
-                    setEditingKey(true);
-                    setFeedback(undefined);
-                  }}
-                />
-              </label>
-            </>
-          )}
-          <div className="model-settings-actions">
-            <button
-              type="button"
-              className="pill"
-              disabled={busy || !selected}
-              onClick={() => void submit(true)}
-            >
-              {t('settings.decisionSettings.testConnection')}
-            </button>
-            <button type="submit" className="pill primary" disabled={busy || !selected}>
-              {busy ? (
-                <LoadingLabel>{t('settings.decisionSettings.working')}</LoadingLabel>
-              ) : (
-                t('settings.decisionSettings.saveDecisionSettings')
-              )}
-            </button>
-            {feedback && (
-              <span className="decision-action-result" role={feedback.role}>
-                {feedback.message}
-              </span>
-            )}
-          </div>
-          <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>
-        </form>
-      )}
-    </section>
+          {t('settings.decisionSettings.testConnection')}
+        </button>
+        <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {toast}
+    </SettingsFormDialog>
   );
 }

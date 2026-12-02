@@ -298,10 +298,10 @@ export function MemorySettingsPage() {
 
   return (
     <section
-      className="page memory-settings-page"
+      className="page memory-settings-page grouped-settings"
       aria-label={t('settings.memorySettings.memorySettings')}
     >
-      <section className="memory-settings">
+      <section className="memory-settings settings-group">
         <h2>{t('settings.memorySettings.memoryGeneration')}</h2>
         <div className="memory-settings-row">
           <UiSelect
@@ -568,7 +568,7 @@ function GraphSettings({
         : undefined;
 
   return (
-    <section className="memory-settings">
+    <section className="memory-settings settings-group">
       <h2>{t('settings.memorySettings.graphExtraction')}</h2>
       {graph && (
         <>

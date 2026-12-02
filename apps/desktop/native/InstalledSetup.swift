@@ -292,7 +292,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             guard let self else { throw BridgeError(code: "unavailable") }
             try await self.quitForUpdate()
         }
-        DesktopWindow.installMenu(updates: updates)
+        DesktopWindow.installMenu(updates: updates, logDirectory: runtime.directory)
     }
     func application(_ application: NSApplication, open urls: [URL]) {
         CollectorApp.petAppLink?.application(application, open: urls)
@@ -669,7 +669,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         updates.windowOpened()
         runtime.onUnexpectedExit = { [weak self] in
             guard let self, !self.quitting else { return }
-            self.present(InstalledError.message(DesktopLanguage.text("Runtime Service 已退出。请从「hi harness → 模型与连接设置」检查配置与日志后重新启动。", "The runtime service exited. Check settings and logs in hi harness → Models and Connections before restarting.")))
+            self.present(InstalledError.message(DesktopLanguage.text("本地服务已退出。请重新启动 hi harness。", "The local service exited. Restart hi harness.")))
         }
     }
     private func present(_ error: Error) { let alert = NSAlert(); alert.messageText = "hi harness"; alert.informativeText = installedRuntimeMessage(error); alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close")); alert.runModal() }

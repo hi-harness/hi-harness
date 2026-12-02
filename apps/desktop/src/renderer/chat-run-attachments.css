@@ -65,7 +65,7 @@
 }
 .chat-run-related:focus-visible,
 .chat-run-hint:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--muted);
   outline-offset: 2px;
   border-radius: 3px;
 }

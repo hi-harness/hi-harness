@@ -6,6 +6,7 @@ import { openSqliteStorage } from '../packages/storage/dist/index.js';
 test('opening a current schema supplies its missing conversation and event indexes', async (t) => {
   const dataRoot = await testDirectory('hh-indexes-');
   const initial = await openSqliteStorage({ dataRoot });
+  assert.equal(initial.schemaVersion, 35);
   await initial.runSqlite((db) =>
     db.exec('DROP INDEX records_chat_message_seq; DROP INDEX records_inbox_event'),
   );

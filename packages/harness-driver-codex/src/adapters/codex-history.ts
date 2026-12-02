@@ -102,6 +102,8 @@ export function codexHistoryProtocol(
       const result = z
         .object({
           thread: thread.extend({
+            model: z.string().nullish(),
+            modelProvider: z.string().nullish(),
             turns: z.array(
               z.object({
                 id: z.string().optional(),
@@ -157,7 +159,14 @@ export function codexHistoryProtocol(
             });
           }
         }
-      return { ...summary(result.thread), messages };
+      const { model, modelProvider } = result.thread;
+      return {
+        ...summary(result.thread),
+        ...(model
+          ? { model: { id: model, ...(modelProvider ? { provider: modelProvider } : {}) } }
+          : {}),
+        messages,
+      };
     },
   };
 }

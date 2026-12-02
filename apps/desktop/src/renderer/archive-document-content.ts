@@ -32,5 +32,5 @@ export function archiveDocumentContent(file: 'agent' | 'user', text: string, use
     .map((line) => line.trim())
     .find((line) => line && !/^#{1,6}\s/.test(line))
     ?.replace(/^(?:[-*+]|>)\s+/, '');
-  return { readable, summary, manual, managed };
+  return { readable, summary, manual, managed, preferences };
 }

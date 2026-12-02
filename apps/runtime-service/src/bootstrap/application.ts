@@ -34,7 +34,7 @@ import {
 } from '@hh/memory';
 import { createDiagnosticService } from '@hh/diagnostics';
 import { createDesktopDiagnosticReports } from './desktop-diagnostic-reports.js';
-import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
+import { localDirectoryHasEntries, readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import { assembleRuntime, runtimeToken } from './runtime.js';
 import { createRuntimeModelSettings } from '@hh/runtime';
 import { createRuntimeSecretStore, prepareIsolatedCodexLogin } from '@hh/credentials';
@@ -309,13 +309,35 @@ async function startWithProvider(
     databasePath: config.databasePath,
     exclusive: true,
   });
+  const configuredGuest =
+    !dependencies.authenticate &&
+    !config.gateway.publicUrl &&
+    config.accounts.length === 1 &&
+    config.accounts[0]?.accountId === 'local-user'
+      ? config.accounts[0]
+      : undefined;
+  async function activeLocalAccount(account: RuntimeServiceConfig['accounts'][number]) {
+    if (account.accountId !== 'local-user') return account;
+    // A claimed space stays assigned even if the Gateway is later reconfigured.
+    return { ...account, accountId: await storage.accounts.currentGuestId(account.tenantId) };
+  }
+  const activeLocalAccounts = () => Promise.all(config.accounts.map(activeLocalAccount));
   const goalTasks = createGoalTaskService(storage);
   startupPhase(dependencies, 'storage');
-  const accounts = createAccountAuthentication(storage.accounts);
+  const agents = createAgentDirectory(storage, provider);
+  const accounts = createAccountAuthentication(storage.accounts, async (owner) => {
+    const context = await agents.resolve(owner, 'default');
+    const { workspace } = await agents.getDefinition(context);
+    if (await localDirectoryHasEntries(workspace))
+      throw new ApplicationError(
+        'local_data_conflict',
+        'The email account already has workspace files',
+      );
+  });
   async function readAccount(context: AccountRequestContext): Promise<AccountView | null> {
     const registered = await accounts.account(context);
     if (registered) return registered;
-    const local = config.accounts.find(
+    const local = (await activeLocalAccounts()).find(
       (item) =>
         item.tenantId === context.scope.tenantId &&
         item.accountId === context.scope.accountId &&
@@ -344,7 +366,6 @@ async function startWithProvider(
     !dependencies.authenticate && dependencies.accountLoginProviders?.length
       ? createExternalAccountLogin(accounts, dependencies.accountLoginProviders)
       : undefined;
-  const agents = createAgentDirectory(storage, provider);
   const accountContext = (
     account: RuntimeServiceConfig['accounts'][number],
   ): AccountRequestContext => ({
@@ -356,15 +377,18 @@ async function startWithProvider(
     requestId: randomUUID(),
     traceId: randomUUID(),
   });
+  const sameToken = (a: string, b: string) =>
+    timingSafeEqual(
+      createHash('sha256').update(a).digest(),
+      createHash('sha256').update(b).digest(),
+    );
   const authenticateAccount = async (
     token: string,
   ): Promise<{ account: AccountRequestContext; providerId?: string }> => {
     if (dependencies.authenticate) return { account: await dependencies.authenticate(token) };
-    const hash = (value: string) => createHash('sha256').update(value).digest();
     let selected: RuntimeServiceConfig['accounts'][number] | undefined;
-    for (const account of config.accounts)
-      if (timingSafeEqual(hash(token), hash(account.token))) selected = account;
-    if (selected) return { account: accountContext(selected) };
+    for (const account of config.accounts) if (sameToken(token, account.token)) selected = account;
+    if (selected) return { account: accountContext(await activeLocalAccount(selected)) };
     const context = await accounts.authenticate(token);
     const account = await storage.accounts.get(context.scope.tenantId, context.scope.accountId);
     const login = dependencies.accountLoginProviders?.find(
@@ -427,7 +451,7 @@ async function startWithProvider(
   const authorizeLocal = async (context: RequestContext): Promise<void> => {
     if (
       dependencies.authenticate ||
-      (!config.accounts.some(
+      (!(await activeLocalAccounts()).some(
         (account) =>
           account.accountId === context.scope.accountId &&
           account.accountId === context.principalId &&
@@ -1003,7 +1027,7 @@ async function startWithProvider(
     }
     const pending = (async () => {
       const directory = nativeDirectory(key);
-      const account = config.accounts.find(
+      const account = (await activeLocalAccounts()).find(
         (a) =>
           a.tenantId === context.scope.tenantId &&
           a.accountId === context.scope.accountId &&
@@ -2286,6 +2310,13 @@ async function startWithProvider(
       ...(externalLogin ? { externalLogin } : {}),
       ...(!dependencies.authenticate
         ? {
+            async localGuestForToken(token) {
+              if (!configuredGuest || !sameToken(token, configuredGuest.token)) return;
+              return {
+                tenantId: configuredGuest.tenantId,
+                accountId: await storage.accounts.currentGuestId(configuredGuest.tenantId),
+              };
+            },
             accounts: {
               ...accounts,
               async account(context) {
@@ -2360,7 +2391,7 @@ async function startWithProvider(
       enterpriseContextRefresh = startLoop(
         async () => {
           for (const owner of [
-            ...config.accounts.map(accountContext),
+            ...(await activeLocalAccounts()).map(accountContext),
             ...(await accounts.list()),
           ]) {
             for (const agent of await agents.list(owner)) {
@@ -2383,7 +2414,10 @@ async function startWithProvider(
         'after-completion',
         'enterprise_context_refresh',
       );
-      for (const owner of [...config.accounts.map(accountContext), ...(await accounts.list())]) {
+      for (const owner of [
+        ...(await activeLocalAccounts()).map(accountContext),
+        ...(await accounts.list()),
+      ]) {
         for (const agent of await agents.list(owner)) {
           const context = await agents.resolve(owner, agent.agentId);
           await publishNative(context);

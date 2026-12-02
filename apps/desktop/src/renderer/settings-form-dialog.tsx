@@ -1,0 +1,109 @@
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { IconButton } from './components.js';
+import { t } from './locale.js';
+import './settings-form-dialog.css';
+
+export function SettingsFormDialog({
+  title,
+  children,
+  className,
+  leadingAction,
+  onClose,
+  onSubmit,
+  submitLabel,
+  submitDisabled = false,
+  busy = false,
+}: {
+  title: string;
+  children: ReactNode;
+  className?: string;
+  onClose(): void;
+} & (
+  | {
+      onSubmit(form: HTMLFormElement): void | Promise<void>;
+      submitLabel: string;
+      submitDisabled?: boolean;
+      busy?: boolean;
+      leadingAction?: ReactNode;
+    }
+  | {
+      onSubmit?: never;
+      submitLabel?: never;
+      submitDisabled?: never;
+      busy?: never;
+      leadingAction?: never;
+    }
+)) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    const trigger = document.activeElement;
+    element.showModal();
+    const first = element.querySelector<HTMLElement>(
+      '.settings-form-body :is(input:not([type="hidden"]), textarea, select, [role="combobox"]):not(:disabled):not([hidden])',
+    );
+    (first ?? element.querySelector('h2'))?.focus({ preventScroll: true });
+    return () => {
+      element.close();
+      // The same commit can re-enable the button that opened this form.
+      queueMicrotask(() => {
+        if (!element.open && trigger instanceof HTMLElement && trigger.isConnected)
+          trigger.focus({ preventScroll: true });
+      });
+    };
+  }, []);
+
+  return createPortal(
+    <dialog
+      ref={dialog}
+      className={['settings-form-dialog', className].filter(Boolean).join(' ')}
+      aria-labelledby={titleId}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') event.stopPropagation();
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busy) onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !busy) onClose();
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          if (onSubmit && !busy && !submitDisabled) void onSubmit(event.currentTarget);
+        }}
+      >
+        <header className="settings-form-heading">
+          <h2 id={titleId} tabIndex={-1}>
+            {title}
+          </h2>
+          <IconButton
+            icon="close"
+            label={t('settings.form.close')}
+            onClick={onClose}
+            disabled={busy}
+          />
+        </header>
+        <div className="settings-form-body">{children}</div>
+        {onSubmit && (
+          <footer className="settings-form-actions">
+            {leadingAction}
+            <button type="button" onClick={onClose} disabled={busy}>
+              {t('desktop.action.cancel')}
+            </button>
+            <button type="submit" disabled={busy || submitDisabled}>
+              {submitLabel}
+            </button>
+          </footer>
+        )}
+      </form>
+    </dialog>,
+    document.body,
+  );
+}

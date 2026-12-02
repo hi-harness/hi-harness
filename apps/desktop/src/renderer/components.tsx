@@ -12,20 +12,25 @@ const icons = {
   moon: 'M20.8 13.2A8.7 8.7 0 0 1 10.8 3.1 9 9 0 1 0 20.8 13.2Z',
   reply: 'm9 4-6 6 6 6M3 10h9a8 8 0 0 1 8 8v2',
   search: 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 5 5',
+  edit: 'm15.5 4.5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20Z',
   copy: 'M9 9h12v12H9V9ZM5 15H3V3h12v2',
   'zoom-in': 'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6M7 10h6m-3-3v6',
+  refresh: 'M20 7v5h-5M4 17v-5h5M5.3 8a7.5 7.5 0 0 1 12.3-2L20 9m-1.3 7a7.5 7.5 0 0 1-12.3 2L4 15',
   reset: 'M3 3v6h6M3 9a9 9 0 1 1 1 9',
   import: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
   export: 'M12 15V3m-5 5 5-5 5 5M4 16v5h16v-5',
   trash: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6',
   bell: 'M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4',
   chat: 'M20 11.5a8 8 0 0 1-8 8H7l-5 2 1.5-5A8 8 0 1 1 20 11.5Z',
+  sidechats:
+    'M21 9.5c0 1.4-.4 2.7-1.2 3.8L21 17l-4.1-1.3a8 8 0 0 1-3.4.8c-4.3 0-7.5-3-7.5-7s3.2-7 7.5-7 7.5 3 7.5 7ZM3.5 10a6.5 6.5 0 0 0 .7 7.6L3 21l3.8-1.2a8 8 0 0 0 7.1-.5',
   'rail-chat':
     'M21 11.5a9 8 0 0 1-9 8 10 10 0 0 1-3.5-.6L3 21l1.5-4.2A7.5 7.5 0 0 1 3 11.5a9 8 0 0 1 18 0Z',
   computer: 'M5 3h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Zm0 18h14',
   terminal:
     'M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm3 4 3 3-3 3m6 0h4',
   ideas: 'M9 19h6m-5 3h4M8 15a6 6 0 1 1 8 0c-1 1-1 2-1 3H9c0-1 0-2-1-3Z',
+  wand: 'm9 11 2-2 10 10-2 2L9 11Zm3 3 2-2M8 2v3M2 8h3m6-2 2-2M4 4l2 2m-2 7 2-2',
   'rail-ideas':
     'M8.5 16.5c0-1.4-.8-2.3-1.6-3.4a6 6 0 1 1 10.2 0c-.8 1.1-1.6 2-1.6 3.4v2a2 2 0 0 1-2 2h-3a2 2 0 0 1-2-2Zm0 .5h7m-5 3.5h3',
   memory:
@@ -56,7 +61,7 @@ const icons = {
   'arrow-down': 'M12 4v16m-6-6 6 6 6-6',
   chevron: 'm7 10 5 5 5-5',
   check: 'm5 12 4 4 10-10',
-  stop: 'M7 7h10v10H7Z',
+  stop: 'M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z',
   mic: 'M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0V5Zm-3 6v1a6 6 0 0 0 12 0v-1M12 18v4m-3 0h6',
   clock: 'M12 8v5l3 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0Z',
   calendar:
@@ -100,6 +105,26 @@ export function IconButton({
     </button>
   );
 }
+export function PageEmptyPrompt({
+  message,
+  action,
+  onAction,
+}: {
+  message: string;
+  action: string;
+  onAction: (() => void) | undefined;
+}) {
+  return (
+    <div className="page-empty-prompt">
+      <span>{message}</span>
+      <button type="button" className="page-empty-action" disabled={!onAction} onClick={onAction}>
+        {action}
+        <Icon name="chevron" />
+      </button>
+    </div>
+  );
+}
+
 export function Status({ paused = false, children }: { paused?: boolean; children: ReactNode }) {
   return (
     <span className={`tracking ${paused ? 'paused' : ''}`}>
@@ -128,9 +153,7 @@ function SettingsDetail({ title, onClose, children, className = '', actions }: D
   const back = useRef<HTMLButtonElement>(null);
   const [trigger] = useState(() => {
     const element = document.activeElement;
-    return element instanceof HTMLElement && element.closest('.settings-body, .settings-subpage')
-      ? element
-      : null;
+    return element instanceof HTMLElement && element.closest('.settings-content') ? element : null;
   });
   const host = navigation.host;
   useLayoutEffect(() => {

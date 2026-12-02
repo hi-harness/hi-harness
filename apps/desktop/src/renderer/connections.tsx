@@ -105,10 +105,12 @@ export function ConnectionsPanel({
   cache,
   authorization,
   connectorCli,
+  onboarding = false,
   session,
   plugins,
   navigate,
 }: {
+  onboarding?: boolean;
   cache: ConnectionStatusCache;
   authorization: ReturnType<typeof useChannelAuthorization>;
   connectorCli: ReturnType<typeof useConnectorCliStatus>;
@@ -117,6 +119,8 @@ export function ConnectionsPanel({
   navigate(pageId: string): void;
 }) {
   const [items, setItems] = useState(cache.items);
+  const [suggestedApps, setSuggestedApps] = useState<ChannelApplication[]>([]);
+  const [suggestionsFailed, setSuggestionsFailed] = useState(false);
   const [device, setDevice] = useState(cache.device);
   const deviceState = device?.state ?? 'unknown';
   const [selectedId, setSelectedId] = useState('');
@@ -137,6 +141,7 @@ export function ConnectionsPanel({
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
+    let failures = 0;
     async function refresh() {
       try {
         const catalog = await client.connections();
@@ -146,37 +151,49 @@ export function ConnectionsPanel({
           presentation: localizeChannelPresentation(item.presentation, desktopLanguage()),
         }));
         setItems(cache.items);
-        if (
-          installedWindows() &&
-          catalog.some((item) => item.pluginId === notificationSourcePicker()?.pluginId)
-        ) {
-          const status = JSON.parse(
-            (await windowsRequest('windowsNotificationStatus', desktopIdentity() ?? ''))!,
-          );
-          if (stopped) return;
-          cache.device = { state: status.state, selectedApplications: status.count };
-          setDevice(cache.device);
-        }
-        if (
-          nativeDesktop &&
-          catalog.some((item) => item.presentation.deviceCapability === 'system-notifications')
-        ) {
-          const status = await notificationStatus();
-          if (stopped) return;
-          cache.device = {
-            state: notificationDeviceState(status),
-            selectedApplications: status.selectedApplications,
-          };
-          setDevice(cache.device);
-        }
+        failures = 0;
         setCatalogError('');
+        try {
+          if (
+            installedWindows() &&
+            catalog.some((item) => item.pluginId === notificationSourcePicker()?.pluginId)
+          ) {
+            const status = JSON.parse(
+              (await windowsRequest('windowsNotificationStatus', desktopIdentity() ?? ''))!,
+            );
+            if (stopped) return;
+            cache.device = { state: status.state, selectedApplications: status.count };
+            setDevice(cache.device);
+          }
+          if (
+            nativeDesktop &&
+            catalog.some((item) => item.presentation.deviceCapability === 'system-notifications')
+          ) {
+            const status = await notificationStatus();
+            if (stopped) return;
+            cache.device = {
+              state: notificationDeviceState(status),
+              selectedApplications: status.selectedApplications,
+            };
+            setDevice(cache.device);
+          }
+        } catch {
+          if (!stopped) {
+            delete cache.device;
+            setDevice(undefined);
+          }
+        }
       } catch {
-        if (!stopped) setCatalogError(t('settings.connections.couldNotLoadConnectionStatus'));
+        failures++;
+        if (!stopped && (!onboarding || failures >= 2))
+          setCatalogError(t('settings.connections.couldNotLoadConnectionStatus'));
       } finally {
         if (!stopped)
           timer = setTimeout(
             () => void refresh(),
-            authorization.busyId && !authorization.authorizing ? 800 : 4000,
+            (onboarding && failures === 1) || (authorization.busyId && !authorization.authorizing)
+              ? 800
+              : 4000,
           );
       }
     }
@@ -185,7 +202,40 @@ export function ConnectionsPanel({
       stopped = true;
       clearTimeout(timer);
     };
-  }, [authorization.version, authorization.busyId, authorization.authorizing, revision, cache]);
+  }, [
+    authorization.version,
+    authorization.busyId,
+    authorization.authorizing,
+    revision,
+    cache,
+    onboarding,
+  ]);
+  useEffect(() => {
+    if (!onboarding) return;
+    let active = true;
+    let retry: ReturnType<typeof setTimeout>;
+    let failures = 0;
+    async function load() {
+      try {
+        const page = await client.channelApplications();
+        if (!active) return;
+        setSuggestionsFailed(false);
+        setSuggestedApps(
+          page.applications.filter((app) => ['dingtalk', 'feishu'].includes(app.pluginId)),
+        );
+      } catch {
+        if (!active) return;
+        failures++;
+        setSuggestionsFailed(failures >= 2);
+        retry = setTimeout(load, failures === 1 ? 800 : 4000);
+      }
+    }
+    void load();
+    return () => {
+      active = false;
+      clearTimeout(retry);
+    };
+  }, [onboarding, revision]);
   const visibleItems = items?.filter(
     (item) => nativeDesktop || Boolean(windowsHost()) || !item.presentation.nativeOnly,
   );
@@ -328,11 +378,42 @@ export function ConnectionsPanel({
   );
   const accountRows = visibleItems?.filter(
     (item) =>
+      (onboarding && (['dingtalk', 'feishu'].includes(item.pluginId) || localDevice(item))) ||
       item.state !== 'disconnected' ||
       (authorization.error && authorization.errorId === item.connectionId) ||
       item.account ||
       authorization.busyId === item.connectionId ||
       authorization.continueId === item.connectionId,
+  );
+  const accountRow = (item: ChannelConnectionView) => (
+    <SettingsListRow
+      key={item.connectionId}
+      name={
+        <>
+          {item.presentation.name}
+          {presentation &&
+            item.pluginId === presentation.channelId &&
+            connectorCli.needsAttention && (
+              <span
+                className="unread-dot connector-status-dot"
+                role="img"
+                aria-label={presentation.cliAttention(setupHost())}
+              />
+            )}
+        </>
+      }
+      logo={item.presentation.logo}
+      description={
+        onboarding ? [item.account, label(item)].filter(Boolean).join(' · ') : (item.account ?? '')
+      }
+      ready={connected(item)}
+      status={label(item)}
+      action={(!signedIn(item) || needsPermission(item)) && connectButton(item)}
+      onOpen={() => {
+        setSelectedId(item.connectionId);
+        setConfirmDisconnect(false);
+      }}
+    />
   );
   const matches = (app: ChannelApplication) =>
     visibleItems?.filter(
@@ -554,7 +635,7 @@ export function ConnectionsPanel({
     );
   }
   return (
-    <section className="page channel-page">
+    <section className="page channel-page grouped-settings">
       <SettingsListCount>
         <span className="channel-home-heading">
           {items && (
@@ -564,18 +645,21 @@ export function ConnectionsPanel({
               })}
             </span>
           )}
-          <button
-            type="button"
-            className="pill primary market-add"
-            onClick={() => setMarketOpen(true)}
-          >
-            <Icon name="plus" />
-            {t('market.browse')}
-          </button>
+          {!onboarding && (
+            <button
+              type="button"
+              className="pill primary market-add"
+              onClick={() => setMarketOpen(true)}
+            >
+              <Icon name="plus" />
+              {t('market.browse')}
+            </button>
+          )}
         </span>
       </SettingsListCount>
       {marketOpen && (
         <ApplicationPicker
+          composioOnly={onboarding}
           onClose={() => setMarketOpen(false)}
           add={addAccount}
           resume={
@@ -638,35 +722,62 @@ export function ConnectionsPanel({
           />
         )
       )}
-      <div className="channel-account-list">
-        {accountRows?.map((item) => (
+      <div className={onboarding ? 'channel-account-list' : 'settings-group connection-list'}>
+        {onboarding && accountRows?.filter(localDevice).map(accountRow)}
+        {onboarding && suggestionsFailed && !catalogError && (
+          <button className="pill" onClick={() => setRevision((n) => n + 1)}>
+            {t('market.retry')}
+          </button>
+        )}
+        {items &&
+          suggestedApps
+            .filter((app) => !matches(app).length)
+            .map((app) => {
+              const view = localizeChannelPresentation(app.presentation, desktopLanguage());
+              async function start() {
+                setBusy(true);
+                try {
+                  await addAccount(app);
+                } catch (cause) {
+                  setError(failure(cause));
+                } finally {
+                  setBusy(false);
+                }
+              }
+              return (
+                <SettingsListRow
+                  key={app.pluginId}
+                  name={view.name}
+                  logo={view.logo}
+                  description={view.description + ' · ' + t('settings.connections.disconnected')}
+                  ready={false}
+                  status=""
+                  action={
+                    <button
+                      className="channel-connect"
+                      disabled={busy || !!authorization.busyId}
+                      onClick={() => void start()}
+                    >
+                      {t('settings.connections.connect')}
+                    </button>
+                  }
+                  onOpen={() => {
+                    if (!busy && !authorization.busyId) void start();
+                  }}
+                />
+              );
+            })}
+        {accountRows?.filter((item) => !onboarding || !localDevice(item)).map(accountRow)}
+        {onboarding && (
           <SettingsListRow
-            key={item.connectionId}
-            name={
-              <>
-                {item.presentation.name}
-                {presentation &&
-                  item.pluginId === presentation.channelId &&
-                  connectorCli.needsAttention && (
-                    <span
-                      className="unread-dot connector-status-dot"
-                      role="img"
-                      aria-label={presentation.cliAttention(setupHost())}
-                    />
-                  )}
-              </>
-            }
-            logo={item.presentation.logo}
-            description={item.account ?? ''}
-            ready={connected(item)}
-            status={label(item)}
-            action={(!signedIn(item) || needsPermission(item)) && connectButton(item)}
-            onOpen={() => {
-              setSelectedId(item.connectionId);
-              setConfirmDisconnect(false);
-            }}
+            name="Composio"
+            logo="./composio.svg"
+            description={t('setup.browseComposio')}
+            status={t('market.browse')}
+            ready={false}
+            onOpen={() => setMarketOpen(true)}
           />
-        ))}
+        )}
       </div>
       <OverlayPresence>
         {selected &&

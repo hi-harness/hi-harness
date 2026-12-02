@@ -109,6 +109,7 @@ export interface ConversationService {
     profileId: string,
     model?: import('@hh/contracts').RuntimeModelSelection | null,
     permission?: import('@hh/contracts').RuntimePermission | null,
+    sidechatDefault?: import('@hh/contracts').RuntimeModelSelection,
   ): Promise<void>;
   /** Compatibility entry: creates the main conversation only when absent; never a second one. */
   create(

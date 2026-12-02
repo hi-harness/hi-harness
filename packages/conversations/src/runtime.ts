@@ -1659,6 +1659,46 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       // 监控通知失败不能改变已经保存的选择。
     }
   }
+  async function initialHistoryModel(context: RequestContext, conversation: ConversationView) {
+    const profileId = conversation.runtimeProfileId!;
+    const last = (await sessionHistory(context, conversation.conversationId)).at(-1);
+    let original = last?.model;
+    if (conversation.historySession) {
+      const { nativeSessionId, nativeSessionVersion } = last ?? conversation.historySession;
+      const page = await options.runtimes.readHistorySession(context, profileId, nativeSessionId);
+      if (
+        page.session.nativeSessionId !== nativeSessionId ||
+        (nativeSessionVersion && page.session.nativeSessionVersion !== nativeSessionVersion)
+      )
+        throw new ApplicationError('conflict', 'Native session identity changed');
+      original = page.model ?? original;
+    }
+    if (original) {
+      const prior = original;
+      const match = (await chat.models(context, profileId)).find(
+        (candidate) =>
+          candidate.available !== false &&
+          candidate.id === prior.id &&
+          (candidate.provider === prior.provider ||
+            (candidate.source === 'native' &&
+              profile(context, profileId).kind === 'codex' &&
+              !candidate.provider &&
+              prior.provider === 'openai')) &&
+          (!prior.configurationId || candidate.configurationId === prior.configurationId) &&
+          (!prior.accountProviderId || candidate.accountProviderId === prior.accountProviderId),
+      );
+      if (match) {
+        const { id, provider, accountProviderId, configurationId } = match;
+        return {
+          id,
+          ...(provider && { provider }),
+          ...(accountProviderId && { accountProviderId }),
+          ...(configurationId && { configurationId }),
+        };
+      }
+    }
+    return options.defaultModel?.(context, profileId);
+  }
   async function choose(
     context: RequestContext,
     id: string,
@@ -1676,6 +1716,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       throw new ApplicationError('invalid_request', 'Pi supports ask or full permission');
     const previous = await conversations.get(context, id);
     let resolvedModel = model;
+    const sidechatDefault =
+      previous.purpose === 'history' &&
+      !previous.runtimeModel &&
+      model === undefined &&
+      permission === undefined
+        ? await initialHistoryModel(context, previous)
+        : undefined;
     if (
       previous.purpose !== 'history' &&
       model === undefined &&
@@ -1717,10 +1764,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       profileId,
       resolvedModel,
       ['codex', 'pi'].includes(selectedProfile.kind) ? permission : null,
+      sidechatDefault,
     );
     if (previous.purpose === 'history') return (await snapshot(context, id))!;
     reportRuntimeSelection(context, profileId);
-    if (selectedProfile.kind === 'pi' && !effectiveModel) return (await snapshot(context, id))!;
+    if (
+      (selectedProfile.kind === 'pi' && !effectiveModel) ||
+      (selectedProfile.kind === 'codex' && model === null)
+    )
+      return (await snapshot(context, id))!;
     await conversations.resume(context);
     const selected = await conversations.get(context, id);
     const current = live.get(identity(context, id));
@@ -1896,7 +1948,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           );
         const model = available ? current : await options.defaultModel?.(context, profileId);
         if (model)
-          await conversations.selectProfile(context, draft.conversationId, profileId, model);
+          await conversations.selectProfile(
+            context,
+            draft.conversationId,
+            profileId,
+            undefined,
+            undefined,
+            model,
+          );
       }
       return (await snapshot(context, draft.conversationId))!;
     },

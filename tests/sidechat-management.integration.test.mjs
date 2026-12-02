@@ -14,7 +14,7 @@ const owner = {
   requestId: 'test',
   traceId: 'test',
 };
-async function fixture(t) {
+async function fixture(t, { models, readHistorySession, defaultModel } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'hh-sidechats-'));
   const storage = await openSqliteStorage({ dataRoot: root });
   const profiles = ['codex', 'pi'].map((kind) => ({
@@ -28,8 +28,10 @@ async function fixture(t) {
     list: () => profiles,
     historySources: () => profiles.map(({ profileId, kind }) => ({ profileId, kind })),
     listHistorySessions: async () => assert.fail('Must not enumerate native history'),
-    readHistorySession: async () =>
-      assert.fail('Listing hi harness chats must not read transcripts'),
+    ...(models && { models }),
+    readHistorySession:
+      readHistorySession ??
+      (async () => assert.fail('Listing hi harness chats must not read transcripts')),
     async workspace(_context, profileId) {
       assert.equal(profileId, 'codex');
       return {
@@ -41,10 +43,8 @@ async function fixture(t) {
       };
     },
   };
-  let bundle = createRuntimeConversationService({
-    storage,
-    runtimes,
-  });
+  const options = { storage, runtimes, defaultModel };
+  let bundle = createRuntimeConversationService(options);
   t.after(async () => {
     await bundle.close();
     await storage.close();
@@ -59,10 +59,7 @@ async function fixture(t) {
     },
     async restart() {
       await bundle.close();
-      bundle = createRuntimeConversationService({
-        storage,
-        runtimes,
-      });
+      bundle = createRuntimeConversationService(options);
     },
   };
 }
@@ -135,4 +132,65 @@ test('Gateway exposes only hi harness sidechat management, validates commands, a
     });
     assert.equal(response.status, 404, path);
   }
+});
+
+test('restoring an unconfigured sidechat commits its native model or the available default without replacing an explicit choice', async (t) => {
+  const profileId = 'codex';
+  const defaultModel = { id: 'default-model' };
+  const other = { id: 'same-id', provider: 'hh-account', accountProviderId: 'account' };
+  const available = [defaultModel, { id: 'same-id' }, other].map((model) => ({
+    ...model,
+    name: model.id,
+    source: model.provider ? 'custom' : 'native',
+  }));
+  let readModel = { id: 'same-id', provider: 'openai' };
+  let loadDefault = async () => defaultModel;
+  const f = await fixture(t, {
+    models: async () => available,
+    defaultModel: () => loadDefault(),
+    readHistorySession: async (_context, _profile, id) => ({
+      session: { nativeSessionId: id, nativeSessionVersion: id, title: 'history' },
+      model: readModel,
+      messages: [],
+    }),
+  });
+  const bind = async (nativeSessionId) =>
+    (
+      await f.bundle.conversations.bindConversation(owner, {
+        nativeSessionId,
+        nativeSessionVersion: nativeSessionId,
+        profileId,
+        title: 'history',
+      })
+    ).conversationId;
+  const choose = (id, model) => f.bundle.chat.selectRuntime(owner, id, { profileId, model });
+  const id = await bind('native-a');
+  assert.deepEqual((await choose(id)).model, { id: 'same-id' });
+  readModel = { id: 'same-id', provider: 'hh-account' };
+  assert.deepEqual((await choose(await bind('native-b'))).model, other);
+  readModel = { id: 'gone' };
+  assert.deepEqual((await choose(await bind('native-c'))).model, defaultModel);
+  assert.deepEqual((await choose(id, other)).model, other);
+  await f.restart();
+  assert.deepEqual((await choose(id)).model, other);
+  const draft = await f.bundle.chat.createHistoryDraft(owner, profileId, 'empty-draft');
+  const pendingDefault = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  loadDefault = () => {
+    started.resolve();
+    return pendingDefault.promise;
+  };
+  const automatic = choose(draft.conversationId);
+  await started.promise;
+  await choose(draft.conversationId, other);
+  pendingDefault.resolve(defaultModel);
+  assert.deepEqual((await automatic).model, other);
+  loadDefault = async () => {
+    throw Error('catalog offline');
+  };
+  const empty = await bind('native-d');
+  await assert.rejects(choose(empty), /catalog offline/);
+  assert.equal((await f.bundle.chat.get(owner, empty)).model, undefined);
+  loadDefault = async () => undefined;
+  assert.equal((await choose(empty)).model, undefined);
 });

@@ -296,6 +296,7 @@ export interface DriverPort {
     nativeId: string,
     cursor?: string,
   ): Promise<{
+    model?: ModelSelection;
     session: {
       nativeSessionId: string;
       nativeSessionVersion: string;

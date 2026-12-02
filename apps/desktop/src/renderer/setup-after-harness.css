@@ -1,0 +1,259 @@
+.setup-brand-mark {
+  display: block;
+  width: 120px;
+  height: auto;
+  overflow: hidden;
+}
+.onboarding .setup-progress {
+  width: 100%;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: clamp(3px, 0.6vw, 8px);
+  justify-content: space-between;
+  font-size: clamp(10px, 1.1vw, 12px);
+}
+.onboarding .setup-progress i {
+  min-width: 0;
+  flex: 1 1 4px;
+  max-width: 14px;
+}
+.setup-progress span,
+.setup-progress button {
+  white-space: nowrap;
+}
+.setup-progress button {
+  color: inherit;
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.setup-followup-content .auth-title {
+  margin-bottom: 16px;
+}
+.setup-suite .settings-list-entry {
+  min-height: 52px;
+}
+.setup-suite .channel-home-heading {
+  margin-bottom: 6px;
+}
+.setup-permission {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.setup-permission > div {
+  flex: 1;
+}
+.setup-permission p {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+.setup-permission small {
+  color: var(--muted);
+}
+.setup-permission small::before {
+  content: '';
+  display: inline-block;
+  inline-size: 9px;
+  block-size: 9px;
+  margin-inline-end: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.setup-permission small[data-state='on']::before {
+  background: #18834b;
+}
+.setup-permission small[data-state='off']::before {
+  background: #c53c3c;
+}
+.setup-followup-scroll {
+  overflow-y: auto;
+  min-height: 0;
+  overscroll-behavior: contain;
+  padding: 2px;
+}
+.setup-suite {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--white);
+  padding: 16px 20px;
+  margin-bottom: 12px;
+}
+.setup-suite h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.setup-suite p,
+.setup-suite label {
+  font-size: 13px;
+  line-height: 1.55;
+}
+.setup-suite select {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px;
+  border-radius: 8px;
+}
+.setup-suite .channel-page {
+  padding: 0;
+  min-height: 0;
+}
+html:has(.onboarding .setup-progress) {
+  color-scheme: light;
+  background:
+    radial-gradient(
+      ellipse min(36vw, 360px) min(39vh, 300px) at calc(50% - min(9vw, 100px)) 40%,
+      #eaf3fc,
+      transparent 100%
+    ),
+    radial-gradient(
+      ellipse min(38vw, 390px) min(40vh, 320px) at calc(50% + min(9vw, 100px)) 51%,
+      #fff1e4,
+      transparent 100%
+    ),
+    var(--app);
+}
+.onboarding:has(.setup-progress) {
+  position: relative;
+}
+.onboarding:has(.setup-progress) .login-language-settings {
+  position: absolute;
+  top: 20px;
+  right: clamp(12px, 4vw, 56px);
+}
+.onboarding .onboarding-panel:has(> .setup-progress) {
+  align-self: stretch;
+  padding-block: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  min-height: 0;
+}
+.onboarding .setup-progress {
+  flex-shrink: 0;
+  min-height: 22px;
+  margin-bottom: clamp(18px, 3vh, 30px);
+}
+.onboarding .setup-followup-scroll {
+  flex: 0 1 auto;
+}
+
+/* Keep navigation outside the scrolling list on every setup screen. */
+.onboarding .setup-nav-actions,
+.onboarding .setup-followup-content footer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(112px, 44%) minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 0;
+  flex: none;
+}
+.onboarding .setup-nav-actions > :first-child {
+  grid-column: 1;
+  justify-self: start;
+}
+.onboarding .setup-nav-actions > .primary,
+.onboarding .setup-followup-content footer > .primary {
+  grid-column: 2;
+  grid-row: 1;
+  width: 100%;
+  margin: 0;
+}
+.onboarding .setup-nav-actions > :last-child,
+.onboarding .setup-followup-content footer > .account-link {
+  grid-column: 3;
+  grid-row: 1;
+  justify-self: end;
+}
+.onboarding .setup-nav-actions .primary,
+.onboarding .setup-followup-content footer .primary,
+.onboarding .login-form .auth-submit {
+  min-height: 42px;
+  color: white;
+  background: var(--blue);
+  border-radius: 24px;
+}
+.onboarding .setup-nav-actions .primary:disabled,
+.onboarding .setup-followup-content footer .primary:disabled,
+.onboarding .login-form .auth-submit:disabled {
+  background: var(--hover);
+  color: var(--muted);
+}
+.setup-permission {
+  gap: 10px;
+}
+.permission-icon {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--blue);
+  border-radius: 8px;
+  background: var(--blue-soft);
+}
+.permission-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.setup-permission > small {
+  font-size: 11px;
+  white-space: nowrap;
+  color: var(--request-muted);
+}
+.setup-permission .pill {
+  flex: none;
+  font-size: 12px;
+  background: var(--subtle);
+  padding: 6px 10px;
+}
+.setup-suite .channel-account-list:not(:empty) {
+  border: 0;
+  border-radius: 0;
+}
+.setup-suite .channel-account-list .settings-list-entry {
+  padding-inline: 0;
+}
+.setup-suite .channel-account-list .settings-list-row {
+  min-height: 52px;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.setup-suite .channel-account-list .channel-logo {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+.setup-suite .channel-account-list .channel-logo img {
+  width: 24px;
+  height: 24px;
+}
+.setup-market .detail-panel {
+  background: var(--white);
+}
+.setup-market .detail-head > span {
+  font-size: 20px;
+  font-weight: 650;
+}
+.setup-market-logo {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+}
+.setup-market .market-heading {
+  justify-content: flex-start;
+  gap: 12px;
+}
+.setup-market .market-search {
+  flex: 1;
+}
+
+.setup-suite > .decision-model-settings {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}

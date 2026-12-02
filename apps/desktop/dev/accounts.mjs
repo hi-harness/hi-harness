@@ -398,7 +398,7 @@ export function desktopAccounts(
         }
         const action = path.slice('/hh-account/'.length);
         if (action === 'providers' && request.method === 'GET') {
-          send(200, await upstream(null, '/v1/auth/providers'));
+          send(200, await upstream(initial, '/v1/auth/providers'));
           return;
         }
         if (action === 'session' && request.method === 'GET') {
@@ -464,7 +464,12 @@ export function desktopAccounts(
           }
           nextIdentity = { token: login.token, agentId: login.agent.agentId, local: false };
         } else if (action === 'login' || action === 'register') {
-          const login = await upstream(null, '/v1/auth/' + action, 'POST', body);
+          const login = await upstream(
+            typeof body?.transferGuest === 'string' ? initial : null,
+            '/v1/auth/' + action,
+            'POST',
+            body,
+          );
           nextIdentity = { token: login.token, agentId: login.agent.agentId, local: false };
         } else if (action === 'changePassword') {
           thisIdentity();
