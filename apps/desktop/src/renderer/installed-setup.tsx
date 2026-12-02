@@ -41,7 +41,7 @@ interface Settings {
 }
 interface SetupState {
   accountStatus: DesktopAccountStatus;
-  providers: { items: AccountLoginProvider[] };
+  providers: { items: AccountLoginProvider[]; transferGuest?: string };
   settings: Settings;
   defaults: Decision;
   decisionProviders: DesktopDecisionContribution[];
@@ -125,6 +125,7 @@ export function InstalledSetupView() {
     window.addEventListener('hh-codex-cli-progress', onProgress);
     return () => window.removeEventListener('hh-codex-cli-progress', onProgress);
   }, []);
+  const transferGuest = state?.providers.transferGuest ?? loginOptions?.providers.transferGuest;
   const loginProviders =
     state?.providers.items ??
     (loginOptions && !loginOptions.accountStatus.session
@@ -286,6 +287,7 @@ export function InstalledSetupView() {
           tools={<LanguageSettings login disabled={signingIn || Boolean(busy)} />}
         >
           <AccountForm
+            transferGuest={transferGuest}
             providers={loginProviders ?? []}
             onBusyChange={setSigningIn}
             onExternalLogin={(providerId) => signIn('externalLogin', { providerId })}
@@ -381,6 +383,12 @@ export function InstalledSetupView() {
             )
           ) : (
             <LocalNameForm
+              transferGuest={transferGuest}
+              submitEmail={
+                loginProviders.some((provider) => provider.exclusive)
+                  ? undefined
+                  : ({ action, input }) => signIn(action, input)
+              }
               onBusyChange={setSigningIn}
               submit={(displayName) => signIn('local', { displayName })}
             />

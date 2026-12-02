@@ -27,7 +27,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
     }
     func perform(_ input: [String: Any]) async throws -> Any {
         guard let action = input["action"] as? String else { throw BridgeError(code: "invalid_request") }
-        if action == "providers" { return try await request("/v1/auth/providers", anonymous: true) }
+        if action == "providers" { return try await request("/v1/auth/providers", credential: identity.local) }
         let current = try identity.current()
         if action == "session" {
             guard let current else { return ["session": NSNull(), "revision": NSNull()] }
@@ -57,11 +57,13 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         case "login", "register":
             guard let username = body["username"] as? String, let password = body["password"] as? String else { throw BridgeError(code: "invalid_request") }
             var credentials: [String: Any] = ["username": username, "password": password]
+            let transfer = body["transferGuest"] as? String
+            credentials["transferGuest"] = transfer
             if action == "register" {
                 credentials["displayName"] = body["displayName"]
                 credentials["agentName"] = body["agentName"]
             }
-            guard let result = try await request("/v1/auth/\(action)", post: true, body: credentials, anonymous: true) as? [String: Any],
+            guard let result = try await request("/v1/auth/\(action)", post: true, body: credentials, credential: transfer == nil ? nil : identity.local, anonymous: transfer == nil) as? [String: Any],
                   let token = result["token"] as? String, let agent = result["agent"] as? [String: Any], let agentId = agent["agentId"] as? String else { throw BridgeError(code: "invalid_response") }
             selected = DesktopCredential(token: token, agentId: agentId, local: false)
         case "externalLogin":
@@ -169,7 +171,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         guard (200..<300).contains(response.statusCode) else {
             if let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
                 let code = value["error"] as? String ?? (value["error"] as? [String: Any])?["code"] as? String
-                if let code, ["unauthenticated", "unauthorized", "forbidden", "invalid_request", "conflict", "codex_thread_busy", "sidechat_running", "unavailable", "unknown_outcome", "not_implemented", "cursor_expired", "rate_limited", "not_found", "too_large"].contains(code) { throw BridgeError(code: code) }
+                if let code, ["unauthenticated", "unauthorized", "forbidden", "invalid_request", "conflict", "local_data_conflict", "codex_thread_busy", "sidechat_running", "unavailable", "unknown_outcome", "not_implemented", "cursor_expired", "rate_limited", "not_found", "too_large"].contains(code) { throw BridgeError(code: code) }
             }
             throw BridgeError(code: "gateway_http_\(response.statusCode)")
         }

@@ -39,7 +39,7 @@ test(
     const storage = await openSqliteStorage({ dataRoot: join(directory, 'data') });
     await storage.runSqlite((db) =>
       db.exec(`
-    DROP INDEX records_followup_conversation; DROP INDEX records_followup_status; DROP INDEX records_inbox_target_time; DROP INDEX records_inbox_event; DROP INDEX records_delivery_target;
+    DROP TABLE local_guest_spaces; DROP INDEX records_followup_conversation; DROP INDEX records_followup_status; DROP INDEX records_inbox_target_time; DROP INDEX records_inbox_event; DROP INDEX records_delivery_target;
     DROP TABLE account_avatars; DROP TABLE prompt_capture_enabled; DROP TABLE prompt_captures;
     DELETE FROM schema_migrations WHERE version > 30; PRAGMA user_version=30;
   `),

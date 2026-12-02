@@ -60,6 +60,7 @@ async function changeIdentity(
 }
 
 function SignInPage() {
+  const [transferGuest, setTransferGuest] = useState<string>();
   const [providers, setProviders] = useState<AccountLoginProvider[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -67,7 +68,10 @@ function SignInPage() {
     let active = true;
     void accountRequest('providers')
       .then((value) => {
-        if (active) setProviders(value.items);
+        if (active) {
+          setProviders(value.items);
+          setTransferGuest(value.transferGuest);
+        }
       })
       .catch((failure) => {
         if (active) {
@@ -83,11 +87,18 @@ function SignInPage() {
   const form =
     desktopBridge() && !presentation ? (
       <LocalNameForm
+        transferGuest={transferGuest}
+        submitEmail={
+          providers.some((provider) => provider.exclusive)
+            ? undefined
+            : ({ action, input }) => changeIdentity(action, input)
+        }
         submit={(displayName) => changeIdentity('local', { displayName })}
         onBusyChange={setBusy}
       />
     ) : (
       <AccountForm
+        transferGuest={transferGuest}
         providers={providers}
         onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
         onBusyChange={setBusy}

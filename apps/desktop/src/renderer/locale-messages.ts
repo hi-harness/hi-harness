@@ -1374,6 +1374,11 @@ export const zhCN = {
   'settings.accountForm.emailOrUsername': '邮箱或用户名',
   'settings.accountForm.yourNickname': '你的昵称',
   'settings.accountForm.defaultNickname': '主人',
+  'settings.accountForm.transferGuest': '将本机未登录数据转入此邮箱',
+  'settings.accountForm.transferHelp': '仅限本机尚无数据的邮箱。转入后，未登录模式将从空白开始。',
+  'settings.accountForm.transferConflict':
+    '无法转入：邮箱已有本机数据，或未登录空间已变更。取消勾选可继续登录。',
+  'settings.accountForm.continueLocally': '使用本机称呼继续',
   'settings.accountForm.whatShouldWeCallYou': '希望怎么称呼你',
   'settings.accountForm.password': '密码',
   'settings.accountForm.atLeast10Characters': '至少 10 位字符',
@@ -4176,6 +4181,12 @@ export const en = {
   'settings.accountForm.emailOrUsername': 'Email or username',
   'settings.accountForm.yourNickname': 'Your nickname',
   'settings.accountForm.defaultNickname': 'Owner',
+  'settings.accountForm.transferGuest': 'Move guest data on this device to this email account',
+  'settings.accountForm.transferHelp':
+    'Only available for accounts without local data. Guest mode starts fresh after the transfer.',
+  'settings.accountForm.transferConflict':
+    'Transfer unavailable. The email account has local data or the guest space changed. Uncheck the option to continue.',
+  'settings.accountForm.continueLocally': 'Continue with a local nickname',
   'settings.accountForm.whatShouldWeCallYou': 'What should we call you?',
   'settings.accountForm.password': 'Password',
   'settings.accountForm.atLeast10Characters': 'At least 10 characters',
