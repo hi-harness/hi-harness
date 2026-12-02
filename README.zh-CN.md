@@ -41,7 +41,7 @@ hi harness 为现有 Harness 提供了这些能力。你无需更换熟悉的工
 
 小嗨（hi bot）是 hi harness 的桌面伙伴。无需时刻打开对话窗口，你也能了解工作进展、接收重要提醒，并随时参与决策。
 
-https://github.com/user-attachments/assets/e35cefe3-14a4-4793-8b88-4965ceabc7c4
+https://github.com/user-attachments/assets/8b33a90d-f2cd-44fe-af43-394365571d1f
 
 [体验官网互动演示 →](https://hi-harness.xiaohongshu.com/?page=zh%2Fdemo%2Findex.html)
 
