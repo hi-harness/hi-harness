@@ -60,7 +60,7 @@ async function waitReady(harness: Harness, child: ChildProcess, token: string) {
     ? { authorization: 'Basic ' + Buffer.from('opencode:' + token).toString('base64') }
     : {};
   // A cold gateway loads its native plugins before accepting sessions.
-  const expires = Date.now() + 180_000;
+  const expires = Date.now() + (openCode ? 65_000 : 300_000);
   while (Date.now() < expires) {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null)
       throw new Error('harness_start_failed');
