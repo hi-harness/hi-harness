@@ -768,6 +768,9 @@ export const zhCN = {
   'settings.harnessSettings.foundAUsableCli': '已检测到可用的 CLI。',
   'settings.harnessSettings.installACompatibleCliThen':
     '未检测到可用的 CLI。请先安装，再点击连接。',
+  'settings.harnessSettings.installFailed': '安装未完成，请重试。',
+  'settings.harnessSettings.downloadAndInstall': '下载安装',
+  'settings.harnessSettings.downloadingAndInstalling': '正在下载安装…',
   'settings.harnessSettings.installing': '安装中…',
   'settings.harnessSettings.installCli': '安装',
   'settings.harnessSettings.installCodex': '安装 Codex',
@@ -3491,6 +3494,9 @@ export const en = {
   'settings.harnessSettings.foundAUsableCli': 'Found a usable CLI.',
   'settings.harnessSettings.installACompatibleCliThen':
     'Install a compatible CLI, then select Connect.',
+  'settings.harnessSettings.installFailed': 'Installation did not finish. Try again.',
+  'settings.harnessSettings.downloadAndInstall': 'Download and install',
+  'settings.harnessSettings.downloadingAndInstalling': 'Downloading and installing…',
   'settings.harnessSettings.installing': 'Installing…',
   'settings.harnessSettings.installCli': 'Install',
   'settings.harnessSettings.installCodex': 'Install Codex',

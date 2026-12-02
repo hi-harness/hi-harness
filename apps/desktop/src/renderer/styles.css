@@ -8733,3 +8733,50 @@ dialog > .result-toast-region {
   margin-top: 4px;
   color: var(--auth-muted);
 }
+
+.harness-setup-progress {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.harness-setup-progress li {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.harness-setup-progress li[aria-current] {
+  color: var(--blue);
+  font-weight: 600;
+}
+.harness-step-track {
+  display: block;
+  height: 3px;
+  margin-bottom: 6px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--line);
+}
+[data-state='done'] > .harness-step-track,
+[data-state='active'] > .harness-step-track::after {
+  background: var(--blue);
+}
+[data-state='active'] > .harness-step-track::after {
+  content: '';
+  display: block;
+  width: 36%;
+  height: 100%;
+  animation: harness-download 1.8s ease-in-out infinite alternate;
+}
+@keyframes harness-download {
+  to {
+    transform: translateX(178%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-state='active'] > .harness-step-track::after {
+    animation: none;
+  }
+}
