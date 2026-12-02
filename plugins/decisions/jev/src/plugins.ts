@@ -12,6 +12,20 @@ const schema = z.strictObject({
     .refine((value) => value.trim().length > 0)
     .optional(),
 });
+function ollamaUrl(endpoint: string, path: string): URL {
+  const url = new URL(endpoint);
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash
+  )
+    throw new Error('Invalid Ollama service address');
+  url.pathname = url.pathname.replace(/\/+$/, '') + '/' + path;
+  return url;
+}
+
 function parseConfig(value: unknown) {
   const parsed = schema.safeParse(value);
   if (!parsed.success)
@@ -54,6 +68,42 @@ export const decisionPlugins: readonly DecisionProviderPlugin[] = [
       modelOptional: true,
     },
     create: (config) => createJevDecisionProvider(schema.parse(config)),
+  },
+  {
+    manifest: {
+      id: 'ollama',
+      name: 'Ollama',
+      kind: 'decision',
+      version: '0.0.0',
+      contractVersion: 1,
+      implementation: 'implemented',
+    },
+    desktop: {
+      label: 'Ollama',
+      description: 'Ollama System One',
+      authentication: 'none',
+      defaultEndpoint: 'http://127.0.0.1:11434',
+      defaultModel: '',
+    },
+    parseConfig,
+    async listModels(endpoint) {
+      const response = await fetch(ollamaUrl(endpoint, 'api/tags'), {
+        signal: AbortSignal.timeout(8000),
+        redirect: 'error',
+      });
+      if (!response.ok) throw new Error('Ollama model discovery failed');
+      const catalog = z
+        .object({ models: z.array(z.object({ name: z.string().min(1).max(256) })) })
+        .parse(await response.json());
+      return [...new Set(catalog.models.map((model) => model.name))];
+    },
+    create(config) {
+      const settings = schema.extend({ model: z.string().trim().min(1) }).parse(config);
+      return createJevDecisionProvider({
+        ...settings,
+        endpoint: ollamaUrl(settings.endpoint, 'v1/systemone').href,
+      });
+    },
   },
   {
     manifest: {

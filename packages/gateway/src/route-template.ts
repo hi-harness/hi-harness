@@ -90,6 +90,7 @@ const routes: Record<string, readonly string[]> = {
     '/v1/history-sessions/create',
     '/v1/decision-settings',
     '/v1/decision-settings/test',
+    '/v1/decision-settings/ollama-models',
     '/v1/diagnostics/export',
     '/v1/goals',
     '/v1/model-configurations',
