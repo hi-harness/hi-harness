@@ -32,7 +32,10 @@ export interface DesktopGoals {
 export interface GatewayServices {
   harnessInstallations?: {
     canManage(context: RequestContext, bearer: string): Promise<boolean>;
-    codexStatus(context: RequestContext): Promise<import('@hh/contracts').CodexInstallationStatus>;
+    codexStatus(
+      context: RequestContext,
+      selectedOnly?: boolean,
+    ): Promise<import('@hh/contracts').CodexInstallationStatus>;
     configureCodex(action: 'select' | 'update', value: string): Promise<void>;
     status(): Promise<Partial<Record<'pi' | 'codex' | 'openclaw' | 'opencode', boolean>>>;
     install(kind: 'pi' | 'codex' | 'openclaw' | 'opencode'): Promise<{ version: string }>;

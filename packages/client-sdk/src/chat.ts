@@ -312,15 +312,17 @@ export function createChatClient(transport: ChatTransport) {
       request<{ profileId: string; kind: import('@hh/contracts').RuntimeKind }[]>(
         '/v1/chat/history-sources',
       ),
-    profiles: (kind?: RuntimeKind, desktopMain?: boolean, profileId?: string) => {
+    profiles: (kind?: RuntimeKind, desktopMain?: boolean | 'selection', profileId?: string) => {
       const query = new URLSearchParams();
       if (kind) query.set('kind', kind);
-      if (desktopMain) query.set('view', 'main');
+      if (desktopMain) query.set('view', desktopMain === 'selection' ? 'selection' : 'main');
       if (profileId) query.set('profileId', profileId);
       return request<ChatProfile[]>('/v1/runtime-profiles' + (query.size ? '?' + query : ''));
     },
-    codexInstallation: () =>
-      request<import('@hh/contracts').CodexInstallationStatus>('/v1/harness-installations/codex'),
+    codexInstallation: (selectedOnly = false) =>
+      request<import('@hh/contracts').CodexInstallationStatus>(
+        '/v1/harness-installations/codex' + (selectedOnly ? '?view=selected' : ''),
+      ),
     selectCodexEntry: (path: string) =>
       request<void>('/v1/harness-installations/codex/select', 'POST', { value: path }),
     updateCodex: (version: string) =>

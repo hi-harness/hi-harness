@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react';
 import { desktopBridge, windowsRequest } from './desktop-bridge.js';
 import type { AgentView } from '@hh/contracts';
 import { en, zhCN, type MessageKey } from './locale-messages.js';
@@ -16,7 +17,16 @@ const overrides: Partial<Record<DesktopLanguage, Partial<Record<MessageKey, stri
 const messages = { 'zh-CN': { ...zhCN, ...overrides['zh-CN'] }, en: { ...en, ...overrides.en } };
 let initialized = false;
 let activeLanguage: DesktopLanguage = 'zh-CN';
-let savedLanguage: DesktopLanguage = activeLanguage;
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+export function useDesktopLanguage() {
+  return useSyncExternalStore(subscribe, desktopLanguage);
+}
 
 export function isDesktopLanguage(value: unknown): value is DesktopLanguage {
   return value === 'zh-CN' || value === 'en';
@@ -33,7 +43,11 @@ export function initializeLanguage() {
       console.warn('Could not read desktop language preference', error);
     }
   }
-  activeLanguage = savedLanguage = isDesktopLanguage(value) ? value : 'zh-CN';
+  activeLanguage = isDesktopLanguage(value)
+    ? value
+    : /^zh(?:[-_]|$)/i.test(window.navigator?.language ?? '')
+      ? 'zh-CN'
+      : 'en';
   document.documentElement.lang = activeLanguage;
 }
 
@@ -45,7 +59,7 @@ export function desktopLanguage(): DesktopLanguage {
 }
 export function preferredDesktopLanguage(): DesktopLanguage {
   desktopLanguage();
-  return savedLanguage;
+  return activeLanguage;
 }
 
 export async function saveDesktopLanguage(language: DesktopLanguage) {
@@ -57,7 +71,10 @@ export async function saveDesktopLanguage(language: DesktopLanguage) {
   } else {
     window.localStorage.setItem(preferenceKey, language);
   }
-  savedLanguage = language;
+  activeLanguage = language;
+  window.__hhDesktopLanguage = language;
+  document.documentElement.lang = language;
+  for (const listener of listeners) listener();
 }
 
 export function t(key: MessageKey, values: Readonly<Record<string, string | number>> = {}) {

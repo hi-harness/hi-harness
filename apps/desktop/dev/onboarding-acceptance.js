@@ -61,6 +61,8 @@ window.webkit = {
     hh: {
       postMessage: async ({ method, action, kind }) => {
         if (method === 'installedSetup') {
+          if (action === 'firstRunSettings')
+            return { settings, defaults: settings.decision, decisionProviders };
           if (action === 'inspect')
             return {
               accountStatus: { ...status, session: loggedIn ? session : null },

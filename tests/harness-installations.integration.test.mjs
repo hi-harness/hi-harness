@@ -98,3 +98,19 @@ test('a failed bundled installation preserves the old CLI and a later corrected 
     await readFile(join(source, 'codex-package.json'), 'utf8'),
   );
 });
+
+test('Codex reuses a verified CLI across managers and discovers a replacement when it disappears', async (t) => {
+  const dir = await temporary(t);
+  const cache = join(dir, 'harnesses', 'codex-entry.json');
+  await mkdir(join(dir, 'harnesses'));
+  const previous = await writeCodexBinaries(join(dir, 'first', 'bin'), '0.1.0');
+  const replacement = await writeCodexBinaries(join(dir, 'second', 'bin'), '0.2.0');
+  await writeFile(cache, JSON.stringify({ lastVerified: previous, fallback: replacement }));
+  assert.equal((await createHarnessInstallations(dir, dir).discover('codex')).command, previous);
+  await rm(previous);
+  const manager = createHarnessInstallations(dir, dir);
+  const [a, b] = await Promise.all([manager.discover('codex'), manager.discover('codex')]);
+  assert.deepEqual(a, b);
+  assert.equal(a.command, replacement);
+  assert.equal(JSON.parse(await readFile(cache, 'utf8')).lastVerified, replacement);
+});

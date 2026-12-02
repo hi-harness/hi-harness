@@ -17,7 +17,7 @@ struct DesktopLaunchSettings: Decodable {
 }
 struct DesktopDefaults: Decodable { let decision: InstalledSettings.Decision }
 struct CodexRestoreResult: Decodable { let restored: Int?; let remaining: Int? }
-private struct CodexRestoreResponse: Decodable { let codexRestore: CodexRestoreResult? }
+private struct CodexRestoreResponse: Decodable { let codexRestore: CodexRestoreResult?; let settingsMs: Int? }
 struct RuntimeReady: Decodable {
     let nonce: String; let config: CollectorConfig; let warnings: [String]?
     let canApplyCodex: Bool?; let workerPid: Int?
@@ -97,7 +97,7 @@ enum InstalledError: LocalizedError {
         return data
     }
     func codexStatus() async throws -> RuntimeCodexStatus {
-        try JSONDecoder().decode(RuntimeCodexStatus.self, from: await codexRequest())
+        try JSONDecoder().decode(RuntimeCodexStatus.self, from: await codexRequest("?view=selected"))
     }
     func runningCodexReady() async throws -> Bool { try await codexStatus().issue == nil }
     func runningCodexHealth() async throws -> Bool { try await codexStatus().cliAvailability == "available" }
@@ -230,12 +230,41 @@ enum InstalledError: LocalizedError {
         let data = try await host("codex-archive-confirm", input: JSONEncoder().encode(ids), timeoutSeconds: 120)
         return try JSONDecoder().decode(CodexArchiveResult.self, from: data)
     }
+    func markSetup(_ phase: String, milliseconds: Int? = nil) {
+        let stamp = ISO8601DateFormatter()
+        stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var fields: [String: Any] = ["event": "desktop.setup_handoff", "phase": phase]
+        if let milliseconds { fields["ms"] = milliseconds }
+        guard let json = try? JSONSerialization.data(withJSONObject: fields),
+              let line = String(data: json, encoding: .utf8) else { return }
+        try? RuntimeLog.appendToExisting(Data("[\(stamp.string(from: Date()))][INFO][desktop][\(line)]\n".utf8), directory: directory)
+    }
+    func promoteSetupWorker() async throws -> CollectorConfig {
+        guard let before = runningRuntime(), let pid = before.workerPid else { throw HarnessSetupError(code: "runtime_unavailable") }
+        markSetup("promotion_requested")
+        try await writeCommand(Data("{\"kind\":\"finish_first_setup\"}\n".utf8))
+        let limit = ContinuousClock.now + .seconds(90)
+        while ContinuousClock.now < limit {
+            guard child?.isRunning == true else { throw HarnessSetupError(code: "runtime_unavailable") }
+            if let next = runningRuntime(), let replacement = next.workerPid, replacement != pid {
+                try CollectorApp.validate(next.config)
+                warnings = next.warnings ?? []
+                markSetup("normal_worker_ready")
+                return next.config
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        throw HarnessSetupError(code: "runtime_ready_timeout")
+    }
     func save(_ settings: InstalledSettings, token: String, completeFirstRun: Bool = false) async throws -> CodexRestoreResult? {
         var value: [String: Any] = ["settings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings))]
         if !token.isEmpty { value["token"] = token }
         if completeFirstRun { value["completeFirstRun"] = true }
+        if completeFirstRun { markSetup("configure_started") }
         let data = try await host("configure", input: JSONSerialization.data(withJSONObject: value), timeoutSeconds: 120)
-        return try JSONDecoder().decode(CodexRestoreResponse.self, from: data).codexRestore
+        let result = try JSONDecoder().decode(CodexRestoreResponse.self, from: data)
+        if completeFirstRun { markSetup("configure_finished", milliseconds: result.settingsMs) }
+        return result.codexRestore
     }
     func setCodexIsolation(_ enabled: Bool) async throws -> CodexRestoreResult? {
         let data = try await host("set-codex-isolation", input: JSONEncoder().encode(enabled), timeoutSeconds: 120)

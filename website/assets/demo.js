@@ -105,7 +105,7 @@
     const by = element('div', 'desk-by');
     if (person === 'pet') {
       const img = element('img');
-      img.src = '/assets/xiaohai-avatar.webp';
+      img.src = '/assets/hi-avatar.webp';
       img.alt = '';
       by.append(img);
       by.title = engine.runtime + ' / ' + engine.model;

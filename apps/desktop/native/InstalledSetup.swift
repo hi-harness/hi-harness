@@ -31,6 +31,7 @@ private struct InstalledSetupSave: Decodable {
     private let location: DesktopLocation
     private var web: WKWebView!
     private var inspection: Task<[String: Any], Error>?
+    var transferredWindow = false
     private var busy = false
 
     init(runtime: BundledRuntime, settings: InstalledSettings, defaultDecision: InstalledSettings.Decision, settingsOnly: Bool, config: CollectorConfig, onSave: @escaping () async throws -> Void) throws {
@@ -70,8 +71,8 @@ private struct InstalledSetupSave: Decodable {
         }
     }
     func windowWillClose(_ notification: Notification) { accounts.cancelLogin(); runtime.cancelLogin() }
-    func close() { web.configuration.userContentController.removeScriptMessageHandler(forName: "hh", contentWorld: .page); window.close() }
-    func hide() { window.orderOut(nil) }
+    func close() { web.configuration.userContentController.removeScriptMessageHandler(forName: "hh", contentWorld: .page); if !transferredWindow { window.close() } }
+    func hide() { if !transferredWindow { window.orderOut(nil) } }
     func notifyLanguageRestartFailed() {
         web.evaluateJavaScript("window.dispatchEvent(new Event('hh-language-restart-failed'))", completionHandler: nil)
     }
@@ -89,6 +90,15 @@ private struct InstalledSetupSave: Decodable {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, location.allows(message.frameInfo.request.url),
               let body = message.body as? [String: Any] else { replyHandler(nil, "invalid_request"); return }
+        if !settingsOnly, body["method"] as? String == "desktopStatus" {
+            replyHandler(["notificationDatabase": notificationAccessStatus()], nil)
+            return
+        }
+        if !settingsOnly, body["method"] as? String == "openPermissions" {
+            let opened = NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+            replyHandler(nil, opened ? nil : "unavailable")
+            return
+        }
         if body["method"] as? String == "launchContentReady" {
             let show = onLaunchContentReady
             onLaunchContentReady = nil
@@ -101,6 +111,7 @@ private struct InstalledSetupSave: Decodable {
                 replyHandler(nil, "invalid_request"); return
             }
             language.save()
+            window.title = settingsOnly ? DesktopLanguage.text("hi harness · 执行器设置", "hi harness · Runtime settings") : DesktopLanguage.text("欢迎使用 hi harness", "Welcome to hi harness")
             replyHandler(NSNull(), nil)
             return
         }
@@ -159,6 +170,11 @@ private struct InstalledSetupSave: Decodable {
         return result
     }
     private func perform(_ action: String, _ body: [String: Any]) async throws -> Any {
+        if action == "firstRunSettings", !settingsOnly {
+            return ["settings": try JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)),
+                    "decisionProviders": try runtime.decisionProviders(),
+                    "defaults": try JSONSerialization.jsonObject(with: JSONEncoder().encode(defaultDecision))]
+        }
         if action == "inspect" { return try await inspectCodex() }
         if action == "loginOptions", !settingsOnly {
             let status = try await account(["action": "session"])
@@ -196,6 +212,7 @@ private struct InstalledSetupSave: Decodable {
             guard let input = body["input"] else { throw BridgeError(code: "invalid_request") }
             let value = try JSONDecoder().decode(InstalledSetupSave.self, from: JSONSerialization.data(withJSONObject: input))
             if !settingsOnly {
+                runtime.markSetup("save_entered")
                 _ = try await account(["action": "session"])
                 guard try accounts.identity.current() != nil else { throw BridgeError(code: "unauthenticated") }
                 if runtime.usesManagedCodex {
@@ -501,7 +518,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         setup?.close()
         guard let config else { throw InstalledError.message(DesktopLanguage.text("请先启动本地账号服务。", "Start the local account service first.")) }
         setup = try InstalledSetup(runtime: runtime, settings: settings, defaultDecision: try runtime.decisionDefaults(), settingsOnly: settingsOnly, config: config) { [weak self] in
-            try await self?.startDesktop()
+            try await self?.startDesktop(fromSetup: !settingsOnly)
         }
         if startupPanel != nil {
             setup?.onLaunchContentReady = { [weak self] in self?.revealStartupWindow($0) }
@@ -525,15 +542,27 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         catch { throw BridgeError(code: "codex_isolation_restart_failed") }
         showCodexRestoreResult(restore)
     }
-    private func startDesktop(initialPage: String = "chat") async throws {
+    private func startDesktop(initialPage: String = "chat", fromSetup: Bool = false) async throws {
         desktop?.onFirstDesktopPaint = nil
         await desktop?.stopCollector()
-        try await runtime.stop()
+        if !fromSetup { try await runtime.stop() }
         let config: CollectorConfig
         var startupWarnings: [String] = []
         guard !quitting else { return }
-        do { config = try await runtime.start() }
+        do {
+            if fromSetup {
+                do { config = try await runtime.promoteSetupWorker() }
+                catch {
+                    guard !quitting else { return }
+                    try await runtime.stop()
+                    config = try await runtime.start()
+                }
+            }
+            else { config = try await runtime.start() }
+        }
         catch {
+            guard !quitting else { return }
+            try await runtime.stop()
             // A broken execution/model configuration must not lock users out of their account and history.
             // The failed owned service has already stopped; setup starts neither a model nor a task.
             config = try await runtime.start(setup: true)
@@ -580,7 +609,13 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         if startupPanel != nil {
             window.onLaunchContentReady = { [weak self] in self?.revealStartupWindow($0) }
         }
-        window.show()
+        if fromSetup, let source = setup {
+            let reveal = window.onLaunchContentReady
+            window.onLaunchContentReady = { visible in source.close(); reveal?(visible) }
+            source.transferredWindow = true
+            window.show(reusing: source.window)
+            self.setup = nil
+        } else { window.show() }
         previous?.close()
         updates.windowOpened()
         runtime.onUnexpectedExit = { [weak self] in

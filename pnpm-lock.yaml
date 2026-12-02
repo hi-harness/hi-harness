@@ -101,9 +101,9 @@ importers:
       '@hh/pet-fox-homie':
         specifier: workspace:*
         version: link:../../plugins/pets/fox-homie
-      '@hh/pet-xiaohai':
+      '@hh/pet-hi':
         specifier: workspace:*
-        version: link:../../plugins/pets/xiaohai
+        version: link:../../plugins/pets/hi
 
   apps/desktop:
     dependencies:
@@ -1064,7 +1064,7 @@ importers:
   plugins/pets/blue-cat: {}
   plugins/pets/classic: {}
   plugins/pets/fox-homie: {}
-  plugins/pets/xiaohai: {}
+  plugins/pets/hi: {}
   plugins/decisions/openai:
     dependencies:
       "@hh/contracts":

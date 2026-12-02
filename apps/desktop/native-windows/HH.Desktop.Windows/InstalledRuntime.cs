@@ -58,7 +58,9 @@ internal sealed partial class InstalledRuntime : IDisposable
         Data = data;
         Log = log;
         var preference = Path.Combine(Data, "desktop-language");
-        Language = File.Exists(preference) && File.ReadAllText(preference) == "en" ? "en" : "zh-CN";
+        var savedLanguage = File.Exists(preference) ? File.ReadAllText(preference) : null;
+        Language = savedLanguage is "zh-CN" or "en" ? savedLanguage :
+            System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "zh-CN" : "en";
         Http = new HttpClient(new SocketsHttpHandler {
             ConnectCallback = Connect, UseProxy = false, AllowAutoRedirect = false, UseCookies = false
         }) { BaseAddress = Backend, Timeout = TimeSpan.FromMinutes(10) };
