@@ -51,7 +51,7 @@ function managedEntry(kind: Exclude<InstallKind, 'codex'>, root: string): Entry 
     return direct(join(root, 'node_modules', 'opencode-ai', 'bin', 'opencode.exe'));
   const modules = join(root, 'node_modules');
   return {
-    command: join(modules, 'node', 'bin', windows ? 'node.exe' : 'node'),
+    command: join(root, 'runtime', 'node_modules', 'node', 'bin', windows ? 'node.exe' : 'node'),
     args: [join(modules, 'openclaw', 'openclaw.mjs')],
   };
 }
@@ -118,8 +118,8 @@ async function installPackage(kind: Exclude<InstallKind, 'codex'>, stage: string
   );
   await exec(systemTool('tar'), ['-xf', archive, '-C', scratch], { windowsHide: true });
   const npm = join(scratch, 'package/bin/npm-cli.js');
-  async function installWith(node: string, packages: string[]) {
-    await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', stage, ...packages], {
+  async function installWith(node: string, prefix: string, packages: string[]) {
+    await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages], {
       cwd: scratch,
       env: { ...process.env, PATH: dirname(node) + delimiter + (process.env.PATH ?? '') },
       timeout: 900000,
@@ -128,10 +128,13 @@ async function installPackage(kind: Exclude<InstallKind, 'codex'>, stage: string
     });
   }
   if (kind === 'opencode')
-    await installWith(process.execPath, ['opencode-ai@' + versions.opencode]);
+    await installWith(process.execPath, stage, ['opencode-ai@' + versions.opencode]);
   else {
-    await installWith(process.execPath, ['node@24.22.1']);
-    await installWith(managedEntry('openclaw', stage).command, ['openclaw@' + versions.openclaw]);
+    // npm can replace binaries in its target tree during lifecycle scripts. Keep Node outside it.
+    await installWith(process.execPath, join(stage, 'runtime'), ['node@24.22.1']);
+    await installWith(managedEntry('openclaw', stage).command, stage, [
+      'openclaw@' + versions.openclaw,
+    ]);
   }
 }
 

@@ -4,20 +4,7 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { Harness } from '@hh/harness-adapter';
 import { PiDriver } from '@hh/harness-driver-pi';
-import { fileURLToPath } from 'node:url';
-const cli = process.env.HH_TEST_PI_COMMAND
-  ? { command: process.env.HH_TEST_PI_COMMAND }
-  : {
-      command: process.execPath,
-      commandArgs: [
-        fileURLToPath(
-          new URL(
-            '../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js',
-            import.meta.url,
-          ),
-        ),
-      ],
-    };
+import { piCli as cli } from '../../../tests/fixtures/pi-cli.mjs';
 
 test('Pi prepares Bash environment after approval, for each command, and releases it once', async (t) => {
   const requests = [];

@@ -1,3 +1,4 @@
+import { piInstallations } from './fixtures/pi-cli.mjs';
 import assert from 'node:assert/strict';
 import { appendFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -200,6 +201,7 @@ test(
     };
     storage = await openSqliteStorage({ dataRoot: root });
     assembled = await assembleRuntime(storage, owner, runtimeFile, {
+      harnessInstallations: piInstallations,
       storage,
       sharedProfiles: true,
       backgroundSubagentRecovery: true,
