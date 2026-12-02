@@ -1,3 +1,4 @@
+import { zhCN } from './locale-messages.js';
 import { ConnectionDialog as Drawer } from './connection-dialog.js';
 export { useChannelAuthorization } from './channel-authorization.js';
 import { connectionFailure as failure, useChannelAuthorization } from './channel-authorization.js';
@@ -452,7 +453,9 @@ export function ConnectionsPanel({
       description={
         onboarding
           ? [
-              localDevice(item) && item.account === '这台 Mac' ? t('setup.thisMac') : item.account,
+              localDevice(item) && item.account === zhCN['setup.thisMac']
+                ? t('setup.thisMac')
+                : item.account,
               label(item),
             ]
               .filter(Boolean)
