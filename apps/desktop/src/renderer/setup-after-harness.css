@@ -315,3 +315,17 @@ html:has(.onboarding .setup-progress) {
   width: 13px;
   height: 13px;
 }
+
+.setup-main-picker {
+  display: grid;
+  gap: 10px;
+}
+.setup-main-picker > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 15px;
+}
+.setup-main-picker > .account-link {
+  justify-self: start;
+}

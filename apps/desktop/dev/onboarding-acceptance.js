@@ -146,6 +146,14 @@ client.models = async () => [
     available: true,
     isDefault: true,
   },
+  {
+    provider: 'fixture',
+    id: 'demo-fast',
+    name: '快速演示模型',
+    vendor: '演示供应商',
+    source: 'native',
+    available: true,
+  },
 ];
 let decisionSettings = {
   ...settings.decision,

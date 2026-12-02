@@ -1,4 +1,4 @@
-import { SetupModelCard } from './setup-model-card.js';
+import { SetupModelCheck } from './setup-model-card.js';
 import { Icon } from './components.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { desktopIdentity } from './account-client.js';
@@ -212,40 +212,59 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
   return (
     <>
       <div className="setup-followup-scroll setup-models-scroll">
-        <SetupModelCard
-          title={t('setup.mainModel')}
-          provider={
-            chosen?.vendor ||
-            chosen?.sourceName ||
-            chosen?.catalogSource?.label ||
-            chosen?.provider ||
-            (kind === 'codex' ? 'OpenAI' : undefined)
-          }
-          model={chosen?.name}
-          ready={Boolean(chosen && !error)}
-          onClick={() => setEditingMain(true)}
-        />
+        <section className="setup-suite setup-main-picker">
+          <header>
+            <strong>{t('setup.mainModel')}</strong>
+            <SetupModelCheck ready={Boolean(chosen && !error)} />
+          </header>
+          {catalog?.models.length ? (
+            <UiSelect
+              label={t('setup.mainModel')}
+              appearance="compact"
+              value={choice}
+              disabled={busy}
+              onChange={setChoice}
+              options={catalog.models.map((m) => ({
+                value: modelKey(m),
+                label: [
+                  m.vendor ||
+                    m.sourceName ||
+                    m.catalogSource?.label ||
+                    m.provider ||
+                    (kind === 'codex' ? 'OpenAI' : ''),
+                  m.name,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              }))}
+            />
+          ) : (
+            <p role="status">
+              {error || t(catalog ? 'desktop.chat.noModels' : 'desktop.chat.loading')}
+            </p>
+          )}
+          {error && catalog?.models.length ? <p role="alert">{error}</p> : null}
+          {(error || catalog?.models.length === 0) && (
+            <button className="account-link" onClick={() => retry((n) => n + 1)}>
+              {t('settings.onboarding.checkAgain')}
+            </button>
+          )}
+          {(kind === 'codex' || kind === 'pi') && (
+            <button
+              type="button"
+              className="account-link"
+              aria-haspopup="dialog"
+              onClick={() => setEditingMain(true)}
+            >
+              {t('settings.modelSettings.customModels')}
+            </button>
+          )}
+        </section>
         {editingMain && (
-          <SettingsFormDialog title={t('setup.mainModel')} onClose={() => setEditingMain(false)}>
-            {catalog?.models.length ? (
-              <UiSelect
-                label={t('setup.modelFor', { profile: catalog.profileId })}
-                value={choice}
-                disabled={busy}
-                onChange={setChoice}
-                options={catalog.models.map((m) => ({ value: modelKey(m), label: m.name }))}
-              />
-            ) : (
-              <p role="status">
-                {error || t(catalog ? 'desktop.chat.noModels' : 'desktop.chat.loading')}
-              </p>
-            )}
-            {error && catalog?.models.length ? <p role="alert">{error}</p> : null}
-            {(error || catalog?.models.length === 0) && (
-              <button className="account-link" onClick={() => retry((n) => n + 1)}>
-                {t('settings.onboarding.checkAgain')}
-              </button>
-            )}
+          <SettingsFormDialog
+            title={t('settings.modelSettings.customModels')}
+            onClose={() => setEditingMain(false)}
+          >
             {(kind === 'codex' || kind === 'pi') && (
               <div className="setup-custom-models">
                 <ModelSettingsPanel

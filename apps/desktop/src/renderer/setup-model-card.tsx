@@ -15,7 +15,6 @@ export function SetupModelCard({
   onClick(): void;
 }) {
   const en = desktopLanguage() === 'en';
-  const state = ready ? (en ? 'Ready' : '已就绪') : en ? 'Not ready' : '未就绪';
   return (
     <button
       type="button"
@@ -24,12 +23,20 @@ export function SetupModelCard({
       onClick={onClick}
     >
       <strong>{title}</strong>
-      <span className="setup-model-check" data-ready={ready} aria-label={state} title={state}>
-        {ready ? <Icon name="check" /> : '!'}
-      </span>
+      <SetupModelCheck ready={ready} />
       <span className="setup-model-caption">
         {[provider, model].filter(Boolean).join(' · ') || (en ? 'Not configured' : '未配置')}
       </span>
     </button>
+  );
+}
+
+export function SetupModelCheck({ ready }: { ready: boolean }) {
+  const en = desktopLanguage() === 'en';
+  const state = ready ? (en ? 'Ready' : '已就绪') : en ? 'Not ready' : '未就绪';
+  return (
+    <span className="setup-model-check" data-ready={ready} aria-label={state} title={state}>
+      {ready ? <Icon name="check" /> : '!'}
+    </span>
   );
 }
