@@ -856,7 +856,7 @@ export const zhCN = {
   'settings.decisionSettings.serviceDefault': '服务默认模型',
   'settings.decisionSettings.reload': '重新加载',
   'settings.decisionSettings.decideWhetherNewMessagesNeed':
-    '判断新消息应立即处理、等待后续信息，还是仅记录。',
+    '收到新消息时，帮你判断哪些要马上处理，哪些可以再等等，哪些只需记下来。',
   'settings.decisionSettings.loadingDecisionSettings': '正在读取判断配置…',
   'settings.decisionSettings.decisionSettingsAreUnavailable': '判断配置尚未加载。',
   'settings.decisionSettings.working': '处理中…',
