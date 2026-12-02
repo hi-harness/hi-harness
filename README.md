@@ -1,6 +1,6 @@
 <p align="right"><strong>English</strong> · <a href="README.zh-CN.md">简体中文</a></p>
 
-<h1 align="center"><img src="website/assets/brand.png" width="54" height="54" align="absmiddle" alt=""> hi harness</h1>
+<p align="center"><img src="docs/assets/readme/brand.svg" width="326" alt="hi harness"></p>
 
 <p align="center"><strong>Turn the Harness you already use into a proactive personal assistant.</strong></p>
 
