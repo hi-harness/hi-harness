@@ -65,6 +65,18 @@ function configureRuntimeProfile(
     (!profile.scope?.agentId || (configured.kind === 'openclaw' && !configured.options.agentId))
   )
     throw new Error(configured.kind + '_agent_binding_required');
+  async function entry(
+    kind: 'pi' | 'codex',
+    native: { command?: string; commandArgs?: readonly string[] },
+  ) {
+    if (!options.harnessInstallations || (native.command && native.command !== kind)) return {};
+    const selected = await options.harnessInstallations.discover(kind);
+    if (!selected) throw new Error('harness_cli_missing');
+    return {
+      command: selected.command,
+      commandArgs: [...selected.args, ...(native.commandArgs ?? [])],
+    };
+  }
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   return {
     ...base,
@@ -83,9 +95,10 @@ function configureRuntimeProfile(
             id: 'codex:' + profile.profileId,
             label: 'Codex',
             iconUrl: '/source-codex.png',
-            open: () =>
+            open: async () =>
               createHarness('codex', {
                 ...referenceCodexOptions(configured),
+                ...(await entry('codex', referenceCodexOptions(configured))),
                 preserveNativeSession: true,
                 excludeHistory: isHhHistory,
               }),
@@ -104,7 +117,13 @@ function configureRuntimeProfile(
         ? { resourceEndpoint: new URL(configured.options.baseUrl).href }
         : {}),
     ...(configured.kind === 'codex'
-      ? { nativeInference: createNativeInference(configured.options, options.completeInference) }
+      ? {
+          nativeInference: createNativeInference(
+            configured.options,
+            options.completeInference,
+            () => entry('codex', configured.options),
+          ),
+        }
       : {}),
     ...(configured.kind === 'codex'
       ? { artifactRoot: configured.options.cwd }
@@ -212,6 +231,7 @@ function configureRuntimeProfile(
           recordStartup?.({ phase: 'spawn_requested' });
           harness = createHarness('codex', {
             ...native,
+            ...(await entry('codex', native)),
             ...(onConnectionLost ? { onConnectionLost } : {}),
             ...(onConnectionRestored ? { onConnectionRestored } : {}),
             ...(startup ? { reconnectOnDisconnect: true } : {}),
@@ -257,6 +277,7 @@ function configureRuntimeProfile(
         else if (config.kind === 'pi')
           harness = createHarness('pi', {
             ...config.options,
+            ...(await entry('pi', config.options)),
             ...(options.shellEnvironment
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
               : {}),

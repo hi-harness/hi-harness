@@ -6,6 +6,20 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { Harness } from '@hh/harness-adapter';
 import { PiDriver } from '@hh/harness-driver-pi';
+import { fileURLToPath } from 'node:url';
+const cli = process.env.HH_TEST_PI_COMMAND
+  ? { command: process.env.HH_TEST_PI_COMMAND }
+  : {
+      command: process.execPath,
+      commandArgs: [
+        fileURLToPath(
+          new URL(
+            '../node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js',
+            import.meta.url,
+          ),
+        ),
+      ],
+    };
 test('Pi passes exact host context and tools, and blocks an unapproved file write', async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'hh-pi-test-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
@@ -66,7 +80,7 @@ test('Pi passes exact host context and tools, and blocks an unapproved file writ
     protocol: 'chat-completions',
     baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
   };
-  const sdk = new Harness(new PiDriver({ cwd, customModels: [model] }));
+  const sdk = new Harness(new PiDriver({ ...cli, cwd, customModels: [model] }));
   t.after(() => sdk.dispose());
   let toolCalls = 0;
   sdk.mount({
@@ -166,7 +180,7 @@ test('Pi native history persists run identities and resumes through a fresh SDK 
     protocol: 'chat-completions',
     baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
   };
-  let driver = new PiDriver({ cwd, sessionDir, customModels: [model] });
+  let driver = new PiDriver({ ...cli, cwd, sessionDir, customModels: [model] });
   let sdk = new Harness(driver);
   t.after(async () => {
     await sdk.dispose();
@@ -197,7 +211,7 @@ test('Pi native history persists run identities and resumes through a fresh SDK 
   const entryIds = page.messages.map((message) => message.id);
   await sdk.dispose();
 
-  driver = new PiDriver({ cwd, sessionDir, customModels: [model] });
+  driver = new PiDriver({ ...cli, cwd, sessionDir, customModels: [model] });
   sdk = new Harness(driver);
   const history = await sdk.searchHistory();
   assert.equal(history.items.length, 1);

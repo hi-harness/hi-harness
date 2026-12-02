@@ -125,9 +125,6 @@ enum InstalledError: LocalizedError {
         }
         return providers
     }
-    func detectHarnesses() async throws -> [String: Bool] {
-        try JSONDecoder().decode([String: Bool].self, from: await host("detect-harnesses"))
-    }
     private func runningRuntime() -> RuntimeReady? {
         guard ready, child?.isRunning == true, let launchNonce,
               let data = try? Data(contentsOf: directory.appendingPathComponent("desktop-ready.json")),
@@ -556,30 +553,6 @@ enum InstalledError: LocalizedError {
             if fcntl(handle.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 { try? handle.write(contentsOf: data) }
             Task { @MainActor [weak self] in self?.incidentPending = false }
         }
-    }
-    func connectHarness(_ kind: String, token: String, agentId: String, attemptId: UUID = UUID()) async throws -> [String: Any] {
-        guard ready, let child, lifetimePipe != nil else {
-            throw HarnessSetupError(code: "harness_unavailable")
-        }
-        let id = attemptId.uuidString.lowercased()
-        let reply = directory.appendingPathComponent("collector/harness-\(id).json")
-        let command: [String: Any] = [
-            "id": id, "kind": kind, "token": token, "agentId": agentId
-        ]
-        var data = try JSONSerialization.data(withJSONObject: command)
-        data.append(10)
-        try await writeCommand(data)
-        defer { try? FileManager.default.removeItem(at: reply) }
-        for _ in 0..<2400 {
-            guard child.isRunning else { throw HarnessSetupError(code: "harness_unavailable") }
-            if let bytes = try? Data(contentsOf: reply) {
-                guard let result = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { throw HarnessSetupError(code: "native_reply_invalid") }
-                if let error = result["error"] as? String { throw HarnessSetupError(code: error) }
-                return result
-            }
-            try await Task.sleep(nanoseconds: 250_000_000)
-        }
-        throw HarnessSetupError(code: "harness_connect_timeout")
     }
     func stop() async throws {
         cancelLogin(); stopping = true; ready = false

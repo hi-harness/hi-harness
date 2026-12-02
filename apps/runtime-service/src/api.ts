@@ -29,7 +29,6 @@ export interface RuntimeServiceHandle {
   stop(): Promise<void>;
   /** Trusted, in-process desktop host control. Never exposed through the gateway. */
   localRuntimes?: {
-    scope(token: string, agentId: string): Promise<DataScope>;
     connection(scope: DataScope): Promise<string>;
     register(profile: RuntimeProfileConfiguration): void;
   };
@@ -39,6 +38,13 @@ export interface ExecutionFactoryInput {
   storage: StorageService;
 }
 export interface RuntimeServiceDependencies {
+  harnessInstallations?: ReturnType<
+    typeof import('./install/harness-tools.js').createHarnessInstallations
+  >;
+  authorizeHarnessManagement?(context: RequestContext): Promise<void>;
+  connectManagedHarness?: ReturnType<
+    typeof import('./launch/managed-harnesses.js').createManagedHarnesses
+  >['connect'];
   /** Desktop runs optional event index DDL in the visible post-ready upgrade stage. */
   backgroundSubagentRecovery?: boolean;
   deferEventQueueIndexes?: boolean;

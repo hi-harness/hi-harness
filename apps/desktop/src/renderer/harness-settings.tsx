@@ -52,7 +52,7 @@ const descriptions = {
   openclaw: t('settings.harnessSettings.startsADedicatedGatewayWith'),
   opencode: t('settings.harnessSettings.startsADedicatedServiceWith'),
 };
-type LocalHarness = 'openclaw' | 'opencode';
+type LocalHarness = 'openclaw' | 'opencode' | 'pi' | 'codex';
 export type CodexCliStatus = {
   accountManageable?: boolean;
   preferLocalAccount?: boolean;
@@ -238,15 +238,12 @@ export function HarnessSettingsPanel({
   const [profileErrors, setProfileErrors] = useState<Partial<Record<RuntimeKind, boolean>>>(() =>
     Object.fromEntries(runtimeKinds.map((kind) => [kind, cache.profiles[kind]?.failed])),
   );
-  const [available, setAvailable] = useState(cache.installed.value?.harnessSetupAvailable === true);
+
   const [settingsAvailable, setSettingsAvailable] = useState(
     cache.installed.value?.settingsAvailable === true,
   );
   const [configError, setConfigError] = useState(
     cache.installed.failed ? t('settings.harnessSettings.couldNotLoadLocalConfiguration') : '',
-  );
-  const [setupKinds, setSetupKinds] = useState<string[] | undefined>(
-    cache.installed.value?.harnessSetupKinds,
   );
   const [revision, setRevision] = useState(0);
   const [feedback, setFeedback] = useState<Partial<Record<LocalHarness, Feedback>>>({});
@@ -352,8 +349,7 @@ export function HarnessSettingsPanel({
           harnessSetupKinds?: string[];
         };
         if (!active) return;
-        setAvailable(status.harnessSetupAvailable === true);
-        setSetupKinds(status.harnessSetupKinds);
+
         setSettingsAvailable(status.settingsAvailable === true);
         setConfigError('');
       })
@@ -366,15 +362,8 @@ export function HarnessSettingsPanel({
   }, [bridge, revision, tenantId, accountId, agentId]);
 
   useEffect(() => {
-    if (!bridge) return;
     let active = true;
-    void refreshSettingsRead(
-      cache.local,
-      () =>
-        bridge.postMessage({ method: 'detectHarnesses', identity: desktopIdentity() }) as Promise<
-          Record<LocalHarness, boolean>
-        >,
-    ).then(
+    void refreshSettingsRead(cache.local, () => client.harnessInstallations()).then(
       (value) => {
         if (!active) return;
         startTransition(() => {
@@ -560,21 +549,20 @@ export function HarnessSettingsPanel({
   }
 
   async function connect(kind: LocalHarness) {
-    if (!bridge || feedback[kind]?.state === 'connecting') return;
+    if (feedback[kind]?.state === 'connecting') return;
     const report = (state: 'connecting' | 'success' | 'error', message: string) =>
       setFeedback((current) => ({ ...current, [kind]: { state, message } }));
     report('connecting', t('settings.harnessSettings.settingUp') + harnessLabels[kind] + '…');
     try {
-      const result = (await bridge.postMessage({
-        method: 'connectHarness',
-        kind,
-        identity: desktopIdentity(),
-      })) as { profileId: string };
+      if (!localHarnesses?.[kind]) await client.installHarness(kind);
+      const result =
+        kind === 'opencode' || kind === 'openclaw' ? await client.connectHarness(kind) : undefined;
       const items = await client.profiles(kind);
       cache.profiles[kind] = { value: items };
       setProfiles((current) => ({ ...current, [kind]: items }));
       onProfilesChanged?.();
       if (
+        result &&
         !items.some((item) => item.profileId === result.profileId && item.availability === 'ready')
       )
         throw new Error('harness_start_failed');
@@ -595,7 +583,7 @@ export function HarnessSettingsPanel({
       );
     } finally {
       cache.profiles[kind] = { value: cache.profiles[kind]?.value };
-      cache.local = { value: cache.local.value };
+      cache.local = {};
       setRevision((value) => value + 1);
     }
   }
@@ -651,7 +639,8 @@ export function HarnessSettingsPanel({
             pendingDefault && !pendingDefault.recovering && !pendingDefault.connectionFailure
               ? pendingDefault
               : undefined;
-          const local = kind === 'openclaw' || kind === 'opencode';
+          const local =
+            kind === 'openclaw' || kind === 'opencode' || kind === 'pi' || kind === 'codex';
           const activity = local ? feedback[kind] : undefined;
           const connecting = activity?.state === 'connecting';
           const status =
@@ -676,9 +665,12 @@ export function HarnessSettingsPanel({
             : connecting
               ? t('settings.harnessSettings.connecting2')
               : status;
-          const showConnect = local && !!result && !ready && !recovering;
-          const setupUnavailable =
-            !available || (setupKinds !== undefined && !setupKinds.includes(kind));
+          const showConnect =
+            local &&
+            !recovering &&
+            (localHarnesses?.[kind] === false ||
+              ((kind === 'openclaw' || kind === 'opencode') && !!result && !ready));
+          const setupUnavailable = !localHarnesses || !(kind in localHarnesses);
           const installCodex =
             kind === 'codex' && codex?.canRepair && codex.currentVersion === null;
           const connectAction = showConnect && (
@@ -693,7 +685,11 @@ export function HarnessSettingsPanel({
             >
               {connecting
                 ? t('settings.harnessSettings.connecting2')
-                : t('settings.harnessSettings.connect')}
+                : t(
+                    localHarnesses?.[kind] === false
+                      ? 'settings.harnessSettings.installCli'
+                      : 'settings.harnessSettings.connect',
+                  )}
             </button>
           );
           const selectable = ready && !profileErrors[kind] && !needsAttention && !installCodex;
@@ -1104,7 +1100,7 @@ export function HarnessSettingsPanel({
                           </details>
                         </div>
                       )}
-                      {local && bridge && !activity && (
+                      {local && !activity && (
                         <p>
                           {localHarnesses === undefined
                             ? t('settings.harnessSettings.lookingForAvailableCliTools')

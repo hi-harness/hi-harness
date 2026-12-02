@@ -2,7 +2,7 @@ import { fork, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createLogger } from '@hh/observability';
-import { prepareAgentWorkspace, writePrivateTextFile } from '@hh/fs';
+import { prepareAgentWorkspace } from '@hh/fs';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
@@ -135,7 +135,7 @@ export async function superviseRuntime(options: {
           .safeParse(value).success
       ) {
         report(value);
-      } else if (target?.connected) target.send({ type: 'hh.connect', request: value }, () => {});
+      }
     })().catch(() => log.warn('runtime.invalid_control_message'));
   });
   process.stdin.resume();
@@ -231,18 +231,6 @@ export async function superviseRuntime(options: {
             log.error('desktop.ready_publication_failed');
             worker.stdin?.end();
           });
-          return;
-        }
-        if (
-          value.type === 'hh.connected' &&
-          'id' in value &&
-          z.string().uuid().safeParse(value.id).success &&
-          'result' in value
-        ) {
-          void writePrivateTextFile(
-            join(directory, 'collector', 'harness-' + value.id + '.json'),
-            JSON.stringify(value.result),
-          ).catch(() => log.warn('runtime.control_reply_failed'));
           return;
         }
         if (

@@ -20,4 +20,3 @@ export const configurationRestartExitCode = 76;
 export const embeddingRestartExitCode = 77;
 
 export { installedPlugins } from '../installed-plugins.js';
-export { findHarnessTool } from './harness-tools.js';

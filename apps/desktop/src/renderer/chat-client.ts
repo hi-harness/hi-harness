@@ -47,11 +47,15 @@ const transport: ChatTransport = {
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
       signal: AbortSignal.timeout(
-        method === 'GET'
-          ? 15_000
-          : path.endsWith('/reconnect') || path === '/v1/conversations/storage-version'
-            ? 600_000
-            : 120_000,
+        path.startsWith('/v1/harness-installations')
+          ? method === 'GET'
+            ? 60_000
+            : 1_200_000
+          : method === 'GET'
+            ? 15_000
+            : path.endsWith('/reconnect') || path === '/v1/conversations/storage-version'
+              ? 600_000
+              : 120_000,
       ),
     });
     if (!response.ok) {

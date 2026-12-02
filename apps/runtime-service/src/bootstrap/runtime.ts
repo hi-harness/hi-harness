@@ -161,6 +161,7 @@ export async function assembleRuntime(
     onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
     onTaskChanged?(context: RequestContext, taskId: string): Promise<void>;
     sharedProfiles?: boolean;
+    harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
     backgroundSubagentRecovery?: boolean;
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
@@ -574,6 +575,9 @@ export async function assembleRuntime(
   let subagentResults: ReturnType<typeof createSubagentResults>;
   const log = createLogger('runtime-host');
   const runtimes = createRuntimeHost({
+    ...(integration?.harnessInstallations
+      ? { harnessInstallations: integration.harnessInstallations }
+      : {}),
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
     get sidechatToolNames() {

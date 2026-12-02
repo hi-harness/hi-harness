@@ -65,7 +65,7 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   /** Scope of native sidechat connections, as declared by the registered profile. */
   nativeSessionScope?: 'thread' | 'conversation-model';
   referenceSource?: import('@hh/contracts').SessionReferenceSource & {
-    open(): import('@hh/harness-adapter').Harness;
+    open(): import('@hh/harness-adapter').Harness | Promise<import('@hh/harness-adapter').Harness>;
   };
   resourceEndpoint?: string;
   artifactRoot?: string;

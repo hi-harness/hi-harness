@@ -2,6 +2,8 @@ import type { CustomModel, ShellEnvironment } from '@hh/harness-adapter/driver';
 
 export interface PiOptions {
   cwd: string;
+  command?: string;
+  commandArgs?: string[];
   customModels?: readonly CustomModel[];
   /** Explicit native history directory. Omission keeps sessions in memory. */
   sessionDir?: string;

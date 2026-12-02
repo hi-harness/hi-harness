@@ -2,12 +2,12 @@ import { once } from 'node:events';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { configureLogging, createLogger } from '@hh/observability';
-import { z } from 'zod';
+import { createHarnessInstallations } from './install/harness-tools.js';
 import { startRuntimeService } from './bootstrap/application.js';
 import { readConfigurationFile, resolveConfiguration } from './bootstrap/config.js';
 import { loadEnvironment } from './bootstrap/environment.js';
 import type { RuntimeServiceDependencies, RuntimeServiceHandle } from './api.js';
-import { createManagedHarnesses, harnessKind } from './launch/managed-harnesses.js';
+import { createManagedHarnesses } from './launch/managed-harnesses.js';
 import { runtimeMemoryConfiguration } from './launch/memory-configuration.js';
 import { startRuntimeMonitoring } from './launch/monitoring-client.js';
 import {
@@ -19,13 +19,6 @@ import {
 } from './launch/control.js';
 
 const log = createLogger('runtime-service');
-const connectHarness = z.strictObject({
-  id: z.string().uuid(),
-  kind: harnessKind,
-  token: z.string().min(1).max(4096),
-  agentId: z.string().min(1).max(256),
-});
-
 async function main(
   dependencies: RuntimeServiceDependencies,
   accountEmbedding?: Parameters<typeof runtimeMemoryConfiguration>[2],
@@ -162,10 +155,13 @@ async function main(
       env,
       { memoryEnvironment: launch?.memoryEnvironment ?? env },
     );
-    harnesses = createManagedHarnesses(directory, resources);
+    const installations = createHarnessInstallations(directory, resources);
+    harnesses = createManagedHarnesses(directory, resources, installations);
     monitoring = supervised ? startRuntimeMonitoring() : undefined;
     service = await startRuntimeService(config, {
       ...file.startup,
+      harnessInstallations: installations,
+      connectManagedHarness: harnesses.connect,
       ...dependencies,
       ...(monitoring ? { monitoring } : {}),
       ...(launch?.diagnostics
@@ -199,27 +195,6 @@ async function main(
           ).catch(() => log.warn('runtime.restart_failed'));
           return;
         }
-        if (message.type !== 'hh.connect' || !('request' in message)) return;
-        const request = connectHarness.safeParse(message.request);
-        if (!request.success) return;
-        const { id, token, agentId, kind } = request.data;
-        void (async () => {
-          let result: { profileId: string } | { error: string };
-          try {
-            if (!harnesses || !service?.localRuntimes) throw new Error('harness_unavailable');
-            result = {
-              profileId: await harnesses.connect(service.localRuntimes, token, agentId, kind),
-            };
-          } catch (error) {
-            result = {
-              error:
-                error instanceof Error && /^harness_[a-z0-9_]+$/.test(error.message)
-                  ? error.message
-                  : 'harness_connect_failed',
-            };
-          }
-          if (process.connected) process.send?.({ type: 'hh.connected', id, result });
-        })().catch(() => log.warn('runtime.connect_failed'));
       });
       process.send?.({ type: 'hh.ready', ready });
     }

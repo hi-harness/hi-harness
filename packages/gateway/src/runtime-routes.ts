@@ -32,6 +32,28 @@ export async function routeRuntime(
     response.end(JSON.stringify(value));
   };
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === 'v1' && parts[1] === 'harness-installations' && services.harnessInstallations) {
+    const service = services.harnessInstallations;
+    const kind = parts[2];
+    if (parts.length === 2 && request.method === 'GET') {
+      send(await service.status(context));
+      return true;
+    }
+    if (parts.length === 4 && request.method === 'POST') {
+      if (
+        parts[3] === 'install' &&
+        (kind === 'pi' || kind === 'codex' || kind === 'openclaw' || kind === 'opencode')
+      ) {
+        send(await service.install(context, kind));
+        return true;
+      }
+      if (parts[3] === 'connect' && (kind === 'opencode' || kind === 'openclaw')) {
+        send(await service.connect(context, kind));
+        return true;
+      }
+    }
+    throw new ChannelError('invalid_input');
+  }
   const input = async () => {
     const v = await body(request);
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ChannelError('invalid_input');

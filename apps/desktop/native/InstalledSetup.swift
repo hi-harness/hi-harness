@@ -590,7 +590,6 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         }
         window.onPreviewCodexArchive = { [runtime] in try await runtime.previewOldCodexThreads() }
         window.onConfirmCodexArchive = { [runtime] ids in try await runtime.archiveOldCodexThreads(ids) }
-        window.onDetectHarnesses = { [runtime] in try await runtime.detectHarnesses() }
         window.onCodexAccountChange = { [runtime] mode, key, waitForActivation, current in
             try await runtime.changeCodexAccount(mode, key: key, waitForActivation: waitForActivation, stillCurrent: current)
         }
@@ -653,12 +652,6 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             self.codexUpdate = update
             defer { self.codexUpdate = nil }
             try await update.value
-        }
-        if !startupWarnings.contains("runtime_configuration_unavailable") {
-            window.harnessSetupKinds = ["openclaw", "opencode"]
-            window.onHarness = { [runtime] kind, credential, _ in
-                try await runtime.connectHarness(kind, token: credential.token, agentId: credential.agentId)
-            }
         }
         let previous = desktop
         desktop = window

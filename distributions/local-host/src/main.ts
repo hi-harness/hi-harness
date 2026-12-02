@@ -3,7 +3,7 @@ import { isLocalExecutableFile } from '@hh/fs';
 import { z } from 'zod';
 import { createRuntimeSecretStore, readLocalCodexLogin } from '@hh/credentials';
 import { configureLogging, createLogger } from '@hh/observability';
-import { databaseBusyExitCode, findHarnessTool } from '@hh/runtime-service/launch-control';
+import { databaseBusyExitCode } from '@hh/runtime-service/launch-control';
 import {
   prepareDesktop,
   readDesktopSettings,
@@ -128,14 +128,6 @@ async function main(
   } else if (command === 'codex-auth-status') {
     const local = await readLocalCodexLogin();
     process.stdout.write(JSON.stringify({ localAccountKey: local?.accountKey }) + '\n');
-  } else if (command === 'detect-harnesses') {
-    const [openclaw, opencode] = await Promise.all([
-      findHarnessTool(directory, 'openclaw'),
-      findHarnessTool(directory, 'opencode'),
-    ]);
-    process.stdout.write(
-      JSON.stringify({ openclaw: Boolean(openclaw), opencode: Boolean(opencode) }) + '\n',
-    );
   } else if (command === 'codex-cli-bootstrap') {
     const candidates = z.array(z.string().max(4096)).parse(await input());
     const path = enableCodexDistribution

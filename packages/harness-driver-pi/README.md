@@ -1,6 +1,6 @@
 # Pi Driver
 
-在进程内调用锁定的 Pi Coding Agent SDK，提供模型、会话、执行和原生工具；持久会话限定在 Host 提供的 SessionManager 目录。
+Driver 通过标准输入输出连接外部 Pi CLI 的 RPC。随 Driver 发布的 Extension 在 Pi 进程内注册模型、宿主工具和审批回调。持久会话沿用 Host 配置的原生会话目录。
 
 ## 边界与接入
 
@@ -10,4 +10,4 @@
 
 ## 验收
 
-[会话集成](tests/conversation.integration.test.mjs)使用真实 Pi SDK、本地合成模型和私有临时目录，核对文件操作审批及跨实例续聊。[Shell 环境集成](tests/shell-environment.integration.test.mjs)检查批准后注入的环境与释放次数。 独立原生环境与执行命令见 [Harness 共同验收](../harness-adapter/README.md#共同验收)。
+[会话集成](tests/conversation.integration.test.mjs)使用外部 Pi CLI、本地合成模型和私有临时目录，核对文件操作审批及跨实例续聊。[Shell 环境集成](tests/shell-environment.integration.test.mjs)检查批准后注入的环境与释放次数。 独立原生环境与执行命令见 [Harness 共同验收](../harness-adapter/README.md#共同验收)。

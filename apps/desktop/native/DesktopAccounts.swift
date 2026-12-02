@@ -129,7 +129,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         let selected = anonymous ? nil : try (credential ?? identity.current())
         request.setValue(selected.map { "Bearer " + $0.token }, forHTTPHeaderField: "Authorization")
         request.setValue(selected?.agentId, forHTTPHeaderField: "X-Agent-Id")
-        request.timeoutInterval = storageProgress != nil ? 600 : 120
+        request.timeoutInterval = path.hasPrefix("/v1/harness-installations/") ? 1200 : (storageProgress != nil ? 600 : 120)
         request.httpMethod = post ? "POST" : "GET"
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let archive {

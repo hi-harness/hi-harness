@@ -27,6 +27,10 @@
     "./launch-control": {
       "types": "./dist/launch/control.d.ts",
       "import": "./dist/launch/control.js"
+    },
+    "./codex-install": {
+      "types": "./dist/install/codex.d.ts",
+      "import": "./dist/install/codex.js"
     }
   },
   "files": [

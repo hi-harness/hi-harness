@@ -32,19 +32,27 @@ async function completeNativeInference(
     throw new ApplicationError('unavailable', 'graph_native_inference_failed');
   return result.text;
 }
-export function createNativeInference(native: CodexOptions, complete: Complete) {
+export function createNativeInference(
+  options: CodexOptions,
+  complete: Complete,
+  entry?: () => Promise<Partial<CodexOptions>>,
+) {
   const check = async () => {
+    const native = { ...options, ...(await entry?.()) };
     if (
       native.command &&
       isAbsolute(native.command) &&
       !(await isLocalExecutableFile(native.command))
     )
       throw new ApplicationError('unavailable', 'graph_native_cli_missing');
+    return native;
   };
   return {
-    check,
-    async complete(context: RequestContext, input: InferenceInput) {
+    check: async () => {
       await check();
+    },
+    async complete(context: RequestContext, input: InferenceInput) {
+      const native = await check();
       if (!input.model) throw new ApplicationError('unavailable', 'graph_model_not_selected');
       const timing = await startCodexNativeTiming({
         ...context.scope,

@@ -1,3 +1,4 @@
+import { harnessKinds } from '../install/harness-tools.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './followups.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
@@ -863,6 +864,9 @@ async function startWithProvider(
           scheduler: () => processing?.scheduler,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
+          ...(dependencies.harnessInstallations
+            ? { harnessInstallations: dependencies.harnessInstallations }
+            : {}),
           backgroundSubagentRecovery: dependencies.backgroundSubagentRecovery === true,
           ...(dependencies.createConversationIntegration
             ? { createConversationIntegration: dependencies.createConversationIntegration }
@@ -2170,6 +2174,47 @@ async function startWithProvider(
         return goalDefaultSchedules.created(context, id);
       },
     });
+    let stopping: Promise<void> | undefined;
+    const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
+      async connection(scope: DataScope) {
+        const context = await agents.resolve(
+          { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
+          scope.agentId,
+        );
+        await authorizeLocal(context);
+        await publishNative(context, true);
+        return join(nativeDirectory(nativeKey(context)), 'runtime-goals.json');
+      },
+      register(profile) {
+        if (stopping) throw new Error('runtime_host_closed');
+        nativeRuntime!.runtimes.registerHarnessProfile(profile);
+      },
+    };
+    const installs = dependencies.harnessInstallations;
+    const authorizeInstall = dependencies.authorizeHarnessManagement ?? authorizeLocal;
+    const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
+      installs && {
+        async status(context) {
+          await authorizeInstall(context);
+          const rows = await Promise.all(
+            harnessKinds.map(async (kind) => [kind, Boolean(await installs.discover(kind))]),
+          );
+          return Object.fromEntries(rows);
+        },
+        async install(context, kind) {
+          await authorizeInstall(context);
+          const { version } = await installs.install(kind);
+          return { version };
+        },
+        async connect(context, kind) {
+          await authorizeInstall(context);
+          if (!localRuntimes || !dependencies.connectManagedHarness)
+            throw new ApplicationError('unavailable', 'harness_unavailable');
+          return {
+            profileId: await dependencies.connectManagedHarness(localRuntimes, context.scope, kind),
+          };
+        },
+      };
     gateway = await startGateway(config.gateway, {
       conversations,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
@@ -2195,6 +2240,7 @@ async function startWithProvider(
         ? {
             services: {
               ...desktopGoals,
+              ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
               memory: profileFiles,
               memoryWiki: memoryWikiPort,
@@ -2290,6 +2336,7 @@ async function startWithProvider(
         : {
             services: {
               ...desktopGoals,
+              ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
               models: modelSettings.api,
               modelUsage,
@@ -2382,27 +2429,6 @@ async function startWithProvider(
       },
     });
     startupPhase(dependencies, 'gateway_listening');
-    let stopping: Promise<void> | undefined;
-    const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
-      async scope(token, agentId) {
-        const context = await authenticate(token, agentId);
-        await authorizeLocal(context);
-        return context.scope;
-      },
-      async connection(scope: DataScope) {
-        const context = await agents.resolve(
-          { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
-          scope.agentId,
-        );
-        await authorizeLocal(context);
-        await publishNative(context, true);
-        return join(nativeDirectory(nativeKey(context)), 'runtime-goals.json');
-      },
-      register(profile) {
-        if (stopping) throw new Error('runtime_host_closed');
-        nativeRuntime!.runtimes.registerHarnessProfile(profile);
-      },
-    };
     if (localRuntimes) await dependencies.startLocalRuntimes?.(localRuntimes);
     if (!dependencies.authenticate) {
       enterpriseContextRefresh = startLoop(

@@ -839,7 +839,13 @@ export function createRuntimeHost(
             await cached.dispose();
             return resource();
           }
-          const reader = open();
+          const reader = await open();
+          const existing = referenceReaders.get(key);
+          if (existing || closed) {
+            await reader.dispose();
+            if (existing && !closed) return existing;
+            throw new Error('runtime_host_closed');
+          }
           referenceReaders.set(key, reader);
           return reader;
         };

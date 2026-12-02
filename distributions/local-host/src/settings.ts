@@ -351,13 +351,13 @@ export async function writeLaunchConfiguration(
         !(profileId === 'codex' || profileId === 'pi') || !selected.includes(profileId),
     );
     const profiles = [
-      ...(selected.includes('codex') && codexPath
+      ...(selected.includes('codex')
         ? [
             {
               profileId: 'codex',
               requireConnection: true,
               kind: 'codex',
-              command: codexPath,
+              ...(settings.chosenCodexPath ? { command: settings.chosenCodexPath } : {}),
               cwd: join(directory, 'runtime-workspace'),
               sandbox: 'workspace-write',
               approvalPolicy: 'on-request',
