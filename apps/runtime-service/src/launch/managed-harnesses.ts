@@ -59,7 +59,8 @@ async function waitReady(harness: Harness, child: ChildProcess, token: string) {
   const headers = openCode
     ? { authorization: 'Basic ' + Buffer.from('opencode:' + token).toString('base64') }
     : {};
-  const expires = Date.now() + 65_000;
+  // A cold gateway loads its native plugins before accepting sessions.
+  const expires = Date.now() + 180_000;
   while (Date.now() < expires) {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null)
       throw new Error('harness_start_failed');
@@ -284,7 +285,8 @@ export function createManagedHarnesses(
           headers: {
             authorization: 'Basic ' + Buffer.from('opencode:' + runtime.token).toString('base64'),
           },
-          signal: AbortSignal.timeout(30_000),
+          // OpenCode installs its own plugin dependencies on first use of a workspace.
+          signal: AbortSignal.timeout(180_000),
         });
         const ids = await response.json();
         if (
