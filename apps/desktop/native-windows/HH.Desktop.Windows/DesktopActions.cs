@@ -229,12 +229,6 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
             case "windowsCodex" when owner.Codex is { } codex && value != null:
                 try { result = await codex.Handle(value, p => {
                     if (generation == documentGeneration && owner.IsLoaded) core.PostWebMessageAsJson(JsonSerializer.Serialize(new { codexProgress = p }));
-                }, () => {
-                    if (generation != documentGeneration || !owner.IsLoaded) throw new OperationCanceledException();
-                    var picker = new OpenFileDialog { Filter = "Codex CLI (*.exe)|*.exe", FileName = "codex.exe" };
-                    var accepted = picker.ShowDialog(owner);
-                    if (generation != documentGeneration || !owner.IsLoaded) throw new OperationCanceledException();
-                    return accepted == true ? picker.FileName : null;
                 }); }
                 catch (OperationCanceledException) { error = "identity_changed"; }
                 catch (InvalidOperationException ex) when (ex.Message == "conflict") { error = "conflict"; }

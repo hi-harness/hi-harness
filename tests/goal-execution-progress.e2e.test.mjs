@@ -1,3 +1,4 @@
+import { piInstallations } from './fixtures/pi-cli.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -116,6 +117,7 @@ test(
           },
         },
       ),
+      { harnessInstallations: piInstallations },
     );
     const gateway = createGatewayClient({ baseUrl: service.url, token });
     const chat = createChatClient({

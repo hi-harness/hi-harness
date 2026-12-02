@@ -3,7 +3,10 @@ import { join } from 'node:path';
 import { cliFixture, cliName } from './cli-fixture.mjs';
 
 export const codexTarget =
-  process.platform === 'win32' ? 'x86_64-pc-windows-msvc' : 'aarch64-apple-darwin';
+  (process.arch === 'arm64' ? 'aarch64' : 'x86_64') +
+  { win32: '-pc-windows-msvc', linux: '-unknown-linux-musl', darwin: '-apple-darwin' }[
+    process.platform
+  ];
 export const systemTool = (name) =>
   process.platform === 'win32'
     ? join(process.env.SystemRoot, 'System32', name + '.exe')

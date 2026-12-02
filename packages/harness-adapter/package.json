@@ -33,6 +33,7 @@
     "driver-api.html",
     "dist/*.js",
     "dist/*.cjs",
+    "dist/pi-extension.mjs",
     "dist/*.d.ts",
     "dist/*.map",
     "dist/harness-selection.json",

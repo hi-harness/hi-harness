@@ -186,7 +186,7 @@ export function InstalledSetupView() {
     setError('');
     try {
       const result = await call(name);
-      if (name === 'loginCodex' || name === 'chooseCodex' || name === 'repairCodex') accept(result);
+      if (name === 'loginCodex' || name === 'repairCodex') accept(result);
     } catch (error) {
       setError(failureText(error));
     } finally {
@@ -541,14 +541,6 @@ export function InstalledSetupView() {
                     )}
                     <button
                       type="button"
-                      className="pill"
-                      disabled={Boolean(busy)}
-                      onClick={() => void action('chooseCodex')}
-                    >
-                      {t('settings.installedSetup.selectAnExistingCodexInstallation')}
-                    </button>
-                    <button
-                      type="button"
                       className="account-link"
                       onClick={() => void action('instructions')}
                     >
@@ -563,14 +555,6 @@ export function InstalledSetupView() {
               <details className="codex-path">
                 <summary>{t('settings.installedSetup.showCodexPath')}</summary>
                 <code>{settings.codexPath}</code>
-                <button
-                  type="button"
-                  className="account-link"
-                  disabled={Boolean(busy)}
-                  onClick={() => void action('chooseCodex')}
-                >
-                  {t('settings.installedSetup.change')}
-                </button>
               </details>
             )}
             <div className="setup-channels">

@@ -6,12 +6,16 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { Harness } from '@hh/harness-adapter';
 import { PiDriver } from '@hh/harness-driver-pi';
+import { piCli as cli } from '../../../tests/fixtures/pi-cli.mjs';
 test('Pi passes exact host context and tools, and blocks an unapproved file write', async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'hh-pi-test-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   await writeFile(join(cwd, 'AGENTS.md'), 'UNRELATED LOCAL INSTRUCTIONS');
   const requests = [];
+  const apiKey = '!opaque-$literal-value';
+  const authorization = [];
   const server = createServer(async (req, res) => {
+    authorization.push(req.headers.authorization);
     let text = '';
     for await (const chunk of req) text += chunk;
     const body = JSON.parse(text);
@@ -61,12 +65,13 @@ test('Pi passes exact host context and tools, and blocks an unapproved file writ
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const model = {
+    apiKey,
     id: 'probe-model',
     provider: 'hh-test',
     protocol: 'chat-completions',
     baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
   };
-  const sdk = new Harness(new PiDriver({ cwd, customModels: [model] }));
+  const sdk = new Harness(new PiDriver({ ...cli, cwd, customModels: [model] }));
   t.after(() => sdk.dispose());
   let toolCalls = 0;
   sdk.mount({
@@ -105,6 +110,10 @@ test('Pi passes exact host context and tools, and blocks an unapproved file writ
   }
   assert.equal((await run.result).status, 'completed');
   assert.equal(toolCalls, 1);
+  assert.deepEqual(
+    authorization,
+    requests.map(() => 'Bearer ' + apiKey),
+  );
   assert.equal(requests[0].messages[0].content, 'EXACT HOST PROMPT');
   assert.equal(requests[0].tools.length, 5);
   assert.ok(requests[1].messages.some((m) => m.role === 'tool' && m.content.includes('from-host')));
@@ -166,7 +175,7 @@ test('Pi native history persists run identities and resumes through a fresh SDK 
     protocol: 'chat-completions',
     baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
   };
-  let driver = new PiDriver({ cwd, sessionDir, customModels: [model] });
+  let driver = new PiDriver({ ...cli, cwd, sessionDir, customModels: [model] });
   let sdk = new Harness(driver);
   t.after(async () => {
     await sdk.dispose();
@@ -197,7 +206,7 @@ test('Pi native history persists run identities and resumes through a fresh SDK 
   const entryIds = page.messages.map((message) => message.id);
   await sdk.dispose();
 
-  driver = new PiDriver({ cwd, sessionDir, customModels: [model] });
+  driver = new PiDriver({ ...cli, cwd, sessionDir, customModels: [model] });
   sdk = new Harness(driver);
   const history = await sdk.searchHistory();
   assert.equal(history.items.length, 1);
@@ -244,4 +253,81 @@ test('Pi native history persists run identities and resumes through a fresh SDK 
     /not found/,
   );
   assert.equal((await readdir(sessionDir)).filter((file) => file.endsWith('.jsonl')).length, 1);
+});
+
+test('Pi continues a session written by the former embedded SDK', async (t) => {
+  const { SessionManager } = await import('@earendil-works/pi-coding-agent');
+  const cwd = await mkdtemp(join(tmpdir(), 'hh-pi-upgrade-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const sessionDir = join(cwd, 'history');
+  const model = {
+    id: 'old-model',
+    provider: 'hh-legacy',
+    protocol: 'chat-completions',
+    baseUrl: 'http://localhost:1/v1',
+  };
+  const old = SessionManager.create(cwd, sessionDir);
+  old.appendModelChange(model.provider, model.id);
+  old.appendCustomEntry('harness-run', 'old-run');
+  const first = old.appendMessage({ role: 'user', content: 'Old input', timestamp: 1 });
+  const second = old.appendMessage({
+    role: 'assistant',
+    model: model.id,
+    provider: model.provider,
+    api: 'openai-completions',
+    content: [{ type: 'text', text: 'Old answer' }],
+    timestamp: 2,
+    stopReason: 'stop',
+    usage: {
+      input: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      output: 1,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+  });
+  const id = old.getSessionId();
+  const driver = new PiDriver({ ...cli, cwd, sessionDir, customModels: [model] });
+  t.after(() => driver.dispose());
+  const listed = await driver.listHistorySessions({ query: 'Old input' });
+  assert.equal(listed.items[0].nativeSessionId, id);
+  const page = await driver.readHistorySession(id);
+  assert.deepEqual(
+    page.messages.map((m) => [m.id, m.nativeRunId, m.text]),
+    [
+      [first, 'old-run', 'Old input'],
+      [second, 'old-run', 'Old answer'],
+    ],
+  );
+  await driver.resume(id, { model, tools: [], fingerprint: 'upgrade', systemPrompt: 'Continue' });
+  assert.equal(driver.sessionVersion(id), id);
+  assert.equal((await readdir(sessionDir)).filter((name) => name.endsWith('.jsonl')).length, 1);
+});
+
+test('Pi sends one provider request when the model service returns 429', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'hh-pi-rate-limit-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  let requests = 0;
+  const server = createServer((req, res) => {
+    requests++;
+    req.resume();
+    res.writeHead(429, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ error: { message: 'Rate limit exceeded' } }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const model = {
+    id: 'limited',
+    provider: 'hh-limited',
+    protocol: 'chat-completions',
+    baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+  };
+  const driver = new PiDriver({ ...cli, cwd, customModels: [model] });
+  t.after(() => driver.dispose());
+  const id = await driver.create({ systemPrompt: 'test', fingerprint: 'test', tools: [], model });
+  const result = await driver.run(id, 'once', async () => {});
+  assert.equal(result.status, 'failed');
+  assert.equal(result.failureReason, 'model_rate_limited');
+  assert.equal(requests, 1);
 });

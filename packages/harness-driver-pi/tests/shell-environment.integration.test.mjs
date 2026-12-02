@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { Harness } from '@hh/harness-adapter';
 import { PiDriver } from '@hh/harness-driver-pi';
+import { piCli as cli } from '../../../tests/fixtures/pi-cli.mjs';
 
 test('Pi prepares Bash environment after approval, for each command, and releases it once', async (t) => {
   const requests = [];
@@ -58,6 +59,7 @@ test('Pi prepares Bash environment after approval, for each command, and release
   const model = { id: 'test', provider: 'hh-fixture' };
   const sdk = new Harness(
     new PiDriver({
+      ...cli,
       cwd: tmpdir(),
       customModels: [
         {

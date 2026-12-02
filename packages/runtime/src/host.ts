@@ -26,6 +26,8 @@ import type { PluginDefinition } from '@hh/plugin-sdk';
 interface RuntimeConnection {
   harness: Harness;
   modelRoute?: string;
+  entryPath?: string;
+  isCurrent(): boolean;
   adapter: RuntimeAdapter;
   resolveToolOrigin(sessionId: string): ToolOrigin | null;
   idle(): boolean;
@@ -132,8 +134,11 @@ export function createRuntimeHost(
   });
   const connectionKey = (context: RequestContext, id: string) =>
     JSON.stringify([dataScopeKey(context.scope), context.principalId, id]);
+  const revisions = new Map<string, number>();
+  const cachePrefix = (context: RequestContext, id: string) =>
+    connectionKey(context, id) + '\n' + (revisions.get(id) ?? 0) + '\n';
   const defaultKey = (context: RequestContext, profileId: string) =>
-    connectionKey(context, profileId) + '\n' + 'native';
+    cachePrefix(context, profileId) + 'native';
   const authorized = (context: RequestContext, id: string): RuntimeProfileConfiguration => {
     assertDataScope(context.scope);
     const profile = profiles.get(id);
@@ -217,6 +222,7 @@ export function createRuntimeHost(
     nativeSession = false,
     startup?: DesktopDefaultStartup,
   ): Promise<RuntimeConnection> => {
+    const revision = revisions.get(profile.profileId);
     const trusted = structuredClone(context);
     let binding: RuntimeBinding;
     const invoke: Parameters<typeof createToolExtension>[1] = (invocation) =>
@@ -327,6 +333,8 @@ export function createRuntimeHost(
       });
     return {
       harness: sdk,
+      isCurrent: () => revision === revisions.get(profile.profileId),
+      ...(resource.entryPath ? { entryPath: resource.entryPath } : {}),
       ...(selected ? { modelRoute: selected.model.baseUrl } : {}),
       adapter: binding.adapter,
       cacheKey,
@@ -521,7 +529,6 @@ export function createRuntimeHost(
     const profile = authorized(context, requested.profileId);
     if (requested.kind !== profile.kind || requested.hostId !== profile.hostId)
       throw new Error('runtime_profile_mismatch');
-    const base = connectionKey(context, profile.profileId);
     const selected =
       selection?.model?.configurationId || selection?.model?.accountProviderId
         ? await options.modelRegistry?.resolve(
@@ -536,8 +543,7 @@ export function createRuntimeHost(
     if (profile.desktopDefaultConnection && !selection?.nativeSession && !selected)
       return startDesktopDefault(context, profile);
     const key =
-      base +
-      '\n' +
+      cachePrefix(context, profile.profileId) +
       (selection?.nativeSession
         ? profile.nativeSessionScope === 'thread'
           ? 'sidechat:' + (selection.nativeSessionId ?? selection.conversationId)
@@ -615,9 +621,10 @@ export function createRuntimeHost(
     const prefix = connectionKey(context, requested.profileId) + '\n';
     async function releaseIdleConnection() {
       if (
-        !(selection?.nativeSession
-          ? profiles.get(requested.profileId)?.nativeSessionScope !== undefined
-          : selection?.model?.configurationId || selection?.model?.accountProviderId) ||
+        (connection.isCurrent() &&
+          !(selection?.nativeSession
+            ? profiles.get(requested.profileId)?.nativeSessionScope !== undefined
+            : selection?.model?.configurationId || selection?.model?.accountProviderId)) ||
         !connection.idle()
       )
         return;
@@ -631,8 +638,7 @@ export function createRuntimeHost(
       )
         return;
       // 关闭期间同键调用等待，关闭完成后只移除原实例。
-      connection.closing ??= connection.close();
-      await connection.closing;
+      await closeCachedConnection(key, connection);
       if (connections.get(key) === pending) connections.delete(key);
     }
     const byRun = (handle: RuntimeRunHandle) => runAdapters.get(prefix + handle.runId) ?? adapter;
@@ -640,10 +646,11 @@ export function createRuntimeHost(
     // Execution reacquires by profile; route persisted Session/Run identities to their frozen connection.
     const facade: RuntimeAdapter = {
       ...adapter,
+      isCurrent: connection.isCurrent,
       capabilities: (handle) => (handle ? byRun(handle) : adapter).capabilities(),
       async createSession(input) {
         try {
-          if (connection.closing) {
+          if (connection.closing || !connection.isCurrent()) {
             await connection.closing;
             const current = await acquire(context, requested, selection);
             return current.createSession(input);
@@ -687,6 +694,12 @@ export function createRuntimeHost(
     facades.set(adapter, facade);
     return facade;
   };
+  async function closeCachedConnection(key: string, connection: RuntimeConnection) {
+    const attempt = desktopDefaults.get(key);
+    connection.closing ??= attempt ? attempt.retire(unavailable()) : connection.close();
+    await connection.closing;
+    if (desktopDefaults.get(key) === attempt) desktopDefaults.delete(key);
+  }
   function exposesHistory(profile: RuntimeProfileConfiguration): boolean {
     return profile.historySidechat === true;
   }
@@ -762,12 +775,12 @@ export function createRuntimeHost(
           }
           connections.delete(pendingKey);
           connection.cacheKey =
-            connectionKey(context, profile.profileId) + '\nsidechat:' + thread.id;
+            pendingKey.slice(0, pendingKey.lastIndexOf('\n') + 1) + 'sidechat:' + thread.id;
           connections.set(connection.cacheKey, Promise.resolve(connection));
           return thread;
         },
         async renameThread(threadId, name) {
-          const key = connectionKey(context, profile.profileId) + '\nsidechat:' + threadId;
+          const key = cachePrefix(context, profile.profileId) + 'sidechat:' + threadId;
           const prepared = await connections.get(key);
           return (prepared ? await prepared.harness.workspace() : client).renameThread(
             threadId,
@@ -795,7 +808,7 @@ export function createRuntimeHost(
     },
     async readHistorySession(context, profileId, nativeId, cursor) {
       const profile = historyProfile(context, profileId);
-      const key = connectionKey(context, profileId) + '\nsidechat:' + nativeId;
+      const key = cachePrefix(context, profileId) + 'sidechat:' + nativeId;
       const writer = connections.get(key);
       const prepared = await writer;
       if (prepared?.closing) await prepared.closing;
@@ -818,7 +831,7 @@ export function createRuntimeHost(
       const profile = authorized(context, profileId);
       if (!exposesHistory(profile) || profile.historyRoute?.(nativeId) === 'managed')
         return undefined;
-      const writer = connections.get(connectionKey(context, profileId) + '\nsidechat:' + nativeId);
+      const writer = connections.get(cachePrefix(context, profileId) + 'sidechat:' + nativeId);
       const { harness } = await (writer ?? historyConnection(context, profile));
       return harness.isHistoryWriteLocked(nativeId);
     },
@@ -828,9 +841,9 @@ export function createRuntimeHost(
       return [...profiles.values()].flatMap((profile) => {
         if (!profile.referenceSource || !permitted(context, profile)) return [];
         const { open, ...source } = profile.referenceSource;
-        const key = connectionKey(context, profile.profileId);
         const resource = async (): Promise<Harness> => {
           authorized(context, profile.profileId);
+          const key = cachePrefix(context, profile.profileId);
           const cached = referenceReaders.get(key);
           if (cached) {
             if ((await cached.describe()).availability === 'ready') return cached;
@@ -839,7 +852,17 @@ export function createRuntimeHost(
             await cached.dispose();
             return resource();
           }
-          const reader = open();
+          const reader = await open();
+          const existing = referenceReaders.get(key);
+          if (key !== cachePrefix(context, profile.profileId)) {
+            await reader.dispose();
+            return resource();
+          }
+          if (existing || closed) {
+            await reader.dispose();
+            if (existing && !closed) return existing;
+            throw new Error('runtime_host_closed');
+          }
           referenceReaders.set(key, reader);
           return reader;
         };
@@ -860,6 +883,57 @@ export function createRuntimeHost(
           },
         ];
       });
+    },
+    async invalidateManagedEntry(kind) {
+      const changed = new Set(
+        [...profiles.values()]
+          .filter((p) => p.kind === kind && p.managedEntry)
+          .map((p) => p.profileId),
+      );
+      for (const id of changed) revisions.set(id, (revisions.get(id) ?? 0) + 1);
+      const affected = (key: string) => changed.has(JSON.parse(key.split('\n')[0]!)[2]);
+      const cleanup: Promise<void>[] = [];
+      for (const [key, reader] of referenceReaders)
+        if (affected(key)) {
+          referenceReaders.delete(key);
+          cleanup.push(reader.dispose());
+        }
+      for (const [key, attempt] of desktopDefaults)
+        if (affected(key) && !attempt.connection) {
+          desktopDefaults.delete(key);
+          cleanup.push(attempt.retire(unavailable()));
+        }
+      for (const [key, pending] of connections)
+        if (affected(key))
+          cleanup.push(
+            pending.then(
+              async (connection) => {
+                if (
+                  connections.get(key) !== pending ||
+                  connection.isCurrent() ||
+                  !connection.idle()
+                )
+                  return;
+                await closeCachedConnection(key, connection);
+                if (connections.get(key) === pending) connections.delete(key);
+              },
+              () => {},
+            ),
+          );
+      await Promise.all(cleanup);
+    },
+    defaultEntryPath(context, kind) {
+      for (const profile of profiles.values()) {
+        if (!profile.managedEntry || profile.kind !== kind || !permitted(context, profile))
+          continue;
+        const current = desktopDefaults.get(defaultKey(context, profile.profileId))?.connection
+          ?.entryPath;
+        if (current) return current;
+        const prefix = connectionKey(context, profile.profileId) + '\n';
+        for (const [key, attempt] of desktopDefaults)
+          if (key.startsWith(prefix) && attempt.connection?.entryPath)
+            return attempt.connection.entryPath;
+      }
     },
     registerProfile,
     async readSubagentResult(context, profileId, childThreadId) {
@@ -965,25 +1039,28 @@ export function createRuntimeHost(
       ];
     },
     async release(context, id) {
-      const profile = authorized(context, id);
-      const desktopKey = defaultKey(context, id);
-      const attempt = profile.desktopDefaultConnection
-        ? desktopDefaults.get(desktopKey)
-        : undefined;
-      const retiring = attempt?.retire(unavailable());
-      const key = connectionKey(context, id);
-      const reader = referenceReaders.get(key);
-      referenceReaders.delete(key);
-      await reader?.dispose();
-      const prefix = key + '\n';
-      for (const [key, connection] of connections)
+      authorized(context, id);
+      const prefix = connectionKey(context, id) + '\n';
+      const retiring = [];
+      for (const [key, attempt] of desktopDefaults)
+        if (key.startsWith(prefix)) {
+          retiring.push(
+            attempt.retire(unavailable()).then(() => {
+              if (desktopDefaults.get(key) === attempt) desktopDefaults.delete(key);
+            }),
+          );
+        }
+      for (const [readerKey, reader] of referenceReaders)
+        if (readerKey.startsWith(prefix)) {
+          referenceReaders.delete(readerKey);
+          await reader.dispose();
+        }
+      for (const [key, connection] of [...connections])
         if (key.startsWith(prefix)) {
           await (await connection).close();
-          connections.delete(key);
+          if (connections.get(key) === connection) connections.delete(key);
         }
-      await retiring;
-      if (attempt && desktopDefaults.get(desktopKey) === attempt)
-        desktopDefaults.delete(desktopKey);
+      await Promise.all(retiring);
     },
     async close() {
       closed = true;

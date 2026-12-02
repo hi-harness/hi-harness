@@ -1,11 +1,9 @@
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createRuntimeSecretStore } from '@hh/credentials';
-import { isLocalExecutableFile, readLocalConfigText, writePrivateTextFile } from '@hh/fs';
+import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import type { HhConfigFile } from '@hh/runtime-service';
 import type { RuntimeReady, RuntimeLaunchInput } from '@hh/runtime-service/launch-control';
-import { decisionSecretKey, readDesktopSettings, writeLaunchConfiguration } from './settings.js';
-import { resolveBundledCodex, findWindowsCodex } from './codex-cli.js';
+import { decisionSecretKey, writeLaunchConfiguration } from './settings.js';
 import { selectedMemoryEnvironment } from './memory-environment.js';
 
 export async function prepareLocalLaunch(
@@ -14,8 +12,6 @@ export async function prepareLocalLaunch(
   nonce: string,
   setup: boolean,
   port: string | undefined,
-  enableCodexDistribution: boolean,
-  detectedCodex: string | undefined,
 ) {
   if (process.platform === 'win32') {
     const { locale, timeZone } = Intl.DateTimeFormat().resolvedOptions();
@@ -25,22 +21,11 @@ export async function prepareLocalLaunch(
     ).catch(() => process.stderr.write('desktop.device_environment_unavailable\n'));
   }
   const secrets = createRuntimeSecretStore(join(directory, 'auth/model-tokens.json'));
-  const bundledPath =
-    enableCodexDistribution && !setup ? await resolveBundledCodex(directory, resources) : undefined;
-  const { ingestion, runtimeConfigured, codexPath } = await writeLaunchConfiguration(
+  const { ingestion, runtimeConfigured, codexLogin } = await writeLaunchConfiguration(
     directory,
     resources,
     setup,
-    bundledPath ?? detectedCodex ?? (process.platform === 'win32' ? findWindowsCodex : undefined),
   );
-  // The embedded ChatGPT CLI can hang on background memory requests while the
-  // standalone CLI remains healthy. Keep the selected runtime path unchanged;
-  // use the standalone binary only for the independent memory worker.
-  const memoryCodexPath = codexPath?.includes('/ChatGPT.app/')
-    ? join(homedir(), '.local/bin/codex')
-    : codexPath;
-  const memoryCommand =
-    memoryCodexPath && (await isLocalExecutableFile(memoryCodexPath)) ? memoryCodexPath : undefined;
   const configFile = join(directory, 'hh.json');
   // No repository .env, inherited HH_CONFIG, API tokens, or developer data are loaded.
   const env: Record<string, string> = { HH_CONFIG: configFile };
@@ -78,6 +63,7 @@ export async function prepareLocalLaunch(
     directory,
     resources,
     env,
+    codexLogin,
     memoryEnvironment: selectedMemoryEnvironment(selected.memory, process.env),
     diagnostics: {
       logPath: join(directory, 'runtime.log'),
@@ -89,11 +75,7 @@ export async function prepareLocalLaunch(
   };
   return {
     input,
-    memoryCommand,
     warnings,
-    async needsCliRestart() {
-      return (await readDesktopSettings(directory)).codexPath !== codexPath;
-    },
     async ready(info: RuntimeReady, workerPid: number) {
       if (hh.gateway?.port === 0) {
         const current: HhConfigFile = JSON.parse((await readLocalConfigText(configFile))!);
@@ -110,7 +92,6 @@ export async function prepareLocalLaunch(
           nonce,
           workerPid,
           hostPid: process.pid,
-          codexPath,
           canApplyCodex: info.canRestart,
           warnings,
           config: {

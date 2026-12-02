@@ -11,7 +11,7 @@ const error = (code, status = 400) => Object.assign(new Error(code), { status })
 export function desktopAccounts(
   connection,
   connectionFile,
-  { requiresLogin = false, persistentGateway = requiresLogin } = {},
+  { requiresLogin = false, persistentGateway = requiresLogin, ownsManagementTarget = false } = {},
 ) {
   // A native managed Gateway binds an ephemeral port on every boot. Scope its saved session
   // and notification ledger to the installed workspace and its persistent service key.
@@ -69,7 +69,11 @@ export function desktopAccounts(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
       signal: AbortSignal.timeout(
-        method === 'POST' && path.endsWith('/reconnect') ? 600_000 : 120_000,
+        method === 'POST' && path.startsWith('/v1/harness-installations/')
+          ? 1_200_000
+          : method === 'POST' && path.endsWith('/reconnect')
+            ? 600_000
+            : 120_000,
       ),
     });
     const value = await response.json();
@@ -360,6 +364,17 @@ export function desktopAccounts(
               target,
             );
           const runtimeProfileRoute =
+            (request.method === 'POST' &&
+              [
+                '/v1/harness-installations/codex/select',
+                '/v1/harness-installations/codex/update',
+              ].includes(target)) ||
+            (request.method === 'GET' &&
+              ['/v1/harness-installations', '/v1/harness-installations/codex'].includes(target)) ||
+            (request.method === 'POST' &&
+              /^\/v1\/harness-installations\/(?:pi|codex|openclaw|opencode)\/(?:install|connect)$/.test(
+                target,
+              )) ||
             (request.method === 'GET' &&
               /^\/v1\/runtime-profiles(?:\?(?:kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?|view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)|\/[a-zA-Z0-9_-]+\/(?:models|sidechat-permission))?$/.test(
                 target,
@@ -385,7 +400,21 @@ export function desktopAccounts(
           )
             throw error('forbidden', 403);
           thisIdentity();
-          const value = await upstream(identity, target, request.method, body);
+          let credential = identity;
+          if (
+            ownsManagementTarget &&
+            installedHost &&
+            !identity.local &&
+            (target === '/v1/harness-installations' ||
+              target.startsWith('/v1/harness-installations/')) &&
+            !target.endsWith('/connect')
+          ) {
+            await upstream(identity, '/v1/auth/session');
+            thisIdentity();
+            if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
+            credential = initial;
+          }
+          const value = await upstream(credential, target, request.method, body);
           if (retired.has(previous) || generation !== requestedGeneration)
             throw error('identity_changed', 409);
           send(200, value);

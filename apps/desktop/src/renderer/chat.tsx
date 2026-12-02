@@ -8,7 +8,7 @@ import {
   type DraftPrefill,
 } from './composer-draft.js';
 import './chat-run-attachments.css';
-import { companionContextBridge, desktopBridge, snapshotWindowsChat } from './desktop-bridge.js';
+import { companionContextBridge, snapshotWindowsChat } from './desktop-bridge.js';
 import { ScrollLoader } from './scroll-loader.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { BackgroundBudgetNotice } from './background-budget.js';
@@ -1052,12 +1052,7 @@ export function ChatView({
       if (runtimeSwitch?.target.kind === 'codex') {
         const identity = desktopIdentity();
         const healthy = await withinSwitchLimit(
-          Promise.resolve(
-            desktopBridge()?.postMessage({
-              method: 'checkCodexHealth',
-              identity,
-            }),
-          ),
+          client.harnessInstallations().then((result) => result.codex),
         );
         if (desktopIdentity() !== identity || version !== viewVersion.current) return;
         if (healthy === false) {
