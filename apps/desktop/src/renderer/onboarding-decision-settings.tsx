@@ -120,10 +120,11 @@ export function OnboardingDecisionSettings({
   const deployment = draft?.provider === 'deployment';
   const hasKey =
     saved?.hasApiKey && saved.provider === draft?.provider && saved.endpoint === draft?.endpoint;
+  const needsKey = selected?.authentication === 'token' && !deployment;
   const useSavedKey = Boolean(hasKey && !editingKey);
   async function submit(test: boolean) {
     if (!draft) return;
-    if (!ollama && !account && !deployment && !useSavedKey && !key.trim()) {
+    if (needsKey && !useSavedKey && !key.trim()) {
       onSaveFailed?.();
       setFeedback({ role: 'alert', message: t('settings.decisionSettings.enterAnApiKey') });
       return;
@@ -133,7 +134,7 @@ export function OnboardingDecisionSettings({
     const input = {
       ...draft,
       enabled: true,
-      ...(!ollama && !account && !deployment && !useSavedKey ? { apiKey: key.trim() } : {}),
+      ...(needsKey && !useSavedKey ? { apiKey: key.trim() } : {}),
     };
     try {
       if (test) {
@@ -269,26 +270,28 @@ export function OnboardingDecisionSettings({
                   onChange={(e) => update({ endpoint: e.target.value })}
                 />
               </label>
-              <label>
-                API Key
-                <input
-                  type="password"
-                  autoComplete="off"
-                  value={useSavedKey ? '••••••••••••' : key}
-                  required={!useSavedKey}
-                  disabled={busy}
-                  placeholder={t('settings.decisionSettings.enterApiKey')}
-                  onFocus={(e) => {
-                    if (useSavedKey) e.currentTarget.select();
-                  }}
-                  onChange={(e) => {
-                    onChange?.();
-                    setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
-                    setEditingKey(true);
-                    setFeedback(undefined);
-                  }}
-                />
-              </label>
+              {needsKey && (
+                <label>
+                  API Key
+                  <input
+                    type="password"
+                    autoComplete="off"
+                    value={useSavedKey ? '••••••••••••' : key}
+                    required={!useSavedKey}
+                    disabled={busy}
+                    placeholder={t('settings.decisionSettings.enterApiKey')}
+                    onFocus={(e) => {
+                      if (useSavedKey) e.currentTarget.select();
+                    }}
+                    onChange={(e) => {
+                      onChange?.();
+                      setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
+                      setEditingKey(true);
+                      setFeedback(undefined);
+                    }}
+                  />
+                </label>
+              )}
             </>
           )}
           <div className="model-settings-actions">

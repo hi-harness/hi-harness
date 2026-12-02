@@ -216,6 +216,7 @@ function DecisionSettingsEditor({
   const [modelReady, setModelReady] = useState(false);
   const ollama = selected?.providerId === 'ollama';
   const deployment = draft.provider === 'deployment';
+  const needsKey = selected?.authentication === 'token' && !deployment;
   const useSavedKey =
     saved.hasApiKey &&
     saved.provider === draft.provider &&
@@ -227,7 +228,7 @@ function DecisionSettingsEditor({
     setError('');
   }
   async function submit(test: boolean) {
-    if (!ollama && !account && !deployment && !useSavedKey && !key.trim()) {
+    if (needsKey && !useSavedKey && !key.trim()) {
       setError(t('settings.decisionSettings.enterAnApiKey'));
       return;
     }
@@ -235,7 +236,7 @@ function DecisionSettingsEditor({
     setError('');
     const input = {
       ...draft,
-      ...(!ollama && !account && !deployment && !useSavedKey ? { apiKey: key.trim() } : {}),
+      ...(needsKey && !useSavedKey ? { apiKey: key.trim() } : {}),
     };
     try {
       if (test) {
@@ -331,25 +332,27 @@ function DecisionSettingsEditor({
               }}
             />
           </label>
-          <label className="settings-form-field">
-            {t('settings.decisionSettings.apiKey')}
-            <input
-              type="password"
-              autoComplete="off"
-              value={useSavedKey ? '••••••••••••' : key}
-              required={!useSavedKey}
-              disabled={busy}
-              placeholder={t('settings.decisionSettings.enterApiKey')}
-              onFocus={(e) => {
-                if (useSavedKey) e.currentTarget.select();
-              }}
-              onChange={(e) => {
-                setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
-                setEditingKey(true);
-                setError('');
-              }}
-            />
-          </label>
+          {needsKey && (
+            <label className="settings-form-field">
+              {t('settings.decisionSettings.apiKey')}
+              <input
+                type="password"
+                autoComplete="off"
+                value={useSavedKey ? '••••••••••••' : key}
+                required={!useSavedKey}
+                disabled={busy}
+                placeholder={t('settings.decisionSettings.enterApiKey')}
+                onFocus={(e) => {
+                  if (useSavedKey) e.currentTarget.select();
+                }}
+                onChange={(e) => {
+                  setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
+                  setEditingKey(true);
+                  setError('');
+                }}
+              />
+            </label>
+          )}
         </>
       )}
       {!ollama && (
