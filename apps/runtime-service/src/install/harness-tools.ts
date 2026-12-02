@@ -147,7 +147,14 @@ async function installPackage(kind: Exclude<InstallKind, 'codex'>, stage: string
     await installWith(process.execPath, stage, ['opencode-ai@' + versions.opencode]);
   else {
     // npm can replace binaries in its target tree during lifecycle scripts. Keep Node outside it.
-    await installWith(process.execPath, join(stage, 'runtime'), ['node@24.22.1']);
+    // The generic node package shells out to a global npm. Install its native payload directly.
+    const nodePackage =
+      platform === 'darwin-arm64'
+        ? 'node-bin-darwin-arm64'
+        : 'node-' + (windows ? 'win' : process.platform) + '-' + process.arch;
+    await installWith(process.execPath, join(stage, 'runtime'), [
+      'node@npm:' + nodePackage + '@24.22.1',
+    ]);
     await installWith(managedEntry('openclaw', stage).command, stage, [
       'openclaw@' + versions.openclaw,
     ]);

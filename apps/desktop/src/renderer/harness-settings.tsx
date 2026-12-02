@@ -4,7 +4,15 @@ import { CodexAccount } from './codex-account.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-import { Fragment, startTransition, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  startTransition,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import {
   dataScopeKey,
   runtimeKinds,
@@ -14,7 +22,7 @@ import {
   type RuntimeModelSelection,
 } from '@hh/contracts';
 import { desktopIdentity } from './account-client.js';
-import { client } from './chat-client.js';
+import { client, runtimeConnection } from './chat-client.js';
 import { Drawer, Icon } from './components.js';
 import { createPortal } from 'react-dom';
 import { RuntimeModelList } from './runtime-models.js';
@@ -111,6 +119,7 @@ function refreshSettingsRead<T>(entry: SettingsRead<T>, load: () => Promise<T>):
 }
 type RuntimeSettingsCache = {
   scope: string;
+  connectionRevision?: number;
   identity: string | null;
   profiles: Partial<Record<RuntimeKind, SettingsRead<ChatProfile[]>>>;
   installed: SettingsRead<{
@@ -227,6 +236,10 @@ export function HarnessSettingsPanel({
     window.addEventListener('hh-windows-codex-progress', receive);
     return () => window.removeEventListener('hh-windows-codex-progress', receive);
   }, []);
+  const { reconnecting, revision: connectionRevision } = useSyncExternalStore(
+    runtimeConnection.subscribe,
+    runtimeConnection.getSnapshot,
+  );
   const [cache] = useState(() => runtimeSettingsCache(scope));
   const [profiles, setProfiles] = useState<Partial<Record<RuntimeKind, ChatProfile[] | null>>>(() =>
     Object.fromEntries(
@@ -257,7 +270,7 @@ export function HarnessSettingsPanel({
     if (initiallyExpandCodex) setSelectedKind('codex');
   }, [initiallyExpandCodex]);
   const [codex, setCodex] = useState<CodexCliStatus | null | undefined>(
-    cache.codex.failed ? null : cache.codex.value,
+    cache.codex.value ?? (cache.codex.failed ? null : undefined),
   );
   const [advancedCodex, setAdvancedCodex] = useState(false);
 
@@ -284,6 +297,15 @@ export function HarnessSettingsPanel({
       : codexStatusSummary(codex);
 
   useEffect(() => {
+    if (cache.connectionRevision === connectionRevision) return;
+    cache.connectionRevision = connectionRevision;
+    // Reads started against the previous worker must not satisfy the new baseline.
+    cache.local = { value: cache.local.value };
+    cache.codex = { value: cache.codex.value };
+    for (const kind of runtimeKinds) cache.profiles[kind] = { value: cache.profiles[kind]?.value };
+  }, [connectionRevision, cache]);
+
+  useEffect(() => {
     let active = true;
     const timers = new Map<RuntimeKind, ReturnType<typeof setTimeout>>();
     const load = (kind: RuntimeKind) => {
@@ -295,6 +317,7 @@ export function HarnessSettingsPanel({
       void request.then(
         (items) => {
           if (!active) return;
+          if (selection.desktopMain && kind === 'codex') cache.profiles.codex = { value: items };
           startTransition(() => {
             setProfiles((current) => ({ ...current, [kind]: items }));
             setProfileErrors((current) => ({ ...current, [kind]: false }));
@@ -308,7 +331,10 @@ export function HarnessSettingsPanel({
         () => {
           if (!active) return;
           setProfiles((current) => ({ ...current, [kind]: current[kind] ?? null }));
-          setProfileErrors((current) => ({ ...current, [kind]: true }));
+          setProfileErrors((current) => ({
+            ...current,
+            [kind]: cache.profiles[kind]?.value === undefined,
+          }));
           if (selection.desktopMain && kind === 'codex')
             timers.set(
               kind,
@@ -326,6 +352,7 @@ export function HarnessSettingsPanel({
     revision,
     modelSettingsRevision,
     defaultConnectionRevision,
+    connectionRevision,
     selection.desktopMain,
     tenantId,
     accountId,
@@ -376,7 +403,7 @@ export function HarnessSettingsPanel({
     return () => {
       active = false;
     };
-  }, [bridge, revision, tenantId, accountId, agentId]);
+  }, [revision, connectionRevision, tenantId, accountId, agentId]);
 
   useEffect(() => {
     let active = true;
@@ -396,7 +423,7 @@ export function HarnessSettingsPanel({
       },
       () => {
         if (!active) return;
-        setCodex(null);
+        setCodex((current) => current ?? null);
         setCodexHealthError(true);
         setReadingCodex(false);
       },
@@ -404,7 +431,16 @@ export function HarnessSettingsPanel({
     return () => {
       active = false;
     };
-  }, [localHarnesses?.canManage, codexBridge, codexCheck, revision, tenantId, accountId, agentId]);
+  }, [
+    localHarnesses?.canManage,
+    codexBridge,
+    codexCheck,
+    revision,
+    connectionRevision,
+    tenantId,
+    accountId,
+    agentId,
+  ]);
 
   useEffect(() => {
     const refresh = () => {
@@ -559,7 +595,7 @@ export function HarnessSettingsPanel({
       );
     } finally {
       cache.profiles[kind] = { value: cache.profiles[kind]?.value };
-      cache.local = {};
+      cache.local = { value: cache.local.value };
       setRevision((value) => value + 1);
     }
   }
@@ -569,6 +605,7 @@ export function HarnessSettingsPanel({
       className="harness-settings"
       aria-label={t('settings.harnessSettings.runtimeConnections')}
     >
+      {reconnecting && <p role="status">{t('desktop.chat.reconnecting')}</p>}
       {countSlot &&
         runtimeKinds.every((kind) => profiles[kind] != null && !profileErrors[kind]) &&
         createPortal(
@@ -648,7 +685,7 @@ export function HarnessSettingsPanel({
             (localHarnesses?.canManage || localHarnesses?.[kind]) &&
             (localHarnesses?.[kind] === false ||
               ((kind === 'openclaw' || kind === 'opencode') && !!result && !ready));
-          const setupUnavailable = !localHarnesses || !(kind in localHarnesses);
+          const setupUnavailable = reconnecting || !localHarnesses || !(kind in localHarnesses);
           const installCodex =
             kind === 'codex' && codex?.canRepair && codex.currentVersion === null;
           const connectAction = showConnect && (
@@ -681,7 +718,7 @@ export function HarnessSettingsPanel({
             !current && (
               <button
                 className="channel-connect"
-                disabled={selection.selectionLocked}
+                disabled={reconnecting || selection.selectionLocked}
                 onClick={() =>
                   startableDefault
                     ? selectProfile(startableDefault)
@@ -711,7 +748,7 @@ export function HarnessSettingsPanel({
                       <span aria-hidden="true">✓ </span>
                       {currentLabel}
                     </>
-                  ) : profileErrors[kind] ? (
+                  ) : profileErrors[kind] && result == null ? (
                     t('settings.harnessSettings.unknown')
                   ) : (
                     statusText
@@ -815,7 +852,7 @@ export function HarnessSettingsPanel({
                                 ) : (
                                   <button
                                     className="runtime-profile-action"
-                                    disabled={selection.selectionLocked}
+                                    disabled={reconnecting || selection.selectionLocked}
                                     onClick={() => {
                                       setSelectedKind(null);
                                       selectProfile(profile);

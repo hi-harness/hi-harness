@@ -6,22 +6,83 @@ import {
   createSyncConnection,
   webSocketTransport,
   type ChatTransport,
+  type SyncConnection,
+  type SyncOptions,
+  type SyncState,
 } from '@hh/client-sdk';
 import { nativeSyncTransport } from './native-sync.js';
 import { desktopIdentity } from './account-client.js';
 
+function openSync(options: SyncOptions) {
+  const native = desktopBridge() ?? installedWindowsSync();
+  const transport = native
+    ? nativeSyncTransport(native, window, desktopIdentity() ?? undefined)
+    : webSocketTransport(
+        location.origin.replace(/^http/, 'ws') +
+          '/hh-sync?identity=' +
+          encodeURIComponent(desktopIdentity() ?? ''),
+        {},
+      );
+  return createSyncConnection(transport, options);
+}
+
+// The native bridge has one socket per window. Observe chat's socket when present,
+// and use the same transport without a conversation while a settings view needs it.
+const observers = new Set<() => void>();
+let connectionState = { reconnecting: false, revision: 0 };
+let chatSync: SyncConnection | undefined;
+let idleSync: SyncConnection | undefined;
+function observeState(state: SyncState) {
+  if (state === 'connecting') return;
+  const reconnecting = state === 'reconnecting';
+  if (state !== 'connected' && reconnecting === connectionState.reconnecting) return;
+  connectionState = {
+    reconnecting,
+    revision: connectionState.revision + Number(state === 'connected'),
+  };
+  for (const observer of observers) observer();
+}
+function syncWhenIdle() {
+  if (!observers.size) {
+    idleSync?.close();
+    idleSync = undefined;
+  } else if (!chatSync && !idleSync) {
+    idleSync = openSync({ onEvent() {}, onState: observeState });
+  }
+}
+export const runtimeConnection = {
+  getSnapshot: () => connectionState,
+  subscribe(observer: () => void) {
+    observers.add(observer);
+    syncWhenIdle();
+    return () => {
+      observers.delete(observer);
+      syncWhenIdle();
+    };
+  },
+};
+
 const transport: ChatTransport = {
   connect(options) {
-    const native = desktopBridge() ?? installedWindowsSync();
-    const transport = native
-      ? nativeSyncTransport(native, window, desktopIdentity() ?? undefined)
-      : webSocketTransport(
-          location.origin.replace(/^http/, 'ws') +
-            '/hh-sync?identity=' +
-            encodeURIComponent(desktopIdentity() ?? ''),
-          {},
-        );
-    return createSyncConnection(transport, options);
+    idleSync?.close();
+    idleSync = undefined;
+    const sync = openSync({
+      ...options,
+      onState(state) {
+        options.onState(state);
+        if (state !== 'connecting' && chatSync === sync) observeState(state);
+      },
+    });
+    chatSync = sync;
+    return {
+      cursor: sync.cursor,
+      ping: sync.ping,
+      close() {
+        if (chatSync === sync) chatSync = undefined;
+        sync.close();
+        syncWhenIdle();
+      },
+    };
   },
   async request(path, method = 'GET', body) {
     const native = desktopBridge();
@@ -72,7 +133,11 @@ export const client = createChatClient(transport);
 export const ingestionClient = createIngestionClient(transport);
 export const memoryClient = createMemoryClient(transport);
 
-const close = () => client.close();
+const close = () => {
+  observers.clear();
+  client.close();
+  syncWhenIdle();
+};
 const restore = (event: PageTransitionEvent) => {
   if (event.persisted) location.reload();
 };

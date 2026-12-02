@@ -166,7 +166,8 @@ export async function isLocalExecutableFile(filename: string): Promise<boolean> 
     return true;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES') return false;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES' || code === 'EPERM')
+      return false;
     throw error;
   }
 }
