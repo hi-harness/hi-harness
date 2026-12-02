@@ -144,6 +144,11 @@ export async function routeRuntime(
       send(await services.decisions.providers(context));
       return true;
     }
+    if (parts.length === 3 && parts[2] === 'ollama-models' && request.method === 'POST') {
+      const value = await input();
+      send(await services.decisions.ollamaModels(context, text(value.endpoint)));
+      return true;
+    }
     if (
       request.method === 'POST' &&
       (parts.length === 2 || (parts.length === 3 && parts[2] === 'test'))

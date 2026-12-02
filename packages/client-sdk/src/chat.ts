@@ -250,6 +250,8 @@ export function createChatClient(transport: ChatTransport) {
         'POST',
         input,
       ),
+    ollamaDecisionModels: (endpoint: string) =>
+      request<string[]>('/v1/decision-settings/ollama-models', 'POST', { endpoint }),
     testDecisionSettings: (input: import('@hh/contracts').SaveDecisionModelConfiguration) =>
       request<{ ok: boolean; reason?: string; httpStatus?: number }>(
         '/v1/decision-settings/test',

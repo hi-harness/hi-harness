@@ -58,7 +58,7 @@ export interface DesktopDecisionContribution {
   providerId: string;
   label: string;
   description: string;
-  authentication: 'token' | 'account';
+  authentication: 'token' | 'account' | 'none';
   loginProviderId?: string;
   /** Older installations saved this preset using a different provider and model. */
   previousPreset?: { providerId: string; model: string; keepEmptyForModel: string };

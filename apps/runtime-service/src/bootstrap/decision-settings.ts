@@ -128,19 +128,22 @@ export function createDecisionModelSettings(options: {
     if (account) value.model = contribution.defaultModel;
     if (account && value.apiKey !== undefined)
       throw new ApplicationError('invalid_request', 'This provider uses account authentication');
-    const token = account
-      ? undefined
-      : (value.apiKey ??
-        (same
-          ? previous?.value.secretRef
-            ? ((await secrets(context).read(previous.value.secretRef)) ?? undefined)
-            : !previous && defaults?.enabled
-              ? defaults.token
-              : undefined
-          : undefined));
+    const token =
+      contribution.authentication !== 'token'
+        ? undefined
+        : (value.apiKey ??
+          (same
+            ? previous?.value.secretRef
+              ? ((await secrets(context).read(previous.value.secretRef)) ?? undefined)
+              : !previous && defaults?.enabled
+                ? defaults.token
+                : undefined
+            : undefined));
     if (token !== undefined && typeof token !== 'string')
       throw new ApplicationError('invalid_request', 'Invalid decision credential');
-    if (requireConnection && !account && !token)
+    if (contribution.authentication === 'none' && value.apiKey !== undefined)
+      throw new ApplicationError('invalid_request', 'This provider uses no API key');
+    if (requireConnection && contribution.authentication === 'token' && !token)
       throw new ApplicationError('invalid_request', 'decision_api_key_required');
     let provider: DecisionProvider | undefined;
     if (requireConnection) {
@@ -170,6 +173,41 @@ export function createDecisionModelSettings(options: {
     }
     return { value, previous, token, provider, account };
   }
+  async function probe(
+    context: RequestContext,
+    provider: DecisionProvider,
+  ): ReturnType<DecisionModelSettings['test']> {
+    try {
+      const result = await provider.evaluate(
+        {
+          state:
+            'Synthetic connection check: a cafeteria menu is unrelated to preparing a project report.',
+          questions: [
+            {
+              id: 'connection',
+              request_id: 'connection',
+              target: { type: 'main_session', id: 'connection' },
+              instructions:
+                'Classify the cafeteria menu for the project report target using do, wait or record.',
+            },
+          ],
+        },
+        { request: context, batchId: randomUUID(), sessionId: 'connection' },
+      );
+      return Object.keys(result).length === 1 &&
+        ['do', 'wait', 'record'].includes(result.connection ?? '')
+        ? { ok: true }
+        : { ok: false, reason: 'invalid_response' };
+    } catch (error) {
+      return error instanceof DecisionProviderError
+        ? {
+            ok: false,
+            reason: error.reason,
+            ...(error.http_status ? { httpStatus: error.http_status } : {}),
+          }
+        : { ok: false, reason: 'provider_error' };
+    }
+  }
   const api: DecisionModelSettings = {
     async get(context) {
       const row = await read(context);
@@ -192,8 +230,42 @@ export function createDecisionModelSettings(options: {
           ]
         : items;
     },
+    async ollamaModels(_context, endpoint) {
+      if (
+        typeof endpoint !== 'string' ||
+        !endpoint ||
+        endpoint.length > 4096 ||
+        !providers.some((p) => p.providerId === 'ollama') ||
+        options.configuration?.ollama?.enabled === false
+      )
+        throw new ApplicationError('invalid_request', 'Ollama unavailable');
+      const plugin = await options.installed.decision('ollama');
+      if (!plugin.listModels)
+        throw new ApplicationError('unavailable', 'Ollama discovery unavailable');
+      try {
+        return await plugin.listModels(endpoint);
+      } catch {
+        throw new ApplicationError('unavailable', 'Could not read the Ollama model list');
+      }
+    },
     async save(context, input) {
-      const { value, previous, token, account } = await prepare(context, input, input.enabled);
+      const { value, previous, token, account, provider } = await prepare(
+        context,
+        input,
+        input.enabled,
+      );
+      if (value.enabled && value.provider === 'ollama') {
+        const result = await probe(context, provider!);
+        if (!result.ok)
+          throw new ApplicationError(
+            result.httpStatus === 400 ||
+            result.httpStatus === 404 ||
+            result.reason === 'invalid_response'
+              ? 'invalid_request'
+              : 'unavailable',
+            'Ollama Decision validation failed',
+          );
+      }
       const next: Saved = {
         enabled: value.enabled,
         provider: value.provider,
@@ -234,36 +306,7 @@ export function createDecisionModelSettings(options: {
     },
     async test(context, input) {
       const { provider } = await prepare(context, input, true);
-      try {
-        const result = await provider!.evaluate(
-          {
-            state:
-              'Synthetic connection check: a cafeteria menu is unrelated to preparing a project report.',
-            questions: [
-              {
-                id: 'connection',
-                request_id: 'connection',
-                target: { type: 'main_session', id: 'connection' },
-                instructions:
-                  'Classify the cafeteria menu for the project report target using do, wait or record.',
-              },
-            ],
-          },
-          { request: context, batchId: randomUUID(), sessionId: 'connection' },
-        );
-        return Object.keys(result).length === 1 &&
-          ['do', 'wait', 'record'].includes(result.connection ?? '')
-          ? { ok: true }
-          : { ok: false, reason: 'invalid_response' };
-      } catch (error) {
-        return error instanceof DecisionProviderError
-          ? {
-              ok: false,
-              reason: error.reason,
-              ...(error.http_status ? { httpStatus: error.http_status } : {}),
-            }
-          : { ok: false, reason: 'provider_error' };
-      }
+      return probe(context, provider!);
     },
   };
   async function resolveSelection(request: RequestContext, forRecall = false) {
