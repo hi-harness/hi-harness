@@ -2,6 +2,12 @@ import { hasSetup } from './desktop-presentation.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
 import { desktopAgentName, desktopLanguage, t } from './locale.js';
+import {
+  HarnessSetupProgress,
+  setupHarness,
+  setupLabel,
+  useHarnessSetup,
+} from './harness-setup-progress.js';
 import { LoadingLabel } from './loading.js';
 import { CodexAccountButtons } from './codex-account.js';
 import {
@@ -169,7 +175,8 @@ function AgentSelection({
   const [detectionPending, setDetectionPending] = useState(Boolean(bridge));
   const [codexPending, setCodexPending] = useState(Boolean(bridge));
   const [revision, setRevision] = useState(0);
-  const [busy, setBusy] = useState('');
+  const setup = useHarnessSetup();
+  const busy = Object.keys(setup.active).length > 0;
   const actionPending = useRef(false);
   const [error, setError] = useState('');
   const loading = catalogPending || detectionPending || codexPending;
@@ -258,7 +265,7 @@ function AgentSelection({
     return () => {
       active = false;
     };
-  }, [revision, bridge, connectionRevision]);
+  }, [revision, bridge, connectionRevision, setup.revision]);
   useEffect(() => {
     setError('');
     setCodexError('');
@@ -304,17 +311,19 @@ function AgentSelection({
     )
       return;
     actionPending.current = true;
-    setBusy(kind);
     setError('');
     try {
-      if (!installed[kind]) await client.installHarness(kind);
-      if (kind === 'openclaw' || kind === 'opencode') await client.connectHarness(kind);
-    } catch {
-      setError(t('settings.onboarding.setupIsUnconfirmedCheckThe'));
+      await setupHarness(kind, !!installed[kind]);
+    } catch (error) {
+      setError(
+        t(
+          error instanceof Error && error.message === 'harness_install_failed'
+            ? 'settings.harnessSettings.installFailed'
+            : 'settings.onboarding.setupIsUnconfirmedCheckThe',
+        ),
+      );
     } finally {
-      setRevision((value) => value + 1);
       actionPending.current = false;
-      setBusy('');
     }
   }
   async function configureCodex(action: 'install' | 'login' | 'local' | 'logout', key?: string) {
@@ -427,6 +436,7 @@ function AgentSelection({
                 nativeCodex && codex?.state === 'login'
                   ? selectable.filter((item) => item.kind === 'codex').slice(0, 1)
                   : ready.filter((item) => item.kind === kind);
+              const progress = setup.active[kind];
               const managed = kind === 'openclaw' || kind === 'opencode';
               const checking =
                 (!confirmedProfiles && catalogPending) ||
@@ -479,7 +489,7 @@ function AgentSelection({
                       <small>{t('settings.onboarding.downloadCodexHint')}</small>
                     ) : item && !showLogin ? (
                       <small className="ready">{t('settings.onboarding.ready')}</small>
-                    ) : !item && !showLogin ? (
+                    ) : !item && !showLogin && !progress ? (
                       <small>{t(unavailableLabel)}</small>
                     ) : null}
                     {(item || installingSelectedCodex) && (
@@ -505,7 +515,7 @@ function AgentSelection({
                 return (
                   <div
                     key={item?.profileId ?? kind}
-                    className={expanded ? 'harness-pick-expanded' : undefined}
+                    className={expanded || progress ? 'harness-pick-expanded' : undefined}
                     onClickCapture={
                       showCodexControls && !busy
                         ? () => setSelected(item?.profileId ?? codexInstallSelection)
@@ -579,8 +589,8 @@ function AgentSelection({
                           disabled={!!busy || reconnecting || detectionPending}
                           onClick={() => void connect(kind)}
                         >
-                          {busy === kind ? (
-                            <LoadingLabel>{t('settings.onboarding.connecting')}</LoadingLabel>
+                          {progress ? (
+                            <LoadingLabel>{setupLabel(progress)}</LoadingLabel>
                           ) : (
                             t(
                               installed[kind]
@@ -591,6 +601,11 @@ function AgentSelection({
                         </button>
                       ) : null}
                     </div>
+                    {progress && (
+                      <div className="harness-pick-drawer">
+                        <HarnessSetupProgress progress={progress} />
+                      </div>
+                    )}
                     {expanded && (
                       <div id="onboarding-codex" className="harness-pick-drawer">
                         {codexAction === 'install' ? (

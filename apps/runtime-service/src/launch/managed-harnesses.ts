@@ -164,6 +164,11 @@ export function createManagedHarnesses(
         },
       };
       await writeJson(configFile, { plugin: [pathToFileURL(join(plugin, 'entry.mjs')).href] });
+      // OpenCode installs plugin dependencies here during the first tool catalogue read.
+      // Keep npm's advisory request off that startup path, scoped to the managed plugin directory.
+      const npmConfig = join(root, 'config', 'opencode', '.npmrc');
+      if ((await readLocalConfigText(npmConfig, { optional: true })) === undefined)
+        await writePrivateTextFile(npmConfig, 'audit=false\n');
       Object.assign(env, {
         XDG_CONFIG_HOME: join(root, 'config'),
         XDG_DATA_HOME: join(root, 'data'),
