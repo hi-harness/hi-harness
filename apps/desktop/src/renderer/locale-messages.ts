@@ -1,4 +1,5 @@
 export const zhCN = {
+  'setup.defaultNickname': '亲',
   'setup.askName': '小嗨怎么称呼你？',
   'setup.skip': '跳过',
   'setup.permissionTitle': 'macOS 权限',
@@ -2664,6 +2665,7 @@ export const zhCN = {
 export type MessageKey = keyof typeof zhCN;
 
 export const en = {
+  'setup.defaultNickname': 'Dear',
   'setup.askName': 'What should I call you?',
   'setup.skip': 'Skip',
   'setup.permissionTitle': 'macOS permissions',

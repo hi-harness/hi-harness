@@ -274,7 +274,6 @@ function ModelsStep({
             {(kind === 'codex' || kind === 'pi') && (
               <div className="setup-custom-models">
                 <ModelSettingsPanel
-                  providerFirst
                   protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
                   onChanged={() => retry((n) => n + 1)}
                 />

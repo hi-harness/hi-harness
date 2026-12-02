@@ -284,7 +284,7 @@ export function LocalNameForm({
   submit: (name: string) => Promise<void>;
   onBusyChange?: (busy: boolean) => void;
 }) {
-  const [name, setName] = useState('');
+  const [name, setName] = useState(() => t('setup.defaultNickname'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   return (

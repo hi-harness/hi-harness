@@ -121,12 +121,10 @@ export function ModelSettingsPanel({
   protocols,
   onChanged,
   actionsOnly = false,
-  providerFirst = false,
 }: {
   protocols: readonly RuntimeModelProtocol[];
   onChanged(): void;
   actionsOnly?: boolean;
-  providerFirst?: boolean;
 }) {
   const [items, setItems] = useState<RuntimeModelConfiguration[]>([]);
   const [importing, setImporting] = useState(false);
@@ -221,7 +219,6 @@ export function ModelSettingsPanel({
         <ModelForm
           key={editing?.id ?? 'new'}
           value={editing}
-          providerFirst={providerFirst}
           protocols={protocols}
           onCancel={() => setEditing(undefined)}
           onSaved={async () => {
@@ -321,13 +318,11 @@ export function ModelSettingsPanel({
 }
 function ModelForm({
   value,
-  providerFirst,
   protocols,
   onSaved,
   onCancel,
 }: {
   value: RuntimeModelConfiguration | null;
-  providerFirst: boolean;
   protocols: readonly RuntimeModelProtocol[];
   onSaved(): Promise<void>;
   onCancel(): void;
@@ -363,7 +358,7 @@ function ModelForm({
         name: name.trim(),
         model: model.trim(),
         protocol,
-        baseUrl: !value && providerFirst ? url.trim() : baseUrl.trim(),
+        baseUrl: !value ? url.trim() : baseUrl.trim(),
         ...(editingKey ? { apiKey: key.trim() || null } : {}),
       });
       await onSaved();
@@ -373,7 +368,7 @@ function ModelForm({
       setBusy(false);
     }
   }
-  if (!value && providerFirst)
+  if (!value)
     return (
       <SettingsFormDialog
         title={t('settings.modelSettings.addModel')}
