@@ -240,19 +240,14 @@ time,
   position: relative;
   gap: 29px;
 }
-.primary-nav :is(a, button) {
+.primary-nav a {
   font-size: var(--small);
   font-weight: 550;
   color: var(--soft);
   padding-block: 10px;
 }
-.primary-nav :is(a, button):hover {
+.primary-nav a:hover {
   color: var(--ink);
-}
-.primary-nav button {
-  border: 0;
-  background: transparent;
-  padding-inline: 0;
 }
 .button {
   width: fit-content;
@@ -1350,43 +1345,14 @@ details[open] summary::after {
   color: var(--soft);
   margin: 5px 0;
 }
-.pending-resources :is(a, button) {
-  border: 0;
-  background: transparent;
+.footer-links a {
   padding: 4px 0;
-  font: inherit;
-  color: inherit;
 }
-.pending-resources :is(a, button):hover,
-.pending-resources :is(a, button):focus-visible {
+.footer-links a:hover,
+.footer-links a:focus-visible {
   color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-.pending-note {
-  color: var(--deep);
-  font-weight: 550;
-}
-#resource-note {
-  display: block;
-  min-height: 1.6em;
-}
-#nav-note {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 2;
-  white-space: nowrap;
-}
-#nav-note:not(:empty) {
-  padding: 3px 9px;
-  border-radius: 4px;
-  background: var(--tint);
-}
-.download #download-note {
-  margin-top: 0;
-  min-height: 1.6em;
 }
 @media (max-width: 880px) {
   .wrap {
@@ -1409,7 +1375,7 @@ details[open] summary::after {
   .bar {
     height: 62px;
   }
-  .primary-nav :is(a, button) {
+  .primary-nav a {
     padding: 8px 0;
   }
   .hi-mark {

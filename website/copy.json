@@ -236,8 +236,8 @@
     "zh": "从你最近想持续关注的一件事开始。"
   },
   "download": {
-    "en": "Download for macOS",
-    "zh": "下载 macOS 版"
+    "en": "Download on GitHub",
+    "zh": "前往 GitHub 下载"
   },
   "platform": {
     "en": "macOS / Apple silicon",
@@ -251,9 +251,13 @@
     "en": "Resources & community",
     "zh": "资源与社区"
   },
-  "pendingHint": {
-    "en": "coming soon...",
-    "zh": "即将开放"
+  "communityQA": {
+    "en": "Community Q&A",
+    "zh": "社区问答"
+  },
+  "communityEmail": {
+    "en": "Email",
+    "zh": "联系邮箱"
   },
   "quiet": {
     "en": "Quiet for one hour",

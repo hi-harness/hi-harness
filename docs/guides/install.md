@@ -4,7 +4,7 @@ Open the desktop app, set up your assistant, and get a reply on your own Mac.
 
 ## Check the package
 
-The desktop installer supports Apple silicon and macOS 14 or later. Check **About This Mac** for both the chip and macOS version. You need the public release DMG and its matching SHA-256 checksum from the distributor. If you are working from a checkout, follow [Run from source](../developers/source-dev.md).
+The desktop installer supports Apple silicon and macOS 14 or later. Check **About This Mac** for both the chip and macOS version. Open [GitHub Releases](https://github.com/hi-harness/hi-harness/releases) to find the macOS installer. Verify the DMG against the SHA-256 checksum for the same release. If you are working from a checkout, follow [Run from source](../developers/source-dev.md).
 
 ## Open the app
 
