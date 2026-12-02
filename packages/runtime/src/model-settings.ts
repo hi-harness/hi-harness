@@ -524,6 +524,7 @@ export function createRuntimeModelSettings(options: {
           name: row.value.name,
           source: 'custom' as const,
           sourceName: '自定义服务',
+          ...(row.value.baseUrl && { vendor: new URL(row.value.baseUrl).hostname }),
         }));
       const accounts: RuntimeModel[] = [];
       for (const source of providers.values()) {

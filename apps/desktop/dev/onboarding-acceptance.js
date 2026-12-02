@@ -1,6 +1,4 @@
 import catalog from 'virtual:hh-onboarding-plugin-catalog';
-import imageEntry from '../../../plugins/models/openai-images/dist/ui/index.js?url&no-inline';
-import imagePackage from '../../../plugins/models/openai-images/package.json';
 // Development-only: real onboarding components, synthetic account/bridge, no model or personal data.
 import React, { useState, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -116,39 +114,7 @@ window.webkit = {
     },
   },
 };
-const imagePlugin = {
-  pluginId: 'openai-images',
-  version: imagePackage.version,
-  activationId: 'fixture-images',
-  definition: { ...imagePackage.hhPlugin.ui, entry: 'index.js' },
-};
-const importMap = document.createElement('script');
-importMap.type = 'importmap';
-importMap.textContent = JSON.stringify({
-  imports: {
-    ['hh://app/hh-plugins/fixture/openai-images/' +
-    imagePackage.version +
-    '/fixture-images/index.js']: new URL(imageEntry, location.href).href,
-  },
-});
-document.head.append(importMap);
-client.pluginUi = async () => ({ revision: 'fixture', items: [imagePlugin], ideas: [] });
-let imageSettings = null;
-client.pluginRequest = async (plugin, method, path, body) => {
-  if (plugin !== imagePlugin.pluginId) throw Error('fixture-plugin');
-  if (path === '/models') return ['demo-image'];
-  if (path === '/settings' && method === 'GET') return imageSettings;
-  if (path === '/settings' && method === 'POST') {
-    const { apiKey, expectedRevision, ...rest } = body;
-    return (imageSettings = {
-      ...rest,
-      hasApiKey: apiKey !== null,
-      verified: true,
-      revision: (expectedRevision ?? 0) + 1,
-    });
-  }
-  throw Error('fixture-route');
-};
+client.pluginUi = async () => ({ revision: 'fixture', items: [], ideas: [] });
 const customModels = [];
 client.modelConfigurations = async () => customModels;
 client.discoverGptModels = async () => ['demo-chat'];
@@ -175,6 +141,7 @@ client.models = async () => [
     provider: 'fixture',
     id: 'demo',
     name: '演示模型',
+    vendor: '演示供应商',
     source: 'native',
     available: true,
     isDefault: true,

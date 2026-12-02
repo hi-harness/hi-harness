@@ -273,21 +273,45 @@ html:has(.onboarding .setup-progress) {
   font-size: 15px;
 }
 
-.setup-model-disclosure > summary {
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
-}
-.setup-model-disclosure[open] > summary {
-  margin-bottom: 14px;
-}
-.setup-model-disclosure:not([open]) {
-  padding-block: 12px;
-}
-
 /* Size the model viewport independently of its cards and their disclosure state. */
 .onboarding .setup-models-scroll {
   flex: 0 1 480px;
   height: 480px;
+}
+
+.onboarding .setup-model-card {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  text-align: start;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.setup-model-card strong {
+  font-size: 15px;
+}
+.setup-model-caption {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.setup-model-check {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #b53636;
+  color: white;
+  font-size: 13px;
+  font-weight: 700;
+}
+.setup-model-check[data-ready='true'] {
+  background: #187547;
+}
+.setup-model-check svg {
+  width: 13px;
+  height: 13px;
 }

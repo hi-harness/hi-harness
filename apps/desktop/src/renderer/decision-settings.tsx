@@ -1,3 +1,4 @@
+import { SetupModelCard } from './setup-model-card.js';
 import { hasSetup } from './desktop-presentation.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -78,35 +79,57 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
   const empty = t('settings.decisionSettings.unconfigured');
   const inherited = t('settings.decisionSettings.deployment');
   const title = t('settings.decisionSettings.eventDecisionModel');
+  const initialProvider =
+    onboarding && saved?.inherited && !saved.enabled
+      ? providers.find((p) => p.providerId === 'jev')
+      : undefined;
   return (
-    <section className="decision-model-settings settings-group" aria-label={title}>
-      <header className="model-settings-header">
-        <div>
-          <h2>{title}</h2>
-          <p>
-            {t(
-              onboarding
-                ? 'setup.eventHint'
-                : 'settings.decisionSettings.decideWhetherNewMessagesNeed',
-            )}
-          </p>
-        </div>
-        {saved && (
-          <button
-            type="button"
-            className="pill"
-            aria-haspopup="dialog"
-            disabled={loading}
-            onClick={() => setEditing(true)}
-          >
-            {t(
-              saved.enabled || saved.revision !== null
-                ? 'settings.modelSettings.edit'
-                : 'settings.decisionSettings.configure',
-            )}
-          </button>
-        )}
-      </header>
+    <section
+      className={onboarding ? 'setup-decision-model' : 'decision-model-settings settings-group'}
+      aria-label={title}
+    >
+      {onboarding ? (
+        <SetupModelCard
+          title={title}
+          provider={initialProvider?.label ?? (saved && providerLabel(saved.provider, selected))}
+          model={initialProvider?.defaultModel || saved?.model}
+          ready={Boolean(
+            saved?.enabled && (deployment || (selected && (account || saved.hasApiKey))),
+          )}
+          onClick={() => {
+            if (saved) setEditing(true);
+            else void refresh();
+          }}
+        />
+      ) : (
+        <header className="model-settings-header">
+          <div>
+            <h2>{title}</h2>
+            <p>
+              {t(
+                onboarding
+                  ? 'setup.eventHint'
+                  : 'settings.decisionSettings.decideWhetherNewMessagesNeed',
+              )}
+            </p>
+          </div>
+          {saved && (
+            <button
+              type="button"
+              className="pill"
+              aria-haspopup="dialog"
+              disabled={loading}
+              onClick={() => setEditing(true)}
+            >
+              {t(
+                saved.enabled || saved.revision !== null
+                  ? 'settings.modelSettings.edit'
+                  : 'settings.decisionSettings.configure',
+              )}
+            </button>
+          )}
+        </header>
+      )}
       {error && (
         <p role="alert" className="runtime-error">
           {error}
@@ -120,7 +143,7 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
             {t('settings.decisionSettings.reload')}
           </button>
         ))}
-      {saved && (
+      {!onboarding && saved && (
         <dl className="model-configuration-summary">
           <dt>{t('settings.decisionSettings.decisionService')}</dt>
           <dd>
@@ -170,11 +193,7 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
       {editing && saved && (
         <DecisionSettingsEditor
           saved={saved}
-          initialProvider={
-            onboarding && saved.inherited && !saved.enabled
-              ? providers.find((p) => p.providerId === 'jev')
-              : undefined
-          }
+          initialProvider={initialProvider}
           providers={providers}
           onClose={(reload) => {
             setEditing(false);
