@@ -27,6 +27,7 @@ import { PetAvatar as Avatar } from './pet-avatar.js';
 import {
   AccountForm,
   LocalNameForm,
+  rememberLoginAccount,
   accountErrorText as errorText,
   type AccountLoginProvider,
 } from './account-form.js';
@@ -160,6 +161,7 @@ export function AccountGate({
         if (!active || desktopIdentity() !== identity) return;
         if (initial) {
           rememberIdentity(value);
+          rememberLoginAccount(value.session?.account);
           if (value.session && value.canUpgradeChatStorage) {
             try {
               await client.setStorageVersion('auto');
@@ -855,6 +857,7 @@ export function AccountMenu({
                   role="menuitem"
                   disabled={busy}
                   onClick={() => {
+                    trigger.current?.focus({ preventScroll: true });
                     setOpen(false);
                     onConfigure();
                   }}

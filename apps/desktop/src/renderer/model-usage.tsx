@@ -464,6 +464,7 @@ export function ModelUsagePanel({
   const [source, setSource] = useState<ModelUsageSource | 'all'>('all');
   const [range, setRange] = useState(initialRange);
   const [draft, setDraft] = useState(range);
+  const [invalidRange, setInvalidRange] = useState(false);
   const [preset, setPreset] = useState<number | null>(7);
   const [report, setReport] = useState<ModelUsageReport>();
   const [error, setError] = useState('');
@@ -500,6 +501,7 @@ export function ModelUsagePanel({
     setPreset(days);
     setRange(next);
     setDraft(next);
+    setInvalidRange(false);
   }
   function shift(direction: number) {
     const days = (Date.parse(range.endDate) - Date.parse(range.startDate)) / 86400000 + 1;
@@ -509,6 +511,7 @@ export function ModelUsagePanel({
     };
     setRange(next);
     setDraft(next);
+    setInvalidRange(false);
     setPreset(null);
   }
   function apply(next: typeof range) {
@@ -518,13 +521,13 @@ export function ModelUsagePanel({
       next.startDate > next.endDate ||
       Date.parse(next.endDate) - Date.parse(next.startDate) >= 366 * 86400000
     ) {
-      setError(t('settings.modelUsage.selectAValidDateRange'));
+      setInvalidRange(true);
       return;
     }
     setRange(next);
     setDraft(next);
+    setInvalidRange(false);
     setPreset(null);
-    setError('');
   }
   return (
     <div className="model-usage-panel">
@@ -584,6 +587,8 @@ export function ModelUsagePanel({
             type="date"
             name="startDate"
             aria-label={t('settings.modelUsage.startDate')}
+            aria-invalid={invalidRange || undefined}
+            aria-describedby={invalidRange ? 'usage-range-error' : undefined}
             value={draft.startDate}
             onChange={(e) => {
               setPreset(null);
@@ -595,6 +600,8 @@ export function ModelUsagePanel({
             type="date"
             name="endDate"
             aria-label={t('settings.modelUsage.endDate')}
+            aria-invalid={invalidRange || undefined}
+            aria-describedby={invalidRange ? 'usage-range-error' : undefined}
             value={draft.endDate}
             onChange={(e) => {
               setPreset(null);
@@ -619,6 +626,11 @@ export function ModelUsagePanel({
             ›
           </button>
         </form>
+        {invalidRange && (
+          <p id="usage-range-error" role="alert" className="usage-range-error">
+            {t('settings.modelUsage.selectAValidDateRange')}
+          </p>
+        )}
       </div>
       <div className="usage-source-filter" hidden={budgetPage}>
         <div

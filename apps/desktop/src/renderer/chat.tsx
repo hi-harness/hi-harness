@@ -2415,10 +2415,18 @@ export function ChatView({
         aria-describedby={controlPrefix + 'chat-connection-state'}
         aria-expanded={runsOpen}
         aria-controls={controlPrefix + 'execution-history'}
-        onClick={() => {
+        onClick={(event) => {
           setPetGreeting(performance.now());
           if (runsOpen) closeRuns();
-          else setRunsOpen(true);
+          else {
+            setRunsOpen(true);
+            if (event.detail === 0)
+              requestAnimationFrame(() =>
+                document
+                  .getElementById(`${controlPrefix}assistant-tab-${panelTab}`)
+                  ?.focus({ preventScroll: true }),
+              );
+          }
         }}
       >
         <span className="persona-avatar">
@@ -3497,7 +3505,10 @@ export function ChatView({
           id={controlPrefix + 'execution-history'}
           aria-label={t('desktop.chat.assistantPanel')}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') closeRuns();
+            if (event.key === 'Escape' && !event.defaultPrevented) {
+              event.preventDefault();
+              closeRuns();
+            }
           }}
         >
           <button
