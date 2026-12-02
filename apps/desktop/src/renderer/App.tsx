@@ -494,6 +494,16 @@ function PersonalAgentApp({
     () => readOnboarding(localStorage, onboardingKey(session)) === 'guide',
   );
   const [agent, setAgent] = useState(session.agent);
+  // Keep writes ordered even when the archive is closed and reopened during a rename.
+  const archiveRename = useRef(Promise.resolve());
+  function saveArchiveName(name: string) {
+    const save = archiveRename.current.then(async () => {
+      setAgent(await client.renameAgent(agent.agentId, name));
+    });
+    archiveRename.current = save.catch(() => {});
+    return save;
+  }
+
   const agentName = desktopAgentName(agent);
   const [mainGreeting, setMainGreeting] = useState(0);
   const [mainReplyPreview, setMainReplyPreview] = useState('');
@@ -1226,7 +1236,7 @@ function PersonalAgentApp({
         <PartnerArchive
           key={agent.agentId}
           agent={agent}
-          onRename={setAgent}
+          onRename={saveArchiveName}
           onDiscuss={onDiscuss}
           onClose={onClose}
           onManageAppearance={() => navigate('pets')}
@@ -1278,7 +1288,7 @@ function PersonalAgentApp({
       openingMessage={
         showOnboarding ? (
           <OnboardingCard
-            session={session}
+            session={{ ...session, agent }}
             active={page === 'chat' && chatTarget.kind === 'main' && !settingsPage}
             hasGoal={goals.length > 0}
             onNavigate={navigate}
