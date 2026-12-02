@@ -144,6 +144,10 @@ function turnFailure(error?: TurnError | null): RunFailureReason {
   if (status === 429) return 'model_rate_limited';
   if (typeof status === 'number' && status >= 500) return 'model_service_unavailable';
   switch (code) {
+    case 'httpConnectionFailed':
+    case 'responseStreamConnectionFailed':
+    case 'responseStreamDisconnected':
+      return 'runtime_connection_lost';
     case 'unauthorized':
       return 'model_authorization_failed';
     case 'usageLimitExceeded':
@@ -883,9 +887,9 @@ export class CodexDriver implements DriverPort {
     const run = this.activeRuns.get(nativeSessionId);
     if (!run || run.id !== nativeRunId) throw new Error('Native run not active');
     if (run.interrupted) return;
+    run.interrupted = true;
     try {
       await run.rpc.request('turn/interrupt', { threadId: nativeSessionId, turnId: nativeRunId });
-      run.interrupted = true;
     } catch (error) {
       run.unknown();
       throw error;
@@ -1282,7 +1286,14 @@ export class CodexDriver implements DriverPort {
   reconcilePersisted(nativeId: string, runId: string): Promise<RunResult> {
     return this.reconcile(nativeId, runId);
   }
-  async reconcile(nativeId: string, runId: string): Promise<RunResult> {
+  reconcile(nativeId: string, runId: string): Promise<RunResult> {
+    return this.inspectTurn(nativeId, runId);
+  }
+  private async inspectTurn(
+    nativeId: string,
+    runId: string,
+    exitedOnWake = false,
+  ): Promise<RunResult & { itemId?: string }> {
     const unknown: RunResult = { nativeId: runId, status: 'unknown', text: '' };
     try {
       const rpc = await this.connected();
@@ -1293,13 +1304,22 @@ export class CodexDriver implements DriverPort {
             id: string;
             status: string;
             error?: TurnError | null;
-            items: { type: string; text?: string }[];
+            items: { id?: string; type: string; text?: string }[];
           }[];
         };
       }>('thread/read', { threadId: nativeId, includeTurns: true });
       if (result.thread.id !== nativeId) throw new Error('Native session identity mismatch');
       const turn = result.thread.turns.find((t) => t.id === runId);
       if (!turn) return unknown;
+      // A local app-server can exit before persisting the final turn status.
+      if (exitedOnWake && turn.status === 'inProgress')
+        return {
+          nativeId: runId,
+          status: 'failed',
+          text: '',
+          failureReason: 'runtime_wake_interrupted',
+        };
+      const answer = turn.items.filter((item) => item.type === 'agentMessage').at(-1);
       return {
         nativeId: runId,
         status:
@@ -1316,7 +1336,8 @@ export class CodexDriver implements DriverPort {
               ...optional('failureDetails', turnFailureDetails(turn.error)),
             }
           : {}),
-        text: turn.items.filter((i) => i.type === 'agentMessage').at(-1)?.text ?? '',
+        text: answer?.text ?? '',
+        ...(answer?.id ? { itemId: answer.id } : {}),
       };
     } catch {
       return unknown;
@@ -1377,7 +1398,65 @@ export class CodexDriver implements DriverPort {
     });
     const unknown = (failureReason: RunFailureReason = 'runtime_timeout') =>
       settle({ nativeId: turnId, status: 'unknown', text, failureReason });
-    const stopExit = rpc.onExit(() => unknown('runtime_connection_lost'));
+    // A suspended host stops servicing timers. Only inspect the exact accepted turn
+    // after a long gap, including when the first callback on wake is an RPC event.
+    let lastObserved = Date.now();
+    let recoveryUntil = 0;
+    let inspecting = false;
+    let disconnected = false;
+    function recovering() {
+      const now = Date.now();
+      if (now - lastObserved >= 30_000) recoveryUntil = now + 120_000;
+      lastObserved = now;
+      return now < recoveryUntil;
+    }
+    const stopExit = rpc.onExit(() => {
+      disconnected = true;
+      if (!turnId || !recovering()) unknown('runtime_connection_lost');
+    });
+    const wakeCheck = setInterval(() => {
+      if (!recovering()) {
+        if (disconnected) {
+          if (
+            rpc.processExited &&
+            turnId &&
+            !active.interrupted &&
+            !signal?.aborted &&
+            !this.disposed
+          )
+            settle({
+              nativeId: turnId,
+              status: 'failed',
+              text,
+              failureReason: 'runtime_wake_interrupted',
+            });
+          else unknown('runtime_connection_lost');
+        }
+        return;
+      }
+      if (!turnId || inspecting || ended) return;
+      inspecting = true;
+      void this.inspectTurn(
+        nativeId,
+        turnId,
+        disconnected &&
+          rpc.processExited &&
+          !active.interrupted &&
+          !signal?.aborted &&
+          !this.disposed,
+      ).then((result) => {
+        inspecting = false;
+        if (ended || result.status === 'unknown') return;
+        if (result.status === 'completed' && result.text)
+          execution?.emit({
+            type: 'text.replace',
+            itemId: result.itemId ?? 'wake-' + turnId,
+            text: result.text,
+          });
+        settle(result);
+      });
+    }, 5_000);
+
     const stop = rpc.listen((message) => {
       const p = message.params;
       if (p?.threadId !== nativeId) return;
@@ -1558,6 +1637,15 @@ export class CodexDriver implements DriverPort {
           },
         );
       const result = await Promise.race([dispatch, finished]);
+      if (
+        recovering() &&
+        turnId &&
+        !signal?.aborted &&
+        !active.interrupted &&
+        (result.status === 'cancelled' ||
+          (result.status === 'failed' && result.failureReason === 'runtime_connection_lost'))
+      )
+        return { ...result, status: 'failed', failureReason: 'runtime_wake_interrupted' };
       return result.nativeId ? result : { ...result, nativeId: turnId };
     } catch {
       return {
@@ -1568,6 +1656,7 @@ export class CodexDriver implements DriverPort {
       };
     } finally {
       ended = true;
+      clearInterval(wakeCheck);
       clearTimeout(timer);
       stop();
       stopExit();

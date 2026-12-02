@@ -1,3 +1,5 @@
+import { hasChatGptLogin } from './account-client.js';
+import { SetupModelCard } from './setup-model-card.js';
 import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from './desktop-presentation.js';
 import { t } from './locale.js';
@@ -45,9 +47,10 @@ function providerLabel(provider: string, selected?: DesktopDecisionContribution)
     : (selected?.label ?? provider);
 }
 
-export function DecisionSettingsPanel() {
+export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boolean } = {}) {
   const [saved, setSaved] = useState<DecisionModelConfiguration>();
   const [providers, setProviders] = useState<readonly DesktopDecisionContribution[]>([]);
+  const [chatGpt, setChatGpt] = useState(false);
   const [editing, setEditing] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -57,10 +60,12 @@ export function DecisionSettingsPanel() {
     setLoading(true);
     setError('');
     try {
-      const [value, items] = await Promise.all([
+      const [value, items, loggedIn] = await Promise.all([
         client.decisionSettings(),
         client.decisionProviders(),
+        hasChatGptLogin().catch(() => false),
       ]);
+      setChatGpt(loggedIn);
       setProviders(items);
       setSaved(value);
     } catch (cause) {
@@ -79,29 +84,53 @@ export function DecisionSettingsPanel() {
   const empty = t('settings.decisionSettings.unconfigured');
   const inherited = t('settings.decisionSettings.deployment');
   const title = t('settings.decisionSettings.eventDecisionModel');
+  const recommended =
+    providers.find((p) => p.providerId === (chatGpt ? 'openai-decisions' : 'jev')) ??
+    providers.find((p) => p.providerId === (chatGpt ? 'jev' : 'openai-decisions'));
+  const initialProvider = saved?.inherited && !saved.enabled ? recommended : undefined;
+  const description = t('settings.decisionSettings.decideWhetherNewMessagesNeed');
   return (
-    <section className="decision-model-settings settings-group" aria-label={title}>
-      <header className="model-settings-header">
-        <div>
-          <h2>{title}</h2>
-          <p>{t('settings.decisionSettings.decideWhetherNewMessagesNeed')}</p>
-        </div>
-        {saved && (
-          <button
-            type="button"
-            className="pill"
-            aria-haspopup="dialog"
-            disabled={loading}
-            onClick={() => setEditing(true)}
-          >
-            {t(
-              saved.enabled || saved.revision !== null
-                ? 'settings.modelSettings.edit'
-                : 'settings.decisionSettings.configure',
-            )}
-          </button>
-        )}
-      </header>
+    <section
+      className={onboarding ? 'setup-decision-model' : 'decision-model-settings settings-group'}
+      aria-label={title}
+    >
+      {onboarding ? (
+        <SetupModelCard
+          title={title}
+          description={description}
+          provider={initialProvider?.label ?? (saved && providerLabel(saved.provider, selected))}
+          model={initialProvider?.defaultModel || saved?.model}
+          ready={Boolean(
+            saved?.enabled && (deployment || (selected && (account || saved.hasApiKey))),
+          )}
+          onClick={() => {
+            if (saved) setEditing(true);
+            else void refresh();
+          }}
+        />
+      ) : (
+        <header className="model-settings-header">
+          <div>
+            <h2>{title}</h2>
+            <p>{description}</p>
+          </div>
+          {saved && (
+            <button
+              type="button"
+              className="pill"
+              aria-haspopup="dialog"
+              disabled={loading}
+              onClick={() => setEditing(true)}
+            >
+              {t(
+                saved.enabled || saved.revision !== null
+                  ? 'settings.modelSettings.edit'
+                  : 'settings.decisionSettings.configure',
+              )}
+            </button>
+          )}
+        </header>
+      )}
       {error && (
         <p role="alert" className="runtime-error">
           {error}
@@ -115,11 +144,11 @@ export function DecisionSettingsPanel() {
             {t('settings.decisionSettings.reload')}
           </button>
         ))}
-      {saved && (
+      {!onboarding && saved && (
         <dl className="model-configuration-summary">
           <dt>{t('settings.decisionSettings.decisionService')}</dt>
           <dd>
-            {providerLabel(saved.provider, selected)}
+            {initialProvider?.label ?? providerLabel(saved.provider, selected)}
             <span className="decision-state">
               {t(
                 saved.enabled
@@ -132,7 +161,8 @@ export function DecisionSettingsPanel() {
           </dd>
           <dt>{t('settings.decisionSettings.decisionModel')}</dt>
           <dd>
-            {saved.model ||
+            {initialProvider?.defaultModel ||
+              saved.model ||
               (deployment
                 ? inherited
                 : selected?.modelOptional || account
@@ -141,7 +171,7 @@ export function DecisionSettingsPanel() {
           </dd>
           <dt>{t('settings.decisionSettings.endpoint')}</dt>
           <dd>
-            {saved.endpoint ||
+            {(initialProvider ? initialProvider.defaultEndpoint : saved.endpoint) ||
               (deployment
                 ? inherited
                 : account
@@ -170,6 +200,7 @@ export function DecisionSettingsPanel() {
       {editing && saved && (
         <DecisionSettingsEditor
           saved={saved}
+          initialProvider={initialProvider}
           providers={providers}
           onClose={(reload) => {
             setEditing(false);
@@ -189,20 +220,22 @@ export function DecisionSettingsPanel() {
 
 function DecisionSettingsEditor({
   saved,
+  initialProvider,
   providers,
   onSaved,
   onClose,
 }: {
   saved: DecisionModelConfiguration;
+  initialProvider: DesktopDecisionContribution | undefined;
   providers: readonly DesktopDecisionContribution[];
   onSaved(value: DecisionModelConfiguration): void;
   onClose(reload: boolean): void;
 }) {
   const [draft, setDraft] = useState<SaveDecisionModelConfiguration>({
     enabled: true,
-    provider: saved.provider,
-    model: saved.model,
-    endpoint: saved.endpoint,
+    provider: initialProvider?.providerId ?? saved.provider,
+    model: initialProvider?.defaultModel ?? saved.model,
+    endpoint: initialProvider ? (initialProvider.defaultEndpoint ?? '') : saved.endpoint,
     expectedRevision: saved.revision,
   });
   const [key, setKey] = useState('');
@@ -279,6 +312,7 @@ function DecisionSettingsEditor({
       busy={busy}
       submitDisabled={!selected || (ollama && !modelReady)}
     >
+      <p>{t('settings.decisionSettings.decideWhetherNewMessagesNeed')}</p>
       <UiSelect
         label={t('settings.decisionSettings.decisionService')}
         value={draft.provider}
@@ -308,6 +342,40 @@ function DecisionSettingsEditor({
         />
       ) : (
         <>
+          {needsKey && (
+            <label className="settings-form-field">
+              <span className="settings-key-heading">
+                {t('settings.decisionSettings.apiKey')}{' '}
+                {draft.provider === 'openai-decisions' && (
+                  <a
+                    className="settings-key-link"
+                    href="https://platform.openai.com/api-keys"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {t('setup.openAiKeyLink')}
+                  </a>
+                )}
+              </span>
+              <input
+                type="password"
+                autoComplete="off"
+                value={useSavedKey ? '••••••••••••' : key}
+                required={!useSavedKey}
+                disabled={busy}
+                placeholder={t('settings.decisionSettings.enterApiKey')}
+                onFocus={(e) => {
+                  if (useSavedKey) e.currentTarget.select();
+                }}
+                onChange={(e) => {
+                  setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
+                  setEditingKey(true);
+                  setError('');
+                }}
+              />
+            </label>
+          )}
+
           <label className="settings-form-field">
             {t('settings.decisionSettings.decisionModel')}
             <input
@@ -332,27 +400,6 @@ function DecisionSettingsEditor({
               }}
             />
           </label>
-          {needsKey && (
-            <label className="settings-form-field">
-              {t('settings.decisionSettings.apiKey')}
-              <input
-                type="password"
-                autoComplete="off"
-                value={useSavedKey ? '••••••••••••' : key}
-                required={!useSavedKey}
-                disabled={busy}
-                placeholder={t('settings.decisionSettings.enterApiKey')}
-                onFocus={(e) => {
-                  if (useSavedKey) e.currentTarget.select();
-                }}
-                onChange={(e) => {
-                  setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
-                  setEditingKey(true);
-                  setError('');
-                }}
-              />
-            </label>
-          )}
         </>
       )}
       {!ollama && (

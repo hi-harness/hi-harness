@@ -1,3 +1,4 @@
+export { mediaModelForm } from './media-model-form.js';
 import type {
   ChannelConnectionView,
   ChannelPresentation,
@@ -27,6 +28,7 @@ export interface PluginUiInstance {
   beforeSubmit?(): Promise<void>;
 }
 export interface PluginUiContext {
+  canUseNativeGptImages?(): Promise<boolean>;
   chat?: PluginChatState & PluginChatActions;
   accountProviderId?: string;
   pluginId: string;

@@ -1,4 +1,5 @@
 export type * from './api.js';
+export { registerMediaModelSettings } from './media-model-settings.js';
 export type * from './ports.js';
 export { createPluginHost } from './host.js';
 export { createAgentDefineProvider } from './agent-definitions.js';
@@ -17,3 +18,4 @@ export type { PetCatalogPort } from './pets.js';
 
 export { createManagedPets } from './managed-pets.js';
 export { resolveDecisionPreset } from './decision-preset.js';
+export { readMediaResponse } from './media-response.js';

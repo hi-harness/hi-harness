@@ -55,7 +55,7 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
         var headers = "Content-Type: " + type + "\r\nX-Content-Type-Options: nosniff";
         if (path == "/index.html")
         {
-            headers += $"\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {ModelIconSource}; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+            headers += $"\r\nContent-Security-Policy: default-src 'none'; media-src data:; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {ModelIconSource}; font-src 'self' data:; connect-src 'self'; frame-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
             // Set the saved host language before ES modules initialize renderer strings.
             var html = File.ReadAllText(file).Replace("<html lang=\"zh-CN\">", "<html lang=\"" + runtime.Language + "\">", StringComparison.Ordinal);
             return core.Environment.CreateWebResourceResponse(new MemoryStream(Encoding.UTF8.GetBytes(html)), 200, "OK", headers);

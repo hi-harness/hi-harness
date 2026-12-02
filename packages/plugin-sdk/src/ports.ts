@@ -25,6 +25,10 @@ export interface PluginHostDependencies {
       keys: readonly (readonly string[])[],
     ): Promise<import('@hh/contracts').IdeaStatus[]>;
   };
+  secrets?(
+    context: RequestContext,
+    pluginId: string,
+  ): import('./api.js').PluginHostContext['secrets'];
   registry?: import('./registry.js').PluginRegistry;
   /** Unintercepted authority for plugin configuration and desired state. */
   storage: StorageService;

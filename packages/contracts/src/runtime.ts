@@ -115,6 +115,7 @@ export type RuntimeFailureReason =
   | 'runtime_rejected'
   | 'runtime_failed'
   | 'runtime_timeout'
+  | 'runtime_wake_interrupted'
   | 'runtime_connection_lost';
 
 /** Observed model usage; cache/reasoning counts are subsets, not extra tokens. */

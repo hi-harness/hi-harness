@@ -73,6 +73,11 @@ export default defineConfig({
       enforce: 'pre',
       resolveId(source, importer) {
         if (
+          source === 'virtual:hh-onboarding-plugin-catalog' &&
+          importer?.endsWith('/dev/onboarding-acceptance.js')
+        )
+          return resolve(distributionRoot, 'dist/plugin-catalog.json');
+        if (
           source === './default-edition-messages.js' &&
           importer?.endsWith('/renderer/locale.ts') &&
           hhDesktopMessages

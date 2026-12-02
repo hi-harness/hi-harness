@@ -40,7 +40,11 @@ import { createDesktopDiagnosticReports } from './desktop-diagnostic-reports.js'
 import { localDirectoryHasEntries, readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import { assembleRuntime, runtimeToken } from './runtime.js';
 import { createRuntimeModelSettings } from '@hh/runtime';
-import { createRuntimeSecretStore, prepareIsolatedCodexLogin } from '@hh/credentials';
+import {
+  createScopedSecretStore,
+  createRuntimeSecretStore,
+  prepareIsolatedCodexLogin,
+} from '@hh/credentials';
 import { createLocalCodexInference } from '../native-inference.js';
 import { upgradeEventStorage } from '@hh/events';
 import {
@@ -481,7 +485,12 @@ async function startWithProvider(
     await agents.resolve(context, context.scope.agentId);
   };
   let conversations: ConversationService;
+  const pluginSecrets = createRuntimeSecretStore(
+    join(config.storage.dataRoot, 'auth', 'plugin-secrets.json'),
+  );
   const plugins = createPluginHost({
+    secrets: (context, pluginId) =>
+      createScopedSecretStore(pluginSecrets, context, 'plugin', pluginId),
     ideaBindings(pluginId, ideaId) {
       const service = nativeRuntime?.followups;
       if (!service) throw new ApplicationError('unavailable', 'Goal follow-ups are unavailable');

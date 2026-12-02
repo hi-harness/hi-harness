@@ -111,6 +111,7 @@ const now = () => new Date().toISOString();
 function showFinalText(purpose: ConversationView['purpose'], trigger: RunTrigger) {
   return (
     trigger.kind === 'human' ||
+    (trigger.kind === 'platform' && trigger.sourceId === 'hh.wake-continue') ||
     purpose === 'goal' ||
     (purpose === 'history' && trigger.kind === 'session')
   );

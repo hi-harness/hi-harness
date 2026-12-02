@@ -14,7 +14,8 @@ export type PluginCapability =
   | 'prompt:transform'
   | 'storage:read'
   | 'storage:write'
-  | 'storage:intercept';
+  | 'storage:intercept'
+  | 'secrets:manage';
 
 export const pluginLocaleTagSchema = z
   .string()

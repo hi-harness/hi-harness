@@ -25,6 +25,7 @@ const extensions: Record<string, ConversationArtifactInput['type']> = {
   py: 'code',
   sql: 'code',
   sh: 'code',
+  wav: 'audio',
   png: 'image',
   jpg: 'image',
   jpeg: 'image',
@@ -101,15 +102,18 @@ export async function previewArtifactFile(
   generatedImages?: { codexHome: string; threadId: string },
 ): Promise<ArtifactPreview> {
   const subtype = path.extname(filename).slice(1).toLowerCase();
-  const kind = images[subtype]
-    ? 'image'
-    : ['md', 'markdown'].includes(subtype)
-      ? 'markdown'
-      : ['html', 'htm'].includes(subtype)
-        ? 'html'
-        : textExtensions.has(subtype)
-          ? 'text'
-          : undefined;
+  const kind =
+    subtype === 'wav'
+      ? 'audio'
+      : images[subtype]
+        ? 'image'
+        : ['md', 'markdown'].includes(subtype)
+          ? 'markdown'
+          : ['html', 'htm'].includes(subtype)
+            ? 'html'
+            : textExtensions.has(subtype)
+              ? 'text'
+              : undefined;
   if (!kind) return { kind: 'unavailable', reason: '此格式暂不支持内嵌预览，可从原文件打开。' };
   try {
     let relative = path.relative(root, filename);
@@ -133,8 +137,10 @@ export async function previewArtifactFile(
     const bytes = await readWorkspaceBytes(
       root,
       relative,
-      kind === 'image' ? 16 * 1024 * 1024 : 1024 * 1024,
+      kind === 'audio' || kind === 'image' ? 16 * 1024 * 1024 : 1024 * 1024,
     );
+    if (kind === 'audio')
+      return { kind, mimeType: 'audio/wav', base64: Buffer.from(bytes).toString('base64') };
     if (kind === 'image')
       return {
         kind,

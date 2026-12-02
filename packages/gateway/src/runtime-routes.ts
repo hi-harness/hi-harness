@@ -169,7 +169,7 @@ export async function routeRuntime(
         send(
           await services.models.discoverGptModels(
             context,
-            (await input()) as unknown as import('@hh/contracts').GptImportCredential,
+            (await input()) as unknown as import('@hh/contracts').ModelCatalogCredential,
           ),
         );
         return true;

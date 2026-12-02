@@ -1,4 +1,10 @@
-import { desktopBridge, windowsHost, windowsRequest } from './desktop-bridge.js';
+import {
+  desktopBridge,
+  installedWindows,
+  windowsCodexBridge,
+  windowsHost,
+  windowsRequest,
+} from './desktop-bridge.js';
 import type { AccountSessionView } from '@hh/contracts';
 import type { AccountLoginProvider } from './account-form.js';
 
@@ -9,6 +15,17 @@ export interface DesktopAccountStatus {
 }
 let revision: string | null = null;
 export const desktopIdentity = () => revision;
+export async function hasChatGptLogin(identity = desktopIdentity()) {
+  const bridge =
+    desktopBridge() ??
+    (windowsHost() && (installedWindows() || window.__hhWindowsCodex)
+      ? windowsCodexBridge
+      : undefined);
+  const status = (await bridge?.postMessage({ method: 'codexCliStatus', identity })) as
+    | { loginStatus?: string }
+    | undefined;
+  return status?.loginStatus === 'chatgpt' || status?.loginStatus === 'localChatgpt';
+}
 export function rememberIdentity(status: DesktopAccountStatus) {
   const changed = revision !== status.revision;
   revision = status.revision;

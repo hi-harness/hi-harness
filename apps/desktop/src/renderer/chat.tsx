@@ -90,7 +90,7 @@ import { createPortal } from 'react-dom';
 import { ModelPicker } from './model-picker.js';
 import type { RuntimeSelection } from './harness-settings.js';
 import { RuntimeConversationModels } from './model-settings.js';
-import { SettingsDetailContext, Drawer, Icon } from './components.js';
+import { SettingsDetailContext, Drawer, Icon, PanelEmptyState } from './components.js';
 import { PetAvatar as Avatar, chatPetAction } from './pet-avatar.js';
 import { MessageMarkdown } from './message-markdown.js';
 import { SchedulesPanel } from './schedules.js';
@@ -194,6 +194,7 @@ const failureMessages: Record<RuntimeFailureReason, string> = {
   runtime_session_validation_unavailable: t('desktop.chat.sessionScopeUnconfirmed'),
   runtime_failed: t('desktop.chat.runtimeFailed'),
   runtime_timeout: t('desktop.chat.runtimeTimeout'),
+  runtime_wake_interrupted: t('desktop.chat.incompleteOutcome'),
   runtime_connection_lost: t('desktop.chat.incompleteOutcome'),
 };
 const deliveryErrors: Record<string, string> = {
@@ -2371,6 +2372,15 @@ export function ChatView({
         persona.current?.focus();
     });
   }
+  function returnToChat(button: HTMLButtonElement) {
+    const dialog = button.closest('dialog');
+    const focusComposer = () => composerInput.current?.focus();
+    if (dialog) dialog.addEventListener('close', focusComposer, { once: true });
+    else requestAnimationFrame(focusComposer);
+    setRunsOpen(false);
+    setQueryTarget(undefined);
+    setSelectedArtifact(undefined);
+  }
   function discussArchive(text: string) {
     applyIncoming();
     const next = appendText(text);
@@ -2467,6 +2477,7 @@ export function ChatView({
     if (tab === 'archive') setSelectedArtifact(undefined);
     setPanelTab(tab);
   };
+  const composerDisabled = !chat?.canSend || sessionRefs.preparing || cardInputLocked;
   const profileContent = (
     <>
       <div
@@ -2554,7 +2565,19 @@ export function ChatView({
             </div>
             <div className="runs-list" ref={runHistoryList}>
               {!panelRuns.length && (
-                <div className="evidence">{t('desktop.chat.emptyHistory')}</div>
+                <PanelEmptyState
+                  icon="checklist"
+                  title={t('desktop.chat.emptyHistory')}
+                  description={t('desktop.chat.emptyHistoryDescription')}
+                >
+                  <button
+                    type="button"
+                    disabled={composerDisabled}
+                    onClick={(event) => returnToChat(event.currentTarget)}
+                  >
+                    {t('desktop.chat.goToChat')}
+                  </button>
+                </PanelEmptyState>
               )}
               {panelRuns.slice(0, displayedRunCount).map((item, i) => {
                 const day = dayLabel(item.at);
@@ -2822,11 +2845,10 @@ export function ChatView({
             title={
               goal
                 ? t('settings.App.goalModelTitle', { title: goal.title })
-                : t('settings.App.runtimeModel')
+                : t('setup.mainModel')
             }
-            description={t(
-              goal ? 'settings.App.goalModelSummary' : 'settings.App.mainModelSummary',
-            )}
+            kind={selectedProfile?.kind ?? chat?.kind ?? ''}
+            onModelsChanged={() => setCatalogRevision((n) => n + 1)}
             label={modelAccessibleLabel}
             value={selectedModelKey}
             options={modelOptions}
@@ -3309,7 +3331,7 @@ export function ChatView({
                   void pasteFiles(files, true);
                 }}
                 value={draft}
-                disabled={!chat || sessionRefs.preparing || !chat.canSend || cardInputLocked}
+                disabled={composerDisabled}
                 isComposing={composingText}
                 onCompositionChange={(active) => {
                   setComposingText(active);
