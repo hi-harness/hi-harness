@@ -5,12 +5,14 @@ export function SetupModelCard({
   title,
   provider,
   model,
+  description,
   ready,
   onClick,
 }: {
   title: string;
   provider?: string | undefined;
   model?: string | undefined;
+  description?: string;
   ready: boolean;
   onClick(): void;
 }) {
@@ -23,10 +25,14 @@ export function SetupModelCard({
       onClick={onClick}
     >
       <strong>{title}</strong>
-      <SetupModelCheck ready={ready} />
+      <span className="setup-card-actions">
+        <span>{en ? 'Configure' : '配置'}</span>
+        <SetupModelCheck ready={ready} />
+      </span>
       <span className="setup-model-caption">
         {[provider, model].filter(Boolean).join(' · ') || (en ? 'Not configured' : '未配置')}
       </span>
+      {description && <span className="setup-model-description">{description}</span>}
     </button>
   );
 }

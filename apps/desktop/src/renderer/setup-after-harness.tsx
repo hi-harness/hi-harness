@@ -7,14 +7,14 @@ import { useEffect, useState } from 'react';
 import type { AccountSessionView, RuntimeModel, RuntimeModelSelection } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { ConnectionsPanel, useChannelAuthorization, useConnectorCliStatus } from './connections.js';
-import { usePluginUi } from './plugin-ui.js';
+import { composePluginUi, PluginSurface, usePluginUi } from './plugin-ui.js';
 import { DecisionSettingsPanel } from './decision-settings.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { UiSelect } from './ui-select.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { notificationStatus, openNotificationPermissions } from './native-channels.js';
 import { modelKey } from './model-catalog.js';
-import { desktopAgentName, t } from './locale.js';
+import { desktopAgentName, desktopLanguage, t } from './locale.js';
 import { useLaunchContent } from './launch-content.js';
 import './setup-after-harness.css';
 
@@ -107,7 +107,15 @@ function AccessStep({ session }: { session: AccountSessionView }) {
   );
 }
 
-function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; finish(): void }) {
+function ModelsStep({
+  session,
+  preferredProfile,
+  finish,
+}: {
+  session: AccountSessionView;
+  preferredProfile: string;
+  finish(): void;
+}) {
   const [catalog, setCatalog] = useState<{ profileId: string; models: RuntimeModel[] }>();
   const [kind, setKind] = useState('');
   const [editingMain, setEditingMain] = useState(false);
@@ -115,6 +123,14 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
   const [revision, retry] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const plugins = usePluginUi();
+  const images = composePluginUi(
+    'settings.models',
+    'slot',
+    [],
+    plugins.items,
+    desktopLanguage(),
+  ).items.find((item) => item.plugin?.pluginId === 'openai-images');
   useEffect(() => {
     let active = true;
     async function load() {
@@ -215,6 +231,16 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
         <section className="setup-suite setup-main-picker">
           <header>
             <strong>{t('setup.mainModel')}</strong>
+            {(kind === 'codex' || kind === 'pi') && (
+              <button
+                type="button"
+                className="account-link"
+                aria-haspopup="dialog"
+                onClick={() => setEditingMain(true)}
+              >
+                {t('settings.modelSettings.customModels')}
+              </button>
+            )}
             <SetupModelCheck ready={Boolean(chosen && !error)} />
           </header>
           {catalog?.models.length ? (
@@ -249,16 +275,6 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
               {t('settings.onboarding.checkAgain')}
             </button>
           )}
-          {(kind === 'codex' || kind === 'pi') && (
-            <button
-              type="button"
-              className="account-link"
-              aria-haspopup="dialog"
-              onClick={() => setEditingMain(true)}
-            >
-              {t('settings.modelSettings.customModels')}
-            </button>
-          )}
         </section>
         {editingMain && (
           <SettingsFormDialog
@@ -274,6 +290,7 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
                 />
               </div>
             )}
+            {images && <PluginSurface item={images} session={session} navigate={() => {}} />}
           </SettingsFormDialog>
         )}
         <DecisionSettingsPanel onboarding />
@@ -323,7 +340,11 @@ export function SetupAfterHarness({
             <AccessStep session={session} />
           </div>
         ) : (
-          <ModelsStep preferredProfile={preferredProfile} finish={() => advance('guide')} />
+          <ModelsStep
+            session={session}
+            preferredProfile={preferredProfile}
+            finish={() => advance('guide')}
+          />
         )}
         {access && (
           <footer>

@@ -130,7 +130,8 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       modal.className = 'settings-form-dialog';
       modal.setAttribute('aria-label', title);
       modal.innerHTML = `<form><header class="settings-form-heading"><h2></h2></header>
-        <div class="settings-form-body">${image ? `<div class="settings-form-field" role="radiogroup" aria-label="${sourceLabel}"><span>${sourceLabel}</span><label><input type="radio" name="imageSource" value="native"> ${native}</label>${nativeAvailable ? '' : `<small>${signIn}</small>`}<label><input type="radio" name="imageSource" value="external"> ${external}</label></div>` : ''}<label class="settings-form-field">${providerLabel}<select name="provider"></select></label><label class="settings-form-field">API Key<input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
+        <div class="settings-form-body">${image ? `<div class="settings-form-field" role="radiogroup" aria-label="${sourceLabel}"><span>${sourceLabel}</span><label><input type="radio" name="imageSource" value="native"> ${native}</label>${nativeAvailable ? '' : `<small>${signIn}</small>`}<label><input type="radio" name="imageSource" value="external"> ${external}</label></div>` : ''}<label class="settings-form-field">${providerLabel}<select name="provider"></select></label><label class="settings-form-field"><span class="settings-key-heading">API Key <a class="settings-key-link" data-key-link href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">${locale === 'en' ? 'Get API key' : '获取密钥'}</a></span><input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
+
         <label class="settings-form-field">${t.base}<input type="url" name="endpoint" required spellcheck="false"></label>
         <label class="settings-form-field" data-choice>${t.select}<select name="model"></select></label>
         <label data-enabled><input type="checkbox" name="enabled"> ${t.enabled}</label>
@@ -178,6 +179,8 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         const builtin = builtinChoice?.checked === true;
         if (builtinChoice) builtinChoice.disabled = busy || !nativeAvailable;
         if (externalChoice) externalChoice.disabled = busy;
+        form.querySelector<HTMLElement>('[data-key-link]')!.style.display =
+          !builtin && provider.value === 'https://api.openai.com/v1' ? '' : 'none';
         provider.parentElement!.style.display = builtin ? 'none' : '';
         key.parentElement!.style.display = builtin ? 'none' : '';
         url.parentElement!.style.display = !builtin && provider.value === 'custom' ? '' : 'none';

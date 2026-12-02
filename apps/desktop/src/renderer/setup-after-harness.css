@@ -275,8 +275,8 @@ html:has(.onboarding .setup-progress) {
 
 /* Size the model viewport independently of its cards and their disclosure state. */
 .onboarding .setup-models-scroll {
-  flex: 0 1 480px;
-  height: 480px;
+  flex: 0 1 264px;
+  height: 264px;
 }
 
 .onboarding .setup-model-card {
@@ -328,4 +328,42 @@ html:has(.onboarding .setup-progress) {
 }
 .setup-main-picker > .account-link {
   justify-self: start;
+}
+
+.onboarding .setup-models-scroll {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+}
+.setup-models-scroll > * {
+  flex: none;
+}
+.setup-model-description {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.setup-main-picker header > strong {
+  margin-inline-end: auto;
+}
+.setup-main-picker header > .account-link,
+.setup-card-actions > span:first-child {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.setup-main-picker header > .account-link {
+  padding: 2px 0;
+  margin-inline-end: 12px;
+}
+.setup-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.setup-model-card .setup-model-caption {
+  color: var(--ink);
+  font-weight: 500;
 }

@@ -1,3 +1,5 @@
+import imageEntry from '../../../plugins/models/openai-images/dist/ui/index.js?url&no-inline';
+import imagePackage from '../../../plugins/models/openai-images/package.json';
 import catalog from 'virtual:hh-onboarding-plugin-catalog';
 // Development-only: real onboarding components, synthetic account/bridge, no model or personal data.
 import React, { useState, StrictMode } from 'react';
@@ -114,7 +116,39 @@ window.webkit = {
     },
   },
 };
-client.pluginUi = async () => ({ revision: 'fixture', items: [], ideas: [] });
+const imagePlugin = {
+  pluginId: 'openai-images',
+  version: imagePackage.version,
+  activationId: 'fixture-images',
+  definition: { ...imagePackage.hhPlugin.ui, entry: 'index.js' },
+};
+const importMap = document.createElement('script');
+importMap.type = 'importmap';
+importMap.textContent = JSON.stringify({
+  imports: {
+    ['hh://app/hh-plugins/fixture/openai-images/' +
+    imagePackage.version +
+    '/fixture-images/index.js']: new URL(imageEntry, location.href).href,
+  },
+});
+document.head.append(importMap);
+client.pluginUi = async () => ({ revision: 'fixture', items: [imagePlugin], ideas: [] });
+let imageSettings = null;
+client.pluginRequest = async (plugin, method, path, body) => {
+  if (plugin !== imagePlugin.pluginId) throw Error('fixture-plugin');
+  if (path === '/models') return ['demo-image'];
+  if (path === '/settings' && method === 'GET') return imageSettings;
+  if (path === '/settings' && method === 'POST') {
+    const { apiKey, expectedRevision, ...rest } = body;
+    return (imageSettings = {
+      ...rest,
+      hasApiKey: apiKey !== null,
+      verified: true,
+      revision: (expectedRevision ?? 0) + 1,
+    });
+  }
+  throw Error('fixture-route');
+};
 const customModels = [];
 client.modelConfigurations = async () => customModels;
 client.discoverGptModels = async () => ['demo-chat'];
@@ -253,39 +287,43 @@ function Preview() {
   refresh = () => setRevision((v) => v + 1);
   const stage = readOnboarding(localStorage, key);
   const toolbar = h(
-    'div',
+    'details',
     {
       style: {
         position: 'fixed',
-        top: 0,
-        left: 0,
-        right: 0,
+        top: 12,
+        right: 16,
         zIndex: 9999,
-        padding: '8px 16px',
-        background: '#f2f5fa',
+        background: 'var(--white)',
+        borderRadius: 8,
+        padding: '6px 10px',
         fontSize: 12,
-        display: 'flex',
-        gap: 18,
+        color: 'var(--muted)',
       },
     },
-    h('strong', null, '合成环境 · 不连接真实账号或模型'),
-    ...['ready', 'none', 'login-required', 'health-failure', 'load-failure', 'save-failure'].map(
-      (c) => h('a', { key: c, href: '/dev/onboarding-acceptance.html?case=' + c }, c),
-    ),
+    h('summary', { style: { cursor: 'pointer' } }, '演示预览'),
     h(
-      'button',
-      {
-        onClick: () => {
-          localStorage.removeItem(key);
-          location.reload();
+      'div',
+      { style: { display: 'grid', gap: 8, padding: '10px 4px' } },
+      h('strong', null, '合成环境 · 不连接真实账号或模型'),
+      ...['ready', 'none', 'login-required', 'health-failure', 'load-failure', 'save-failure'].map(
+        (c) => h('a', { key: c, href: '/dev/onboarding-acceptance.html?case=' + c }, c),
+      ),
+      h(
+        'button',
+        {
+          onClick: () => {
+            localStorage.removeItem(key);
+            location.reload();
+          },
         },
-      },
-      '重新开始',
-    ),
-    h(
-      'output',
-      null,
-      `阶段 ${stage ?? '登录'} · Runtime ${selected} · 保存 ${changes} · 发消息 ${sends}`,
+        '重新开始',
+      ),
+      h(
+        'output',
+        null,
+        `阶段 ${stage ?? '登录'} · Runtime ${selected} · 保存 ${changes} · 发消息 ${sends}`,
+      ),
     ),
   );
   const guide = h(MainPreview, { page, setPage, draft, setDraft, refresh });

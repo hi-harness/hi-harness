@@ -1,9 +1,4 @@
-import {
-  desktopBridge,
-  installedWindows,
-  windowsHost,
-  windowsCodexBridge,
-} from './desktop-bridge.js';
+import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { desktopLanguage } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -13,7 +8,7 @@ import type { PluginChatState, PluginChatActions, PluginUiInstance } from '@hh/p
 import { composePluginUi, type PluginUiItem, type PluginUiModule } from '@hh/plugin-sdk/browser';
 import { Icon } from './components.js';
 import { client } from './chat-client.js';
-import { desktopIdentity } from './account-client.js';
+import { desktopIdentity, hasChatGptLogin } from './account-client.js';
 
 export { composePluginUi };
 export type { PluginUiItem };
@@ -185,16 +180,9 @@ export function PluginSurface({
           ) && {
             async canUseNativeGptImages() {
               assertActive();
-              const bridge =
-                desktopBridge() ??
-                (windowsHost() && (installedWindows() || window.__hhWindowsCodex)
-                  ? windowsCodexBridge
-                  : undefined);
-              const status = (await bridge?.postMessage({ method: 'codexCliStatus', identity })) as
-                | { loginStatus?: string }
-                | undefined;
+              const available = await hasChatGptLogin(identity);
               assertActive();
-              return status?.loginStatus === 'chatgpt' || status?.loginStatus === 'localChatgpt';
+              return available;
             },
           }),
           ...(connectionId &&

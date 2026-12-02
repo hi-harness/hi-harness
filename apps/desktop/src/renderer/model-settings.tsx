@@ -428,7 +428,19 @@ function ModelForm({
           }}
         />
         <label className="settings-form-field">
-          API Key
+          <span className="settings-key-heading">
+            API Key{' '}
+            {provider === 'https://api.openai.com/v1' && (
+              <a
+                className="settings-key-link"
+                href="https://platform.openai.com/api-keys"
+                target="_blank"
+                rel="noreferrer"
+              >
+                {t('setup.openAiKeyLink')}
+              </a>
+            )}
+          </span>
           <input
             type="password"
             autoComplete="new-password"
@@ -444,6 +456,7 @@ function ModelForm({
             }}
           />
         </label>
+
         {provider === 'custom' && (
           <>
             <label className="settings-form-field">
