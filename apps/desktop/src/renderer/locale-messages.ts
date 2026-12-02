@@ -1,5 +1,4 @@
 export const zhCN = {
-  'setup.defaultNickname': '亲',
   'setup.askName': '小嗨怎么称呼你？',
   'setup.skip': '跳过',
   'setup.permissionTitle': 'macOS 权限',
@@ -1366,7 +1365,7 @@ export const zhCN = {
   'settings.accountForm.email': '邮箱',
   'settings.accountForm.emailOrUsername': '邮箱或用户名',
   'settings.accountForm.yourNickname': '你的昵称',
-  'settings.accountForm.defaultNickname': '主人',
+  'settings.accountForm.defaultNickname': '亲',
   'settings.accountForm.transferGuest': '将本机未登录数据转入此邮箱',
   'settings.accountForm.transferHelp': '仅限本机尚无数据的邮箱。转入后，未登录模式将从空白开始。',
   'settings.accountForm.transferConflict':
@@ -2661,7 +2660,6 @@ export const zhCN = {
 export type MessageKey = keyof typeof zhCN;
 
 export const en = {
-  'setup.defaultNickname': 'Dear',
   'setup.askName': 'What should I call you?',
   'setup.skip': 'Skip',
   'setup.permissionTitle': 'macOS permissions',
@@ -4160,7 +4158,7 @@ export const en = {
   'settings.accountForm.email': 'Email',
   'settings.accountForm.emailOrUsername': 'Email or username',
   'settings.accountForm.yourNickname': 'Your nickname',
-  'settings.accountForm.defaultNickname': 'Owner',
+  'settings.accountForm.defaultNickname': 'Dear',
   'settings.accountForm.transferGuest': 'Move guest data on this device to this email account',
   'settings.accountForm.transferHelp':
     'Only available for accounts without local data. Guest mode starts fresh after the transfer.',

@@ -46,7 +46,12 @@ export function registerMediaModelSettings(
   }
   function view(row: NonNullable<Awaited<ReturnType<typeof read>>>) {
     const { secretRef, models, ...config } = row;
-    return { ...config, ...(models && { models }), verified: config.verified === true, hasApiKey: Boolean(secretRef) };
+    return {
+      ...config,
+      ...(models && { models }),
+      verified: config.verified === true,
+      hasApiKey: Boolean(secretRef),
+    };
   }
   const discovery = z.strictObject({
     baseUrl: settings.shape.baseUrl,
@@ -131,7 +136,12 @@ export function registerMediaModelSettings(
         throw new ApplicationError('conflict', 'Model settings changed');
       const { revision, secretRef, verified, ...config } = previous;
       const models = await discover(config.baseUrl, undefined, previous);
-      const value = { ...config, models, ...(secretRef && { secretRef }), verified: verified === true };
+      const value = {
+        ...config,
+        models,
+        ...(secretRef && { secretRef }),
+        verified: verified === true,
+      };
       const row = await api.storage.put({ id: recordId(), expectedRevision: revision, value });
       return { body: view({ ...value, revision: row.revision }) };
     },

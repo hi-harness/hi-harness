@@ -1,3 +1,4 @@
+import { piInstallations } from './fixtures/pi-cli.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
@@ -53,16 +54,19 @@ test(
     const png =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a89sAAAAASUVORK5CYII=';
     let imageRequests = 0;
+    let listRequests = 0;
+    const catalog = [{ id: 'image-fixture' }];
     const errors = [];
     const provider = createServer(async (req, res) => {
       try {
         if (req.method === 'GET' && req.url === '/images-api/models') {
+          listRequests++;
           if (req.headers.authorization !== 'Bearer test-image-key') {
             res.writeHead(401).end();
             return;
           }
           res.setHeader('content-type', 'application/json');
-          res.end(JSON.stringify({ data: [{ id: 'image-fixture' }] }));
+          res.end(JSON.stringify({ data: catalog }));
           return;
         }
         const chunks = [];
@@ -144,6 +148,7 @@ test(
           },
         },
       ),
+      { harnessInstallations: piInstallations },
     );
     const gateway = createGatewayClient({ baseUrl: service.url, token });
     const chat = createChatClient({
@@ -179,7 +184,18 @@ test(
     assert.equal(saved.hasApiKey, true);
     assert.equal(await available(), true);
     assert.ok(!JSON.stringify(saved).includes(config.apiKey));
+    const beforeRead = listRequests;
+    assert.deepEqual(saved.models, ['image-fixture']);
     assert.deepEqual(await gateway.request('GET', route), saved);
+    assert.equal(listRequests, beforeRead);
+    catalog.push({ id: 'image-new' });
+    const refreshed = await gateway.request('POST', modelsRoute + '/refresh', {
+      expectedRevision: saved.revision,
+    });
+    assert.deepEqual(refreshed.models, ['image-fixture', 'image-new']);
+    assert.equal(refreshed.model, saved.model);
+    assert.deepEqual(await gateway.request('GET', route), refreshed);
+    assert.equal(listRequests, beforeRead + 1);
     const conversation = await chat.main('pi');
     await chat.selectRuntime(conversation.conversationId, {
       profileId: 'pi',
@@ -212,7 +228,7 @@ test(
     const disabled = await gateway.request('POST', route, {
       ...withoutKey,
       enabled: false,
-      expectedRevision: saved.revision,
+      expectedRevision: refreshed.revision,
     });
     assert.equal(disabled.hasApiKey, true);
     assert.equal(disabled.enabled, false);
