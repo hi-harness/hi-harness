@@ -1,5 +1,7 @@
 # @hh/context
 
+An explicit communication-language choice occupies a dedicated line in USER.md. AGENT.md points to that preference. The host updates both with the same per-file locks used by profile settings and memory projection. Changes preserve user-authored content and the system-managed memory block. Clearing the choice removes only these lines.
+
 会话准备告警按基础编译起点记录消息筛选、历史摘要、活跃 Goal、任务看板、快照差分、排队消息、事件材料、各提醒和最终组装的起始偏移及持续时间。消息、Run、Goal、任务和事件仅记录数量。
 
 会话记录按 Run 的落库顺序与修订号复用已发布的 JSONL 前缀。历史不变时不写文件，只增加 Run 时只序列化新增行；历史被修订、重排、缩短或文件被外部改动时重建。重启或缺少修订信息后首次归档走完整快照。完整快照和追加内容均按块写入。写入计时包含 JSON 编码，同时记录编码耗时和实际字节数。
@@ -80,7 +82,7 @@ Goal 当前触发、暂存汇报和运行中追加通过 conversation.goal-repor
 
 主聊人设文件在续轮实际发生个性化改动时，提示及时重读并遵循最新表达约定；相同内容不重复提醒。
 
-缺失 AGENT.md 时由 Main 初始化 `memory.agent@1.4.0`。主聊和设置读取与 1.0.0–1.3.0 默认内容完全相同的文件时使用当前默认，不重写磁盘；改过正文、空白或手动清空的文件按原样读取。读取不扫描工作区、不加载旧模板；Goal 和 USER.md 行为不变。
+PA 创建时记录 App 展示语言。缺失 AGENT.md 时，设置预览和主聊初始化使用同一份人设：简体中文选 `memory.agent@1.4.0`，英文选 `memory.agent.en@1.4.0`，语言未知时选英文。切换界面语言保留已有文件，后续按用户的约定和实际交流反馈局部调整。已有 PA 未记录初始语言且文件仍缺失时采用当时的展示语言。主聊和设置读取逐字匹配 1.0.0–1.3.0 旧中文默认的文件时，沿用原有的中文兼容视图，不重写磁盘；自定义、留白和手动清空的文件按原样读取。
 
 仅首次尝试加载新版替换旧默认时最多等待 3 秒。超时或加载失败继续使用原人设；同一运行时进程内不再尝试，超时后到达的结果不应用。
 

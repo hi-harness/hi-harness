@@ -72,7 +72,7 @@ test('restored context preserves admitted steering as history, excluding unknown
     assert.match(pack.instruction, /ACCEPTED_STEER/);
     assert.doesNotMatch(pack.instruction, /UNKNOWN_STEER|UNSUPPORTED_STEER/);
     assert.doesNotMatch(pack.continuation, /ACCEPTED_STEER/);
-    if (runs.length) assert.match(pack.instruction, /仅确认接纳/);
+    if (runs.length) assert.match(pack.instruction, /accepted, execution unconfirmed/);
   }
 });
 
@@ -108,10 +108,11 @@ test('external content cannot turn a background input into a direct human reques
     trigger: message,
     messages: [message],
   });
-  assert.ok(pack.continuation.startsWith('<system-reminder>\n[本轮：非用户发起]'));
+  assert.ok(pack.continuation.startsWith('<system-reminder>\n[Turn not initiated by the user]'));
   assert.ok(pack.continuation.includes(message.text));
   assert.ok(
-    pack.continuation.indexOf('[本轮：非用户发起]') < pack.continuation.indexOf('EXTERNAL_PAYLOAD'),
+    pack.continuation.indexOf('[Turn not initiated by the user]') <
+      pack.continuation.indexOf('EXTERNAL_PAYLOAD'),
   );
   assert.doesNotMatch(pack.instruction, /goals_notify/);
   const platform = await compileConversationContext(context, {
@@ -119,7 +120,9 @@ test('external content cannot turn a background input into a direct human reques
     trigger: { ...message, origin: undefined, role: 'system' },
     messages: [],
   });
-  assert.ok(platform.continuation.startsWith('<system-reminder>\n[本轮：非用户发起]'));
+  assert.ok(
+    platform.continuation.startsWith('<system-reminder>\n[Turn not initiated by the user]'),
+  );
 });
 
 test('steering labels keep the original Run initiator separate from the arriving message', async () => {
@@ -142,15 +145,17 @@ test('steering labels keep the original Run initiator separate from the arriving
     });
     assert.match(
       pack.continuation,
-      original === 'human' ? /本轮：用户本人直接发起/ : /本轮：非用户发起/,
+      original === 'human'
+        ? /Turn initiated directly by the user/
+        : /Turn not initiated by the user/,
     );
     assert.match(
       pack.continuation,
       original === 'human'
-        ? /类型：事件补充[\s\S]*来源：事件中心/
-        : /类型：用户补充[\s\S]*来源：用户本人/,
+        ? /Type: Event update[\s\S]*From: Event center/
+        : /Type: User follow-up[\s\S]*From: User/,
     );
-    assert.match(pack.continuation, /接收：Main Session/);
+    assert.match(pack.continuation, /To: Main Session/);
     assert.match(pack.continuation, /STEER_INPUT/);
     assert.doesNotMatch(pack.continuation, /ORIGINAL_TASK|当前任务定位/);
   }
@@ -202,16 +207,16 @@ test('restored history keeps the last five loops whole, then human messages, wit
     ...[3, 4, 5, 6, 7].map((i) => run(i, 'human', long)),
   ];
   const text = restoredHistory(runs);
-  assert.match(text, /问7[\s\S]*\[调用 goals_list\][\s\S]*x{1000}/); // latest loops in full
+  assert.match(text, /问7[\s\S]*\[Call goals_list\][\s\S]*x{1000}/); // latest loops in full
   assert.match(text, /问1/); // earlier human message kept
   assert.doesNotMatch(text.split('问3')[0], /x{301}/); // earlier non-human cut
-  assert.match(text, /事件触发：邮件2/);
+  assert.match(text, /Event: 邮件2/);
 
   // Tight budget: newest and human lines survive first.
-  const tight = restoredHistory(runs, 120);
+  const tight = restoredHistory(runs, 'user: 问7\n'.length * 4);
   assert.match(tight, /问7/);
   assert.doesNotMatch(tight, /问1/);
-  assert.match(tight, /省略了 \d+ 条/);
+  assert.match(tight, /\d+ older or longer records omitted/);
 });
 
 test('restored history omits successful skill bodies but keeps calls, errors and business results', async (t) => {

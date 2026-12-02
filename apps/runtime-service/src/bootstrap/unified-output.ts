@@ -18,7 +18,7 @@ import type { ConfiguredRuntimeHost } from '@hh/runtime';
 import type { SchedulerService } from '@hh/scheduler';
 import { artifactItems } from './artifacts.js';
 
-const reviewPromptVersion = '1.4.0';
+const reviewPromptVersion = '1.5.0';
 const verdict = z.object({
   decision: z.enum(['inapp', 'digest', 'now', 'suppress']),
   reason: z.string().min(1).max(240),
@@ -317,7 +317,7 @@ export function createUnifiedOutput(options: {
       const reviewer = await selectReviewer(context);
       const prompt = await createPromptService().render({
         id: 'output.independent-actions',
-        version: '1.0.0',
+        version: '1.1.0',
         variables: {
           evidence: JSON.stringify(actions.map((a) => ({ text: a.text, action: a.action }))),
         },
@@ -345,7 +345,7 @@ export function createUnifiedOutput(options: {
       const reviewer = await selectReviewer(context);
       const prompt = await createPromptService().render({
         id: 'output.action-window',
-        version: '1.0.0',
+        version: '1.1.0',
         variables: {
           evidence: JSON.stringify({
             candidate: input.content,
@@ -398,7 +398,7 @@ export function createUnifiedOutput(options: {
       const reviewer = await selectReviewer(context);
       const prompt = await createPromptService().render({
         id: 'output.mention-recheck',
-        version: '1.1.0',
+        version: '1.2.0',
         variables: {
           evidence: JSON.stringify({
             candidate: input.content,
@@ -477,7 +477,7 @@ export function createUnifiedOutput(options: {
           // An actual reference can still point at the wrong action or at an older decision.
           const check = await createPromptService().render({
             id: 'output.suppression-proof',
-            version: '1.0.0',
+            version: '1.1.0',
             variables: {
               evidence: JSON.stringify({
                 candidate,
@@ -530,7 +530,7 @@ export function createUnifiedOutput(options: {
         text: (
           await createPromptService().render({
             id: 'output.receipt',
-            version: '1.0.0',
+            version: '1.1.0',
             variables: { receipt: JSON.stringify(receipt) },
           })
         ).text,

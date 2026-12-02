@@ -146,17 +146,21 @@ export function createSubagentResults(options: {
                 wake: 'now',
                 displayText: '',
                 sourceRef: `subagent:${record.activity.childThreadId}:${result.nativeId}`,
-                trigger: { kind: 'platform', sourceId: id, summary: '后台子任务已返回结果' },
+                trigger: {
+                  kind: 'platform',
+                  sourceId: id,
+                  summary: 'Background subagent returned a result',
+                },
                 text: (
                   await createPromptService().render({
                     id: 'runtime.subagent-result',
-                    version: '1.5.0',
+                    version: '1.6.0',
                     variables: {
                       status: result.status,
                       resultPath: path,
                       origin: record.activity.userRequested
-                        ? '用户直接委托的续接结果'
-                        : '后台工作的结果',
+                        ? 'Continuation of a direct user delegation'
+                        : 'Background work result',
                     },
                   })
                 ).text,

@@ -36,7 +36,7 @@ export function createOpenAiCompatibleDecisionProvider(
       const memoryOnly = Boolean(context.memoryQuestions?.length);
       const criteria = await prompts.render({
         id: 'decision.criteria',
-        version: memoryOnly ? '1.3.0' : '1.0.0',
+        version: memoryOnly ? '1.3.0' : '1.1.0',
         variables: {},
       });
       const prompt = await prompts.render({

@@ -72,7 +72,7 @@ export async function transformConversationPrompt(
     const eventPrompt = input.eventBatch
       ? await prompts.render({
           id: 'conversation.events',
-          version: '1.1.0',
+          version: '1.2.0',
           variables: { events: JSON.stringify(input.eventBatch) },
         })
       : undefined;
@@ -178,7 +178,7 @@ async function backgroundFeedback(
   ) {
     const prompt = await createPromptService().render({
       id: 'conversation.background-budget-restored',
-      version: '1.0.0',
+      version: '1.1.0',
       variables: {},
     });
     return { stage, text: prompt.text };
@@ -195,15 +195,15 @@ async function backgroundFeedback(
       stage === 'restrained'
         ? 'conversation.background-budget-restrained'
         : 'conversation.background-budget-near-limit',
-    version: '1.0.0',
+    version: '1.1.0',
     variables: {
       remaining_tokens:
         snapshot.remainingTokens === null
-          ? '未知'
+          ? 'unknown'
           : snapshot.remainingTokens.toLocaleString('en-US'),
       remaining_percent:
         snapshot.usedRatio === null
-          ? '未知'
+          ? 'unknown'
           : (Math.max(0, 1 - snapshot.usedRatio) * 100).toFixed(1) + '%',
       reset_at: new Intl.DateTimeFormat('sv-SE', {
         timeZone: snapshot.timezone,

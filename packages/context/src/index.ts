@@ -15,6 +15,8 @@ export {
   memoryFiles,
   memoryMaxChars,
   readMemory,
+  readCommunicationLanguage,
+  setCommunicationLanguage,
   writeMemory,
   type MemoryFile,
   type MemoryDocument,

@@ -104,17 +104,17 @@ const contentText = (part: MessageContent) =>
   part.type === 'text'
     ? part.text
     : part.type === 'tool_call'
-      ? `[调用 ${part.name}${part.arguments ? ' ' + part.arguments : ''}]`
+      ? `[Call ${part.name}${part.arguments ? ' ' + part.arguments : ''}]`
       : part.name === 'skill' && !part.isError
-        ? '[skill 返回：已读取技能资料；历史正文省略，后续使用按当前技能目录读取。]'
-        : `[${part.name} ${part.isError ? '失败' : '返回'}${part.content ? '：' + part.content : ''}]`;
+        ? '[Skill read. Historical text omitted. Read the current version from the skill directory.]'
+        : `[${part.name} ${part.isError ? 'failed' : 'returned'}${part.content ? ': ' + part.content : ''}]`;
 
 const triggerLabel = (run: ConversationRun) =>
   run.trigger.kind === 'human'
-    ? '用户发起'
+    ? 'User initiated'
     : run.trigger.kind === 'event'
-      ? `事件触发：${run.trigger.summary}`
-      : `其他会话触发：${run.trigger.summary}`;
+      ? `Event: ${run.trigger.summary}`
+      : `Other session: ${run.trigger.summary}`;
 
 interface Line {
   run: number;
@@ -172,9 +172,7 @@ export function restoredHistory(
   take(earlier.filter((line) => !line.human).sort(newestFirst));
   const omitted = lines.length - kept.size;
   return [
-    ...(omitted
-      ? [`（为控制长度，省略了 ${omitted} 条较早或较长的记录，完整内容见记录文件。）`]
-      : []),
+    ...(omitted ? [`(${omitted} older or longer records omitted. See the transcript file.)`] : []),
     ...lines.filter((line) => kept.has(line)).map((line) => line.text),
   ].join('\n');
 }

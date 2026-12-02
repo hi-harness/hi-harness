@@ -1,6 +1,8 @@
 # @hh/prompts
 
-`goal.followup@1.7.0` 按草稿中保存的来源材料核对跟进方案。提供方可以补充周期和规则，用户对具体版本的明确确认仍是创建 Goal 的前提。
+Main/Goal 的常驻系统指令、事件路由与输出审核使用英文。交流时优先使用用户在对话中使用或明确约定的语言，其次是 App 显示语言、操作系统语言，最后用英语。同一规则用于 Agent 新写的任务、看板、卡片、Goal 和计划。内置计划的标题和说明按 App 显示语言选择简中或英文，缺失或不支持时用英文。记忆准入、召回与整理提示词继续使用各自原文。
+
+`goal.followup@1.8.0` 按草稿中保存的来源材料核对跟进方案。提供方可以补充周期和规则，用户对具体版本的明确确认仍是创建 Goal 的前提。
 
 Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只涉及表达方式，完整方法在每日复盘指南中。
 
@@ -8,7 +10,7 @@ Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只
 
 `conversation.system@1.25.13` 保留人工 Task 写入授权。本人待办的询问条件、建项查重与已有待办合并分别按 hh-goal 的消息、实体和数据质量指南执行。
 
-`conversation.background-budget-restrained@1.0.0` 与 `conversation.background-budget-near-limit@1.0.0` 是当前后台输入的预算提醒，不写入永久 System Prompt。前者精简非高优主动探查，后者只做高优必要核实和通知。
+`conversation.background-budget-restrained@1.1.0` 与 `conversation.background-budget-near-limit@1.1.0` 是当前后台输入的预算提醒，不写入永久 System Prompt。前者精简非高优主动探查，后者只做高优必要核实和通知。
 
 桌面主聊使用基础 Markdown 排版和表格。绘图默认交付图片文件，字符画仅用于用户明确指定该格式的请求。本地 PNG、JPEG、GIF、WebP 可直接配图，其他图片格式通过文件链接交付。
 
@@ -48,7 +50,7 @@ System 保留通用授权、责任与真实结果原则；Main 负责跨目标�
 
 确认保存、版本校验和原会话接续由 Goals/Storage 实现；调查、取舍与通知质量仍是模型策略，模板加载和模拟回归不代表跨用户真实行为通过。真实运行证据单独保存，不把验收人名、固定仓库或预设结论写入产品规则。
 
-`memory.agent@1.3.0` 参考 Muse 归档 `Who You Are`，保留角色底色和求真、审美、尊重、乐趣、人与人的联系、好奇、尽责七项价值。主聊随用户确认的长期偏好调整沟通和协作方式；逐字匹配旧默认的 AGENT.md 读取时使用新版，不重写磁盘，见 [Context](../context/README.md)。
+AGENT.md 的中英文初始模板保留求真、审美、尊重、乐趣、人与人的联系、好奇、尽责七项价值。英文版对照当初参考的 Muse 人设，并保留 hi harness 的简图与表达偏好。初始化取 PA 创建时的 App 展示语言，后续按用户实际反馈调整。[Muse 的 Who You Are 归档](https://github.com/sneakers-the-rat/muse-skills/blob/d7980f8c01b45d86949857c74d98086f7b56fb9f/system_prompts/user_chat/who_you_are.md) · [Context](../context/README.md)
 
 `conversation.system@1.25.2` 在 Main 和 Goal 共享原则中区分可调整的偏好和不可覆盖的事实、授权、隐私及结果核实要求。先把用户尚未理解的关键概念讲清，再复用共同术语。不改变工具门禁和记忆注入范围。
 
@@ -245,7 +247,7 @@ decision.memory@1.3.0 与 decision.criteria@1.3.0 增加独立 record/trash 记�
 
 `memory.organize@1.8.0` 按本人沟通、协作、决策及执行方式抽取偏好与画像证据，区分明确持续偏好、跨会话待确认模式和单次行为。偏好首行是可直接采用的操作摘要，完整条件与证据保存在 Wiki。只有从直接会话获得、适合跨任务复用的明确偏好提议晋升。
 
-`runtime.device-environment@1.0.0` 在 Main、Goal 及其独立后台轮次提供桌面启动时的设备语言、IANA 时区、操作系统及默认回复语言。已核实的所属主聊仅在 Goal 中出现。回复跟随用户指定或正在使用的语言。无法判断时，中文地区时区默认中文，其他时区或时区未知时采用系统语言。桌面在下次启动时刷新快照，只注入已取得的字段。采集最多 3 秒，超时后忽略迟到的结果。读取快照超过 3 秒时，本轮跳过设备环境。
+交流语言的选择顺序集中在 `conversation.system@1.26.0` §1.3。设备环境分别提供 App 显示语言和系统语言。原生旁聊与运行中追加消息按需携带语言数据。macOS 取当前已生效的界面语言，Windows 取工作区的桌面语言偏好。
 
 人工待办创建询问通过主聊文本 human_task_proposal 投递，写入主聊后才计为已询问。
 

@@ -1,9 +1,12 @@
 import { migrateDefaultTimezone } from './default-schedule-timezone.js';
-import { dataQualityScope, migrateDataQualitySchedule } from './data-quality-schedule.js';
+import {
+  defaultScheduleText,
+  localizeDefaultSchedule,
+  type DisplayLanguage,
+} from './default-schedule-text.js';
 import { randomUUID } from 'node:crypto';
 import { ApplicationError, hostTimezone, dataScopeKey, type RequestContext } from '@hh/contracts';
 import type { ConversationService } from '@hh/conversations';
-import { createPromptService } from '@hh/prompts';
 import type { CreateScheduleInput, SchedulerService } from '@hh/scheduler';
 import type { StorageService } from '@hh/storage';
 
@@ -25,14 +28,6 @@ export async function defaultScheduleIds(storage: StorageService, context: Reque
   }));
 }
 
-const prompts = createPromptService();
-const communicationReview = (conversationId: string) =>
-  prompts.render({
-    id: 'schedule.communication-review',
-    version: '1.1.0',
-    variables: { conversationId },
-  });
-
 export async function needsLegacyReviewExcerpts(
   storage: Pick<StorageService, 'transaction'>,
   context: RequestContext,
@@ -45,7 +40,12 @@ export async function needsLegacyReviewExcerpts(
   );
   if (record?.value.scheduleId !== scheduleId) return false;
   // Older customized plans can still depend on the host-provided excerpts.
-  return !instruction.includes((await communicationReview(conversationId)).text.trim());
+  for (const locale of ['en', 'zh-CN'] as const)
+    if (
+      instruction.includes(await defaultScheduleText('communicationReview', locale, conversationId))
+    )
+      return false;
+  return true;
 }
 
 /** Startup policy owns two ordinary schedules; Scheduler remains unaware of their purpose. */
@@ -54,29 +54,17 @@ export function createDefaultSchedules(deps: {
   scheduler: SchedulerService;
   conversations: Pick<ConversationService, 'main'>;
 }) {
-  const initialized = new Map<string, Promise<void>>();
+  const initialized = new Map<string, { locale: DisplayLanguage; work: Promise<void> }>();
   async function ensure(
     context: RequestContext,
     kind: Kind,
     conversationId: string,
     canCreate: boolean,
+    locale: DisplayLanguage,
   ) {
     const id = recordId(context, kind);
     const daily = kind === 'dataQuality' || kind === 'communicationReview';
-    const template =
-      kind === 'communicationReview'
-        ? await communicationReview(conversationId)
-        : kind === 'dataQuality'
-          ? await prompts.render({
-              id: 'schedule.data-quality',
-              version: '1.1.0',
-              variables: { scope: dataQualityScope(conversationId) },
-            })
-          : await prompts.render({
-              id: 'schedule.welcome',
-              version: '1.2.0',
-              variables: {},
-            });
+    const instruction = await defaultScheduleText(kind, locale, conversationId);
     let record = await deps.storage.transaction(context, async (tx) => {
       const previous = await tx.get<DefaultSchedule>(collection, id);
       if (previous) return previous.value;
@@ -98,7 +86,7 @@ export function createDefaultSchedules(deps: {
                 startWindowSeconds: 7200,
               }
             : {}),
-          instruction: template.text.trim(),
+          instruction,
           missedFirePolicy: 'once',
         },
       };
@@ -151,40 +139,15 @@ export function createDefaultSchedules(deps: {
       record.localTimezone = true;
       await save();
     }
-    if (kind === 'dataQuality' && record.input.instruction !== template.text.trim()) {
-      void migrateDataQualitySchedule(deps.scheduler, context, record.scheduleId);
-    }
-    if (
-      kind === 'dataQuality' ||
-      (kind === 'communicationReview' && record.input.instruction === template.text.trim())
-    )
-      return;
-    let schedule;
-    try {
-      schedule = await deps.scheduler.get(context, record.scheduleId);
-    } catch (error) {
-      if (!(error instanceof ApplicationError) || error.code !== 'not_found') throw error;
-      // Explicit tool deletion is retained; restarting does not resurrect a removed timer.
-    }
-    // Update the live plan, preserving the original create input for idempotent recovery.
-    if (
-      (schedule?.state === 'active' || schedule?.state === 'paused') &&
-      schedule.instruction === record.input.instruction &&
-      schedule.instruction !== template.text.trim()
-    ) {
-      try {
-        await deps.scheduler.update(context, schedule.scheduleId, schedule.version, {
-          instruction: template.text.trim(),
-        });
-      } catch (error) {
-        if (
-          kind !== 'communicationReview' ||
-          !(error instanceof ApplicationError) ||
-          (error.code !== 'conflict' && error.code !== 'not_found')
-        )
-          throw error;
-      }
-    }
+    await localizeDefaultSchedule(
+      deps.scheduler,
+      context,
+      record.scheduleId,
+      kind,
+      locale,
+      undefined,
+      record.input.instruction,
+    );
   }
   async function retireSelfCheck(context: RequestContext) {
     const id = recordId(context, 'selfCheck');
@@ -203,24 +166,28 @@ export function createDefaultSchedules(deps: {
     }
     await deps.storage.transaction(context, (tx) => tx.delete(collection, id));
   }
-  return async (context: RequestContext, canCreate: boolean, canMaintain = false) => {
+  return async (
+    context: RequestContext,
+    canCreate: boolean,
+    canMaintain = false,
+    locale: DisplayLanguage = 'en',
+  ) => {
     const key = JSON.stringify([dataScopeKey(context.scope), context.principalId]);
     const existing = initialized.get(key);
-    if (existing) return existing;
+    if (existing?.locale === locale) return existing.work;
     const work = (async () => {
+      await existing?.work;
       await retireSelfCheck(context);
       const main = await deps.conversations.main(context);
-      if (canMaintain) {
-        await ensure(context, 'dataQuality', main.conversationId, true);
-        await ensure(context, 'communicationReview', main.conversationId, true);
-      }
-      await ensure(context, 'welcome', main.conversationId, canCreate);
+      await ensure(context, 'dataQuality', main.conversationId, canMaintain, locale);
+      await ensure(context, 'communicationReview', main.conversationId, canMaintain, locale);
+      await ensure(context, 'welcome', main.conversationId, canCreate, locale);
     })();
-    initialized.set(key, work);
+    initialized.set(key, { locale, work });
     try {
       await work;
     } catch (error) {
-      initialized.delete(key);
+      if (initialized.get(key)?.work === work) initialized.delete(key);
       throw error;
     }
   };

@@ -72,7 +72,7 @@ export function createSessionReferenceService(options: {
       const excerpt = Array.from(item.content).slice(0, 3000).join('');
       const prompt = await prompts.render({
         id: 'conversation.reference',
-        version: '1.0.0',
+        version: '1.1.0',
         variables: {
           reference: JSON.stringify({
             source: source.label,

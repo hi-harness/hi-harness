@@ -52,7 +52,8 @@ function snapshot(ratio, extra = {}) {
     ...extra,
   };
 }
-const reminders = (text) => (text.match(/后台预算进入/g) ?? []).length;
+const reminders = (text) =>
+  (text.match(/Background budget is (?:constrained|tight)/g) ?? []).length;
 async function render(currentInput, value, currentPack = pack) {
   let reads = 0;
   const result = await transformConversationPrompt(
@@ -143,21 +144,21 @@ test('recovery emits one explicit cancellation for rollover, raised limit and un
         input('event', { previousBackgroundBudgetStage: previous }),
         current,
       );
-      assert.match(result.instruction, /之前的预算节制与保守要求已失效/);
-      assert.match(result.continuation, /恢复按目标/);
+      assert.match(result.instruction, /Previous budget restrictions no longer apply/);
+      assert.match(result.continuation, /Resume normal work/);
       assert.equal(result.backgroundBudgetStage, 'abundant');
       const next = await render(
         input('event', { previousBackgroundBudgetStage: result.backgroundBudgetStage }),
         current,
       );
-      assert.doesNotMatch(next.result.instruction, /后台预算/);
+      assert.doesNotMatch(next.result.instruction, /Background budget/);
     }
   }
   const human = await render(
     input('human', { previousBackgroundBudgetStage: 'near_limit' }),
     snapshot(0.1),
   );
-  assert.doesNotMatch(human.result.instruction, /后台预算/);
+  assert.doesNotMatch(human.result.instruction, /Background budget/);
   assert.equal(human.result.backgroundBudgetStage, undefined);
 });
 
@@ -167,12 +168,12 @@ test('disabled reminders never inject or overwrite the last accepted stage; re-e
       input('event', { previousBackgroundBudgetStage: 'near_limit' }),
       snapshot(ratio, { remindersEnabled: false }),
     );
-    assert.doesNotMatch(disabled.result.instruction, /后台预算/);
+    assert.doesNotMatch(disabled.result.instruction, /Background budget/);
     assert.equal(disabled.result.backgroundBudgetStage, undefined);
   }
   const enabled = await render(
     input('event', { previousBackgroundBudgetStage: 'near_limit' }),
     snapshot(0.1),
   );
-  assert.match(enabled.result.instruction, /恢复正常/);
+  assert.match(enabled.result.instruction, /back to normal/);
 });

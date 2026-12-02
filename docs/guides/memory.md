@@ -16,6 +16,10 @@ Open **Memory**, choose **Memory library**, and search for a distinctive part of
 
 _The entry describes how to present future updates. The release’s current checklist lives in its goal._
 
+## Set a reply language
+
+A new assistant starts with an `AGENT.md` persona in the app display language, with English as the fallback. Later edits follow your communication habits. For example, with an English interface, say “Please use Simplified Chinese from now on” to get Chinese replies and newly generated Tasks. Changing the display language preserves your existing persona.
+
 ## Review what is stored
 
 Open an entry to inspect details and available sources. Use the conversation history when you need the original exchange. A model reply does not by itself establish that a new memory entry was saved. For sensitive material, also check which model provider is selected: locally stored records and content sent to a provider are separate concerns.
