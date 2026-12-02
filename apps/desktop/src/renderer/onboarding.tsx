@@ -212,8 +212,18 @@ function AgentSelection({
   const actionPending = useRef(false);
   const [error, setError] = useState('');
   const loading = catalogPending || detectionPending || codexPending;
+  function checkingKind(kind: RuntimeKind) {
+    return (
+      pendingKinds.includes(kind) ||
+      (kind === 'codex' && codexPending) ||
+      ((kind === 'openclaw' || kind === 'opencode') &&
+        installed[kind] === undefined &&
+        detectionPending)
+    );
+  }
   const ready = profiles.filter(
     (item) =>
+      !checkingKind(item.kind) &&
       (item.availability === 'ready' || (item.kind === 'codex' && codex?.state === 'ready')) &&
       (item.kind !== 'codex' ||
         !bridge ||
@@ -221,7 +231,7 @@ function AgentSelection({
         codex?.state === 'ready'),
   );
   const selectable = [...ready];
-  if (bridge && codex?.state === 'login') {
+  if (bridge && !checkingKind('codex') && codex?.state === 'login') {
     selectable.push(...profiles.filter((item) => item.kind === 'codex'));
   }
   const selected =
@@ -231,13 +241,6 @@ function AgentSelection({
         : item.profileId === selection || item.kind === selection,
     )?.profileId ?? '';
 
-  const pendingSelection = runtimeKinds.find(
-    (kind) =>
-      kind === selection &&
-      (pendingKinds.includes(kind) ||
-        (kind === 'codex' && codexPending) ||
-        (detectionPending && (kind === 'openclaw' || kind === 'opencode'))),
-  );
   useEffect(() => {
     let active = true;
     const identity = desktopIdentity();
@@ -465,10 +468,7 @@ function AgentSelection({
                   : ready.filter((item) => item.kind === kind);
               const progress = setup.active[kind];
               const managed = kind === 'openclaw' || kind === 'opencode';
-              const checking =
-                pendingKinds.includes(kind) ||
-                (nativeCodex && !codex && codexPending) ||
-                (managed && installed[kind] === undefined && detectionPending);
+              const checking = checkingKind(kind);
               const unavailableLabel = checking
                 ? 'settings.onboarding.checking'
                 : failedKinds.includes(kind) ||
@@ -539,7 +539,7 @@ function AgentSelection({
                     key={item?.profileId ?? kind}
                     className={expanded || progress ? 'harness-pick-expanded' : undefined}
                     onClickCapture={
-                      showCodexControls && !busy
+                      showCodexControls && !busy && !checking
                         ? () => setSelected(item?.profileId ?? codexInstallSelection)
                         : undefined
                     }
@@ -558,7 +558,7 @@ function AgentSelection({
                           role="radio"
                           className="harness-pick-choice"
                           aria-checked={Boolean(checked)}
-                          disabled={!item || !!busy}
+                          disabled={!item || !!busy || checking || applyingLocal}
                           onClick={item && (() => setSelected(item.profileId))}
                         >
                           {contents}
@@ -724,9 +724,9 @@ function AgentSelection({
                     key={kind}
                     type="button"
                     role="radio"
-                    aria-checked={selection === kind}
+                    aria-checked={false}
                     className="harness-pick-row"
-                    onClick={() => setSelected(kind)}
+                    disabled
                   >
                     <img src={runtimeIcons[kind]} alt="" />
                     <strong>{harnessLabels[kind]}</strong>
@@ -762,12 +762,11 @@ function AgentSelection({
             </button>
             <button
               className="pill primary auth-submit"
-              disabled={!!busy || (!selected && !pendingSelection)}
+              disabled={!!busy || !selected}
               onClick={() =>
                 onEnter(
                   selected || undefined,
-                  selectable.find((entry) => entry.profileId === selected)?.kind ??
-                    pendingSelection,
+                  selectable.find((entry) => entry.profileId === selected)?.kind,
                 )
               }
             >

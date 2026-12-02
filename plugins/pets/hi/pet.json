@@ -177,7 +177,8 @@
     "defaultLocale": "zh-CN",
     "translations": {
       "en": {
-        "name": "hi"
+        "name": "hi",
+        "description": "A blue bubble with a little green sprout on its head, ready to keep you company while you work, wait, or rest."
       }
     }
   }

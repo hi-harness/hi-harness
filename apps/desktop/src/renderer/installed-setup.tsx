@@ -4,7 +4,6 @@ import { hasSetup } from './desktop-presentation.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { desktopAgentName, t } from './locale.js';
 import { FirstLogin, FirstRunFrame } from './desktop-presentation.js';
-import { SetupAfterHarness } from './setup-after-harness.js';
 import { LanguageSettings } from './language-settings.js';
 import { LoadingLabel } from './loading.js';
 import { useLaunchContent } from './launch-content.js';
@@ -113,8 +112,6 @@ export function EnvironmentProgress({ progress }: { progress: CodexCliProgress }
 export function InstalledSetupView() {
   useDesktopLanguage();
   const settingsOnly = location.hash === '#setup-settings';
-  const [preferredKind, setPreferredKind] = useState('');
-  const [followup, setFollowup] = useState<'access' | 'models'>();
   const autoEnterStarted = useRef(false);
   const loginProvider = useRef<string>(undefined);
   const [step, setStep] = useState<'account' | 'configure'>(settingsOnly ? 'configure' : 'account');
@@ -342,28 +339,6 @@ export function InstalledSetupView() {
       </FirstRunFrame>
     );
   }
-  if (followup && account && !settingsOnly) {
-    return (
-      <>
-        <SetupAfterHarness
-          session={account}
-          stage={followup}
-          pendingRuntime
-          preferredProfile=""
-          advance={(next) => {
-            localStorage.setItem(onboardingKey(account), next);
-            setFollowup(next === 'access' || next === 'models' ? next : undefined);
-          }}
-        />
-        {error && (
-          <div role="alert">
-            {error}{' '}
-            <button onClick={() => void prepareAfterLogin(account)}>{t('first.retry')}</button>
-          </div>
-        )}
-      </>
-    );
-  }
   return (
     <main className="onboarding">
       <aside className="welcome-story">
@@ -444,12 +419,9 @@ export function InstalledSetupView() {
                   key={kind}
                   type="button"
                   role="radio"
-                  aria-checked={preferredKind === kind}
+                  aria-checked={false}
                   className="harness-pick-row"
-                  onClick={() => {
-                    setPreferredKind(kind);
-                    if (account) localStorage.setItem(onboardingKey(account) + ':kind', kind);
-                  }}
+                  disabled
                 >
                   <img src={runtimeIcons[kind]} alt="" />
                   <strong>{harnessLabels[kind]}</strong>
@@ -492,18 +464,7 @@ export function InstalledSetupView() {
                 {error}
               </p>
             )}
-            <button
-              className="pill primary auth-submit"
-              disabled={!preferredKind || !account}
-              onClick={() => {
-                if (!account) return;
-                const key = onboardingKey(account);
-                localStorage.removeItem(key + ':profile');
-                localStorage.setItem(key + ':kind', preferredKind);
-                localStorage.setItem(key, 'access');
-                setFollowup('access');
-              }}
-            >
+            <button className="pill primary auth-submit" disabled>
               {t('settings.accountForm.next')}
             </button>
           </div>
