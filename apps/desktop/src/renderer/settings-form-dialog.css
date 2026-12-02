@@ -147,7 +147,7 @@ dialog.settings-form-dialog {
 .settings-form-dialog .settings-key-link {
   font-size: 12px;
   font-weight: 500;
-  color: var(--muted);
+  color: #277ac2;
   text-decoration: none;
 }
 .settings-key-link::after {
@@ -156,6 +156,5 @@ dialog.settings-form-dialog {
 }
 .settings-form-dialog .settings-key-link:hover,
 .settings-form-dialog .settings-key-link:focus-visible {
-  color: var(--blue);
   text-decoration: underline;
 }
