@@ -1,11 +1,14 @@
 import { migrateDefaultTimezone } from './default-schedule-timezone.js';
-import { dataQualityScope, migrateDataQualitySchedule } from './data-quality-schedule.js';
+import {
+  defaultScheduleText,
+  localizeDefaultSchedule,
+  type DisplayLanguage,
+} from './default-schedule-text.js';
 import type { GoalToolServiceOptions } from '@hh/tools';
 import { ApplicationError, dataScopeKey, hostTimezone, type RequestContext } from '@hh/contracts';
 import type { ConversationService } from '@hh/conversations';
 import { goalWorkspaceDirectory } from '@hh/goals';
 import { createLogger } from '@hh/observability';
-import { createPromptService } from '@hh/prompts';
 import type { CreateScheduleInput, SchedulerService } from '@hh/scheduler';
 import type { SqliteStorageHandle } from '@hh/storage';
 
@@ -59,11 +62,12 @@ export function createGoalDefaultSchedules(deps: {
   conversations: Pick<ConversationService, 'goal'>;
   goalsRoot: string;
   now?: () => number;
+  displayLanguage?: () => DisplayLanguage;
 }): GoalDefaultSchedules {
   const now = deps.now ?? Date.now;
-  const prompts = createPromptService();
+  const displayLanguage = deps.displayLanguage ?? (() => 'en' as const);
   const log = createLogger('goal-default-schedules');
-  const initialized = new Map<string, Promise<void>>();
+  const initialized = new Map<string, { locale: DisplayLanguage; work: Promise<void> }>();
   const running = new Map<string, Promise<void>>();
   const retries = new Map<string, { context: RequestContext; key: string; enroll: boolean }>();
   let closed = false;
@@ -113,7 +117,12 @@ export function createGoalDefaultSchedules(deps: {
     });
   }
 
-  async function reconcile(context: RequestContext, goalId: string, enroll: boolean) {
+  async function reconcile(
+    context: RequestContext,
+    goalId: string,
+    enroll: boolean,
+    refreshText = false,
+  ) {
     if (closed) return;
     const id = recordId(context, goalId);
     let record = await deps.storage.transaction(
@@ -144,6 +153,8 @@ export function createGoalDefaultSchedules(deps: {
     if (owned && goal && (goal.state === 'active' || goal.state === 'paused')) {
       let conversationId: string | undefined;
       for (const plan of record.cadence === 'daytime' ? plans : legacyPlans) {
+        const textKind = plan.kind === 'midday' || plan.kind === 'evening' ? 'checkin' : plan.kind;
+        const scope = { goalId, workspace: goalWorkspaceDirectory(deps.goalsRoot, goalId) };
         let entry = record.plans[plan.kind];
         if (!entry) {
           conversationId ??= (
@@ -152,28 +163,14 @@ export function createGoalDefaultSchedules(deps: {
               title: goal.title,
             })
           ).conversationId;
-          const workspace = goalWorkspaceDirectory(deps.goalsRoot, goalId);
           const timezone = hostTimezone();
-          const variables = {
-            goalId,
+          const instruction = await defaultScheduleText(
+            textKind,
+            displayLanguage(),
             conversationId,
-            workspace,
-          };
-          const prompt =
-            plan.kind === 'dataQuality'
-              ? await prompts.render({
-                  id: 'schedule.data-quality',
-                  version: '1.1.0',
-                  variables: {
-                    scope: dataQualityScope(conversationId, { goalId, workspace }),
-                  },
-                })
-              : await prompts.render({
-                  id:
-                    plan.kind === 'dailyReview' ? 'schedule.goal-review' : 'schedule.goal-checkin',
-                  version: plan.kind === 'dailyReview' ? '1.1.0' : '1.0.0',
-                  variables: plan.kind === 'dailyReview' ? variables : { ...variables, timezone },
-                });
+            scope,
+            timezone,
+          );
           entry = {
             localTimezone: true,
             input: {
@@ -182,7 +179,7 @@ export function createGoalDefaultSchedules(deps: {
               target: { type: 'goal_session', id: goal.goalSessionId },
               rule: { kind: 'cron', expression: plan.expression },
               timezone,
-              instruction: prompt.text.trim(),
+              instruction,
               missedFirePolicy: 'once',
               sessionPolicy: plan.policy,
               startWindowSeconds: plan.seconds,
@@ -225,6 +222,15 @@ export function createGoalDefaultSchedules(deps: {
           entry.localTimezone = true;
           await save();
         }
+        if (entry.scheduleId && refreshText)
+          await localizeDefaultSchedule(
+            deps.scheduler,
+            context,
+            entry.scheduleId,
+            textKind,
+            displayLanguage(),
+            scope,
+          );
       }
     }
     if (!owned || !goal || goal.state === 'achieved' || goal.state === 'cancelled') {
@@ -281,7 +287,8 @@ export function createGoalDefaultSchedules(deps: {
     resume(context: RequestContext): Promise<void> {
       const key = scopeKey(context);
       const previous = initialized.get(key);
-      if (previous) return previous;
+      const locale = displayLanguage();
+      if (previous?.locale === locale) return previous.work;
       const work = attempt(context, 'goal-default-schedules:recovery', async () => {
         let cursor: string | undefined;
         do {
@@ -296,17 +303,8 @@ export function createGoalDefaultSchedules(deps: {
             )
               continue;
             await attempt(context, `goal-default-schedules:${row.value.goalId}`, (enroll) =>
-              reconcile(context, row.value.goalId, enroll),
+              reconcile(context, row.value.goalId, enroll, true),
             );
-
-            const qualityId = row.value.plans.dataQuality?.scheduleId;
-            if (qualityId) {
-              const goalId = row.value.goalId;
-              void migrateDataQualitySchedule(deps.scheduler, context, qualityId, {
-                goalId,
-                workspace: goalWorkspaceDirectory(deps.goalsRoot, goalId),
-              });
-            }
           }
           cursor = page.nextCursor;
         } while (cursor);
@@ -333,14 +331,17 @@ export function createGoalDefaultSchedules(deps: {
             });
         });
       });
-      initialized.set(key, work);
+      initialized.set(key, { locale, work });
       return work;
     },
     async close() {
       closed = true;
       for (const { context, key } of retries.values()) deps.scheduler.clock.cancel(context, key);
       retries.clear();
-      await Promise.allSettled([...initialized.values(), ...running.values()]);
+      await Promise.allSettled([
+        ...Array.from(initialized.values(), (entry) => entry.work),
+        ...running.values(),
+      ]);
     },
   };
 }

@@ -45,6 +45,8 @@ export interface RuntimeSession {
 export interface CreateRuntimeSessionInput {
   sessionBindingId: string;
   purpose: 'conversation' | 'sidechat' | 'goal_run' | 'schedule_run';
+  /** Origin of the sidechat, as recorded by the product conversation service. */
+  sidechatOrigin?: 'hh' | 'external';
   context: ContextPack;
   tools: readonly ToolDefinition[];
   /** Host-authorized native session; the Runtime rechecks access before attaching. */

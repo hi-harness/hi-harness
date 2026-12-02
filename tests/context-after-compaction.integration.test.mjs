@@ -37,7 +37,7 @@ async function fixture(t) {
   const workspace = join(root, 'pa');
   await mkdir(workspace);
   const definition = { scope: context.scope, name: 'Original assistant', workspace };
-  const userIdentity = '账号标识：fixture';
+  const userIdentity = 'Account identifier: fixture';
   const adapter = {
     capabilities: async () => ({ supportsCurrentRunSteer: true }),
     async createSession() {
@@ -222,13 +222,13 @@ test('accepted receipt arriving after compaction cannot restore the pre-compacti
   gate.resolve({ status: 'accepted' });
   assert.equal((await pending).message.steering.receipt.status, 'accepted');
   const rebuilt = await f.steer('REBUILD_AFTER_LATE_RECEIPT');
-  assert.match(rebuilt, /当前目标：[\s\S]*LATEST_GOAL_AFTER_COMPACTION/);
+  assert.match(rebuilt, /Current Goal[\s\S]*LATEST_GOAL_AFTER_COMPACTION/);
   assert.match(rebuilt, /只采用已上线结果/);
-  assert.match(rebuilt, /账号标识：fixture/);
+  assert.match(rebuilt, /Account identifier: fixture/);
   assert.match(rebuilt, /MEMORY_CONTEXT_EVIDENCE/);
   assert.doesNotMatch(
     await f.steer('UNCHANGED_AFTER_LATE_RECEIPT'),
-    /当前目标：|当前目标增量：|LATEST_GOAL_AFTER_COMPACTION|账号标识|MEMORY_CONTEXT_EVIDENCE/,
+    /Current Goal|Goal state changes|LATEST_GOAL_AFTER_COMPACTION|Account identifier|MEMORY_CONTEXT_EVIDENCE/,
   );
   await finish();
 });

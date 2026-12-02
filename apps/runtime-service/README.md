@@ -1,5 +1,7 @@
 # @hh/runtime-service
 
+宿主按 App 显示语言创建内置计划和首次使用的 Goal，支持 `zh-CN` 与 `en`，缺少有效值时使用英文。启动或重新打开账号会话时按原记录更新仍匹配出厂文案的字段。修改过的内容、计划时间和暂停状态沿用原值。
+
 Windows 开发模式通过父子进程的 IPC 连接管理 Runtime。父进程关闭连接时，Runtime 排空服务后退出。热重载等待旧进程退出后再启动下一实例。
 
 ## Harness 装配
@@ -25,7 +27,7 @@ Pi 旁聊的原生历史根由装配层设置为 `dataRoot/native/pi`，Runtime 
 
 `loadEnvironment` 读取仓库根 `.env` 或绝对路径 `HH_ENV_FILE`，仅补充服务参数白名单。`loadConfig(env, {cwd?})` 通过 @hh/fs 加载 hh.json；`readConfig(env, file?, {cwd?})` 是不访问文件的解析入口。环境变量覆盖文件；模型凭据只经 `ModelProviderResolver` 传给可选 createExecution 工厂，不进入客户端或 ContextPack。内置 Codex/OpenClaw 仍使用各自原生认证，不把 models 配置自动写入 Harness。见 [配置](../../docs/api/configuration.md)。
 
-Runtime 可从桌面启动快照读取 macOS 或 Windows 的系统语言、时区和操作系统，用于默认回复语言和交接上下文。快照缺失时沿用当前对话语言。
+桌面宿主分别提供实际界面语言（`app display language`）和操作系统语言（`System language`）。Main 与 Goal 的语言选择规则见共享 system §1.3。旁聊和运行中追加消息只补充可用的语言信息。
 
 应用内定时执行与 Task 提醒共用既有 `@hh/scheduler` 时钟；启动恢复有界分页的时间索引，变更按 ID 更新，不以秒级轮询扫描计划。Scheduler 独立于 Decision 启动，关闭时停止并排空时钟工作。完整应用和配置 Runtime 的独立采集入口复用同一直接投递逻辑与 Goal 变更唤醒；没有会话队列的纯采集入口不提供直接投递能力。
 

@@ -1,7 +1,7 @@
 import { ApplicationError, hostTimezone, type RequestContext } from '@hh/contracts';
 import { createPromptService } from '@hh/prompts';
 import type { SchedulerService } from '@hh/scheduler';
-import { isDefaultDataQualityInstruction } from './data-quality-schedule.js';
+import { isDefaultDataQualityInstruction } from './default-schedule-text.js';
 
 const prompts = createPromptService();
 

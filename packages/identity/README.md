@@ -1,5 +1,7 @@
 # @hh/identity
 
+PA 目录在创建默认 PA 或额外 PA 时保存当时的 App 展示语言。该值提供给宿主初始化缺失的人设文件，切换界面语言不修改已有 PA 的初始选择。
+
 Tenant、Account、Agent 归属、设备身份与认证主体；不信任请求正文中的身份。
 
 已实现 `createAgentDirectory(storage)`：按 AccountScope 持久保存 Agent 目录，提供 ensureDefault/list/create/resolve。每个账号有独立的 default Agent，create 使用 clientAgentId 幂等，当前最多 100 个 Agent；resolve 校验账号归属后生成 RequestContext。只注入原始 Storage，目录使用 accountTransaction，不允许 Agent 插件拦截。

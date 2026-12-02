@@ -39,12 +39,12 @@ export const taskBucketOrder: readonly TaskTimeBucket[] = [
 ];
 
 export const taskBucketLabels: Record<TaskTimeBucket, string> = {
-  overdue: '已过死线',
-  checkDue: '已过警戒线',
-  dueToday: '今日死线',
-  checkToday: '今日到警戒',
-  soon: '3 日内',
-  later: '其余（无时间约束或更远）',
+  overdue: 'Past deadline',
+  checkDue: 'Past check time',
+  dueToday: 'Due today',
+  checkToday: 'Check today',
+  soon: 'Within 3 days',
+  later: 'Later or unscheduled',
 };
 
 export function taskTimeText(
@@ -52,8 +52,8 @@ export function taskTimeText(
   timezone: string,
 ): string {
   const parts = [
-    ...(task.checkAt ? [`警戒 ${formatTaskTime(task.checkAt, timezone)}`] : []),
-    ...(task.dueAt ? [`死线 ${formatTaskTime(task.dueAt, timezone)}`] : []),
+    ...(task.checkAt ? [`Check ${formatTaskTime(task.checkAt, timezone)}`] : []),
+    ...(task.dueAt ? [`Due ${formatTaskTime(task.dueAt, timezone)}`] : []),
   ];
   return parts.length ? ` · ${parts.join(' · ')}` : '';
 }
@@ -61,7 +61,7 @@ export function taskTimeText(
 export function truncateTaskDescription(description: string): string {
   const trimmed = description.trim();
   return trimmed.length > taskDescriptionLimit
-    ? `${trimmed.slice(0, taskDescriptionLimit)}…（已截断，用 tasks_get 读全文）`
+    ? `${trimmed.slice(0, taskDescriptionLimit)}… (use tasks_get for the full text)`
     : trimmed;
 }
 
@@ -114,20 +114,20 @@ export function renderTaskLine(
   const time =
     taskTimeText(task, timezone) +
     (task.state === 'awaiting_confirmation'
-      ? ' · 待确认（保留 Agent 责任）'
+      ? ' · Awaiting confirmation (Agent still owns the work)'
       : task.state === 'in_progress'
-        ? ' · 进行中'
+        ? ' · In progress'
         : task.state === 'open'
-          ? ' · 待办'
+          ? ' · Open'
           : '');
   if (index >= taskDetailLimit)
-    return `- [${task.taskId}] ${task.title}（${workerLabel(task.worker)}）${time}`;
+    return `- [${task.taskId}] ${task.title} (${workerLabel(task.worker)})${time}`;
   return [
-    `- [${task.taskId}] ${task.title}（${workerLabel(task.worker)}，revision=${task.revision}）${time}`,
-    ...(task.confirmation ? [`  待确认：${JSON.stringify(task.confirmation)}`] : []),
+    `- [${task.taskId}] ${task.title} (${workerLabel(task.worker)}, revision=${task.revision})${time}`,
+    ...(task.confirmation ? [`  Pending confirmation: ${JSON.stringify(task.confirmation)}`] : []),
     ...(task.description ? [`  ${truncateTaskDescription(task.description)}`] : []),
-    ...(task.doneWhen.length ? [`  完成条件：${task.doneWhen.join('；')}`] : []),
-    ...(task.blockedBy.length ? [`  被这些任务阻塞：${task.blockedBy.join('、')}`] : []),
+    ...(task.doneWhen.length ? [`  Acceptance criteria: ${task.doneWhen.join('; ')}`] : []),
+    ...(task.blockedBy.length ? [`  Blocked by: ${task.blockedBy.join(', ')}`] : []),
   ].join('\n');
 }
 
@@ -136,13 +136,15 @@ export function taskOverflowNotices(count: number, longOverdue: number): readonl
   return [
     ...(longOverdue
       ? [
-          `另有 ${longOverdue} 项逾期超过 7 天，未列出：确认是否已失效，失效的删除，仍需保留的更新死线。`,
+          `${longOverdue} other tasks are more than seven days overdue. Check whether each still matters before removing it or updating its deadline.`,
         ]
       : []),
     ...(count > taskLeanLimit
-      ? [`任务超出负荷（共 ${count} 项）：考虑合并与清理，或拆解出专门的 Goal 负责其中一部分。`]
+      ? [
+          `${count} tasks exceed capacity. Consider merging or clearing items, or moving part of the work to a dedicated Goal.`,
+        ]
       : count > taskDetailLimit
-        ? [`任务过多（共 ${count} 项）：考虑合并同类，或清理已失效的任务。`]
+        ? [`${count} tasks. Consider merging related items or removing obsolete ones.`]
         : []),
   ];
 }
