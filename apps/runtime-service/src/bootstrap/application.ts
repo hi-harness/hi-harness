@@ -164,6 +164,10 @@ export async function startRuntimeService(
   dependencies = { ...dependencies, installedPlugins: installed };
   if (config.gateway.publicUrl && !config.accounts.length && !dependencies.authenticate)
     throw new Error('Public Gateway requires explicit service authentication');
+  // Auto-generated credentials belong to the OS owner of a private installation.
+  const privateGateway =
+    !config.gateway.publicUrl &&
+    ['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1');
   if (config.ingestionConfigPath && !dependencies.ingestion) {
     if (config.accounts.length > 1 && !config.ingestionScope)
       throw new Error('Configure ingestionScope when multiple accounts are enabled');
@@ -199,7 +203,14 @@ export async function startRuntimeService(
               : {}),
             accounts: config.accounts.length
               ? config.accounts
-              : [{ tenantId: scope.tenantId, accountId: scope.accountId, token: options.token }],
+              : [
+                  {
+                    tenantId: scope.tenantId,
+                    accountId: scope.accountId,
+                    token: options.token,
+                    manageHarnesses: privateGateway,
+                  },
+                ],
           },
           { ...dependencies, ingestion: options },
         ),
@@ -213,6 +224,7 @@ export async function startRuntimeService(
           tenantId: 'default',
           accountId: 'local-user',
           token: await runtimeToken(config.storage.dataRoot),
+          manageHarnesses: privateGateway,
         },
       ],
     };
@@ -2222,49 +2234,40 @@ async function startWithProvider(
       },
     };
     const installs = dependencies.harnessInstallations;
-    const authorizeInstall =
-      dependencies.authorizeHarnessManagement ??
-      (async (context: RequestContext) => {
-        await authorizeLocal(context);
-        if (
-          (config.gateway.publicUrl ||
-            !['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1')) &&
-          !config.accounts.some(
-            (account) =>
-              account.accountId === context.principalId &&
-              account.tenantId === context.scope.tenantId,
-          )
-        )
-          throw new ApplicationError(
-            'forbidden',
-            'Runtime installation management requires a provisioned account',
-          );
-      });
     const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
       installs && {
-        async codexStatus(context) {
-          await authorizeInstall(context);
+        async canManage(context, bearer) {
+          if (dependencies.canManageHarnesses) return dependencies.canManageHarnesses(context);
+          return (
+            !dependencies.authenticate &&
+            config.accounts.some(
+              (account) => account.manageHarnesses === true && sameToken(account.token, bearer),
+            )
+          );
+        },
+        async codexStatus() {
           return installs.codexStatus();
         },
-        async configureCodex(context, action, value) {
-          await authorizeInstall(context);
+        async configureCodex(action, value) {
           if (action === 'select') await installs.selectCodex(value);
           else await installs.updateCodex(value);
         },
-        async status(context) {
-          await authorizeInstall(context);
+        async status() {
           const rows = await Promise.all(
             harnessKinds.map(async (kind) => [kind, Boolean(await installs.discover(kind))]),
           );
           return Object.fromEntries(rows);
         },
-        async install(context, kind) {
-          await authorizeInstall(context);
+        async install(kind) {
           const { version } = await installs.install(kind);
           return { version };
         },
         async connect(context, kind) {
-          await authorizeInstall(context);
+          if (context.principalId !== context.scope.accountId)
+            throw new ApplicationError(
+              'forbidden',
+              'Only the account owner can connect its hosted Harness',
+            );
           if (!localRuntimes || !dependencies.connectManagedHarness)
             throw new ApplicationError('unavailable', 'harness_unavailable');
           return {

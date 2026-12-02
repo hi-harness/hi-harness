@@ -18,6 +18,7 @@ import {
   writePrivateTextFile,
 } from '@hh/fs';
 import { z } from 'zod';
+import { installEnvironment } from './environment.js';
 const exec = promisify(execFile);
 const windows = process.platform === 'win32';
 const executableName = (name: string) => (windows ? name + '.exe' : name);
@@ -192,7 +193,7 @@ async function codexHelperFailures(command: string, timeout = probeTimeout) {
         try {
           await exec(binary, ['--help'], {
             windowsHide: true,
-            env: { ...process.env, CODEX_HOME: home },
+            env: { ...installEnvironment(home), CODEX_HOME: home },
             timeout,
             maxBuffer: 65_536,
           });
@@ -212,7 +213,7 @@ async function codexVersion(path: string, timeout = probeTimeout) {
   const result = await withPrivateTempDirectory((home) =>
     exec(path, ['--version'], {
       windowsHide: true,
-      env: { ...process.env, CODEX_HOME: home },
+      env: { ...installEnvironment(home), CODEX_HOME: home },
       timeout,
       maxBuffer: 32_768,
     }).catch((error: NodeJS.ErrnoException) => {
@@ -235,7 +236,7 @@ async function canStartAppServer(
   return withPrivateTempDirectory((home) =>
     exec(command, [...commandArgs, 'app-server', '--help'], {
       windowsHide: true,
-      env: { ...process.env, CODEX_HOME: home },
+      env: { ...installEnvironment(home), CODEX_HOME: home },
       timeout,
       maxBuffer: 65_536,
     }).then(
@@ -518,7 +519,7 @@ async function transferArchive(
       archive,
       url,
     ],
-    { timeout: 605_000, windowsHide: true },
+    { env: installEnvironment(dirname(archive)), timeout: 605_000, windowsHide: true },
   ).finally(() => {
     downloading = false;
   });
@@ -566,6 +567,7 @@ async function installRelease(
         throw new CodexReleaseInstallError('desktop_codex_update_integrity');
       onProgress?.({ phase: 'installing' });
       await exec(systemTool('tar'), ['-xzf', archive, '-C', stage], {
+        env: installEnvironment(scratch),
         timeout: windows ? 120_000 : 30_000,
         windowsHide: true,
       });
@@ -657,6 +659,7 @@ export async function distributionCodex(
             JSON.parse(
               (
                 await exec(systemTool('tar'), ['-xOf', archive, 'codex-package.json'], {
+                  env: installEnvironment(scratch),
                   timeout: 30_000,
                   windowsHide: true,
                 })

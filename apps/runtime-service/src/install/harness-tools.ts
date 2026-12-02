@@ -1,18 +1,21 @@
 import { z } from 'zod';
 import { readLocalCodexLogin } from '@hh/credentials';
 import type { CodexInstallationStatus } from '@hh/contracts';
-import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { homedir } from 'node:os';
+import { devNull, homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, basename } from 'node:path';
 import {
   hashLocalFile,
+  readLocalConfigText,
+  updatePrivateTextFile,
+  withPrivateTempDirectory,
   installPrivateDirectory,
   isLocalExecutableFile,
   isLocalRegularFile,
+  listDirectories,
 } from '@hh/fs';
-import { selectedHarnesses } from '@hh/harness-adapter';
+import { createHarness, selectedHarnesses } from '@hh/harness-adapter';
 import {
   managedCodexEntries,
   releaseForStatus,
@@ -26,6 +29,8 @@ import {
   supported,
   systemTool,
 } from './codex.js';
+import { installEnvironment } from './environment.js';
+import type { RuntimeLaunchInput } from '../launch/control.js';
 
 const exec = promisify(execFile);
 const windows = process.platform === 'win32';
@@ -83,7 +88,7 @@ async function fetchArchive(
       archive,
       url,
     ],
-    { timeout: 900000, windowsHide: true },
+    { env: installEnvironment(dirname(archive)), timeout: 900000, windowsHide: true },
   );
   if ((await hashLocalFile(archive, algorithm, algorithm === 'sha256' ? 'hex' : 'base64')) !== hash)
     throw new Error('harness_install_integrity');
@@ -104,7 +109,10 @@ async function installPackage(kind: Exclude<InstallKind, 'codex'>, stage: string
       hash,
       'sha256',
     );
-    await exec(systemTool('tar'), ['-xf', archive, '-C', stage], { windowsHide: true });
+    await exec(systemTool('tar'), ['-xf', archive, '-C', stage], {
+      env: installEnvironment(scratch),
+      windowsHide: true,
+    });
     return;
   }
   // A packaged Runtime can supply Node without npm. Bootstrap the official installer in scratch.
@@ -115,12 +123,21 @@ async function installPackage(kind: Exclude<InstallKind, 'codex'>, stage: string
     'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
     'sha512',
   );
-  await exec(systemTool('tar'), ['-xf', archive, '-C', scratch], { windowsHide: true });
+  await exec(systemTool('tar'), ['-xf', archive, '-C', scratch], {
+    env: installEnvironment(scratch),
+    windowsHide: true,
+  });
   const npm = join(scratch, 'package/bin/npm-cli.js');
   async function installWith(node: string, prefix: string, packages: string[]) {
     await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages], {
       cwd: scratch,
-      env: { ...process.env, PATH: dirname(node) + delimiter + (process.env.PATH ?? '') },
+      env: {
+        ...installEnvironment(scratch),
+        PATH: dirname(node) + delimiter + (process.env.PATH ?? ''),
+        npm_config_userconfig: devNull,
+        npm_config_globalconfig: join(scratch, 'npm-global-config'),
+        npm_config_cache: join(scratch, 'npm-cache'),
+      },
       timeout: 900000,
       windowsHide: true,
       maxBuffer: 4000000,
@@ -138,68 +155,109 @@ async function installPackage(kind: Exclude<InstallKind, 'codex'>, stage: string
 }
 
 export async function probeHarness(kind: InstallKind, entry: Entry) {
-  if (kind === 'codex' && !entry.args.length && !(await isUsableCodex(entry.command))) return;
   try {
-    const result = await exec(entry.command, [...entry.args, '--version'], {
-      timeout: 15000,
-      windowsHide: true,
-      maxBuffer: 65536,
-    });
-    const version = /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(result.stdout)?.[0];
-    if (!version) return;
-    if (kind === 'pi' || kind === 'opencode' || kind === 'openclaw') {
-      const args =
-        kind === 'pi' ? ['--help'] : [kind === 'opencode' ? 'serve' : 'gateway', '--help'];
-      const help = await exec(entry.command, [...entry.args, ...args], {
+    if (kind === 'pi') {
+      return await withPrivateTempDirectory(async (cwd) => {
+        const harness = createHarness('pi', {
+          cwd,
+          command: entry.command,
+          commandArgs: entry.args,
+          env: installEnvironment(cwd),
+        });
+        try {
+          const info = await harness.describe();
+          return info.availability === 'ready' ? info.version : undefined;
+        } finally {
+          await harness.dispose();
+        }
+      });
+    }
+    if (kind === 'codex' && !(await isUsableCodex(entry.command))) return;
+    return await withPrivateTempDirectory(async (home) => {
+      const options = {
+        env: installEnvironment(home),
+        cwd: home,
         timeout: 15000,
         windowsHide: true,
-        maxBuffer: 512000,
+      };
+      const result = await exec(entry.command, [...entry.args, '--version'], {
+        ...options,
+        maxBuffer: 65536,
       });
-      if (!(help.stdout + help.stderr).includes(kind === 'pi' ? 'rpc' : args[0]!)) return;
-    }
-    return version;
+      const version = /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(result.stdout)?.[0];
+      if (!version) return;
+      if (kind !== 'codex') {
+        const command = kind === 'opencode' ? 'serve' : 'gateway';
+        const help = await exec(entry.command, [...entry.args, command, '--help'], {
+          ...options,
+          maxBuffer: 512000,
+        });
+        if (!(help.stdout + help.stderr).includes(command)) return;
+      }
+      return version;
+    });
   } catch {
     return;
   }
 }
 
-export function createHarnessInstallations(directory: string, resources: string) {
+export function createHarnessInstallations(
+  directory: string,
+  resources: string,
+  login: RuntimeLaunchInput['codexLogin'] = {},
+) {
   const selectionFile = join(directory, 'harnesses', 'codex-entry.json');
-  async function settings() {
-    const value = await readLocalConfigText(join(directory, 'desktop-settings.json'), {
-      optional: true,
-    });
-    return z
-      .object({
-        chosenCodexPath: z.string().optional(),
-        codexPath: z.string().optional(),
-        isolatedCodexHome: z.boolean().optional(),
-        reuseLocalCodexLogin: z.boolean().optional(),
-        localCodexAccountKey: z.string().optional(),
-      })
-      .parse(JSON.parse(value ?? '{}'));
+  async function selection() {
+    let stored = await readLocalConfigText(selectionFile, { optional: true });
+    if (stored === undefined) {
+      await updatePrivateTextFile(selectionFile, async (current) => {
+        if (current !== undefined) return current;
+        const legacy = await readLocalConfigText(join(directory, 'desktop-settings.json'), {
+          optional: true,
+        });
+        const old = z
+          .object({ chosenCodexPath: z.string().optional(), codexPath: z.string().optional() })
+          .parse(JSON.parse(legacy ?? '{}'));
+        return JSON.stringify({ selected: old.chosenCodexPath, fallback: old.codexPath });
+      });
+      stored = await readLocalConfigText(selectionFile);
+    }
+    const value: unknown = JSON.parse(stored ?? '{}');
+    return typeof value === 'string'
+      ? { selected: value, fallback: undefined }
+      : z.object({ selected: z.string().optional(), fallback: z.string().optional() }).parse(value);
   }
+  async function saveSelection(path: string) {
+    const previous = await selection();
+    await updatePrivateTextFile(selectionFile, () =>
+      JSON.stringify({ ...previous, selected: path }),
+    );
+  }
+  const tools = join(directory, 'harnesses', 'tools');
   const root = (kind: Exclude<InstallKind, 'codex'>) =>
-    join(directory, 'harnesses', 'tools', kind + '-' + versions[kind] + '-managed');
+    join(tools, kind + '-' + versions[kind] + '-managed');
   async function* candidates(kind: InstallKind): AsyncGenerator<Entry> {
     if (kind === 'codex') {
-      const saved = await settings();
-      const preference = JSON.parse(
-        (await readLocalConfigText(selectionFile, { optional: true })) ?? 'null',
-      );
-      for (const candidate of [preference, saved.chosenCodexPath])
-        if (typeof candidate === 'string' && isAbsolute(candidate)) yield direct(candidate);
+      const saved = await selection();
+      if (saved.selected && isAbsolute(saved.selected)) yield direct(saved.selected);
       for (const entry of await managedCodexEntries(directory, resources))
         yield direct(entry.command);
-      if (saved.codexPath && isAbsolute(saved.codexPath)) yield direct(saved.codexPath);
+      if (saved.fallback && isAbsolute(saved.fallback)) yield direct(saved.fallback);
     } else {
       yield managedEntry(kind, root(kind));
-      const legacy = join(directory, 'harnesses/tools');
-      if (kind === 'opencode') yield direct(join(legacy, 'opencode-1.19.5/bin/opencode'));
-      if (kind === 'openclaw')
+      const otherVersions = (await listDirectories(tools))
+        .filter((name) => {
+          const match = /^(pi|opencode|openclaw)-(\d+\.\d+\.\d+)-managed$/.exec(name);
+          return match?.[1] === kind && match[2] !== versions[kind];
+        })
+        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+      for (const name of otherVersions) yield managedEntry(kind, join(tools, name));
+      // Entries installed by releases preceding the Runtime-managed layout.
+      if (kind === 'opencode') yield direct(join(tools, 'opencode-1.19.5/bin/opencode'));
+      if (kind === 'openclaw' && platform === 'darwin-arm64')
         yield {
-          command: join(legacy, 'openclaw-2026.10.9/node-v24.22.1-darwin-arm64/bin/node'),
-          args: [join(legacy, 'openclaw-2026.10.9/node_modules/openclaw/openclaw.mjs')],
+          command: join(tools, 'openclaw-2026.10.9/node-v24.22.1-darwin-arm64/bin/node'),
+          args: [join(tools, 'openclaw-2026.10.9/node_modules/openclaw/openclaw.mjs')],
         };
     }
     const home = homedir();
@@ -230,6 +288,7 @@ export function createHarnessInstallations(directory: string, resources: string)
     }
     if (process.platform === 'darwin') {
       const shell = await exec('/bin/zsh', ['-lic', 'command -v ' + kind], {
+        env: installEnvironment(home),
         timeout: 5000,
         maxBuffer: 16384,
       }).catch(() => undefined);
@@ -295,23 +354,22 @@ export function createHarnessInstallations(directory: string, resources: string)
   }
   return {
     async codexStatus(): Promise<CodexInstallationStatus> {
-      const [selected, all, config, release] = await Promise.all([
+      const [selected, all, release] = await Promise.all([
         discover('codex'),
         codexCandidates(),
-        settings(),
         releaseForStatus(directory),
       ]);
-      const local = config.isolatedCodexHome ? await readLocalCodexLogin() : undefined;
+      const local = login.isolatedCodexHome ? await readLocalCodexLogin() : undefined;
       const loginStatus =
-        config.reuseLocalCodexLogin && config.isolatedCodexHome
+        login.reuseLocalCodexLogin && login.isolatedCodexHome
           ? local &&
-            (!config.localCodexAccountKey || config.localCodexAccountKey === local.accountKey)
+            (!login.localCodexAccountKey || login.localCodexAccountKey === local.accountKey)
             ? 'localChatgpt'
             : 'signedOut'
           : selected
             ? await codexLoginStatus(
                 selected.command,
-                config.isolatedCodexHome ? join(directory, 'codex-home') : undefined,
+                login.isolatedCodexHome ? join(directory, 'codex-home') : undefined,
               )
             : 'unknown';
       return {
@@ -322,8 +380,8 @@ export function createHarnessInstallations(directory: string, resources: string)
         currentVersion: selected?.version ?? null,
         cliAvailability: selected ? 'available' : 'unavailable',
         loginStatus,
-        accountManageable: config.isolatedCodexHome === true,
-        preferLocalAccount: config.reuseLocalCodexLogin === undefined,
+        accountManageable: login.isolatedCodexHome === true,
+        preferLocalAccount: login.reuseLocalCodexLogin === undefined,
         ...(local ? { localAccountKey: local.accountKey } : {}),
         recommendedVersion: release.recommendedVersion,
         latestVersionIsCached: release.latestVersionIsCached,
@@ -336,12 +394,12 @@ export function createHarnessInstallations(directory: string, resources: string)
     },
     async selectCodex(path: string) {
       if (!(await codexCandidates()).includes(path)) throw new Error('harness_unknown_entry');
-      await writePrivateTextFile(selectionFile, JSON.stringify(path));
+      await saveSelection(path);
     },
     async updateCodex(version: string) {
       validateCodexUpdate(version);
       const path = await selectCodexRelease(directory, version);
-      await writePrivateTextFile(selectionFile, JSON.stringify(path));
+      await saveSelection(path);
     },
     discover,
     install(kind: InstallKind) {

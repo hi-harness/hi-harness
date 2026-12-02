@@ -14,3 +14,18 @@ Use the setting owned by the component you want to change. For example, changing
 ## Trace a setting to its owner
 
 For file path resolution and supported overrides, inspect `apps/runtime-service/src/config-paths.js`. For public build defaults, start with `distributions/public/distribution.json`. Model and source credentials belong to the corresponding settings flow. Avoid copying credentials into exported configuration examples or bug reports.
+
+## Runtime installation administrators
+
+In a standalone Runtime, set `manageHarnesses` on a provisioned credential in `hh.json` or `HH_ACCOUNTS_JSON` to allow downloads, Codex updates, executable selection and access to machine-specific Codex login status. For example, configure the following entry in `accounts`, replacing the token with a private random value.
+
+```json
+{
+  "tenantId": "team",
+  "accountId": "operator",
+  "token": "<private random token>",
+  "manageHarnesses": true
+}
+```
+
+Existing provisioned credentials without this setting retain account access and have no installation privileges. Authenticated accounts can check which tools are available and connect an installed OpenCode or OpenClaw to their own Agent. Ordinary external endpoint profiles continue to use their configured endpoint. The installed Desktop uses its existing private device credential for machine operations on its owned local Runtime, including after signing in with SSO. A client connected to a separate Runtime uses the permissions of its account on that Runtime.

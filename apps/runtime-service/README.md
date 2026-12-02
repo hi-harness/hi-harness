@@ -4,6 +4,8 @@ Windows 开发模式通过父子进程的 IPC 连接管理 Runtime。父进程�
 
 ## Harness 装配
 
+Runtime 在当前执行机上发现、探测和安装 CLI。Pi 的可用性探测会启动原生 RPC 和发行包中的 Extension，选择探测模型，全程无需模型服务。安装器在临时目录中运行，使用独立 HOME、npm 配置和缓存。Runtime 首次读取旧桌面 Codex 入口后，将选择保存到 `harnesses/codex-entry.json`。环境管理员可以安装和更换入口，账号可以使用已安装的 CLI 连接自己的 Agent。
+
 服务启动时按 Profile 向已构建的 Adapter 请求 Harness。Runtime 里的 Host 在授权后调用 `profile.create`，缓存实例并负责关闭。业务模块通过 Adapter 读取历史、管理工作区和执行会话。原生插件由 `node apps/runtime-service/scripts/build-plugins.mjs <输出目录> --entries-only` 构建。安装了对应原生 CLI 后，可在仓库根执行 `node scripts/dev/native-plugins-acceptance.mjs` 检查插件加载和工具回调。
 
 [应用装配](src/harnesses.ts) · [Driver 接入协议](../../packages/harness-adapter/driver-api.html) · [Adapter 使用 API](../../packages/harness-adapter/api.html)

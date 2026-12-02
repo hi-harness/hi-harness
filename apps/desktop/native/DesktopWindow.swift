@@ -11,6 +11,7 @@ import UserNotifications
     var onDiagnosticSessionChanged: ((DesktopCredential?) -> Void)?
     var onLaunchContentReady: ((NSWindow) -> Void)?
     var onStartupStorageProgress: (([String: Any]?) -> Void)?
+    var ownsManagementTarget: ((CollectorConfig) -> Bool)?
     var onSettings: (() -> Void)?
     var storageDirectory: URL?
     private var storageBusy = false
@@ -79,7 +80,7 @@ import UserNotifications
     private let breadcrumbClock = ISO8601DateFormatter()
     private let transport = LocalTransport()
     private lazy var sync = DesktopSync(session: transport.session)
-    private lazy var accounts = DesktopAccounts(config: config, transport: transport, requiresLogin: requiresLogin)
+    private lazy var accounts = DesktopAccounts(config: config, transport: transport, requiresLogin: requiresLogin, ownsManagementTarget: { [weak self] target in self?.ownsManagementTarget?(target) == true })
     private lazy var collector = DesktopCollector(config: config, accounts: accounts)
     private let collectNotifications: Bool
     var identity: DesktopIdentity { accounts.identity }

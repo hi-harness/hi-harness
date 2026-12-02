@@ -370,5 +370,11 @@ export async function writeLaunchConfiguration(
   }
   const file = join(directory, 'ingestion.json');
   const ingestion = (await readJson(file)) as Record<string, unknown>;
-  return { ingestion, runtimeConfigured, codexPath };
+  const { isolatedCodexHome, reuseLocalCodexLogin: reuseLogin, localCodexAccountKey } = settings;
+  return {
+    ingestion,
+    runtimeConfigured,
+    codexPath,
+    codexLogin: { isolatedCodexHome, reuseLocalCodexLogin: reuseLogin, localCodexAccountKey },
+  };
 }

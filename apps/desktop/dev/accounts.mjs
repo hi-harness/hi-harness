@@ -11,7 +11,7 @@ const error = (code, status = 400) => Object.assign(new Error(code), { status })
 export function desktopAccounts(
   connection,
   connectionFile,
-  { requiresLogin = false, persistentGateway = requiresLogin } = {},
+  { requiresLogin = false, persistentGateway = requiresLogin, ownsManagementTarget = false } = {},
 ) {
   // A native managed Gateway binds an ephemeral port on every boot. Scope its saved session
   // and notification ledger to the installed workspace and its persistent service key.
@@ -412,7 +412,21 @@ export function desktopAccounts(
             target === '/v1/conversations/storage-version' &&
             request.method === 'POST' &&
             request.headers.accept === 'application/x-ndjson';
-          const value = await upstream(identity, target, request.method, body, streamStorage);
+          let credential = identity;
+          if (
+            ownsManagementTarget &&
+            installedHost &&
+            !identity.local &&
+            (target === '/v1/harness-installations' ||
+              target.startsWith('/v1/harness-installations/')) &&
+            !target.endsWith('/connect')
+          ) {
+            await upstream(identity, '/v1/auth/session');
+            thisIdentity();
+            if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
+            credential = initial;
+          }
+          const value = await upstream(credential, target, request.method, body, streamStorage);
           if (retired.has(previous) || generation !== requestedGeneration) {
             if (streamStorage && value instanceof Response) await value.body.cancel();
             throw error('identity_changed', 409);

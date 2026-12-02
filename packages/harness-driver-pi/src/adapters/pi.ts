@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { Usage } from '@earendil-works/pi-ai';
-import type { SessionEntry } from '@earendil-works/pi-coding-agent';
+import type { HistoryPage } from '../pi-extension.js';
 import type {
   ControlReceipt,
   CustomModel,
@@ -23,9 +23,7 @@ import type {
 } from '@hh/harness-adapter/driver';
 import { customCatalog, customModels } from '@hh/harness-adapter/driver';
 import { optional, traceText } from '@hh/harness-adapter/driver';
-import { PiRpc, type HostCall } from './pi-rpc.js';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
+import { PiRpc, PiTransportError, type HostCall } from './pi-rpc.js';
 
 const nativeTools = ['read', 'bash', 'edit', 'write'];
 function modelFailure(message = ''): RunFailureReason {
@@ -56,12 +54,20 @@ interface PiSession {
   rpc: PiRpc;
   snapshot: Snapshot;
   model: CustomModel;
-  allowed: Set<'command' | 'file-change'>;
+  version: string;
 
   run?: {
     id: string;
     cancelled: boolean;
-    signal?: AbortSignal;
+    preflightCancelled: boolean;
+    admitted: boolean;
+    finished: boolean;
+    steering?: Promise<ControlReceipt>;
+    queueChanged?: () => void;
+    signal: AbortSignal;
+    approvals: Set<string>;
+    activity(): void;
+    requestAbort(): Promise<void>;
     callTool: Parameters<DriverPort['run']>[2];
     execution?: DriverExecution;
   };
@@ -86,8 +92,26 @@ export class PiDriver implements DriverPort {
   private readonly sessions = new Map<string, PiSession>();
 
   private disposed = false;
+  private probing?: Promise<string | undefined>;
+  private readonly starting = new Set<Promise<unknown>>();
+
+  private async track<T>(operation: Promise<T>): Promise<T> {
+    this.starting.add(operation);
+    try {
+      return await operation;
+    } finally {
+      this.starting.delete(operation);
+    }
+  }
 
   constructor(private readonly options: PiOptions) {
+    if (
+      options.timeoutMs !== undefined &&
+      (!Number.isSafeInteger(options.timeoutMs) ||
+        options.timeoutMs < 1 ||
+        options.timeoutMs > 2_147_483_647)
+    )
+      throw new Error('Invalid Pi timeout');
     if (!isAbsolute(options.cwd)) throw new Error('Pi cwd must be absolute');
     if (options.sessionDir !== undefined && !isAbsolute(options.sessionDir))
       throw new Error('Pi session directory must be absolute');
@@ -104,14 +128,16 @@ export class PiDriver implements DriverPort {
   ) {
     if (!this.options.sessionDir) throw new Error('Pi history requires a session directory');
     const needle = input.query?.trim().toLocaleLowerCase();
-    const rows = await this.queryHistory<
-      {
-        nativeSessionId: string;
-        nativeSessionVersion: string;
-        title: string;
-        updatedAt: number;
-      }[]
-    >();
+    const rows = await this.track(
+      this.queryHistory<
+        {
+          nativeSessionId: string;
+          nativeSessionVersion: string;
+          title: string;
+          updatedAt: number;
+        }[]
+      >(),
+    );
     const all = rows.filter((item) => !needle || item.title.toLocaleLowerCase().includes(needle));
     const offset = input.cursor ? Number(input.cursor) : 0;
     if (!Number.isInteger(offset) || offset < 0) throw new Error('invalid_history_cursor');
@@ -125,7 +151,8 @@ export class PiDriver implements DriverPort {
     };
   }
 
-  private async queryHistory<T>(id?: string): Promise<T> {
+  private async queryHistory<T>(id?: string, messages?: HistoryPage['messages']): Promise<T> {
+    if (this.disposed) throw new Error('Driver disposed');
     const directory = this.options.sessionDir;
     if (!directory) throw new Error('Pi history requires a session directory');
     let result: T | undefined;
@@ -139,9 +166,10 @@ export class PiDriver implements DriverPort {
             models: [],
             tools: [],
             shell: false,
-            history: { cwd: this.options.cwd, directory, id },
+            history: { cwd: this.options.cwd, directory, id, read: Boolean(messages) },
           };
-        if (method === 'history') result = data as T;
+        if (method === 'messages' && messages) messages.push(...(data as HistoryPage['messages']));
+        else if (method === 'history') result = data as T;
         else if (method !== 'ready') throw new Error('Unexpected Pi history call');
       },
     );
@@ -152,49 +180,11 @@ export class PiDriver implements DriverPort {
   }
 
   async readHistorySession(nativeId: string) {
-    const manager = await this.queryHistory<{ entries: SessionEntry[]; name?: string }>(nativeId);
-    const messages: Awaited<ReturnType<NonNullable<DriverPort['readHistorySession']>>>['messages'] =
-      [];
-    let nativeRunId: string | undefined;
-    let model: ModelSelection | undefined;
-    for (const entry of manager.entries) {
-      if (entry.type === 'model_change') model = { id: entry.modelId, provider: entry.provider };
-      if (entry.type === 'custom' && entry.customType === 'harness-run') {
-        if (typeof entry.data !== 'string') throw new Error('Invalid Pi run identity');
-        nativeRunId = entry.data;
-      }
-      if (entry.type !== 'message') continue;
-      const message = entry.message;
-      if (message.role === 'assistant') model = { id: message.model, provider: message.provider };
-      if (message.role !== 'user' && message.role !== 'assistant') continue;
-      const text =
-        typeof message.content === 'string'
-          ? message.content
-          : message.content
-              .filter((part) => part.type === 'text')
-              .map((part) => part.text)
-              .join('');
-      if (text)
-        messages.push({
-          id: entry.id,
-          role: message.role,
-          text,
-          createdAt: entry.timestamp,
-          ...(nativeRunId ? { nativeRunId } : {}),
-        });
-    }
-    return {
-      ...(model ? { model } : {}),
-      session: {
-        nativeSessionId: nativeId,
-        nativeSessionVersion: nativeId,
-        title:
-          manager.name ??
-          messages.find((message) => message.role === 'user')?.text ??
-          'New session',
-      },
-      messages,
-    };
+    const messages: HistoryPage['messages'] = [];
+    const metadata = await this.track(
+      this.queryHistory<Omit<HistoryPage, 'messages'>>(nativeId, messages),
+    );
+    return { ...metadata, messages };
   }
 
   sessionVersion(nativeId: string): string | undefined {
@@ -285,15 +275,14 @@ export class PiDriver implements DriverPort {
     };
   }
   async describe(): Promise<HarnessInfo> {
+    const sessions = [...this.sessions.values()];
     const version = this.disposed
       ? undefined
-      : await promisify(execFile)(
-          this.options.command ?? 'pi',
-          [...(this.options.commandArgs ?? []), '--version'],
-          { timeout: 10000 },
-        )
-          .then((result) => result.stdout.trim())
-          .catch(() => undefined);
+      : sessions.length
+        ? sessions.find((s) => s.rpc.alive)?.version
+        : await (this.probing ??= this.probe().finally(() => {
+            delete this.probing;
+          }));
     return {
       name: this.name,
       version: version ?? 'unknown',
@@ -306,6 +295,51 @@ export class PiDriver implements DriverPort {
         nativeApprovals: 'run',
       },
     };
+  }
+
+  private async probe(): Promise<string | undefined> {
+    const probeModel: CustomModel = {
+      provider: 'hh-probe',
+      id: 'probe',
+      protocol: 'responses',
+      baseUrl: 'http://127.0.0.1:1',
+    };
+    try {
+      const { rpc, version } = await PiRpc.start(
+        this.options,
+        this.options.cwd,
+        ['--no-session'],
+        async (method) => {
+          if (method === 'bootstrap')
+            return {
+              models: [probeModel],
+              tools: [
+                {
+                  name: 'hh_probe',
+                  description: 'Probe',
+                  inputSchema: { type: 'object', properties: {} },
+                },
+              ],
+              shell: true,
+            };
+          if (method !== 'ready') throw new Error('Unexpected Pi probe request');
+        },
+      );
+      try {
+        const selected = await rpc.request({
+          type: 'set_model',
+          provider: probeModel.provider,
+          modelId: probeModel.id,
+        });
+        if (selected?.id === probeModel.id && selected.provider === probeModel.provider)
+          return version;
+      } finally {
+        await rpc.stop();
+      }
+      return undefined;
+    } catch {
+      return undefined;
+    }
   }
 
   validateExtension(extension: Extension): void {
@@ -322,7 +356,7 @@ export class PiDriver implements DriverPort {
   }
 
   async create(snapshot: Snapshot): Promise<string> {
-    return this.open(snapshot);
+    return this.track(this.open(snapshot));
   }
 
   private async open(snapshot: Snapshot, nativeId?: string): Promise<string> {
@@ -351,14 +385,17 @@ export class PiDriver implements DriverPort {
         };
       if (method === 'ready') return;
       const run = state?.run;
-      if (!run) throw new Error('Pi run is no longer active');
+      if (!run || run.finished) throw new Error('Pi run is no longer active');
       if (method === 'turn') {
+        run.admitted = true;
         run.execution?.admitted(run.id);
         // Let a caller waiting for admission cancel while the CLI is still in preflight.
         await Promise.resolve();
+        run.preflightCancelled = run.cancelled;
         return { systemPrompt: state.snapshot.systemPrompt, id: run.id, cancelled: run.cancelled };
       }
-      if (run.cancelled) throw new Error('Pi run is no longer active');
+      if (run.cancelled || (data as { runId?: unknown })?.runId !== run.id)
+        throw new Error('Pi run is no longer active');
       const call = data as { id: string; name: string; input: Record<string, string> };
       if (method === 'tool' && snapshot.tools.some((tool) => tool.name === call.name))
         return run.callTool(call.name, call.input as Json, call.id);
@@ -370,37 +407,51 @@ export class PiDriver implements DriverPort {
       if (method === 'approve') {
         const kind = call.name === 'bash' ? 'command' : 'file-change';
         if (snapshot.permission === 'full' || allowed.has(kind)) return true;
-        const decision = await run.execution?.approve({
-          id: call.id,
-          callId: call.id,
-          source: 'native',
-          scope: 'run',
-          continuation: 'same-run',
-          kind,
-          details: {
-            cwd,
-            ...(kind === 'command'
-              ? { command: call.input.command! }
-              : { changes: [call.input.path!] }),
-          },
-        });
-        if (decision === 'allow-session') allowed.add(kind);
-        return decision === 'allow-session' || decision === 'allow';
+        run.approvals.add(call.id);
+        run.activity();
+        try {
+          const decision = await run.execution?.approve({
+            id: call.id,
+            callId: call.id,
+            source: 'native',
+            scope: 'run',
+            continuation: 'same-run',
+            kind,
+            details: {
+              cwd,
+              ...(kind === 'command'
+                ? { command: call.input.command! }
+                : { changes: [call.input.path!] }),
+            },
+          });
+          if (run.finished || run.cancelled) return false;
+          if (decision === 'allow-session') allowed.add(kind);
+          return decision === 'allow-session' || decision === 'allow';
+        } finally {
+          run.approvals.delete(call.id);
+          run.activity();
+        }
       }
       throw new Error('Unknown Pi extension request');
     };
-    const { rpc, state: info } = await PiRpc.start(this.options, cwd, args, host);
-    if (nativeId && info.sessionId !== nativeId) {
+    const { rpc, state: info, version } = await PiRpc.start(this.options, cwd, args, host);
+    if (
+      this.disposed ||
+      (nativeId && info.sessionId !== nativeId) ||
+      this.sessions.has(info.sessionId)
+    ) {
       await rpc.stop();
-      throw new Error('Pi native session identity changed');
+      throw new Error(
+        this.disposed ? 'Driver disposed' : 'Pi session already open or identity changed',
+      );
     }
-    state = { rpc, model, snapshot, allowed };
+    state = { rpc, model, snapshot, version };
     this.sessions.set(info.sessionId, state);
     return info.sessionId;
   }
 
   async resume(nativeId: string, snapshot: Snapshot): Promise<void> {
-    await this.open(snapshot, nativeId);
+    await this.track(this.open(snapshot, nativeId));
   }
 
   async setSystemPrompt(nativeId: string, systemPrompt: string): Promise<void> {
@@ -420,12 +471,44 @@ export class PiDriver implements DriverPort {
   ): Promise<RunResult> {
     const state = this.sessions.get(nativeId)!;
     const { rpc, model } = state;
-    await rpc.request({ type: 'set_model', modelId: model.id, provider: model.provider });
-    const run = {
+    if (state.run) throw new Error('Pi session busy');
+    const idleTimeoutMs = this.options.timeoutMs ?? 120000;
+    const cancellation = new AbortController();
+    let idleTimer: ReturnType<typeof setTimeout> | undefined;
+    let sent = false;
+    let started = false;
+    let observedAbort = false;
+    let observedAssistant = false;
+    let abortCommand: Promise<void> | undefined;
+    const run: NonNullable<PiSession['run']> = {
       id: randomUUID(),
       cancelled: false,
+      preflightCancelled: false,
+      admitted: false,
+      finished: false,
       callTool,
-      ...(signal ? { signal } : {}),
+      signal: cancellation.signal,
+      approvals: new Set<string>(),
+      activity() {
+        clearTimeout(idleTimer);
+        if (!run.finished && (run.cancelled || run.approvals.size === 0)) {
+          idleTimer = setTimeout(
+            () => void rpc.stop('runtime_timeout').catch(() => {}),
+            idleTimeoutMs,
+          );
+        }
+      },
+      async requestAbort() {
+        if (run.finished) return;
+        run.cancelled = true;
+        cancellation.abort();
+        for (const id of run.approvals) execution?.expireApproval(id);
+        run.activity();
+        if (started) {
+          abortCommand ??= rpc.request({ type: 'abort' });
+          await abortCommand;
+        }
+      },
       ...(execution ? { execution } : {}),
     };
     state.run = run;
@@ -456,7 +539,16 @@ export class PiDriver implements DriverPort {
     void completion.catch(() => {});
     rpc.onFailure = failed;
     rpc.onEvent = (event) => {
-      if (event.type === 'agent_settled') settled();
+      if (run.finished || !run.admitted) return;
+      run.activity();
+      if (event.type === 'queue_update') run.queueChanged?.();
+      if (event.type === 'agent_settled') {
+        run.queueChanged?.();
+        run.finished = true;
+        clearTimeout(idleTimer);
+        settled();
+        return;
+      }
       if (event.type === 'message_start' && event.message.role === 'assistant') item++;
       if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta')
         execution?.emit({
@@ -472,7 +564,8 @@ export class PiDriver implements DriverPort {
           .join('');
         failureReason =
           message.stopReason === 'error' ? modelFailure(message.errorMessage) : undefined;
-        run.cancelled ||= message.stopReason === 'aborted';
+        observedAssistant = true;
+        observedAbort = message.stopReason === 'aborted';
         addUsage(message.usage);
       }
       if (event.type === 'tool_execution_start' && nativeTools.includes(event.toolName))
@@ -500,29 +593,67 @@ export class PiDriver implements DriverPort {
         execution?.emit({ type: 'run.retrying', active: event.type === 'auto_retry_start' });
     };
     const abort = () => {
-      run.cancelled = true;
-      void rpc.request({ type: 'abort' }).catch(failed);
+      // A rejected interruption does not settle the native run. Its own completion or timeout does.
+      void run.requestAbort().catch(() => {});
     };
     signal?.addEventListener('abort', abort, { once: true });
     try {
-      if (signal?.aborted) run.cancelled = true;
-      else {
-        const reply = await rpc.request({ type: 'prompt', message: input });
-        if (reply.disposition === 'started') {
-          execution?.started(run.id);
-          if (run.cancelled) abort();
-          await completion;
-        }
+      if (!signal?.aborted) {
+        await rpc.request({ type: 'set_model', modelId: model.id, provider: model.provider });
       }
+      if (signal?.aborted) run.cancelled = true;
+      if (!run.cancelled) {
+        sent = true;
+        run.activity();
+        const reply = await rpc.request({ type: 'prompt', message: input });
+        if (!run.admitted || reply.disposition !== 'started') {
+          // Queued and handled are not terminal results of the requested inference.
+          await rpc.stop();
+          return { nativeId: run.id, status: 'unknown', text };
+        }
+        started = true;
+        execution?.started(run.id);
+        if (run.cancelled && !run.finished) abort();
+        await completion;
+      }
+      const cancelled =
+        observedAbort || (!sent && run.cancelled) || (run.preflightCancelled && !observedAssistant);
       return {
         nativeId: run.id,
-        status: run.cancelled ? 'cancelled' : failureReason ? 'failed' : 'completed',
+        status: cancelled
+          ? 'cancelled'
+          : failureReason
+            ? 'failed'
+            : observedAssistant
+              ? 'completed'
+              : 'unknown',
         text,
-        ...(!run.cancelled && failureReason ? { failureReason } : {}),
+        ...(!cancelled && failureReason ? { failureReason } : {}),
       };
+    } catch (error) {
+      if (error instanceof PiTransportError) {
+        return {
+          nativeId: run.id,
+          status: sent ? 'unknown' : 'failed',
+          text,
+          failureReason: error.reason,
+        };
+      }
+      if (run.admitted) {
+        await rpc.stop();
+        return { nativeId: run.id, status: 'unknown', text };
+      }
+      // An explicit rejection before the command starts is authoritative.
+      return { nativeId: run.id, status: 'failed', text, failureReason: 'runtime_rejected' };
     } finally {
-      if (run.cancelled || failureReason)
-        await rpc.request({ type: 'clear_queue' }).catch(() => {});
+      run.finished = true;
+      clearTimeout(idleTimer);
+      cancellation.abort();
+      for (const id of run.approvals) execution?.expireApproval(id);
+      run.queueChanged?.();
+      await run.steering;
+      if (rpc.alive && (run.cancelled || failureReason))
+        await rpc.request({ type: 'clear_queue' }).catch(() => rpc.stop());
       signal?.removeEventListener('abort', abort);
       delete rpc.onEvent;
       delete rpc.onFailure;
@@ -533,16 +664,63 @@ export class PiDriver implements DriverPort {
   async interrupt(nativeId: string, runId: string): Promise<void> {
     const state = this.sessions.get(nativeId)!;
     if (state.run?.id !== runId) throw new Error('Pi run is no longer active');
-    state.run.cancelled = true;
-    await state.rpc.request({ type: 'abort' });
+    if (state.run.finished) throw new Error('Pi run is no longer active');
+    await state.run.requestAbort();
   }
 
   async steer(nativeId: string, runId: string, input: string): Promise<ControlReceipt> {
-    const state = this.sessions.get(nativeId)!;
-    if (state.run?.id !== runId || !(await state.rpc.request({ type: 'get_state' })).isStreaming)
-      return { status: 'not_supported', disposition: 'next-turn' };
-    await state.rpc.request({ type: 'steer', message: input });
-    return { status: 'accepted' };
+    const state = this.sessions.get(nativeId);
+    const run = state?.run;
+    const next = { status: 'not_supported', disposition: 'next-turn' } as const;
+    if (!state || !run || run.id !== runId || run.finished || run.cancelled) return next;
+    // Pi exposes queue membership rather than a turn ID. Serialize submissions so that
+    // an empty queue proves consumption by this turn, and clear any residue before a new turn.
+    const previous = run.steering;
+    const steer = async (): Promise<ControlReceipt> => {
+      let dispatched = false;
+      let acknowledged = false;
+      try {
+        await previous;
+        const before = await state.rpc.request({ type: 'get_state' });
+        if (!before.isStreaming || run.finished || run.cancelled) return next;
+        dispatched = true;
+        const reply = await state.rpc.request({ type: 'steer', message: input });
+        acknowledged = true;
+        if (reply.disposition === 'handled') return { status: 'accepted' };
+        if (reply.disposition !== 'queued') {
+          await state.rpc.stop();
+          return { status: 'unknown' };
+        }
+        for (;;) {
+          const changed = new Promise<void>((resolve) => {
+            run.queueChanged = resolve;
+          });
+          const after = await state.rpc.request({ type: 'get_state' });
+          if (
+            !Number.isInteger(after.pendingMessageCount) ||
+            after.pendingMessageCount < 0 ||
+            typeof after.isStreaming !== 'boolean'
+          )
+            throw new Error('Invalid Pi steering queue');
+          if (after.pendingMessageCount === 0) return { status: 'accepted' };
+          if (run.finished || !after.isStreaming) {
+            const removed = await state.rpc.request({ type: 'clear_queue' });
+            return removed.steering.includes(input) ? next : { status: 'accepted' };
+          }
+          await changed;
+        }
+      } catch (error) {
+        if (acknowledged || (dispatched && error instanceof PiTransportError)) {
+          await state.rpc.stop();
+          return { status: 'unknown' };
+        }
+        return next;
+      } finally {
+        delete run.queueChanged;
+      }
+    };
+    run.steering = steer();
+    return run.steering;
   }
 
   async close(nativeId: string): Promise<void> {
@@ -555,7 +733,8 @@ export class PiDriver implements DriverPort {
     if (this.disposed) return;
     this.disposed = true;
     try {
-      for (const id of this.sessions.keys()) await this.close(id);
+      await Promise.allSettled([...this.starting, ...(this.probing ? [this.probing] : [])]);
+      await Promise.all(Array.from(this.sessions.keys(), (id) => this.close(id)));
     } finally {
       await this.options.shellEnvironment?.dispose();
     }

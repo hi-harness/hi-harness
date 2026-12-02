@@ -67,6 +67,11 @@ enum InstalledError: LocalizedError {
               state.nonce == launchNonce else { return nil }
         return state
     }
+    func ownsManagementTarget(_ config: CollectorConfig) -> Bool {
+        guard let current = runningRuntime()?.config, current.url == config.url, current.token == config.token,
+              let host = URL(string: current.url)?.host, ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) else { return false }
+        return true
+    }
     private func codexRequest(_ action: String = "", post: Bool = false) async throws -> [String: Any] {
         guard let config = runningRuntime()?.config else { throw HarnessSetupError(code: "runtime_unavailable") }
         var request = CollectorApp.request(config, "/v1/harness-installations/codex" + action)

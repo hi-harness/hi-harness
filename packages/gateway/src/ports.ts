@@ -31,19 +31,11 @@ export interface DesktopGoals {
 
 export interface GatewayServices {
   harnessInstallations?: {
-    codexStatus(context: RequestContext): Promise<import('@hh/contracts').CodexInstallationStatus>;
-    configureCodex(
-      context: RequestContext,
-      action: 'select' | 'update',
-      value: string,
-    ): Promise<void>;
-    status(
-      context: RequestContext,
-    ): Promise<Partial<Record<'pi' | 'codex' | 'openclaw' | 'opencode', boolean>>>;
-    install(
-      context: RequestContext,
-      kind: 'pi' | 'codex' | 'openclaw' | 'opencode',
-    ): Promise<{ version: string }>;
+    canManage(context: RequestContext, bearer: string): Promise<boolean>;
+    codexStatus(): Promise<import('@hh/contracts').CodexInstallationStatus>;
+    configureCodex(action: 'select' | 'update', value: string): Promise<void>;
+    status(): Promise<Partial<Record<'pi' | 'codex' | 'openclaw' | 'opencode', boolean>>>;
+    install(kind: 'pi' | 'codex' | 'openclaw' | 'opencode'): Promise<{ version: string }>;
     connect(context: RequestContext, kind: 'openclaw' | 'opencode'): Promise<{ profileId: string }>;
   };
   goalDraft?(context: RequestContext, goalId: string): Promise<{ text: string }>;

@@ -157,6 +157,19 @@ async function main(
       env,
       { memoryEnvironment: launch?.memoryEnvironment ?? env },
     );
+    // The installed host hands its per-device credential to this privately launched worker.
+    // Standalone deployments require explicit grants on provisioned account tokens.
+    const device = config.accounts.length === 1 ? config.accounts[0] : undefined;
+    if (
+      launch &&
+      !config.gateway.publicUrl &&
+      config.gateway.host === '127.0.0.1' &&
+      device?.accountId === 'local-user' &&
+      device.manageHarnesses === undefined &&
+      /^desktop-[0-9a-f-]{36}$/.test(device.tenantId)
+    ) {
+      config.accounts = [{ ...device, manageHarnesses: true }];
+    }
     if (
       !launch &&
       !config.debugExecution &&
@@ -172,7 +185,7 @@ async function main(
     await provisionBundledCodex(directory, resources).catch(() =>
       log.warn('runtime.codex_bundle_unavailable'),
     );
-    const installations = createHarnessInstallations(directory, resources);
+    const installations = createHarnessInstallations(directory, resources, launch?.codexLogin);
     harnesses = createManagedHarnesses(directory, resources, installations);
     monitoring = supervised ? startRuntimeMonitoring() : undefined;
     service = await startRuntimeService(config, {

@@ -7,6 +7,11 @@ export interface RuntimeLaunchInput {
   resources: string;
   env: Record<string, string>;
   memoryEnvironment: Record<string, string>;
+  codexLogin?: {
+    isolatedCodexHome?: boolean | undefined;
+    reuseLocalCodexLogin?: boolean | undefined;
+    localCodexAccountKey?: string | undefined;
+  };
   diagnostics?: { logPath: string; build: import('@hh/contracts').JsonValue };
 }
 export interface RuntimeReady {

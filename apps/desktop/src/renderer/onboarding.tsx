@@ -162,7 +162,7 @@ function AgentSelection({
   const ready = profiles.filter(
     (item) =>
       item.availability === 'ready' &&
-      (item.kind !== 'codex' || !bridge || codex?.state === 'ready'),
+      (item.kind !== 'codex' || !bridge || !installed.canManage || codex?.state === 'ready'),
   );
   const selectable = [...ready];
   if (bridge && codex?.state === 'login') {
@@ -200,9 +200,10 @@ function AgentSelection({
       });
 
     {
+      const detection = client.harnessInstallations();
       void (async () => {
         try {
-          const detected = await client.harnessInstallations();
+          const detected = await detection;
           if (current()) setInstalled(detected);
         } catch {
           if (!current()) return;
@@ -215,6 +216,10 @@ function AgentSelection({
       if (bridge)
         void (async () => {
           try {
+            if (!(await detection).canManage) {
+              if (current()) setCodex(undefined);
+              return;
+            }
             const status = await onboardingCodexStatus();
             if (!current()) return;
             setCodex(status);
@@ -243,7 +248,7 @@ function AgentSelection({
     };
   }, [revision, bridge]);
   const refreshCodex = useCallback(async () => {
-    if (!bridge) return;
+    if (!bridge || !installed.canManage) return;
     const identity = desktopIdentity();
     const status = await onboardingCodexStatus();
     if (desktopIdentity() !== identity) return;
@@ -254,7 +259,7 @@ function AgentSelection({
         setProfiles((previous) => [...previous.filter((item) => item.kind !== 'codex'), ...items]);
       }
     }
-  }, [bridge]);
+  }, [bridge, installed.canManage]);
 
   useEffect(() => {
     const refreshApplied = () => {
@@ -294,7 +299,7 @@ function AgentSelection({
     }
   }
   async function configureCodex(action: 'install' | 'login' | 'local' | 'logout', key?: string) {
-    if (!bridge || codexActionPending.current || codexPending) return;
+    if (!bridge || !installed.canManage || codexActionPending.current || codexPending) return;
     codexActionPending.current = true;
     if (action === 'install') {
       setCodexOpen(true);
@@ -395,7 +400,7 @@ function AgentSelection({
             aria-label={t('settings.onboarding.mainChatAgent')}
           >
             {runtimeKinds.map((kind) => {
-              const nativeCodex = kind === 'codex' && !!bridge;
+              const nativeCodex = kind === 'codex' && !!bridge && installed.canManage;
               const entries =
                 nativeCodex && codex?.state === 'login'
                   ? selectable.filter((item) => item.kind === 'codex').slice(0, 1)
@@ -543,6 +548,7 @@ function AgentSelection({
                       ) : (managed || kind === 'pi' || kind === 'codex') &&
                         !item &&
                         !detectionPending &&
+                        (installed[kind] || installed.canManage) &&
                         !unverified.includes(kind) ? (
                         <button
                           className="pill"

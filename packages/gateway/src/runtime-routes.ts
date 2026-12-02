@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   isRuntimeKind,
   ChannelError,
+  ApplicationError,
   SidechatCommandSchema,
   MessageQuoteInputSchema,
   MessageEventReferenceSchema,
@@ -41,12 +42,28 @@ export async function routeRuntime(
   if (parts[0] === 'v1' && parts[1] === 'harness-installations' && services.harnessInstallations) {
     const service = services.harnessInstallations;
     const kind = parts[2];
+    const bearer = request.headers.authorization?.slice(7) ?? '';
     if (parts.length === 2 && request.method === 'GET') {
-      send(await service.status(context));
+      send({ ...(await service.status()), canManage: await service.canManage(context, bearer) });
       return true;
     }
+    if (
+      parts.length === 4 &&
+      request.method === 'POST' &&
+      parts[3] === 'connect' &&
+      (kind === 'opencode' || kind === 'openclaw')
+    ) {
+      send(await service.connect(context, kind));
+      return true;
+    }
+    // Everything below acts on the machine or returns its local paths and login metadata.
+    if (!(await service.canManage(context, bearer)))
+      throw new ApplicationError(
+        'forbidden',
+        'Runtime installation management requires an administrator credential',
+      );
     if (parts.length === 3 && kind === 'codex' && request.method === 'GET') {
-      send(await service.codexStatus(context));
+      send(await service.codexStatus());
       return true;
     }
     if (parts.length === 4 && request.method === 'POST') {
@@ -54,7 +71,7 @@ export async function routeRuntime(
         const value = await input();
         if (typeof value.value !== 'string' || value.value.length > 4096)
           throw new ChannelError('invalid_input');
-        await service.configureCodex(context, parts[3], value.value);
+        await service.configureCodex(parts[3], value.value);
         send({});
         return true;
       }
@@ -62,11 +79,7 @@ export async function routeRuntime(
         parts[3] === 'install' &&
         (kind === 'pi' || kind === 'codex' || kind === 'openclaw' || kind === 'opencode')
       ) {
-        send(await service.install(context, kind));
-        return true;
-      }
-      if (parts[3] === 'connect' && (kind === 'opencode' || kind === 'openclaw')) {
-        send(await service.connect(context, kind));
+        send(await service.install(kind));
         return true;
       }
     }

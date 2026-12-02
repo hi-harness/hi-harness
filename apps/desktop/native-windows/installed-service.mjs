@@ -57,7 +57,7 @@ export async function runInstalledService(data, resources, pipe) {
         return;
       }
       if (!stopping) {
-        transport = accountPipe(ready, data, key);
+        transport = accountPipe(ready, data, key, true, true);
         if (originalServiceId && originalServiceId !== transport.serviceId)
           throw new Error('runtime_workspace_changed');
         await listenAccountPipe(transport, pipe, readyLabel);

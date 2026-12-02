@@ -21,7 +21,7 @@ export async function prepareLocalLaunch(
     ).catch(() => process.stderr.write('desktop.device_environment_unavailable\n'));
   }
   const secrets = createRuntimeSecretStore(join(directory, 'auth/model-tokens.json'));
-  const { ingestion, runtimeConfigured, codexPath } = await writeLaunchConfiguration(
+  const { ingestion, runtimeConfigured, codexPath, codexLogin } = await writeLaunchConfiguration(
     directory,
     resources,
     setup,
@@ -63,6 +63,7 @@ export async function prepareLocalLaunch(
     directory,
     resources,
     env,
+    codexLogin,
     memoryEnvironment: selectedMemoryEnvironment(selected.memory, process.env),
     diagnostics: {
       logPath: join(directory, 'runtime.log'),

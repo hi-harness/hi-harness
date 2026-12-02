@@ -332,7 +332,7 @@ export function createChatClient(transport: ChatTransport) {
     updateCodex: (version: string) =>
       request<void>('/v1/harness-installations/codex/update', 'POST', { value: version }),
     harnessInstallations: () =>
-      request<Record<'pi' | 'codex' | 'openclaw' | 'opencode', boolean>>(
+      request<Record<'pi' | 'codex' | 'openclaw' | 'opencode' | 'canManage', boolean>>(
         '/v1/harness-installations',
       ),
     installHarness: (kind: 'pi' | 'codex' | 'openclaw' | 'opencode') =>

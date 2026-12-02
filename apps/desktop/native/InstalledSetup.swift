@@ -563,6 +563,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         let resolvedSettings = settings
         // Rebuild the native transport when the owned service restarts; it retains server history.
         let window = DesktopWindow(config: config, location: try DesktopLocation(arguments: []), initialPage: initialPage, requiresLogin: true, startupWarnings: runtime.warnings.filter { $0 != "codex_missing" } + startupWarnings, updates: updates)
+        window.ownsManagementTarget = { [runtime] target in runtime.ownsManagementTarget(target) }
         window.codexCliProgress = runtime.codexCliProgress
         window.onMonitoring = { [runtime] incident in runtime.reportIncident(incident) }
         window.onDiagnosticSessionChanged = { [runtime] credential in runtime.updateDiagnosticSession(url: config.url, credential: credential) }

@@ -41,7 +41,7 @@ export interface RuntimeServiceDependencies {
   harnessInstallations?: ReturnType<
     typeof import('./install/harness-tools.js').createHarnessInstallations
   >;
-  authorizeHarnessManagement?(context: RequestContext): Promise<void>;
+  canManageHarnesses?(context: RequestContext): Promise<boolean>;
   connectManagedHarness?: ReturnType<
     typeof import('./launch/managed-harnesses.js').createManagedHarnesses
   >['connect'];
@@ -208,6 +208,8 @@ export interface RuntimeServiceDependencies {
 }
 
 export interface LocalAccount {
+  /** This provisioned credential may manage executables in the Runtime environment. */
+  manageHarnesses?: boolean;
   accountId: string;
   token: string;
   tenantId: string;
@@ -243,7 +245,7 @@ export interface HhConfigFile {
   decision?: DecisionFileConfig;
   storage?: import('@hh/storage').SqliteStorageOptions;
   accounts?: readonly (Pick<LocalAccount, 'accountId' | 'token'> &
-    Partial<Pick<LocalAccount, 'tenantId'>>)[];
+    Partial<Pick<LocalAccount, 'tenantId' | 'manageHarnesses'>>)[];
   debugExecution?: 'echo' | 'off';
   agent?: {
     provider?: string;

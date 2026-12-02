@@ -36,7 +36,10 @@ export class PiToolOutput {
     const preview = truncateHead(paged);
     const directory = this.historyFile
       ? this.historyFile + '.outputs'
-      : (this.temporaryOutputDir ??= join(tmpdir(), 'hh-pi-output-' + randomUUID()));
+      : (this.temporaryOutputDir ??= join(
+          process.env.PI_CODING_AGENT_DIR ?? tmpdir(),
+          'hh-pi-output-' + randomUUID(),
+        ));
     const path = join(directory, randomUUID() + '.txt');
     const header = `${toolName} ${isError ? 'failed with' : 'returned'} ${bytes} bytes. Showing lines 1–${preview.outputLines} of ${preview.totalLines}.`;
     let notice: string;

@@ -1,0 +1,100 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import {
+  createHarnessInstallations,
+  probeHarness,
+} from '../apps/runtime-service/dist/install/harness-tools.js';
+import { provisionBundledCodex } from '../apps/runtime-service/dist/install/codex.js';
+import { piCli } from './fixtures/pi-cli.mjs';
+import { cliFixture, cliName } from './support/cli-fixture.mjs';
+import { codexTarget, writeCodexBinaries } from './support/codex-package.mjs';
+
+async function temporary(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'hh-install-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('Pi discovery requires the packaged Extension and RPC peer to select a model', async (t) => {
+  const dir = await temporary(t);
+  const impostor = join(dir, cliName('pi'));
+  await writeFile(
+    impostor,
+    await cliFixture("console.log(process.argv.includes('--help') ? '--mode rpc' : '1.5.2')"),
+    { mode: 0o700 },
+  );
+  assert.equal(await probeHarness('pi', { command: impostor, args: [] }), undefined);
+  assert.match(
+    await probeHarness('pi', { command: piCli.command, args: piCli.commandArgs }),
+    /\d+\.\d+\.\d+/,
+  );
+});
+
+test('discovery reuses an earlier managed CLI and keeps Runtime credentials out of probes', async (t) => {
+  const dir = await temporary(t);
+  const original = process.env.HH_INSTALL_TEST_SECRET;
+  process.env.HH_INSTALL_TEST_SECRET = 'fixture';
+  t.after(() => {
+    if (original === undefined) delete process.env.HH_INSTALL_TEST_SECRET;
+    else process.env.HH_INSTALL_TEST_SECRET = original;
+  });
+  const bin = join(
+    dir,
+    'harnesses',
+    'tools',
+    'opencode-1.19.4-managed',
+    'node_modules',
+    'opencode-ai',
+    'bin',
+  );
+  await mkdir(bin, { recursive: true });
+  const command = join(bin, 'opencode.exe');
+  await writeFile(
+    command,
+    await cliFixture(
+      "if(process.env.HH_INSTALL_TEST_SECRET)process.exit(1);console.log(process.argv.includes('--version') ? '1.19.4' : 'serve')",
+    ),
+    { mode: 0o700 },
+  );
+  const manager = createHarnessInstallations(dir, dir);
+  const entry = await manager.discover('opencode');
+  assert.deepEqual(entry, { command, args: [], version: '1.19.4' });
+  assert.deepEqual(await manager.install('opencode'), entry);
+});
+
+test('a failed bundled installation preserves the old CLI and a later corrected install succeeds', async (t) => {
+  const dir = await temporary(t);
+  const resources = join(dir, 'resources');
+  const source = join(resources, 'codex-cli');
+  const old = await writeCodexBinaries(join(dir, 'codex-cli', '0.1.0', 'bin'), '0.1.0');
+  const target = join(dir, 'codex-cli', '0.2.0');
+  const manager = createHarnessInstallations(dir, resources);
+  const version = '0.2.0';
+  await writeCodexBinaries(join(source, 'bin'), version);
+  await writeFile(
+    join(source, 'codex-package.json'),
+    JSON.stringify({ target: codexTarget, version }),
+  );
+  await writeFile(
+    join(resources, 'codex-distribution.json'),
+    JSON.stringify({ distribution: 'xhs', mode: 'bundled', target: codexTarget, version }),
+  );
+  await writeFile(
+    join(source, 'bin', cliName('codex-code-mode-host')),
+    await cliFixture('process.exit(1)'),
+    { mode: 0o700 },
+  );
+  await assert.rejects(provisionBundledCodex(dir, resources), /codex_bundle_probe_failed/);
+  await assert.rejects(stat(target), { code: 'ENOENT' });
+  assert.equal((await manager.discover('codex')).command, old);
+  await writeCodexBinaries(join(source, 'bin'), version);
+  await provisionBundledCodex(dir, resources);
+  assert.equal((await manager.install('codex')).command, join(target, 'bin', cliName('codex')));
+  assert.equal(
+    await readFile(join(target, 'codex-package.json'), 'utf8'),
+    await readFile(join(source, 'codex-package.json'), 'utf8'),
+  );
+});

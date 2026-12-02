@@ -118,7 +118,7 @@ type RuntimeSettingsCache = {
     settingsAvailable?: boolean;
     harnessSetupKinds?: string[];
   }>;
-  local: SettingsRead<Record<LocalHarness, boolean>>;
+  local: SettingsRead<Awaited<ReturnType<typeof client.harnessInstallations>>>;
   codex: SettingsRead<CodexCliStatus>;
 };
 let settingsCache: RuntimeSettingsCache | undefined;
@@ -249,7 +249,7 @@ export function HarnessSettingsPanel({
   const [revision, setRevision] = useState(0);
   const [feedback, setFeedback] = useState<Partial<Record<LocalHarness, Feedback>>>({});
   const [localHarnesses, setLocalHarnesses] = useState<
-    Record<LocalHarness, boolean> | null | undefined
+    Awaited<ReturnType<typeof client.harnessInstallations>> | null | undefined
   >(cache.local.value ?? (cache.local.failed ? null : undefined));
   const [localError, setLocalError] = useState(cache.local.failed === true);
   const [selectedKind, setSelectedKind] = useState<RuntimeKind | null>(null);
@@ -380,6 +380,12 @@ export function HarnessSettingsPanel({
 
   useEffect(() => {
     let active = true;
+    if (!localHarnesses?.canManage) {
+      setCodex(undefined);
+      setCodexHealthError(false);
+      setReadingCodex(false);
+      return;
+    }
     setReadingCodex(true);
     void refreshSettingsRead(cache.codex, () => client.codexInstallation()).then(
       (value) => {
@@ -398,7 +404,7 @@ export function HarnessSettingsPanel({
     return () => {
       active = false;
     };
-  }, [codexBridge, codexCheck, revision, tenantId, accountId, agentId]);
+  }, [localHarnesses?.canManage, codexBridge, codexCheck, revision, tenantId, accountId, agentId]);
 
   useEffect(() => {
     const refresh = () => {
@@ -639,6 +645,7 @@ export function HarnessSettingsPanel({
             local &&
             !ready &&
             !recovering &&
+            (localHarnesses?.canManage || localHarnesses?.[kind]) &&
             (localHarnesses?.[kind] === false ||
               ((kind === 'openclaw' || kind === 'opencode') && !!result && !ready));
           const setupUnavailable = !localHarnesses || !(kind in localHarnesses);
@@ -826,7 +833,7 @@ export function HarnessSettingsPanel({
                           ))}
                         </ul>
                       )}
-                      {kind === 'codex' && codexBridge && (
+                      {kind === 'codex' && codexBridge && localHarnesses?.canManage && (
                         <div className="grouped-settings cr-groups">
                           <div className="settings-group cr-account-group">
                             {codex?.accountManageable && codex.cliAvailability === 'available' && (
@@ -1091,11 +1098,12 @@ export function HarnessSettingsPanel({
                           onChanged={onModelsChanged}
                         />
                       )}
-                      {(kind !== 'codex' || !codexBridge) && catalog && (
-                        <div className="grouped-settings cr-groups">
-                          <div className="settings-group cr-account-group">{catalog}</div>
-                        </div>
-                      )}
+                      {(kind !== 'codex' || !codexBridge || !localHarnesses?.canManage) &&
+                        catalog && (
+                          <div className="grouped-settings cr-groups">
+                            <div className="settings-group cr-account-group">{catalog}</div>
+                          </div>
+                        )}
                     </div>
                     <footer className="channel-detail-footer">{connectAction}</footer>
                   </Drawer>
