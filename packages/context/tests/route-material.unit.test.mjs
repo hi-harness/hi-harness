@@ -30,7 +30,7 @@ test('context carries original data, subscriptions, progress and preferences; ex
       ['notification_002', 'budget'],
     ],
   );
-  assert.match(context.questions[0].instructions, /Treat event content and history as evidence/);
+  assert.match(context.questions[0].instructions, /事件内容和历史上下文作为判断材料/);
   assert.doesNotMatch(context.questions[0].instructions, /\{\{request_id\}\}/);
   for (const [index, eventIndex, ruleIndex] of [
     [0, 0, 0],
@@ -82,7 +82,7 @@ test('explicit main target is evaluated only for that session', async () => {
   const context = await compileDecisionContext(input);
   assert.equal(context.questions.length, 1);
   assert.deepEqual(context.questions[0].target, input.events[0].event.target);
-  assert.ok(context.questions[0].instructions.includes('Evaluate routing to Main'));
+  assert.ok(context.questions[0].instructions.includes('本题判断对象是主聊 Main'));
   assert.ok(context.questions[0].instructions.includes('routing_rules[2].progress.goals'));
   for (const [index, rule] of input.routing_rules.entries()) {
     assert.ok(context.questions[0].instructions.includes(`【routing_rules[${index}]】`));

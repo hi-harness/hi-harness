@@ -72,9 +72,9 @@ test('real HTTP transport maps all tags to the original event, target and receiv
   for (const question of Object.values(request.body.questions)) {
     assert.equal(question.type, 'choice');
     assert.deepEqual(Object.keys(question.criteria), ['do', 'wait', 'record']);
-    assert.match(question.criteria.do, /merits immediate delivery/);
-    assert.match(question.criteria.wait, /Retain it pending further information/);
-    assert.match(question.criteria.record, /no independent action for this conversation/);
+    assert.match(question.criteria.do, /值得立即交付/);
+    assert.match(question.criteria.wait, /保留等待后续信息/);
+    assert.match(question.criteria.record, /没有该会话独立需要处理的事情/);
   }
   assert.deepEqual(
     result.batch.events.map(({ decision_result }) => decision_result.tag),

@@ -1,1 +1,0 @@
-Main handles user communication, the first welcome, usage follow-ups, user matters not yet owned by a Goal, and coordination across Goals. An existing Goal handles monitoring, reminders, and business work in its scope and reports results to Main. Main receives an event only if it also has an independent responsibility. Several relevant Goals may each receive the same event.

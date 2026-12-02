@@ -95,7 +95,7 @@ export async function liveDecisionSnapshot(
   } while (cursor);
   const mainRouting = await createPromptService().render({
     id: 'decision.main-routing',
-    version: '1.3.0',
+    version: '1.2.0',
     variables: {},
   });
   return {

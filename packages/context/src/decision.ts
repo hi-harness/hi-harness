@@ -14,7 +14,7 @@ export async function compileDecisionContext(
   memory?: { profile: string; requestIds: ReadonlySet<string> },
 ): Promise<DecisionContext> {
   const prompts = createPromptService();
-  const role = await prompts.render({ id: 'decision.role', version: '1.2.0', variables: {} });
+  const role = await prompts.render({ id: 'decision.role', version: '1.1.1', variables: {} });
   const ruleSections = input.routing_rules.map((rule, index) =>
     [
       section(`routing_rules[${index}]`, {
@@ -33,7 +33,7 @@ export async function compileDecisionContext(
       const isMain = target.type === 'main_session';
       const prompt = await prompts.render({
         id: isMain ? 'decision.main-event' : 'decision.events',
-        version: isMain ? '1.3.0' : '1.7.0',
+        version: isMain ? '1.2.0' : '1.6.0',
         variables: {
           event_path: `events[${eventIndex}].event`,
           rule_path: `routing_rules[${ruleIndex}]`,

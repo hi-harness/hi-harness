@@ -419,16 +419,16 @@ export const promptManifest = [
   },
   {
     id: 'decision.events',
-    version: '1.7.0',
+    version: '1.6.0',
     status: 'draft',
-    templatePath: 'templates/decision/events.v1.7.md',
+    templatePath: 'templates/decision/events.v1.6.md',
     variables: ['event_path', 'rule_path'],
   },
   {
     id: 'decision.main-event',
-    version: '1.3.0',
+    version: '1.2.0',
     status: 'draft',
-    templatePath: 'templates/decision/main-event.v1.3.md',
+    templatePath: 'templates/decision/main-event.v1.2.md',
     variables: ['event_path', 'rule_path'],
   },
   {
@@ -691,13 +691,6 @@ export const promptManifest = [
   },
   {
     id: 'decision.role',
-    version: '1.2.0',
-    status: 'draft',
-    templatePath: 'templates/decision/role.v1.2.md',
-    variables: [],
-  },
-  {
-    id: 'decision.role',
     version: '1.1.1',
     status: 'draft',
     templatePath: 'templates/decision/role.v1.1.1.md',
@@ -708,13 +701,6 @@ export const promptManifest = [
     version: '1.1.0',
     status: 'draft',
     templatePath: 'templates/decision/role.v1.1.md',
-    variables: [],
-  },
-  {
-    id: 'decision.criteria',
-    version: '1.1.0',
-    status: 'draft',
-    templatePath: 'templates/decision/criteria.v1.1.md',
     variables: [],
   },
   {
@@ -733,9 +719,9 @@ export const promptManifest = [
   },
   {
     id: 'decision.main-routing',
-    version: '1.3.0',
+    version: '1.2.0',
     status: 'draft',
-    templatePath: 'templates/decision/main-routing.v1.3.md',
+    templatePath: 'templates/decision/main-routing.v1.2.md',
     variables: [],
   },
   {
