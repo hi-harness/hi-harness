@@ -1,3 +1,4 @@
+import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from './desktop-presentation.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -147,18 +148,23 @@ export function DecisionSettingsPanel() {
                   ? t('settings.decisionSettings.managedEndpoint')
                   : empty)}
           </dd>
-          <dt>{t('settings.decisionSettings.apiKey')}</dt>
-          <dd>
-            {deployment
-              ? inherited
-              : account
-                ? t('settings.decisionSettings.accountAuth')
-                : t(
-                    saved.hasApiKey
-                      ? 'settings.decisionSettings.configured'
-                      : 'settings.decisionSettings.unconfigured',
-                  )}
-          </dd>
+          {selected?.authentication !== 'none' && (
+            <>
+              {' '}
+              <dt>{t('settings.decisionSettings.apiKey')}</dt>
+              <dd>
+                {deployment
+                  ? inherited
+                  : account
+                    ? t('settings.decisionSettings.accountAuth')
+                    : t(
+                        saved.hasApiKey
+                          ? 'settings.decisionSettings.configured'
+                          : 'settings.decisionSettings.unconfigured',
+                      )}
+              </dd>
+            </>
+          )}
         </dl>
       )}
       {editing && saved && (
@@ -207,6 +213,8 @@ function DecisionSettingsEditor({
   const { showToast, toast } = useResultToast();
   const selected = providers.find((p) => p.providerId === draft.provider);
   const account = selected?.authentication === 'account';
+  const [modelReady, setModelReady] = useState(false);
+  const ollama = selected?.providerId === 'ollama';
   const deployment = draft.provider === 'deployment';
   const useSavedKey =
     saved.hasApiKey &&
@@ -219,7 +227,7 @@ function DecisionSettingsEditor({
     setError('');
   }
   async function submit(test: boolean) {
-    if (!account && !deployment && !useSavedKey && !key.trim()) {
+    if (!ollama && !account && !deployment && !useSavedKey && !key.trim()) {
       setError(t('settings.decisionSettings.enterAnApiKey'));
       return;
     }
@@ -227,7 +235,7 @@ function DecisionSettingsEditor({
     setError('');
     const input = {
       ...draft,
-      ...(!account && !deployment && !useSavedKey ? { apiKey: key.trim() } : {}),
+      ...(!ollama && !account && !deployment && !useSavedKey ? { apiKey: key.trim() } : {}),
     };
     try {
       if (test) {
@@ -240,12 +248,23 @@ function DecisionSettingsEditor({
             (result.httpStatus === 401 || result.httpStatus === 403)
           )
             window.dispatchEvent(new Event('hh-verify-provider-session'));
-          setError(testFailure(result, Boolean(account)));
+          setError(
+            ollama &&
+              (result.httpStatus === 400 ||
+                result.httpStatus === 404 ||
+                result.reason === 'invalid_response')
+              ? t('settings.ollama.verifyFailed')
+              : testFailure(result, Boolean(account)),
+          );
         }
       } else onSaved(await client.saveDecisionSettings(input));
     } catch (cause) {
       if (!test || (cause instanceof Error && cause.message === 'conflict')) setReload(true);
-      setError(failure(cause));
+      setError(
+        ollama && cause instanceof Error && cause.message !== 'conflict'
+          ? t('settings.ollama.verifyFailed')
+          : failure(cause),
+      );
     } finally {
       setBusy(false);
     }
@@ -255,9 +274,9 @@ function DecisionSettingsEditor({
       title={t('settings.decisionSettings.eventDecisionModel')}
       onClose={() => onClose(reload)}
       onSubmit={() => submit(false)}
-      submitLabel={t('desktop.action.save')}
+      submitLabel={t(ollama ? 'settings.ollama.enable' : 'desktop.action.save')}
       busy={busy}
-      submitDisabled={!selected}
+      submitDisabled={!selected || (ollama && !modelReady)}
     >
       <UiSelect
         label={t('settings.decisionSettings.decisionService')}
@@ -278,6 +297,14 @@ function DecisionSettingsEditor({
         <p>{t('settings.decisionSettings.usesTheCurrentAccountAuthorization')}</p>
       ) : deployment ? (
         <p>{t('settings.decisionSettings.usesDeploymentSettingsSelectAnother')}</p>
+      ) : ollama ? (
+        <OllamaDecisionFields
+          onReady={setModelReady}
+          endpoint={draft.endpoint}
+          model={draft.model}
+          busy={busy}
+          update={update}
+        />
       ) : (
         <>
           <label className="settings-form-field">
@@ -329,7 +356,7 @@ function DecisionSettingsEditor({
         <button
           type="button"
           className="pill"
-          disabled={busy || !selected}
+          disabled={busy || !selected || (ollama && !modelReady)}
           onClick={(event) => {
             if (event.currentTarget.form?.reportValidity()) void submit(true);
           }}

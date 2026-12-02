@@ -1,3 +1,4 @@
+import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from './desktop-presentation.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -114,13 +115,15 @@ export function OnboardingDecisionSettings({
   }
   const selected = providers.find((p) => p.providerId === draft?.provider);
   const account = selected?.authentication === 'account';
+  const [modelReady, setModelReady] = useState(false);
+  const ollama = selected?.providerId === 'ollama';
   const deployment = draft?.provider === 'deployment';
   const hasKey =
     saved?.hasApiKey && saved.provider === draft?.provider && saved.endpoint === draft?.endpoint;
   const useSavedKey = Boolean(hasKey && !editingKey);
   async function submit(test: boolean) {
     if (!draft) return;
-    if (!account && !deployment && !useSavedKey && !key.trim()) {
+    if (!ollama && !account && !deployment && !useSavedKey && !key.trim()) {
       onSaveFailed?.();
       setFeedback({ role: 'alert', message: t('settings.decisionSettings.enterAnApiKey') });
       return;
@@ -130,7 +133,7 @@ export function OnboardingDecisionSettings({
     const input = {
       ...draft,
       enabled: true,
-      ...(!account && !deployment && !useSavedKey ? { apiKey: key.trim() } : {}),
+      ...(!ollama && !account && !deployment && !useSavedKey ? { apiKey: key.trim() } : {}),
     };
     try {
       if (test) {
@@ -146,7 +149,16 @@ export function OnboardingDecisionSettings({
             (result.httpStatus === 401 || result.httpStatus === 403)
           )
             window.dispatchEvent(new Event('hh-verify-provider-session'));
-          setFeedback({ role: 'alert', message: testFailure(result, Boolean(account)) });
+          setFeedback({
+            role: 'alert',
+            message:
+              ollama &&
+              (result.httpStatus === 400 ||
+                result.httpStatus === 404 ||
+                result.reason === 'invalid_response')
+                ? t('settings.ollama.verifyFailed')
+                : testFailure(result, Boolean(account)),
+          });
         }
       } else {
         load(await client.saveDecisionSettings(input));
@@ -158,7 +170,13 @@ export function OnboardingDecisionSettings({
       }
     } catch (error) {
       onSaveFailed?.();
-      setFeedback({ role: 'alert', message: failure(error) });
+      setFeedback({
+        role: 'alert',
+        message:
+          ollama && error instanceof Error && error.message !== 'conflict'
+            ? t('settings.ollama.verifyFailed')
+            : failure(error),
+      });
     } finally {
       setBusy(false);
     }
@@ -221,6 +239,14 @@ export function OnboardingDecisionSettings({
             <p className="run-muted">
               {t('settings.decisionSettings.usesDeploymentSettingsSelectAnother')}
             </p>
+          ) : ollama ? (
+            <OllamaDecisionFields
+              onReady={setModelReady}
+              endpoint={draft.endpoint}
+              model={draft.model}
+              busy={busy}
+              update={update}
+            />
           ) : (
             <>
               <label>
@@ -269,16 +295,24 @@ export function OnboardingDecisionSettings({
             <button
               type="button"
               className="pill"
-              disabled={busy || !selected}
+              disabled={busy || !selected || (ollama && !modelReady)}
               onClick={() => void submit(true)}
             >
               {t('settings.decisionSettings.testConnection')}
             </button>
-            <button type="submit" className="pill primary" disabled={busy || !selected}>
+            <button
+              type="submit"
+              className="pill primary"
+              disabled={busy || !selected || (ollama && !modelReady)}
+            >
               {busy ? (
                 <LoadingLabel>{t('settings.decisionSettings.working')}</LoadingLabel>
               ) : (
-                t('settings.decisionSettings.saveDecisionSettings')
+                t(
+                  ollama
+                    ? 'settings.ollama.enable'
+                    : 'settings.decisionSettings.saveDecisionSettings',
+                )
               )}
             </button>
             {feedback && (

@@ -838,6 +838,14 @@ export const zhCN = {
     '服务返回格式不符合判断协议，请检查服务类型。',
   'settings.decisionSettings.theDecisionServiceIsUnavailable':
     '判断服务暂不可用，请检查配置后再试。',
+  'settings.ollama.address': 'Ollama 服务地址（从 Runtime 连接）',
+  'settings.ollama.loading': '正在读取已安装模型…',
+  'settings.ollama.failed': '无法连接 Ollama，请检查服务地址。',
+  'settings.ollama.empty': '这台 Ollama 服务还没有已安装的模型。',
+  'settings.ollama.verifyHint': '启用前会发送一条样例，验证所选模型支持 Decision。',
+  'settings.ollama.enable': '验证并启用',
+  'settings.ollama.refresh': '刷新模型列表',
+  'settings.ollama.verifyFailed': '未能启用。请检查 Ollama 是否在线，以及该模型是否支持 Decision。',
   'settings.decisionSettings.enterAnApiKey': '请填写 API Key。',
   'settings.decisionSettings.connectedTheDecisionServiceReturned':
     '连接成功，判断服务返回有效结果。',
@@ -3585,6 +3593,15 @@ export const en = {
     'The response format is incompatible with the decision protocol. Check the service type.',
   'settings.decisionSettings.theDecisionServiceIsUnavailable':
     'The decision service is unavailable. Check the configuration and try again.',
+  'settings.ollama.address': 'Ollama address (from Runtime)',
+  'settings.ollama.loading': 'Loading installed models…',
+  'settings.ollama.failed': 'Cannot reach Ollama. Check the service address.',
+  'settings.ollama.empty': 'This Ollama service has no installed models.',
+  'settings.ollama.verifyHint': 'A sample decision will verify this model before activation.',
+  'settings.ollama.enable': 'Verify and enable',
+  'settings.ollama.refresh': 'Refresh model list',
+  'settings.ollama.verifyFailed':
+    'Could not enable this model. Check that Ollama is online and the model supports Decision.',
   'settings.decisionSettings.enterAnApiKey': 'Enter an API key.',
   'settings.decisionSettings.connectedTheDecisionServiceReturned':
     'Connected. The decision service returned a valid result.',

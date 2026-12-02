@@ -147,3 +147,77 @@ test('Decision settings preserve existing configuration, isolate PA credentials,
   await (await legacy.resolveProvider(other)).evaluate(input, { ...invocation, request: other });
   assert.equal(m.requests.at(-1).authorization, 'Bearer legacy-private');
 });
+
+test('Ollama discovers installed models and keeps the selected model when a candidate fails its probe', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-ollama-'));
+  const storage = await openSqliteStorage({ dataRoot: root });
+  t.after(async () => {
+    await storage.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const paths = [];
+  const server = createServer(async (req, res) => {
+    paths.push(req.url);
+    if (req.headers.authorization) {
+      res.writeHead(401).end();
+      return;
+    }
+    if (req.url === '/proxy/api/tags') {
+      res.end(JSON.stringify({ models: [{ name: 'decision' }, { name: 'chat' }] }));
+      return;
+    }
+    if (req.url !== '/proxy/v1/systemone') {
+      res.writeHead(404).end();
+      return;
+    }
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const body = JSON.parse(Buffer.concat(chunks).toString());
+    if (body.model === 'chat') {
+      res.writeHead(400).end('{}');
+      return;
+    }
+    res.end(
+      JSON.stringify({
+        answers: Object.fromEntries(
+          Object.keys(body.questions).map((id) => [id, { type: 'choice', choice: 'record' }]),
+        ),
+      }),
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        server.closeAllConnections();
+        server.close(resolve);
+      }),
+  );
+  const endpoint = 'http://127.0.0.1:' + server.address().port + '/proxy/';
+  const { api, resolveProvider } = createDecisionModelSettings({
+    storage,
+    secrets: createFileSecretStore(join(root, 'secret')),
+    installed: await installedPlugins(),
+  });
+  assert.deepEqual(await api.ollamaModels(context, endpoint), ['decision', 'chat']);
+  const draft = {
+    enabled: true,
+    provider: 'ollama',
+    endpoint,
+    model: 'decision',
+    expectedRevision: null,
+  };
+  const saved = await api.save(context, draft);
+  assert.equal(saved.hasApiKey, false);
+  await assert.rejects(
+    api.save(context, { ...draft, expectedRevision: saved.revision, model: 'chat' }),
+  );
+  assert.deepEqual(await api.get(context), saved);
+  assert.deepEqual(await (await resolveProvider(context)).evaluate(input, invocation), {
+    a: 'record',
+    b: 'record',
+    c: 'record',
+  });
+  assert.deepEqual(paths, ['/proxy/api/tags', ...Array(3).fill('/proxy/v1/systemone')]);
+});

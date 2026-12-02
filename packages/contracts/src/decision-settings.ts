@@ -22,6 +22,7 @@ export interface SaveDecisionModelConfiguration {
 export interface DecisionModelSettings {
   get(context: RequestContext): Promise<DecisionModelConfiguration>;
   providers(context: RequestContext): Promise<readonly DesktopDecisionContribution[]>;
+  ollamaModels(context: RequestContext, endpoint: string): Promise<string[]>;
   save(
     context: RequestContext,
     input: SaveDecisionModelConfiguration,
