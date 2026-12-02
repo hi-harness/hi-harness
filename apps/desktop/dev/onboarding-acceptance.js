@@ -1,3 +1,4 @@
+import catalog from 'virtual:hh-onboarding-plugin-catalog';
 import imageEntry from '../../../plugins/models/openai-images/dist/ui/index.js?url&no-inline';
 import imagePackage from '../../../plugins/models/openai-images/package.json';
 // Development-only: real onboarding components, synthetic account/bridge, no model or personal data.
@@ -22,6 +23,9 @@ const session = {
   account: { tenantId: 'fixture', accountId: mode, providerId: 'fixture', displayName: '验收账号' },
   agent: { agentId: 'fixture-pa', name: 'hi bot' },
 };
+const decisionProviders = catalog.plugins
+  .filter((p) => p.manifest.kind === 'decision' && p.desktopDecision)
+  .map((p) => ({ providerId: p.manifest.id, ...p.desktopDecision }));
 const key = onboardingKey(session);
 const status = { session, revision: 'fixture' };
 const settings = {
@@ -63,7 +67,7 @@ window.webkit = {
               providers: { items: [{ id: 'fixture', label: '使用演示账号登录' }] },
               settings,
               defaults: settings.decision,
-              decisionProviders: [],
+              decisionProviders,
               codex: { state: 'ready', reused: true, detail: '合成环境，无真实登录' },
             };
           if (action === 'loginOptions')
@@ -186,15 +190,7 @@ let decisionSettings = {
   hasApiKey: false,
 };
 client.decisionSettings = async () => decisionSettings;
-client.decisionProviders = async () => [
-  {
-    providerId: 'openai-decisions',
-    label: 'OpenAI Decisions',
-    defaultModel: 'gpt-6-luna',
-    defaultEndpoint: 'https://api.openai.com/v1/decisions',
-  },
-  { providerId: 'compatible', label: '自定义兼容服务', defaultModel: '', defaultEndpoint: '' },
-];
+client.decisionProviders = async () => decisionProviders;
 client.testDecisionSettings = async () => ({ ok: true });
 client.saveDecisionSettings = async ({ apiKey, expectedRevision, ...draft }) =>
   (decisionSettings = {

@@ -286,29 +286,8 @@ html:has(.onboarding .setup-progress) {
   padding-block: 12px;
 }
 
-.setup-followup .setup-core-model {
-  box-sizing: border-box;
-  height: 96px;
-  display: grid;
-  align-content: center;
-}
-.setup-core-model .model-settings-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin: 0;
-}
-.setup-core-model .model-settings-header > div {
-  min-width: 0;
-}
-.setup-core-model .model-settings-header p {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  margin: 4px 0 0;
-  color: var(--muted);
-}
-.setup-core-model .model-settings-header .pill {
-  flex: none;
+/* Size the model viewport independently of its cards and their disclosure state. */
+.onboarding .setup-models-scroll {
+  flex: 0 1 480px;
+  height: 480px;
 }
