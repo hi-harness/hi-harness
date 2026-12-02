@@ -127,8 +127,7 @@ private struct InstalledSetupSave: Decodable {
     private func inspectCodex() async throws -> [String: Any] {
         if let inspection { return try await inspection.value }
         let pending = Task { @MainActor [self] () throws -> [String: Any] in
-            if let path = try await runtime.prepareCodexDistribution() { settings.codexPath = path }
-            if let found = await runtime.resolveCodexPath(settings.codexPath) { settings.codexPath = found }
+            settings.codexPath = try await runtime.checkedRuntimeCodexPath()
             var status: [String: Any]
             do {
                 let isolated = settings.isolatedCodexHome == true
@@ -193,17 +192,9 @@ private struct InstalledSetupSave: Decodable {
         case "signOut":
             guard !settingsOnly else { throw BridgeError(code: "invalid_request") }
             return try await account(["action": "logout", "identity": accounts.identity.revision])
-        case "chooseCodex":
-            let panel = NSOpenPanel(); panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.showsHiddenFiles = true; panel.message = DesktopLanguage.text("选择本机已安装的 codex 可执行文件", "Select the installed Codex executable")
-            let response = await panel.beginSheetModal(for: window)
-            if response == .OK, let url = panel.url {
-                if let inspection { _ = try await inspection.value }
-                settings.codexPath = url.path
-            }
-            return try await inspectCodex()
         case "repairCodex":
             do {
-                let path = try await runtime.installCodexCli(setup: true)
+                let path = try await runtime.installCodexCli()
                 if let inspection { _ = try await inspection.value }
                 settings.codexPath = path
                 return try await inspectCodex()
@@ -594,64 +585,12 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             try await runtime.changeCodexAccount(mode, key: key, waitForActivation: waitForActivation, stillCurrent: current)
         }
         window.onCancelCodexLogin = { [runtime] in runtime.cancelLogin() }
-        window.onChooseCodexCli = { [runtime] path, waitForActivation in
-            try await runtime.chooseCodex(path, waitForActivation: waitForActivation)
-        }
-        window.onCodexCliStatus = { [runtime] in try await runtime.codexCliStatus() }
         window.checkCodexConnection = runtime.usesManagedCodex
         window.onCheckCodexHealth = { [runtime] in try await runtime.runningCodexHealth() }
-        window.onOnboardingCodexStatus = { [runtime] in
-            let settings = try runtime.readSettings()
-            let active = try await runtime.checkedRuntimeCodexPath()
-            let path = active.isEmpty ? settings.codexPath : active
-            let (issue, version, usingLocalAccount) = await runtime.inspectCodex(path, settings: settings)
-            let state: String
-            switch issue {
-            case nil: state = "ready"
-            case .missing?: state = "missing"
-            case .loginRequired?: state = "login"
-            default: state = "failed"
-            }
-            #if arch(arm64)
-            let canInstall = true
-            #else
-            let canInstall = false
-            #endif
-            var status: [String: Any] = ["state": state, "detail": issue?.localizedDescription ?? "", "canInstall": canInstall]
-            if let version {
-                status["path"] = path
-                status["version"] = version
-                if !runtime.usesManagedCodex { status["signedIn"] = issue == nil }
-            }
-            if usingLocalAccount { status["usingLocalAccount"] = true }
-            if version != nil, settings.isolatedCodexHome == true, !runtime.usesManagedCodex,
-               let localAccountKey = try? await runtime.localCodexAccountKey() {
-                status["localAccountKey"] = localAccountKey
-                status["preferLocalAccount"] = settings.reuseLocalCodexLogin == nil
-            }
-            return status
-        }
-        window.onCheckCodexReady = { [runtime, weak window] in
-            let settings = try runtime.readSettings()
-            let path = try await runtime.checkedRuntimeCodexPath()
-            let issue = await runtime.codexIssue(path, settings: settings)
-            if let window, window.codexWarning != issue {
-                window.codexWarning = issue
-                window.publishCodexCliApplied()
-            }
-            return issue == nil
-        }
         runtime.onCodexCliProgress = { [weak window] in window?.codexCliProgress = $0 }
         runtime.onCodexCliApplied = { [weak window] warning in
             window?.codexWarning = warning
             window?.publishCodexCliApplied()
-        }
-        window.onUpdateCodexCli = { [weak self] version, waitForActivation in
-            guard let self, !self.quitting, self.codexUpdate == nil else { throw BridgeError(code: "conflict") }
-            let update = Task { _ = try await self.runtime.installCodexCli(version: version, waitForActivation: waitForActivation) }
-            self.codexUpdate = update
-            defer { self.codexUpdate = nil }
-            try await update.value
         }
         let previous = desktop
         desktop = window

@@ -288,6 +288,24 @@ export function runtimeSessionConfigurationKey(
   ]);
 }
 
+export interface CodexInstallationStatus {
+  requiresLocalLogin: boolean;
+  canApplyCodex: boolean;
+  runningPath: string;
+  candidates: string[];
+  currentVersion: string | null;
+  cliAvailability: CodexCliAvailability;
+  loginStatus: CodexLoginStatus;
+  accountManageable: boolean;
+  preferLocalAccount: boolean;
+  localAccountKey?: string;
+  recommendedVersion: string | null;
+  latestVersionIsCached: boolean;
+  canUpdate: boolean;
+  canRepair: boolean;
+  helperFailures: string[];
+  restartRequired: boolean;
+}
 export type CodexCliAvailability = 'available' | 'unavailable' | 'unknown';
 export type CodexLoginStatus =
   | 'chatgpt'

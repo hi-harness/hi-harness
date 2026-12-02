@@ -1,3 +1,4 @@
+import type { CodexLoginStatus } from '@hh/contracts';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
@@ -17,25 +18,32 @@ import {
   writePrivateTextFile,
 } from '@hh/fs';
 import { z } from 'zod';
-export const exec = promisify(execFile);
-export const windows = process.platform === 'win32';
+const exec = promisify(execFile);
+const windows = process.platform === 'win32';
 const executableName = (name: string) => (windows ? name + '.exe' : name);
-export const binaryName = executableName('codex');
-export const packageTarget = windows ? 'x86_64-pc-windows-msvc' : 'aarch64-apple-darwin';
+const binaryName = executableName('codex');
+const arch = process.arch === 'arm64' ? 'aarch64' : 'x86_64';
+const packageTarget =
+  arch +
+  (windows
+    ? '-pc-windows-msvc'
+    : process.platform === 'linux'
+      ? '-unknown-linux-musl'
+      : '-apple-darwin');
 const artifact = 'codex-package-' + packageTarget + '.tar.gz';
 export const systemTool = (name: 'curl' | 'tar') =>
   windows ? join(process.env.SystemRoot!, 'System32', name + '.exe') : '/usr/bin/' + name;
 const helpers = ['codex-code-mode-host'];
 export const supported =
-  (process.platform === 'darwin' && process.arch === 'arm64') ||
-  (windows && process.arch === 'x64');
-export const probeTimeout = 5_000;
-export const installProbeTimeout = 30_000;
+  ['darwin', 'linux', 'win32'].includes(process.platform) &&
+  ['x64', 'arm64'].includes(process.arch);
+const probeTimeout = 5_000;
+const installProbeTimeout = 30_000;
 const versionPattern = /^(\d+)\.(\d+)\.(\d+)(-[\w.-]+)?$/;
-export const stableVersion = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
+const stableVersion = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
 const codexDirectory = (directory: string, version: string) =>
   join(directory, 'codex-cli', version);
-export const sources = ['openai', 'github'] as const;
+const sources = ['openai', 'github'] as const;
 type ReleaseSource = (typeof sources)[number];
 const openaiReleases = 'https://releases.openai.com/codex';
 const githubReleases = 'https://api.github.com/repos/openai/codex/releases';
@@ -64,13 +72,13 @@ const cachedReleaseSchema = z
   })
   .refine(({ source, size }) => source === 'openai' || size !== undefined);
 type Release = z.infer<typeof cachedReleaseSchema>;
-export class CodexReleaseInstallError extends Error {}
+class CodexReleaseInstallError extends Error {}
 
-export type CodexUpdateProgress =
+type CodexUpdateProgress =
   | { phase: 'checking' | 'verifying' | 'installing' }
   | { phase: 'downloading'; receivedBytes: number; totalBytes: number };
 
-export async function fetchRelease(
+async function fetchRelease(
   directory: string,
   source: ReleaseSource,
   githubVersion?: string,
@@ -145,13 +153,14 @@ export async function releaseForStatus(directory: string) {
   return { release: null, recommendedVersion, latestVersionIsCached: recommendedVersion !== null };
 }
 
-export async function codexHelperFailures(command: string, timeout = probeTimeout) {
+async function codexHelperFailures(command: string, timeout = probeTimeout) {
   if (!command || !isAbsolute(command)) return helpers;
   let executable = await resolveLocalExecutableFile(command);
   if (!executable) return helpers;
   // The npm shim and the macOS application launcher delegate to the packaged binary.
   if (basename(executable) === 'codex.js' && basename(dirname(executable)) === 'bin') {
-    const packageName = '@openai/codex-darwin-' + (process.arch === 'arm64' ? 'arm64' : 'x64');
+    const packageName =
+      '@openai/codex-' + (windows ? 'win32' : process.platform) + '-' + process.arch;
     let vendor = join(dirname(dirname(executable)), 'vendor');
     try {
       const manifest = createRequire(executable).resolve(packageName + '/package.json');
@@ -159,12 +168,7 @@ export async function codexHelperFailures(command: string, timeout = probeTimeou
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw error;
     }
-    executable = join(
-      vendor,
-      process.arch === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin',
-      'bin',
-      'codex',
-    );
+    executable = join(vendor, packageTarget, 'bin', binaryName);
     if (!(await isLocalExecutableFile(executable))) return helpers;
   }
   const sibling = dirname(executable);
@@ -222,7 +226,7 @@ async function codexVersion(path: string, timeout = probeTimeout) {
   return version;
 }
 
-export async function canStartAppServer(
+async function canStartAppServer(
   command: string,
   timeout = probeTimeout,
   commandArgs: string[] = [],
@@ -251,7 +255,7 @@ export function needsUpdate(version: string | null | undefined, recommendedVersi
   return Boolean(current[4]);
 }
 
-export async function versionForStatus(path: string, timeout = probeTimeout) {
+async function versionForStatus(path: string, timeout = probeTimeout) {
   try {
     return await codexVersion(path, timeout);
   } catch (error) {
@@ -318,7 +322,7 @@ export async function isUsableCodex(
   );
 }
 
-export async function localCodexForRepair(
+async function localCodexForRepair(
   directory: string,
   codexPath: string,
   candidates: string[],
@@ -343,7 +347,7 @@ const distributionURL = z
     return url.protocol === 'https:' && !url.username && !url.password && !url.hash;
   });
 
-export const distributionSchema = z.strictObject({
+const distributionSchema = z.strictObject({
   distribution: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   mode: z.enum(['bundled', 'download']),
   version: z.string().regex(stableVersion).optional(),
@@ -357,8 +361,8 @@ export const distributionSchema = z.strictObject({
     .optional(),
 });
 
-export const helperCodexRoot = (directory: string) => join(directory, 'HH Helper', 'codex-cli');
-export function insideCodexRoot(root: string, command: string): boolean {
+const helperCodexRoot = (directory: string) => join(directory, 'HH Helper', 'codex-cli');
+function insideCodexRoot(root: string, command: string): boolean {
   if (!command) return false;
   const child = relative(root, command);
   return child !== '' && !isAbsolute(child) && child.split(sep)[0] !== '..';
@@ -385,7 +389,7 @@ export async function packagedCodexVersion(root: string) {
   }
 }
 
-export async function distributionChecksum(url: string, required: boolean) {
+async function distributionChecksum(url: string, required: boolean) {
   try {
     const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
     if (!response.ok) throw new Error('checksum_unavailable');
@@ -399,7 +403,7 @@ export async function distributionChecksum(url: string, required: boolean) {
   }
 }
 
-export async function downloadSize(release: Release, url: string) {
+async function downloadSize(release: Release, url: string) {
   if (release.size !== undefined) return release.size;
   // The OpenAI channel manifest provides the digest but omits the archive length.
   try {
@@ -475,7 +479,7 @@ export async function selectCodexRelease(
   return command;
 }
 
-export async function transferArchive(
+async function transferArchive(
   url: string,
   archive: string,
   totalBytes: number,
@@ -532,7 +536,7 @@ export async function transferArchive(
   if (progress.status === 'rejected') throw progress.reason;
 }
 
-export async function installRelease(
+async function installRelease(
   directory: string,
   release: Release,
   onProgress?: (progress: CodexUpdateProgress) => void,
@@ -575,7 +579,7 @@ export async function installRelease(
 }
 
 /** Persist the bundled payload before selecting it, and reuse it in an App without a payload. */
-export async function bundledCodex(
+async function bundledCodex(
   directory: string,
   resources: string,
   settings: { codexPath: string; chosenCodexPath?: string | undefined },
@@ -762,4 +766,47 @@ export async function distributionCodex(
     if (!command) throw failure;
   }
   return command;
+}
+
+const loginMethods = [
+  ['Logged in using ChatGPT', 'chatgpt'],
+  ['Logged in using access token', 'accessToken'],
+  ['Logged in using personal access token', 'personalAccessToken'],
+  ['Logged in using workload identity', 'workloadIdentity'],
+  ['Logged in using Amazon Bedrock API key', 'bedrockApiKey'],
+  ['Logged in using Amazon Bedrock AWS access keys', 'bedrockAwsKeys'],
+] as const;
+export async function codexLoginStatus(
+  path: string,
+  home?: string,
+  commandArgs: string[] = [],
+): Promise<CodexLoginStatus> {
+  if (!isAbsolute(path)) return 'unknown';
+  return new Promise((resolve) => {
+    execFile(
+      path,
+      [...commandArgs, 'login', 'status'],
+      {
+        windowsHide: true,
+        env: { ...process.env, ...(home ? { CODEX_HOME: home } : {}) },
+        timeout: probeTimeout,
+        maxBuffer: 32_768,
+      },
+      (error, stdout, stderr) => {
+        // 只返回识别到的状态，原始输出可能包含部分密钥。
+        const lines = (stdout + '\n' + stderr).split(/\r?\n/).map((line) => line.trim());
+        if (error) {
+          resolve(error.code === 1 && lines.includes('Not logged in') ? 'signedOut' : 'unknown');
+          return;
+        }
+        for (const [message, method] of loginMethods) {
+          if (lines.includes(message)) return resolve(method);
+        }
+        const apiKey = lines.some((line) =>
+          /^(?:API key configured|Logged in using an API key)(?: - |$)/i.test(line),
+        );
+        resolve(apiKey ? 'apiKey' : 'unknown');
+      },
+    );
+  });
 }

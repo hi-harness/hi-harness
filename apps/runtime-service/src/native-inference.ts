@@ -80,15 +80,22 @@ export function createLocalCodexInference(
   native: CodexOptions,
   prepareHome: (directory: string) => Promise<void>,
   complete: Complete,
+  resolveCommand?: () => Promise<string | undefined>,
 ) {
   return (context: RequestContext, input: InferenceInput) => {
     assertDataScope(context.scope);
     input.signal.throwIfAborted();
     return withPrivateTempDirectory(async (home) => {
+      const command = native.command ?? (await resolveCommand?.());
       await prepareHome(home);
       input.signal.throwIfAborted();
       return completeNativeInference(
-        { ...native, cwd: home, env: { ...(native.env ?? process.env), CODEX_HOME: home } },
+        {
+          ...native,
+          ...(command ? { command } : {}),
+          cwd: home,
+          env: { ...(native.env ?? process.env), CODEX_HOME: home },
+        },
         input,
         complete,
       );

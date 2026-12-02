@@ -53,6 +53,17 @@ export async function auditDistribution(
       files++;
       if (entry.name === 'package.json') {
         const pkg = JSON.parse(await readFile(file, 'utf8'));
+        if (typeof pkg.name === 'string')
+          assert.doesNotMatch(
+            pkg.name,
+            /^@(?:earendil-works|mariozechner)\/pi-/,
+            'Embedded Pi package: ' + pkg.name,
+          );
+        if (pkg.name === '@hh/harness-adapter') {
+          const selected = await readFile(join(path, 'dist/selected-harnesses.cjs'), 'utf8');
+          if (selected.includes('pi-extension.mjs'))
+            await realpath(join(path, 'dist/pi-extension.mjs'));
+        }
         if (excludeOfflineEmbedding)
           assert.notEqual(
             pkg.name,

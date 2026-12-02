@@ -60,6 +60,7 @@ export type CodexCliStatus = {
   accountChangePending?: boolean;
   browserLoginPending?: boolean;
   runningPath?: string;
+  candidates?: string[];
   pendingPath?: string;
   cliAvailability?: CodexCliAvailability;
   loginStatus?: CodexLoginStatus;
@@ -255,11 +256,6 @@ export function HarnessSettingsPanel({
   useEffect(() => {
     if (initiallyExpandCodex) setSelectedKind('codex');
   }, [initiallyExpandCodex]);
-  const inspectCodex =
-    selectedKind === 'codex' ||
-    Boolean(codexWarning) ||
-    (Array.isArray(profiles.codex) &&
-      !profiles.codex.some((profile) => profile.availability === 'ready'));
   const [codex, setCodex] = useState<CodexCliStatus | null | undefined>(
     cache.codex.failed ? null : cache.codex.value,
   );
@@ -383,42 +379,19 @@ export function HarnessSettingsPanel({
   }, [bridge, revision, tenantId, accountId, agentId]);
 
   useEffect(() => {
-    if (!bridge || !settingsAvailable || !inspectCodex) return;
-    let active = true;
-    // 安装版还需刷新主窗口的健康告警。
-    void bridge.postMessage({ method: 'checkCodexReady', identity: desktopIdentity() }).then(
-      () => {
-        if (active) setCodexHealthError(false);
-      },
-      () => {
-        if (active) setCodexHealthError(true);
-      },
-    );
-    return () => {
-      active = false;
-    };
-  }, [bridge, settingsAvailable, inspectCodex, codexCheck, revision, tenantId, accountId, agentId]);
-
-  useEffect(() => {
-    if (!codexBridge) return;
     let active = true;
     setReadingCodex(true);
-    void refreshSettingsRead(
-      cache.codex,
-      () =>
-        codexBridge.postMessage({
-          method: 'codexCliStatus',
-          identity: desktopIdentity(),
-        }) as Promise<CodexCliStatus>,
-    ).then(
+    void refreshSettingsRead(cache.codex, () => client.codexInstallation()).then(
       (value) => {
         if (!active) return;
         setCodex(value);
+        setCodexHealthError(false);
         setReadingCodex(false);
       },
       () => {
         if (!active) return;
         setCodex(null);
+        setCodexHealthError(true);
         setReadingCodex(false);
       },
     );
@@ -442,17 +415,14 @@ export function HarnessSettingsPanel({
   }, []);
 
   async function updateCodex() {
-    if (!codexBridge || !codex || codexBusy) return;
+    if (!codex || codexBusy) return;
     const repair = codex.canRepair;
     if (!repair && (!codex.canUpdate || !codex.recommendedVersion)) return;
     setUpdatingCodex(true);
     setCodexUpdateError('');
     try {
-      await codexBridge.postMessage({
-        method: repair ? 'repairCodexCli' : 'updateCodexCli',
-        ...(repair ? {} : { version: codex.recommendedVersion }),
-        identity: desktopIdentity(),
-      });
+      if (repair) await client.installHarness('codex');
+      else await client.updateCodex(codex.recommendedVersion!);
       cache.codex = { value: { ...codex, canUpdate: false, canRepair: false } };
       cache.profiles.codex = { value: cache.profiles.codex?.value };
       setCodex(cache.codex.value);
@@ -667,6 +637,7 @@ export function HarnessSettingsPanel({
               : status;
           const showConnect =
             local &&
+            !ready &&
             !recovering &&
             (localHarnesses?.[kind] === false ||
               ((kind === 'openclaw' || kind === 'opencode') && !!result && !ready));
@@ -959,37 +930,28 @@ export function HarnessSettingsPanel({
                                       : 'settings.version.check',
                                   )}
                                 </button>
-                                {codexBridge && (settingsAvailable || hasWindowsCodex) && (
-                                  <button
-                                    className="settings-row-action"
-                                    disabled={
-                                      codexBusy ||
-                                      readingCodex ||
-                                      (codex?.restartRequired && !hasWindowsCodex) ||
-                                      codex?.accountChangePending
-                                    }
-                                    onClick={async () => {
-                                      setCodexUpdateError('');
+                                {codex?.candidates && codex.candidates.length > 1 && (
+                                  <select
+                                    aria-label={t('settings.onboarding.chooseCodexCli')}
+                                    value={codex.runningPath}
+                                    onChange={async (event) => {
                                       try {
-                                        await codexBridge.postMessage({
-                                          method: 'chooseCodexCli',
-                                          ...(!hasWindowsCodex ? { waitForActivation: true } : {}),
-                                          identity: desktopIdentity(),
-                                        });
-                                        setCodexCheck((v) => v + 1);
+                                        await client.selectCodexEntry(event.target.value);
+                                        cache.codex = {};
+                                        recheckCodex();
                                       } catch {
                                         setCodexUpdateError(
-                                          t(
-                                            hasWindowsCodex
-                                              ? 'settings.codexAccount.chooseFailed'
-                                              : 'settings.harnessSettings.couldNotOpenLocalConfiguration',
-                                          ),
+                                          t('settings.codexAccount.chooseFailed'),
                                         );
                                       }
                                     }}
                                   >
-                                    {t('settings.onboarding.chooseCodexCli')}
-                                  </button>
+                                    {codex.candidates.map((path) => (
+                                      <option key={path} value={path}>
+                                        {path}
+                                      </option>
+                                    ))}
+                                  </select>
                                 )}
                                 {codex && (codex.canRepair || codex.canUpdate || codexBusy) && (
                                   <button

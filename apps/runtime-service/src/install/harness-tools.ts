@@ -1,3 +1,7 @@
+import { z } from 'zod';
+import { readLocalCodexLogin } from '@hh/credentials';
+import type { CodexInstallationStatus } from '@hh/contracts';
+import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { homedir } from 'node:os';
@@ -11,7 +15,11 @@ import {
 } from '@hh/fs';
 import { selectedHarnesses } from '@hh/harness-adapter';
 import {
-  bundledCodex,
+  packagedCodexVersion,
+  releaseForStatus,
+  codexLoginStatus,
+  needsUpdate,
+  validateCodexUpdate,
   distributionCodex,
   findWindowsCodex,
   isUsableCodex,
@@ -105,32 +113,22 @@ async function installPackage(kind: Exclude<InstallKind, 'codex'>, stage: string
     'sha512',
   );
   await exec(systemTool('tar'), ['-xf', archive, '-C', scratch], { windowsHide: true });
-  const packages =
-    kind === 'opencode'
-      ? ['opencode-ai@' + versions.opencode]
-      : ['node@24.22.1', 'openclaw@' + versions.openclaw];
-  await exec(
-    process.execPath,
-    [
-      join(scratch, 'package/bin/npm-cli.js'),
-      'install',
-      '--no-audit',
-      '--no-fund',
-      '--prefix',
-      stage,
-      ...packages,
-    ],
-    {
+  const npm = join(scratch, 'package/bin/npm-cli.js');
+  async function installWith(node: string, packages: string[]) {
+    await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', stage, ...packages], {
       cwd: scratch,
-      env: {
-        ...process.env,
-        PATH: dirname(process.execPath) + delimiter + (process.env.PATH ?? ''),
-      },
+      env: { ...process.env, PATH: dirname(node) + delimiter + (process.env.PATH ?? '') },
       timeout: 900000,
       windowsHide: true,
       maxBuffer: 4000000,
-    },
-  );
+    });
+  }
+  if (kind === 'opencode')
+    await installWith(process.execPath, ['opencode-ai@' + versions.opencode]);
+  else {
+    await installWith(process.execPath, ['node@24.22.1']);
+    await installWith(managedEntry('openclaw', stage).command, ['openclaw@' + versions.openclaw]);
+  }
 }
 
 export async function probeHarness(kind: InstallKind, entry: Entry) {
@@ -160,16 +158,43 @@ export async function probeHarness(kind: InstallKind, entry: Entry) {
 }
 
 export function createHarnessInstallations(directory: string, resources: string) {
+  const selectionFile = join(directory, 'harnesses', 'codex-entry.json');
+  async function settings() {
+    const value = await readLocalConfigText(join(directory, 'desktop-settings.json'), {
+      optional: true,
+    });
+    return z
+      .object({
+        chosenCodexPath: z.string().optional(),
+        codexPath: z.string().optional(),
+        isolatedCodexHome: z.boolean().optional(),
+        reuseLocalCodexLogin: z.boolean().optional(),
+        localCodexAccountKey: z.string().optional(),
+      })
+      .parse(JSON.parse(value ?? '{}'));
+  }
   const root = (kind: Exclude<InstallKind, 'codex'>) =>
     join(directory, 'harnesses', 'tools', kind + '-' + versions[kind] + '-managed');
   async function* candidates(kind: InstallKind): AsyncGenerator<Entry> {
     if (kind === 'codex') {
-      const bundled = await bundledCodex(directory, resources, { codexPath: '' });
-      if (bundled) yield direct(bundled);
-      for (const version of (await listDirectories(join(directory, 'codex-cli')))
-        .filter((v) => /^\d+\.\d+\.\d+$/.test(v))
-        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true })))
-        yield direct(join(directory, 'codex-cli', version, 'bin', windows ? 'codex.exe' : 'codex'));
+      const saved = await settings();
+      const preference = JSON.parse(
+        (await readLocalConfigText(selectionFile, { optional: true })) ?? 'null',
+      );
+      for (const candidate of [preference, saved.chosenCodexPath, saved.codexPath])
+        if (typeof candidate === 'string' && isAbsolute(candidate)) yield direct(candidate);
+      for (const installRoot of [
+        join(directory, 'codex-cli'),
+        join(directory, 'HH Helper', 'codex-cli'),
+      ]) {
+        for (const version of (await listDirectories(installRoot))
+          .filter((v) => /^\d+\.\d+\.\d+$/.test(v))
+          .sort((a, b) => b.localeCompare(a, 'en', { numeric: true })))
+          yield direct(join(installRoot, version, 'bin', windows ? 'codex.exe' : 'codex'));
+      }
+      const bundled = join(resources, 'codex-cli');
+      if (await packagedCodexVersion(bundled))
+        yield direct(join(bundled, 'bin', windows ? 'codex.exe' : 'codex'));
     } else {
       yield managedEntry(kind, root(kind));
       const legacy = join(directory, 'harnesses/tools');
@@ -258,7 +283,69 @@ export function createHarnessInstallations(directory: string, resources: string)
     if (!result) throw new Error('harness_install_probe_failed');
     return result;
   }
+  async function codexCandidates() {
+    const all = new Set<string>();
+    for await (const entry of candidates('codex')) {
+      if (
+        !all.has(entry.command) &&
+        !entry.args.length &&
+        (await isLocalExecutableFile(entry.command)) &&
+        (await isUsableCodex(entry.command))
+      )
+        all.add(entry.command);
+    }
+    return [...all];
+  }
   return {
+    async codexStatus(): Promise<CodexInstallationStatus> {
+      const [selected, all, config, release] = await Promise.all([
+        discover('codex'),
+        codexCandidates(),
+        settings(),
+        releaseForStatus(directory),
+      ]);
+      const local = config.isolatedCodexHome ? await readLocalCodexLogin() : undefined;
+      const loginStatus =
+        config.reuseLocalCodexLogin && config.isolatedCodexHome
+          ? local &&
+            (!config.localCodexAccountKey || config.localCodexAccountKey === local.accountKey)
+            ? 'localChatgpt'
+            : 'signedOut'
+          : selected
+            ? await codexLoginStatus(
+                selected.command,
+                config.isolatedCodexHome ? join(directory, 'codex-home') : undefined,
+              )
+            : 'unknown';
+      return {
+        requiresLocalLogin: !(await isLocalRegularFile(join(resources, 'codex-distribution.json'))),
+        canApplyCodex: true,
+        runningPath: selected?.command ?? '',
+        candidates: all,
+        currentVersion: selected?.version ?? null,
+        cliAvailability: selected ? 'available' : 'unavailable',
+        loginStatus,
+        accountManageable: config.isolatedCodexHome === true,
+        preferLocalAccount: config.reuseLocalCodexLogin === undefined,
+        ...(local ? { localAccountKey: local.accountKey } : {}),
+        recommendedVersion: release.recommendedVersion,
+        latestVersionIsCached: release.latestVersionIsCached,
+        canRepair: supported && !selected,
+        canUpdate:
+          !!selected && !!release.release && needsUpdate(selected.version, release.release.version),
+        helperFailures: [],
+        restartRequired: false,
+      };
+    },
+    async selectCodex(path: string) {
+      if (!(await codexCandidates()).includes(path)) throw new Error('harness_unknown_entry');
+      await writePrivateTextFile(selectionFile, JSON.stringify(path));
+    },
+    async updateCodex(version: string) {
+      validateCodexUpdate(version);
+      const path = await selectCodexRelease(directory, version);
+      await writePrivateTextFile(selectionFile, JSON.stringify(path));
+    },
     discover,
     install(kind: InstallKind) {
       let task = pending.get(kind);

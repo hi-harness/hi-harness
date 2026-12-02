@@ -79,7 +79,7 @@ let catalogDigest;
 let devEnvironmentSnapshotPath;
 let writePrivateTextFile;
 let codexIsolation;
-let devCodexStatus;
+
 const loop = createRestartLoop({
   log,
   async build() {
@@ -88,16 +88,6 @@ const loop = createRestartLoop({
       settings.configDirectory,
       '.runtime/desktop-environment.json',
     );
-    devCodexStatus =
-      settings.runtimeFile && process.env.HH_DEV_OWNS_RUNTIME === '1'
-        ? {
-            profileFile: settings.runtimeFile,
-            node: process.execPath,
-            host: join(distributionRoot, 'dist/desktop.js'),
-            searchPath: process.env.PATH ?? '',
-            codexHome: process.env.CODEX_HOME,
-          }
-        : undefined;
     codexIsolation = undefined;
     const runtimeDirectory = join(root, '.runtime');
     if (
@@ -247,7 +237,7 @@ const loop = createRestartLoop({
         devEnvironmentSnapshotPath,
         channelDirectories,
         ...(codexIsolation ? { devCodexIsolation: codexIsolation } : {}),
-        ...(devCodexStatus ? { devCodexStatus } : {}),
+
         queuePath: join(stateDirectory, 'queue.sqlite'),
         statusPath: join(stateDirectory, 'status.json'),
         controlPath: join(stateDirectory, 'control'),

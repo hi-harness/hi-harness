@@ -1,3 +1,5 @@
+import { isLocalExecutableFile } from '@hh/fs';
+import { homedir } from 'node:os';
 import { harnessKinds } from '../install/harness-tools.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './followups.js';
@@ -565,6 +567,12 @@ async function startWithProvider(
     },
     (home) => prepareIsolatedCodexLogin(home, process.env.HH_LIVE_CODEX_HOME),
     runHarnessInference,
+    async () => {
+      const entry = await dependencies.harnessInstallations?.discover('codex');
+      if (!entry?.command.includes('/ChatGPT.app/')) return entry?.command;
+      const standalone = join(homedir(), '.local/bin/codex');
+      return (await isLocalExecutableFile(standalone)) ? standalone : undefined;
+    },
   );
   let memoryStore: Awaited<ReturnType<typeof createMemoryService>> | undefined;
   let enterpriseContextRefresh: ReturnType<typeof startLoop> | undefined;
@@ -2181,7 +2189,6 @@ async function startWithProvider(
           { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
           scope.agentId,
         );
-        await authorizeLocal(context);
         await publishNative(context, true);
         return join(nativeDirectory(nativeKey(context)), 'runtime-goals.json');
       },
@@ -2191,9 +2198,35 @@ async function startWithProvider(
       },
     };
     const installs = dependencies.harnessInstallations;
-    const authorizeInstall = dependencies.authorizeHarnessManagement ?? authorizeLocal;
+    const authorizeInstall =
+      dependencies.authorizeHarnessManagement ??
+      (async (context: RequestContext) => {
+        await authorizeLocal(context);
+        if (
+          (config.gateway.publicUrl ||
+            !['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1')) &&
+          !config.accounts.some(
+            (account) =>
+              account.accountId === context.principalId &&
+              account.tenantId === context.scope.tenantId,
+          )
+        )
+          throw new ApplicationError(
+            'forbidden',
+            'Runtime installation management requires a provisioned account',
+          );
+      });
     const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
       installs && {
+        async codexStatus(context) {
+          await authorizeInstall(context);
+          return installs.codexStatus();
+        },
+        async configureCodex(context, action, value) {
+          await authorizeInstall(context);
+          if (action === 'select') await installs.selectCodex(value);
+          else await installs.updateCodex(value);
+        },
         async status(context) {
           await authorizeInstall(context);
           const rows = await Promise.all(

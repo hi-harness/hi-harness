@@ -58,10 +58,11 @@ export class PiRpc {
 
   static async start(options: PiOptions, cwd: string, args: string[], host: HostCall) {
     const directory = await mkdtemp(join(tmpdir(), 'hh-pi-'));
-    const token = randomUUID();
+    const bootstrapToken = randomUUID();
+    let activeToken = bootstrapToken;
     let ready = false;
     const server = createServer(async (req, res) => {
-      if (req.method !== 'POST' || req.headers.authorization !== 'Bearer ' + token) {
+      if (req.method !== 'POST' || req.headers.authorization !== 'Bearer ' + activeToken) {
         res.writeHead(403).end();
         return;
       }
@@ -69,6 +70,18 @@ export class PiRpc {
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         const { method, data } = JSON.parse(Buffer.concat(chunks).toString());
+        if (
+          req.headers.authorization !== 'Bearer ' + activeToken ||
+          (method === 'bootstrap') !== (activeToken === bootstrapToken)
+        ) {
+          res.writeHead(403).end();
+          return;
+        }
+        if (method === 'bootstrap') {
+          activeToken = randomUUID();
+          res.end(JSON.stringify({ token: activeToken, configuration: await host(method, data) }));
+          return;
+        }
         const result = await host(method, data);
         if (method === 'ready') ready = true;
         res.end(JSON.stringify(result ?? null));
@@ -117,7 +130,7 @@ export class PiRpc {
             ...process.env,
             PI_CODING_AGENT_DIR: directory,
             HH_PI_EXTENSION_URL: 'http://127.0.0.1:' + address.port,
-            HH_PI_EXTENSION_TOKEN: token,
+            HH_PI_EXTENSION_TOKEN: bootstrapToken,
           },
         },
       );

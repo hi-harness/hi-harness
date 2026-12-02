@@ -43,20 +43,6 @@ export async function readDesktopSettings(directory: string): Promise<DesktopSet
   return parsed.data;
 }
 
-export async function saveDetectedCodex(
-  directory: string,
-  resources: string,
-  value: unknown,
-  userSelected = false,
-) {
-  const path = settingsSchema.shape.codexPath.parse(value);
-  const settings = await prepareDesktop(directory, resources);
-  settings.codexPath = path;
-  if (userSelected) settings.chosenCodexPath = path;
-  else delete settings.chosenCodexPath;
-  await writeJson(join(directory, 'desktop-settings.json'), settings);
-}
-
 async function readJson(file: string): Promise<unknown | undefined> {
   const value = await readLocalConfigText(file, { optional: true });
   if (value === undefined) return undefined;
@@ -317,22 +303,10 @@ export async function writeLaunchConfiguration(
   directory: string,
   resources: string,
   setup = false,
-  detectedCodexPath?: string | ((configured: string) => Promise<string>),
 ) {
   const settings = await prepareDesktop(directory, resources);
   if (!setup) await applyCodexAccountChange(directory, settings);
-  const detected =
-    !setup && typeof detectedCodexPath === 'function'
-      ? await detectedCodexPath(settings.codexPath)
-      : detectedCodexPath;
-  const codexPath = setup
-    ? ''
-    : detected === undefined
-      ? settings.codexPath
-      : settingsSchema.shape.codexPath.parse(detected);
-  if (codexPath && codexPath !== settings.codexPath) {
-    await writeJson(join(directory, 'desktop-settings.json'), { ...settings, codexPath });
-  }
+  const codexPath = setup ? '' : settings.codexPath;
   const reuseLocalCodexLogin = settings.isolatedCodexHome && settings.reuseLocalCodexLogin === true;
   let runtimeConfigured = false;
   if (!setup) {
@@ -357,7 +331,6 @@ export async function writeLaunchConfiguration(
               profileId: 'codex',
               requireConnection: true,
               kind: 'codex',
-              ...(settings.chosenCodexPath ? { command: settings.chosenCodexPath } : {}),
               cwd: join(directory, 'runtime-workspace'),
               sandbox: 'workspace-write',
               approvalPolicy: 'on-request',

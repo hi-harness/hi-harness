@@ -104,15 +104,14 @@ export class PiDriver implements DriverPort {
   ) {
     if (!this.options.sessionDir) throw new Error('Pi history requires a session directory');
     const needle = input.query?.trim().toLocaleLowerCase();
-    const rows =
-      await this.queryHistory<
-        {
-          nativeSessionId: string;
-          nativeSessionVersion: string;
-          title: string;
-          updatedAt: number;
-        }[]
-      >();
+    const rows = await this.queryHistory<
+      {
+        nativeSessionId: string;
+        nativeSessionVersion: string;
+        title: string;
+        updatedAt: number;
+      }[]
+    >();
     const all = rows.filter((item) => !needle || item.title.toLocaleLowerCase().includes(needle));
     const offset = input.cursor ? Number(input.cursor) : 0;
     if (!Number.isInteger(offset) || offset < 0) throw new Error('invalid_history_cursor');

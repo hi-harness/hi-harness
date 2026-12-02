@@ -26,7 +26,7 @@ export async function superviseRuntime(options: {
   resources: string;
   setup: boolean;
   monitoringWorker?: DesktopMonitorWorker | undefined;
-  prepare(detectedCodex: string | undefined): ReturnType<typeof prepareLocalLaunch>;
+  prepare(): ReturnType<typeof prepareLocalLaunch>;
 }): Promise<number> {
   const { entry, directory, resources, monitoringWorker } = options;
   const log = createLogger('desktop-supervisor');
@@ -143,13 +143,11 @@ export async function superviseRuntime(options: {
   const env = { ...process.env };
   try {
     while (!stopping) {
-      const launch = await options.prepare(env.HH_DESKTOP_DETECTED_CODEX);
+      const launch = await options.prepare();
       if (stopping) return 0;
       currentLaunch = launch;
       for (const warning of launch.warnings)
         log.warn('desktop.feature_unavailable', { reason: warning });
-      if (launch.memoryCommand) env.HH_MEMORY_CODEX_COMMAND = launch.memoryCommand;
-      else delete env.HH_MEMORY_CODEX_COMMAND;
       const id = randomUUID();
       const startedAt = new Date().toISOString();
       const diagnosticFile = 'runtime-' + id + '.json';

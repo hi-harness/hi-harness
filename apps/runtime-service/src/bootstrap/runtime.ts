@@ -203,7 +203,12 @@ export async function assembleRuntime(
     if (Array.isArray(raw.profiles)) {
       migrateProfile = integration?.prepareProfileMigration?.(raw.profiles);
       const selected = selectedHarnesses();
-      raw.profiles = raw.profiles.filter(
+      if (raw.profiles.length === 0 && integration?.harnessInstallations)
+        raw.profiles = selected
+          .filter((kind) => kind === 'pi' || kind === 'codex')
+          .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
+      const configuredProfiles = raw.profiles as unknown[];
+      raw.profiles = configuredProfiles.filter(
         (profile) =>
           profile !== null &&
           typeof profile === 'object' &&

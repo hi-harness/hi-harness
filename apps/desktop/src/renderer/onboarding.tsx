@@ -25,6 +25,26 @@ import { SetupAfterHarness } from './setup-after-harness.js';
 
 const codexInstallSelection = Symbol('codex-install-selection');
 
+async function onboardingCodexStatus() {
+  const status = await client.codexInstallation();
+  const signedIn = !['unknown', 'signedOut'].includes(status.loginStatus);
+  return {
+    state: !status.currentVersion
+      ? ('missing' as const)
+      : signedIn || !status.requiresLocalLogin
+        ? ('ready' as const)
+        : ('login' as const),
+    canInstall: status.canRepair,
+    detail: '',
+    path: status.runningPath,
+    version: status.currentVersion ?? '',
+    signedIn,
+    ...(status.localAccountKey ? { localAccountKey: status.localAccountKey } : {}),
+    usingLocalAccount: status.loginStatus === 'localChatgpt',
+    preferLocalAccount: status.preferLocalAccount,
+  };
+}
+
 export function OnboardingGate({
   session,
   children,
@@ -195,10 +215,7 @@ function AgentSelection({
       if (bridge)
         void (async () => {
           try {
-            const status = (await bridge.postMessage({
-              method: 'onboardingCodexStatus',
-              identity,
-            })) as NonNullable<typeof codex>;
+            const status = await onboardingCodexStatus();
             if (!current()) return;
             setCodex(status);
             // A path repair can restart the worker after the initial catalog read.
@@ -228,10 +245,7 @@ function AgentSelection({
   const refreshCodex = useCallback(async () => {
     if (!bridge) return;
     const identity = desktopIdentity();
-    const status = (await bridge.postMessage({
-      method: 'onboardingCodexStatus',
-      identity,
-    })) as NonNullable<typeof codex>;
+    const status = await onboardingCodexStatus();
     if (desktopIdentity() !== identity) return;
     setCodex(status);
     if (status.state === 'ready' || status.state === 'login') {
@@ -279,10 +293,7 @@ function AgentSelection({
       setBusy('');
     }
   }
-  async function configureCodex(
-    action: 'install' | 'login' | 'choose' | 'local' | 'logout',
-    key?: string,
-  ) {
+  async function configureCodex(action: 'install' | 'login' | 'local' | 'logout', key?: string) {
     if (!bridge || codexActionPending.current || codexPending) return;
     codexActionPending.current = true;
     if (action === 'install') {
@@ -295,12 +306,6 @@ function AgentSelection({
     try {
       if (action === 'install') {
         await client.installHarness('codex');
-      } else if (action === 'choose') {
-        await bridge.postMessage({
-          method: 'chooseCodexCli',
-          waitForActivation: true,
-          identity: desktopIdentity(),
-        });
       } else {
         await bridge.postMessage({
           method: 'changeCodexAccount',
@@ -319,11 +324,9 @@ function AgentSelection({
         t(
           action === 'login'
             ? 'settings.onboarding.codexSignInFailed'
-            : action === 'choose'
-              ? 'settings.onboarding.invalidCodexCli'
-              : action === 'local' || action === 'logout'
-                ? 'settings.codexAccount.failed'
-                : 'settings.harnessSettings.couldNotRepairCodexCheck',
+            : action === 'local' || action === 'logout'
+              ? 'settings.codexAccount.failed'
+              : 'settings.harnessSettings.couldNotRepairCodexCheck',
         ),
       );
     } finally {
@@ -620,13 +623,6 @@ function AgentSelection({
                             )}
                             {missingCli && (
                               <div className="harness-pick-account-actions">
-                                <button
-                                  className="pill"
-                                  disabled={!!codexAction}
-                                  onClick={() => void configureCodex('choose')}
-                                >
-                                  {t('settings.onboarding.chooseCodexCli')}
-                                </button>
                                 {activeCodex.canInstall && (
                                   <button
                                     className="pill primary"

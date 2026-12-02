@@ -10,6 +10,7 @@ export interface RuntimeLaunchInput {
   diagnostics?: { logPath: string; build: import('@hh/contracts').JsonValue };
 }
 export interface RuntimeReady {
+  codexPath?: string;
   url: string;
   dataRoot: string;
   canRestart: boolean;

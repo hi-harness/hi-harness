@@ -367,7 +367,13 @@ export function desktopAccounts(
               target,
             );
           const runtimeProfileRoute =
-            (request.method === 'GET' && target === '/v1/harness-installations') ||
+            (request.method === 'POST' &&
+              [
+                '/v1/harness-installations/codex/select',
+                '/v1/harness-installations/codex/update',
+              ].includes(target)) ||
+            (request.method === 'GET' &&
+              ['/v1/harness-installations', '/v1/harness-installations/codex'].includes(target)) ||
             (request.method === 'POST' &&
               /^\/v1\/harness-installations\/(?:pi|codex|openclaw|opencode)\/(?:install|connect)$/.test(
                 target,

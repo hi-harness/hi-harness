@@ -1,3 +1,8 @@
+import {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_LINES,
+  truncateHead,
+} from '@earendil-works/pi-coding-agent';
 import { randomUUID } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -10,7 +15,6 @@ export class PiToolOutput {
   constructor(private readonly historyFile: string | undefined) {}
 
   async truncate(toolName: string, text: string, isError: boolean) {
-    const pi = await import('@earendil-works/pi-coding-agent');
     // A host result is already JSON. Pi delivers a thrown error as plain text.
     const json = isError ? JSON.stringify(text) : text;
     const bytes = Buffer.byteLength(text);
@@ -22,14 +26,14 @@ export class PiToolOutput {
       lines++;
       return escape + '\n';
     });
-    if (bytes <= pi.DEFAULT_MAX_BYTES && lines <= pi.DEFAULT_MAX_LINES) return;
+    if (bytes <= DEFAULT_MAX_BYTES && lines <= DEFAULT_MAX_LINES) return;
 
     // Native read pages by line and cannot return a single line over 50 KiB.
     const paged = byLine.replace(/[^\n]{1,1024}/gu, (chunk, start: number) => {
       const next = start + chunk.length;
       return next < byLine.length && byLine[next] !== '\n' ? chunk + '\n' : chunk;
     });
-    const preview = pi.truncateHead(paged);
+    const preview = truncateHead(paged);
     const directory = this.historyFile
       ? this.historyFile + '.outputs'
       : (this.temporaryOutputDir ??= join(tmpdir(), 'hh-pi-output-' + randomUUID()));

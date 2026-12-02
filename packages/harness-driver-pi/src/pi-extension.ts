@@ -18,7 +18,7 @@ export interface Bootstrap {
 
 export default async function extension(pi: ExtensionAPI) {
   const url = process.env.HH_PI_EXTENSION_URL;
-  const token = process.env.HH_PI_EXTENSION_TOKEN;
+  let token = process.env.HH_PI_EXTENSION_TOKEN;
   delete process.env.HH_PI_EXTENSION_URL;
   delete process.env.HH_PI_EXTENSION_TOKEN;
   if (!url || !token) throw new Error('Missing Pi driver connection');
@@ -32,7 +32,9 @@ export default async function extension(pi: ExtensionAPI) {
     if (!response.ok) throw new Error(String(await response.json()));
     return (await response.json()) as T;
   }
-  const boot = await call<Bootstrap>('bootstrap');
+  const initialized = await call<{ token: string; configuration: Bootstrap }>('bootstrap');
+  token = initialized.token;
+  const boot = initialized.configuration;
   if (boot.history) {
     const { cwd, directory, id } = boot.history;
     const canonical = await realpath(cwd);
@@ -100,7 +102,10 @@ export default async function extension(pi: ExtensionAPI) {
   }
   let output: PiToolOutput | undefined;
   pi.on('before_agent_start', async () => {
-    const { systemPrompt, id } = await call<{ systemPrompt: string; id: string }>('turn');
+    const turn = await call<{ systemPrompt: string; id: string }>('turn').catch(() => undefined);
+    // Pi logs exceptions from hooks and continues. End this isolated child if trusted context is lost.
+    if (!turn) process.exit(1);
+    const { systemPrompt, id } = turn;
     pi.appendEntry('harness-run', id);
     return { systemPrompt };
   });
@@ -110,7 +115,7 @@ export default async function extension(pi: ExtensionAPI) {
       name: event.toolName,
       id: event.toolCallId,
       input: event.input,
-    });
+    }).catch(() => false);
     if (!allowed) return { block: true, reason: 'The user did not approve this action.' };
   });
   for (const tool of boot.tools) {

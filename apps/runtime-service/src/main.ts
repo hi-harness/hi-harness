@@ -1,4 +1,5 @@
 import { once } from 'node:events';
+import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { configureLogging, createLogger } from '@hh/observability';
@@ -155,6 +156,18 @@ async function main(
       env,
       { memoryEnvironment: launch?.memoryEnvironment ?? env },
     );
+    if (
+      !launch &&
+      !config.debugExecution &&
+      !config.runtimeConfigPath &&
+      !dependencies.execution &&
+      !dependencies.createExecution
+    ) {
+      const path = resolve(config.storage.dataRoot, 'native-profiles.json');
+      if ((await readLocalConfigText(path, { optional: true })) === undefined)
+        await writePrivateTextFile(path, JSON.stringify({ profiles: [] }) + '\n');
+      config.runtimeConfigPath = path;
+    }
     const installations = createHarnessInstallations(directory, resources);
     harnesses = createManagedHarnesses(directory, resources, installations);
     monitoring = supervised ? startRuntimeMonitoring() : undefined;
@@ -181,6 +194,7 @@ async function main(
     if (supervised) {
       const ready: RuntimeReady = {
         url: service.url,
+        codexPath: (await installations.discover('codex'))?.command ?? '',
         dataRoot: config.storage.dataRoot,
         canRestart: Boolean(service.tryPauseForRestart),
       };

@@ -37,12 +37,12 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
         job.Dispose();
     }
 
-    internal async Task<string?> Handle(string json, Action<JsonElement?> progress, Func<string?> chooseCli)
+    internal async Task<string?> Handle(string json, Action<JsonElement?> progress)
     {
         using var input = JsonDocument.Parse(json);
         var value = input.RootElement;
         var method = value.GetProperty("method").GetString();
-        bool reading = method == "codexCliStatus";
+        if (method is not ("changeCodexAccount" or "loginCodex" or "cancelCodexLogin")) throw new InvalidDataException();
         using var scope = new CancellationTokenSource();
         void Reset() => scope.Cancel();
         ScopeChanged += Reset;
@@ -53,18 +53,8 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
                 codexLogin?.Cancel();
                 return null;
             }
-            if (!reading && changingCodex) throw new InvalidOperationException("conflict");
-            if (!reading) acquired = changingCodex = true;
-            if (method == "chooseCodexCli") {
-                var path = chooseCli();
-                if (path == null) return null;
-                if (!Path.IsPathFullyQualified(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("codex_executable_required");
-                await requireIdentity(value.GetProperty("identity").GetString(), scope.Token);
-                var result = await Run(Host("select-codex-cli"), true, path);
-                if (applyCodex != null) await applyCodex(false);
-                return result;
-            }
+            if (changingCodex) throw new InvalidOperationException("conflict");
+            acquired = changingCodex = true;
             using var ready = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(data, "desktop-ready.json")));
             string running = ready.RootElement.GetProperty("codexPath").GetString() ?? "";
             bool canApply = applyCodex != null && ready.RootElement.TryGetProperty("canApplyCodex", out var capability)
@@ -117,28 +107,11 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
                 start.FileName = running;
                 start.ArgumentList.Add("login");
             } else {
-                var command = method switch {
-                    "codexCliStatus" => "codex-cli-status", "repairCodexCli" => "codex-cli-repair",
-                    "updateCodexCli" => "codex-cli-update", "changeCodexAccount" => "queue-codex-account",
-                    _ => throw new InvalidDataException()
-                };
-                argument = method switch {
-                    "codexCliStatus" => running, "repairCodexCli" => new { setup = false, localCandidates = Array.Empty<string>() },
-                    "changeCodexAccount" when mode == "local" => new { mode, key = value.GetProperty("key").GetString() },
-                    "changeCodexAccount" => new { mode },
-                    _ => value.GetProperty("version").GetString()
-                };
-                start = Host(command);
+                argument = mode == "local" ? (object)new { mode, key = value.GetProperty("key").GetString() } : new { mode };
+                start = Host("queue-codex-account");
             }
             var response = await Run(start, !login, argument);
-            if (reading && response != null && canApply)
-            {
-                var status = JsonNode.Parse(response)!.AsObject();
-                status["canApplyCodex"] = true;
-                return status.ToJsonString();
-            }
-            if (canApply && (change || method is "repairCodexCli" or "updateCodexCli"))
-                await applyCodex!(true);
+            if (canApply && change) await applyCodex!(true);
             return response;
 
             ProcessStartInfo Host(string command)
@@ -172,13 +145,13 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
                         if (line.Length == 0) continue;
                         using var reply = JsonDocument.Parse(line);
                         if (reply.RootElement.TryGetProperty("phase", out _)) progress(reply.RootElement);
-                        else if (reading) result = line;
+                        else result = line;
                     }
                     await stderr;
                 }
                 await process.WaitForExitAsync(scope.Token);
                 scope.Token.ThrowIfCancellationRequested();
-                if (process.ExitCode != 0 || (reading && result == null)) throw new IOException("codex_failed");
+                if (process.ExitCode != 0) throw new IOException("codex_failed");
                 return result;
             }
         } finally {

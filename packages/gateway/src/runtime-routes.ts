@@ -32,6 +32,12 @@ export async function routeRuntime(
     response.end(JSON.stringify(value));
   };
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
+  const input = async () => {
+    const v = await body(request);
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ChannelError('invalid_input');
+    return v as Record<string, JsonValue>;
+  };
+
   if (parts[0] === 'v1' && parts[1] === 'harness-installations' && services.harnessInstallations) {
     const service = services.harnessInstallations;
     const kind = parts[2];
@@ -39,7 +45,19 @@ export async function routeRuntime(
       send(await service.status(context));
       return true;
     }
+    if (parts.length === 3 && kind === 'codex' && request.method === 'GET') {
+      send(await service.codexStatus(context));
+      return true;
+    }
     if (parts.length === 4 && request.method === 'POST') {
+      if (kind === 'codex' && (parts[3] === 'select' || parts[3] === 'update')) {
+        const value = await input();
+        if (typeof value.value !== 'string' || value.value.length > 4096)
+          throw new ChannelError('invalid_input');
+        await service.configureCodex(context, parts[3], value.value);
+        send({});
+        return true;
+      }
       if (
         parts[3] === 'install' &&
         (kind === 'pi' || kind === 'codex' || kind === 'openclaw' || kind === 'opencode')
@@ -54,11 +72,6 @@ export async function routeRuntime(
     }
     throw new ChannelError('invalid_input');
   }
-  const input = async () => {
-    const v = await body(request);
-    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ChannelError('invalid_input');
-    return v as Record<string, JsonValue>;
-  };
   if (url.pathname === '/v1/goal-updates' && request.method === 'GET' && services.updates) {
     send(await services.updates.list(context, url.searchParams.get('cursor') ?? undefined));
     return true;
