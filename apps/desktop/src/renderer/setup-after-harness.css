@@ -441,3 +441,9 @@ html:has(.onboarding .setup-progress) {
 .setup-followup-scroll > .setup-suite {
   flex-shrink: 0;
 }
+.setup-followup .channel-page.grouped-settings {
+  gap: 6px;
+}
+.setup-followup .connection-state.compact {
+  padding-block: 8px;
+}
