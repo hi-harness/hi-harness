@@ -8,7 +8,7 @@ import type { PluginChatState, PluginChatActions, PluginUiInstance } from '@hh/p
 import { composePluginUi, type PluginUiItem, type PluginUiModule } from '@hh/plugin-sdk/browser';
 import { Icon } from './components.js';
 import { client } from './chat-client.js';
-import { desktopIdentity } from './account-client.js';
+import { desktopIdentity, hasChatGptLogin } from './account-client.js';
 
 export { composePluginUi };
 export type { PluginUiItem };
@@ -175,6 +175,16 @@ export function PluginSurface({
         if (typeof module.mount !== 'function') throw new Error('Invalid UI entry');
         const initialChat = chatRef.current;
         const instance = await module.mount(element, {
+          ...(item.plugin?.definition.contributions.some(
+            (c) => c.id === item.contributionId && c.target === 'settings.models',
+          ) && {
+            async canUseNativeGptImages() {
+              assertActive();
+              const available = await hasChatGptLogin(identity);
+              assertActive();
+              return available;
+            },
+          }),
           ...(connectionId &&
             item.plugin?.definition.contributions.some(
               (c) => c.id === item.contributionId && c.target.startsWith('connections.manage.'),

@@ -122,6 +122,9 @@
       "path": "./plugins/extensions/devtools"
     },
     {
+      "path": "./plugins/models/openai-images"
+    },
+    {
       "path": "./plugins/decisions/openai"
     },
     {
@@ -150,6 +153,21 @@
     },
     {
       "path": "./distributions/local-host"
+    },
+    {
+      "path": "./plugins/models/openai-images/tsconfig.browser.json"
+    },
+    {
+      "path": "./plugins/models/openai-asr"
+    },
+    {
+      "path": "./plugins/models/openai-asr/tsconfig.browser.json"
+    },
+    {
+      "path": "./plugins/models/openai-tts"
+    },
+    {
+      "path": "./plugins/models/openai-tts/tsconfig.browser.json"
     }
   ]
 }

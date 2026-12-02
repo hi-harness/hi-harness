@@ -258,7 +258,7 @@ export function createChatClient(transport: ChatTransport) {
         'POST',
         input,
       ),
-    discoverGptModels: (credential: import('@hh/contracts').GptImportCredential) =>
+    discoverGptModels: (credential: import('@hh/contracts').ModelCatalogCredential) =>
       request<string[]>('/v1/model-configurations/discover-gpt', 'POST', credential),
     importGptModels: (credential: import('@hh/contracts').GptImportCredential, models: string[]) =>
       request<{ added: number }>('/v1/model-configurations/import-gpt', 'POST', {

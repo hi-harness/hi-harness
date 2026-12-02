@@ -43,6 +43,7 @@ export type ArtifactPreview =
   | { kind: 'markdown'; content: string }
   | { kind: 'text'; content: string }
   | { kind: 'html'; content: string }
+  | { kind: 'audio'; mimeType: 'audio/wav'; base64: string }
   | { kind: 'image'; mimeType: string; base64: string }
   | { kind: 'link'; url: string }
   | { kind: 'unavailable'; reason: string };

@@ -1,13 +1,16 @@
+import { SetupModelCheck } from './setup-model-card.js';
 import { Icon } from './components.js';
 import { ModelSettingsPanel } from './model-settings.js';
 import { desktopIdentity } from './account-client.js';
 import { WelcomeStory, SetupProgress } from './setup-frame.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AccountSessionView, RuntimeModel, RuntimeModelSelection } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { ConnectionsPanel, useChannelAuthorization, useConnectorCliStatus } from './connections.js';
 import { usePluginUi } from './plugin-ui.js';
-import { OnboardingDecisionSettings } from './onboarding-decision-settings.js';
+import { DecisionSettingsPanel } from './decision-settings.js';
+import { SettingsFormDialog } from './settings-form-dialog.js';
+import { UiSelect } from './ui-select.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { notificationStatus, openNotificationPermissions } from './native-channels.js';
 import { modelKey } from './model-catalog.js';
@@ -104,17 +107,20 @@ function AccessStep({ session }: { session: AccountSessionView }) {
   );
 }
 
-function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; finish(): void }) {
+function ModelsStep({
+  preferredProfile,
+  finish,
+}: {
+  preferredProfile: string;
+  finish(): void;
+}) {
   const [catalog, setCatalog] = useState<{ profileId: string; models: RuntimeModel[] }>();
   const [kind, setKind] = useState('');
+  const [editingMain, setEditingMain] = useState(false);
   const [choice, setChoice] = useState('');
   const [revision, retry] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [decisionDirty, setDecisionDirty] = useState(false);
-  const [decisionBusy, setDecisionBusy] = useState(false);
-  const decision = useRef<HTMLDivElement>(null);
-  const entering = useRef(false);
   useEffect(() => {
     let active = true;
     async function load() {
@@ -137,11 +143,10 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
         profile.kind === 'codex' &&
         (models.find((m) => m.source === 'native' && /(?:^|[-/ ])luna(?:$|[-/ ])/i.test(m.id)) ??
           models.find((m) => /(?:^|[-/ ])luna(?:$|[-/ ])/i.test(m.id)));
-      const fallback =
-        models.find((m) => main.runtimeModel && modelKey(m) === modelKey(main.runtimeModel)) ??
-        models.find((m) => m.isDefault) ??
-        models[0];
-      const selected = luna || fallback;
+      const previous = models.find(
+        (m) => main.runtimeModel && modelKey(m) === modelKey(main.runtimeModel),
+      );
+      const selected = previous ?? (luna || models.find((m) => m.isDefault) || models[0]);
       setCatalog({ profileId: profile.profileId, models });
       setChoice(selected ? modelKey(selected) : '');
     }
@@ -209,32 +214,46 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
       ...(accountProviderId && { accountProviderId }),
     });
   }
-  function enter() {
-    if (!decisionDirty) {
-      void saveMain();
-      return;
-    }
-    const form = decision.current?.querySelector('form');
-    if (!form || !form.reportValidity()) return;
-    entering.current = true;
-    form.requestSubmit();
-  }
+  const chosen = catalog?.models.find((m) => modelKey(m) === choice);
   return (
     <>
-      <div className="setup-followup-scroll">
-        <section className="setup-suite">
-          <h2>{t('setup.mainModel')}</h2>
+      <div className="setup-followup-scroll setup-models-scroll">
+        <section className="setup-suite setup-main-picker">
+          <header>
+            <strong>{t('setup.mainModel')}</strong>
+            {(kind === 'codex' || kind === 'pi') && (
+              <button
+                type="button"
+                className="account-link"
+                aria-haspopup="dialog"
+                onClick={() => setEditingMain(true)}
+              >
+                {t('settings.modelSettings.customModels')}
+              </button>
+            )}
+            <SetupModelCheck ready={Boolean(chosen && !error)} />
+          </header>
           {catalog?.models.length ? (
-            <label>
-              {t('setup.modelFor', { profile: catalog.profileId })}
-              <select value={choice} disabled={busy} onChange={(e) => setChoice(e.target.value)}>
-                {catalog.models.map((m) => (
-                  <option key={modelKey(m)} value={modelKey(m)}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <UiSelect
+              label={t('setup.mainModel')}
+              appearance="compact"
+              value={choice}
+              disabled={busy}
+              onChange={setChoice}
+              options={catalog.models.map((m) => ({
+                value: modelKey(m),
+                label: [
+                  m.vendor ||
+                    m.sourceName ||
+                    m.catalogSource?.label ||
+                    m.provider ||
+                    (kind === 'codex' ? 'OpenAI' : ''),
+                  m.name,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              }))}
+            />
           ) : (
             <p role="status">
               {error || t(catalog ? 'desktop.chat.noModels' : 'desktop.chat.loading')}
@@ -246,44 +265,33 @@ function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; fi
               {t('settings.onboarding.checkAgain')}
             </button>
           )}
-          {(kind === 'codex' || kind === 'pi') && (
-            <details className="setup-provider">
-              <summary>{t('settings.modelSettings.customModels')}</summary>
-              <ModelSettingsPanel
-                actionsOnly
-                protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
-                onChanged={() => retry((n) => n + 1)}
-              />
-            </details>
-          )}
         </section>
-        <div ref={decision} className="setup-suite">
-          <OnboardingDecisionSettings
-            onboarding
-            onChange={() => setDecisionDirty(true)}
-            onBusy={setDecisionBusy}
-            onSaved={() => {
-              setDecisionDirty(false);
-              if (entering.current) {
-                entering.current = false;
-                void saveMain();
-              }
-            }}
-            onSaveFailed={() => {
-              entering.current = false;
-            }}
-          />
-        </div>
+        {editingMain && (
+          <SettingsFormDialog
+            title={t('settings.modelSettings.customModels')}
+            onClose={() => setEditingMain(false)}
+          >
+            {(kind === 'codex' || kind === 'pi') && (
+              <div className="setup-custom-models">
+                <ModelSettingsPanel
+                  protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
+                  onChanged={() => retry((n) => n + 1)}
+                />
+              </div>
+            )}
+          </SettingsFormDialog>
+        )}
+        <DecisionSettingsPanel onboarding />
       </div>
       <footer className="setup-final-actions">
         <button
           className="account-link"
-          disabled={busy || decisionBusy}
+          disabled={busy}
           onClick={() => void applySelection(preferredProfile, null)}
         >
           {t('setup.skip')}
         </button>
-        <button className="pill primary" disabled={!choice || busy || decisionBusy} onClick={enter}>
+        <button className="pill primary" disabled={!choice || busy} onClick={() => void saveMain()}>
           {t('setup.saveEnter')}
         </button>
       </footer>

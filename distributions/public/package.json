@@ -21,12 +21,15 @@
     "@hh/decision-jev": "workspace:*",
     "@hh/channel-macos-notifications": "workspace:*",
     "@hh/channel-gmail": "workspace:*",
+    "@hh/model-openai-images": "workspace:*",
     "@hh/plugin-devtools": "workspace:*",
     "@hh/decision-openai": "workspace:*",
     "@hh/channel-feishu": "workspace:*",
     "@hh/channel-dingtalk": "workspace:*",
     "@hh/channel-composio": "workspace:*",
-    "@hh/channel-windows-notifications": "workspace:*"
+    "@hh/channel-windows-notifications": "workspace:*",
+    "@hh/model-openai-asr": "workspace:*",
+    "@hh/model-openai-tts": "workspace:*"
   },
   "hhWindowsBuild": {
     "artifactPrefix": "HH-Public"

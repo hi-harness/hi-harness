@@ -39,6 +39,7 @@ const capability = z.enum([
   'storage:read',
   'storage:write',
   'storage:intercept',
+  'secrets:manage',
 ]);
 const ui = z
   .strictObject({

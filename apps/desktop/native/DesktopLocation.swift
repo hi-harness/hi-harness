@@ -86,7 +86,7 @@ struct DesktopLocation {
         var data = try Data(contentsOf: file)
         if file.pathExtension == "html", let html = String(data: data, encoding: .utf8) {
             let iconSource = (Bundle.main.object(forInfoDictionaryKey: "HHModelIconSource") as? String).map { " " + $0 } ?? ""
-            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self'; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ blob:; base-uri 'none'; form-action 'none'\">"
+            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self'; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ blob:; base-uri 'none'; form-action 'none'\">"
             data = Data(html.replacingOccurrences(of: "<head>", with: "<head>" + policy).utf8)
         }
         let mime = ["html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "gif": "image/gif", "png": "image/png"][file.pathExtension] ?? "application/octet-stream"

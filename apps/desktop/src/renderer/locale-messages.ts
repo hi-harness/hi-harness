@@ -857,6 +857,7 @@ export const zhCN = {
   'settings.decisionSettings.eventDecisionModel': '事件判断模型',
   'settings.decisionSettings.configure': '配置',
   'settings.decisionSettings.apiKey': 'API 密钥',
+  'setup.openAiKeyLink': '获取密钥',
   'settings.decisionSettings.configured': '已配置',
   'settings.decisionSettings.unconfigured': '未配置',
   'settings.decisionSettings.enabled': '已启用',
@@ -867,7 +868,7 @@ export const zhCN = {
   'settings.decisionSettings.serviceDefault': '服务默认模型',
   'settings.decisionSettings.reload': '重新加载',
   'settings.decisionSettings.decideWhetherNewMessagesNeed':
-    '判断新消息应立即处理、等待后续信息，还是仅记录。',
+    '收到新消息时，帮你判断哪些要马上处理，哪些可以再等等，哪些只需记下来。',
   'settings.decisionSettings.loadingDecisionSettings': '正在读取判断配置…',
   'settings.decisionSettings.decisionSettingsAreUnavailable': '判断配置尚未加载。',
   'settings.decisionSettings.working': '处理中…',
@@ -1364,7 +1365,7 @@ export const zhCN = {
   'settings.accountForm.email': '邮箱',
   'settings.accountForm.emailOrUsername': '邮箱或用户名',
   'settings.accountForm.yourNickname': '你的昵称',
-  'settings.accountForm.defaultNickname': '主人',
+  'settings.accountForm.defaultNickname': '亲',
   'settings.accountForm.transferGuest': '将本机未登录数据转入此邮箱',
   'settings.accountForm.transferHelp': '仅限本机尚无数据的邮箱。转入后，未登录模式将从空白开始。',
   'settings.accountForm.transferConflict':
@@ -3594,6 +3595,7 @@ export const en = {
   'settings.decisionSettings.eventDecisionModel': 'Event decision model',
   'settings.decisionSettings.configure': 'Configure',
   'settings.decisionSettings.apiKey': 'API key',
+  'setup.openAiKeyLink': 'Get API key',
   'settings.decisionSettings.configured': 'Configured',
   'settings.decisionSettings.unconfigured': 'Not configured',
   'settings.decisionSettings.enabled': 'Enabled',
@@ -4156,7 +4158,7 @@ export const en = {
   'settings.accountForm.email': 'Email',
   'settings.accountForm.emailOrUsername': 'Email or username',
   'settings.accountForm.yourNickname': 'Your nickname',
-  'settings.accountForm.defaultNickname': 'Owner',
+  'settings.accountForm.defaultNickname': 'Dear',
   'settings.accountForm.transferGuest': 'Move guest data on this device to this email account',
   'settings.accountForm.transferHelp':
     'Only available for accounts without local data. Guest mode starts fresh after the transfer.',

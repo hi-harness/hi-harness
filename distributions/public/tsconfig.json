@@ -39,6 +39,9 @@
       "path": "../../plugins/extensions/devtools"
     },
     {
+      "path": "../../plugins/models/openai-images"
+    },
+    {
       "path": "../../plugins/decisions/openai"
     },
     {
@@ -49,6 +52,12 @@
     },
     {
       "path": "../local-host"
+    },
+    {
+      "path": "../../plugins/models/openai-asr"
+    },
+    {
+      "path": "../../plugins/models/openai-tts"
     }
   ]
 }

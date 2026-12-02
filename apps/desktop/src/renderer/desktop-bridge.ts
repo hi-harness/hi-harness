@@ -168,3 +168,10 @@ if (typeof window !== 'undefined') {
       window.dispatchEvent(new CustomEvent('hh-chat-sync', { detail }));
   });
 }
+
+export const windowsCodexBridge = {
+  async postMessage(input: unknown) {
+    const result = await windowsRequest('windowsCodex', JSON.stringify(input));
+    return result === null ? null : JSON.parse(result);
+  },
+};

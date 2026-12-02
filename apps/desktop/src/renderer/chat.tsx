@@ -2823,11 +2823,10 @@ export function ChatView({
             title={
               goal
                 ? t('settings.App.goalModelTitle', { title: goal.title })
-                : t('settings.App.runtimeModel')
+                : t('setup.mainModel')
             }
-            description={t(
-              goal ? 'settings.App.goalModelSummary' : 'settings.App.mainModelSummary',
-            )}
+            kind={selectedProfile?.kind ?? chat?.kind ?? ''}
+            onModelsChanged={() => setCatalogRevision((n) => n + 1)}
             label={modelAccessibleLabel}
             value={selectedModelKey}
             options={modelOptions}

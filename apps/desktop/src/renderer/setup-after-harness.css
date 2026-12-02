@@ -257,3 +257,121 @@ html:has(.onboarding .setup-progress) {
   margin: 0;
   border: 0;
 }
+
+.setup-custom-models {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+}
+.setup-custom-models > .settings-group,
+.setup-suite .runtime-conversation-models {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.setup-followup .setup-suite .model-settings-header h2 {
+  font-size: 15px;
+}
+
+/* Size the model viewport independently of its cards and their disclosure state. */
+.onboarding .setup-models-scroll {
+  flex: 0 1 264px;
+  height: 264px;
+}
+
+.setup-model-card {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  text-align: start;
+  font: inherit;
+  color: var(--ink);
+  cursor: pointer;
+}
+.setup-model-card strong {
+  font-size: 15px;
+}
+.setup-model-caption {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.setup-model-check {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #b53636;
+  color: white;
+  font-size: 13px;
+  font-weight: 700;
+}
+.setup-model-check[data-ready='true'] {
+  background: #187547;
+}
+.setup-model-check svg {
+  width: 13px;
+  height: 13px;
+}
+
+.setup-main-picker {
+  display: grid;
+  gap: 10px;
+}
+.setup-main-picker > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 15px;
+}
+.setup-main-picker > .account-link {
+  justify-self: start;
+}
+
+.onboarding .setup-models-scroll {
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+}
+.setup-models-scroll > * {
+  flex: none;
+}
+.setup-model-description {
+  grid-column: 1 / -1;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.setup-main-picker header > strong {
+  margin-inline-end: auto;
+}
+.setup-main-picker header > .account-link,
+.setup-card-actions > span:first-child {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+.setup-main-picker header > .account-link {
+  color: #277ac2;
+  padding: 2px 0;
+  margin-inline-end: 12px;
+}
+.setup-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.setup-model-card .setup-model-caption {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.unified-model-settings .setup-main-picker > .ui-select-compact-trigger {
+  justify-self: start;
+  width: fit-content;
+  min-width: min(9rem, 100%);
+  max-width: min(20rem, 100%);
+}
