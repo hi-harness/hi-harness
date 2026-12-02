@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Setup and usage questions / 安装与使用
+    url: https://github.com/hi-harness/hi-harness/discussions/categories/q-a
+    about: Ask the community for help in Q&A. / 前往问答区寻求帮助。
+  - name: Report a security vulnerability / 报告安全漏洞
+    url: https://github.com/hi-harness/hi-harness/blob/main/SECURITY.md
+    about: Contact the maintainers privately. / 私下联系维护者。
