@@ -355,6 +355,7 @@ html:has(.onboarding .setup-progress) {
   font-weight: 500;
 }
 .setup-main-picker header > .account-link {
+  color: #277ac2;
   padding: 2px 0;
   margin-inline-end: 12px;
 }
