@@ -31,12 +31,6 @@ We built hi harness because an assistant should be able to notice what changed, 
 
 hi harness gives the Harness you already use that ability.
 
-## Core capabilities
-
-<p align="center"><img src="docs/assets/readme/capabilities-en.gif" width="840" alt="Your assistant acts on new information, follows goals between conversations, carries context forward, and notifies you when it matters."></p>
-
-<p align="center">Proactive action · Continuous follow-up · Persistent memory · Selective notifications</p>
-
 ## Meet hi bot
 
 hi bot is your desktop companion in hi harness. It keeps you up to date, brings important changes to your attention, and lets you weigh in without keeping a chat window open.
@@ -44,6 +38,40 @@ hi bot is your desktop companion in hi harness. It keeps you up to date, brings 
 https://github.com/user-attachments/assets/757df03d-48fa-49c3-8b6f-0ae78d23bb04
 
 [Explore the interactive demo →](https://hi-harness.xiaohongshu.com/?page=demo%2Findex.html)
+
+## Core capabilities
+
+### Proactive Action
+
+Channel Plugins bring Gmail, Feishu, DingTalk, and desktop notifications into hi harness. Composio extends that reach to more apps.
+
+A separate Decision Model weighs each incoming event against your context, goals, and progress. It can start work, wait for more information, or keep a record. You can configure the decision model independently of the Harness that does the work.
+
+<p align="center"><img src="docs/assets/readme/core/routing-en.svg" width="840" alt="App events pass through a Decision Model before work begins."></p>
+
+### Continuous Follow-up
+
+A Goal gives long-running work a home beyond a single conversation. Each Goal keeps its own conversation, tasks, constraints, and progress, so multiple goals can advance independently.
+
+A message from you, an external event, or a scheduled check can bring a Goal back into focus. At the start of each run, the Harness receives the current goal, open tasks, and progress to date, so it can pick up where it left off.
+
+<p align="center"><img src="docs/assets/readme/core/goal-en.svg" width="840" alt="Separate Harness runs share a persistent Goal."></p>
+
+### Persistent Memory
+
+hi harness keeps original conversations, goal state, and long-term memory separate. In the background, it extracts reusable information from conversations and events, checks quotes against their sources, and merges, updates, or flags conflicting memories.
+
+Before a run, hi harness retrieves the memories that fit the task and adds them to the Harness context. Those memories stay with hi harness when you switch Harnesses. You can inspect, edit, or delete them.
+
+<p align="center"><img src="docs/assets/readme/core/memory-en.svg" width="840" alt="Source evidence becomes memory and is retrieved for a later run."></p>
+
+### Notification Gating
+
+Background work and user notifications follow separate paths. An independent reviewer weighs the value of a proposed message and checks whether it repeats an earlier update, has expired, or concerns something you’ve already handled.
+
+hi harness then checks your current activity, quiet hours, and notification budget. It can notify you now, defer the reminder, keep the update in the app, or suppress it.
+
+<p align="center"><img src="docs/assets/readme/core/gate-en.svg" width="840" alt="Content review and delivery policy determine when a message reaches you."></p>
 
 ## Open and extensible
 

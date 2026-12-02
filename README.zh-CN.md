@@ -31,12 +31,6 @@ Codex、Pi、OpenClaw 等 Harness 已经具备了强大的执行能力，但我�
 
 hi harness 为现有 Harness 提供了这些能力。你无需更换熟悉的工具，就能拥有一个主动工作的个人助手。
 
-## 核心能力
-
-<p align="center"><img src="docs/assets/readme/capabilities-zh.gif" width="840" alt="助手根据新信息主动工作，在对话之间跟进目标，沿用记忆，并在需要时提醒你。"></p>
-
-<p align="center">主动处理 · 持续跟进 · 完整记忆 · 通知门控</p>
-
 ## 认识小嗨
 
 小嗨（hi bot）是 hi harness 的桌面伙伴。无需时刻打开对话窗口，你也能了解工作进展、接收重要提醒，并随时参与决策。
@@ -44,6 +38,40 @@ hi harness 为现有 Harness 提供了这些能力。你无需更换熟悉的工
 https://github.com/user-attachments/assets/8b33a90d-f2cd-44fe-af43-394365571d1f
 
 [体验官网互动演示 →](https://hi-harness.xiaohongshu.com/?page=zh%2Fdemo%2Findex.html)
+
+## 核心能力
+
+### 主动处理
+
+hi harness 通过 Channel Plugin 接入 Gmail、飞书、钉钉及桌面系统通知，并通过 Composio 扩展至更丰富的应用生态。
+
+外部事件不会直接触发 Harness 执行。独立的 Decision Model 结合用户上下文、目标和当前进展，判断事件的相关性与处理时机：立即处理、等待更多信息，或仅作记录。决策层支持多种模型服务，也可以与负责执行的 Harness 分开配置。
+
+<p align="center"><img src="docs/assets/readme/core/routing-zh.svg" width="840" alt="来自应用、系统通知和 Composio 的事件经过 Decision Model 分流。"></p>
+
+### 持续跟进
+
+hi harness 引入 Goal，将长期目标从单次对话中独立出来。每个 Goal 拥有自己的会话、任务、约束和进展记录，多个目标可以独立推进。
+
+用户输入、外部事件和定时检查都可以驱动 Goal 继续工作。每次执行时，Harness 都能获得当前目标、未完成事项和已有进展，在此前工作的基础上继续推进，而不必重新理解整件事情。
+
+<p align="center"><img src="docs/assets/readme/core/goal-zh.svg" width="840" alt="同一个 Goal 为不同时间发生的 Harness 执行保存任务与进展。"></p>
+
+### 完整记忆
+
+hi harness 将原始对话、目标状态和长期记忆分开管理。在后台从对话与外部事件中提炼有长期价值的信息，保留来源与原文引用，并对已有记忆进行合并、更新和冲突判断。
+
+每次执行前，系统按需检索和筛选相关记忆，为 Harness 补充上下文。记忆由 hi harness 统一管理，不绑定单一 Harness，用户也可以随时查看、编辑或删除。
+
+<p align="center"><img src="docs/assets/readme/core/memory-zh.svg" width="840" alt="对话和事件经过引用核验成为记忆，再按相关性进入本轮上下文。"></p>
+
+### 通知门控
+
+主动工作与主动通知是两件不同的事。hi harness 将工作执行与消息交付解耦，使用独立的审核模型判断候选消息是否具有足够的信息价值，并核查是否重复、过期或已经处理。
+
+在此基础上，系统结合用户当前的交互状态、免打扰时间和通知预算，决定立即提醒、延后提醒、仅在应用内展示或静默处理。让助手不仅知道该做什么，也知道什么时候该开口。
+
+<p align="center"><img src="docs/assets/readme/core/gate-zh.svg" width="840" alt="候选消息经过内容审核与投递策略，得到四种交付结果。"></p>
 
 ## 开放与扩展
 
