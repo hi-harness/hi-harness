@@ -1,6 +1,6 @@
 import { SetupModelCheck } from './setup-model-card.js';
 import { useResultToast } from './result-toast.js';
-import { desktopLanguage, t } from './locale.js';
+import { t } from './locale.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './components.js';
@@ -313,8 +313,6 @@ function ModelForm({
     [editingKey, setEditingKey] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const zh = desktopLanguage() !== 'en';
-  const manual = zh ? '自定义兼容服务' : 'Custom compatible service';
   const presets = [
     { name: 'OpenAI', url: 'https://api.openai.com/v1', protocol: 'responses' },
     { name: 'xAI', url: 'https://api.x.ai/v1', protocol: 'responses' },
@@ -362,7 +360,7 @@ function ModelForm({
           try {
             const catalog = await client.discoverGptModels({ baseUrl: url, apiKey: key.trim() });
             if (catalog.length) setIds(catalog);
-            else setError(zh ? '该供应商没有返回可选模型。' : 'No available models.');
+            else setError(t('settings.modelSettings.noAvailableModels'));
           } catch {
             setError(t('settings.modelSettings.gptDiscoveryFailed'));
           } finally {
@@ -373,18 +371,16 @@ function ModelForm({
         submitLabel={
           ids
             ? t('settings.modelSettings.saveModel')
-            : zh
-              ? '验证 Key 并获取模型'
-              : 'Verify key and get models'
+            : t('settings.modelSettings.verifyKeyAndGetModels')
         }
       >
         <UiSelect
-          label={zh ? '供应商' : 'Provider'}
+          label={t('settings.modelSettings.provider')}
           value={provider}
           disabled={busy}
           options={[
             ...presets.map((p) => ({ label: p.name, value: p.url })),
-            { label: manual, value: 'custom' },
+            { label: t('settings.modelSettings.customCompatibleService'), value: 'custom' },
           ]}
           onChange={(next) => {
             setProvider(next);
