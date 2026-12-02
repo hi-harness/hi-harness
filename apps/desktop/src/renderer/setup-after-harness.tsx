@@ -107,13 +107,7 @@ function AccessStep({ session }: { session: AccountSessionView }) {
   );
 }
 
-function ModelsStep({
-  preferredProfile,
-  finish,
-}: {
-  preferredProfile: string;
-  finish(): void;
-}) {
+function ModelsStep({ preferredProfile, finish }: { preferredProfile: string; finish(): void }) {
   const [catalog, setCatalog] = useState<{ profileId: string; models: RuntimeModel[] }>();
   const [kind, setKind] = useState('');
   const [editingMain, setEditingMain] = useState(false);
