@@ -37,6 +37,7 @@ const settings = {
 let loggedIn = false,
   healthy = !['none', 'login-required'].includes(mode),
   selected = 'codex',
+  selectedModel = null,
   changes = 0,
   sends = 0,
   connected = false,
@@ -81,6 +82,13 @@ window.webkit = {
           }
         }
         if (method === 'detectHarnesses') return { openclaw: false, opencode: false };
+        if (method === 'onboardingCodexStatus') {
+          if (mode === 'health-failure') throw Error('fixture-health-failure');
+          return {
+            state: healthy ? 'ready' : mode === 'none' ? 'missing' : 'login',
+            loginStatus: healthy ? 'chatgpt' : 'signedOut',
+          };
+        }
         if (method === 'checkCodexReady') {
           if (mode === 'health-failure') throw Error('fixture-health-failure');
           return healthy;
@@ -101,18 +109,51 @@ window.webkit = {
     },
   },
 };
-client.profiles = async () => {
+client.pluginUi = async () => ({ revision: 'fixture', items: [], ideas: [] });
+client.channelApplications = async () => ({ items: [], nextCursor: null });
+client.mainConversation = async () => ({
+  conversationId: 'fixture',
+  runtimeProfileId: selected,
+  runtimeModel: selectedModel,
+});
+client.models = async () => [
+  {
+    provider: 'fixture',
+    id: 'demo',
+    name: '演示模型',
+    source: 'native',
+    available: true,
+    isDefault: true,
+  },
+];
+client.decisionSettings = async () => ({
+  ...settings.decision,
+  revision: 0,
+  inherited: true,
+  hasApiKey: false,
+});
+client.decisionProviders = async () => [
+  {
+    providerId: 'openai',
+    label: 'OpenAI',
+    defaultEndpoint: 'https://api.openai.com/v1/decisions',
+    defaultModel: 'gpt-6-luna',
+  },
+];
+client.profiles = async (kind) => {
   if (mode === 'load-failure') throw Error('fixture');
-  return profiles;
+  return kind ? profiles.filter((p) => p.kind === kind) : profiles;
 };
 client.main = async (id) => {
   if (mode === 'save-failure') throw Error('fixture');
   return { conversationId: 'fixture', profileId: selected, kind: selected };
 };
-client.selectRuntime = async (_id, { profileId }) => {
+client.selectRuntime = async (_id, { profileId, model }) => {
   changes++;
+  if (mode === 'save-failure') throw Error('fixture');
   selected = profileId;
-  return { conversationId: 'fixture', profileId, kind: profileId };
+  selectedModel = model ?? null;
+  return { conversationId: 'fixture', profileId, kind: profileId, model: selectedModel };
 };
 client.connections = async () => (connected ? [{ pluginId: 'example', state: 'connected' }] : []);
 client.send = async () => {
