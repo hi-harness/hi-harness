@@ -520,6 +520,44 @@ export function createConversationService(deps: ConversationDependencies): Conve
       });
       const conversation = await requireConversation(state, work.view.conversationId);
       const trigger = (await state.message(work.view.conversationId, work.view.messageId))!;
+      const continuedRunId =
+        work.trigger?.kind === 'platform' &&
+        work.trigger.sourceId === 'hh.wake-continue' &&
+        trigger.origin === 'platform' &&
+        trigger.sourceRef?.startsWith('wake-continue:')
+          ? trigger.sourceRef.slice('wake-continue:'.length)
+          : undefined;
+      if (
+        result.state === 'failed' &&
+        result.reason === 'runtime_wake_interrupted' &&
+        !work.cancelRequested &&
+        !work.background &&
+        (continuedRunId ||
+          ((!work.trigger || work.trigger.kind === 'human') && humanMessage(trigger))) &&
+        !(await state.work({ conversationId: conversation.conversationId, unfinished: true })).some(
+          (item) => item.view.turnId !== turnId && !item.background,
+        )
+      ) {
+        const sourceRef = 'wake-continue:' + result.runId;
+        const message = await append(state, {
+          conversationId: conversation.conversationId,
+          role: 'system',
+          origin: 'platform',
+          sourceRef,
+          text: '系统暂停后，上一次执行已中断。请继续完成上一条用户请求。先核实已完成的步骤和工具操作，只执行剩余工作。',
+          displayText: '',
+        });
+        await enqueue(
+          state,
+          work.origin,
+          {
+            conversationId: conversation.conversationId,
+            clientMessageId: sourceRef,
+            trigger: { kind: 'platform', sourceId: 'hh.wake-continue', summary: '中断后自动继续' },
+          },
+          message,
+        );
+      }
       const spoken =
         (
           await state.messages({
@@ -528,7 +566,9 @@ export function createConversationService(deps: ConversationDependencies): Conve
             limit: 1,
           })
         ).length > 0;
-      const fallback = trigger.replyToRunId && !spoken ? resultText(result) : '';
+      const replyToRunId =
+        trigger.replyToRunId ?? (conversation.purpose !== 'history' ? continuedRunId : undefined);
+      const fallback = replyToRunId && !spoken ? resultText(result) : '';
       if (
         fallback &&
         deps.deliverReplyFallback &&
@@ -544,7 +584,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
             origin: {
               conversationId: conversation.conversationId,
               runId: result.runId,
-              replyToRunId: trigger.replyToRunId!,
+              replyToRunId: replyToRunId!,
               ...(work.trigger ? { trigger: work.trigger } : {}),
             },
           },
