@@ -27,3 +27,16 @@ test('all native desktop Swift sources use bilingual text for Chinese interface 
   }
   assert.deepEqual(misses, []);
 });
+
+test('the pet status menu and accessible button use the same named action', () => {
+  const language = readFileSync(resolve(native, 'DesktopLanguage.swift'), 'utf8');
+  const menu = readFileSync(resolve(native, 'DesktopCompanion.swift'), 'utf8');
+  const view = readFileSync(resolve(native, 'CompanionView.swift'), 'utf8');
+  assert.match(language, /openPetMessages.*"打开伙伴消息面板", "Open pet messages"/);
+  assert.match(
+    menu,
+    /withTitle: DesktopLanguage\.openPetMessages, action: #selector\(togglePanel\)/,
+  );
+  assert.match(view, /accessibilityLabel\(DesktopLanguage\.openPetMessages\)/);
+  assert.doesNotMatch(menu, /companion panel/i);
+});

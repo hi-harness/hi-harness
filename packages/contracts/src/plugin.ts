@@ -59,6 +59,7 @@ export interface DesktopDecisionContribution {
   providerId: string;
   label: string;
   description: string;
+  labels?: Readonly<Record<string, string>>;
   authentication: 'token' | 'account' | 'none';
   loginProviderId?: string;
   /** Older installations saved this preset using a different provider and model. */

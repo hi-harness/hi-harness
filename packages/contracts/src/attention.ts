@@ -13,6 +13,12 @@ export interface AttentionItem {
   runId?: string;
   approvalId?: string;
   sourceLabel: string;
+  /** Product-owned card copy. Absent for legacy payloads and plugin-provided copy. */
+  presentation?: {
+    source: 'main' | 'side' | 'goal';
+    conversationTitle?: string;
+    variant: 'approval' | 'failed' | 'reply' | 'result' | 'goal-update' | 'message';
+  };
   /** The visible reply to locate in the destination conversation. */
   messageId?: string;
   title: string;

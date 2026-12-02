@@ -129,6 +129,7 @@ const schema = z.strictObject({
           desktopDecision: z
             .strictObject({
               label: z.string().min(1).max(100),
+              labels: z.record(z.string(), z.string().min(1).max(100)).optional(),
               description: z.string().max(1000),
               authentication: z.enum(['token', 'account', 'none']),
               loginProviderId: id.optional(),

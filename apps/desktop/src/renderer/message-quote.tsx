@@ -1,6 +1,6 @@
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopBridge, installedWindows, windowsHost } from './desktop-bridge.js';
-import { t } from './locale.js';
+import { desktopLanguage, t } from './locale.js';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hh/contracts';
 import { Icon } from './components.js';
@@ -279,7 +279,9 @@ export function QuotableMessage({
           <time
             className="message-action-time"
             dateTime={message.createdAt}
-            title={new Date(message.createdAt).toLocaleString('zh-CN', { hourCycle: 'h23' })}
+            title={new Date(message.createdAt).toLocaleString(desktopLanguage(), {
+              hourCycle: 'h23',
+            })}
           >
             {messageTime(message.createdAt)}
           </time>

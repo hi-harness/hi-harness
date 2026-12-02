@@ -14,6 +14,7 @@ export const manifest = {
   id: 'feishu',
   kind: 'channel',
   name: '飞书',
+  localization: { defaultLocale: 'zh-CN', translations: { en: { name: 'Feishu' } } },
   version: '0.0.0',
   contractVersion: 1,
   implementation: 'experimental',

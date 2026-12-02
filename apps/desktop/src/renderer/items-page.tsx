@@ -1,7 +1,7 @@
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopIdentity } from './account-client.js';
 import { companionContextBridge } from './desktop-bridge.js';
-import { t } from './locale.js';
+import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useMemo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { GoalSummary, Task } from '@hh/contracts';
@@ -229,7 +229,8 @@ export function ItemsPage({
       try {
         const result = await client.setTaskState(item.taskId, state, item.revision);
         updated.set(item.taskId, result);
-        if (result.notificationWarnings?.length) notificationPending = true;
+        if (result.notificationUnconfirmed?.length || result.notificationWarnings?.length)
+          notificationPending = true;
       } catch {
         failed += 1;
       }
@@ -487,7 +488,7 @@ export function ItemsPage({
               {(selected.dueAt ?? selected.checkAt) && (
                 <span className="item-deadline">
                   {selected.dueAt ? t('desktop.items.due') : t('desktop.items.reminder')}{' '}
-                  {new Date(selected.dueAt ?? selected.checkAt!).toLocaleString('zh-CN', {
+                  {new Date(selected.dueAt ?? selected.checkAt!).toLocaleString(desktopLanguage(), {
                     month: '2-digit',
                     day: '2-digit',
                     hour: '2-digit',

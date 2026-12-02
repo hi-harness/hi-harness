@@ -82,7 +82,7 @@ internal sealed partial class InstalledRuntime : IDisposable
             "pet.title" => english ? "Desktop pet" : "桌宠",
             "startup.loading" => english ? "Starting…" : "启动中…",
             "diagnostics.export" => english ? "Export diagnostics" : "导出问题记录",
-            "pet.panelSettings" => english ? "Companion settings" : "伙伴设置",
+            "pet.panelSettings" => english ? "Pet settings" : "伙伴设置",
             "pet.closePanel" => english ? "Close panel" : "收起面板",
             "pet.empty" => english ? "No updates right now" : "暂时没有新动态",
             "pet.unavailable" => english ? "Updates unavailable" : "暂时无法获取动态",
@@ -91,7 +91,7 @@ internal sealed partial class InstalledRuntime : IDisposable
             "pet.action" => english ? "Needs attention" : "待处理",
             "pet.result" => english ? "Updates" : "新消息",
             "pet.viewMessages" => english ? "View messages" : "查看消息",
-            "pet.open" => english ? "Open main chat" : "打开主聊",
+            "pet.open" => english ? "Open Main Chat" : "打开主聊",
             "pet.openMainTitle" => english ? "Main Chat" : "主聊",
             "pet.chatWith" => english ? "Chat with {0}" : "和 {0} 聊聊",
             "pet.mute" => english ? "Mute for one hour" : "安静一小时",
@@ -101,6 +101,29 @@ internal sealed partial class InstalledRuntime : IDisposable
             "tray.hidePet" => english ? "Hide desktop pet" : "隐藏桌宠",
             "tray.showPet" => english ? "Show desktop pet" : "显示桌宠",
             _ => throw new ArgumentOutOfRangeException(nameof(key))
+        };
+    }
+
+    internal static (string Title, string? Summary) AttentionCopy(JsonElement item, string language)
+    {
+        var title = item.GetProperty("title").GetString()!;
+        var summary = item.GetProperty("summary").GetString();
+        if (!item.TryGetProperty("presentation", out var copy) || copy.ValueKind != JsonValueKind.Object ||
+            !copy.TryGetProperty("variant", out var variant)) return (title, summary);
+        return (language == "en", variant.GetString()) switch {
+            (true, "approval") => ("Approval required", "Review the request and decide whether to approve it."),
+            (true, "failed") => ("Run failed", "Open the conversation for details."),
+            (true, "reply") => ("Reply ready", summary),
+            (true, "result") => ("Result ready", summary),
+            (true, "goal-update") => ("Goal updated", summary),
+            (true, "message") => ("New message", summary),
+            (false, "approval") => ("需要你确认", "查看审批请求，然后决定是否允许。"),
+            (false, "failed") => ("这次处理没有完成", "打开会话查看失败原因。"),
+            (false, "reply") => ("回复已准备好", summary),
+            (false, "result") => ("结果已准备好", summary),
+            (false, "goal-update") => ("目标有新进展", summary),
+            (false, "message") => ("有新消息", summary),
+            _ => (title, summary)
         };
     }
 

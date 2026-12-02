@@ -128,7 +128,7 @@ import UserNotifications
         appItem.submenu = appMenu
         menu.addItem(appItem)
         if let window {
-            let companion = appMenu.addItem(withTitle: DesktopLanguage.text("桌面伙伴…", "Companion…"), action: #selector(showCompanion), keyEquivalent: "")
+            let companion = appMenu.addItem(withTitle: DesktopLanguage.text("桌面伙伴…", "Pet messages…"), action: #selector(showCompanion), keyEquivalent: "")
             companion.target = window
         }
         if let directory = logDirectory ?? window?.storageDirectory {
@@ -906,7 +906,7 @@ import UserNotifications
             try bytes.write(to: destination, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
             NSWorkspace.shared.activateFileViewerSelecting([destination])
-            return ["cancelled": false, "filename": destination.lastPathComponent, "warnings": archive["warnings"] as? [String] ?? []]
+            return ["cancelled": false, "filename": destination.lastPathComponent, "warnings": archive["warnings"] as? [String] ?? [], "warningCodes": archive["warningCodes"] ?? NSNull()]
         case "desktopUpdateStatus":
             return try updates?.status() ?? ["supported": false]
         case "desktopSetAutoDownload":

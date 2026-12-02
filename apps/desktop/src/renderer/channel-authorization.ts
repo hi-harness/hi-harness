@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ChannelConnectionView } from '@hh/contracts';
+import type { ChannelConnectionView, ChannelConnectResult } from '@hh/contracts';
 import { client } from './chat-client.js';
-import { t } from './locale.js';
+import { desktopLanguage, t } from './locale.js';
 import { openWindowsChannelAuthorization, windowsHost } from './desktop-bridge.js';
 import { nativeDesktop } from './native-channels.js';
 export function connectionFailure(error: unknown) {
@@ -9,10 +9,22 @@ export function connectionFailure(error: unknown) {
   if (code === 'insufficient_scope') return t('connection.scopeMissing');
   if (code === 'cli_install_failed') return t('settings.connections.installFailed');
   return code === 'unauthorized'
-    ? t('settings.connections.authorizationExpiredReconnectToContinue')
+    ? t('connection.authorizationRejected')
     : code === 'browser_unavailable'
       ? t('settings.connections.couldNotOpenAuthorizationSelect')
       : t('settings.connections.couldNotCompleteTheAction');
+}
+
+export function authorizationChoiceText(
+  selection: Extract<ChannelConnectResult, { status: 'choose' }>,
+) {
+  const locale = desktopLanguage();
+  const label = (entry: { label: string; labels?: Readonly<Record<string, string>> }) =>
+    entry.labels?.[locale]?.trim() || entry.label;
+  return {
+    label: label(selection),
+    choices: selection.choices.map((choice) => ({ id: choice.id, label: label(choice) })),
+  };
 }
 
 type ConnectionAttempt = {
@@ -84,7 +96,7 @@ export function useChannelAuthorization() {
       if (result.status === 'choose') {
         browser?.close();
         finish(attempt);
-        setSelection({ id: connection.connectionId, label: result.label, choices: result.choices });
+        setSelection({ id: connection.connectionId, ...authorizationChoiceText(result) });
         return;
       }
       if (result.status === 'connected') {

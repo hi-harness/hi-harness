@@ -6,6 +6,7 @@ import {
   type DiagnosticArchive,
   type DiagnosticRange,
   type DiagnosticUpload,
+  type DiagnosticWarningCode,
   type RequestContext,
 } from '@hh/contracts';
 import { createPrivateFile, readLocalFileChunks, withPrivateTempDirectory } from '@hh/fs';
@@ -74,22 +75,30 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
       } finally {
         await decisions.close();
       }
-      const warnings: string[] = [];
+      const warningCodes: DiagnosticWarningCode[] = [];
+      const legacyWarnings: Record<DiagnosticWarningCode, string> = {
+        runtime_logs_unavailable: '运行日志不可用，已导出判断和执行记录。',
+        runtime_logs_missing_timestamps: '部分日志缺少可定位的时间戳，未包含在所选时段内。',
+      };
       const channels = await options.channels?.(context);
       const path = join(directory, 'diagnostics.zip');
       const archive = await createArchive(path);
       let result;
-      async function* json(value: unknown) {
-        yield Buffer.from(JSON.stringify(value, null, 2) + '\n');
+      async function* json(value: () => unknown) {
+        yield Buffer.from(JSON.stringify(value(), null, 2) + '\n');
       }
       try {
-        archive.add('runtime.log', runtimeLog(options.logPath, selected, warnings));
+        archive.add('runtime.log', runtimeLog(options.logPath, selected, warningCodes));
         for (const name of ['decisions.jsonl', 'executions.jsonl'])
           await archive.add(name, readLocalFileChunks(join(directory, name)));
-        if (channels) await archive.add('channels.json', json(channels));
+        if (channels)
+          await archive.add(
+            'channels.json',
+            json(() => channels),
+          );
         await archive.add(
           'manifest.json',
-          json({
+          json(() => ({
             formatVersion: 1,
             exportedAt: new Date().toISOString(),
             range: selected,
@@ -97,7 +106,7 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
             currentBuild: options.build ?? null,
             currentDecisionProvider: options.decisionProvider ?? null,
             counts: { decisionRecords: counts.decisions, executionRecords: counts.executions },
-            warnings,
+            warnings: warningCodes.map((code) => legacyWarnings[code]),
             notes: [
               '判断与执行记录限定为当前账号和 Agent；运行日志来自本应用进程。',
               '按事件发生时间、判断和交付时间、执行与所选时段的重叠范围导出。',
@@ -105,7 +114,7 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
               '运行日志按时间戳近似定位，无时间戳的续行随前一条日志导出。',
               '包内包含所选记录中的消息、判断上下文和工具执行内容。',
             ],
-          }),
+          })),
         );
         result = await archive.finish();
       } finally {
@@ -115,7 +124,8 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
         path,
         filename,
         ...result,
-        warnings,
+        warnings: warningCodes.map((code) => legacyWarnings[code]),
+        warningCodes,
       });
     });
   }
@@ -150,6 +160,7 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
                 filename: file.filename,
                 bytes: file.bytes,
                 warnings: file.warnings,
+                warningCodes: file.warningCodes,
                 state: 'uploading',
               });
               return upload(context, job.id, file, (bytes) => {
@@ -182,6 +193,7 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
             filename: file.filename,
             bytes: file.bytes,
             warnings: file.warnings,
+            warningCodes: file.warningCodes,
             archiveBase64: Buffer.concat(chunks).toString('base64'),
           };
         });

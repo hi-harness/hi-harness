@@ -1,3 +1,4 @@
+import { referenceDisplayTitle } from './message-references.js';
 import { desktopLanguage, t } from './locale.js';
 import { useEffect, useRef, useState } from 'react';
 import type { SessionReferenceSource } from '@hh/contracts';
@@ -199,6 +200,7 @@ export function SessionReferenceLibrary({
                 </h3>
               )}
               {section.items.map((item) => {
+                const title = referenceDisplayTitle(item.title);
                 const checked = selected.some(
                   (value) => value.sourceId === item.source.id && value.id === item.id,
                 );
@@ -210,7 +212,7 @@ export function SessionReferenceLibrary({
                     <input
                       type="checkbox"
                       aria-label={t('desktop.referenceLibrary.quoteTitle', {
-                        title: String(item.title),
+                        title,
                       })}
                       checked={checked}
                       disabled={busy || (!checked && selected.length >= limit)}
@@ -219,7 +221,7 @@ export function SessionReferenceLibrary({
                     {item.source.iconUrl && (
                       <img className="chat-reference-icon" src={item.source.iconUrl} alt="" />
                     )}
-                    <span title={item.title}>{item.title}</span>
+                    <span title={title}>{title}</span>
                     {item.updatedAt && (
                       <time dateTime={item.updatedAt}>
                         {new Date(item.updatedAt).toLocaleDateString(desktopLanguage(), {

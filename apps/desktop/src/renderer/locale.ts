@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { desktopBridge, windowsRequest } from './desktop-bridge.js';
-import type { AgentView } from '@hh/contracts';
+import type { AgentView, ChannelConnectionView, ModelUsageGroup } from '@hh/contracts';
 import { en, zhCN, type MessageKey } from './locale-messages.js';
 import editionMessages from './default-edition-messages.js';
 
@@ -87,4 +87,32 @@ export function t(key: MessageKey, values: Readonly<Record<string, string | numb
 
 export function desktopAgentName(agent?: Pick<AgentView, 'name' | 'usesDefaultName'>): string {
   return !agent || agent.usesDefaultName ? t('agent.defaultName') : agent.name;
+}
+
+export function connectionAccountLabel(
+  item: Pick<ChannelConnectionView, 'pluginId' | 'account'>,
+  localDevice: boolean,
+) {
+  if (item.pluginId !== 'macos-notifications') return item.account;
+  if (localDevice) return t('settings.connections.thisMac');
+  return item.account ? t('settings.connections.sourceMac') : undefined;
+}
+
+export function modelUsageGroupTitle(
+  group: Pick<ModelUsageGroup, 'scenario' | 'sessionId' | 'title'>,
+) {
+  if (group.scenario === 'event_decision') return t('settings.modelUsage.eventDecision');
+  if (group.scenario === 'memory_graph' && group.sessionId === 'graph-generate')
+    return t('desktop.developerTools.memoryGraph');
+  if (group.scenario === 'memory_generation') {
+    switch (group.sessionId) {
+      case 'memory-recall':
+        return t('settings.modelUsage.memoryRecall');
+      case 'memory-embedding':
+        return t('settings.modelUsage.memoryEmbedding');
+      case 'memory-compress':
+        return t('settings.modelUsage.memoryGeneration');
+    }
+  }
+  return group.title;
 }

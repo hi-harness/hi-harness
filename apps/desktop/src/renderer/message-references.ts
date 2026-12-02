@@ -1,3 +1,4 @@
+import { t } from './locale.js';
 import type { ChatMessage, SessionReferenceSource } from '@hh/contracts';
 
 /** Strip only the reference footer written by the composer; preserve the user's message. */
@@ -20,4 +21,8 @@ export function messageReferences(
         ? message.text.slice(0, -footer.length - 1)
         : message.text;
   return { text, references };
+}
+
+export function referenceDisplayTitle(title: string) {
+  return title.trim() ? title : t('desktop.referenceChips.untitled');
 }

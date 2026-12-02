@@ -1,5 +1,5 @@
 import { OverlayPresence } from './overlay-presence.js';
-import { t } from './locale.js';
+import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import type { MemoryEntry, MemoryEntryCard, MemoryEntryInput } from '@hh/client-sdk';
@@ -630,7 +630,9 @@ function MemoryDetail({
                   <ul>
                     {entry.changes.map((change) => (
                       <li key={change.at}>
-                        <time dateTime={change.at}>{new Date(change.at).toLocaleString()}</time>
+                        <time dateTime={change.at}>
+                          {new Date(change.at).toLocaleString(desktopLanguage())}
+                        </time>
                         <strong>{change.previousTitle}</strong>
                         <p>{change.previousContent}</p>
                       </li>
@@ -652,7 +654,13 @@ function MemoryDetail({
                               {t('desktop.memory.sourceSession')}
                               {source.sourceConversation.title ?? source.sourceConversation.id}
                               {source.sourceConversation.kind &&
-                                `（${source.sourceConversation.kind === 'group' ? t('desktop.memory.group') : t('desktop.memory.direct')}）`}
+                                t('desktop.memory.sourceKind', {
+                                  kind: t(
+                                    source.sourceConversation.kind === 'group'
+                                      ? 'desktop.memory.group'
+                                      : 'desktop.memory.direct',
+                                  ),
+                                })}
                             </p>
                             <p className="memory-detail-meta">
                               {source.sourceConversation.app}

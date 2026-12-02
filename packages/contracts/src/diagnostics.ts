@@ -4,11 +4,14 @@ export interface DiagnosticRange {
   to: string;
 }
 
+export type DiagnosticWarningCode = 'runtime_logs_unavailable' | 'runtime_logs_missing_timestamps';
+
 export interface DiagnosticArchive {
   filename: string;
   archiveBase64: string;
   bytes: number;
   warnings: string[];
+  warningCodes?: DiagnosticWarningCode[];
 }
 
 /** Runtime-owned upload; no credentials, local paths or signed URLs reach the renderer. */
@@ -20,6 +23,7 @@ export interface DiagnosticUpload {
   bytes: number;
   uploadedBytes: number;
   warnings: string[];
+  warningCodes?: DiagnosticWarningCode[];
   objectKey?: string;
   error?: string;
 }

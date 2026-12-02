@@ -526,14 +526,14 @@ function ModelForm({
         />
       </label>
       <label className="settings-form-field">
-        API Key
+        {t('settings.decisionSettings.apiKey')}
         <input
           aria-label={t('settings.modelSettings.modelApiKey')}
           type="password"
           autoComplete="new-password"
           value={value?.hasApiKey && !editingKey ? '••••••••••••' : key}
           disabled={busy}
-          placeholder="API Key"
+          placeholder={t('settings.decisionSettings.apiKey')}
           onFocus={(e) => {
             if (value?.hasApiKey && !editingKey) e.target.select();
           }}
