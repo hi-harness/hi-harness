@@ -19,7 +19,9 @@ export function rememberIdentity(status: DesktopAccountStatus) {
   }
 }
 export function accountRequest(action: 'session'): Promise<DesktopAccountStatus>;
-export function accountRequest(action: 'providers'): Promise<{ items: AccountLoginProvider[] }>;
+export function accountRequest(
+  action: 'providers',
+): Promise<{ items: AccountLoginProvider[]; transferGuest?: string }>;
 export function accountRequest(
   action: 'updateProfile',
   input: { displayName: string } | { avatarDataUrl: string },
@@ -49,7 +51,10 @@ export async function accountRequest(
     | 'changePassword',
   input?: unknown,
 ): Promise<
-  DesktopAccountStatus | AccountSessionView | { ok: true } | { items: AccountLoginProvider[] }
+  | DesktopAccountStatus
+  | AccountSessionView
+  | { ok: true }
+  | { items: AccountLoginProvider[]; transferGuest?: string }
 > {
   const native = desktopBridge();
   if (native)

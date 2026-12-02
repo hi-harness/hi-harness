@@ -8659,3 +8659,26 @@ dialog > .result-toast-region {
   font-size: 16px;
   font-weight: 600;
 }
+
+.login-form .transfer-guest {
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 9px;
+  cursor: pointer;
+}
+.login-form .transfer-guest input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0;
+  padding: 0;
+  accent-color: var(--blue);
+}
+.login-form .transfer-guest input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+.transfer-guest small {
+  display: block;
+  margin-top: 4px;
+  color: var(--auth-muted);
+}

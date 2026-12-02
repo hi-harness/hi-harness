@@ -5,7 +5,13 @@ import { useState, type ReactNode } from 'react';
 
 export interface AccountSubmission {
   action: 'login' | 'register';
-  input: { username: string; password: string; displayName?: string; agentName?: string };
+  input: {
+    username: string;
+    password: string;
+    displayName?: string;
+    agentName?: string;
+    transferGuest?: string;
+  };
 }
 export type AccountLoginProvider = AccountLoginProviderView;
 
@@ -24,6 +30,7 @@ export const accountErrorText = (error: unknown) => {
   return (
     (
       {
+        local_data_conflict: t('settings.accountForm.transferConflict'),
         unauthenticated: t('settings.accountForm.emailOrPasswordIsIncorrect'),
         invalid_request: t('settings.accountForm.enterAValidEmailA'),
         conflict: t('settings.accountForm.thisAccountAlreadyExistsSign'),
@@ -40,6 +47,7 @@ export const accountErrorText = (error: unknown) => {
 
 /** Shared by installed onboarding and the signed-out desktop. */
 export function AccountForm({
+  transferGuest,
   initialMode = 'login',
   onSubmit,
   onBusyChange,
@@ -48,6 +56,7 @@ export function AccountForm({
   providers = [],
   onExternalLogin,
 }: {
+  transferGuest?: string | undefined;
   initialMode?: AccountSubmission['action'];
   onSubmit(value: AccountSubmission): Promise<void>;
   onBusyChange?(busy: boolean): void;
@@ -56,6 +65,7 @@ export function AccountForm({
   providers?: readonly AccountLoginProvider[];
   onExternalLogin?(providerId: string): Promise<void>;
 }) {
+  const [transfer, setTransfer] = useState(false);
   const [emailMode, setEmailMode] = useState(false);
   const [mode, setMode] = useState(initialMode);
   const [registrationEmail, setRegistrationEmail] = useState(
@@ -91,6 +101,7 @@ export function AccountForm({
             input: {
               username: username.trim(),
               password,
+              ...(transfer && transferGuest ? { transferGuest } : {}),
               ...(register ? { displayName: displayName.trim() } : {}),
               ...(register && customAgentName ? { agentName: customAgentName } : {}),
             },
@@ -167,6 +178,7 @@ export function AccountForm({
                 onClick={() => {
                   if (value === mode) return;
                   setMode(value);
+                  setTransfer(false);
                   setVisible(false);
                   setError('');
                   setPassword('');
@@ -206,6 +218,7 @@ export function AccountForm({
               disabled={busy}
               placeholder={register ? 'you@example.com' : undefined}
               onChange={(event) => {
+                setTransfer(false);
                 if (register) setRegistrationEmail(event.target.value);
                 else setLoginUsername(event.target.value);
               }}
@@ -272,6 +285,20 @@ export function AccountForm({
               />
             </label>
           )}
+          {transferGuest && (
+            <label className="transfer-guest">
+              <input
+                type="checkbox"
+                checked={transfer}
+                disabled={busy}
+                onChange={(event) => setTransfer(event.target.checked)}
+              />
+              <span>
+                {t('settings.accountForm.transferGuest')}
+                <small>{t('settings.accountForm.transferHelp')}</small>
+              </span>
+            </label>
+          )}
           <button className="pill primary auth-submit" type="submit" disabled={busy}>
             {busy ? (
               <LoadingLabel>{t('settings.accountForm.working')}</LoadingLabel>
@@ -297,15 +324,40 @@ export function AccountForm({
 }
 
 export function LocalNameForm({
+  transferGuest,
   submit,
+  submitEmail,
   onBusyChange,
 }: {
+  transferGuest?: string | undefined;
   submit: (name: string) => Promise<void>;
+  submitEmail: ((value: AccountSubmission) => Promise<void>) | undefined;
   onBusyChange?: (busy: boolean) => void;
 }) {
+  const [emailMode, setEmailMode] = useState(false);
   const [name, setName] = useState(() => t('settings.accountForm.defaultNickname'));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  if (emailMode && submitEmail)
+    return (
+      <AccountForm
+        transferGuest={transferGuest}
+        onSubmit={submitEmail}
+        onBusyChange={(value) => {
+          setBusy(value);
+          onBusyChange?.(value);
+        }}
+      >
+        <button
+          type="button"
+          className="auth-method-switch"
+          disabled={busy}
+          onClick={() => setEmailMode(false)}
+        >
+          {t('settings.accountForm.continueLocally')}
+        </button>
+      </AccountForm>
+    );
   return (
     <form
       className="account-form login-form"
@@ -344,6 +396,16 @@ export function LocalNameForm({
       <button className="pill primary auth-submit" disabled={busy || !name.trim()}>
         {t('settings.accountForm.next')}
       </button>
+      {submitEmail && (
+        <button
+          type="button"
+          className="auth-method-switch"
+          disabled={busy}
+          onClick={() => setEmailMode(true)}
+        >
+          {t('settings.accountForm.signInOrRegisterWith')}
+        </button>
+      )}
     </form>
   );
 }

@@ -22,9 +22,11 @@ export interface AccountAuthentication {
   }>;
   register(
     input: AccountCredentials,
+    guest?: AccountRequestContext['scope'],
   ): Promise<{ account: AccountView; token: string; expiresAt: string }>;
   login(
     input: AccountCredentials,
+    guest?: AccountRequestContext['scope'],
   ): Promise<{ account: AccountView; token: string; expiresAt: string }>;
   authenticate(token: string): Promise<AccountRequestContext>;
   logout(token: string): Promise<void>;
