@@ -727,13 +727,13 @@ body:has(.setup-fixed-shell) {
   text-align: center;
 }
 .setup-complete-pet {
-  /* Greet frames occupy y=43..172 inside a 200px transparent canvas. */
+  /* Keep the full sprite canvas; transparent padding must not clip the greeting. */
   width: 180px;
   height: 124px;
   position: relative;
-  overflow: hidden;
+  overflow: visible;
 }
-.setup-complete-pet > * {
+.setup-complete-pet > .pet-sprite {
   position: absolute;
   top: -35px;
   left: 6px;
