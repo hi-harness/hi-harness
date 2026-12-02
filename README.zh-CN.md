@@ -19,7 +19,7 @@
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="给 hi harness 发邮件" width="85" height="28"></a>
 </p>
 
-<p align="center"><img src="docs/assets/readme/hero-zh.webp" width="900" alt="Codex、Pi、OpenClaw 和 OpenCode 接入 hi harness，让小嗨可以主动处理、持续跟进、记住上下文，并选择何时提醒你。"></p>
+<p align="center"><img src="docs/assets/readme/hero-zh.webp" width="900" alt="让你熟悉的 Harness 成为主动工作的个人助手。"></p>
 
 <p align="center"><a href="https://hi-harness.xiaohongshu.com/?page=zh%2Fdemo%2Findex.html">体验互动演示 →</a></p>
 

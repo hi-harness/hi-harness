@@ -19,7 +19,7 @@
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="Email hi harness" width="85" height="28"></a>
 </p>
 
-<p align="center"><img src="docs/assets/readme/hero-en.webp" width="900" alt="Codex, Pi, OpenClaw and OpenCode connect to hi harness. Four capabilities help your assistant work beyond a single conversation."></p>
+<p align="center"><img src="docs/assets/readme/hero-en.webp" width="900" alt="Turn the Harness you already use into a proactive personal assistant."></p>
 
 <p align="center"><a href="https://hi-harness.xiaohongshu.com/?page=demo%2Findex.html">Try the interactive demo →</a></p>
 
