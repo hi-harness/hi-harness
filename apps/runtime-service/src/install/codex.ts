@@ -1,7 +1,7 @@
 import type { CodexLoginStatus } from '@hh/contracts';
 import { execFile } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import {
@@ -323,18 +323,29 @@ export async function isUsableCodex(
   );
 }
 
+export async function managedCodexEntries(directory: string, resources?: string) {
+  const entries: { version: string; command: string }[] = [];
+  for (const root of [join(directory, 'codex-cli'), join(directory, 'HH Helper', 'codex-cli')]) {
+    for (const version of await listDirectories(root)) {
+      if (stableVersion.test(version))
+        entries.push({ version, command: join(root, version, 'bin', binaryName) });
+    }
+  }
+  if (resources) {
+    const root = join(resources, 'codex-cli');
+    const version = await packagedCodexVersion(root);
+    if (version) entries.push({ version, command: join(root, 'bin', binaryName) });
+  }
+  return entries.sort((a, b) => b.version.localeCompare(a.version, 'en', { numeric: true }));
+}
+
 async function localCodexForRepair(
   directory: string,
   codexPath: string,
   candidates: string[],
   timeout = probeTimeout,
 ) {
-  const versions = (await listDirectories(join(directory, 'codex-cli')))
-    .filter((version) => stableVersion.test(version))
-    .sort((left, right) => right.localeCompare(left, 'en', { numeric: true }));
-  const managed = versions.map((version) =>
-    join(codexDirectory(directory, version), 'bin', binaryName),
-  );
+  const managed = (await managedCodexEntries(directory)).map((entry) => entry.command);
   for (const path of new Set([codexPath, ...managed, ...candidates])) {
     if (isAbsolute(path) && (await isUsableCodex(path, undefined, timeout))) return path;
   }
@@ -362,12 +373,6 @@ const distributionSchema = z.strictObject({
     .optional(),
 });
 
-const helperCodexRoot = (directory: string) => join(directory, 'HH Helper', 'codex-cli');
-function insideCodexRoot(root: string, command: string): boolean {
-  if (!command) return false;
-  const child = relative(root, command);
-  return child !== '' && !isAbsolute(child) && child.split(sep)[0] !== '..';
-}
 const codexPackageSchema = z.object({
   version: z.string().regex(stableVersion),
   target: z.literal(packageTarget),
@@ -580,193 +585,115 @@ async function installRelease(
   return command;
 }
 
-/** Persist the bundled payload before selecting it, and reuse it in an App without a payload. */
-async function bundledCodex(
-  directory: string,
-  resources: string,
-  settings: { codexPath: string; chosenCodexPath?: string | undefined },
-  onProgress?: (progress: CodexUpdateProgress) => void,
-) {
+async function distributionPolicy(resources: string) {
   const text = await readLocalConfigText(join(resources, 'codex-distribution.json'), {
     optional: true,
     maxBytes: 4096,
   });
-  const distribution = text === undefined ? undefined : distributionSchema.parse(JSON.parse(text));
-  const bundled = distribution?.mode === 'bundled';
-  if (distribution && !bundled) return undefined;
-  const helperRoot = helperCodexRoot(directory);
-  const source = join(resources, 'codex-cli');
-  const roots = [helperRoot, ...(bundled ? [join(directory, 'codex-cli')] : [])];
-  const versions = (
-    await Promise.all(
-      roots.map(async (root) =>
-        (await listDirectories(root))
-          .filter((version) => stableVersion.test(version))
-          .map((version) => ({ root: join(root, version), version })),
-      ),
-    )
-  ).flat();
-  if (!bundled && !versions.length) return undefined;
-  const managedPath = [source, helperRoot, join(directory, 'codex-cli')].some((root) =>
-    insideCodexRoot(root, settings.codexPath),
-  );
-  if (settings.codexPath && !managedPath && settings.chosenCodexPath === settings.codexPath)
-    return settings.codexPath;
-  if (
-    !bundled &&
-    settings.codexPath &&
-    !insideCodexRoot(helperRoot, settings.codexPath) &&
-    (await isLocalExecutableFile(settings.codexPath))
-  )
-    return settings.codexPath;
-
-  versions.sort((left, right) =>
-    right.version.localeCompare(left.version, 'en', { numeric: true }),
-  );
-  const selected = versions.find(
-    ({ root }) => relative(join(root, 'bin', binaryName), settings.codexPath) === '',
-  );
-  let current: (typeof versions)[number] | undefined;
-  for (const candidate of new Set(selected ? [selected, ...versions] : versions)) {
-    if (insideCodexRoot(source, settings.codexPath) && !insideCodexRoot(helperRoot, candidate.root))
-      continue;
-    if ((await packagedCodexVersion(candidate.root)) !== candidate.version) continue;
-    current = candidate;
-    break;
-  }
-
-  let command = current && join(current.root, 'bin', binaryName);
-  if (
-    bundled &&
-    (!current || !distribution.version || needsUpdate(current.version, distribution.version))
-  ) {
-    try {
-      const version = await packagedCodexVersion(source);
-      if (!version || (distribution.version && distribution.version !== version))
-        throw new Error('desktop_codex_repair_required');
-      if (!current || needsUpdate(current.version, version)) {
-        onProgress?.({ phase: 'installing' });
-        const target = join(helperRoot, version);
-        await installPrivateDirectory(target, async (stage) => {
-          await copyInstallPayload(source, stage);
-          if (
-            (await packagedCodexVersion(stage)) !== version ||
-            (current &&
-              !(await isUsableCodex(join(stage, 'bin', binaryName), version, installProbeTimeout)))
-          )
-            throw new Error('desktop_codex_repair_required');
-        });
-        command = join(target, 'bin', binaryName);
-      }
-    } catch (error) {
-      if (!command) throw error;
-      console.error(
-        'desktop_codex_bundled_upgrade_failed',
-        error instanceof Error ? error.name : 'Unknown',
-      );
-    }
-  }
-  if (!command) return undefined;
-  return command;
+  return text === undefined ? undefined : distributionSchema.parse(JSON.parse(text));
 }
 
-/** Only the distribution launcher enables this opt-in package distribution. */
+export async function provisionBundledCodex(directory: string, resources: string) {
+  const policy = await distributionPolicy(resources);
+  if (policy?.mode !== 'bundled') return;
+  const source = join(resources, 'codex-cli');
+  const version = await packagedCodexVersion(source);
+  if (!version || (policy.version && version !== policy.version))
+    throw new Error('codex_bundle_version_mismatch');
+  const target = codexDirectory(directory, version);
+  for (const installed of await managedCodexEntries(directory)) {
+    if (needsUpdate(installed.version, version)) break;
+    if (await isUsableCodex(installed.command, installed.version)) return;
+  }
+  await installPrivateDirectory(target, async (stage) => {
+    await copyInstallPayload(source, stage);
+    if (!(await isUsableCodex(join(stage, 'bin', binaryName), version, installProbeTimeout)))
+      throw new Error('codex_bundle_probe_failed');
+  });
+}
+
+/** The executing Runtime has already checked local and preinstalled entries. */
 export async function distributionCodex(
   directory: string,
   resources: string,
-  settings: { codexPath: string; chosenCodexPath?: string | undefined },
-  localCandidates: string[],
   onProgress?: (progress: CodexUpdateProgress) => void,
 ) {
-  const text = await readLocalConfigText(join(resources, 'codex-distribution.json'), {
-    optional: true,
-    maxBytes: 4096,
-  });
-  if (text === undefined) return (await bundledCodex(directory, resources, settings)) ?? null;
-  const distribution = distributionSchema.parse(JSON.parse(text));
-  if (distribution.mode === 'bundled')
-    return bundledCodex(directory, resources, settings, onProgress);
-  let command = await localCodexForRepair(
-    directory,
-    settings.codexPath,
-    localCandidates,
-    installProbeTimeout,
-  );
-  if (!command) {
-    if (!supported) throw new Error('desktop_codex_update_unsupported');
-    let failure: Error = new Error('desktop_codex_release_unavailable');
-    const urls = distribution.downloadURL
-      ? [distribution.downloadURL, ...(distribution.fallbackURLs ?? [])]
-      : [];
-    for (const url of urls) {
+  const distribution = await distributionPolicy(resources);
+  if (distribution?.mode !== 'download') return null;
+  let command: string | undefined;
+  if (!supported) throw new Error('desktop_codex_update_unsupported');
+  let failure: Error = new Error('desktop_codex_release_unavailable');
+  const urls = distribution.downloadURL
+    ? [distribution.downloadURL, ...(distribution.fallbackURLs ?? [])]
+    : [];
+  for (const url of urls) {
+    onProgress?.({ phase: 'checking' });
+    try {
+      const sha256 =
+        distribution.sha256 ??
+        (await distributionChecksum(
+          distribution.shaURL ?? url + '.sha',
+          Boolean(distribution.shaURL),
+        ));
+      command = await withPrivateTempDirectory(async (scratch) => {
+        const archive = join(scratch, 'codex.tar.gz');
+        const total = await downloadSize(
+          { source: 'openai', version: distribution.version ?? '0.0.0', sha256: sha256 ?? '' },
+          url,
+        );
+        await transferArchive(url, archive, total, onProgress);
+        onProgress?.({ phase: 'verifying' });
+        if ((await localFileSize(archive)) !== total)
+          throw new CodexReleaseInstallError('desktop_codex_update_integrity');
+        const digest = await hashLocalFile(archive, 'sha256', 'hex');
+        if (sha256 && sha256 !== digest)
+          throw new CodexReleaseInstallError('desktop_codex_update_integrity');
+        const manifest = z
+          .object({
+            version: z.string().regex(stableVersion),
+            target: z.literal(packageTarget),
+          })
+          .parse(
+            JSON.parse(
+              (
+                await exec(systemTool('tar'), ['-xOf', archive, 'codex-package.json'], {
+                  timeout: 30_000,
+                  windowsHide: true,
+                })
+              ).stdout,
+            ),
+          );
+        if (distribution.version && manifest.version !== distribution.version)
+          throw new CodexReleaseInstallError('desktop_codex_update_version_mismatch');
+        return installRelease(
+          directory,
+          { source: 'openai', version: manifest.version, size: total, sha256: digest },
+          onProgress,
+          url,
+          archive,
+        );
+      });
+      break;
+    } catch (error) {
+      if (!(error instanceof CodexReleaseInstallError)) throw error;
+      if (error.message !== 'desktop_codex_download_failed' && url === urls.at(-1)) throw error;
+      failure = error;
+    }
+  }
+  if (!command)
+    for (const source of sources) {
       onProgress?.({ phase: 'checking' });
+      const release = await fetchRelease(directory, source, distribution.version);
+      if (!release) continue;
       try {
-        const sha256 =
-          distribution.sha256 ??
-          (await distributionChecksum(
-            distribution.shaURL ?? url + '.sha',
-            Boolean(distribution.shaURL),
-          ));
-        command = await withPrivateTempDirectory(async (scratch) => {
-          const archive = join(scratch, 'codex.tar.gz');
-          const total = await downloadSize(
-            { source: 'openai', version: distribution.version ?? '0.0.0', sha256: sha256 ?? '' },
-            url,
-          );
-          await transferArchive(url, archive, total, onProgress);
-          onProgress?.({ phase: 'verifying' });
-          if ((await localFileSize(archive)) !== total)
-            throw new CodexReleaseInstallError('desktop_codex_update_integrity');
-          const digest = await hashLocalFile(archive, 'sha256', 'hex');
-          if (sha256 && sha256 !== digest)
-            throw new CodexReleaseInstallError('desktop_codex_update_integrity');
-          const manifest = z
-            .object({
-              version: z.string().regex(stableVersion),
-              target: z.literal(packageTarget),
-            })
-            .parse(
-              JSON.parse(
-                (
-                  await exec(systemTool('tar'), ['-xOf', archive, 'codex-package.json'], {
-                    timeout: 30_000,
-                    windowsHide: true,
-                  })
-                ).stdout,
-              ),
-            );
-          if (distribution.version && manifest.version !== distribution.version)
-            throw new CodexReleaseInstallError('desktop_codex_update_version_mismatch');
-          return installRelease(
-            directory,
-            { source: 'openai', version: manifest.version, size: total, sha256: digest },
-            onProgress,
-            url,
-            archive,
-          );
-        });
+        command = await installRelease(directory, release, onProgress);
         break;
       } catch (error) {
         if (!(error instanceof CodexReleaseInstallError)) throw error;
-        if (error.message !== 'desktop_codex_download_failed' && url === urls.at(-1)) throw error;
         failure = error;
       }
     }
-    if (!command)
-      for (const source of sources) {
-        onProgress?.({ phase: 'checking' });
-        const release = await fetchRelease(directory, source, distribution.version);
-        if (!release) continue;
-        try {
-          command = await installRelease(directory, release, onProgress);
-          break;
-        } catch (error) {
-          if (!(error instanceof CodexReleaseInstallError)) throw error;
-          failure = error;
-        }
-      }
-    if (!command) throw failure;
-  }
+  if (!command) throw failure;
   return command;
 }
 

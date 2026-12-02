@@ -11,11 +11,10 @@ import {
   installPrivateDirectory,
   isLocalExecutableFile,
   isLocalRegularFile,
-  listDirectories,
 } from '@hh/fs';
 import { selectedHarnesses } from '@hh/harness-adapter';
 import {
-  packagedCodexVersion,
+  managedCodexEntries,
   releaseForStatus,
   codexLoginStatus,
   needsUpdate,
@@ -188,20 +187,11 @@ export function createHarnessInstallations(directory: string, resources: string)
       const preference = JSON.parse(
         (await readLocalConfigText(selectionFile, { optional: true })) ?? 'null',
       );
-      for (const candidate of [preference, saved.chosenCodexPath, saved.codexPath])
+      for (const candidate of [preference, saved.chosenCodexPath])
         if (typeof candidate === 'string' && isAbsolute(candidate)) yield direct(candidate);
-      for (const installRoot of [
-        join(directory, 'codex-cli'),
-        join(directory, 'HH Helper', 'codex-cli'),
-      ]) {
-        for (const version of (await listDirectories(installRoot))
-          .filter((v) => /^\d+\.\d+\.\d+$/.test(v))
-          .sort((a, b) => b.localeCompare(a, 'en', { numeric: true })))
-          yield direct(join(installRoot, version, 'bin', windows ? 'codex.exe' : 'codex'));
-      }
-      const bundled = join(resources, 'codex-cli');
-      if (await packagedCodexVersion(bundled))
-        yield direct(join(bundled, 'bin', windows ? 'codex.exe' : 'codex'));
+      for (const entry of await managedCodexEntries(directory, resources))
+        yield direct(entry.command);
+      if (saved.codexPath && isAbsolute(saved.codexPath)) yield direct(saved.codexPath);
     } else {
       yield managedEntry(kind, root(kind));
       const legacy = join(directory, 'harnesses/tools');
@@ -274,7 +264,7 @@ export function createHarnessInstallations(directory: string, resources: string)
     const current = await discover(kind);
     if (current) return current;
     if (kind === 'codex') {
-      const command = await distributionCodex(directory, resources, { codexPath: '' }, []);
+      const command = await distributionCodex(directory, resources);
       if (!command) {
         if (!supported) throw new Error('harness_install_unsupported');
         await selectCodexRelease(directory, null);

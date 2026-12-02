@@ -3,6 +3,7 @@ import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { configureLogging, createLogger } from '@hh/observability';
+import { provisionBundledCodex } from './install/codex.js';
 import { createHarnessInstallations } from './install/harness-tools.js';
 import { startRuntimeService } from './bootstrap/application.js';
 import { readConfigurationFile, resolveConfiguration } from './bootstrap/config.js';
@@ -168,6 +169,9 @@ async function main(
         await writePrivateTextFile(path, JSON.stringify({ profiles: [] }) + '\n');
       config.runtimeConfigPath = path;
     }
+    await provisionBundledCodex(directory, resources).catch(() =>
+      log.warn('runtime.codex_bundle_unavailable'),
+    );
     const installations = createHarnessInstallations(directory, resources);
     harnesses = createManagedHarnesses(directory, resources, installations);
     monitoring = supervised ? startRuntimeMonitoring() : undefined;
