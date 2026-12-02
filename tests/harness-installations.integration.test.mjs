@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import {
   createHarnessInstallations,
   probeHarness,
+  probeHarnessVersion,
 } from '../apps/runtime-service/dist/install/harness-tools.js';
 import { provisionBundledCodex } from '../apps/runtime-service/dist/install/codex.js';
 import { piCli } from './fixtures/pi-cli.mjs';
@@ -17,6 +18,21 @@ async function temporary(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('environment probe runs only --version without starting an RPC peer', async (t) => {
+  const dir = await temporary(t);
+  const binary = join(dir, cliName('pi'));
+  const trace = join(dir, 'args.json');
+  await writeFile(
+    binary,
+    await cliFixture(
+      `require('node:fs').writeFileSync(${JSON.stringify(trace)}, JSON.stringify(process.argv.slice(2))); console.log('1.5.2');`,
+    ),
+    { mode: 0o700 },
+  );
+  assert.equal(await probeHarnessVersion({ command: binary, args: [] }), '1.5.2');
+  assert.deepEqual(JSON.parse(await readFile(trace, 'utf8')), ['--version']);
+});
 
 test('Pi discovery requires the packaged Extension and RPC peer to select a model', async (t) => {
   const dir = await temporary(t);

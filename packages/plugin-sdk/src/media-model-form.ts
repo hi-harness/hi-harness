@@ -206,6 +206,10 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
           refresh();
         }
       };
+      const selects = [
+        ctx.mountSelect?.(provider, providerLabel),
+        ctx.mountSelect?.(model, t.select),
+      ];
       function refresh() {
         // Explicit display keeps the host's grid field style from overriding hidden.
         const builtin = builtinChoice?.checked === true;
@@ -229,6 +233,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
           clear.disabled =
             busy;
         url.disabled = builtin || busy || provider.value !== 'custom';
+        selects.forEach((select) => select?.update());
         submit.textContent =
           builtin || verified
             ? t.save
@@ -278,6 +283,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       };
       modal.onclose = () => {
         key.value = '';
+        selects.forEach((select) => select?.unmount());
         modal.remove();
         if (dialog === modal) dialog = undefined;
         edit.focus();

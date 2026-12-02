@@ -1,4 +1,5 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react';
+import { OverlayClosingContext } from './overlay-presence.js';
+import { useContext, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { IconButton } from './components.js';
 import { t } from './locale.js';
@@ -9,6 +10,7 @@ export function SettingsFormDialog({
   children,
   className,
   leadingAction,
+  headerActions,
   onClose,
   onSubmit,
   submitLabel,
@@ -18,6 +20,7 @@ export function SettingsFormDialog({
   title: string;
   children: ReactNode;
   className?: string;
+  headerActions?: ReactNode;
   onClose(): void;
 } & (
   | {
@@ -35,6 +38,8 @@ export function SettingsFormDialog({
       leadingAction?: never;
     }
 )) {
+  const closing = useContext(OverlayClosingContext);
+  const Layout = onSubmit ? 'form' : 'div';
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   useLayoutEffect(() => {
@@ -58,6 +63,8 @@ export function SettingsFormDialog({
   return createPortal(
     <dialog
       ref={dialog}
+      data-overlay-closing={closing ? '' : undefined}
+      inert={closing}
       className={['settings-form-dialog', className].filter(Boolean).join(' ')}
       aria-labelledby={titleId}
       onKeyDown={(event) => {
@@ -72,17 +79,25 @@ export function SettingsFormDialog({
         if (event.target === event.currentTarget && !busy) onClose();
       }}
     >
-      <form
+      <Layout
+        className="settings-form-layout"
         onSubmit={(event) => {
           event.preventDefault();
           event.stopPropagation();
-          if (onSubmit && !busy && !submitDisabled) void onSubmit(event.currentTarget);
+          if (
+            onSubmit &&
+            !busy &&
+            !submitDisabled &&
+            event.currentTarget instanceof HTMLFormElement
+          )
+            void onSubmit(event.currentTarget);
         }}
       >
         <header className="settings-form-heading">
           <h2 id={titleId} tabIndex={-1}>
             {title}
           </h2>
+          {headerActions}
           <IconButton
             icon="close"
             label={t('settings.form.close')}
@@ -102,7 +117,7 @@ export function SettingsFormDialog({
             </button>
           </footer>
         )}
-      </form>
+      </Layout>
     </dialog>,
     document.body,
   );

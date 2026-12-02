@@ -250,7 +250,7 @@ export async function runtimeMemoryConfiguration(
     }
   }
 
-  function startDownload() {
+  function startDownload(activate = true) {
     const controller = new AbortController();
     downloading = controller;
     download = { state: 'downloading', bytes: 0 };
@@ -263,7 +263,7 @@ export async function runtimeMemoryConfiguration(
         await probe(resolve({ mode: 'local' }, true));
         controller.signal.throwIfAborted();
         await saveVerified({ mode: 'local' });
-        automaticActivation = restartRequired && !!onLocalActivation;
+        automaticActivation = activate && restartRequired && !!onLocalActivation;
         localReady = true;
         download = undefined;
         if (automaticActivation) onLocalActivation?.();
@@ -292,7 +292,7 @@ export async function runtimeMemoryConfiguration(
 
   return {
     ...resolved,
-    async startInitialDownload() {
+    async startInitialDownload({ activate = true } = {}) {
       if (
         active === 'disabled' ||
         active === 'local' ||
@@ -303,7 +303,7 @@ export async function runtimeMemoryConfiguration(
         automaticActivation
       )
         return false;
-      return startDownload();
+      return startDownload(activate);
     },
     localActivationStatus: () =>
       !automaticActivation || requested ? 'superseded' : saving ? 'saving' : 'ready',

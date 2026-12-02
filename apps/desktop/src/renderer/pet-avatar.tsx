@@ -97,12 +97,14 @@ export function PetAvatar({
   action = 'idle',
   greeting = 0,
   eventKey,
+  continuityKey,
   onReadyChange,
 }: {
   className?: string;
   action?: PetAction;
   greeting?: number;
   eventKey?: string | undefined;
+  continuityKey?: string | undefined;
   onReadyChange?(ready: boolean): void;
 }) {
   const identity = desktopIdentity();
@@ -144,6 +146,7 @@ export function PetAvatar({
               item={appearance.item}
               source={appearance.source}
               eventKey={eventKey}
+              continuityKey={continuityKey}
               action={action}
               greeting={greeting}
               onLoad={() => {
@@ -174,4 +177,10 @@ export function chatPetAction(status: string | undefined): PetAction {
   if (status === 'awaiting_approval' || status === 'queued') return 'waiting';
   if (status === 'running' || status === 'starting') return 'working';
   return 'idle';
+}
+
+// The completion greeting uses the bundled onboarding pet without fetching account state.
+export function SetupGreetingPet() {
+  const { item, source } = bundledPet();
+  return <PetSprite item={item} source={source} action="greet" eventKey="setup-complete" />;
 }

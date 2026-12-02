@@ -1999,6 +1999,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             if (status) return status;
             if (desktopMain === 'selection') return { ...p, availability: 'unavailable' as const };
           }
+          // Choosing a configured Agent must not acquire a runtime connection.
+          // Execution readiness is checked when the Agent is actually used.
+          if (desktopMain === 'selection') return { ...p, availability: 'ready' as const };
           try {
             return {
               ...p,

@@ -10,7 +10,7 @@ dialog.settings-form-dialog {
   box-shadow: 0 16px 56px rgb(0 0 0 / 16%);
   overflow: hidden;
 }
-.settings-form-dialog > form {
+.settings-form-dialog > .settings-form-layout {
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - 44px);
@@ -157,4 +157,108 @@ dialog.settings-form-dialog {
 .settings-form-dialog .settings-key-link:hover,
 .settings-form-dialog .settings-key-link:focus-visible {
   text-decoration: underline;
+}
+
+.settings-form-body .ui-select-field > span:empty {
+  display: none;
+}
+.settings-form-body input[type='radio'],
+.settings-form-body input[type='checkbox'] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  width: 16px;
+  height: 16px;
+  margin: 0 8px 0 0;
+  border: 1.5px solid var(--request-border);
+  border-radius: 50%;
+  background: var(--white);
+  vertical-align: -3px;
+  cursor: pointer;
+}
+.settings-form-body input[type='checkbox'] {
+  border-radius: 4px;
+}
+.settings-form-body input:is([type='radio'], [type='checkbox']):checked {
+  border-color: var(--blue);
+  background: var(--blue);
+}
+.settings-form-body input[type='radio']:checked::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: white;
+}
+.settings-form-body input[type='checkbox']:checked::after {
+  content: '';
+  width: 7px;
+  height: 4px;
+  border: solid white;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+.settings-form-body input:is([type='radio'], [type='checkbox']):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.settings-form-dialog input:is([type='radio'], [type='checkbox']):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--blue) 35%, transparent);
+  outline-offset: 3px;
+}
+.settings-form-body [role='radiogroup'] label {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  font-weight: 400;
+}
+.settings-form-body [role='radiogroup'] small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+/* Connector configuration uses the same modal frame as model configuration. */
+dialog.settings-form-dialog.connector-dialog {
+  inset: 0;
+  margin: auto;
+  height: fit-content;
+  max-height: calc(100dvh - 40px);
+}
+dialog.settings-form-dialog.connector-dialog.connector-market {
+  width: min(720px, calc(100vw - 48px));
+}
+.connector-dialog .settings-form-body > .detail-panel {
+  width: auto;
+  height: auto;
+  max-height: none;
+  padding: 0;
+  overflow: visible;
+}
+.connector-dialog .channel-detail-scroll {
+  overflow: visible;
+}
+
+.content-fade {
+  position: relative;
+  min-width: 0;
+}
+dialog.settings-form-dialog.connector-market {
+  height: min(680px, calc(100dvh - 40px));
+}
+.connector-market > .settings-form-layout {
+  height: 100%;
+}
+
+/* Search fields already have a styled container; do not draw a second input box. */
+.settings-form-dialog .market-search input,
+.settings-form-dialog .market-categories input {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
 }

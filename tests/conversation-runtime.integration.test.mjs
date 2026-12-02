@@ -132,6 +132,30 @@ function fakeRuntimes({ approvals = false, unknown = false, wakeFailure = false 
   return runtimes;
 }
 
+test('onboarding selection lists every Agent without acquiring runtime capabilities', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const kinds = ['codex', 'pi', 'openclaw', 'opencode', 'claude-code'];
+  runtimes.list = () => kinds.map((kind) => ({ profileId: kind, kind, hostId: 'local' }));
+  let starts = 0;
+  runtimes.acquire = runtimes.capabilities = async () => {
+    starts++;
+    throw Error('must not start');
+  };
+  const bundle = createRuntimeConversationService({ storage, runtimes, runtimeProfileId: 'codex' });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  for (const kind of kinds) {
+    const rows = await bundle.chat.profiles(owner, kind, 'selection');
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].kind, kind);
+    assert.equal(rows[0].capabilities, undefined);
+  }
+  assert.equal(starts, 0);
+});
+
 test('Pi can be selected when default model discovery is temporarily unavailable', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();
