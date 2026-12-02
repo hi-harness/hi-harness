@@ -323,7 +323,6 @@ async function startWithProvider(
     ...config.storage,
     databasePath: config.databasePath,
     exclusive: true,
-    deferEventQueueIndexes: dependencies.deferEventQueueIndexes ?? false,
   });
   const configuredGuest =
     !dependencies.authenticate &&
@@ -338,41 +337,6 @@ async function startWithProvider(
     return { ...account, accountId: await storage.accounts.currentGuestId(account.tenantId) };
   }
   const activeLocalAccounts = () => Promise.all(config.accounts.map(activeLocalAccount));
-  let storageUpgradePending = !storage.eventQueueIndexesReady;
-  const deferredAgents = new Map<string, RequestContext>();
-  let resumingStorageUpgrade: Promise<void> | undefined;
-  const storageUpgrade = {
-    eventQueueIndexesReady: () => storage.eventQueueIndexesReady,
-    storageResumePending: () =>
-      storageUpgradePending || resumingStorageUpgrade !== undefined || deferredAgents.size > 0,
-    ensureEventQueueIndexes: (
-      onProgress?: (
-        progress: import('@hh/contracts').ConversationStorageProgress,
-      ) => void | Promise<void>,
-    ) =>
-      storage.ensureEventQueueIndexes((completed, total) =>
-        onProgress?.({ phase: 'indexes', kind: 'events', completed, total }),
-      ),
-    resumeAfterStorageUpgrade() {
-      if (resumingStorageUpgrade) return resumingStorageUpgrade;
-      storageUpgradePending = false;
-      resumingStorageUpgrade = (async () => {
-        const failures: unknown[] = [];
-        for (const [key, context] of deferredAgents) {
-          try {
-            await resumeAgent(context, true);
-            deferredAgents.delete(key);
-          } catch (error) {
-            failures.push(error);
-          }
-        }
-        if (failures.length) throw new AggregateError(failures, 'storage_upgrade_resume_failed');
-      })().finally(() => {
-        resumingStorageUpgrade = undefined;
-      });
-      return resumingStorageUpgrade;
-    },
-  };
   const goalTasks = createGoalTaskService(storage);
   startupPhase(dependencies, 'storage');
   const agents = createAgentDirectory(storage, provider);
@@ -583,8 +547,6 @@ async function startWithProvider(
     usage: attachModelUsageSqlite(storage),
   });
   const canStartBackground = async (context: RequestContext): Promise<BackgroundAdmission> => {
-    if (storageUpgradePending || deferredAgents.has(dataScopeKey(context.scope)))
-      return { allowed: false, reason: 'storage_upgrade_pending' };
     try {
       return await backgroundBudget.checkAdmission(context);
     } catch {
@@ -951,7 +913,6 @@ async function startWithProvider(
           models: config.models,
           modelSettings,
           modelUsage,
-          ...(dependencies.deferEventQueueIndexes ? storageUpgrade : {}),
           canStartBackground,
           ...(dependencies.reviewModelPriority
             ? { reviewModelPriority: dependencies.reviewModelPriority }
@@ -994,7 +955,6 @@ async function startWithProvider(
     nativeRuntime?.queue ??
     createConversationService({
       canStartBackground,
-      ...(dependencies.deferEventQueueIndexes ? storageUpgrade : {}),
       storage: hookedStorage,
       runtimeProfileId: usesDebugExecution ? 'debug-echo' : 'default',
       ...(execution ? { execution } : {}),
@@ -1142,8 +1102,8 @@ async function startWithProvider(
       throw error;
     }
   }
-  async function resumeAgent(context: RequestContext, afterStorageUpgrade = false) {
-    // Storage interceptors must be initialized before the upgrade reads conversation data.
+  async function resumeAgent(context: RequestContext) {
+    // Initialize storage interceptors before resuming work for this scope.
     await plugins.initialize(context);
     const blocked = (await plugins.list(context)).some(
       (plugin) =>
@@ -1151,12 +1111,6 @@ async function startWithProvider(
         plugin.state === 'error' &&
         plugin.manifest.capabilities?.includes('storage:intercept'),
     );
-    const key = dataScopeKey(context.scope);
-    // A deferred scope resumes through the shared upgrade attempt, including on desktop retry.
-    if (!blocked && !afterStorageUpgrade && (storageUpgradePending || deferredAgents.has(key))) {
-      deferredAgents.set(key, context);
-      return;
-    }
     if (!blocked) {
       await ingestion?.resume(context);
       await initializeDefaultSchedules?.(
@@ -2165,7 +2119,7 @@ async function startWithProvider(
       await authorizeLocal(dependencies.ingestion.context);
       await upgradeEventStorage(hookedStorage, dependencies.ingestion.context);
       await ingestion!.resume(dependencies.ingestion.context);
-      if (!storageUpgradePending) memoryProcessing.resume(dependencies.ingestion.context);
+      memoryProcessing.resume(dependencies.ingestion.context);
     }
     registry.validateConfiguration();
     if (dependencies.diagnosticReporter)
@@ -2282,9 +2236,7 @@ async function startWithProvider(
       ...(!registrations.some(
         (r) =>
           r.grants.includes('storage:intercept') &&
-          r.storageCollections?.some(
-            (name) => name.startsWith('conversation-') || name === 'conversation_state_v1',
-          ),
+          r.storageCollections?.some((name) => name.startsWith('conversation-')),
       ) && {
         readAttention: createAttentionReader(
           conversations,

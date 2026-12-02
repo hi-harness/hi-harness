@@ -53,7 +53,7 @@ const transport: ChatTransport = {
             : 1_200_000
           : method === 'GET'
             ? 15_000
-            : path.endsWith('/reconnect') || path === '/v1/conversations/storage-version'
+            : path.endsWith('/reconnect')
               ? 600_000
               : 120_000,
       ),

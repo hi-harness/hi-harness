@@ -10,7 +10,6 @@ import UserNotifications
     var onMonitoring: (([String: Any]) -> Void)?
     var onDiagnosticSessionChanged: ((DesktopCredential?) -> Void)?
     var onLaunchContentReady: ((NSWindow) -> Void)?
-    var onStartupStorageProgress: (([String: Any]?) -> Void)?
     var ownsManagementTarget: ((CollectorConfig) -> Bool)?
     var onSettings: (() -> Void)?
     var storageDirectory: URL?
@@ -1120,20 +1119,8 @@ import UserNotifications
             return NSNull()
         case "chatRequest":
             guard let path = input["path"] as? String, path.count < 600,
-                  path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:/(?:select|update))?|/(?:pi|codex|openclaw|opencode)/(?:install|connect))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/storage-version|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions/create|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|chat/skills(?:/[a-z0-9][a-z0-9-]{0,63}(?:/(?:enabled|delete))?)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil,
+                  path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:/(?:select|update))?|/(?:pi|codex|openclaw|opencode)/(?:install|connect))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions/create|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|chat/skills(?:/[a-z0-9][a-z0-9-]{0,63}(?:/(?:enabled|delete))?)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil,
                   let verb = input["verb"] as? String, ["GET", "POST"].contains(verb) else { throw BridgeError(code: "invalid_request") }
-            if verb == "POST", path == "/v1/conversations/storage-version" {
-                let revision = identity.revision
-                let automatic = (input["body"] as? [String: Any])?["version"] as? String == "auto"
-                defer { if automatic, identity.revision == revision { onStartupStorageProgress?(nil) } }
-                return try await accounts.request(path, post: true, body: input["body"], storageProgress: { [weak self] progress in
-                    guard let self, self.identity.revision == revision else { return }
-                    if automatic { self.onStartupStorageProgress?(progress); return }
-                    guard let web = self.webView, self.location.allows(web.url) else { return }
-                    web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-storage-version-progress', {detail: {identity, progress}}))",
-                                            arguments: ["identity": revision, "progress": progress], in: nil, in: .page, completionHandler: nil)
-                })
-            }
             let result = try await request(path, post: verb == "POST", body: input["body"])
             if verb == "POST", path.hasPrefix("/v1/agents/"), path.hasSuffix("/name"),
                input["identity"] as? String == identity.revision,
@@ -1226,7 +1213,6 @@ import UserNotifications
         let previous = identity.revision
         let result = try await accounts.perform(input)
         if previous != identity.revision {
-            onStartupStorageProgress?(nil)
             onDiagnosticSessionChanged?(try? identity.current())
             closeDeveloperTools()
             closeImagePreviews()
@@ -1247,11 +1233,6 @@ import UserNotifications
         } else if collectNotifications {
             let newSelection = previous != identity.revision && input["action"] as? String != "changePassword"
             await collector.refresh(newSelection: newSelection)?.value
-        }
-        if input["action"] as? String == "session", onStartupStorageProgress != nil,
-           var status = result as? [String: Any] {
-            status["canUpgradeChatStorage"] = true
-            return status
         }
         return result
     }

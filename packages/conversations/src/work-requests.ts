@@ -12,14 +12,13 @@ export interface WorkRequestRef {
   binding?: ConversationBinding;
 }
 
-export function requestRef(request: ConversationRunRequest): WorkRequestRef {
+function requestRef(request: ConversationRunRequest): WorkRequestRef {
   return {
     fingerprint: createHash('sha256').update(JSON.stringify(request)).digest('hex'),
     ...(request.binding ? { binding: structuredClone(request.binding) } : {}),
   };
 }
 
-/** Overwrites: during migration the inline request is the authority for this turn. */
 export async function putWorkRequest(
   tx: StorageTransaction,
   turnId: string,

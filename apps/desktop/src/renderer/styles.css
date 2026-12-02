@@ -4581,67 +4581,124 @@ dialog > .result-toast-region {
 .channel-disconnect:hover {
   color: var(--ink);
 }
-.notification-subscriptions-heading {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 12px;
+.notification-subscriptions,
+.notification-permission,
+.notification-info {
+  margin: 0 0 14px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--settings-group);
 }
-.notification-subscriptions-heading > span {
+.notification-subscriptions-heading,
+.notification-permission-row,
+.notification-info summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+}
+.channel-drawer :is(.notification-subscriptions-heading, .notification-permission-row) h3 {
+  margin: 0;
+}
+.notification-subscriptions-heading small,
+.notification-permission-row span {
   color: var(--muted);
   font-size: 12px;
 }
-.notification-app-picker {
-  margin-top: 12px;
-  border: 0.5px solid var(--line);
-  border-radius: 12px;
-  background: var(--app);
-  overflow: hidden;
+.notification-add,
+.notification-permission-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-inline-start: auto;
+  padding: 6px 8px;
+  border-radius: 7px;
+  color: var(--blue);
+  font-size: 13px;
+}
+.notification-add svg,
+.notification-app-remove svg,
+.notification-info summary svg {
+  width: 15px;
+  height: 15px;
+}
+.notification-subscriptions button:not([role='switch']):enabled:hover,
+.notification-permission-action:hover {
+  background: var(--hover);
 }
 .notification-app-list {
   max-height: 360px;
   overflow-y: auto;
+  border-top: 1px solid var(--settings-divider);
 }
 .notification-app-row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 54px;
-  padding: 8px 14px;
+  gap: 10px;
+  min-height: 48px;
 }
 .notification-app-row + .notification-app-row {
-  border-top: 0.5px solid var(--line);
+  border-top: 1px solid var(--settings-divider);
 }
-.notification-app-row.selected {
-  background: var(--hover);
-}
-.notification-app-select {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex: 1;
-  min-width: 0;
-  text-align: left;
-}
-.notification-app-empty {
-  padding: 20px 16px;
-}
-.notification-app-toolbar {
-  display: flex;
-  border-top: 0.5px solid var(--line);
-  padding: 4px 8px;
-}
-.notification-app-toolbar button {
-  width: 32px;
+.notification-app-remove {
+  display: grid;
+  place-items: center;
+  width: 30px;
   height: 30px;
   color: var(--muted);
-  font-size: 22px;
+  border-radius: 7px;
 }
-.notification-app-toolbar button + button {
-  border-left: 0.5px solid var(--line);
+@media (hover: hover) {
+  .notification-app-row:not(:hover, :focus-within) .notification-app-remove {
+    opacity: 0;
+  }
 }
-.notification-app-toolbar button:disabled {
-  opacity: 0.35;
+.channel-drawer .notification-app-empty,
+.channel-drawer .notification-permission p,
+.channel-drawer .notification-info p {
+  margin: 0;
+  padding: 12px 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.notification-permission-row {
+  padding: 10px 0;
+}
+.notification-permission-row > svg {
+  width: 20px;
+  height: 20px;
+  color: var(--muted);
+}
+.notification-permission p {
+  border-block-start: 1px solid var(--settings-divider);
+}
+.notification-info summary {
+  list-style: none;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 600;
+}
+.notification-info summary::-webkit-details-marker {
+  display: none;
+}
+.notification-info summary svg {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+.notification-info[open] summary {
+  border-block-end: 1px solid var(--settings-divider);
+}
+.notification-info[open] summary svg {
+  transform: rotate(180deg);
+}
+.notification-info[open] {
+  padding-bottom: 8px;
+}
+.notification-info .channel-feature {
+  margin: 0;
+  padding: 4px 0;
+  font-size: 13px;
 }
 .notification-app-icon,
 .notification-app-icon img,
@@ -6542,58 +6599,40 @@ dialog > .result-toast-region {
 .memory-result-empty > button {
   margin-top: 4px;
 }
-.memory-entry-card + .memory-entry-card {
-  border-top: 0.5px solid var(--line);
+.memory-entry-card {
+  margin-block: 8px;
+}
+.memory-entry-card:first-of-type {
+  margin-top: 12px;
+}
+.memory-entry-card:last-of-type {
+  margin-bottom: 12px;
 }
 .memory-entry {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
-  gap: 4px 12px;
+  gap: 5px 12px;
   width: 100%;
-  padding: 11px 4px;
+  padding: 12px 14px;
   border: 0;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
+  border-radius: 12px;
+  color: var(--ink);
+  background: var(--subtle);
+  text-align: start;
 }
 .memory-entry:is(:hover, :focus-visible) {
-  border-radius: 8px;
-  background: var(--list-row-hover);
-}
-.memory-entry[aria-expanded='true'] {
   background: var(--hover);
+}
+.memory-entry:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
 }
 .memory-entry strong,
 .memory-entry-preview {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.memory-entry-expanded {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 6px 12px;
-  padding: 6px 4px 12px;
-}
-.memory-entry-expanded > :is(.memory-detail-content, .memory-edit, details[open]) {
-  grid-column: 1 / -1;
-}
-.memory-entry-expanded .memory-edit {
-  display: block;
-}
-.memory-inline-action,
-.memory-entry-sources > summary {
-  min-height: 26px;
-  color: var(--muted);
-  font-size: 13px;
-  cursor: pointer;
-}
-.memory-entry-sources > summary {
-  align-content: center;
-}
-.memory-entry-expanded .memory-detail-context {
-  margin-top: 0;
 }
 .memory-entry strong {
   font-size: 15px;
@@ -6712,7 +6751,7 @@ dialog > .result-toast-region {
 .memory-dialog {
   width: min(560px, calc(100vw - 48px));
 }
-.memory-dialog.memory-create-dialog {
+.memory-dialog:is(.memory-create-dialog, .memory-entry-dialog) {
   --memory-dialog-padding: clamp(14px, 4vw, 24px);
   --memory-dialog-inset: clamp(16px, 4vmin, 28px);
   height: fit-content;
@@ -6721,7 +6760,7 @@ dialog > .result-toast-region {
   border: 1px solid var(--line);
   border-radius: 16px;
 }
-.memory-dialog.memory-create-dialog {
+.memory-dialog:is(.memory-create-dialog, .memory-entry-dialog) {
   width: min(560px, calc(100vw - 2 * var(--memory-dialog-inset)));
 }
 .memory-edit {
@@ -6729,6 +6768,18 @@ dialog > .result-toast-region {
   grid-template-rows: auto minmax(0, 1fr) auto;
   /* Constrain the grid directly so WebKit scrolls the middle row. */
   max-height: min(678px, calc(100dvh - 2 * var(--memory-dialog-inset) - 2px));
+}
+.memory-entry-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  height: max-content;
+  max-height: min(678px, calc(100dvh - 2 * var(--memory-dialog-inset)));
+}
+.memory-entry-dialog .memory-detail-head h2 {
+  overflow-wrap: anywhere;
+}
+.memory-entry-dialog > :is(.memory-detail-head, .memory-dialog-footer) {
+  flex: none;
 }
 .memory-detail-head {
   display: grid;

@@ -1,6 +1,7 @@
 import { hasSetup } from './desktop-presentation.js';
 import { desktopBridge } from './desktop-bridge.js';
-import { desktopAgentName, t } from './locale.js';
+import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
+import { desktopAgentName, desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { CodexAccountButtons } from './codex-account.js';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
@@ -703,32 +704,28 @@ function AgentSelection({
 function WelcomeAction({
   title,
   description,
-  action,
   icon,
-  completed,
+  done = false,
   onClick,
 }: {
   title: string;
   description: string;
-  action: string;
   icon: IconName;
-  completed?: string | undefined;
+  done?: boolean;
   onClick(): void;
 }) {
   return (
     <li>
       <button type="button" className="welcome-action" onClick={onClick}>
-        <span className={'welcome-action-icon' + (completed ? ' done' : '')}>
-          <Icon name={completed ? 'check' : icon} />
+        <span className="welcome-action-icon">
+          <Icon name={icon} />
         </span>
         <span className="welcome-action-copy">
           <strong>{title}</strong>
           <span>{description}</span>
-          {completed && <small>{completed}</small>}
         </span>
-        <span className="welcome-action-link">
-          {action}
-          <Icon name="arrow" />
+        <span className="welcome-action-indicator" data-done={done}>
+          <Icon name={done ? 'check' : 'chevron'} />
         </span>
       </button>
     </li>
@@ -753,7 +750,9 @@ export function OnboardingCard({
   onDismiss(): void;
 }) {
   const key = onboardingKey(session);
-  const [connected, setConnected] = useState<boolean>();
+  const [connections, setConnections] = useState<Awaited<ReturnType<typeof client.connections>>>(
+    [],
+  );
   const [error, setError] = useState('');
   useEffect(() => {
     if (!active) return;
@@ -761,60 +760,83 @@ export function OnboardingCard({
     void client.connections().then(
       (items) => {
         if (current) {
-          setConnected(items.some((item) => item.state === 'connected'));
+          setConnections(items.filter((item) => item.state === 'connected'));
           setError('');
         }
       },
       () => {
-        if (current) setError(t('settings.onboarding.couldNotReadConnectionStatus'));
+        if (current) {
+          setConnections([]);
+          setError(t('settings.onboarding.couldNotReadConnectionStatus'));
+        }
       },
     );
     return () => {
       current = false;
     };
   }, [active, key]);
+  const language = desktopLanguage();
+  const connectedApps = [
+    ...new Set(
+      connections.map((item) => localizeChannelPresentation(item.presentation, language).name),
+    ),
+  ];
   return (
     <section className="onboarding-card" aria-label={t('settings.onboarding.getStarted')}>
-      <p className="onboarding-intro">
+      <p className="bubble assistant onboarding-intro">
         {t('settings.onboarding.welcomeGreeting', { name: desktopAgentName(session.agent) })}
-        <br />
-        {t('settings.onboarding.youCanTryTheseNow')}
       </p>
-      <ul>
-        <WelcomeAction
-          title={t('settings.onboarding.connectSource')}
-          description={t('settings.onboarding.connectWorkSources')}
-          icon="apps"
-          action={t(
-            connected ? 'settings.onboarding.viewConnections' : 'settings.onboarding.connect2',
-          )}
-          completed={connected ? t('settings.onboarding.connected') : undefined}
-          onClick={() => onNavigate('connections')}
-        />
-        <WelcomeAction
-          title={t('settings.onboarding.tellMeWhatYouRe')}
-          description={t('settings.onboarding.shareYourPrioritiesUpcomingPlans')}
-          icon="chat"
-          action={t('settings.onboarding.writeUpdate')}
-          onClick={() => onCompose('我最近主要在忙：\n接下来最重要的是：\n希望 hi harness 帮我：')}
-        />
-        <WelcomeAction
-          title={t('settings.onboarding.giveMeAFirstTask')}
-          description={t('settings.onboarding.pickSomethingToFollowOver')}
-          icon="goals"
-          action={t(hasGoal ? 'settings.onboarding.viewGoals' : 'settings.onboarding.seeIdeas')}
-          completed={hasGoal ? t('settings.onboarding.goalCreated') : undefined}
-          onClick={onGoal}
-        />
-      </ul>
-      {error && (
-        <p className="run-muted" role="status">
-          {error}
-        </p>
-      )}
-      <button className="onboarding-card-close" onClick={onDismiss}>
-        {t('settings.onboarding.dismiss')}
-      </button>
+      <div className="welcome-choices">
+        <div className="welcome-choices-heading">
+          <strong>{t('settings.onboarding.startQuestion')}</strong>
+          <button
+            type="button"
+            className="welcome-dismiss"
+            onClick={onDismiss}
+            aria-label={t('settings.onboarding.dismiss')}
+            title={t('settings.onboarding.dismiss')}
+          >
+            <Icon name="close" />
+          </button>
+        </div>
+        <ul>
+          <WelcomeAction
+            title={t(
+              connectedApps.length
+                ? 'settings.onboarding.viewConnections'
+                : 'settings.onboarding.connectSource',
+            )}
+            description={
+              error ||
+              (connectedApps.length
+                ? t('settings.onboarding.connectedApps', {
+                    names: new Intl.ListFormat(language).format(connectedApps),
+                  })
+                : t('settings.onboarding.connectWorkSources'))
+            }
+            done={connectedApps.length > 0}
+            icon="apps"
+            onClick={() => onNavigate('connections')}
+          />
+          <WelcomeAction
+            title={t('settings.onboarding.writeUpdate')}
+            description={t('settings.onboarding.shareYourPrioritiesUpcomingPlans')}
+            icon="chat"
+            onClick={() => onCompose(t('settings.onboarding.updateDraft'))}
+          />
+          <WelcomeAction
+            title={t(hasGoal ? 'settings.onboarding.viewGoals' : 'settings.onboarding.seeIdeas')}
+            description={t(
+              hasGoal
+                ? 'settings.onboarding.goalCreated'
+                : 'settings.onboarding.pickSomethingToFollowOver',
+            )}
+            icon="goals"
+            done={hasGoal}
+            onClick={onGoal}
+          />
+        </ul>
+      </div>
     </section>
   );
 }

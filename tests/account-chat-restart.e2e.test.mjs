@@ -14,6 +14,7 @@ test('a registered user reopens the same main chat and its reply after service r
     {
       version: 1,
       logLevel: 'silent',
+      startup: { deferEventQueueIndexes: true },
       gateway: { port: 0 },
       storage: { dataRoot: directory },
       agent: { config: { workspaceRoot: join(directory, 'agents') } },

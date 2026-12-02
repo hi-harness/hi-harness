@@ -28,8 +28,6 @@ export interface SqliteStorageOptions {
   legacyWorkspaceId?: string;
   /** Runtime queue ownership: only one service process may dispatch from this database. */
   exclusive?: boolean;
-  /** Desktop completes event indexes in its post-ready storage upgrade stage. */
-  deferEventQueueIndexes?: boolean;
 }
 
 /** Goal 与事件共用同一数据库、生命周期和操作队列。 */
@@ -123,24 +121,6 @@ export interface StoredScheduleQuery extends PageQuery {
 export const conversationMessageKey = (conversationId: string, seq: number): string =>
   JSON.stringify([conversationId, seq]);
 
-/** Physical fields used to move a released v3 ledger without rebuilding its business objects. */
-export interface LegacyConversationState {
-  version: number;
-  streamId: string;
-  cursor: number;
-  floor: number;
-  conversations: readonly { conversationId: string }[];
-  messages: readonly { conversationId: string; seq: number }[];
-  work: readonly { view: { turnId: string; state: string }; phase: string }[];
-  bindings: Record<string, unknown>;
-  creations: Record<string, unknown>;
-  external: Record<string, unknown>;
-  steering?: Record<string, unknown>;
-  deliveries?: Record<string, unknown>;
-  runIndex?: Record<string, string>;
-  changes: readonly { cursor: string }[];
-}
-
 /** Rows retain their insertion order. A message range within one conversation follows seq. */
 export type ConversationRowQuery =
   | {
@@ -203,8 +183,7 @@ export type DiagnosticCollection =
   | 'events'
   | 'event_batches'
   | 'event_deliveries'
-  | 'conversation-run-details'
-  | 'conversation-runs';
+  | 'conversation-run-details';
 
 export type OutputIndexQuery =
   | { kind: 'duplicate'; fingerprint: string; runId?: string }
@@ -244,17 +223,6 @@ export interface StorageTransaction {
   getConversationRuns(ids: readonly string[]): Promise<StoredRecord<ConversationRun>[]>;
   /** Batch read in input order, omitting missing IDs. */
   getMany<T>(collection: string, ids: readonly string[]): Promise<StoredRecord<T>[]>;
-  /** Normalize and split the persisted ledger in this transaction, outside plugin read projections. */
-  materializeConversationState(
-    readLedger: (source: StorageTransaction) => Promise<LegacyConversationState>,
-    onIndex?: (completed: number, total: number) => Promise<void> | void,
-  ): Promise<void>;
-  /** The active conversation format of this account/Agent. Empty scopes start with rows. */
-  conversationStorageVersion(): Promise<'old' | 'new'>;
-  /** Read or set this scope's format preference in the physical migration transaction. */
-  preferredConversationStorageVersion(manualSelection?: 'old' | 'new'): Promise<'old' | 'new'>;
-  /** Reconstruct the released v3 aggregate from this scope's rows, in the same transaction. */
-  restoreConversationAggregate(): Promise<void>;
   /** Omitted when a read interceptor can change the visible memory type or eligibility. */
   wikiPage?(query: {
     type?: string;

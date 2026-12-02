@@ -246,9 +246,9 @@
   text-decoration: underline;
 }
 .usage-toolbar {
+  container-type: inline-size;
   flex: none;
-  padding: 0 24px 12px;
-  border-bottom: 1px solid var(--line);
+  padding: 0 24px 4px;
   background: var(--white);
 }
 .usage-toolbar-row,
@@ -260,7 +260,12 @@
   gap: 8px;
 }
 .usage-toolbar-row {
-  margin-bottom: 10px;
+  overflow-x: auto;
+  padding: 2px;
+  scrollbar-width: thin;
+}
+.usage-toolbar-row > * {
+  flex: none;
 }
 .usage-segment {
   display: inline-flex;
@@ -281,21 +286,14 @@
   color: var(--blue);
   box-shadow: 0 1px 2px var(--shadow-soft);
 }
-.usage-toolbar-row > button:not(.icon-button) {
-  font-size: 12px;
-  color: var(--muted);
-  padding: 6px;
-  border-radius: 6px;
-}
 .usage-dates {
-  gap: 6px;
-  justify-content: flex-start;
-  flex-wrap: wrap;
+  margin-inline-start: auto;
+  gap: 5px;
+  white-space: nowrap;
 }
 .usage-dates input {
   min-width: 0;
-  width: 128px;
-  max-width: 36%;
+  width: 112px;
   padding: 5px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -313,6 +311,21 @@
 }
 .usage-dates .usage-apply {
   color: var(--blue);
+}
+@container (max-width: 720px) {
+  .usage-toolbar-row,
+  .usage-dates {
+    gap: 4px;
+  }
+  .usage-segment button {
+    padding-inline: 6px;
+  }
+  .usage-dates button {
+    padding-inline: 5px;
+  }
+  .usage-dates input {
+    width: 108px;
+  }
 }
 .usage-scroll {
   flex: 1;
@@ -642,9 +655,6 @@
     flex-shrink: 0;
     padding: 6px 8px;
     gap: 6px;
-  }
-  .usage-toolbar-row > button:not(.icon-button) {
-    white-space: nowrap;
   }
   .usage-toolbar {
     padding-left: 16px;

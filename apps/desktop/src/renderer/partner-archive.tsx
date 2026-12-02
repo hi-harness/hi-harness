@@ -14,7 +14,7 @@ import { SettingsFormDialog } from './settings-form-dialog.js';
 import './partner-archive.css';
 
 type MemoryFile = 'agent' | 'user';
-type Detail = 'name' | 'appearance';
+type Detail = 'appearance';
 
 export function PartnerArchive({
   agent,
@@ -25,7 +25,7 @@ export function PartnerArchive({
   initiallyManage,
 }: {
   agent: AgentView;
-  onRename(agent: AgentView): void;
+  onRename(name: string): Promise<void>;
   onDiscuss(text: string): void;
   onClose(): void;
   onManageAppearance(): void;
@@ -36,7 +36,6 @@ export function PartnerArchive({
   const [libraryOpen, setLibraryOpen] = useState(initiallyManage);
   const memoryButton = useRef<HTMLButtonElement>(null);
   const appearanceButton = useRef<HTMLButtonElement>(null);
-  const nameButton = useRef<HTMLButtonElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -44,14 +43,11 @@ export function PartnerArchive({
   }, [detail]);
 
   function back() {
-    const trigger = detail === 'name' ? nameButton : appearanceButton;
     setDetail(undefined);
-    requestAnimationFrame(() => trigger.current?.focus());
+    requestAnimationFrame(() => appearanceButton.current?.focus());
   }
 
-  const title = t(
-    detail === 'name' ? 'desktop.chat.editPartnerName' : 'desktop.chat.partnerAppearance',
-  );
+  const title = t('desktop.chat.partnerAppearance');
 
   return (
     <div className="partner-archive">
@@ -76,16 +72,7 @@ export function PartnerArchive({
           </span>
         </button>
         <div className="archive-settings">
-          <button
-            ref={nameButton}
-            type="button"
-            className="archive-row"
-            onClick={() => setDetail('name')}
-          >
-            <span>{t('desktop.chat.partnerName')}</span>
-            <span className="archive-value">{agentName}</span>
-            <Icon name="chevron" />
-          </button>
+          <ArchiveName agentName={agentName} onRename={onRename} />
           <button
             ref={appearanceButton}
             type="button"
@@ -123,10 +110,7 @@ export function PartnerArchive({
             <h2>{title}</h2>
             <IconButton label={t('desktop.chat.close')} icon="close" onClick={onClose} />
           </header>
-          {detail === 'name' && (
-            <ArchiveName agent={agent} agentName={agentName} onRename={onRename} onDone={back} />
-          )}
-          {detail === 'appearance' && <ArchiveAppearance onManage={onManageAppearance} />}
+          <ArchiveAppearance onManage={onManageAppearance} />
         </section>
       )}
       {libraryOpen && (
@@ -144,67 +128,103 @@ export function PartnerArchive({
 }
 
 function ArchiveName({
-  agent,
   agentName,
   onRename,
-  onDone,
 }: {
-  agent: AgentView;
   agentName: string;
-  onRename(agent: AgentView): void;
-  onDone(): void;
+  onRename(name: string): Promise<void>;
 }) {
-  const [name, setName] = useState(agentName);
-  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState(false);
-  const form = useRef<HTMLFormElement>(null);
   const errorId = useId();
-  const canSave = !busy && name.trim() !== '' && name.trim() !== agentName;
+  const composing = useRef(false);
+  const focused = useRef(false);
+  const pending = useRef<{ timer: ReturnType<typeof setTimeout>; save(): void } | undefined>(
+    undefined,
+  );
+  const latest = useRef(0);
+
+  function flush() {
+    const next = pending.current;
+    if (!next) return;
+    clearTimeout(next.timer);
+    pending.current = undefined;
+    next.save();
+  }
+  useEffect(() => flush, []);
+
+  function schedule(value: string) {
+    if (pending.current) clearTimeout(pending.current.timer);
+    pending.current = undefined;
+    const version = ++latest.current;
+    setError(false);
+    const name = value.trim();
+    if (!name || composing.current) return;
+    function save() {
+      void onRename(name).then(
+        () => {
+          if (version === latest.current && !focused.current)
+            setDraft((current) => (current?.trim() === name ? null : current));
+        },
+        () => {
+          if (version === latest.current) setError(true);
+        },
+      );
+    }
+    pending.current = { timer: setTimeout(flush, 350), save };
+  }
   return (
-    <form
-      ref={form}
-      className="archive-name"
-      onSubmit={async (event) => {
-        event.preventDefault();
-        if (!canSave) return;
-        setBusy(true);
-        setError(false);
-        try {
-          onRename(await client.renameAgent(agent.agentId, name.trim()));
-          if (form.current) onDone();
-        } catch {
-          setError(true);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <label>
-        {t('desktop.chat.partnerName')}
+    <>
+      <label className="archive-row archive-name-row">
+        <span>{t('desktop.chat.partnerName')}</span>
         <input
           type="text"
           maxLength={120}
-          required
-          value={name}
-          readOnly={busy}
+          value={draft ?? agentName}
+          aria-label={t('desktop.chat.editPartnerName')}
           aria-describedby={error ? errorId : undefined}
+          onFocus={(event) => {
+            focused.current = true;
+            event.currentTarget.select();
+          }}
           onChange={(event) => {
-            setName(event.target.value);
-            setError(false);
+            const value = event.currentTarget.value;
+            setDraft(value);
+            schedule(value);
+          }}
+          onCompositionStart={() => {
+            composing.current = true;
+            if (pending.current) {
+              clearTimeout(pending.current.timer);
+              pending.current = undefined;
+            }
+          }}
+          onCompositionEnd={(event) => {
+            composing.current = false;
+            schedule(event.currentTarget.value);
+          }}
+          onBlur={(event) => {
+            focused.current = false;
+            if (!event.currentTarget.value.trim() || event.currentTarget.value.trim() === agentName)
+              setDraft(null);
+            else if (error) schedule(event.currentTarget.value);
+            flush();
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && !composing.current) {
+              event.preventDefault();
+              event.currentTarget.blur();
+            }
           }}
         />
+        <Icon name="edit" />
       </label>
-      <div className="archive-edit-actions">
-        <button type="submit" className="pill primary" disabled={!canSave}>
-          {t('settings.accounts.saveName')}
-        </button>
-      </div>
       {error && (
-        <p role="alert" id={errorId}>
+        <p className="form-error archive-name-error" role="alert" id={errorId}>
           {t('settings.accounts.couldNotSaveTheName')}
         </p>
       )}
-    </form>
+    </>
   );
 }
 

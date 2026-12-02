@@ -122,12 +122,12 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         return (data, mime)
     }
 
-    func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, storageProgress: (([String: Any]) -> Void)? = nil) async throws -> Any {
-        let (data, _) = try await requestData(path, post: post, body: body, credential: credential, anonymous: anonymous, storageProgress: storageProgress)
+    func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> Any {
+        let (data, _) = try await requestData(path, post: post, body: body, credential: credential, anonymous: anonymous)
         return try JSONSerialization.jsonObject(with: data)
     }
 
-    func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, storageProgress: (([String: Any]) -> Void)? = nil) async throws -> (Data, HTTPURLResponse) {
+    func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> (Data, HTTPURLResponse) {
         let version = identity.revision
         var request = CollectorApp.request(config, path)
         var selected = anonymous ? nil : try (credential ?? identity.current())
@@ -141,7 +141,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         }
         request.setValue(selected.map { "Bearer " + $0.token }, forHTTPHeaderField: "Authorization")
         request.setValue(selected?.agentId, forHTTPHeaderField: "X-Agent-Id")
-        request.timeoutInterval = path.hasPrefix("/v1/harness-installations/") ? 1200 : (storageProgress != nil ? 600 : 120)
+        request.timeoutInterval = path.hasPrefix("/v1/harness-installations/") ? 1200 : 120
         request.httpMethod = post ? "POST" : "GET"
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let archive {
@@ -149,33 +149,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             request.setValue("application/zip", forHTTPHeaderField: "Content-Type")
             request.setValue(expectedDigest, forHTTPHeaderField: "X-HH-Pet-Expected-Digest")
         }
-        let data: Data
-        let response: URLResponse
-        if let storageProgress {
-            request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
-            let (bytes, received) = try await transport.session.bytes(for: request)
-            response = received
-            if let http = received as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "application/x-ndjson" {
-                for try await line in bytes.lines {
-                    guard version == identity.revision else { throw BridgeError(code: "identity_changed") }
-                    guard let frame = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { throw BridgeError(code: "invalid_response") }
-                    switch frame["phase"] as? String {
-                    case "indexes", "history": storageProgress(frame)
-                    case "committed":
-                        guard let format = frame["version"] as? String, ["old", "new"].contains(format) else { throw BridgeError(code: "invalid_response") }
-                        return (try JSONSerialization.data(withJSONObject: ["version": format]), http)
-                    default: throw BridgeError(code: "storage_switch_failed")
-                    }
-                }
-                throw BridgeError(code: "storage_switch_unconfirmed")
-            }
-            // Earlier gateways and HTTP errors return one JSON document.
-            var receivedData = Data()
-            for try await byte in bytes { receivedData.append(byte) }
-            data = receivedData
-        } else {
-            (data, response) = try await transport.session.data(for: request)
-        }
+        let (data, response) = try await transport.session.data(for: request)
         guard version == identity.revision else { throw BridgeError(code: "identity_changed") }
         guard let response = response as? HTTPURLResponse else { throw BridgeError(code: "service_unavailable") }
         guard (200..<300).contains(response.statusCode) else {
