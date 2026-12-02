@@ -202,7 +202,7 @@ function AgentSelection({
   }, []);
   const [unverified, setUnverified] = useState<RuntimeKind[]>([]);
   const [selection, setSelected] = useState<string | typeof codexInstallSelection>(initialProfile);
-  const [catalogFailed, setCatalogFailed] = useState(false);
+  const [failedKinds, setFailedKinds] = useState<RuntimeKind[]>([]);
   const [pendingKinds, setPendingKinds] = useState<readonly RuntimeKind[]>(runtimeKinds);
   const catalogPending = pendingKinds.length > 0;
   const [detectionPending, setDetectionPending] = useState(Boolean(bridge));
@@ -243,7 +243,7 @@ function AgentSelection({
     const identity = desktopIdentity();
     const current = () => active && desktopIdentity() === identity;
     setPendingKinds(runtimeKinds);
-    setCatalogFailed(false);
+    setFailedKinds([]);
     setDetectionPending(true);
     setCodexPending(Boolean(bridge));
     setUnverified([]);
@@ -274,7 +274,10 @@ function AgentSelection({
               ...items.filter((p) => p.kind === kind),
             ]);
         } catch {
-          if (current()) setCatalogFailed(true);
+          if (current()) {
+            setFailedKinds((previous) => [...previous, kind]);
+            setProfiles((previous) => previous?.filter((p) => p.kind !== kind));
+          }
         } finally {
           if (current()) setPendingKinds((previous) => previous.filter((item) => item !== kind));
         }
@@ -325,6 +328,7 @@ function AgentSelection({
     if (status.state === 'ready' || status.state === 'login') {
       const items = await client.profiles('codex', 'selection');
       if (desktopIdentity() === identity) {
+        setFailedKinds((previous) => previous.filter((kind) => kind !== 'codex'));
         setProfiles((previous) => [
           ...(previous ?? []).filter((item) => item.kind !== 'codex'),
           ...items,
@@ -467,7 +471,7 @@ function AgentSelection({
                 (managed && installed[kind] === undefined && detectionPending);
               const unavailableLabel = checking
                 ? 'settings.onboarding.checking'
-                : (!confirmedProfiles && catalogFailed) ||
+                : failedKinds.includes(kind) ||
                     (unverified.includes(kind) && installed[kind] === undefined)
                   ? 'settings.onboarding.unverified'
                   : (nativeCodex && codex?.state === 'missing') || (managed && !installed[kind])
@@ -743,7 +747,7 @@ function AgentSelection({
               {t('settings.onboarding.someLocalAgentsCouldNot')}
             </p>
           )}
-          {!reconnecting && (error || catalogFailed) && (
+          {!reconnecting && (error || (!loading && failedKinds.length === runtimeKinds.length)) && (
             <p className="runtime-error" role="alert">
               {error || t('settings.onboarding.couldNotVerifyAgentStatus')}
             </p>
