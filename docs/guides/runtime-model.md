@@ -7,7 +7,7 @@ A runtime executes the agent and its tools. A model supplies its responses. Both
 | Your setup                             | First action                                                                       | Check                                            |
 | -------------------------------------- | ---------------------------------------------------------------------------------- | ------------------------------------------------ |
 | You already use Codex on this Mac      | Select Codex in the runtime settings and check the local installation and sign-in. | A model is available to the conversation.        |
-| You want to use the included runtime   | Choose Pi and add a model service you can access.                                  | The configured model appears as a choice.        |
+| You want to use Pi                     | Select an available Pi CLI on the service host and add a reachable model.          | The configured model appears as a choice.        |
 | You have an OpenClaw or OpenCode setup | Configure its runtime connection before choosing it for a conversation.            | The target runtime reports that it is available. |
 
 ## Add a custom model

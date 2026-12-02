@@ -29,3 +29,11 @@ In a standalone Runtime, set `manageHarnesses` on a provisioned credential in `h
 ```
 
 Existing provisioned credentials without this setting retain account access and have no installation privileges. Authenticated accounts can check which tools are available and connect an installed OpenCode or OpenClaw to their own Agent. Ordinary external endpoint profiles continue to use their configured endpoint. The installed Desktop uses its existing private device credential for machine operations on its owned local Runtime, including after signing in with SSO. A client connected to a separate Runtime uses the permissions of its account on that Runtime.
+
+## Connect a standalone desktop
+
+The desktop connection is a private JSON file. Set `url` to the service address and `token` to the provisioned account credential. For macOS notification collection, also set `connectionId` and `deviceId` from the paired channel. The desktop uses the operating system's certificate trust.
+
+## Serve the Runtime over HTTPS
+
+For direct TLS termination, set `gateway.host` to the listening address, `gateway.port` to the service port, and `gateway.publicUrl` to the HTTPS origin. Set `gateway.tls.certFile` and `gateway.tls.keyFile` to the server certificate and private key paths. Provide explicit account credentials on the service host and keep the desktop connection file private.
