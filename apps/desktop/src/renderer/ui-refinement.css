@@ -151,7 +151,8 @@
   animation: disclosure-enter 160ms ease;
 }
 .settings-general,
-.grouped-settings {
+.grouped-settings,
+.channel-drawer {
   --settings-group: #f6f6f7;
   --settings-divider: #e5e5e7;
 }

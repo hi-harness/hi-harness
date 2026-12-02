@@ -59,14 +59,22 @@ function MemoryDialog({
   useEffect(() => {
     dialog.current?.querySelector('h2')?.focus({ preventScroll: true });
   }, [label]);
+  useEffect(() => {
+    const element = dialog.current!;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) onClose();
+    };
+    element.addEventListener('keydown', closeOnEscape);
+    return () => element.removeEventListener('keydown', closeOnEscape);
+  }, [onClose]);
   return (
     <dialog
       ref={dialog}
       className={className}
       aria-label={label}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape') event.stopPropagation();
-      }}
       onClick={(event) => {
         if (event.target === dialog.current) onClose();
       }}
@@ -156,8 +164,33 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
   const openingDetail = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const [selection, setSelection] = useState<{
+    entry: MemoryEntryCard;
+    trigger: HTMLButtonElement;
+  }>();
+  const [detailError, setDetailError] = useState('');
   const [detail, setDetail] = useState<MemoryEntry>();
   const [createTrigger, setCreateTrigger] = useState<HTMLButtonElement | null>(null);
+
+  function closeDetail() {
+    ++openingDetail.current;
+    setSelection(undefined);
+    setDetail(undefined);
+    setDetailError('');
+  }
+  async function openDetail(entry: MemoryEntryCard, trigger: HTMLButtonElement) {
+    const request = ++openingDetail.current;
+    setSelection({ entry, trigger });
+    setDetail(undefined);
+    setDetailError('');
+    try {
+      const full = await client.memoryEntry(entry.memoryId);
+      if (request === openingDetail.current) setDetail(full);
+    } catch (reason) {
+      if (request === openingDetail.current)
+        setDetailError(reason instanceof Error ? reason.message : t('desktop.memory.readFailed'));
+    }
+  }
 
   const load = (
     nextPage: number,
@@ -165,9 +198,7 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
     text: string = query,
     searchMode: SearchMode = mode,
   ) => {
-    ++openingDetail.current;
-    openingDetail.current++;
-    setDetail(undefined);
+    closeDetail();
     const request = ++latestRequest.current;
     setBusy(true);
     setError('');
@@ -361,29 +392,8 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
                 title: String(entry.title),
                 type: String(memoryTypeLabels[entry.type]),
               })}
-              aria-expanded={detail?.memoryId === entry.memoryId}
-              onClick={async (event) => {
-                const trigger = event.currentTarget;
-                const request = ++openingDetail.current;
-                if (detail?.memoryId === entry.memoryId) {
-                  setDetail(undefined);
-                  return;
-                }
-                try {
-                  const full = await client.memoryEntry(entry.memoryId);
-                  if (
-                    request === openingDetail.current &&
-                    trigger.isConnected &&
-                    !trigger.closest('[hidden]')
-                  )
-                    setDetail(full);
-                } catch (reason) {
-                  if (request === openingDetail.current)
-                    setError(
-                      reason instanceof Error ? reason.message : t('desktop.memory.readFailed'),
-                    );
-                }
-              }}
+              aria-haspopup="dialog"
+              onClick={(event) => void openDetail(entry, event.currentTarget)}
             >
               <strong>{entry.title}</strong>
               <span className="memory-entry-meta">
@@ -401,40 +411,8 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
                 )}
                 {entry.importance && ` · ${entry.importance.value}/100`}
               </span>
-              {detail?.memoryId !== entry.memoryId && (
-                <span className="memory-entry-preview">{entry.content}</span>
-              )}
+              <span className="memory-entry-preview">{entry.content}</span>
             </button>
-            {detail?.memoryId === entry.memoryId && (
-              <MemoryDetail
-                entry={detail}
-                onChanged={(updated, action) => {
-                  if (
-                    action === 'deleted' ||
-                    (updated.type === 'observation' && !updated.importance)
-                  ) {
-                    setDetail(undefined);
-                    setEntries((current) =>
-                      current.filter((item) => item.memoryId !== updated.memoryId),
-                    );
-                    setTypeCounts(
-                      (counts) => counts && { ...counts, [updated.type]: counts[updated.type] - 1 },
-                    );
-                    setTotal((current) => Math.max(0, current - 1));
-                    const lastPage = Math.max(0, Math.ceil((total - 1) / pageLimit) - 1);
-                    navigate(Math.min(page, lastPage));
-                    list.current?.focus();
-                  } else {
-                    setEntries((current) =>
-                      current.map((item) => (item.memoryId === updated.memoryId ? updated : item)),
-                    );
-                    setDetail((current) =>
-                      current?.memoryId === updated.memoryId ? updated : current,
-                    );
-                  }
-                }}
-              />
-            )}
           </article>
         ))}
       </div>
@@ -461,6 +439,60 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
             </nav>
           )}
         </footer>
+      )}
+      {selection && (
+        <MemoryDialog
+          className="memory-dialog memory-entry-dialog"
+          label={detail?.title ?? selection.entry.title}
+          trigger={selection.trigger}
+          onClose={closeDetail}
+        >
+          {detail ? (
+            <MemoryDetail
+              entry={detail}
+              onClose={closeDetail}
+              onChanged={(updated, action) => {
+                if (
+                  action === 'deleted' ||
+                  (updated.type === 'observation' && !updated.importance)
+                ) {
+                  closeDetail();
+                  setEntries((current) =>
+                    current.filter((item) => item.memoryId !== updated.memoryId),
+                  );
+                  setTypeCounts(
+                    (counts) => counts && { ...counts, [updated.type]: counts[updated.type] - 1 },
+                  );
+                  setTotal((current) => Math.max(0, current - 1));
+                  const lastPage = Math.max(0, Math.ceil((total - 1) / pageLimit) - 1);
+                  navigate(Math.min(page, lastPage));
+                  list.current?.focus();
+                } else {
+                  setEntries((current) =>
+                    current.map((item) => (item.memoryId === updated.memoryId ? updated : item)),
+                  );
+                  setDetail((current) =>
+                    current?.memoryId === updated.memoryId ? updated : current,
+                  );
+                }
+              }}
+            />
+          ) : (
+            <section>
+              <header className="memory-detail-head">
+                <h2 tabIndex={-1}>{selection.entry.title}</h2>
+                <IconButton icon="close" label={t('desktop.memory.close')} onClick={closeDetail} />
+              </header>
+              <div className="memory-dialog-body">
+                {detailError ? (
+                  <p role="alert">{detailError}</p>
+                ) : (
+                  <LoadingLabel>{t('desktop.memory.loading')}</LoadingLabel>
+                )}
+              </div>
+            </section>
+          )}
+        </MemoryDialog>
       )}
       <OverlayPresence>
         {createTrigger && (
@@ -494,9 +526,11 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
 
 function MemoryDetail({
   entry,
+  onClose,
   onChanged,
 }: {
   entry: MemoryEntry;
+  onClose(): void;
   onChanged(entry: MemoryEntry, action: 'updated' | 'deleted'): void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -525,7 +559,7 @@ function MemoryDetail({
     requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
   }
   return (
-    <div className="memory-entry-expanded">
+    <>
       {editing ? (
         <MemoryEdit
           title={t('desktop.memory.edit')}
@@ -547,17 +581,17 @@ function MemoryDetail({
         />
       ) : (
         <>
-          <p className="memory-detail-content">{entry.content}</p>
-          <button
-            type="button"
-            className="memory-inline-action"
-            ref={editButton}
-            onClick={() => setEditing(true)}
-          >
-            {t('desktop.memory.editAction')}
-          </button>
-          <details className="memory-entry-sources">
-            <summary>{t('desktop.memory.detailsAndSources')}</summary>
+          <header className="memory-detail-head">
+            <div>
+              <p className="memory-detail-kicker">
+                {memoryTypeLabels[entry.type]} · {scopeLabels[entry.applicability]}
+              </p>
+              <h2 tabIndex={-1}>{entry.title}</h2>
+            </div>
+            <IconButton icon="close" label={t('desktop.memory.close')} onClick={onClose} />
+          </header>
+          <div className="memory-dialog-body">
+            <p className="memory-detail-content">{entry.content}</p>
             <div className="memory-detail-context">
               <p className="memory-detail-meta">
                 {certaintyLabels[entry.certainty]} · {scopeLabels[entry.applicability]} ·
@@ -658,47 +692,57 @@ function MemoryDetail({
                 <p className="memory-detail-meta">{t('desktop.memory.manualNoSources')}</p>
               )}
             </div>
-            <footer className="memory-dialog-footer">
-              {error && (
-                <p className="form-error" role="alert">
-                  {error}
-                </p>
-              )}
-              {confirmDelete ? (
-                <>
-                  <span className="memory-detail-score">{t('desktop.memory.deleteQuestion')}</span>
-                  <div
-                    className="memory-detail-actions"
-                    role="group"
-                    aria-label={t('desktop.memory.confirmDelete')}
+          </div>
+          <footer className="memory-dialog-footer">
+            {error && (
+              <p className="form-error" role="alert">
+                {error}
+              </p>
+            )}
+            {confirmDelete ? (
+              <>
+                <span className="memory-detail-score">{t('desktop.memory.deleteQuestion')}</span>
+                <div
+                  className="memory-detail-actions"
+                  role="group"
+                  aria-label={t('desktop.memory.confirmDelete')}
+                >
+                  <button type="button" autoFocus disabled={deleting} onClick={cancelDelete}>
+                    {t('desktop.memory.cancel')}
+                  </button>
+                  <button
+                    type="button"
+                    className="memory-dialog-danger"
+                    disabled={deleting}
+                    onClick={() => void remove()}
                   >
-                    <button type="button" autoFocus disabled={deleting} onClick={cancelDelete}>
-                      {t('desktop.memory.cancel')}
-                    </button>
-                    <button
-                      type="button"
-                      className="memory-dialog-danger"
-                      disabled={deleting}
-                      onClick={() => void remove()}
-                    >
-                      {deleting ? (
-                        <LoadingLabel>{t('desktop.memory.deleting')}</LoadingLabel>
-                      ) : (
-                        t('desktop.memory.confirmDelete')
-                      )}
-                    </button>
-                  </div>
-                </>
-              ) : (
+                    {deleting ? (
+                      <LoadingLabel>{t('desktop.memory.deleting')}</LoadingLabel>
+                    ) : (
+                      t('desktop.memory.confirmDelete')
+                    )}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
                 <button type="button" onClick={() => setConfirmDelete(true)}>
                   {t('desktop.memory.delete')}
                 </button>
-              )}
-            </footer>
-          </details>
+                <button
+                  type="button"
+                  className="memory-dialog-primary"
+                  ref={editButton}
+                  onClick={() => setEditing(true)}
+                >
+                  {t('desktop.memory.editAction')}
+                </button>
+              </>
+            )}
+          </footer>
         </>
       )}
-    </div>
+    </>
   );
 }
 
@@ -750,14 +794,12 @@ function MemoryEdit({
   };
   return (
     <form className="memory-edit" onSubmit={submit}>
-      {typeEditable && (
-        <header className="memory-detail-head">
-          <div>
-            <h2 tabIndex={-1}>{title}</h2>
-          </div>
-          <IconButton icon="close" label={t('desktop.memory.close')} onClick={onClose} />
-        </header>
-      )}
+      <header className="memory-detail-head">
+        <div>
+          <h2 tabIndex={-1}>{title}</h2>
+        </div>
+        <IconButton icon="close" label={t('desktop.memory.close')} onClick={onClose} />
+      </header>
       <div className="memory-dialog-body memory-edit-fields" data-type-editable={typeEditable}>
         <label>
           {t('desktop.memory.name')}

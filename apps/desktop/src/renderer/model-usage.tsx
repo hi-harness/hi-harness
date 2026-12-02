@@ -566,66 +566,66 @@ export function ModelUsagePanel({
               {t('settings.modelUsage.custom')}
             </button>
           </div>
+          <form
+            className="usage-dates"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const values = new FormData(e.currentTarget);
+              apply({
+                startDate: String(values.get('startDate')),
+                endDate: String(values.get('endDate')),
+              });
+            }}
+          >
+            <input
+              type="date"
+              name="startDate"
+              aria-label={t('settings.modelUsage.startDate')}
+              aria-invalid={invalidRange || undefined}
+              aria-describedby={invalidRange ? 'usage-range-error' : undefined}
+              value={draft.startDate}
+              onChange={(e) => {
+                setPreset(null);
+                setDraft({ ...draft, startDate: e.target.value });
+              }}
+            />
+            <span>—</span>
+            <input
+              type="date"
+              name="endDate"
+              aria-label={t('settings.modelUsage.endDate')}
+              aria-invalid={invalidRange || undefined}
+              aria-describedby={invalidRange ? 'usage-range-error' : undefined}
+              value={draft.endDate}
+              onChange={(e) => {
+                setPreset(null);
+                setDraft({ ...draft, endDate: e.target.value });
+              }}
+            />
+            <button type="submit" className="usage-apply">
+              {t('settings.modelUsage.apply')}
+            </button>
+            <button
+              type="button"
+              aria-label={t('settings.modelUsage.previousPeriod')}
+              onClick={() => shift(-1)}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              aria-label={t('settings.modelUsage.nextPeriod')}
+              onClick={() => shift(1)}
+            >
+              ›
+            </button>
+          </form>
           <IconButton
             icon="refresh"
             label={t('settings.modelUsage.refreshModelUsage')}
             onClick={() => setRefresh((v) => v + 1)}
           />
         </div>
-        <form
-          className="usage-dates"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const values = new FormData(e.currentTarget);
-            apply({
-              startDate: String(values.get('startDate')),
-              endDate: String(values.get('endDate')),
-            });
-          }}
-        >
-          <input
-            type="date"
-            name="startDate"
-            aria-label={t('settings.modelUsage.startDate')}
-            aria-invalid={invalidRange || undefined}
-            aria-describedby={invalidRange ? 'usage-range-error' : undefined}
-            value={draft.startDate}
-            onChange={(e) => {
-              setPreset(null);
-              setDraft({ ...draft, startDate: e.target.value });
-            }}
-          />
-          <span>—</span>
-          <input
-            type="date"
-            name="endDate"
-            aria-label={t('settings.modelUsage.endDate')}
-            aria-invalid={invalidRange || undefined}
-            aria-describedby={invalidRange ? 'usage-range-error' : undefined}
-            value={draft.endDate}
-            onChange={(e) => {
-              setPreset(null);
-              setDraft({ ...draft, endDate: e.target.value });
-            }}
-          />
-          <button type="submit" className="usage-apply">
-            {t('settings.modelUsage.apply')}
-          </button>
-          <button
-            type="button"
-            aria-label={t('settings.modelUsage.previousPeriod')}
-            onClick={() => shift(-1)}
-          >
-            ‹
-          </button>
-          <button
-            type="button"
-            aria-label={t('settings.modelUsage.nextPeriod')}
-            onClick={() => shift(1)}
-          >
-            ›
-          </button>
-        </form>
         {invalidRange && (
           <p id="usage-range-error" role="alert" className="usage-range-error">
             {t('settings.modelUsage.selectAValidDateRange')}
