@@ -153,9 +153,7 @@ function SettingsDetail({ title, onClose, children, className = '', actions }: D
   const back = useRef<HTMLButtonElement>(null);
   const [trigger] = useState(() => {
     const element = document.activeElement;
-    return element instanceof HTMLElement && element.closest('.settings-body, .settings-subpage')
-      ? element
-      : null;
+    return element instanceof HTMLElement && element.closest('.settings-content') ? element : null;
   });
   const host = navigation.host;
   useLayoutEffect(() => {

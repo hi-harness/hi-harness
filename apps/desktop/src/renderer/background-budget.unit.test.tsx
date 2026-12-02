@@ -50,12 +50,6 @@ test('the paused notice shows the denied usage snapshot and its local cycle rese
   assert.match(legacy, /后台预算已用尽/);
   assert.match(legacy, /href="#background-budget"/);
   assert.doesNotMatch(legacy, /Token/);
-
-  const storage = renderToStaticMarkup(
-    <BackgroundBudgetNotice pause={{ reason: 'storage_upgrade_pending' }} />,
-  );
-  assert.match(storage, /正在等待存储升级/);
-  assert.doesNotMatch(storage, /预算已用尽/);
 });
 
 test('the paused notice shows the reset in UTC when the budget timezone is unsupported', () => {

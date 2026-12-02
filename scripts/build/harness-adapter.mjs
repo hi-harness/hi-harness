@@ -142,6 +142,17 @@ async function writeContracts() {
   );
 }
 await writeContracts();
+if (names.has('pi')) {
+  await build({
+    entryPoints: [join(root, 'packages/harness-driver-pi/src/pi-extension.ts')],
+    outfile: join(output, 'dist/pi-extension.mjs'),
+    format: 'esm',
+    platform: 'node',
+    target: 'node22',
+    bundle: true,
+    external: ['@earendil-works/pi-coding-agent'],
+  });
+}
 
 const self = {
   name: 'adapter-self',

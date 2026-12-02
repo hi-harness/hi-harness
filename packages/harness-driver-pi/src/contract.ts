@@ -2,6 +2,12 @@ import type { CustomModel, ShellEnvironment } from '@hh/harness-adapter/driver';
 
 export interface PiOptions {
   cwd: string;
+  command?: string;
+  commandArgs?: string[];
+  /** Complete child process environment when provided by the executing Runtime. */
+  env?: Readonly<Record<string, string | undefined>>;
+  /** Maximum wait for a native reply or an inactive turn, excluding interactive approval waits. */
+  timeoutMs?: number;
   customModels?: readonly CustomModel[];
   /** Explicit native history directory. Omission keeps sessions in memory. */
   sessionDir?: string;

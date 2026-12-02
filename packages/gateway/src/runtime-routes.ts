@@ -10,6 +10,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   isRuntimeKind,
   ChannelError,
+  ApplicationError,
   SidechatCommandSchema,
   MessageQuoteInputSchema,
   MessageEventReferenceSchema,
@@ -37,6 +38,53 @@ export async function routeRuntime(
     if (!v || typeof v !== 'object' || Array.isArray(v)) throw new ChannelError('invalid_input');
     return v as Record<string, JsonValue>;
   };
+
+  if (parts[0] === 'v1' && parts[1] === 'harness-installations' && services.harnessInstallations) {
+    const service = services.harnessInstallations;
+    const kind = parts[2];
+    const bearer = request.headers.authorization?.slice(7) ?? '';
+    if (parts.length === 2 && request.method === 'GET') {
+      send({ ...(await service.status()), canManage: await service.canManage(context, bearer) });
+      return true;
+    }
+    if (
+      parts.length === 4 &&
+      request.method === 'POST' &&
+      parts[3] === 'connect' &&
+      (kind === 'opencode' || kind === 'openclaw')
+    ) {
+      send(await service.connect(context, kind));
+      return true;
+    }
+    // Everything below acts on the machine or returns its local paths and login metadata.
+    if (!(await service.canManage(context, bearer)))
+      throw new ApplicationError(
+        'forbidden',
+        'Runtime installation management requires an administrator credential',
+      );
+    if (parts.length === 3 && kind === 'codex' && request.method === 'GET') {
+      send(await service.codexStatus(context));
+      return true;
+    }
+    if (parts.length === 4 && request.method === 'POST') {
+      if (kind === 'codex' && (parts[3] === 'select' || parts[3] === 'update')) {
+        const value = await input();
+        if (typeof value.value !== 'string' || value.value.length > 4096)
+          throw new ChannelError('invalid_input');
+        await service.configureCodex(parts[3], value.value);
+        send({});
+        return true;
+      }
+      if (
+        parts[3] === 'install' &&
+        (kind === 'pi' || kind === 'codex' || kind === 'openclaw' || kind === 'opencode')
+      ) {
+        send(await service.install(kind));
+        return true;
+      }
+    }
+    throw new ChannelError('invalid_input');
+  }
   if (url.pathname === '/v1/goal-updates' && request.method === 'GET' && services.updates) {
     send(await services.updates.list(context, url.searchParams.get('cursor') ?? undefined));
     return true;
@@ -94,6 +142,11 @@ export async function routeRuntime(
     }
     if (parts.length === 3 && parts[2] === 'providers' && request.method === 'GET') {
       send(await services.decisions.providers(context));
+      return true;
+    }
+    if (parts.length === 3 && parts[2] === 'ollama-models' && request.method === 'POST') {
+      const value = await input();
+      send(await services.decisions.ollamaModels(context, text(value.endpoint)));
       return true;
     }
     if (

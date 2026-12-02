@@ -493,6 +493,16 @@ function PersonalAgentApp({
     () => readOnboarding(localStorage, onboardingKey(session)) === 'guide',
   );
   const [agent, setAgent] = useState(session.agent);
+  // Keep writes ordered even when the archive is closed and reopened during a rename.
+  const archiveRename = useRef(Promise.resolve());
+  function saveArchiveName(name: string) {
+    const save = archiveRename.current.then(async () => {
+      setAgent(await client.renameAgent(agent.agentId, name));
+    });
+    archiveRename.current = save.catch(() => {});
+    return save;
+  }
+
   const agentName = desktopAgentName(agent);
   const [mainGreeting, setMainGreeting] = useState(0);
   const [mainReplyPreview, setMainReplyPreview] = useState('');
@@ -735,6 +745,12 @@ function PersonalAgentApp({
   }, []);
   const pinnedSessions = page === 'chat' && chatsPinned && !compactChats;
   const showChatSessions = page === 'chat' && (chatsOpen || chatsResizing);
+  function handleSessionEscape(event: React.KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Escape' || event.defaultPrevented || !showChatSessions) return;
+    event.preventDefault();
+    setChatsOpen(false);
+    sessionToggleRef.current?.focus();
+  }
   function setSessionPinned(pinned: boolean) {
     localStorage.setItem('hh.sessionListPinned', String(pinned));
     setChatsPinned(pinned);
@@ -1222,7 +1238,7 @@ function PersonalAgentApp({
         <PartnerArchive
           key={agent.agentId}
           agent={agent}
-          onRename={setAgent}
+          onRename={saveArchiveName}
           onDiscuss={onDiscuss}
           onClose={onClose}
           onManageAppearance={() => navigate('pets')}
@@ -1274,7 +1290,7 @@ function PersonalAgentApp({
       openingMessage={
         showOnboarding ? (
           <OnboardingCard
-            session={session}
+            session={{ ...session, agent }}
             active={page === 'chat' && chatTarget.kind === 'main' && !settingsPage}
             hasGoal={goals.length > 0}
             onNavigate={navigate}
@@ -1417,7 +1433,7 @@ function PersonalAgentApp({
           />
           <section className="general-local-tools" aria-labelledby="general-local-tools-title">
             <h2 id="general-local-tools-title">{t('settings.general.localTools')}</h2>
-            <div className="general-local-list">
+            <div className="settings-general-group connection-list general-local-list">
               {(desktopBridge() || installedWindows()) && (
                 <EgoLiteInstall cache={desktopSettingsCache} />
               )}
@@ -1541,14 +1557,19 @@ function PersonalAgentApp({
                       aria-controls="session-list"
                       aria-expanded={showChatSessions}
                       aria-current={page === 'chat' ? 'page' : undefined}
-                      onClick={() => {
+                      onKeyDown={handleSessionEscape}
+                      onClick={(event) => {
                         if (page !== 'chat') {
                           show('chat');
                           setMainChatOpened(true);
-                          setChatsOpen(true);
-                        } else {
-                          setChatsOpen((open) => !open);
                         }
+                        setChatsOpen(!showChatSessions);
+                        if (!showChatSessions && event.detail === 0)
+                          requestAnimationFrame(() =>
+                            sessionDrawerRef.current
+                              ?.querySelector<HTMLInputElement>('input[type="search"]')
+                              ?.focus({ preventScroll: true }),
+                          );
                       }}
                     >
                       <Icon name="rail-chat" />
@@ -1605,12 +1626,7 @@ function PersonalAgentApp({
             aria-hidden={!showChatSessions}
             inert={!showChatSessions}
             aria-label={t('settings.App.sessionList')}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape' && !event.defaultPrevented) {
-                setChatsOpen(false);
-                sessionToggleRef.current?.focus();
-              }
-            }}
+            onKeyDown={handleSessionEscape}
           >
             <Sidechats
               key={scopeKey + ':' + harnessRevision}

@@ -14,9 +14,11 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
     let identity: DesktopIdentity
     private let config: CollectorConfig
     private let transport: LocalTransport
+    private let ownsManagementTarget: (CollectorConfig) -> Bool
     private var identityChanging = false
     private var loginTask: Task<DesktopCredential, Error>?
-    init(config: CollectorConfig, transport: LocalTransport = LocalTransport(), requiresLogin: Bool = true) {
+    init(config: CollectorConfig, transport: LocalTransport = LocalTransport(), requiresLogin: Bool = true, ownsManagementTarget: @escaping (CollectorConfig) -> Bool = { _ in false }) {
+        self.ownsManagementTarget = ownsManagementTarget
         self.config = config; self.transport = transport
         identity = DesktopIdentity(config: config, requiresLogin: requiresLogin)
     }
@@ -27,7 +29,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
     }
     func perform(_ input: [String: Any]) async throws -> Any {
         guard let action = input["action"] as? String else { throw BridgeError(code: "invalid_request") }
-        if action == "providers" { return try await request("/v1/auth/providers", anonymous: true) }
+        if action == "providers" { return try await request("/v1/auth/providers", credential: identity.local) }
         let current = try identity.current()
         if action == "session" {
             guard let current else { return ["session": NSNull(), "revision": NSNull()] }
@@ -57,11 +59,13 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         case "login", "register":
             guard let username = body["username"] as? String, let password = body["password"] as? String else { throw BridgeError(code: "invalid_request") }
             var credentials: [String: Any] = ["username": username, "password": password]
+            let transfer = body["transferGuest"] as? String
+            credentials["transferGuest"] = transfer
             if action == "register" {
                 credentials["displayName"] = body["displayName"]
                 credentials["agentName"] = body["agentName"]
             }
-            guard let result = try await request("/v1/auth/\(action)", post: true, body: credentials, anonymous: true) as? [String: Any],
+            guard let result = try await request("/v1/auth/\(action)", post: true, body: credentials, credential: transfer == nil ? nil : identity.local, anonymous: transfer == nil) as? [String: Any],
                   let token = result["token"] as? String, let agent = result["agent"] as? [String: Any], let agentId = agent["agentId"] as? String else { throw BridgeError(code: "invalid_response") }
             selected = DesktopCredential(token: token, agentId: agentId, local: false)
         case "externalLogin":
@@ -118,18 +122,26 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         return (data, mime)
     }
 
-    func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, storageProgress: (([String: Any]) -> Void)? = nil) async throws -> Any {
-        let (data, _) = try await requestData(path, post: post, body: body, credential: credential, anonymous: anonymous, storageProgress: storageProgress)
+    func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> Any {
+        let (data, _) = try await requestData(path, post: post, body: body, credential: credential, anonymous: anonymous)
         return try JSONSerialization.jsonObject(with: data)
     }
 
-    func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, storageProgress: (([String: Any]) -> Void)? = nil) async throws -> (Data, HTTPURLResponse) {
+    func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> (Data, HTTPURLResponse) {
         let version = identity.revision
         var request = CollectorApp.request(config, path)
-        let selected = anonymous ? nil : try (credential ?? identity.current())
+        var selected = anonymous ? nil : try (credential ?? identity.current())
+        if let active = selected, !active.local, ownsManagementTarget(config),
+           (path == "/v1/harness-installations" || path.hasPrefix("/v1/harness-installations/")),
+           !path.hasSuffix("/connect") {
+            // Verify that the signed-in account is still active before using the owned worker's device credential.
+            _ = try await self.request("/v1/auth/session", credential: active)
+            guard version == identity.revision, ownsManagementTarget(config) else { throw BridgeError(code: "identity_changed") }
+            selected = identity.local
+        }
         request.setValue(selected.map { "Bearer " + $0.token }, forHTTPHeaderField: "Authorization")
         request.setValue(selected?.agentId, forHTTPHeaderField: "X-Agent-Id")
-        request.timeoutInterval = storageProgress != nil ? 600 : 120
+        request.timeoutInterval = path.hasPrefix("/v1/harness-installations/") ? 1200 : 120
         request.httpMethod = post ? "POST" : "GET"
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let archive {
@@ -137,39 +149,13 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             request.setValue("application/zip", forHTTPHeaderField: "Content-Type")
             request.setValue(expectedDigest, forHTTPHeaderField: "X-HH-Pet-Expected-Digest")
         }
-        let data: Data
-        let response: URLResponse
-        if let storageProgress {
-            request.setValue("application/x-ndjson", forHTTPHeaderField: "Accept")
-            let (bytes, received) = try await transport.session.bytes(for: request)
-            response = received
-            if let http = received as? HTTPURLResponse, http.statusCode == 200, http.mimeType == "application/x-ndjson" {
-                for try await line in bytes.lines {
-                    guard version == identity.revision else { throw BridgeError(code: "identity_changed") }
-                    guard let frame = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] else { throw BridgeError(code: "invalid_response") }
-                    switch frame["phase"] as? String {
-                    case "indexes", "history": storageProgress(frame)
-                    case "committed":
-                        guard let format = frame["version"] as? String, ["old", "new"].contains(format) else { throw BridgeError(code: "invalid_response") }
-                        return (try JSONSerialization.data(withJSONObject: ["version": format]), http)
-                    default: throw BridgeError(code: "storage_switch_failed")
-                    }
-                }
-                throw BridgeError(code: "storage_switch_unconfirmed")
-            }
-            // Earlier gateways and HTTP errors return one JSON document.
-            var receivedData = Data()
-            for try await byte in bytes { receivedData.append(byte) }
-            data = receivedData
-        } else {
-            (data, response) = try await transport.session.data(for: request)
-        }
+        let (data, response) = try await transport.session.data(for: request)
         guard version == identity.revision else { throw BridgeError(code: "identity_changed") }
         guard let response = response as? HTTPURLResponse else { throw BridgeError(code: "service_unavailable") }
         guard (200..<300).contains(response.statusCode) else {
             if let value = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
                 let code = value["error"] as? String ?? (value["error"] as? [String: Any])?["code"] as? String
-                if let code, ["unauthenticated", "unauthorized", "forbidden", "invalid_request", "conflict", "codex_thread_busy", "sidechat_running", "unavailable", "unknown_outcome", "not_implemented", "cursor_expired", "rate_limited", "not_found", "too_large"].contains(code) { throw BridgeError(code: code) }
+                if let code, ["unauthenticated", "unauthorized", "forbidden", "invalid_request", "conflict", "local_data_conflict", "codex_thread_busy", "sidechat_running", "unavailable", "unknown_outcome", "not_implemented", "cursor_expired", "rate_limited", "not_found", "too_large"].contains(code) { throw BridgeError(code: code) }
             }
             throw BridgeError(code: "gateway_http_\(response.statusCode)")
         }

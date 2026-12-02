@@ -11,7 +11,7 @@ const error = (code, status = 400) => Object.assign(new Error(code), { status })
 export function desktopAccounts(
   connection,
   connectionFile,
-  { requiresLogin = false, persistentGateway = requiresLogin } = {},
+  { requiresLogin = false, persistentGateway = requiresLogin, ownsManagementTarget = false } = {},
 ) {
   // A native managed Gateway binds an ephemeral port on every boot. Scope its saved session
   // and notification ledger to the installed workspace and its persistent service key.
@@ -57,12 +57,11 @@ export function desktopAccounts(
       return null;
     }
   }
-  async function upstream(identity, path, method = 'GET', body, streamStorage = false) {
+  async function upstream(identity, path, method = 'GET', body) {
     const response = await fetch(new URL(path, connection.url), {
       method,
       headers: {
         'content-type': 'application/json',
-        ...(streamStorage ? { accept: 'application/x-ndjson' } : {}),
         ...(identity
           ? { authorization: 'Bearer ' + identity.token, 'x-agent-id': identity.agentId }
           : {}),
@@ -70,15 +69,13 @@ export function desktopAccounts(
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       redirect: 'error',
       signal: AbortSignal.timeout(
-        streamStorage || (method === 'POST' && path.endsWith('/reconnect')) ? 600_000 : 120_000,
+        method === 'POST' && path.startsWith('/v1/harness-installations/')
+          ? 1_200_000
+          : method === 'POST' && path.endsWith('/reconnect')
+            ? 600_000
+            : 120_000,
       ),
     });
-    if (
-      streamStorage &&
-      response.ok &&
-      response.headers.get('content-type')?.split(';')[0] === 'application/x-ndjson'
-    )
-      return response;
     const value = await response.json();
     if (!response.ok)
       throw error(
@@ -367,6 +364,17 @@ export function desktopAccounts(
               target,
             );
           const runtimeProfileRoute =
+            (request.method === 'POST' &&
+              [
+                '/v1/harness-installations/codex/select',
+                '/v1/harness-installations/codex/update',
+              ].includes(target)) ||
+            (request.method === 'GET' &&
+              ['/v1/harness-installations', '/v1/harness-installations/codex'].includes(target)) ||
+            (request.method === 'POST' &&
+              /^\/v1\/harness-installations\/(?:pi|codex|openclaw|opencode)\/(?:install|connect)$/.test(
+                target,
+              )) ||
             (request.method === 'GET' &&
               /^\/v1\/runtime-profiles(?:\?(?:kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?|view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)|\/[a-zA-Z0-9_-]+\/(?:models|sidechat-permission))?$/.test(
                 target,
@@ -386,41 +394,29 @@ export function desktopAccounts(
             !activityRoute &&
             !modelUsageRoute &&
             !runtimeProfileRoute &&
-            !/^\/v1\/(outputs\/(?:settings|review-models)|debug\/traces|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/storage-version|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions\/create|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
+            !/^\/v1\/(outputs\/(?:settings|review-models)|debug\/traces|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions\/create|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
               target,
             )
           )
             throw error('forbidden', 403);
           thisIdentity();
-          const streamStorage =
+          let credential = identity;
+          if (
+            ownsManagementTarget &&
             installedHost &&
-            target === '/v1/conversations/storage-version' &&
-            request.method === 'POST' &&
-            request.headers.accept === 'application/x-ndjson';
-          const value = await upstream(identity, target, request.method, body, streamStorage);
-          if (retired.has(previous) || generation !== requestedGeneration) {
-            if (streamStorage && value instanceof Response) await value.body.cancel();
+            !identity.local &&
+            (target === '/v1/harness-installations' ||
+              target.startsWith('/v1/harness-installations/')) &&
+            !target.endsWith('/connect')
+          ) {
+            await upstream(identity, '/v1/auth/session');
+            thisIdentity();
+            if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
+            credential = initial;
+          }
+          const value = await upstream(credential, target, request.method, body);
+          if (retired.has(previous) || generation !== requestedGeneration)
             throw error('identity_changed', 409);
-          }
-          if (streamStorage && value instanceof Response) {
-            response.writeHead(200, {
-              'content-type': 'application/x-ndjson',
-              'cache-control': 'no-store',
-            });
-            response.flushHeaders();
-            for await (const chunk of value.body) {
-              if (
-                !active ||
-                retired.has(previous) ||
-                generation !== requestedGeneration ||
-                response.destroyed
-              )
-                throw error('identity_changed', 409);
-              response.write(chunk);
-            }
-            response.end();
-            return;
-          }
           send(200, value);
           return;
         }
@@ -431,7 +427,7 @@ export function desktopAccounts(
         }
         const action = path.slice('/hh-account/'.length);
         if (action === 'providers' && request.method === 'GET') {
-          send(200, await upstream(null, '/v1/auth/providers'));
+          send(200, await upstream(initial, '/v1/auth/providers'));
           return;
         }
         if (action === 'session' && request.method === 'GET') {
@@ -445,7 +441,6 @@ export function desktopAccounts(
               session,
               revision: previous,
               serviceId,
-              ...(installedHost ? { canUpgradeChatStorage: true } : {}),
             });
           } catch (failure) {
             if (failure.status !== 401) throw failure;
@@ -498,7 +493,12 @@ export function desktopAccounts(
           }
           nextIdentity = { token: login.token, agentId: login.agent.agentId, local: false };
         } else if (action === 'login' || action === 'register') {
-          const login = await upstream(null, '/v1/auth/' + action, 'POST', body);
+          const login = await upstream(
+            typeof body?.transferGuest === 'string' ? initial : null,
+            '/v1/auth/' + action,
+            'POST',
+            body,
+          );
           nextIdentity = { token: login.token, agentId: login.agent.agentId, local: false };
         } else if (action === 'changePassword') {
           thisIdentity();

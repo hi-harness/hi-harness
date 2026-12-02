@@ -106,16 +106,6 @@ function parseFile(input: unknown): HhConfigFile {
     integer(file['eventMaxAgeSeconds'], 'eventMaxAgeSeconds', 1, 315_360_000);
   if (file['startup'] !== undefined) {
     const startup = record(file['startup'], 'startup');
-    keys(
-      startup,
-      [
-        'manageEmbedding',
-        'backgroundSubagentRecovery',
-        'deferEventQueueIndexes',
-        'ignoreUnknownIngestionChannels',
-      ],
-      'startup',
-    );
     for (const [key, value] of Object.entries(startup))
       if (typeof value !== 'boolean') invalid('startup.' + key, 'expected a boolean');
   }
@@ -277,7 +267,10 @@ function parseAccounts(value: unknown, location: string): LocalAccount[] {
   const accounts: LocalAccount[] = [];
   for (const raw of value) {
     const item = record(raw, location);
-    keys(item, ['accountId', 'token', 'tenantId'], location);
+    keys(item, ['accountId', 'token', 'tenantId', 'manageHarnesses'], location);
+    const manage = item['manageHarnesses'];
+    if (manage !== undefined && typeof manage !== 'boolean')
+      invalid(location + '.manageHarnesses', 'expected a boolean');
     const token = text(item['token'], location + '.token', 16384);
     if (token.length < 16) invalid(location, 'token must contain at least 16 characters');
     const scope = {
@@ -293,7 +286,11 @@ function parseAccounts(value: unknown, location: string): LocalAccount[] {
       )
     )
       invalid(location, 'Account IDs and tokens must be unique');
-    accounts.push({ ...scope, token } as LocalAccount);
+    accounts.push({
+      ...scope,
+      token,
+      ...(manage === undefined ? {} : { manageHarnesses: manage }),
+    } as LocalAccount);
   }
   return accounts;
 }

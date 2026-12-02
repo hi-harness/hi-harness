@@ -43,20 +43,6 @@ export async function readDesktopSettings(directory: string): Promise<DesktopSet
   return parsed.data;
 }
 
-export async function saveDetectedCodex(
-  directory: string,
-  resources: string,
-  value: unknown,
-  userSelected = false,
-) {
-  const path = settingsSchema.shape.codexPath.parse(value);
-  const settings = await prepareDesktop(directory, resources);
-  settings.codexPath = path;
-  if (userSelected) settings.chosenCodexPath = path;
-  else delete settings.chosenCodexPath;
-  await writeJson(join(directory, 'desktop-settings.json'), settings);
-}
-
 async function readJson(file: string): Promise<unknown | undefined> {
   const value = await readLocalConfigText(file, { optional: true });
   if (value === undefined) return undefined;
@@ -92,7 +78,6 @@ export async function prepareDesktop(
       startup: {
         manageEmbedding: true,
         backgroundSubagentRecovery: true,
-        deferEventQueueIndexes: true,
         ignoreUnknownIngestionChannels: true,
       },
       gateway: { host: '127.0.0.1', port: 0, allowedOrigins: [] },
@@ -122,7 +107,6 @@ export async function prepareDesktop(
     config.startup ??= {
       manageEmbedding: true,
       backgroundSubagentRecovery: true,
-      deferEventQueueIndexes: true,
       ignoreUnknownIngestionChannels: true,
     };
     await writeJson(configFile, config);
@@ -230,8 +214,8 @@ export async function saveDesktopSettings(
   const config = (await readJson(file)) as HhConfigFile;
   const previous = (await readJson(join(directory, 'desktop-settings.json'))) as DesktopSettings;
   settings.isolatedCodexHome ??= previous.isolatedCodexHome;
-  if (previous.chosenCodexPath === settings.codexPath)
-    settings.chosenCodexPath = previous.chosenCodexPath;
+  settings.codexPath = previous.codexPath;
+  settings.chosenCodexPath = previous.chosenCodexPath;
   settings.reuseLocalCodexLogin = settings.isolatedCodexHome
     ? (settings.reuseLocalCodexLogin ?? previous.reuseLocalCodexLogin)
     : undefined;
@@ -317,22 +301,9 @@ export async function writeLaunchConfiguration(
   directory: string,
   resources: string,
   setup = false,
-  detectedCodexPath?: string | ((configured: string) => Promise<string>),
 ) {
   const settings = await prepareDesktop(directory, resources);
   if (!setup) await applyCodexAccountChange(directory, settings);
-  const detected =
-    !setup && typeof detectedCodexPath === 'function'
-      ? await detectedCodexPath(settings.codexPath)
-      : detectedCodexPath;
-  const codexPath = setup
-    ? ''
-    : detected === undefined
-      ? settings.codexPath
-      : settingsSchema.shape.codexPath.parse(detected);
-  if (codexPath && codexPath !== settings.codexPath) {
-    await writeJson(join(directory, 'desktop-settings.json'), { ...settings, codexPath });
-  }
   const reuseLocalCodexLogin = settings.isolatedCodexHome && settings.reuseLocalCodexLogin === true;
   let runtimeConfigured = false;
   if (!setup) {
@@ -351,13 +322,12 @@ export async function writeLaunchConfiguration(
         !(profileId === 'codex' || profileId === 'pi') || !selected.includes(profileId),
     );
     const profiles = [
-      ...(selected.includes('codex') && codexPath
+      ...(selected.includes('codex')
         ? [
             {
               profileId: 'codex',
               requireConnection: true,
               kind: 'codex',
-              command: codexPath,
               cwd: join(directory, 'runtime-workspace'),
               sandbox: 'workspace-write',
               approvalPolicy: 'on-request',
@@ -373,9 +343,7 @@ export async function writeLaunchConfiguration(
                     localCodexAccountKey: settings.localCodexAccountKey,
                   }
                 : {}),
-              ...(reuseLocalCodexLogin || codexPath.includes('/codex-cli/CodexCLI.app/')
-                ? { commandArgs: ['--no-daemon'] }
-                : {}),
+              ...(reuseLocalCodexLogin ? { commandArgs: ['--no-daemon'] } : {}),
             },
           ]
         : []),
@@ -397,5 +365,10 @@ export async function writeLaunchConfiguration(
   }
   const file = join(directory, 'ingestion.json');
   const ingestion = (await readJson(file)) as Record<string, unknown>;
-  return { ingestion, runtimeConfigured, codexPath };
+  const { isolatedCodexHome, reuseLocalCodexLogin: reuseLogin, localCodexAccountKey } = settings;
+  return {
+    ingestion,
+    runtimeConfigured,
+    codexLogin: { isolatedCodexHome, reuseLocalCodexLogin: reuseLogin, localCodexAccountKey },
+  };
 }

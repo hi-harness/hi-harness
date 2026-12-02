@@ -4,9 +4,15 @@ import { desktopSyncProxy } from '../dev/sync-proxy.mjs';
 import { once } from 'node:events';
 // The package build bundles this entry and ws. Only the owning WPF process knows the
 // pipe capability. The renderer never connects to this service or receives its cookies.
-export function accountPipe(connection, data, key, requiresLogin = true) {
+export function accountPipe(
+  connection,
+  data,
+  key,
+  requiresLogin = true,
+  ownsManagementTarget = false,
+) {
   const origin = 'http://hh-desktop.invalid';
-  const accounts = desktopAccounts(connection, data, { requiresLogin });
+  const accounts = desktopAccounts(connection, data, { requiresLogin, ownsManagementTarget });
   const sync = desktopSyncProxy(connection, accounts.resolve);
   const handle = accounts.handler(
     () => origin,

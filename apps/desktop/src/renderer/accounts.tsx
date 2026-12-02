@@ -1,6 +1,6 @@
 import { SetupProgress, WelcomeStory } from './setup-frame.js';
 import { desktopBridge } from './desktop-bridge.js';
-import { Toast, useResultToast } from './result-toast.js';
+import { useResultToast } from './result-toast.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopAgentName, t } from './locale.js';
@@ -27,6 +27,7 @@ import { PetAvatar as Avatar } from './pet-avatar.js';
 import {
   AccountForm,
   LocalNameForm,
+  rememberLoginAccount,
   accountErrorText as errorText,
   type AccountLoginProvider,
 } from './account-form.js';
@@ -59,6 +60,7 @@ async function changeIdentity(
 }
 
 function SignInPage() {
+  const [transferGuest, setTransferGuest] = useState<string>();
   const [providers, setProviders] = useState<AccountLoginProvider[]>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -66,7 +68,10 @@ function SignInPage() {
     let active = true;
     void accountRequest('providers')
       .then((value) => {
-        if (active) setProviders(value.items);
+        if (active) {
+          setProviders(value.items);
+          setTransferGuest(value.transferGuest);
+        }
       })
       .catch((failure) => {
         if (active) {
@@ -82,11 +87,18 @@ function SignInPage() {
   const form =
     desktopBridge() && !presentation ? (
       <LocalNameForm
+        transferGuest={transferGuest}
+        submitEmail={
+          providers.some((provider) => provider.exclusive)
+            ? undefined
+            : ({ action, input }) => changeIdentity(action, input)
+        }
         submit={(displayName) => changeIdentity('local', { displayName })}
         onBusyChange={setBusy}
       />
     ) : (
       <AccountForm
+        transferGuest={transferGuest}
         providers={providers}
         onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
         onBusyChange={setBusy}
@@ -135,7 +147,6 @@ export function AccountGate({
 }) {
   const [status, setStatus] = useState<DesktopAccountStatus>();
   const [error, setError] = useState('');
-  const [storageNotice, setStorageNotice] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
@@ -160,30 +171,7 @@ export function AccountGate({
         if (!active || desktopIdentity() !== identity) return;
         if (initial) {
           rememberIdentity(value);
-          if (value.session && value.canUpgradeChatStorage) {
-            try {
-              await client.setStorageVersion('auto');
-            } catch {
-              if (!active || desktopIdentity() !== value.revision) return;
-              // The migration may have committed even when its final frame was lost.
-              const actual = await client.getStorageVersion().catch((failure: unknown) => {
-                const code = failure instanceof Error ? failure.message : String(failure);
-                if (code === 'identity_changed' || code === 'unauthenticated') throw failure;
-                return undefined;
-              });
-              if (!active || desktopIdentity() !== value.revision) return;
-              if (
-                actual?.eventQueueIndexesReady !== true ||
-                actual.storageResumePending !== false
-              ) {
-                setError(t('settings.storageSpace.eventUpgradeFailed'));
-                return;
-              }
-              if (actual.version === 'old')
-                setStorageNotice(t('settings.storageSpace.startupKeptOld'));
-            }
-            if (!active || desktopIdentity() !== value.revision) return;
-          }
+          rememberLoginAccount(value.session?.account);
           setStatus(value);
           refreshSession = hasSetup(value.session?.account.providerId);
           if (refreshSession)
@@ -218,22 +206,7 @@ export function AccountGate({
     };
   }, [retry]);
   useLaunchContent(Boolean(error || (status && !status.session)));
-  if (status?.session)
-    return (
-      <>
-        {children(status.session)}
-        {storageNotice && (
-          <div className="storage-toast-region" role="status">
-            <Toast>
-              <span>{storageNotice}</span>
-              <button type="button" onClick={() => setStorageNotice('')}>
-                {t('desktop.chat.close')}
-              </button>
-            </Toast>
-          </div>
-        )}
-      </>
-    );
+  if (status?.session) return children(status.session);
   if (status && !error) return <SignInPage />;
   return (
     <main className="account-welcome">
@@ -855,6 +828,7 @@ export function AccountMenu({
                   role="menuitem"
                   disabled={busy}
                   onClick={() => {
+                    trigger.current?.focus({ preventScroll: true });
                     setOpen(false);
                     onConfigure();
                   }}

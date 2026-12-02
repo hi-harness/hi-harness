@@ -8,7 +8,7 @@ import {
   type DraftPrefill,
 } from './composer-draft.js';
 import './chat-run-attachments.css';
-import { companionContextBridge, desktopBridge, snapshotWindowsChat } from './desktop-bridge.js';
+import { companionContextBridge, snapshotWindowsChat } from './desktop-bridge.js';
 import { ScrollLoader } from './scroll-loader.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { BackgroundBudgetNotice } from './background-budget.js';
@@ -194,6 +194,7 @@ const failureMessages: Record<RuntimeFailureReason, string> = {
   runtime_session_validation_unavailable: t('desktop.chat.sessionScopeUnconfirmed'),
   runtime_failed: t('desktop.chat.runtimeFailed'),
   runtime_timeout: t('desktop.chat.runtimeTimeout'),
+  runtime_wake_interrupted: t('desktop.chat.incompleteOutcome'),
   runtime_connection_lost: t('desktop.chat.incompleteOutcome'),
 };
 const deliveryErrors: Record<string, string> = {
@@ -1052,12 +1053,7 @@ export function ChatView({
       if (runtimeSwitch?.target.kind === 'codex') {
         const identity = desktopIdentity();
         const healthy = await withinSwitchLimit(
-          Promise.resolve(
-            desktopBridge()?.postMessage({
-              method: 'checkCodexHealth',
-              identity,
-            }),
-          ),
+          client.harnessInstallations().then((result) => result.codex),
         );
         if (desktopIdentity() !== identity || version !== viewVersion.current) return;
         if (healthy === false) {
@@ -2415,10 +2411,18 @@ export function ChatView({
         aria-describedby={controlPrefix + 'chat-connection-state'}
         aria-expanded={runsOpen}
         aria-controls={controlPrefix + 'execution-history'}
-        onClick={() => {
+        onClick={(event) => {
           setPetGreeting(performance.now());
           if (runsOpen) closeRuns();
-          else setRunsOpen(true);
+          else {
+            setRunsOpen(true);
+            if (event.detail === 0)
+              requestAnimationFrame(() =>
+                document
+                  .getElementById(`${controlPrefix}assistant-tab-${panelTab}`)
+                  ?.focus({ preventScroll: true }),
+              );
+          }
         }}
       >
         <span className="persona-avatar">
@@ -3496,7 +3500,10 @@ export function ChatView({
           id={controlPrefix + 'execution-history'}
           aria-label={t('desktop.chat.assistantPanel')}
           onKeyDown={(event) => {
-            if (event.key === 'Escape') closeRuns();
+            if (event.key === 'Escape' && !event.defaultPrevented) {
+              event.preventDefault();
+              closeRuns();
+            }
           }}
         >
           <button

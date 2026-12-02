@@ -163,20 +163,16 @@ test(
       await verifyNativeFailures(h, session.id, fault);
       await h.closeSession(session.id);
       await h.dispose();
-      // Leave time for the native receipt; expire while the model stream is pending.
+      // An accepted native turn may outlive the acknowledgement deadline.
       delay = 1000;
       h = make(400);
       await h.resumeSession(session, sessionOptions);
-      const uncertain = await h.run(session.id, 'Recall the previous result again.');
-      assert.equal(uncertain.status, 'unknown');
-      assert.ok(uncertain.nativeId, 'acknowledged turn identity retained after deadline');
-      let recovered;
-      for (let n = 0; n < 30; n++) {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        recovered = await h.reconcileRun(session.id);
-        if (recovered.status !== 'unknown') break;
-      }
+      const completed = await h.run(session.id, 'Recall the previous result again.');
+      assert.equal(completed.status, 'completed');
+      assert.ok(completed.nativeId);
+      const recovered = await h.reconcilePersisted(session.nativeId, completed.nativeId);
       assert.equal(recovered.status, 'completed');
+      assert.equal(recovered.nativeId, completed.nativeId);
       assert.equal(recovered.text, nonce);
       assert.equal(executed, 1, 'reconciliation never repeats the business tool');
       await h.closeSession(session.id);

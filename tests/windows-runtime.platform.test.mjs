@@ -116,7 +116,7 @@ test(
     });
     const commands = createInterface({ input: process.stdin });
     commands.on('line', (line) => {
-      if (JSON.parse(line).kind === 'apply_codex_cli') process.exit(76);
+      if (JSON.parse(line).kind === 'apply_codex_account') process.exit(76);
       if (JSON.parse(line).kind === 'apply_embedding_settings') process.exit(77);
     });
     commands.once('close', () => server.close());
@@ -148,7 +148,7 @@ test(
     child.stdin.write(Buffer.from([1]));
     const first = (await lines.next()).value;
     assert.match(first, /^ready [a-f0-9]{64}$/);
-    child.stdin.write('{"kind":"apply_codex_cli","repair":true}\n');
+    child.stdin.write('{"kind":"apply_codex_account"}\n');
     assert.equal((await lines.next()).value, 'codex-ready ' + first.slice(6));
     child.stdin.write('{"kind":"apply_embedding_settings"}\n');
     assert.equal((await lines.next()).value, 'embedding-ready ' + first.slice(6));

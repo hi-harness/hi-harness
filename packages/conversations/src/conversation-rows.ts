@@ -10,7 +10,6 @@ import type {
 } from '@hh/contracts';
 import type { StorageTransaction, StoredRecord, ConversationRowQuery } from '@hh/storage';
 import { deleteWorkRequest } from './work-requests.js';
-import type { ConversationRunRequest } from './ports.js';
 import type { WorkRequestRef } from './work-requests.js';
 
 export interface Control {
@@ -32,8 +31,6 @@ export interface Work {
   clientMessageId: string;
   enqueuedAt?: number;
   phase: 'queued' | 'dispatching' | 'submitted' | 'blocked' | 'settled';
-  /** Version 2 and earlier kept the frozen request inline; migrated to `requestRef`. */
-  request?: ConversationRunRequest;
   /** Frozen request lives in `conversation-work-requests` until the turn settles. */
   requestRef?: WorkRequestRef;
   forceFullHistory?: true;

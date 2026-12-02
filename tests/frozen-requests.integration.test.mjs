@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { test } from 'node:test';
 import { openSqliteStorage } from '../packages/storage/dist/index.js';
 import { createConversationService } from '../packages/conversations/dist/index.js';
@@ -55,33 +55,6 @@ function work(turnId, { phase = 'settled', state = 'succeeded', runId, binding }
   };
 }
 
-/** A version-2 main record whose work items still hold their frozen requests inline. */
-function v2State(items, bindings = {}) {
-  return {
-    version: 2,
-    streamId: randomUUID(),
-    cursor: 0,
-    floor: 0,
-    conversations: [
-      { accountId: 'alice', agentId: 'default', conversationId, title: 'test', createdAt: at },
-    ],
-    messages: items.map((item, i) => ({
-      messageId: item.view.messageId,
-      conversationId,
-      seq: i + 1,
-      role: 'user',
-      text: 'hello',
-      createdAt: at,
-    })),
-    work: items,
-    bindings,
-    creations: {},
-    external: {},
-    changes: [],
-    runIndex: {},
-  };
-}
-
 function update(turnId, { binding = bindingA, state = 'succeeded', resultId } = {}) {
   return {
     scope: alice.scope,
@@ -117,10 +90,6 @@ function service(t, storage, deps = {}) {
   return conversations;
 }
 
-const seed = (storage, value) =>
-  storage.transaction(alice, (tx) =>
-    tx.put('conversation_state_v1', { id: 'main', expectedRevision: null, value }),
-  );
 const get = (storage, collection, id) => storage.transaction(alice, (tx) => tx.get(collection, id));
 
 async function eventually(check) {
@@ -132,10 +101,45 @@ async function eventually(check) {
   throw new Error('condition not reached');
 }
 
-test('a migrated unsettled request is resubmitted verbatim, then deleted on settle', async (t) => {
+test('a frozen unsettled request is resubmitted verbatim, then deleted on settle', async (t) => {
   const storage = await open(t);
-  const frozen = work('t1', { phase: 'dispatching', state: 'starting' });
-  await seed(storage, v2State([frozen]));
+  const { request: frozen, ...turnState } = work('t1', { phase: 'dispatching', state: 'starting' });
+  await storage.transaction(alice, async (tx) => {
+    await tx.put('conversation-views', {
+      id: conversationId,
+      expectedRevision: null,
+      value: {
+        accountId: 'alice',
+        agentId: 'default',
+        conversationId,
+        title: 'test',
+        createdAt: at,
+      },
+    });
+    await tx.put('conversation-messages', {
+      id: JSON.stringify([conversationId, 1]),
+      expectedRevision: null,
+      value: {
+        messageId: turnState.view.messageId,
+        conversationId,
+        seq: 1,
+        role: 'user',
+        text: 'hello',
+        createdAt: at,
+      },
+    });
+    await tx.put('conversation-work-requests', { id: 't1', expectedRevision: null, value: frozen });
+    await tx.put('conversation-work', {
+      id: 't1',
+      expectedRevision: null,
+      value: {
+        ...turnState,
+        requestRef: {
+          fingerprint: createHash('sha256').update(JSON.stringify(frozen)).digest('hex'),
+        },
+      },
+    });
+  });
   const submitted = [];
   const conversations = service(t, storage, {
     context: {
@@ -157,13 +161,12 @@ test('a migrated unsettled request is resubmitted verbatim, then deleted on sett
     },
   });
 
-  await conversations.setStorageVersion(alice, 'new');
   await conversations.resume(alice);
   await eventually(
     async () => (await conversations.getRun(alice, 'r-t1').catch(() => null))?.state,
   );
   assert.equal((await conversations.getRun(alice, 'r-t1')).state, 'succeeded');
-  assert.deepEqual(submitted, [frozen.request]);
+  assert.deepEqual(submitted, [frozen]);
 
   assert.equal(await get(storage, 'conversation-work-requests', 't1'), null);
   const turn = await get(storage, 'conversation-work', 't1');

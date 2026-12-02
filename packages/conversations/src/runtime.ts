@@ -61,8 +61,6 @@ interface NativeRecord {
   followupDraftIds?: readonly string[];
   backgroundBudgetStage?: ContextPack['backgroundBudgetStage'];
 }
-/** Ledger rows written before the body moved carry the live body themselves. */
-type StoredNativeRecord = NativeRecord | (NativeRecord & ConversationRunDetail);
 
 /** Last known-sent input within an active Run, not proof that its work has completed. */
 interface PendingContext {
@@ -97,61 +95,15 @@ interface LiveSession {
 const records = 'conversation-runs';
 const budgetFeedback = 'conversation-budget-feedback';
 
-/**
- * Read the ledger and the live Run body. Old rows hold the newest body inline, ahead of their
- * detail record; the next ledger write moves it out in the same transaction.
- */
 async function readRun(tx: StorageTransaction, context: RequestContext, runId: string) {
-  const stored = await tx.get<StoredNativeRecord>(records, runId);
+  const stored = await tx.get<NativeRecord>(records, runId);
   if (!stored || stored.value.principalId !== context.principalId) return null;
-  const { principalId, requestHash, binding, items, followupDraftIds, backgroundBudgetStage } =
-    stored.value;
-  const ledger: NativeRecord = {
-    principalId,
-    requestHash,
-    binding,
-    items,
-    ...(followupDraftIds ? { followupDraftIds } : {}),
-    ...(backgroundBudgetStage ? { backgroundBudgetStage } : {}),
-  };
-  if ('run' in stored.value) {
-    const { run, session, events } = stored.value;
-    return { revision: stored.revision, ledger, detail: { run, session, events } };
-  }
   const detail = await getRunDetail(tx, runId);
   // Ledger and body are created in one transaction; a gap means storage was edited.
   if (!detail) throw new ApplicationError('unavailable', 'Conversation run detail is missing');
-  return { revision: stored.revision, ledger, detail: detail.value };
+  return { revision: stored.revision, ledger: stored.value, detail: detail.value };
 }
 
-/**
- * Move inline bodies once per scope. Their completion marker commits with the converted rows.
- * Release-era rows (no requestHash) stay as they are for legacy adoption and audit.
- */
-async function compactLedger(
-  storage: RuntimeConversationOptions['storage'],
-  context: RequestContext,
-) {
-  await storage.transaction(context, async (tx) => {
-    const marker = 'native-run-bodies';
-    if (await tx.get('conversation-control', marker)) return;
-    let cursor: string | undefined;
-    do {
-      const page = await tx.list<StoredNativeRecord>(records, {
-        limit: 100,
-        ...(cursor ? { cursor } : {}),
-      });
-      for (const row of page.items) {
-        if (!('run' in row.value) || !('requestHash' in row.value)) continue;
-        const { run, session, events, ...ledger } = row.value;
-        await putRunDetail(tx, { run, session, events });
-        await tx.put(records, { id: row.id, expectedRevision: row.revision, value: ledger });
-      }
-      cursor = page.nextCursor;
-    } while (cursor);
-    await tx.put('conversation-control', { id: marker, expectedRevision: null, value: true });
-  });
-}
 const sessionsCollection = 'conversation-runtime-sessions';
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const now = () => new Date().toISOString();
@@ -159,6 +111,7 @@ const now = () => new Date().toISOString();
 function showFinalText(purpose: ConversationView['purpose'], trigger: RunTrigger) {
   return (
     trigger.kind === 'human' ||
+    (trigger.kind === 'platform' && trigger.sourceId === 'hh.wake-continue') ||
     purpose === 'goal' ||
     (purpose === 'history' && trigger.kind === 'session')
   );
@@ -395,8 +348,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   };
   const live = new Map<string, LiveSession>();
   const openings = new Map<string, Promise<ConversationSession>>();
-  /** Per scope, the one compaction of old ledger rows this process runs; failures may retry. */
-  const compactions = new Map<string, Promise<void>>();
   const identity = (context: RequestContext, id: string) =>
     JSON.stringify([dataScopeKey(context.scope), id]);
   const backgroundKey = (context: RequestContext, runId: string) =>
@@ -434,6 +385,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const entry = live.get(key);
     if (
       entry &&
+      entry.adapter.isCurrent?.() !== false &&
       entry.contextSnapshot !== undefined &&
       entry.continuationKey &&
       !openings.has(key) &&
@@ -463,6 +415,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const configuration = runtimeSessionConfigurationKey(pack.runtime);
     if (
       current?.view.profileId === profileId &&
+      current.adapter.isCurrent?.() !== false &&
       !current.unconfirmedRunId &&
       !current.promptUpdateUnconfirmed &&
       current.principalId === context.principalId &&
@@ -485,6 +438,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         delete current.unconfirmedRunId;
         if (
           current.view.profileId === profileId &&
+          current.adapter.isCurrent?.() !== false &&
           current.principalId === context.principalId &&
           current.configuration === configuration
         )
@@ -492,6 +446,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
       const canReuse =
         current?.view.profileId === profileId &&
+        current.adapter.isCurrent?.() !== false &&
         !current.unconfirmedRunId &&
         !current.promptUpdateUnconfirmed &&
         current.principalId === context.principalId;
@@ -896,7 +851,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     ) {
       if (run.state === 'unknown_outcome') current.unconfirmedRunId = runId;
       else if (
-        current.releaseAfterRun &&
+        (current.releaseAfterRun || current.adapter.isCurrent?.() === false) &&
         (run.state === 'succeeded' || run.state === 'failed' || run.state === 'cancelled')
       ) {
         try {
@@ -940,7 +895,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         throw new Error('run_scope_mismatch');
       const id = executionRunId(context, request.owner, request.requestKey);
       const previous = await options.storage.transaction(context, (tx) =>
-        tx.get<StoredNativeRecord>(records, id),
+        tx.get<NativeRecord>(records, id),
       );
       if (previous) {
         if (previous.value.requestHash !== hash(request))
@@ -1257,7 +1212,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             expectedRevision: previous?.revision ?? null,
             value: { stage: pack.backgroundBudgetStage },
           });
-          const record = await tx.get<StoredNativeRecord>(records, runId);
+          const record = await tx.get<NativeRecord>(records, runId);
           if (record)
             await tx.put(records, {
               id: runId,
@@ -1285,16 +1240,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     close: () => execution.close(),
   });
   const conversations = createConversationService({
-    ...(options.ensureEventQueueIndexes
-      ? { ensureEventQueueIndexes: options.ensureEventQueueIndexes }
-      : {}),
-    ...(options.eventQueueIndexesReady
-      ? { eventQueueIndexesReady: options.eventQueueIndexesReady }
-      : {}),
-    ...(options.storageResumePending ? { storageResumePending: options.storageResumePending } : {}),
-    ...(options.resumeAfterStorageUpgrade
-      ? { resumeAfterStorageUpgrade: options.resumeAfterStorageUpgrade }
-      : {}),
     ...(options.canStartBackground ? { canStartBackground: options.canStartBackground } : {}),
     ...(options.deliverReplyFallback ? { deliverReplyFallback: options.deliverReplyFallback } : {}),
     ...(options.previewArtifactFile ? { previewArtifactFile: options.previewArtifactFile } : {}),
@@ -1838,6 +1783,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const current = live.get(identity(context, id));
     const sameSelection =
       current?.view.profileId === profileId &&
+      current.adapter.isCurrent?.() !== false &&
       current.principalId === context.principalId &&
       current.view.model?.id === selected.runtimeModel?.id &&
       current.view.model?.provider === selected.runtimeModel?.provider &&
@@ -2143,26 +2089,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       await execution.close();
     },
   });
-  const service = {
-    ...conversations,
-    async resume(context: RequestContext) {
-      const scope = dataScopeKey(context.scope);
-      let compaction = compactions.get(scope);
-      if (!compaction) {
-        compaction = compactLedger(options.storage, context);
-        compactions.set(scope, compaction);
-        compaction.catch(() => compactions.delete(scope));
-      }
-      await compaction;
-      await conversations.resume(context);
-    },
-  };
   return {
-    conversations: service,
+    conversations,
     chat,
     execution: port,
     tryPauseForRestart: (isIdle: () => boolean) =>
-      service.tryPauseDispatch(() => execution.isIdle() && isIdle()),
+      conversations.tryPauseDispatch(() => execution.isIdle() && isIdle()),
     close: () => chat.close(),
   };
 }

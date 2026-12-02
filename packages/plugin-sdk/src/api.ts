@@ -176,6 +176,7 @@ export interface ChannelPluginDefinition extends PluginDefinition<ChannelAdapter
 export interface DecisionProviderPlugin {
   manifest: PluginManifest & { kind: 'decision' };
   desktop?: Omit<import('@hh/contracts').DesktopDecisionContribution, 'providerId'>;
+  listModels?(endpoint: string): Promise<string[]>;
   parseConfig(value: unknown): Readonly<Record<string, JsonValue | undefined>>;
   create(config: Readonly<Record<string, JsonValue | undefined>>): DecisionProvider;
 }

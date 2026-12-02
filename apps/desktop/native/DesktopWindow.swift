@@ -10,14 +10,13 @@ import UserNotifications
     var onMonitoring: (([String: Any]) -> Void)?
     var onDiagnosticSessionChanged: ((DesktopCredential?) -> Void)?
     var onLaunchContentReady: ((NSWindow) -> Void)?
-    var onStartupStorageProgress: (([String: Any]?) -> Void)?
+    var ownsManagementTarget: ((CollectorConfig) -> Bool)?
     var onSettings: (() -> Void)?
     var storageDirectory: URL?
     private var storageBusy = false
     private var storagePreview: (id: String, revision: String, logs: [DesktopStorageFile], packages: [DesktopStorageFile])?
     var onCodexAccountChange: ((String, String?, Bool, @escaping () -> Bool) async throws -> Void)?
     var onCancelCodexLogin: (() -> Void)?
-    var onChooseCodexCli: ((String, Bool) async throws -> Void)?
     var onApplyEmbeddingSettings: (() async throws -> Void)?
     var onSetCodexIsolation: ((Bool) async throws -> Void)?
     var codexIsolation: Bool?
@@ -25,15 +24,8 @@ import UserNotifications
     var onConfirmCodexArchive: (([String]) async throws -> CodexArchiveResult)?
     private var archivePreview: [String]?
     private var codexSettingsBusy = false
-    var harnessSetupKinds: [String]?
-    var onHarness: ((String, DesktopCredential, String) async throws -> [String: Any])?
-    var onDetectHarnesses: (() async throws -> [String: Bool])?
-    var onCodexCliStatus: (() async throws -> Any)?
     var checkCodexConnection = false
     var onCheckCodexHealth: (() async throws -> Bool)?
-    var onOnboardingCodexStatus: (() async throws -> [String: Any])?
-    var onCheckCodexReady: (() async throws -> Bool)?
-    var onUpdateCodexCli: ((String?, Bool) async throws -> Void)?
     var codexWarning: CodexEnvironmentIssue?
     var onFirstDesktopPaint: (() -> Void)?
     var codexCliProgress: CodexCliProgress? { didSet { publishCodexCliProgress() } }
@@ -87,7 +79,7 @@ import UserNotifications
     private let breadcrumbClock = ISO8601DateFormatter()
     private let transport = LocalTransport()
     private lazy var sync = DesktopSync(session: transport.session)
-    private lazy var accounts = DesktopAccounts(config: config, transport: transport, requiresLogin: requiresLogin)
+    private lazy var accounts = DesktopAccounts(config: config, transport: transport, requiresLogin: requiresLogin, ownsManagementTarget: { [weak self] target in self?.ownsManagementTarget?(target) == true })
     private lazy var collector = DesktopCollector(config: config, accounts: accounts)
     private let collectNotifications: Bool
     var identity: DesktopIdentity { accounts.identity }
@@ -101,42 +93,6 @@ import UserNotifications
     init(config: CollectorConfig, location: DesktopLocation, initialPage: String = "connections", requiresLogin: Bool = false, collectNotifications: Bool = true, startupWarnings: [String] = [], updates: DesktopUpdates? = nil) { self.config = config; self.location = location; self.initialPage = initialPage; self.requiresLogin = requiresLogin; self.collectNotifications = collectNotifications; self.startupWarnings = startupWarnings; self.updates = updates; super.init() }
 
     #if HH_DESKTOP_DEV
-    func configureDevCodexCli(_ probe: DevCodexStatus, directory: URL, configuration: DevCodexIsolation?) {
-        var changedAt: Date?
-        onCodexCliStatus = {
-            var status = try await probe.read(directory: directory, configuration: configuration)
-            if let stamp = changedAt {
-                if let ready = configuration?.runtimeStamp(), ready >= stamp { changedAt = nil }
-                else { status["devCodexRestartPending"] = true }
-            }
-            return status
-        }
-        guard let configuration else { return }
-        onUpdateCodexCli = { [weak self] version, _ in
-            guard let self else { throw BridgeError(code: "unavailable") }
-            self.codexCliProgress = CodexCliProgress(phase: .checking)
-            defer { self.codexCliProgress = nil }
-            let changed = try await probe.update(directory: directory, configuration: configuration, version: version) { self.codexCliProgress = $0 }
-            guard changed else { return }
-            let profile = URL(fileURLWithPath: configuration.profileFile)
-            let stamp = try profile.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? Date()
-            changedAt = stamp
-            // 文件已安装，先刷新版本。开发 Runtime 完成重载后再清除切换提示。
-            self.publishCodexCliApplied()
-            Task { @MainActor [weak self] in
-                let deadline = ContinuousClock.now + .seconds(90)
-                while self != nil && changedAt == stamp && ContinuousClock.now < deadline {
-                    if let ready = configuration.runtimeStamp(), ready >= stamp {
-                        changedAt = nil
-                        self?.publishCodexCliApplied()
-                        return
-                    }
-                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
-                }
-            }
-        }
-    }
-
     func configureDevCodexIsolation(_ isolation: DevCodexIsolation, enabled: Bool) {
         codexIsolation = enabled
         onSetCodexIsolation = { [weak self] enabled in
@@ -653,29 +609,10 @@ import UserNotifications
         guard !codexSettingsBusy else { throw BridgeError(code: "conflict") }
         codexSettingsBusy = true; defer { codexSettingsBusy = false }
         switch method {
-        case "updateCodexCli", "repairCodexCli":
-            let version = input["version"] as? String
-            guard let onUpdateCodexCli, method == "repairCodexCli" || (version?.count ?? 30) <= 29 else {
-                throw BridgeError(code: "invalid_request")
-            }
-            let revision = identity.revision
-            try await onUpdateCodexCli(method == "repairCodexCli" ? nil : version, input["waitForActivation"] as? Bool == true)
-            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            return NSNull()
         case "changeCodexAccount":
             guard let onCodexAccountChange, let mode = input["mode"] as? String else { throw BridgeError(code: "unavailable") }
             let revision = identity.revision
             try await onCodexAccountChange(mode, input["key"] as? String, input["waitForActivation"] as? Bool == true, { [weak self] in self?.identity.revision == revision })
-            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            return NSNull()
-        case "chooseCodexCli":
-            guard let onChooseCodexCli else { throw BridgeError(code: "unavailable") }
-            let revision = identity.revision
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = false; panel.canChooseFiles = true; panel.showsHiddenFiles = true
-            guard await panel.beginSheetModal(for: window) == .OK, let path = panel.url?.path else { return NSNull() }
-            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            try await onChooseCodexCli(path, input["waitForActivation"] as? Bool == true)
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
             return NSNull()
         case "applyEmbeddingSettings":
@@ -978,12 +915,11 @@ import UserNotifications
         case "storageSpace", "cleanStorageSpace":
             return try await storageSpace(method, input)
         case "installedStatus":
-            var status: [String: Any] = ["warnings": startupWarnings, "settingsAvailable": onSettings != nil, "harnessSetupAvailable": onHarness != nil]
+            var status: [String: Any] = ["warnings": startupWarnings, "settingsAvailable": onSettings != nil]
             status["codexWarning"] = codexWarning?.localizedDescription
             if case .incomplete? = codexWarning { status["codexRepairRequired"] = true }
             status["codexCliProgress"] = codexCliProgress?.payload
             status["storageSpaceAvailable"] = storageDirectory != nil
-            if let harnessSetupKinds { status["harnessSetupKinds"] = harnessSetupKinds }
             if let codexIsolation {
                 status["codexIsolation"] = codexIsolation
                 status["codexArchiveAvailable"] = onPreviewCodexArchive != nil
@@ -992,17 +928,8 @@ import UserNotifications
         case "cancelCodexLogin":
             onCancelCodexLogin?()
             return NSNull()
-        case "changeCodexAccount", "chooseCodexCli", "setCodexIsolation", "previewCodexArchive", "confirmCodexArchive", "updateCodexCli", "repairCodexCli":
+        case "changeCodexAccount", "setCodexIsolation", "previewCodexArchive", "confirmCodexArchive":
             return try await updateCodexSettings(method, input)
-        case "detectHarnesses":
-            guard let onDetectHarnesses else { throw BridgeError(code: "unavailable") }
-            return try await onDetectHarnesses()
-        case "onboardingCodexStatus":
-            guard let onOnboardingCodexStatus else { throw BridgeError(code: "unavailable") }
-            return try await onOnboardingCodexStatus()
-        case "checkCodexReady":
-            guard let onCheckCodexReady else { throw BridgeError(code: "unavailable") }
-            return try await onCheckCodexReady()
         case "checkCodexHealth":
             guard let onCheckCodexHealth else { return NSNull() }
             guard try await onCheckCodexHealth() else { return false }
@@ -1011,16 +938,6 @@ import UserNotifications
                 return profiles?.contains { $0["profileId"] as? String == "codex" && $0["availability"] as? String == "ready" } == true
             }
             return true
-        case "codexCliStatus":
-            guard let onCodexCliStatus else { throw BridgeError(code: "unavailable") }
-            return try await onCodexCliStatus()
-        case "connectHarness":
-            guard let onHarness, let kind = input["kind"] as? String, ["openclaw", "opencode"].contains(kind),
-                  let selected = try identity.current() else { throw BridgeError(code: "harness_unavailable") }
-            let revision = identity.revision
-            let result = try await onHarness(kind, selected, revision)
-            guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            return result
         case "openModelSettings":
             guard onSettings != nil else { throw BridgeError(code: "unavailable") }
             onSettings?(); return NSNull()
@@ -1202,20 +1119,8 @@ import UserNotifications
             return NSNull()
         case "chatRequest":
             guard let path = input["path"] as? String, path.count < 600,
-                  path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/storage-version|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions/create|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|chat/skills(?:/[a-z0-9][a-z0-9-]{0,63}(?:/(?:enabled|delete))?)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil,
+                  path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:/(?:select|update))?|/(?:pi|codex|openclaw|opencode)/(?:install|connect))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions/create|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|chat/skills(?:/[a-z0-9][a-z0-9-]{0,63}(?:/(?:enabled|delete))?)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil,
                   let verb = input["verb"] as? String, ["GET", "POST"].contains(verb) else { throw BridgeError(code: "invalid_request") }
-            if verb == "POST", path == "/v1/conversations/storage-version" {
-                let revision = identity.revision
-                let automatic = (input["body"] as? [String: Any])?["version"] as? String == "auto"
-                defer { if automatic, identity.revision == revision { onStartupStorageProgress?(nil) } }
-                return try await accounts.request(path, post: true, body: input["body"], storageProgress: { [weak self] progress in
-                    guard let self, self.identity.revision == revision else { return }
-                    if automatic { self.onStartupStorageProgress?(progress); return }
-                    guard let web = self.webView, self.location.allows(web.url) else { return }
-                    web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-storage-version-progress', {detail: {identity, progress}}))",
-                                            arguments: ["identity": revision, "progress": progress], in: nil, in: .page, completionHandler: nil)
-                })
-            }
             let result = try await request(path, post: verb == "POST", body: input["body"])
             if verb == "POST", path.hasPrefix("/v1/agents/"), path.hasSuffix("/name"),
                input["identity"] as? String == identity.revision,
@@ -1308,7 +1213,6 @@ import UserNotifications
         let previous = identity.revision
         let result = try await accounts.perform(input)
         if previous != identity.revision {
-            onStartupStorageProgress?(nil)
             onDiagnosticSessionChanged?(try? identity.current())
             closeDeveloperTools()
             closeImagePreviews()
@@ -1329,11 +1233,6 @@ import UserNotifications
         } else if collectNotifications {
             let newSelection = previous != identity.revision && input["action"] as? String != "changePassword"
             await collector.refresh(newSelection: newSelection)?.value
-        }
-        if input["action"] as? String == "session", onStartupStorageProgress != nil,
-           var status = result as? [String: Any] {
-            status["canUpgradeChatStorage"] = true
-            return status
         }
         return result
     }

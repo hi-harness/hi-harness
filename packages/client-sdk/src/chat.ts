@@ -233,14 +233,6 @@ export function createChatClient(transport: ChatTransport) {
       closed = true;
       for (const subscription of subscriptions) subscription.close();
     },
-    getStorageVersion: () =>
-      request<{
-        version: 'old' | 'new';
-        eventQueueIndexesReady?: boolean;
-        storageResumePending?: boolean;
-      }>('/v1/conversations/storage-version'),
-    setStorageVersion: (version: 'old' | 'new' | 'auto') =>
-      request<{ version: 'old' | 'new' }>('/v1/conversations/storage-version', 'POST', { version }),
     outputReviewModels: () =>
       request<import('@hh/contracts').OutputReviewModelCatalog>('/v1/outputs/review-models'),
     outputSettings: () => request<import('@hh/contracts').OutputSettings>('/v1/outputs/settings'),
@@ -258,6 +250,8 @@ export function createChatClient(transport: ChatTransport) {
         'POST',
         input,
       ),
+    ollamaDecisionModels: (endpoint: string) =>
+      request<string[]>('/v1/decision-settings/ollama-models', 'POST', { endpoint }),
     testDecisionSettings: (input: import('@hh/contracts').SaveDecisionModelConfiguration) =>
       request<{ ok: boolean; reason?: string; httpStatus?: number }>(
         '/v1/decision-settings/test',
@@ -325,6 +319,20 @@ export function createChatClient(transport: ChatTransport) {
       if (profileId) query.set('profileId', profileId);
       return request<ChatProfile[]>('/v1/runtime-profiles' + (query.size ? '?' + query : ''));
     },
+    codexInstallation: () =>
+      request<import('@hh/contracts').CodexInstallationStatus>('/v1/harness-installations/codex'),
+    selectCodexEntry: (path: string) =>
+      request<void>('/v1/harness-installations/codex/select', 'POST', { value: path }),
+    updateCodex: (version: string) =>
+      request<void>('/v1/harness-installations/codex/update', 'POST', { value: version }),
+    harnessInstallations: () =>
+      request<Record<'pi' | 'codex' | 'openclaw' | 'opencode' | 'canManage', boolean>>(
+        '/v1/harness-installations',
+      ),
+    installHarness: (kind: 'pi' | 'codex' | 'openclaw' | 'opencode') =>
+      request<{ version: string }>('/v1/harness-installations/' + kind + '/install', 'POST', {}),
+    connectHarness: (kind: 'openclaw' | 'opencode') =>
+      request<{ profileId: string }>('/v1/harness-installations/' + kind + '/connect', 'POST', {}),
     startDesktopDefault: (retry: boolean) =>
       request<ChatProfile>('/v1/runtime-profiles/codex/default-connection', 'POST', { retry }),
     sidechatPermission: (profileId: string) =>

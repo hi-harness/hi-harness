@@ -30,7 +30,7 @@ async function eventually(check, timeoutMs = 5000) {
   }
   throw new Error('integration condition timed out');
 }
-function fakeRuntimes({ approvals = false, unknown = false } = {}) {
+function fakeRuntimes({ approvals = false, unknown = false, wakeFailure = false } = {}) {
   const approval = Promise.withResolvers();
   const calls = [];
   const sessions = [];
@@ -93,7 +93,13 @@ function fakeRuntimes({ approvals = false, unknown = false } = {}) {
       yield event({ type: 'text', text: 'answer', mode: 'replace', itemId: 'answer' });
       yield event({
         type: 'terminal',
-        state: unknown && calls.length === 1 ? 'unknown_outcome' : 'succeeded',
+        state:
+          wakeFailure && calls.length === 1
+            ? 'failed'
+            : unknown && calls.length === 1
+              ? 'unknown_outcome'
+              : 'succeeded',
+        ...(wakeFailure && calls.length === 1 ? { failureReason: 'runtime_wake_interrupted' } : {}),
       });
     },
     respondApproval(_handle, id, decision) {
@@ -293,4 +299,35 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
   const idleGets = desktopGets;
   await new Promise((resolve) => setTimeout(resolve, 800));
   assert.equal(desktopGets, idleGets, 'idle desktop does not poll HTTP');
+});
+
+test('a wake-interrupted user task continues automatically and delivers the final answer', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes({ wakeFailure: true });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.chat.main(owner, 'codex');
+  await bundle.chat.append(owner, {
+    conversationId,
+    clientMessageId: 'only-request',
+    text: 'finish my task',
+  });
+  await eventually(async () => {
+    const chat = await bundle.chat.get(owner, conversationId);
+    return (
+      chat.status === 'succeeded' &&
+      chat.messages.some((m) => m.role === 'assistant' && m.text === 'answer')
+    );
+  });
+  assert.equal(runtimes.calls.length, 2);
+  const snapshot = await bundle.chat.get(owner, conversationId);
+  assert.equal(snapshot.messages.filter((m) => m.role === 'user').length, 1);
 });

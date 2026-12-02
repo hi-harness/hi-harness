@@ -130,7 +130,7 @@ const schema = z.strictObject({
             .strictObject({
               label: z.string().min(1).max(100),
               description: z.string().max(1000),
-              authentication: z.enum(['token', 'account']),
+              authentication: z.enum(['token', 'account', 'none']),
               loginProviderId: id.optional(),
               previousPreset: z
                 .strictObject({ providerId: id, model: z.string(), keepEmptyForModel: z.string() })

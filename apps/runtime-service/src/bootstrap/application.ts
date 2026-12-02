@@ -1,3 +1,6 @@
+import { isLocalExecutableFile } from '@hh/fs';
+import { homedir } from 'node:os';
+import { harnessKinds } from '../install/harness-tools.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './followups.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
@@ -34,7 +37,7 @@ import {
 } from '@hh/memory';
 import { createDiagnosticService } from '@hh/diagnostics';
 import { createDesktopDiagnosticReports } from './desktop-diagnostic-reports.js';
-import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
+import { localDirectoryHasEntries, readLocalConfigText, writePrivateTextFile } from '@hh/fs';
 import { assembleRuntime, runtimeToken } from './runtime.js';
 import { createRuntimeModelSettings } from '@hh/runtime';
 import {
@@ -165,6 +168,10 @@ export async function startRuntimeService(
   dependencies = { ...dependencies, installedPlugins: installed };
   if (config.gateway.publicUrl && !config.accounts.length && !dependencies.authenticate)
     throw new Error('Public Gateway requires explicit service authentication');
+  // Auto-generated credentials belong to the OS owner of a private installation.
+  const privateGateway =
+    !config.gateway.publicUrl &&
+    ['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1');
   if (config.ingestionConfigPath && !dependencies.ingestion) {
     if (config.accounts.length > 1 && !config.ingestionScope)
       throw new Error('Configure ingestionScope when multiple accounts are enabled');
@@ -200,7 +207,14 @@ export async function startRuntimeService(
               : {}),
             accounts: config.accounts.length
               ? config.accounts
-              : [{ tenantId: scope.tenantId, accountId: scope.accountId, token: options.token }],
+              : [
+                  {
+                    tenantId: scope.tenantId,
+                    accountId: scope.accountId,
+                    token: options.token,
+                    manageHarnesses: privateGateway,
+                  },
+                ],
           },
           { ...dependencies, ingestion: options },
         ),
@@ -214,6 +228,7 @@ export async function startRuntimeService(
           tenantId: 'default',
           accountId: 'local-user',
           token: await runtimeToken(config.storage.dataRoot),
+          manageHarnesses: privateGateway,
         },
       ],
     };
@@ -312,50 +327,36 @@ async function startWithProvider(
     ...config.storage,
     databasePath: config.databasePath,
     exclusive: true,
-    deferEventQueueIndexes: dependencies.deferEventQueueIndexes ?? false,
   });
-  let storageUpgradePending = !storage.eventQueueIndexesReady;
-  const deferredAgents = new Map<string, RequestContext>();
-  let resumingStorageUpgrade: Promise<void> | undefined;
-  const storageUpgrade = {
-    eventQueueIndexesReady: () => storage.eventQueueIndexesReady,
-    storageResumePending: () =>
-      storageUpgradePending || resumingStorageUpgrade !== undefined || deferredAgents.size > 0,
-    ensureEventQueueIndexes: (
-      onProgress?: (
-        progress: import('@hh/contracts').ConversationStorageProgress,
-      ) => void | Promise<void>,
-    ) =>
-      storage.ensureEventQueueIndexes((completed, total) =>
-        onProgress?.({ phase: 'indexes', kind: 'events', completed, total }),
-      ),
-    resumeAfterStorageUpgrade() {
-      if (resumingStorageUpgrade) return resumingStorageUpgrade;
-      storageUpgradePending = false;
-      resumingStorageUpgrade = (async () => {
-        const failures: unknown[] = [];
-        for (const [key, context] of deferredAgents) {
-          try {
-            await resumeAgent(context, true);
-            deferredAgents.delete(key);
-          } catch (error) {
-            failures.push(error);
-          }
-        }
-        if (failures.length) throw new AggregateError(failures, 'storage_upgrade_resume_failed');
-      })().finally(() => {
-        resumingStorageUpgrade = undefined;
-      });
-      return resumingStorageUpgrade;
-    },
-  };
+  const configuredGuest =
+    !dependencies.authenticate &&
+    !config.gateway.publicUrl &&
+    config.accounts.length === 1 &&
+    config.accounts[0]?.accountId === 'local-user'
+      ? config.accounts[0]
+      : undefined;
+  async function activeLocalAccount(account: RuntimeServiceConfig['accounts'][number]) {
+    if (account.accountId !== 'local-user') return account;
+    // A claimed space stays assigned even if the Gateway is later reconfigured.
+    return { ...account, accountId: await storage.accounts.currentGuestId(account.tenantId) };
+  }
+  const activeLocalAccounts = () => Promise.all(config.accounts.map(activeLocalAccount));
   const goalTasks = createGoalTaskService(storage);
   startupPhase(dependencies, 'storage');
-  const accounts = createAccountAuthentication(storage.accounts);
+  const agents = createAgentDirectory(storage, provider);
+  const accounts = createAccountAuthentication(storage.accounts, async (owner) => {
+    const context = await agents.resolve(owner, 'default');
+    const { workspace } = await agents.getDefinition(context);
+    if (await localDirectoryHasEntries(workspace))
+      throw new ApplicationError(
+        'local_data_conflict',
+        'The email account already has workspace files',
+      );
+  });
   async function readAccount(context: AccountRequestContext): Promise<AccountView | null> {
     const registered = await accounts.account(context);
     if (registered) return registered;
-    const local = config.accounts.find(
+    const local = (await activeLocalAccounts()).find(
       (item) =>
         item.tenantId === context.scope.tenantId &&
         item.accountId === context.scope.accountId &&
@@ -384,7 +385,6 @@ async function startWithProvider(
     !dependencies.authenticate && dependencies.accountLoginProviders?.length
       ? createExternalAccountLogin(accounts, dependencies.accountLoginProviders)
       : undefined;
-  const agents = createAgentDirectory(storage, provider);
   const accountContext = (
     account: RuntimeServiceConfig['accounts'][number],
   ): AccountRequestContext => ({
@@ -396,15 +396,18 @@ async function startWithProvider(
     requestId: randomUUID(),
     traceId: randomUUID(),
   });
+  const sameToken = (a: string, b: string) =>
+    timingSafeEqual(
+      createHash('sha256').update(a).digest(),
+      createHash('sha256').update(b).digest(),
+    );
   const authenticateAccount = async (
     token: string,
   ): Promise<{ account: AccountRequestContext; providerId?: string }> => {
     if (dependencies.authenticate) return { account: await dependencies.authenticate(token) };
-    const hash = (value: string) => createHash('sha256').update(value).digest();
     let selected: RuntimeServiceConfig['accounts'][number] | undefined;
-    for (const account of config.accounts)
-      if (timingSafeEqual(hash(token), hash(account.token))) selected = account;
-    if (selected) return { account: accountContext(selected) };
+    for (const account of config.accounts) if (sameToken(token, account.token)) selected = account;
+    if (selected) return { account: accountContext(await activeLocalAccount(selected)) };
     const context = await accounts.authenticate(token);
     const account = await storage.accounts.get(context.scope.tenantId, context.scope.accountId);
     const login = dependencies.accountLoginProviders?.find(
@@ -467,7 +470,7 @@ async function startWithProvider(
   const authorizeLocal = async (context: RequestContext): Promise<void> => {
     if (
       dependencies.authenticate ||
-      (!config.accounts.some(
+      (!(await activeLocalAccounts()).some(
         (account) =>
           account.accountId === context.scope.accountId &&
           account.accountId === context.principalId &&
@@ -553,8 +556,6 @@ async function startWithProvider(
     usage: attachModelUsageSqlite(storage),
   });
   const canStartBackground = async (context: RequestContext): Promise<BackgroundAdmission> => {
-    if (storageUpgradePending || deferredAgents.has(dataScopeKey(context.scope)))
-      return { allowed: false, reason: 'storage_upgrade_pending' };
     try {
       return await backgroundBudget.checkAdmission(context);
     } catch {
@@ -573,6 +574,12 @@ async function startWithProvider(
     },
     (home) => prepareIsolatedCodexLogin(home, process.env.HH_LIVE_CODEX_HOME),
     runHarnessInference,
+    async () => {
+      const entry = await dependencies.harnessInstallations?.discover('codex');
+      if (!entry?.command.includes('/ChatGPT.app/')) return entry?.command;
+      const standalone = join(homedir(), '.local/bin/codex');
+      return (await isLocalExecutableFile(standalone)) ? standalone : undefined;
+    },
   );
   let memoryStore: Awaited<ReturnType<typeof createMemoryService>> | undefined;
   let enterpriseContextRefresh: ReturnType<typeof startLoop> | undefined;
@@ -872,6 +879,9 @@ async function startWithProvider(
           scheduler: () => processing?.scheduler,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
+          ...(dependencies.harnessInstallations
+            ? { harnessInstallations: dependencies.harnessInstallations }
+            : {}),
           backgroundSubagentRecovery: dependencies.backgroundSubagentRecovery === true,
           ...(dependencies.createConversationIntegration
             ? { createConversationIntegration: dependencies.createConversationIntegration }
@@ -912,7 +922,6 @@ async function startWithProvider(
           models: config.models,
           modelSettings,
           modelUsage,
-          ...(dependencies.deferEventQueueIndexes ? storageUpgrade : {}),
           canStartBackground,
           ...(dependencies.reviewModelPriority
             ? { reviewModelPriority: dependencies.reviewModelPriority }
@@ -955,7 +964,6 @@ async function startWithProvider(
     nativeRuntime?.queue ??
     createConversationService({
       canStartBackground,
-      ...(dependencies.deferEventQueueIndexes ? storageUpgrade : {}),
       storage: hookedStorage,
       runtimeProfileId: usesDebugExecution ? 'debug-echo' : 'default',
       ...(execution ? { execution } : {}),
@@ -1052,7 +1060,7 @@ async function startWithProvider(
     }
     const pending = (async () => {
       const directory = nativeDirectory(key);
-      const account = config.accounts.find(
+      const account = (await activeLocalAccounts()).find(
         (a) =>
           a.tenantId === context.scope.tenantId &&
           a.accountId === context.scope.accountId &&
@@ -1103,8 +1111,8 @@ async function startWithProvider(
       throw error;
     }
   }
-  async function resumeAgent(context: RequestContext, afterStorageUpgrade = false) {
-    // Storage interceptors must be initialized before the upgrade reads conversation data.
+  async function resumeAgent(context: RequestContext) {
+    // Initialize storage interceptors before resuming work for this scope.
     await plugins.initialize(context);
     const blocked = (await plugins.list(context)).some(
       (plugin) =>
@@ -1112,12 +1120,6 @@ async function startWithProvider(
         plugin.state === 'error' &&
         plugin.manifest.capabilities?.includes('storage:intercept'),
     );
-    const key = dataScopeKey(context.scope);
-    // A deferred scope resumes through the shared upgrade attempt, including on desktop retry.
-    if (!blocked && !afterStorageUpgrade && (storageUpgradePending || deferredAgents.has(key))) {
-      deferredAgents.set(key, context);
-      return;
-    }
     if (!blocked) {
       await ingestion?.resume(context);
       await initializeDefaultSchedules?.(
@@ -2126,7 +2128,7 @@ async function startWithProvider(
       await authorizeLocal(dependencies.ingestion.context);
       await upgradeEventStorage(hookedStorage, dependencies.ingestion.context);
       await ingestion!.resume(dependencies.ingestion.context);
-      if (!storageUpgradePending) memoryProcessing.resume(dependencies.ingestion.context);
+      memoryProcessing.resume(dependencies.ingestion.context);
     }
     registry.validateConfiguration();
     if (dependencies.diagnosticReporter)
@@ -2179,6 +2181,73 @@ async function startWithProvider(
         return goalDefaultSchedules.created(context, id);
       },
     });
+    let stopping: Promise<void> | undefined;
+    const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
+      async connection(scope: DataScope) {
+        const context = await agents.resolve(
+          { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
+          scope.agentId,
+        );
+        await publishNative(context, true);
+        return join(nativeDirectory(nativeKey(context)), 'runtime-goals.json');
+      },
+      register(profile) {
+        if (stopping) throw new Error('runtime_host_closed');
+        nativeRuntime!.runtimes.registerHarnessProfile(profile);
+      },
+    };
+    const installs = dependencies.harnessInstallations;
+    const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
+      installs && {
+        async canManage(context, bearer) {
+          if (dependencies.canManageHarnesses) return dependencies.canManageHarnesses(context);
+          return (
+            !dependencies.authenticate &&
+            config.accounts.some(
+              (account) => account.manageHarnesses === true && sameToken(account.token, bearer),
+            )
+          );
+        },
+        async codexStatus(context) {
+          const status = await installs.codexStatus();
+          const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
+          return active && active !== status.runningPath
+            ? { ...status, pendingPath: status.runningPath, runningPath: active }
+            : status;
+        },
+        async configureCodex(action, value) {
+          const changed =
+            action === 'select'
+              ? await installs.selectCodex(value)
+              : await installs.updateCodex(value);
+          if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
+        },
+        async status() {
+          const rows = await Promise.all(
+            harnessKinds.map(async (kind) => [kind, Boolean(await installs.discover(kind))]),
+          );
+          return Object.fromEntries(rows);
+        },
+        async install(kind) {
+          const before = kind === 'codex' ? await installs.discover(kind) : undefined;
+          const { version, command } = await installs.install(kind);
+          if (kind === 'codex' && before?.command !== command)
+            await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
+          return { version };
+        },
+        async connect(context, kind) {
+          if (context.principalId !== context.scope.accountId)
+            throw new ApplicationError(
+              'forbidden',
+              'Only the account owner can connect its hosted Harness',
+            );
+          if (!localRuntimes || !dependencies.connectManagedHarness)
+            throw new ApplicationError('unavailable', 'harness_unavailable');
+          return {
+            profileId: await dependencies.connectManagedHarness(localRuntimes, context.scope, kind),
+          };
+        },
+      };
     gateway = await startGateway(config.gateway, {
       conversations,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
@@ -2186,9 +2255,7 @@ async function startWithProvider(
       ...(!registrations.some(
         (r) =>
           r.grants.includes('storage:intercept') &&
-          r.storageCollections?.some(
-            (name) => name.startsWith('conversation-') || name === 'conversation_state_v1',
-          ),
+          r.storageCollections?.some((name) => name.startsWith('conversation-')),
       ) && {
         readAttention: createAttentionReader(
           conversations,
@@ -2204,6 +2271,7 @@ async function startWithProvider(
         ? {
             services: {
               ...desktopGoals,
+              ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
               memory: profileFiles,
               memoryWiki: memoryWikiPort,
@@ -2299,6 +2367,7 @@ async function startWithProvider(
         : {
             services: {
               ...desktopGoals,
+              ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
               models: modelSettings.api,
               modelUsage,
@@ -2343,6 +2412,13 @@ async function startWithProvider(
       ...(externalLogin ? { externalLogin } : {}),
       ...(!dependencies.authenticate
         ? {
+            async localGuestForToken(token) {
+              if (!configuredGuest || !sameToken(token, configuredGuest.token)) return;
+              return {
+                tenantId: configuredGuest.tenantId,
+                accountId: await storage.accounts.currentGuestId(configuredGuest.tenantId),
+              };
+            },
             accounts: {
               ...accounts,
               async account(context) {
@@ -2391,33 +2467,12 @@ async function startWithProvider(
       },
     });
     startupPhase(dependencies, 'gateway_listening');
-    let stopping: Promise<void> | undefined;
-    const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
-      async scope(token, agentId) {
-        const context = await authenticate(token, agentId);
-        await authorizeLocal(context);
-        return context.scope;
-      },
-      async connection(scope: DataScope) {
-        const context = await agents.resolve(
-          { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
-          scope.agentId,
-        );
-        await authorizeLocal(context);
-        await publishNative(context, true);
-        return join(nativeDirectory(nativeKey(context)), 'runtime-goals.json');
-      },
-      register(profile) {
-        if (stopping) throw new Error('runtime_host_closed');
-        nativeRuntime!.runtimes.registerHarnessProfile(profile);
-      },
-    };
     if (localRuntimes) await dependencies.startLocalRuntimes?.(localRuntimes);
     if (!dependencies.authenticate) {
       enterpriseContextRefresh = startLoop(
         async () => {
           for (const owner of [
-            ...config.accounts.map(accountContext),
+            ...(await activeLocalAccounts()).map(accountContext),
             ...(await accounts.list()),
           ]) {
             for (const agent of await agents.list(owner)) {
@@ -2440,7 +2495,10 @@ async function startWithProvider(
         'after-completion',
         'enterprise_context_refresh',
       );
-      for (const owner of [...config.accounts.map(accountContext), ...(await accounts.list())]) {
+      for (const owner of [
+        ...(await activeLocalAccounts()).map(accountContext),
+        ...(await accounts.list()),
+      ]) {
         for (const agent of await agents.list(owner)) {
           const context = await agents.resolve(owner, agent.agentId);
           await publishNative(context);

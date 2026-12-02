@@ -11,6 +11,7 @@ import {
   AccountForm,
   LocalNameForm,
   accountErrorText,
+  rememberLoginAccount,
   type AccountLoginProvider,
   type AccountSubmission,
 } from './account-form.js';
@@ -40,7 +41,7 @@ interface Settings {
 }
 interface SetupState {
   accountStatus: DesktopAccountStatus;
-  providers: { items: AccountLoginProvider[] };
+  providers: { items: AccountLoginProvider[]; transferGuest?: string };
   settings: Settings;
   defaults: Decision;
   decisionProviders: DesktopDecisionContribution[];
@@ -124,6 +125,7 @@ export function InstalledSetupView() {
     window.addEventListener('hh-codex-cli-progress', onProgress);
     return () => window.removeEventListener('hh-codex-cli-progress', onProgress);
   }, []);
+  const transferGuest = state?.providers.transferGuest ?? loginOptions?.providers.transferGuest;
   const loginProviders =
     state?.providers.items ??
     (loginOptions && !loginOptions.accountStatus.session
@@ -184,7 +186,7 @@ export function InstalledSetupView() {
     setError('');
     try {
       const result = await call(name);
-      if (name === 'loginCodex' || name === 'chooseCodex' || name === 'repairCodex') accept(result);
+      if (name === 'loginCodex' || name === 'repairCodex') accept(result);
     } catch (error) {
       setError(failureText(error));
     } finally {
@@ -201,6 +203,7 @@ export function InstalledSetupView() {
       ...(input ? { input } : {}),
     });
     if (!result.session) throw new Error('unauthenticated');
+    rememberLoginAccount(result.session.account);
     setAccount(result.session);
     setError('');
     setStep('configure');
@@ -284,6 +287,7 @@ export function InstalledSetupView() {
           tools={<LanguageSettings login disabled={signingIn || Boolean(busy)} />}
         >
           <AccountForm
+            transferGuest={transferGuest}
             providers={loginProviders ?? []}
             onBusyChange={setSigningIn}
             onExternalLogin={(providerId) => signIn('externalLogin', { providerId })}
@@ -379,6 +383,12 @@ export function InstalledSetupView() {
             )
           ) : (
             <LocalNameForm
+              transferGuest={transferGuest}
+              submitEmail={
+                loginProviders.some((provider) => provider.exclusive)
+                  ? undefined
+                  : ({ action, input }) => signIn(action, input)
+              }
               onBusyChange={setSigningIn}
               submit={(displayName) => signIn('local', { displayName })}
             />
@@ -531,14 +541,6 @@ export function InstalledSetupView() {
                     )}
                     <button
                       type="button"
-                      className="pill"
-                      disabled={Boolean(busy)}
-                      onClick={() => void action('chooseCodex')}
-                    >
-                      {t('settings.installedSetup.selectAnExistingCodexInstallation')}
-                    </button>
-                    <button
-                      type="button"
                       className="account-link"
                       onClick={() => void action('instructions')}
                     >
@@ -553,14 +555,6 @@ export function InstalledSetupView() {
               <details className="codex-path">
                 <summary>{t('settings.installedSetup.showCodexPath')}</summary>
                 <code>{settings.codexPath}</code>
-                <button
-                  type="button"
-                  className="account-link"
-                  disabled={Boolean(busy)}
-                  onClick={() => void action('chooseCodex')}
-                >
-                  {t('settings.installedSetup.change')}
-                </button>
               </details>
             )}
             <div className="setup-channels">

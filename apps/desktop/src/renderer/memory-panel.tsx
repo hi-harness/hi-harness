@@ -78,7 +78,6 @@ export const graphSettingsChanged = 'hh-memory-graph-settings-changed';
 export const graphReasonHelp: Record<string, string> = {
   background_budget_exhausted: t('budget.paused'),
   background_budget_unavailable: t('budget.unavailable'),
-  storage_upgrade_pending: t('budget.storagePending'),
   graph_model_not_selected: t('settings.memoryGraph.graphModelNotSelected'),
   graph_native_inference_unsupported: t('settings.memoryGraph.graphNativeInferenceUnsupported'),
   graph_native_cli_missing: t('settings.memoryGraph.graphNativeCliMissing'),

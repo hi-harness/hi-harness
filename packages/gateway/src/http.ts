@@ -5,7 +5,6 @@ import {
   type OutputSettings,
 } from '@hh/contracts';
 import { randomUUID } from 'node:crypto';
-import { setImmediate } from 'node:timers/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   All,
@@ -118,6 +117,7 @@ export const statusCodes: Record<ErrorCode, number> = {
   not_found: 404,
   background_target_mismatch: 404,
   conflict: 409,
+  local_data_conflict: 409,
   codex_thread_busy: 409,
   sidechat_running: 409,
   cursor_expired: 409,
@@ -338,52 +338,6 @@ export class ConversationController {
   @Get('conversations/main') main(@Req() request: GatewayRequest) {
     return this.deps.conversations.main(request.context);
   }
-  @Get('conversations/storage-version') storageVersion(@Req() request: GatewayRequest) {
-    return this.deps.conversations.getStorageVersion(request.context);
-  }
-  @Post('conversations/storage-version')
-  @HttpCode(200)
-  async setStorageVersion(@Req() request: GatewayRequest, @Res() response: ServerResponse) {
-    const input = await body(request);
-    if (
-      Object.keys(input).length !== 1 ||
-      (input.version !== 'old' && input.version !== 'new' && input.version !== 'auto')
-    )
-      throw new ApplicationError('invalid_request', 'Expected storage version old, new or auto');
-    if (request.headers.accept !== 'application/x-ndjson') {
-      const result = await this.deps.conversations.setStorageVersion(
-        request.context,
-        input.version,
-      );
-      response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(result));
-      return;
-    }
-    response.writeHead(200, {
-      'Content-Type': 'application/x-ndjson',
-      'Cache-Control': 'no-store',
-    });
-    response.flushHeaders();
-    try {
-      const result = await this.deps.conversations.setStorageVersion(
-        request.context,
-        input.version,
-        async (progress) => {
-          if (response.destroyed) return;
-          response.write(JSON.stringify(progress) + '\n');
-          // Flush this small frame before the synchronous SQLite statement occupies the worker.
-          await setImmediate();
-        },
-      );
-      response.end(JSON.stringify({ phase: 'committed', version: result.version }) + '\n');
-    } catch (error) {
-      request.httpError = error;
-      log.error('storage.conversation_switch_failed', {
-        requestId: request.requestId,
-        errorType: error instanceof Error ? error.name : 'Unknown',
-      });
-      response.end(JSON.stringify({ phase: 'failed' }) + '\n');
-    }
-  }
   @Post('agents/:agentId/name')
   @HttpCode(200)
   async renameAgent(@Req() request: GatewayRequest, @Param('agentId') agentId: string) {
@@ -583,10 +537,19 @@ export class AccountController {
       )
         throw new ApplicationError('invalid_request', 'Invalid ' + name);
     }
-    const result = await deps.accounts[action]({
-      username: string(input, 'username'),
-      password: string(input, 'password'),
-    });
+    let guest;
+    if (input['transferGuest'] !== undefined) {
+      guest = await this.localGuest(request);
+      if (!guest || guest.accountId !== input['transferGuest'])
+        throw new ApplicationError('local_data_conflict', 'The local guest space has changed');
+    }
+    const result = await deps.accounts[action](
+      {
+        username: string(input, 'username'),
+        password: string(input, 'password'),
+      },
+      guest,
+    );
     if (action === 'register') {
       const owner = await deps.accounts.authenticate(result.token);
       if (displayName !== undefined) {
@@ -607,8 +570,17 @@ export class AccountController {
     deps.onAccountSession?.(context);
     return { ...result, agent };
   }
-  @Get('providers') providers() {
-    return { items: this.deps.externalLogin?.providers ?? [] };
+  private async localGuest(request: GatewayRequest) {
+    const header = request.headers.authorization;
+    if (!this.gateway.allowRegistration || !header?.startsWith('Bearer ')) return;
+    return this.deps.localGuestForToken?.(header.slice(7));
+  }
+  @Get('providers') async providers(@Req() request: GatewayRequest) {
+    const guest = await this.localGuest(request);
+    return {
+      items: this.deps.externalLogin?.providers ?? [],
+      ...(guest && { transferGuest: guest.accountId }),
+    };
   }
   @Post('external/start') @HttpCode(200) async startExternal(@Req() request: GatewayRequest) {
     const provider = this.deps.externalLogin;

@@ -135,14 +135,6 @@ export interface ConversationContextPort {
   ): Promise<ContextPack>;
 }
 export interface ConversationDependencies {
-  eventQueueIndexesReady?(): boolean;
-  storageResumePending?(): boolean;
-  ensureEventQueueIndexes?(
-    onProgress?: (
-      progress: import('@hh/contracts').ConversationStorageProgress,
-    ) => void | Promise<void>,
-  ): Promise<void>;
-  resumeAfterStorageUpgrade?(): Promise<void>;
   /** Host routes the final reply-repair fallback through the registered output channel. */
   deliverReplyFallback?(
     context: RequestContext,

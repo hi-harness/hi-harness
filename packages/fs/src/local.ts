@@ -166,7 +166,8 @@ export async function isLocalExecutableFile(filename: string): Promise<boolean> 
     return true;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES') return false;
+    if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EACCES' || code === 'EPERM')
+      return false;
     throw error;
   }
 }
@@ -214,6 +215,17 @@ export async function prepareAgentWorkspace(directory: string): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   if (!(await stat(directory)).isDirectory())
     throw new Error('Agent workspace must be a directory');
+}
+
+/** A missing or empty workspace has no files to protect during an ownership change. */
+export async function localDirectoryHasEntries(directory: string): Promise<boolean> {
+  requireAbsolute(directory);
+  try {
+    return (await readdir(directory)).length > 0;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
 }
 
 /** Names of the direct subdirectories; a missing directory has none. Symbolic links are skipped. */

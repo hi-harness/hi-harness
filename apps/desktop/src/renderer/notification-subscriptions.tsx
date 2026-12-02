@@ -13,7 +13,6 @@ import {
 /** The installed device capability supplies the app picker and owns its preferences. */
 export function NotificationApplicationList({ onSaved }: { onSaved(count: number): void }) {
   const [subscriptions, setSubscriptions] = useState<NotificationSubscriptions>();
-  const [selected, setSelected] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const mounted = useRef(false);
@@ -40,12 +39,6 @@ export function NotificationApplicationList({ onSaved }: { onSaved(count: number
     try {
       const value = await action();
       if (mounted.current) {
-        const added = value.applications.find(
-          (app) => !subscriptions?.applications.some((old) => old.appId === app.appId),
-        );
-        setSelected(
-          added?.appId ?? value.applications.find((app) => app.appId === selected)?.appId,
-        );
         setSubscriptions(value);
         onSaved(value.selectedCount);
       }
@@ -60,12 +53,22 @@ export function NotificationApplicationList({ onSaved }: { onSaved(count: number
     <section className="notification-subscriptions">
       <div className="notification-subscriptions-heading">
         <h3>{t('settings.notificationSubscriptions.subscribedApps')}</h3>
-        {subscriptions && (
-          <span>
-            {subscriptions.selectedCount}
-            {t('settings.notificationSubscriptions.enabled')}
-          </span>
+        {subscriptions && subscriptions.applications.length > 0 && (
+          <small>
+            {t('settings.notificationSubscriptions.enabled', {
+              count: subscriptions.selectedCount,
+            })}
+          </small>
         )}
+        <button
+          className="notification-add"
+          type="button"
+          disabled={!subscriptions || busy}
+          onClick={() => void save(addNotificationApplication)}
+        >
+          <Icon name="plus" />
+          {t('settings.notificationSubscriptions.addApp')}
+        </button>
       </div>
       {error && <p role="alert">{error}</p>}
       {!subscriptions && !error && (
@@ -74,69 +77,47 @@ export function NotificationApplicationList({ onSaved }: { onSaved(count: number
         </p>
       )}
       {subscriptions && (
-        <div className="notification-app-picker" aria-busy={busy}>
-          <div className="notification-app-list">
-            {subscriptions.applications.map((app) => (
-              <div
-                className={`notification-app-row${selected === app.appId ? ' selected' : ''}`}
-                key={app.appId}
+        <div className="notification-app-list" aria-busy={busy}>
+          {subscriptions.applications.map((app) => (
+            <div className="notification-app-row" key={app.appId}>
+              <span className="notification-app-icon">
+                {app.icon ? <img src={app.icon} alt="" /> : <Icon name="computer" />}
+              </span>
+              <span className="notification-app-name" title={app.name}>
+                {app.name}
+              </span>
+              <button
+                type="button"
+                className="notification-app-remove"
+                aria-label={t('settings.notificationSubscriptions.removeApp', { name: app.name })}
+                title={t('settings.notificationSubscriptions.removeApp', { name: app.name })}
+                disabled={busy}
+                onClick={() => void save(() => removeNotificationApplication(app.appId))}
               >
-                <button
-                  type="button"
-                  className="notification-app-select"
-                  aria-pressed={selected === app.appId}
-                  onClick={() => setSelected(app.appId)}
-                >
-                  <span className="notification-app-icon">
-                    {app.icon ? <img src={app.icon} alt="" /> : <Icon name="computer" />}
-                  </span>
-                  <span className="notification-app-name" title={app.name}>
-                    {app.name}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="notification-app-switch"
-                  role="switch"
-                  aria-checked={app.enabled}
-                  aria-label={t('settings.notificationSubscriptions.subscribeToNotificationsFrom', {
-                    name: app.name,
-                  })}
-                  disabled={busy}
-                  onClick={() =>
-                    void save(() => setNotificationSubscription(app.appId, !app.enabled))
-                  }
-                >
-                  <span />
-                </button>
-              </div>
-            ))}
-            {subscriptions.applications.length === 0 && (
-              <p className="notification-app-empty">
-                {t('settings.notificationSubscriptions.addAppsThatHhShould')}
-              </p>
-            )}
-          </div>
-          <div className="notification-app-toolbar">
-            <button
-              type="button"
-              aria-label={t('settings.notificationSubscriptions.addNotificationApp')}
-              title={t('settings.notificationSubscriptions.addApp')}
-              disabled={busy}
-              onClick={() => void save(addNotificationApplication)}
-            >
-              ＋
-            </button>
-            <button
-              type="button"
-              aria-label={t('settings.notificationSubscriptions.removeSelectedApps')}
-              title={t('settings.notificationSubscriptions.removeSelectedApps')}
-              disabled={busy || !selected}
-              onClick={() => selected && void save(() => removeNotificationApplication(selected))}
-            >
-              −
-            </button>
-          </div>
+                <Icon name="trash" />
+              </button>
+              <button
+                type="button"
+                className="notification-app-switch"
+                role="switch"
+                aria-checked={app.enabled}
+                aria-label={t('settings.notificationSubscriptions.subscribeToNotificationsFrom', {
+                  name: app.name,
+                })}
+                disabled={busy}
+                onClick={() =>
+                  void save(() => setNotificationSubscription(app.appId, !app.enabled))
+                }
+              >
+                <span />
+              </button>
+            </div>
+          ))}
+          {subscriptions.applications.length === 0 && (
+            <p className="notification-app-empty">
+              {t('settings.notificationSubscriptions.empty')}
+            </p>
+          )}
         </div>
       )}
     </section>

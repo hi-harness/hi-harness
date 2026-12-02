@@ -4,6 +4,8 @@ Windows 开发模式通过父子进程的 IPC 连接管理 Runtime。父进程�
 
 ## Harness 装配
 
+Runtime 在当前执行机上发现、探测和安装 CLI。Pi 的可用性探测会启动原生 RPC 和发行包中的 Extension，选择探测模型，全程无需模型服务。安装器在临时目录中运行，使用独立 HOME、npm 配置和缓存。Runtime 首次读取旧桌面 Codex 入口后，将选择保存到 `harnesses/codex-entry.json`。环境管理员可以安装和更换入口，账号可以使用已安装的 CLI 连接自己的 Agent。
+
 服务启动时按 Profile 向已构建的 Adapter 请求 Harness。Runtime 里的 Host 在授权后调用 `profile.create`，缓存实例并负责关闭。业务模块通过 Adapter 读取历史、管理工作区和执行会话。原生插件由 `node apps/runtime-service/scripts/build-plugins.mjs <输出目录> --entries-only` 构建。安装了对应原生 CLI 后，可在仓库根执行 `node scripts/dev/native-plugins-acceptance.mjs` 检查插件加载和工具回调。
 
 [应用装配](src/harnesses.ts) · [Driver 接入协议](../../packages/harness-adapter/driver-api.html) · [Adapter 使用 API](../../packages/harness-adapter/api.html)
@@ -185,7 +187,7 @@ resolvePetArchive 由可信发行提供并传给 Gateway，通用服务不实现
 默认 Goal 定义按稳定创建标识原地升级一次。消息 Goal 重置描述并替换可识别的默认规则；人工发起的真实审批按角色关注，机器人告警默认跳过。更新使用 revision，并刷新工作区投影。
 用量来源装配：事件判断及自动记忆扫描明确为 background；用户手工记忆操作为 user，编译召回与可信工具调用继承当前触发来源。
 
-后台准入统一装配到 native/普通会话队列、事件判断与投递、定时任务、自动记忆提炼与索引。拒绝原因区分存储升级等待、预算耗尽和预算读取失败。用户请求不受门禁；自动记忆暂停时继续跟踪来源变更，保留已生成水位，恢复不漏掉暂停期间消息。没有预算预占、运行中逐模型限制或402/过期规则修改。
+后台准入统一装配到 native/普通会话队列、事件判断与投递、定时任务、自动记忆提炼与索引。拒绝原因区分预算耗尽和预算读取失败。用户请求不受门禁；自动记忆暂停时继续跟踪来源变更，保留已生成水位，恢复不漏掉暂停期间消息。没有预算预占、运行中逐模型限制或402/过期规则修改。
 
 会话轮次、定时投递和记忆索引按原任务 ID 写入结构化准入日志。首次阻塞或原因变化记录 `background_work.blocked`，耗尽时附上当次预算快照。解除阻塞并获准执行时记录 `background_work.admitted`。
 

@@ -17,7 +17,7 @@ import { createLogger } from '@hh/observability';
 import type { RuntimeServiceDependencies } from '../api.js';
 import { z } from 'zod';
 
-import { findHarnessTool } from './harness-tools.js';
+import { createHarnessInstallations } from '../install/harness-tools.js';
 
 const log = createLogger('desktop-harnesses');
 export const harnessKind = z.enum(['openclaw', 'opencode']);
@@ -59,7 +59,8 @@ async function waitReady(harness: Harness, child: ChildProcess, token: string) {
   const headers = openCode
     ? { authorization: 'Basic ' + Buffer.from('opencode:' + token).toString('base64') }
     : {};
-  const expires = Date.now() + 65_000;
+  // A cold gateway loads its native plugins before accepting sessions.
+  const expires = Date.now() + (openCode ? 65_000 : 300_000);
   while (Date.now() < expires) {
     if (!child.pid || child.exitCode !== null || child.signalCode !== null)
       throw new Error('harness_start_failed');
@@ -82,7 +83,11 @@ async function waitReady(harness: Harness, child: ChildProcess, token: string) {
   throw new Error('harness_start_timeout');
 }
 
-export function createManagedHarnesses(directory: string, resources: string) {
+export function createManagedHarnesses(
+  directory: string,
+  resources: string,
+  installations = createHarnessInstallations(directory, resources),
+) {
   const file = join(directory, 'desktop-harnesses.json');
   const children = new Map<string, ChildProcess>();
   const registered = new Set<string>();
@@ -159,6 +164,11 @@ export function createManagedHarnesses(directory: string, resources: string) {
         },
       };
       await writeJson(configFile, { plugin: [pathToFileURL(join(plugin, 'entry.mjs')).href] });
+      // OpenCode installs plugin dependencies here during the first tool catalogue read.
+      // Keep npm's advisory request off that startup path, scoped to the managed plugin directory.
+      const npmConfig = join(root, 'config', 'opencode', '.npmrc');
+      if ((await readLocalConfigText(npmConfig, { optional: true })) === undefined)
+        await writePrivateTextFile(npmConfig, 'audit=false\n');
       Object.assign(env, {
         XDG_CONFIG_HOME: join(root, 'config'),
         XDG_DATA_HOME: join(root, 'data'),
@@ -248,7 +258,7 @@ export function createManagedHarnesses(directory: string, resources: string) {
   async function start(
     harness: Harness,
     runtime: Awaited<ReturnType<typeof prepare>>,
-    tool: NonNullable<Awaited<ReturnType<typeof findHarnessTool>>>,
+    tool: NonNullable<Awaited<ReturnType<typeof installations.discover>>>,
   ) {
     if (children.has(runtime.id)) return;
     const { command, args } = tool;
@@ -280,7 +290,8 @@ export function createManagedHarnesses(directory: string, resources: string) {
           headers: {
             authorization: 'Basic ' + Buffer.from('opencode:' + runtime.token).toString('base64'),
           },
-          signal: AbortSignal.timeout(30_000),
+          // OpenCode installs its own plugin dependencies on first use of a workspace.
+          signal: AbortSignal.timeout(180_000),
         });
         const ids = await response.json();
         if (
@@ -313,7 +324,7 @@ export function createManagedHarnesses(directory: string, resources: string) {
             try {
               const runtime = await prepare(harness, control);
               register(control, runtime);
-              const tool = await findHarnessTool(directory, harness.kind);
+              const tool = await installations.discover(harness.kind);
               if (!tool) throw new Error('harness_cli_missing');
               await start(harness, runtime, tool);
             } catch {
@@ -322,15 +333,15 @@ export function createManagedHarnesses(directory: string, resources: string) {
           }),
       );
     },
-    async connect(control: Control, token: string, agentId: string, kind: Harness['kind']) {
+    async connect(control: Control, scope: DataScope, kind: Harness['kind']) {
       if (!selectedHarnesses().includes(kind)) throw new Error('harness_unavailable');
-      const scope = await control.scope(token, agentId);
+
       const id = profileId(kind, scope);
       if (pending.has(id)) throw new Error('harness_connecting');
       pending.add(id);
       let newPort: number | undefined;
       try {
-        const tool = await findHarnessTool(directory, kind);
+        const tool = await installations.discover(kind);
         if (!tool) throw new Error('harness_cli_missing');
         const existing = entries.find(
           (harness) => harness.kind === kind && dataScopeKey(harness.scope) === dataScopeKey(scope),

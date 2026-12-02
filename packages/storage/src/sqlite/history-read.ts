@@ -8,7 +8,6 @@ import {
   type JsonValue,
   type RequestContext,
 } from '@hh/contracts';
-import { hasConversationIndexes } from './conversation-indexes.js';
 
 const owner = 'tenant=? AND account=? AND agent=?';
 export type Source = { bytes: number; value: string | null; checkedHeaders?: number };
@@ -23,7 +22,6 @@ export type HistoryRead =
       headerLimit?: number;
     }
   | { op: 'view'; id: string }
-  | { op: 'indexed' }
   | {
       op: 'messages';
       conversation: string;
@@ -40,8 +38,6 @@ export type HistoryRead =
 
 function readSource(db: DatabaseSync, scope: string[], q: HistoryRead) {
   switch (q.op) {
-    case 'indexed':
-      return hasConversationIndexes(db);
     case 'view':
       return !!db
         .prepare(

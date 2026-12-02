@@ -151,7 +151,8 @@
   animation: disclosure-enter 160ms ease;
 }
 .settings-general,
-.grouped-settings {
+.grouped-settings,
+.channel-drawer {
   --settings-group: #f6f6f7;
   --settings-divider: #e5e5e7;
 }
@@ -1356,9 +1357,8 @@ dialog.run-modal:not([open]) {
   .settings-subpage > .settings-subpage-body {
     padding: 16px;
   }
-  .settings-heading,
-  .settings-subpage-body > .detail-panel {
-    padding: 0;
+  .settings-heading {
+    padding: 18px 16px 4px;
   }
   .settings-subpage-nav {
     padding: 18px 16px;

@@ -79,9 +79,6 @@ internal sealed partial class InstalledRuntime : IDisposable
             "tray.outputNotifications" => english ? "Notify when pet is hidden" : "隐藏桌宠时发送系统提醒",
             "pet.title" => english ? "Desktop pet" : "桌宠",
             "startup.loading" => english ? "Starting…" : "启动中…",
-            "startup.eventIndexes" => english ? "Updating event indexes ({0}/{1})" : "正在更新事件索引（{0}/{1}）",
-            "startup.chatIndexes" => english ? "Updating chat indexes ({0}/{1})" : "正在更新聊天索引（{0}/{1}）",
-            "startup.chatHistory" => english ? "Organizing chat history…" : "正在整理聊天记录…",
             "diagnostics.export" => english ? "Export diagnostics" : "导出问题记录",
             "pet.panelSettings" => english ? "Companion settings" : "伙伴设置",
             "pet.closePanel" => english ? "Close panel" : "收起面板",
@@ -182,7 +179,7 @@ internal sealed partial class InstalledRuntime : IDisposable
         _ = ObserveCodexRestarts(ready[6..]);
     }
 
-    internal Task ApplyCodex(bool repair) => SendWorkerCommand(repair ? "{\"kind\":\"apply_codex_cli\",\"repair\":true}" : "{\"kind\":\"apply_codex_cli\",\"repair\":false}");
+    internal Task ApplyCodex() => SendWorkerCommand("{\"kind\":\"apply_codex_account\"}");
     internal Task ApplyEmbedding() => !OwnsLocalRuntime ? Task.FromException(new InvalidOperationException("unavailable")) : SendWorkerCommand("{\"kind\":\"apply_embedding_settings\"}");
     private Task SendWorkerCommand(string command)
     {

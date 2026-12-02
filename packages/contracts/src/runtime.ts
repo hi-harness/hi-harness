@@ -115,6 +115,7 @@ export type RuntimeFailureReason =
   | 'runtime_rejected'
   | 'runtime_failed'
   | 'runtime_timeout'
+  | 'runtime_wake_interrupted'
   | 'runtime_connection_lost';
 
 /** Observed model usage; cache/reasoning counts are subsets, not extra tokens. */
@@ -238,6 +239,8 @@ export interface RuntimeApproval {
 }
 
 export interface RuntimeAdapter {
+  /** A retired connection can finish its bound Run but cannot start a new session. */
+  isCurrent?(): boolean;
   /** With a run handle, query the connection executing that run. */
   capabilities(handle?: RuntimeRunHandle): Promise<RuntimeCapabilities>;
   createSession(input: CreateRuntimeSessionInput): Promise<RuntimeSession>;
@@ -288,6 +291,26 @@ export function runtimeSessionConfigurationKey(
   ]);
 }
 
+export interface CodexInstallationStatus {
+  requiresLocalLogin: boolean;
+  installOnFirstLogin: boolean;
+  pendingPath?: string;
+  canApplyCodex: boolean;
+  runningPath: string;
+  candidates: string[];
+  currentVersion: string | null;
+  cliAvailability: CodexCliAvailability;
+  loginStatus: CodexLoginStatus;
+  accountManageable: boolean;
+  preferLocalAccount: boolean;
+  localAccountKey?: string;
+  recommendedVersion: string | null;
+  latestVersionIsCached: boolean;
+  canUpdate: boolean;
+  canRepair: boolean;
+  helperFailures: string[];
+  restartRequired: boolean;
+}
 export type CodexCliAvailability = 'available' | 'unavailable' | 'unknown';
 export type CodexLoginStatus =
   | 'chatgpt'

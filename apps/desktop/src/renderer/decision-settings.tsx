@@ -1,5 +1,6 @@
 import { hasChatGptLogin } from './account-client.js';
 import { SetupModelCard } from './setup-model-card.js';
+import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from './desktop-presentation.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -177,18 +178,23 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
                   ? t('settings.decisionSettings.managedEndpoint')
                   : empty)}
           </dd>
-          <dt>{t('settings.decisionSettings.apiKey')}</dt>
-          <dd>
-            {deployment
-              ? inherited
-              : account
-                ? t('settings.decisionSettings.accountAuth')
-                : t(
-                    saved.hasApiKey
-                      ? 'settings.decisionSettings.configured'
-                      : 'settings.decisionSettings.unconfigured',
-                  )}
-          </dd>
+          {selected?.authentication !== 'none' && (
+            <>
+              {' '}
+              <dt>{t('settings.decisionSettings.apiKey')}</dt>
+              <dd>
+                {deployment
+                  ? inherited
+                  : account
+                    ? t('settings.decisionSettings.accountAuth')
+                    : t(
+                        saved.hasApiKey
+                          ? 'settings.decisionSettings.configured'
+                          : 'settings.decisionSettings.unconfigured',
+                      )}
+              </dd>
+            </>
+          )}
         </dl>
       )}
       {editing && saved && (
@@ -240,7 +246,10 @@ function DecisionSettingsEditor({
   const { showToast, toast } = useResultToast();
   const selected = providers.find((p) => p.providerId === draft.provider);
   const account = selected?.authentication === 'account';
+  const [modelReady, setModelReady] = useState(false);
+  const ollama = selected?.providerId === 'ollama';
   const deployment = draft.provider === 'deployment';
+  const needsKey = selected?.authentication === 'token' && !deployment;
   const useSavedKey =
     saved.hasApiKey &&
     saved.provider === draft.provider &&
@@ -252,7 +261,7 @@ function DecisionSettingsEditor({
     setError('');
   }
   async function submit(test: boolean) {
-    if (!account && !deployment && !useSavedKey && !key.trim()) {
+    if (needsKey && !useSavedKey && !key.trim()) {
       setError(t('settings.decisionSettings.enterAnApiKey'));
       return;
     }
@@ -260,7 +269,7 @@ function DecisionSettingsEditor({
     setError('');
     const input = {
       ...draft,
-      ...(!account && !deployment && !useSavedKey ? { apiKey: key.trim() } : {}),
+      ...(needsKey && !useSavedKey ? { apiKey: key.trim() } : {}),
     };
     try {
       if (test) {
@@ -273,12 +282,23 @@ function DecisionSettingsEditor({
             (result.httpStatus === 401 || result.httpStatus === 403)
           )
             window.dispatchEvent(new Event('hh-verify-provider-session'));
-          setError(testFailure(result, Boolean(account)));
+          setError(
+            ollama &&
+              (result.httpStatus === 400 ||
+                result.httpStatus === 404 ||
+                result.reason === 'invalid_response')
+              ? t('settings.ollama.verifyFailed')
+              : testFailure(result, Boolean(account)),
+          );
         }
       } else onSaved(await client.saveDecisionSettings(input));
     } catch (cause) {
       if (!test || (cause instanceof Error && cause.message === 'conflict')) setReload(true);
-      setError(failure(cause));
+      setError(
+        ollama && cause instanceof Error && cause.message !== 'conflict'
+          ? t('settings.ollama.verifyFailed')
+          : failure(cause),
+      );
     } finally {
       setBusy(false);
     }
@@ -288,9 +308,9 @@ function DecisionSettingsEditor({
       title={t('settings.decisionSettings.eventDecisionModel')}
       onClose={() => onClose(reload)}
       onSubmit={() => submit(false)}
-      submitLabel={t('desktop.action.save')}
+      submitLabel={t(ollama ? 'settings.ollama.enable' : 'desktop.action.save')}
       busy={busy}
-      submitDisabled={!selected}
+      submitDisabled={!selected || (ollama && !modelReady)}
     >
       <p>{t('settings.decisionSettings.decideWhetherNewMessagesNeed')}</p>
       <UiSelect
@@ -312,39 +332,49 @@ function DecisionSettingsEditor({
         <p>{t('settings.decisionSettings.usesTheCurrentAccountAuthorization')}</p>
       ) : deployment ? (
         <p>{t('settings.decisionSettings.usesDeploymentSettingsSelectAnother')}</p>
+      ) : ollama ? (
+        <OllamaDecisionFields
+          onReady={setModelReady}
+          endpoint={draft.endpoint}
+          model={draft.model}
+          busy={busy}
+          update={update}
+        />
       ) : (
         <>
-          <label className="settings-form-field">
-            <span className="settings-key-heading">
-              {t('settings.decisionSettings.apiKey')}{' '}
-              {draft.provider === 'openai-decisions' && (
-                <a
-                  className="settings-key-link"
-                  href="https://platform.openai.com/api-keys"
-                  target="_blank"
-                  rel="noreferrer"
-                >
-                  {t('setup.openAiKeyLink')}
-                </a>
-              )}
-            </span>
-            <input
-              type="password"
-              autoComplete="off"
-              value={useSavedKey ? '••••••••••••' : key}
-              required={!useSavedKey}
-              disabled={busy}
-              placeholder={t('settings.decisionSettings.enterApiKey')}
-              onFocus={(e) => {
-                if (useSavedKey) e.currentTarget.select();
-              }}
-              onChange={(e) => {
-                setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
-                setEditingKey(true);
-                setError('');
-              }}
-            />
-          </label>
+          {needsKey && (
+            <label className="settings-form-field">
+              <span className="settings-key-heading">
+                {t('settings.decisionSettings.apiKey')}{' '}
+                {draft.provider === 'openai-decisions' && (
+                  <a
+                    className="settings-key-link"
+                    href="https://platform.openai.com/api-keys"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    {t('setup.openAiKeyLink')}
+                  </a>
+                )}
+              </span>
+              <input
+                type="password"
+                autoComplete="off"
+                value={useSavedKey ? '••••••••••••' : key}
+                required={!useSavedKey}
+                disabled={busy}
+                placeholder={t('settings.decisionSettings.enterApiKey')}
+                onFocus={(e) => {
+                  if (useSavedKey) e.currentTarget.select();
+                }}
+                onChange={(e) => {
+                  setKey(useSavedKey ? e.target.value.replaceAll('•', '') : e.target.value);
+                  setEditingKey(true);
+                  setError('');
+                }}
+              />
+            </label>
+          )}
 
           <label className="settings-form-field">
             {t('settings.decisionSettings.decisionModel')}
@@ -372,19 +402,21 @@ function DecisionSettingsEditor({
           </label>
         </>
       )}
-      <div className="decision-test">
-        <button
-          type="button"
-          className="pill"
-          disabled={busy || !selected}
-          onClick={(event) => {
-            if (event.currentTarget.form?.reportValidity()) void submit(true);
-          }}
-        >
-          {t('settings.decisionSettings.testConnection')}
-        </button>
-        <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>
-      </div>
+      {!ollama && (
+        <div className="decision-test">
+          <button
+            type="button"
+            className="pill"
+            disabled={busy || !selected}
+            onClick={(event) => {
+              if (event.currentTarget.form?.reportValidity()) void submit(true);
+            }}
+          >
+            {t('settings.decisionSettings.testConnection')}
+          </button>
+          <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>
+        </div>
+      )}
       {error && <p role="alert">{error}</p>}
       {toast}
     </SettingsFormDialog>

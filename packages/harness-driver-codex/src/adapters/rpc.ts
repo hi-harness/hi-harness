@@ -203,6 +203,9 @@ export class Rpc {
       this.exits.delete(listener);
     };
   }
+  get processExited(): boolean {
+    return this.child.exitCode !== null || this.child.signalCode !== null;
+  }
   get closed(): boolean {
     return this.stopped;
   }

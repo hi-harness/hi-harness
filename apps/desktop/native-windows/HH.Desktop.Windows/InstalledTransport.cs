@@ -25,7 +25,6 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
     });
     private ClientWebSocket? current;
     private string? currentId;
-    private int storageRequest;
     private const string ModelIconSource = WindowsEdition.ModelIconSource;
 
     private readonly Dictionary<string, string> assets = new(StringComparer.Ordinal);
@@ -95,8 +94,6 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
         using var deferral = e.GetDeferral();
         var isAccount = path.StartsWith("/hh-account/");
         bool held = false;
-        bool automatic = false;
-        int progressRequest = 0;
         try
         {
             if (path == "/hh-pet-archive/link" && url.Query.Length == 0 && e.Request.Method == "POST")
@@ -156,51 +153,13 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
                 }
                 request.Content = new ByteArrayContent(bytes.ToArray());
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue(type);
-                if (path == "/hh-api/v1/conversations/storage-version")
-                {
-                    using var inputJson = JsonDocument.Parse(bytes.GetBuffer().AsMemory(0, (int)bytes.Length));
-                    automatic = inputJson.RootElement.GetProperty("version").GetString() == "auto";
-                    request.Headers.Accept.ParseAdd("application/x-ndjson");
-                    progressRequest = ++storageRequest;
-                    owner.EndStorageProgress();
-                }
             }
-            var generation = runtime.Generation;
-            using var response = await runtime.Http.SendAsync(request, progressRequest != 0
-                ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, lifetime.Token);
+            using var response = await runtime.Http.SendAsync(request, lifetime.Token);
             if (isAccount) runtime.AcceptCookies(response);
             if (response.IsSuccessStatusCode && path is "/hh-api/v1/connections/windows-local/start" or
                 "/hh-api/v1/connections/windows-local/disconnect" or "/hh-api/v1/connections/windows-local/revoke")
                 runtime.EndInterval(disconnected: !path.EndsWith("/start", StringComparison.Ordinal));
-            byte[] body;
-            if (progressRequest != 0 && response.IsSuccessStatusCode &&
-                response.Content.Headers.ContentType?.MediaType == "application/x-ndjson")
-            {
-                using var stream = await response.Content.ReadAsStreamAsync(lifetime.Token);
-                using var reader = new StreamReader(stream);
-                while (true) {
-                    var line = await reader.ReadLineAsync(lifetime.Token) ?? throw new EndOfStreamException();
-                    if (progressRequest != storageRequest || generation != runtime.Generation)
-                    {
-                        e.Response = env.CreateWebResourceResponse(new MemoryStream("{\"error\":\"identity_changed\"}"u8.ToArray()),
-                            409, "Conflict", "Content-Type: application/json");
-                        return;
-                    }
-                    using var frame = JsonDocument.Parse(line);
-                    var data = frame.RootElement;
-                    var phase = data.GetProperty("phase").GetString();
-                    if (phase == "committed" && data.GetProperty("version").GetString() is ("old" or "new")) {
-                        body = JsonSerializer.SerializeToUtf8Bytes(new { version = data.GetProperty("version").GetString() });
-                        break;
-                    }
-                    if (phase is not ("indexes" or "history")) throw new InvalidDataException();
-                    if (automatic) owner.ShowStorageProgress(data);
-                    else {
-                        var detail = JsonSerializer.Serialize(new { identity = request.Headers.GetValues("x-hh-identity").Single(), progress = data });
-                        await core.ExecuteScriptAsync($"window.dispatchEvent(new CustomEvent('hh-storage-version-progress', {{ detail: {detail} }}))");
-                    }
-                }
-            } else body = await response.Content.ReadAsByteArrayAsync(lifetime.Token);
+            var body = await response.Content.ReadAsByteArrayAsync(lifetime.Token);
             // Open only an authorization URL issued by the authenticated local service.
             if (response.IsSuccessStatusCode && request.Method == HttpMethod.Post &&
                 Regex.IsMatch(path, @"^/hh-api/v1/connections/[a-zA-Z0-9_-]+/start$")) {
@@ -215,7 +174,7 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
                 }
             }
             var content = new MemoryStream(body);
-            var typeHeader = progressRequest != 0 ? "application/json" : response.Content.Headers.ContentType?.ToString() ?? "application/json";
+            var typeHeader = response.Content.Headers.ContentType?.ToString() ?? "application/json";
             var headers = "Content-Type: " + typeHeader +
                 "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff";
             if (path.StartsWith("/hh-pets/")) headers += "\r\nContent-Security-Policy: sandbox; default-src 'none'";
@@ -228,7 +187,6 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
         }
         catch (Exception) when (lifetime.IsCancellationRequested) { }
         finally {
-            if (automatic && progressRequest == storageRequest) owner.EndStorageProgress();
             if (held) account.Release();
         }
     }
@@ -302,6 +260,6 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
         if (DesktopActions.IsApplicationPage(core.Source, InstalledRuntime.Origin))
             core.PostWebMessageAsJson(JsonSerializer.Serialize(new { sync = value }));
     }
-    public void Reset() { storageRequest++; owner.EndStorageProgress(); currentId = null; current?.Dispose(); current = null; }
+    public void Reset() { currentId = null; current?.Dispose(); current = null; }
     public void Dispose() { lifetime.Cancel(); Reset(); sockets.Dispose(); }
 }

@@ -223,7 +223,10 @@ client.selectRuntime = async (_id, { profileId, model }) => {
   selectedModel = model ?? null;
   return { conversationId: 'fixture', profileId, kind: profileId, model: selectedModel };
 };
-client.connections = async () => (connected ? [{ pluginId: 'example', state: 'connected' }] : []);
+client.connections = async () =>
+  connected
+    ? [{ pluginId: 'example', state: 'connected', presentation: { name: 'Example Mail' } }]
+    : [];
 client.send = async () => {
   sends++;
   throw Error('fixture-must-not-send');
@@ -245,7 +248,7 @@ function MainPreview({ page, setPage, draft, setDraft, refresh }) {
               hasGoal: goal,
               onNavigate: setPage,
               onCompose: setDraft,
-              onGoal: () => setPage('ideas'),
+              onGoal: () => setPage(goal ? 'goals' : 'ideas'),
               onDismiss: () => {
                 localStorage.setItem(key, 'dismissed');
                 refresh();

@@ -1,5 +1,5 @@
 import { withModelUsageSource } from '@hh/model-usage';
-import { aggregateOutputMessages, rowOutputMessages } from './output-context.js';
+import { rowOutputMessages } from './output-context.js';
 import { conversationMessageKey } from '@hh/storage';
 import { attentionInput } from './attention-input.js';
 import { recoveryHistory } from './recovery-history.js';
@@ -59,10 +59,7 @@ import {
 import { deleteWorkRequest, getWorkRequest, putWorkRequest } from './work-requests.js';
 
 import { ConversationRows, type Control, type Work } from './conversation-rows.js';
-import { ConversationAggregate, aggregateConversation } from './conversation-aggregate.js';
-import { readConversationAggregate, type LegacyState } from './legacy-state.js';
 import type { StorageTransaction } from '@hh/storage';
-type State = ConversationRows | ConversationAggregate;
 
 const backgroundWorkLog = createLogger('background-work');
 function logBackgroundBlock(
@@ -85,7 +82,7 @@ const createControl = (tx: StorageTransaction) =>
     expectedRevision: null,
     value: { streamId: randomUUID(), cursor: 0, floor: 0 },
   });
-async function requireConversation(state: State, id: string) {
+async function requireConversation(state: ConversationRows, id: string) {
   const item = await state.get('conversation-views', id);
   if (!item) throw new ApplicationError('not_found', 'Conversation not found');
   return item;
@@ -118,7 +115,7 @@ function dispatchCandidates(unfinished: Work[]) {
 function humanMessage(message?: MessageView) {
   return message?.role === 'user' && !message.origin;
 }
-async function selectDispatchWork(state: State, conversationId: string) {
+async function selectDispatchWork(state: ConversationRows, conversationId: string) {
   const { head, preferred } = dispatchCandidates(
     await state.work({ conversationId, unfinished: true }),
   );
@@ -132,41 +129,7 @@ async function selectDispatchWork(state: State, conversationId: string) {
   }
   return dispatchWork(head);
 }
-function legacyDispatchWork(state: LegacyState, id: string) {
-  const { head, preferred } = dispatchCandidates(
-    state.work.filter((w) => w.view.conversationId === id && w.phase !== 'settled'),
-  );
-  if (preferred.length && (aggregateConversation(state, id).view.purpose ?? 'main') === 'main') {
-    const first = preferred.find(
-      (w) =>
-        w.trigger ||
-        humanMessage(
-          state.messages.find((m) => m.conversationId === id && m.messageId === w.view.messageId),
-        ),
-    );
-    if (first) return dispatchWork(first);
-  }
-  return dispatchWork(head);
-}
-function turnControl(work: Work) {
-  return {
-    phase: work.phase,
-    ...(work.requestRef ? { requestRef: work.requestRef } : {}),
-    cancelRequested: work.cancelRequested,
-  };
-}
-const legacyTurnControl = (state: LegacyState, id: string) =>
-  turnControl(state.work.find((w) => w.view.turnId === id)!);
-async function selectTurnControl(state: State, turnId: string) {
-  return turnControl((await state.get('conversation-work', turnId))!);
-}
-async function selectConversation(state: State, id: string) {
-  return {
-    view: await requireConversation(state, id),
-    main: (await state.views({ main: true, limit: 1 }))[0],
-  };
-}
-async function withRuntimeSelection(state: State, view: ConversationView) {
+async function withRuntimeSelection(state: ConversationRows, view: ConversationView) {
   return readSelectedRuntime(state.tx, view, (await state.views({ main: true, limit: 1 }))[0]);
 }
 type Payload<T> = T extends { cursor: string } ? Omit<T, 'cursor'> : never;
@@ -215,7 +178,6 @@ export function createConversationService(deps: ConversationDependencies): Conve
     string,
     {
       revision: number;
-      aggregate: boolean;
       conversations: string[];
       expires: Record<string, number>;
     }
@@ -224,7 +186,8 @@ export function createConversationService(deps: ConversationDependencies): Conve
   let closed = false;
   let stopping = false;
   let dispatchPaused = false;
-  const cursor = (state: State) => state.control.value.streamId + ':' + state.control.value.cursor;
+  const cursor = (state: ConversationRows) =>
+    state.control.value.streamId + ':' + state.control.value.cursor;
   function observeQuery(context: RequestContext, message: MessageView, trigger?: RunTrigger) {
     if (!deps.onQuery || message.cardResponse || message.userInputReply) return;
     // 通知在消息事务提交后执行，不等待上报，也不因观察器失败重放业务。
@@ -236,10 +199,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
       )
       .catch(() => {});
   }
-  function change(state: State, payload: Payload<ConversationChange>) {
+  function change(state: ConversationRows, payload: Payload<ConversationChange>) {
     return state.change(payload, retention);
   }
-  async function update(state: State, work: Work, patch: Partial<TurnView>) {
+  async function update(state: ConversationRows, work: Work, patch: Partial<TurnView>) {
     work.view = { ...work.view, ...patch, updatedAt: now() };
     if (work.view.reason === '') delete work.view.reason;
     if (work.view.state !== 'queued' || work.view.backgroundPause?.reason !== work.view.reason)
@@ -255,7 +218,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
     }
   }
   async function settleUnconfirmed(
-    state: State,
+    state: ConversationRows,
     work: Work,
     reason = unconfirmedExecution,
     runId = work.view.runId,
@@ -269,7 +232,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
       ...(runId ? { runId } : {}),
     });
   }
-  async function append(state: State, input: Omit<MessageView, 'messageId' | 'seq' | 'createdAt'>) {
+  async function append(
+    state: ConversationRows,
+    input: Omit<MessageView, 'messageId' | 'seq' | 'createdAt'>,
+  ) {
     if (input.role === 'user') {
       const view = await requireConversation(state, input.conversationId);
       if (
@@ -299,7 +265,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
     dataScopeKey(a.scope) === dataScopeKey(b.scope) &&
     a.delegationRef === b.delegationRef;
   async function enqueue(
-    state: State,
+    state: ConversationRows,
     context: RequestContext,
     input: {
       conversationId: string;
@@ -334,7 +300,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
     return view;
   }
   async function deliveryReceipt(
-    state: State,
+    state: ConversationRows,
     conversationId: string,
     requestKey: string,
     duplicate: boolean,
@@ -353,33 +319,25 @@ export function createConversationService(deps: ConversationDependencies): Conve
   }
   async function transaction<T>(
     context: RequestContext,
-    operation: (state: State) => T | Promise<T>,
+    operation: (state: ConversationRows) => T | Promise<T>,
     writable = true,
   ): Promise<T> {
     if (closed) throw new ApplicationError('unavailable', 'Conversation service is closed');
     identifier(context.principalId);
     const scope = key(context);
     const committed = await deps.storage.transaction(context, async (tx) => {
-      let control = await tx.get<Control>('conversation-control', 'main');
-      const aggregate =
-        !control && (await tx.conversationStorageVersion()) === 'old'
-          ? await readConversationAggregate(tx, context)
-          : undefined;
-      if (!control && !aggregate) control = await createControl(tx);
-      const openState = (mutable: boolean): State =>
-        aggregate
-          ? new ConversationAggregate(tx, aggregate, mutable)
-          : new ConversationRows(tx, control!, mutable);
+      const control =
+        (await tx.get<Control>('conversation-control', 'main')) ?? (await createControl(tx));
       let initialQueue: Work[] | undefined;
       if (!pending.has(scope)) {
-        const state = openState(true);
+        const state = new ConversationRows(tx, control, true);
         initialQueue = await state.work({ unfinished: true });
         for (const work of initialQueue)
           if (work.phase === 'blocked' && work.view.state === 'unknown_outcome')
             await settleUnconfirmed(state, work);
         state.control.revision = await state.flush();
       }
-      const state = openState(writable);
+      const state = new ConversationRows(tx, control, writable);
       const result = await operation(state);
       const revision = await state.flush();
       if (pending.get(scope)?.revision === revision) return { result };
@@ -399,7 +357,6 @@ export function createConversationService(deps: ConversationDependencies): Conve
         result,
         queue: {
           revision,
-          aggregate: !!aggregate,
           expires,
           conversations: [...heads].filter(([, w]) => w.phase !== 'blocked').map(([id]) => id),
         },
@@ -409,39 +366,12 @@ export function createConversationService(deps: ConversationDependencies): Conve
       pending.set(scope, committed.queue);
     return committed.result;
   }
-  function read<T>(context: RequestContext, operation: (state: State) => T | Promise<T>) {
+  function read<T>(
+    context: RequestContext,
+    operation: (state: ConversationRows) => T | Promise<T>,
+  ) {
     return transaction(context, operation, false);
   }
-  async function reuseAggregate<T>(
-    context: RequestContext,
-    operation: (tx: StorageTransaction) => T | Promise<T>,
-  ) {
-    const previous = pending.get(key(context));
-    if (!previous?.aggregate) return;
-    if (closed) throw new ApplicationError('unavailable', 'Conversation service is closed');
-    identifier(context.principalId);
-    return deps.storage.transaction(context, async (tx) =>
-      (await tx.canReuse('conversation_state_v1', 'main', previous.revision))
-        ? { result: await operation(tx) }
-        : undefined,
-    );
-  }
-  async function readItem<Item, T>(
-    context: RequestContext,
-    select: (state: State, id: string) => Promise<Item>,
-    selectAggregate: (state: LegacyState, id: string) => Item,
-    id: string,
-    operation: (tx: State['tx'], item: Item) => T | Promise<T>,
-  ) {
-    const reused = await reuseAggregate(context, async (tx) => {
-      const item = await tx.getItem('conversation_state_v1', 'main', selectAggregate, id);
-      return operation(tx, item!.value);
-    });
-    return reused
-      ? reused.result
-      : read(context, async (state) => operation(state.tx, await select(state, id)));
-  }
-
   function wake(context: RequestContext) {
     contexts.set(key(context), structuredClone(context));
     tick();
@@ -455,14 +385,26 @@ export function createConversationService(deps: ConversationDependencies): Conve
     if (!deps.deliverReplyFallback) return;
     let cursor: string | undefined;
     do {
-      const page = await deps.storage.transaction(context, (tx) =>
-        tx.list<ReplyFallback>('conversation-reply-fallbacks', {
+      const page = await deps.storage.transaction(context, async (tx) => {
+        const pending = await tx.list<ReplyFallback>('conversation-reply-fallbacks', {
           limit: 100,
           ...(cursor ? { cursor } : {}),
-        }),
-      );
+        });
+        const owned = pending.items.filter(
+          (row) => row.value.context.principalId === context.principalId,
+        );
+        if (!owned.length) return { ...pending, items: [] };
+        const views = await tx.getMany(
+          'conversation-views',
+          owned.map((row) => row.value.origin.conversationId),
+        );
+        const viewIds = new Set(views.map((view) => view.id));
+        return {
+          ...pending,
+          items: owned.filter((row) => viewIds.has(row.value.origin.conversationId)),
+        };
+      });
       for (const row of page.items) {
-        if (row.value.context.principalId !== context.principalId) continue;
         await deps.deliverReplyFallback(row.value.context, row.value.text, row.value.origin);
         await deps.storage.transaction(context, (tx) =>
           tx.delete('conversation-reply-fallbacks', row.id),
@@ -578,6 +520,44 @@ export function createConversationService(deps: ConversationDependencies): Conve
       });
       const conversation = await requireConversation(state, work.view.conversationId);
       const trigger = (await state.message(work.view.conversationId, work.view.messageId))!;
+      const continuedRunId =
+        work.trigger?.kind === 'platform' &&
+        work.trigger.sourceId === 'hh.wake-continue' &&
+        trigger.origin === 'platform' &&
+        trigger.sourceRef?.startsWith('wake-continue:')
+          ? trigger.sourceRef.slice('wake-continue:'.length)
+          : undefined;
+      if (
+        result.state === 'failed' &&
+        result.reason === 'runtime_wake_interrupted' &&
+        !work.cancelRequested &&
+        !work.background &&
+        (continuedRunId ||
+          ((!work.trigger || work.trigger.kind === 'human') && humanMessage(trigger))) &&
+        !(await state.work({ conversationId: conversation.conversationId, unfinished: true })).some(
+          (item) => item.view.turnId !== turnId && !item.background,
+        )
+      ) {
+        const sourceRef = 'wake-continue:' + result.runId;
+        const message = await append(state, {
+          conversationId: conversation.conversationId,
+          role: 'system',
+          origin: 'platform',
+          sourceRef,
+          text: '系统暂停后，上一次执行已中断。请继续完成上一条用户请求。先核实已完成的步骤和工具操作，只执行剩余工作。',
+          displayText: '',
+        });
+        await enqueue(
+          state,
+          work.origin,
+          {
+            conversationId: conversation.conversationId,
+            clientMessageId: sourceRef,
+            trigger: { kind: 'platform', sourceId: 'hh.wake-continue', summary: '中断后自动继续' },
+          },
+          message,
+        );
+      }
       const spoken =
         (
           await state.messages({
@@ -586,7 +566,9 @@ export function createConversationService(deps: ConversationDependencies): Conve
             limit: 1,
           })
         ).length > 0;
-      const fallback = trigger.replyToRunId && !spoken ? resultText(result) : '';
+      const replyToRunId =
+        trigger.replyToRunId ?? (conversation.purpose !== 'history' ? continuedRunId : undefined);
+      const fallback = replyToRunId && !spoken ? resultText(result) : '';
       if (
         fallback &&
         deps.deliverReplyFallback &&
@@ -602,7 +584,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
             origin: {
               conversationId: conversation.conversationId,
               runId: result.runId,
-              replyToRunId: trigger.replyToRunId!,
+              replyToRunId: replyToRunId!,
               ...(work.trigger ? { trigger: work.trigger } : {}),
             },
           },
@@ -720,13 +702,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
   async function advance(context: RequestContext, conversationId: string) {
     const expiry = pending.get(key(context))?.expires[conversationId];
     if (expiry !== undefined && Date.now() >= expiry) await expireQueued(context, conversationId);
-    let next = await readItem(
-      context,
-      selectDispatchWork,
-      legacyDispatchWork,
-      conversationId,
-      (_tx, work) => work,
-    );
+    let next = await read(context, (state) => selectDispatchWork(state, conversationId));
     if (!next || next.phase === 'blocked') return;
     if (next.phase === 'queued' && backgroundTrigger(next.trigger) && deps.canStartBackground) {
       // User work must remain runnable even if the budget store is unavailable. Submitted
@@ -888,18 +864,13 @@ export function createConversationService(deps: ConversationDependencies): Conve
         traceScope(work.origin),
         () =>
           measurePreparation('read_frozen_request', () =>
-            readItem(
-              context,
-              selectTurnControl,
-              legacyTurnControl,
-              work.view.turnId,
-              (tx, current) => {
-                if (current.phase === 'settled') return null;
-                return current.requestRef
-                  ? getWorkRequest(tx, work.view.turnId, current.requestRef)
-                  : undefined;
-              },
-            ),
+            read(context, async (state) => {
+              const current = (await state.get('conversation-work', work.view.turnId))!;
+              if (current.phase === 'settled') return null;
+              return current.requestRef
+                ? getWorkRequest(state.tx, work.view.turnId, current.requestRef)
+                : undefined;
+            }),
           ),
       );
       if (frozen === null) return;
@@ -1180,12 +1151,9 @@ export function createConversationService(deps: ConversationDependencies): Conve
         ? await execution.reconcile(work.origin, work.view.runId)
         : await execution.submit(work.origin, request);
       await accept(context, work.view.turnId, result);
-      const cancel = await readItem(
+      const cancel = await read(
         context,
-        selectTurnControl,
-        legacyTurnControl,
-        work.view.turnId,
-        (_tx, current) => current.cancelRequested,
+        async (state) => (await state.get('conversation-work', work.view.turnId))!.cancelRequested,
       );
       if (cancel && !terminal(result.state) && result.state !== 'unknown_outcome') {
         result = await execution.cancel(work.origin, result.runId);
@@ -1372,63 +1340,6 @@ export function createConversationService(deps: ConversationDependencies): Conve
   }
 
   const service: ConversationService = {
-    async getStorageVersion(context) {
-      const version = await deps.storage.transaction(context, (tx) =>
-        tx.conversationStorageVersion(),
-      );
-      return {
-        version,
-        ...(deps.eventQueueIndexesReady
-          ? { eventQueueIndexesReady: deps.eventQueueIndexesReady() }
-          : {}),
-        ...(deps.storageResumePending ? { storageResumePending: deps.storageResumePending() } : {}),
-      };
-    },
-    async setStorageVersion(context, requested, onProgress) {
-      if (requested !== 'new' && requested !== 'old' && requested !== 'auto')
-        throw new ApplicationError('invalid_request', 'Invalid conversation storage version');
-      // Must run before the already-new / keep-old shortcuts, outside the switch transaction.
-      await deps.ensureEventQueueIndexes?.(onProgress);
-      try {
-        const log = createLogger('storage');
-        const started = performance.now();
-        const result = await deps.storage.transaction(context, async (tx) => {
-          const current = await tx.conversationStorageVersion();
-          if (requested === 'auto' && current === 'new')
-            return { version: current, changed: false };
-          const version = await tx.preferredConversationStorageVersion(
-            requested === 'auto' ? undefined : requested,
-          );
-          if (current === version) return { version, changed: false };
-          log.info('storage.conversation_switch_started', {
-            version,
-            requestId: context.requestId,
-          });
-          if (version === 'new') {
-            await tx.materializeConversationState(
-              async (source) => {
-                await onProgress?.({ phase: 'history' });
-                return (await readConversationAggregate(source, context)).value;
-              },
-              (completed, total) => onProgress?.({ phase: 'indexes', completed, total }),
-            );
-          } else {
-            await onProgress?.({ phase: 'history' });
-            await tx.restoreConversationAggregate();
-          }
-          return { version, changed: true };
-        });
-        if (result.changed)
-          log.info('storage.conversation_switch_committed', {
-            version: result.version,
-            requestId: context.requestId,
-            elapsedMs: Math.round(performance.now() - started),
-          });
-        return { version: result.version };
-      } finally {
-        await deps.resumeAfterStorageUpgrade?.();
-      }
-    },
     async bindConversation(context, input) {
       identifier(input.profileId);
       identifier(input.nativeSessionId);
@@ -1940,8 +1851,8 @@ export function createConversationService(deps: ConversationDependencies): Conve
         Promise.all((await state.views()).map((view) => withRuntimeSelection(state, view))),
       ),
     get: (context, id) =>
-      readItem(context, selectConversation, aggregateConversation, id, (tx, { view, main }) =>
-        readSelectedRuntime(tx, view, main),
+      read(context, async (state) =>
+        withRuntimeSelection(state, await requireConversation(state, id)),
       ),
     notifyRunUpdated(context, conversationId, runId) {
       return transaction(context, async (state) => {
@@ -2420,23 +2331,8 @@ export function createConversationService(deps: ConversationDependencies): Conve
       await deps.authorizeDispatch(context);
       return enqueueMessage(context, input, policy, expectedTarget);
     },
-    async outputMessages(context, query) {
-      const authority = {
-        scope: context.scope,
-        principalId: context.principalId,
-        delegationRef: context.delegationRef,
-      };
-      const selection = JSON.stringify({ query, authority });
-      const cached = await reuseAggregate(
-        context,
-        async (tx) =>
-          (await tx.getItem('conversation_state_v1', 'main', aggregateOutputMessages, selection))!
-            .value,
-      );
-      return cached
-        ? cached.result
-        : read(context, (state) => rowOutputMessages(state, context, query));
-    },
+    outputMessages: (context, query) =>
+      read(context, (state) => rowOutputMessages(state, context, query)),
     history(context, id, query) {
       if (
         !Number.isInteger(query.limit) ||
@@ -2585,8 +2481,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       dataScopeKey(context.scope);
       const saved = await deps.storage.transaction(context, async (tx) => {
         const control = await tx.get<Control>('conversation-control', 'main');
-        if (control) return control.value.streamId + ':' + control.value.cursor;
-        return (await tx.get<string>('conversation-sync-cursor', 'main'))?.value;
+        return control && control.value.streamId + ':' + control.value.cursor;
       });
       return saved ?? read(context, cursor);
     },
@@ -2963,7 +2858,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
     async resume(context) {
       if (closed) throw new ApplicationError('unavailable', 'Conversation service is closed');
       identifier(context.principalId);
-      if (!(await reuseAggregate(context, () => undefined))) await read(context, () => undefined);
+      await read(context, () => undefined);
       await deliverReplyFallbacks(context);
       wake(context);
     },

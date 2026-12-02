@@ -614,6 +614,7 @@ export function ConnectionsPanel({
     }
   }
   const statePage = selected && connectionPage(selected);
+  const macNotifications = selected && localDevice(selected);
   const connectedApp = selected?.state === 'connected' && !selected.presentation.deviceCapability;
   const contributions = [
     ...(management ? [management] : []),
@@ -851,7 +852,7 @@ export function ConnectionsPanel({
                         ) : undefined
                       }
                     >
-                      {!connectedApp && selected.presentation.summary && (
+                      {!macNotifications && !connectedApp && selected.presentation.summary && (
                         <p>{selected.presentation.summary}</p>
                       )}
                       {!management &&
@@ -921,16 +922,45 @@ export function ConnectionsPanel({
                           </p>
                         </section>
                       )}
-                      {localDevice(selected) && (
-                        <NotificationApplicationList
-                          onSaved={(count) => {
-                            if (cache.device) {
-                              cache.device = { ...cache.device, selectedApplications: count };
-                              setDevice(cache.device);
-                            }
-                            setRevision((value) => value + 1);
-                          }}
-                        />
+                      {macNotifications && (
+                        <>
+                          <NotificationApplicationList
+                            onSaved={(count) => {
+                              if (cache.device) {
+                                cache.device = { ...cache.device, selectedApplications: count };
+                                setDevice(cache.device);
+                              }
+                              setRevision((value) => value + 1);
+                            }}
+                          />
+                          <section className="notification-permission">
+                            <div className="notification-permission-row">
+                              <Icon name="shield" />
+                              <div>
+                                <h3>{t('settings.connections.requiredPermissions')}</h3>
+                                <span>{selected.presentation.permissions.join(' · ')}</span>
+                              </div>
+                              {needsPermission(selected) && (
+                                <button
+                                  type="button"
+                                  className="notification-permission-action"
+                                  onClick={() =>
+                                    void openNotificationPermissions().catch((cause) =>
+                                      setError(failure(cause)),
+                                    )
+                                  }
+                                >
+                                  {t('settings.notificationSubscriptions.openPermissions')}
+                                </button>
+                              )}
+                            </div>
+                            {needsPermission(selected) && (
+                              <p role="status">
+                                {t('settings.connections.couldNotReadSystemNotifications')}
+                              </p>
+                            )}
+                          </section>
+                        </>
                       )}
                       {!connectedApp && management && (
                         <PluginSurface
@@ -948,16 +978,26 @@ export function ConnectionsPanel({
                         )}
                       {selected.presentation.sources.length > 0 && (
                         <details
-                          className="cap-sources"
-                          open={!connectedApp || !selected.subscriptionsSupported}
+                          className={macNotifications ? 'notification-info' : 'cap-sources'}
+                          open={
+                            macNotifications
+                              ? undefined
+                              : !connectedApp || !selected.subscriptionsSupported
+                          }
                         >
                           <summary>
                             {t(
-                              connectedApp
-                                ? 'cap.receiving'
-                                : 'settings.connections.informationReceived',
+                              macNotifications
+                                ? 'settings.notificationSubscriptions.info'
+                                : connectedApp
+                                  ? 'cap.receiving'
+                                  : 'settings.connections.informationReceived',
                             )}
+                            {macNotifications && <Icon name="chevron" />}
                           </summary>
+                          {macNotifications && selected.presentation.summary && (
+                            <p>{selected.presentation.summary}</p>
+                          )}
                           {selected.presentation.sources.map((source) => {
                             const polling = selected.sourcePolling?.[source.id];
                             const lastSuccessAt = polling?.lastSuccessAt;
@@ -1001,6 +1041,13 @@ export function ConnectionsPanel({
                               </div>
                             );
                           })}
+                          {macNotifications &&
+                            selected.presentation.abilities.map((ability) => (
+                              <div className="channel-feature" key={ability}>
+                                <Icon name="check" />
+                                <span>{ability}</span>
+                              </div>
+                            ))}
                         </details>
                       )}
                       {createdNotice && (
@@ -1025,25 +1072,29 @@ export function ConnectionsPanel({
                           </div>
                         </section>
                       )}
-                      {!connectedApp && selected.presentation.abilities.length > 0 && (
-                        <section>
-                          <h3>{t('settings.connections.whatHhCanDo')}</h3>
-                          {selected.presentation.abilities.map((ability) => (
-                            <div className="channel-feature" key={ability}>
-                              <Icon name="check" />
-                              <span>{ability}</span>
-                            </div>
-                          ))}
-                        </section>
-                      )}
-                      {!connectedApp && selected.presentation.permissions.length > 0 && (
-                        <section>
-                          <h3>{t('settings.connections.requiredPermissions')}</h3>
-                          {selected.presentation.permissions.map((permission) => (
-                            <p key={permission}>{permission}</p>
-                          ))}
-                        </section>
-                      )}
+                      {!macNotifications &&
+                        !connectedApp &&
+                        selected.presentation.abilities.length > 0 && (
+                          <section>
+                            <h3>{t('settings.connections.whatHhCanDo')}</h3>
+                            {selected.presentation.abilities.map((ability) => (
+                              <div className="channel-feature" key={ability}>
+                                <Icon name="check" />
+                                <span>{ability}</span>
+                              </div>
+                            ))}
+                          </section>
+                        )}
+                      {!macNotifications &&
+                        !connectedApp &&
+                        selected.presentation.permissions.length > 0 && (
+                          <section>
+                            <h3>{t('settings.connections.requiredPermissions')}</h3>
+                            {selected.presentation.permissions.map((permission) => (
+                              <p key={permission}>{permission}</p>
+                            ))}
+                          </section>
+                        )}
                       {selected.presentation.deviceCapability &&
                         !nativeDesktop &&
                         !windowsDevice(selected) && (
@@ -1059,11 +1110,6 @@ export function ConnectionsPanel({
                             {t('settings.connections.notificationCollectionIsInactiveReopen')}
                           </p>
                         )}
-                      {needsPermission(selected) && (
-                        <p role="status">
-                          {t('settings.connections.couldNotReadSystemNotifications')}
-                        </p>
-                      )}
                       {selected.lastError && (
                         <p role="status">
                           {selected.lastError === 'insufficient_scope'
@@ -1090,7 +1136,8 @@ export function ConnectionsPanel({
                     </PluginTabs>
                   </div>
                   <footer className="channel-detail-footer">
-                    {management ? null : confirmDisconnect && canDisconnect ? (
+                    {management || needsPermission(selected) ? null : confirmDisconnect &&
+                      canDisconnect ? (
                       <div>
                         <p>
                           {confirmDisconnect === 'revoke'
