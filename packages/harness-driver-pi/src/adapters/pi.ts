@@ -351,8 +351,14 @@ export class PiDriver implements DriverPort {
         };
       if (method === 'ready') return;
       const run = state?.run;
-      if (!run || run.cancelled) throw new Error('Pi run is no longer active');
-      if (method === 'turn') return { systemPrompt: state.snapshot.systemPrompt, id: run.id };
+      if (!run) throw new Error('Pi run is no longer active');
+      if (method === 'turn') {
+        run.execution?.admitted(run.id);
+        // Let a caller waiting for admission cancel while the CLI is still in preflight.
+        await Promise.resolve();
+        return { systemPrompt: state.snapshot.systemPrompt, id: run.id, cancelled: run.cancelled };
+      }
+      if (run.cancelled) throw new Error('Pi run is no longer active');
       const call = data as { id: string; name: string; input: Record<string, string> };
       if (method === 'tool' && snapshot.tools.some((tool) => tool.name === call.name))
         return run.callTool(call.name, call.input as Json, call.id);

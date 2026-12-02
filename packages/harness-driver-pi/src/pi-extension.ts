@@ -101,11 +101,14 @@ export default async function extension(pi: ExtensionAPI) {
     });
   }
   let output: PiToolOutput | undefined;
-  pi.on('before_agent_start', async () => {
-    const turn = await call<{ systemPrompt: string; id: string }>('turn').catch(() => undefined);
+  pi.on('before_agent_start', async (_event, context) => {
+    const turn = await call<{ systemPrompt: string; id: string; cancelled: boolean }>('turn').catch(
+      () => undefined,
+    );
     // Pi logs exceptions from hooks and continues. End this isolated child if trusted context is lost.
     if (!turn) process.exit(1);
     const { systemPrompt, id } = turn;
+    if (turn.cancelled) context.abort();
     pi.appendEntry('harness-run', id);
     return { systemPrompt };
   });
