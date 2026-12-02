@@ -292,14 +292,16 @@ export function OnboardingDecisionSettings({
             </>
           )}
           <div className="model-settings-actions">
-            <button
-              type="button"
-              className="pill"
-              disabled={busy || !selected || (ollama && !modelReady)}
-              onClick={() => void submit(true)}
-            >
-              {t('settings.decisionSettings.testConnection')}
-            </button>
+            {!ollama && (
+              <button
+                type="button"
+                className="pill"
+                disabled={busy || !selected}
+                onClick={() => void submit(true)}
+              >
+                {t('settings.decisionSettings.testConnection')}
+              </button>
+            )}
             <button
               type="submit"
               className="pill primary"
@@ -321,7 +323,7 @@ export function OnboardingDecisionSettings({
               </span>
             )}
           </div>
-          <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>
+          {!ollama && <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>}
         </form>
       )}
     </section>

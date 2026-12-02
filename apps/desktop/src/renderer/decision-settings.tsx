@@ -352,19 +352,21 @@ function DecisionSettingsEditor({
           </label>
         </>
       )}
-      <div className="decision-test">
-        <button
-          type="button"
-          className="pill"
-          disabled={busy || !selected || (ollama && !modelReady)}
-          onClick={(event) => {
-            if (event.currentTarget.form?.reportValidity()) void submit(true);
-          }}
-        >
-          {t('settings.decisionSettings.testConnection')}
-        </button>
-        <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>
-      </div>
+      {!ollama && (
+        <div className="decision-test">
+          <button
+            type="button"
+            className="pill"
+            disabled={busy || !selected}
+            onClick={(event) => {
+              if (event.currentTarget.form?.reportValidity()) void submit(true);
+            }}
+          >
+            {t('settings.decisionSettings.testConnection')}
+          </button>
+          <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>
+        </div>
+      )}
       {error && <p role="alert">{error}</p>}
       {toast}
     </SettingsFormDialog>
