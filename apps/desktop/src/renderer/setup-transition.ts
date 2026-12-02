@@ -108,6 +108,10 @@ export function transitionSetup(
   const snapshot = before.cloneNode(true) as HTMLElement;
   if (!wholePage)
     snapshot.querySelectorAll('.login-language-settings').forEach((node) => node.remove());
+  // Preserve the navigation's layout in the snapshot, but never paint a second copy.
+  snapshot.querySelectorAll<HTMLElement>('.setup-progress').forEach((node) => {
+    node.style.visibility = 'hidden';
+  });
   if (!wholePage && !includeFormControls)
     snapshot
       .querySelectorAll('footer, .login-form > .auth-submit, .login-form > .account-link')
@@ -162,8 +166,8 @@ export function transitionSetup(
             (child) =>
               !child.matches(
                 includeFormControls
-                  ? 'footer, .login-language-settings'
-                  : 'footer, .login-language-settings, .auth-submit, .account-link',
+                  ? 'footer, .login-language-settings, .setup-progress'
+                  : 'footer, .login-language-settings, .setup-progress, .auth-submit, .account-link',
               ),
           )
     : [];
