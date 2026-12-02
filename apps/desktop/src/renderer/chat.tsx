@@ -194,6 +194,7 @@ const failureMessages: Record<RuntimeFailureReason, string> = {
   runtime_session_validation_unavailable: t('desktop.chat.sessionScopeUnconfirmed'),
   runtime_failed: t('desktop.chat.runtimeFailed'),
   runtime_timeout: t('desktop.chat.runtimeTimeout'),
+  runtime_wake_interrupted: t('desktop.chat.incompleteOutcome'),
   runtime_connection_lost: t('desktop.chat.incompleteOutcome'),
 };
 const deliveryErrors: Record<string, string> = {
