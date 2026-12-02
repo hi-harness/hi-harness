@@ -1,6 +1,6 @@
 import { SetupProgress, WelcomeStory } from './setup-frame.js';
 import { desktopBridge } from './desktop-bridge.js';
-import { Toast, useResultToast } from './result-toast.js';
+import { useResultToast } from './result-toast.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopAgentName, t } from './locale.js';
@@ -147,7 +147,6 @@ export function AccountGate({
 }) {
   const [status, setStatus] = useState<DesktopAccountStatus>();
   const [error, setError] = useState('');
-  const [storageNotice, setStorageNotice] = useState('');
   const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
@@ -173,30 +172,6 @@ export function AccountGate({
         if (initial) {
           rememberIdentity(value);
           rememberLoginAccount(value.session?.account);
-          if (value.session && value.canUpgradeChatStorage) {
-            try {
-              await client.setStorageVersion('auto');
-            } catch {
-              if (!active || desktopIdentity() !== value.revision) return;
-              // The migration may have committed even when its final frame was lost.
-              const actual = await client.getStorageVersion().catch((failure: unknown) => {
-                const code = failure instanceof Error ? failure.message : String(failure);
-                if (code === 'identity_changed' || code === 'unauthenticated') throw failure;
-                return undefined;
-              });
-              if (!active || desktopIdentity() !== value.revision) return;
-              if (
-                actual?.eventQueueIndexesReady !== true ||
-                actual.storageResumePending !== false
-              ) {
-                setError(t('settings.storageSpace.eventUpgradeFailed'));
-                return;
-              }
-              if (actual.version === 'old')
-                setStorageNotice(t('settings.storageSpace.startupKeptOld'));
-            }
-            if (!active || desktopIdentity() !== value.revision) return;
-          }
           setStatus(value);
           refreshSession = hasSetup(value.session?.account.providerId);
           if (refreshSession)
@@ -231,22 +206,7 @@ export function AccountGate({
     };
   }, [retry]);
   useLaunchContent(Boolean(error || (status && !status.session)));
-  if (status?.session)
-    return (
-      <>
-        {children(status.session)}
-        {storageNotice && (
-          <div className="storage-toast-region" role="status">
-            <Toast>
-              <span>{storageNotice}</span>
-              <button type="button" onClick={() => setStorageNotice('')}>
-                {t('desktop.chat.close')}
-              </button>
-            </Toast>
-          </div>
-        )}
-      </>
-    );
+  if (status?.session) return children(status.session);
   if (status && !error) return <SignInPage />;
   return (
     <main className="account-welcome">

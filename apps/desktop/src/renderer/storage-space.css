@@ -21,23 +21,6 @@
   justify-content: center;
   gap: 8px;
 }
-.storage-version-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding-block: 12px;
-}
-.storage-version-progress {
-  display: grid;
-  gap: 6px;
-  margin-block: 8px;
-}
-.storage-version-progress progress {
-  width: 100%;
-}
-.storage-version-row strong {
-  margin-inline-end: auto;
-}
 .storage-usage {
   display: grid;
   grid-template-columns: 144px minmax(0, 1fr);

@@ -106,16 +106,6 @@ function parseFile(input: unknown): HhConfigFile {
     integer(file['eventMaxAgeSeconds'], 'eventMaxAgeSeconds', 1, 315_360_000);
   if (file['startup'] !== undefined) {
     const startup = record(file['startup'], 'startup');
-    keys(
-      startup,
-      [
-        'manageEmbedding',
-        'backgroundSubagentRecovery',
-        'deferEventQueueIndexes',
-        'ignoreUnknownIngestionChannels',
-      ],
-      'startup',
-    );
     for (const [key, value] of Object.entries(startup))
       if (typeof value !== 'boolean') invalid('startup.' + key, 'expected a boolean');
   }

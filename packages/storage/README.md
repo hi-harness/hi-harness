@@ -18,7 +18,7 @@ Goal/GoalSession、Task、GoalProgress 沿用 release 专用表与接口：Goal 
 
 当前 schemaVersion=35。0035 持久化设备当前的未登录空间。一次性转入复用原业务作用域，邮箱凭据与新的未登录空间在同一事务中切换。0034 为现有跟进草稿增加会话活动状态索引和来源状态覆盖索引，保留原始行和修订号；来源状态以主键批量投影。0033 增加隔离的本地 Prompt 留存和开关表。0029 增加独立的输出索引，与请求写入同事务更新。升级时按首次使用的账号和 Agent 补入该作用域的旧输出。0009 将 goal_progress 迁入 progress 表（subject 记为 goal，notify_main 记为 0）后删除旧表。0010 将旧动态迁入 progress 表。0011 增加 Task 归属和负责人。0012 以 published 取代 notify_main，已有记录全部记为未发布。0013 只保留发布给用户的汇报：未发布记录移入 progress_legacy，去掉 published 与 conversation_id，subject 改为必填，并删除已迁入的 goal-updates KV。0015 给 tasks 原表增加 check_at / due_at 两列，可空；旧事项的 ID、归属、负责人、正文、状态、依赖、版本与时间戳均不改动，新字段为 NULL，不从正文推断期限。升级由启动迁移事务自动执行，失败整体回滚，不删除或重建事项。旧描述的期限由 Agent 在后续推进时确认后写回。保留 release 迁移，0004 将 workspace 身份转换为 tenant/account/Agent，并迁移 Gateway 的 hh_records_v2；0005 增加服务级 accounts/account_sessions 表，由 Identity 使用专用 AccountStore，不经 Agent KV 或插件拦截。0006 增加 account_profiles，保存本地连接账号与注册账号的显示昵称。修改密码以旧哈希 CAS、撤销旧会话和插入新会话组成单个事务；登录签发也检查密码哈希仍有效。身份读写复用同一连接与操作队列，哈希计算在事务外完成。release 非空旧库必须显式给 legacyScope 和 legacyWorkspaceId；多个旧 scope 或合并键冲突回滚，不猜测归属。更早的无账号 hh_records 仅保留并告警。详见 [迁移协议](../../docs/api/storage-lifecycle.md)。
 
-打开已有数据的库时跳过建索引，继续使用已保存的会话格式。首次切到新版本时，SQLite 在同一个事务中建索引并转换当前账号和 Agent 的聚合。该事务直接读写用户选择的格式，独立于插件的业务记录读写拦截。日志记录各索引的开始、结束和耗时。共享旧库中的空 Agent 仍然按行保存，建索引前使用原有的作用域主键查询。切回旧格式时保留索引。两方向均保留 streamId、cursor、floor 和独立 Run 明细，写入失败保留原格式。
+打开数据库时统一建立会话和事件队列所需索引。会话消息按序号分页，轮次、投递回执与执行详情按作用域和 ID 查询。
 
 StorageTransaction.conversationRows 按当前主体的会话、消息序号、turn、回执及游标读取，getMany 按传入 ID 批量读取。会话消息窗口按 seq 选择，返回顺序为从早到晚。全量快照保持原插入顺序。查询只向调用方返回命中行，批量读取在单个事务内完成。冷恢复按选中的 Run ID 逐条解码独立详情里的 run，并取同一行的 revision。详情集合有读取拦截器时，先在完整记录上执行拦截，再取 run。
 
@@ -66,7 +66,7 @@ GoalStore.createFirst 在同一写事务中检查当前租户、账号和 Agent 
 
 问题反馈按当前主体流式读取指定时间范围内的事件、判断和交付，以及与选区重叠的执行。0028 在空库中建立判断、交付和执行的时间索引。已有数据的库升级时跳过建索引，查询通过作用域和集合的主键范围读取，再应用原有时间条件。已建好的时间索引保留。
 
-会话检索只读现有消息、Run 归属和 Run 详情，按作用域、记录数、源数据字节数及耗时分段。旧聚合记录也遵循字节上限。
+会话检索只读现有消息、Run 归属和 Run 详情，按作用域、记录数、源数据字节数及耗时分段。
 
 Goal/Task 版本随独占 SQLite 连接驻留内存，重启失效。非独占连接返回新标识。未完成计数直接聚合，桌面删除仅为涉及的依赖返回旧值。此改动沿用已有表和索引。
 

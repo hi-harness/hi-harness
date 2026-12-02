@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import type { RequestContext } from '@hh/contracts';
-import { dataScopeKey } from '@hh/contracts';
+import { ApplicationError, dataScopeKey, type RequestContext } from '@hh/contracts';
 import type { ConversationService } from '@hh/conversations';
 import type { ConfiguredRuntimeHost, RuntimeSubagentActivity } from '@hh/runtime';
 import type { SqliteStorageHandle } from '@hh/storage';
@@ -58,6 +57,13 @@ export function createSubagentResults(options: {
             const record = row.value;
             if (!record.pending || record.context.principalId !== context.principalId) continue;
             const origin = record.context;
+            const parent = await conversations
+              .get(origin, record.activity.conversationId)
+              .catch((error: unknown) => {
+                if (error instanceof ApplicationError && error.code === 'not_found') return null;
+                throw error;
+              });
+            if (!parent) continue;
             const result =
               record.result ??
               (await runtimes.readSubagentResult(
@@ -105,7 +111,6 @@ export function createSubagentResults(options: {
               });
             });
             if (!saved) continue;
-            const parent = await conversations.get(origin, record.activity.conversationId);
             // Native history confirms the child turn but does not report its usage.
             await options.modelUsage?.record(origin, {
               id:

@@ -23,8 +23,7 @@
 }
 
 .archive-heading,
-.archive-detail-nav,
-.archive-edit-actions {
+.archive-detail-nav {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -149,19 +148,6 @@
   transform: rotate(-90deg);
 }
 
-.archive-value {
-  min-width: 0;
-  margin-inline-start: auto;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.archive-value + svg {
-  margin-inline-start: 0;
-}
-
 .archive-detail-nav {
   position: sticky;
   top: -4px;
@@ -172,22 +158,40 @@
   border-bottom: 1px solid var(--line);
 }
 
-.archive-name label {
-  display: grid;
-  gap: 6px;
+.archive-name-row {
+  cursor: text;
 }
-
-.archive-name input {
-  box-sizing: border-box;
-  width: 100%;
+.archive-name-row:hover {
+  background: var(--list-row-hover);
+}
+.archive-name-row input {
+  flex: 1;
+  min-width: 0;
+  padding: 3px 6px;
+  font: inherit;
+  text-align: end;
+  text-overflow: ellipsis;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+}
+.archive-name-row input:focus {
   color: var(--ink);
   background: var(--white);
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 8px;
-  font: inherit;
+  outline: 2px solid var(--blue);
+  outline-offset: -1px;
 }
-
+.archive-name-row svg {
+  transform: none;
+  opacity: 0;
+}
+.archive-name-row:is(:hover, :focus-within) svg {
+  opacity: 1;
+}
+.archive-name-error {
+  margin: 2px 4px 8px;
+}
 dialog.archive-editor-dialog {
   width: min(680px, calc(100vw - 32px));
 }
@@ -211,11 +215,6 @@ dialog.archive-editor-dialog {
 .archive-discuss svg {
   width: 15px;
   height: 15px;
-}
-
-.archive-edit-actions {
-  justify-content: flex-end;
-  margin-top: 10px;
 }
 
 .archive-document-trigger {

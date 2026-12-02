@@ -2,7 +2,6 @@ import type {
   BackgroundRunPolicy,
   BackgroundRunTarget,
   ConversationChanges,
-  ConversationStorageProgress,
   ConversationRunDetail,
   ConversationRun,
   ConversationSnapshot,
@@ -81,16 +80,6 @@ export interface ConversationService {
     context: RequestContext,
     query: import('@hh/contracts').OutputMessageQuery,
   ): Promise<import('@hh/contracts').OutputMessage[]>;
-  getStorageVersion(context: RequestContext): Promise<{
-    version: 'old' | 'new';
-    eventQueueIndexesReady?: boolean;
-    storageResumePending?: boolean;
-  }>;
-  setStorageVersion(
-    context: RequestContext,
-    version: 'old' | 'new' | 'auto',
-    onProgress?: (progress: ConversationStorageProgress) => Promise<void> | void,
-  ): Promise<{ version: 'old' | 'new' }>;
   /** Persist the product association without resuming or executing native context. */
   bindConversation(
     context: RequestContext,

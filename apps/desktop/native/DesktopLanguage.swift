@@ -22,14 +22,6 @@ enum DesktopLanguage: String {
 
     static var startupTitle: String { DesktopLanguage.text("小嗨启动中…", "Starting hi bot…") }
     static var startupPreparingSetup: String { DesktopLanguage.text("正在准备首次设置…", "Preparing initial setup…") }
-    static var startupChatHistory: String { DesktopLanguage.text("正在整理聊天记录…", "Organizing chat history…") }
-    static func startupEventIndexes(completed: Int, total: Int) -> String {
-        DesktopLanguage.text("正在升级事件索引 · \(completed)/\(total)", "Upgrading event indexes · \(completed)/\(total)")
-    }
-    static func startupChatIndexes(completed: Int, total: Int) -> String {
-        DesktopLanguage.text("正在准备聊天索引 · \(completed)/\(total)", "Preparing chat indexes · \(completed)/\(total)")
-    }
-
     static var codexStartupDownloadFailed: String { DesktopLanguage.text("Codex 下载失败，请检查网络后重试。", "Could not download Codex. Check your connection and try again.") }
     static var codexStartupIntegrityFailed: String { DesktopLanguage.text("Codex 安装包校验失败，请重试下载。", "The Codex package failed verification. Try downloading again.") }
     static var codexStartupInstallFailed: String { DesktopLanguage.text("Codex 未能完成安装或启动检查，请查看运行日志后重试。", "Codex could not finish installation or startup checks. Check the runtime log and try again.") }

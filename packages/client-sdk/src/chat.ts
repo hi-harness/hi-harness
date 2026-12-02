@@ -233,14 +233,6 @@ export function createChatClient(transport: ChatTransport) {
       closed = true;
       for (const subscription of subscriptions) subscription.close();
     },
-    getStorageVersion: () =>
-      request<{
-        version: 'old' | 'new';
-        eventQueueIndexesReady?: boolean;
-        storageResumePending?: boolean;
-      }>('/v1/conversations/storage-version'),
-    setStorageVersion: (version: 'old' | 'new' | 'auto') =>
-      request<{ version: 'old' | 'new' }>('/v1/conversations/storage-version', 'POST', { version }),
     outputReviewModels: () =>
       request<import('@hh/contracts').OutputReviewModelCatalog>('/v1/outputs/review-models'),
     outputSettings: () => request<import('@hh/contracts').OutputSettings>('/v1/outputs/settings'),

@@ -141,32 +141,35 @@ test('ZIP retains per-target judgment, exact handoff, failed execution and only 
     'run',
     detail('run', at, '2026-11-05T03:20:00.000Z', 'handoff'),
   );
+  const orphan = detail('unrelated-run', at, at, null);
+  orphan.run.conversationId = 'orphaned-conversation';
+  await put('conversation-run-details', orphan.run.runId, orphan);
   await put('conversation-executions', 'run', {
     run: { state: 'failed', error: { code: 'runtime_failed' } },
     credential: 'ledger-credential',
   });
-  await put('conversation_state_v1', 'main', {
-    conversations: [
-      { conversationId: 'main', title: '主聊' },
-      { conversationId: 'unused', title: 'unrelated conversation' },
-    ],
-    messages: [
-      {
-        messageId: 'queued',
-        conversationId: 'main',
-        createdAt: at,
-        sourceRef: 'event:handoff',
-        text: 'Queued event',
-      },
-      { messageId: 'old', conversationId: 'unused', createdAt: earlier, text: 'unrelated message' },
-    ],
-    work: [
-      {
-        view: { messageId: 'queued', runId: 'run', updatedAt: at },
-        phase: 'failed',
-        request: { token: 'excluded-config' },
-      },
-    ],
+  await put('conversation-views', 'main', { conversationId: 'main', title: '主聊' });
+  await put('conversation-views', 'unused', {
+    conversationId: 'unused',
+    title: 'unrelated conversation',
+  });
+  await put('conversation-messages', 'queued', {
+    messageId: 'queued',
+    conversationId: 'main',
+    createdAt: at,
+    sourceRef: 'event:handoff',
+    text: 'Queued event',
+  });
+  await put('conversation-messages', 'old', {
+    messageId: 'old',
+    conversationId: 'unused',
+    createdAt: earlier,
+    text: 'unrelated message',
+  });
+  await put('conversation-work', 'queued', {
+    view: { messageId: 'queued', conversationId: 'main', runId: 'run', updatedAt: at },
+    phase: 'failed',
+    request: { token: 'excluded-config' },
   });
   await put('events', hash('irrelevant'), {
     eventId: hash('irrelevant'),
@@ -209,6 +212,15 @@ test('ZIP retains per-target judgment, exact handoff, failed execution and only 
       .value.run.status,
     'failed',
   );
+  assert.equal(
+    result.executions.find((r) => r.collection === 'conversation-messages').value.text,
+    'Queued event',
+  );
+  assert.equal(
+    result.executions.find((r) => r.collection === 'conversation-work').value.phase,
+    'failed',
+  );
+  assert.equal(result.executions.find((r) => r.collection === 'conversation-views').id, 'main');
   assert.equal(result.manifest.range.from, '2026-11-05T03:14:00.000Z');
   assert.equal(result.manifest.warnings.length, 1);
   assert.equal(result.files['runtime.log'], errorLog);
@@ -277,6 +289,7 @@ test('feedback uploads the diagnostic archive with local Prompt capture enabled'
   const received = source('feedback-event');
   await put('events', eventId, { eventId, received });
   const run = detail('feedback-run', at, at, eventId);
+  await put('conversation-views', 'main', { conversationId: 'main', title: '主聊' });
   await put('conversation-run-details', 'feedback-run', run);
   const logPath = join(dir, 'runtime.log');
   const log = `[${at}][ERROR][test][synthetic feedback log]\n`;

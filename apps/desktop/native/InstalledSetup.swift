@@ -304,7 +304,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     }
 
     private func startWithLoading() {
-        showStartupPanel(onLaunch: true)
+        showStartupPanel()
         runtime.onCodexCliProgress = { [weak self] progress in self?.updateStartupCodexProgress(progress) }
         Task { [weak self] in
             guard let self else { return }
@@ -324,7 +324,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             }
         }
     }
-    private func showStartupPanel(onLaunch: Bool) {
+    private func showStartupPanel() {
         let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 112, height: 128),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -384,7 +384,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         startupProgress = progress
         panel.contentView = content
         startupPanel = panel
-        startupYieldedFocus = !onLaunch && !NSApp.isActive
+        startupYieldedFocus = false
         let pointer = NSEvent.mouseLocation
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }) ?? NSScreen.main {
             let bounds = screen.visibleFrame
@@ -395,11 +395,9 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         }
         configureStartupAnimation(icon)
         content.layoutSubtreeIfNeeded()
-        if !startupYieldedFocus {
-            panel.orderFrontRegardless()
-            panel.displayIfNeeded()
-        }
-        if onLaunch, let duration = CollectorApp.startupElapsedTime() {
+        panel.orderFrontRegardless()
+        panel.displayIfNeeded()
+        if let duration = CollectorApp.startupElapsedTime() {
             NSLog("hi harness startup Pet displayed: %d ms", duration)
         }
     }
@@ -662,30 +660,6 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         }
         let previous = desktop
         desktop = window
-        window.onStartupStorageProgress = { [weak self, weak window] frame in
-            guard let self, let window, self.desktop === window, !self.quitting else { return }
-            guard let frame else {
-                if window.onLaunchContentReady != nil { self.updateStartupStatus(DesktopLanguage.startupTitle) }
-                else { self.dismissStartupPanel() }
-                return
-            }
-            let text: String
-            let progress: StartupProgress
-            switch frame["phase"] as? String {
-            case "indexes":
-                guard let completed = frame["completed"] as? Int, let total = frame["total"] as? Int, total > 0 else { return }
-                text = frame["kind"] as? String == "events"
-                    ? DesktopLanguage.startupEventIndexes(completed: completed, total: total)
-                    : DesktopLanguage.startupChatIndexes(completed: completed, total: total)
-                progress = .fraction(Double(completed) / Double(total))
-            case "history":
-                text = DesktopLanguage.startupChatHistory
-                progress = .indeterminate
-            default: return
-            }
-            if self.startupPanel == nil { self.showStartupPanel(onLaunch: false) }
-            self.updateStartupStatus(text, progress: progress)
-        }
         updates.canNotify = { [weak window] in window?.isUpdateWindowActive == true }
         if startupPanel != nil {
             window.onLaunchContentReady = { [weak self] in self?.revealStartupWindow($0) }

@@ -1,8 +1,6 @@
 import type { MessageView, OutputMessage, OutputMessageQuery, RequestContext } from '@hh/contracts';
 import { dataScopeKey } from '@hh/contracts';
-import type { ConversationAggregate } from './conversation-aggregate.js';
 import type { ConversationRows } from './conversation-rows.js';
-import type { LegacyState } from './legacy-state.js';
 
 function visible(m: MessageView, query: OutputMessageQuery) {
   return (
@@ -44,7 +42,7 @@ function allowed(owner: RequestContext, ctx: RequestContext) {
   );
 }
 export async function rowOutputMessages(
-  state: ConversationRows | ConversationAggregate,
+  state: ConversationRows,
   context: RequestContext,
   query: OutputMessageQuery,
 ) {
@@ -85,45 +83,6 @@ export async function rowOutputMessages(
       denied.add(w.view.messageId);
       if (w.view.runId) deniedRuns.add(w.view.runId);
     }
-  return compact(
-    rows.filter((m) => !denied.has(m.messageId) && !deniedRuns.has(runId(m) ?? '')),
-    refs,
-  );
-}
-
-// Storage memoizes this pure selector by ledger revision and query. Rechecks on the
-// released single-record format therefore reuse the small projection at the same revision.
-export function aggregateOutputMessages(ledger: LegacyState, key: string): OutputMessage[] {
-  const { query, authority }: { query: OutputMessageQuery; authority: RequestContext } =
-    JSON.parse(key);
-  const ids = new Set([query.conversationId]);
-  const main = ledger.conversations.find((c) => c.purpose !== 'goal' && c.purpose !== 'history');
-  if (main) ids.add(main.conversationId);
-  const goal = query.goalId && ledger.conversations.find((c) => c.goalId === query.goalId);
-  if (goal) ids.add(goal.conversationId);
-  const refs = query.refs.slice(0, 2);
-  const missing = new Set(refs);
-  const counts = new Map<string, number>();
-  const rows: MessageView[] = [];
-  for (let i = ledger.messages.length - 1; i >= 0; i--) {
-    const m = ledger.messages[i]!;
-    if (!ids.has(m.conversationId) || !visible(m, query)) continue;
-    const count = counts.get(m.conversationId) ?? 0;
-    const ref = missing.delete(m.messageId);
-    if (count >= 12 && !ref) continue;
-    rows.push(m);
-    counts.set(m.conversationId, count + 1);
-    if (!missing.size && [...ids].every((id) => (counts.get(id) ?? 0) >= 12)) break;
-  }
-  const denied = new Set<string>();
-  const deniedRuns = new Set<string>();
-  for (const w of ledger.work)
-    if (!allowed(w.origin, authority)) {
-      denied.add(w.view.messageId);
-      if (w.view.runId) deniedRuns.add(w.view.runId);
-    }
-  for (const d of Object.values(ledger.deliveries ?? {}))
-    if (!allowed(d.origin, authority)) denied.add(d.messageId);
   return compact(
     rows.filter((m) => !denied.has(m.messageId) && !deniedRuns.has(runId(m) ?? '')),
     refs,

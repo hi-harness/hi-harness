@@ -165,7 +165,8 @@ async function main(
     harnesses = createManagedHarnesses(directory, resources);
     monitoring = supervised ? startRuntimeMonitoring() : undefined;
     service = await startRuntimeService(config, {
-      ...file.startup,
+      ...(file.startup?.backgroundSubagentRecovery && { backgroundSubagentRecovery: true }),
+      ...(file.startup?.ignoreUnknownIngestionChannels && { ignoreUnknownIngestionChannels: true }),
       ...dependencies,
       ...(monitoring ? { monitoring } : {}),
       ...(launch?.diagnostics

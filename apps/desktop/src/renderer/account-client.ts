@@ -6,7 +6,6 @@ export interface DesktopAccountStatus {
   session: AccountSessionView | null;
   revision: string | null;
   serviceId?: string;
-  canUpgradeChatStorage?: boolean;
 }
 let revision: string | null = null;
 export const desktopIdentity = () => revision;
