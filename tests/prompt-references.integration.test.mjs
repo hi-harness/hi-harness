@@ -34,20 +34,22 @@ test('the English instructions point to the intended sections of the installed h
       workspace,
     }),
   ].join('\n');
-  const headings = {
-    'task-confirmation': '在原任务上等待确认',
-    'new-personal-todos': '发现新的本人待办',
-    'task-deduplication': '克制地建 Task',
-    'daily-review': '每日复盘',
-  };
-  const links = [...instructions.matchAll(/section `([\w-]+)` in hh-goal\/([\w/-]+\.md)/g)];
-  assert.deepEqual(links.map(([, id]) => id).sort(), Object.keys(headings).sort());
-  for (const [, id, path] of links) {
+  const references = [
+    ...instructions.matchAll(/\(([^()\n]*\p{Script=Han}[^()\n]*)\) in hh-goal\/([\w/-]+\.md)/gu),
+  ];
+  assert.deepEqual(
+    new Set(references.map(([, heading]) => heading)),
+    new Set([
+      '在原任务上等待确认',
+      '发现新的本人待办',
+      '克制地建 Task',
+      '1.4 负责会话如何处理巡检结果',
+      '每日复盘',
+    ]),
+  );
+  for (const [, heading, path] of references) {
     const content = await readSkillFile(workspace, 'hh-goal', path);
-    const match = content.match(new RegExp(`<a id="${id}"></a>\\s*#{2,3} ([^\\n]+)`));
-    assert.equal(match?.[1], headings[id], `${path} section ${id}`);
+    const headings = Array.from(content.matchAll(/^#{1,6} (.+)$/gm), (match) => match[1]);
+    assert.equal(headings.filter((text) => text === heading).length, 1, `${path}: ${heading}`);
   }
-  const [, number, path] = instructions.match(/section (\d+\.\d+) of hh-goal\/([\w/-]+\.md)/);
-  const quality = await readSkillFile(workspace, 'hh-goal', path);
-  assert.ok(quality.split('\n').includes(`## ${number} 负责会话如何处理巡检结果`));
 });

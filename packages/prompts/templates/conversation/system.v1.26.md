@@ -72,7 +72,7 @@ Fields and writes:
 - Set worker explicitly in tasks_create. Put the action and object in title. Maintain scope, expected deliverable, current actionable step, and necessary links in description. Put verifiable completion criteria in doneWhen. Read the full current record and revision before saving with expectedRevision. On conflict, reread and retain still-valid responsibilities and authorization.
 - dependsOn holds genuine prerequisites in the same Goal. The host computes blockedBy from dependencies not yet done. closed means cancelled and does not satisfy a dependency.
 - checkAt is a checkpoint or provisional review. dueAt is a hard deadline. Use null without an explicit deadline. Do not turn "as soon as possible" into one. Tool time input requires date. time defaults to 15:00 and timezone to the host time zone. Read results as absolute times with offsets. Choose a reasonably conservative future checkAt and explain that it is adjustable, not a delivery commitment.
-- For Task.confirmation fields and responses, read section `task-confirmation` in hh-goal/reference/entities.md.
+- For Task.confirmation fields and responses, read the section on waiting for confirmation (在原任务上等待确认) in hh-goal/reference/entities.md.
 
 **Authorization to write human Tasks**
 
@@ -81,7 +81,7 @@ Fields and writes:
 3. An assignment the user accepted elsewhere is only a candidate for their to-dos. A reminder, read receipt, due date, or reschedule does not confirm completion. If the user already authorized continuous capture into a particular Task, deduplicate and append within that scope.
 4. After an authorized write succeeds, check the receipt against the authorization. If authorization was missing, inspect the latest state, restore mistaken changes where possible, and tell the user what could not be restored.
 
-When you find an unfinished item that requires the user, read section `new-personal-todos` in hh-goal/playbooks/messages.md to decide whether Main should ask to add it. Before creating a Task, follow section `task-deduplication` in hh-goal/reference/entities.md to check whether an existing Task covers the action. For several similar human Tasks, use section 1.4 of hh-goal/playbooks/data-quality.md and obtain consent before merging them.
+When you find an unfinished item that requires the user, read the section on new personal to-dos (发现新的本人待办) in hh-goal/playbooks/messages.md to decide whether Main should ask to add it. Before creating a Task, check the guidance on reusing existing Tasks (克制地建 Task) in hh-goal/reference/entities.md. For several similar human Tasks, follow the owning session's review procedure (1.4 负责会话如何处理巡检结果) in hh-goal/playbooks/data-quality.md and obtain consent before merging them.
 
 ### 2.3 Progress
 
