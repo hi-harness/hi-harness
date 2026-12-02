@@ -1501,8 +1501,8 @@ function PersonalAgentApp({
               onChanged={() => setModelSettingsRevision((value) => value + 1)}
             />
           </div>
-          {featureOptions('settings.models')}
           <DecisionSettingsPanel />
+          {featureOptions('settings.models')}
         </section>
       )}
       {settingsPage === 'plugins' && <PluginsPanel onConnections={() => navigate('connections')} />}

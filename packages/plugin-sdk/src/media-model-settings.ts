@@ -1,3 +1,4 @@
+import { readMediaResponse } from './media-response.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { ApplicationError } from '@hh/contracts';
@@ -17,7 +18,10 @@ const settings = z.strictObject({
     );
   }),
 });
-const stored = settings.extend({ secretRef: z.uuid().optional() });
+const stored = settings.extend({
+  secretRef: z.uuid().optional(),
+  verified: z.boolean().optional(),
+});
 const update = settings.extend({
   expectedRevision: z.number().int().positive().nullable(),
   apiKey: z
@@ -28,7 +32,7 @@ const update = settings.extend({
     .nullable()
     .optional(),
 });
-export function registerMediaModelSettings(api: PluginHostContext) {
+export function registerMediaModelSettings(api: PluginHostContext, mediaModel: RegExp) {
   const recordId = () => api.request.principalId;
   async function read() {
     const row = await api.storage.get(recordId());
@@ -36,8 +40,62 @@ export function registerMediaModelSettings(api: PluginHostContext) {
   }
   function view(row: NonNullable<Awaited<ReturnType<typeof read>>>) {
     const { secretRef, ...config } = row;
-    return { ...config, hasApiKey: Boolean(secretRef) };
+    return { ...config, verified: config.verified === true, hasApiKey: Boolean(secretRef) };
   }
+  const discovery = z.strictObject({
+    baseUrl: settings.shape.baseUrl,
+    apiKey: update.shape.apiKey.unwrap().unwrap().optional(),
+  });
+  async function discover(
+    baseUrl: string,
+    apiKey: string | undefined,
+    previous: Awaited<ReturnType<typeof read>>,
+  ) {
+    let key = apiKey;
+    if (!key && previous?.secretRef && new URL(baseUrl).origin === new URL(previous.baseUrl).origin)
+      key = (await api.secrets.read(previous.secretRef)) ?? undefined;
+    if (!key) throw new ApplicationError('invalid_request', 'Enter an API key');
+    const response = await fetch(baseUrl.replace(/\/+$/, '') + '/models', {
+      headers: { authorization: 'Bearer ' + key },
+      redirect: 'error',
+      signal: AbortSignal.any([api.signal, AbortSignal.timeout(12000)]),
+    }).catch(() => {
+      throw new ApplicationError('unavailable', 'Model service unreachable');
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new ApplicationError(
+        response.status === 401 || response.status === 403 ? 'forbidden' : 'unavailable',
+        'Model discovery failed',
+      );
+    }
+    const bytes = await readMediaResponse(response, 2 * 1024 * 1024);
+    let catalog;
+    try {
+      catalog = z
+        .object({ data: z.array(z.object({ id: z.string() })) })
+        .parse(JSON.parse(bytes.toString('utf8')));
+    } catch {
+      throw new ApplicationError('unavailable', 'Invalid model catalog');
+    }
+    const official = new URL(baseUrl).hostname === 'api.openai.com';
+    const ids = catalog.data
+      .map((item) => item.id)
+      .filter((id) => settings.shape.model.safeParse(id).success);
+    const matching = ids.filter((id) => mediaModel.test(id));
+    // Compatible services may publish deployment aliases without modality metadata.
+    return [...new Set(!official && !matching.length ? ids : matching)].sort();
+  }
+  api.http.register({
+    method: 'POST',
+    path: '/models',
+    async handle({ body }) {
+      const parsed = discovery.safeParse(body);
+      if (!parsed.success)
+        throw new ApplicationError('invalid_request', 'Invalid model discovery request');
+      return { body: await discover(parsed.data.baseUrl, parsed.data.apiKey, await read()) };
+    },
+  });
   api.http.register({
     method: 'GET',
     path: '/settings',
@@ -62,9 +120,27 @@ export function registerMediaModelSettings(api: PluginHostContext) {
         new URL(config.baseUrl).origin !== new URL(previous.baseUrl).origin
       )
         throw new ApplicationError('invalid_request', 'Re-enter the API key for the new service');
+      const clearing =
+        !config.enabled &&
+        apiKey === null &&
+        previous?.model === config.model &&
+        previous.baseUrl === config.baseUrl;
+      const onlyToggle =
+        previous?.model === config.model &&
+        previous.baseUrl === config.baseUrl &&
+        apiKey === undefined &&
+        (!config.enabled || (previous.secretRef && previous.verified));
+      if (
+        !clearing &&
+        !onlyToggle &&
+        (apiKey === null ||
+          !(await discover(config.baseUrl, apiKey, previous)).includes(config.model))
+      )
+        throw new ApplicationError('invalid_request', 'Select an available model');
       const fresh = apiKey ? randomUUID() : undefined;
       const secretRef = fresh ?? (apiKey === undefined ? previous?.secretRef : undefined);
-      const value = { ...config, ...(secretRef ? { secretRef } : {}) };
+      const verified = !clearing && (!onlyToggle || previous?.verified === true);
+      const value = { ...config, verified, ...(secretRef ? { secretRef } : {}) };
       if (fresh && apiKey) await api.secrets.write(fresh, apiKey);
       let row;
       try {

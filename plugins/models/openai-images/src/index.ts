@@ -51,7 +51,10 @@ export const imagePlugin: PluginDefinition = {
     ],
   },
   async create(api) {
-    const settings = registerMediaModelSettings(api);
+    const settings = registerMediaModelSettings(
+      api,
+      /^(?:gpt-image(?:-|$)|chatgpt-image(?:-|$)|dall-e(?:-|$))/i,
+    );
     api.tools.register(
       {
         name: 'generate_image',

@@ -56,6 +56,15 @@ test(
     const errors = [];
     const provider = createServer(async (req, res) => {
       try {
+        if (req.method === 'GET' && req.url === '/images-api/models') {
+          if (req.headers.authorization !== 'Bearer test-image-key') {
+            res.writeHead(401).end();
+            return;
+          }
+          res.setHeader('content-type', 'application/json');
+          res.end(JSON.stringify({ data: [{ id: 'image-fixture' }] }));
+          return;
+        }
         const chunks = [];
         for await (const chunk of req) chunks.push(chunk);
         const body = JSON.parse(Buffer.concat(chunks));
@@ -154,6 +163,18 @@ test(
       baseUrl: `http://127.0.0.1:${provider.address().port}/images-api`,
       apiKey: 'test-image-key',
     };
+    const modelsRoute = '/v1/plugins/openai-images/http/models';
+    await assert.rejects(
+      gateway.request('POST', modelsRoute, { baseUrl: config.baseUrl, apiKey: 'invalid' }),
+    );
+    assert.deepEqual(
+      await gateway.request('POST', modelsRoute, {
+        baseUrl: config.baseUrl,
+        apiKey: config.apiKey,
+      }),
+      ['image-fixture'],
+    );
+    await assert.rejects(gateway.request('POST', route, { ...config, model: 'missing' }));
     const saved = await gateway.request('POST', route, config);
     assert.equal(saved.hasApiKey, true);
     assert.equal(await available(), true);

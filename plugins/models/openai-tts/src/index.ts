@@ -50,7 +50,7 @@ export const audioPlugin: PluginDefinition = {
     ],
   },
   async create(api) {
-    const settings = registerMediaModelSettings(api);
+    const settings = registerMediaModelSettings(api, /^(?:tts(?:-|$)|gpt-.*-tts(?:-|$))/i);
     api.tools.register(
       {
         name: 'read_aloud',

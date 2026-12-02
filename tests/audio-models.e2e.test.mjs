@@ -43,6 +43,13 @@ for (const kind of ['pi', 'codex'])
             res.end(JSON.stringify({ text: transcript }));
             return;
           }
+          if (req.method === 'GET' && ['/asr/models', '/tts/models'].includes(req.url)) {
+            const id = req.url.split('/')[1];
+            assert.equal(req.headers.authorization, 'Bearer ' + id + '-key');
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify({ data: [{ id: id + '-fixture' }] }));
+            return;
+          }
           const body = JSON.parse(bytes);
           if (req.url === '/tts/audio/speech') {
             operations.push('tts');
@@ -114,7 +121,7 @@ for (const kind of ['pi', 'codex'])
         await service?.stop();
         server.closeAllConnections();
         await new Promise((ok) => server.close(ok));
-        await rm(root, { recursive: true, force: true });
+        await rm(root, { recursive: true, force: true, maxRetries: 5 });
       });
       const url = 'http://127.0.0.1:' + server.address().port;
       const token = randomUUID(),
