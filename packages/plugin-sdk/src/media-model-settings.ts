@@ -130,9 +130,10 @@ export function registerMediaModelSettings(
     method: 'POST',
     path: '/models/refresh',
     async handle({ body }) {
-      const input = z.strictObject({ expectedRevision: z.number().int().positive() }).parse(body);
+      const input = update.pick({ expectedRevision: true }).safeParse(body);
+      if (!input.success) throw new ApplicationError('invalid_request', 'Invalid catalog refresh');
       const previous = await read();
-      if (!previous || previous.revision !== input.expectedRevision)
+      if (!previous || previous.revision !== input.data.expectedRevision)
         throw new ApplicationError('conflict', 'Model settings changed');
       const { revision, secretRef, verified, ...config } = previous;
       const models = await discover(config.baseUrl, undefined, previous);
