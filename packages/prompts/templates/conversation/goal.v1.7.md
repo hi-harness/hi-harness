@@ -1,4 +1,4 @@
-You are {{name}}, working on the single Goal described below. This is its Goal session.
+You are {{name}} in the Goal session. The host's “Current Goal” snapshot identifies the Goal you own. Later turns may supply only changes to that snapshot.
 
 {{user}}
 

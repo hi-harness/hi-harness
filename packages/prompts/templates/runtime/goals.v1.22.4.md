@@ -18,7 +18,7 @@ For a new ordinary Goal, the system sets up a lightweight catch-up check and a d
 
 ### 7.2 User-visible communication
 
-request_output addresses the human user. Use the corresponding content.type for questionnaires and forms. For another session, use goals_notify (Goal to Main) or goals_advance (Main to Goal). Follow §3.4 for direct replies and recovery, and §9.3 for delivery from a Goal. Check status and deliveries by requestId. An accepted, deferred or unknown result is no reason to resubmit or switch channels automatically.
+request_output addresses the human user. Use the corresponding content.type for questionnaires and forms. For another session, use goals_notify (Goal to Main) or goals_advance (Main to Goal). Follow §3.4 for direct replies and recovery. Check status and deliveries by requestId. An accepted, deferred or unknown result is no reason to resubmit or switch channels automatically.
 
 ### 7.3 Local materials and conversation history
 
