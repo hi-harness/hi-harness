@@ -1,5 +1,5 @@
 import { Icon } from './components.js';
-import { desktopLanguage } from './locale.js';
+import { t } from './locale.js';
 
 export function SetupModelCard({
   title,
@@ -16,7 +16,6 @@ export function SetupModelCard({
   ready: boolean;
   onClick(): void;
 }) {
-  const en = desktopLanguage() === 'en';
   return (
     <button
       type="button"
@@ -26,11 +25,12 @@ export function SetupModelCard({
     >
       <strong>{title}</strong>
       <span className="setup-card-actions">
-        <span>{en ? 'Configure' : '配置'}</span>
+        <span>{t('settings.decisionSettings.configure')}</span>
         <SetupModelCheck ready={ready} />
       </span>
       <span className="setup-model-caption">
-        {[provider, model].filter(Boolean).join(' · ') || (en ? 'Not configured' : '未配置')}
+        {[provider, model].filter(Boolean).join(' · ') ||
+          t('settings.decisionSettings.unconfigured')}
       </span>
       {description && <span className="setup-model-description">{description}</span>}
     </button>
@@ -38,8 +38,7 @@ export function SetupModelCard({
 }
 
 export function SetupModelCheck({ ready }: { ready: boolean }) {
-  const en = desktopLanguage() === 'en';
-  const state = ready ? (en ? 'Ready' : '已就绪') : en ? 'Not ready' : '未就绪';
+  const state = ready ? t('settings.onboarding.ready') : t('settings.onboarding.notReady');
   return (
     <span className="setup-model-check" data-ready={ready} aria-label={state} title={state}>
       {ready ? <Icon name="check" /> : '!'}
