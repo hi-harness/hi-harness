@@ -248,38 +248,40 @@ function ModelsStep({
             )}
             <SetupModelCheck ready={Boolean(chosen && !error)} />
           </header>
-          {catalog?.models.length ? (
-            <UiSelect
-              label={t('setup.mainModel')}
-              appearance="compact"
-              value={choice}
-              disabled={busy}
-              onChange={setChoice}
-              options={catalog.models.map((m) => ({
-                value: modelKey(m),
-                label: [
-                  m.vendor ||
-                    m.sourceName ||
-                    m.catalogSource?.label ||
-                    m.provider ||
-                    (kind === 'codex' ? 'OpenAI' : ''),
-                  m.name,
-                ]
-                  .filter(Boolean)
-                  .join(' · '),
-              }))}
-            />
-          ) : (
-            <p role="status">
-              {error || t(catalog ? 'desktop.chat.noModels' : 'desktop.chat.loading')}
-            </p>
-          )}
-          {error && catalog?.models.length ? <p role="alert">{error}</p> : null}
-          {(error || catalog?.models.length === 0) && (
-            <button className="account-link" onClick={() => retry((n) => n + 1)}>
-              {t('settings.onboarding.checkAgain')}
-            </button>
-          )}
+          <div className="setup-model-choice">
+            {catalog?.models.length ? (
+              <UiSelect
+                label={t('setup.mainModel')}
+                appearance="compact"
+                value={choice}
+                disabled={busy}
+                onChange={setChoice}
+                options={catalog.models.map((m) => ({
+                  value: modelKey(m),
+                  label: [
+                    m.vendor ||
+                      m.sourceName ||
+                      m.catalogSource?.label ||
+                      m.provider ||
+                      (kind === 'codex' ? 'OpenAI' : ''),
+                    m.name,
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                }))}
+              />
+            ) : (
+              <p role="status">
+                {error || t(catalog ? 'desktop.chat.noModels' : 'desktop.chat.loading')}
+              </p>
+            )}
+            {error && catalog?.models.length ? <p role="alert">{error}</p> : null}
+            {(error || catalog?.models.length === 0) && (
+              <button className="account-link" onClick={() => retry((n) => n + 1)}>
+                {t('settings.onboarding.checkAgain')}
+              </button>
+            )}
+          </div>
         </section>
         {editingMain && (
           <SettingsFormDialog

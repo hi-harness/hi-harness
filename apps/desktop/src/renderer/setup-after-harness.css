@@ -273,11 +273,52 @@ html:has(.onboarding .setup-progress) {
   font-size: 15px;
 }
 
-/* Size the model viewport independently of its cards and their disclosure state. */
-.onboarding .setup-models-scroll {
-  flex: 0 1 264px;
-  height: 264px;
+/* Steps two through four share the same header and footer positions. */
+.onboarding.onboarding-agent-select {
+  padding-block: 68px 24px;
 }
+.onboarding-agent-select .onboarding-panel:has(> .setup-progress) {
+  justify-content: flex-start;
+  min-width: 0;
+  padding-block: 0;
+}
+.onboarding-agent-select .setup-progress {
+  margin-bottom: 16px;
+}
+.onboarding-agent-select .setup-form,
+.onboarding.setup-followup .setup-followup-scroll {
+  flex: 1 1 0;
+}
+.onboarding-agent-select .setup-nav-actions {
+  margin-top: auto;
+}
+.setup-followup-scroll > .setup-suite:last-child {
+  margin-bottom: 0;
+}
+.setup-followup .setup-suite {
+  padding: 12px 16px;
+}
+.setup-model-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.setup-model-choice p {
+  margin: 0;
+}
+.setup-followup .setup-main-picker {
+  min-height: 90px;
+  align-content: start;
+}
+.setup-followup .setup-suite .settings-list-entry,
+.setup-followup .setup-suite .settings-list-row {
+  min-height: 42px;
+}
+.setup-followup .setup-models-scroll {
+  justify-content: flex-start;
+}
+
 
 .setup-model-card {
   width: 100%;
@@ -333,7 +374,7 @@ html:has(.onboarding .setup-progress) {
 .onboarding .setup-models-scroll {
   display: flex;
   flex-direction: column;
-  justify-content: safe center;
+  justify-content: flex-start;
 }
 .setup-models-scroll > * {
   flex: none;
@@ -374,4 +415,14 @@ html:has(.onboarding .setup-progress) {
   width: fit-content;
   min-width: min(9rem, 100%);
   max-width: min(20rem, 100%);
+}
+
+@media (max-width: 740px) {
+  .onboarding.onboarding-agent-select:has(.setup-progress) {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 64px 24px 18px;
+  }
+  .onboarding-agent-select:has(.setup-progress) > .welcome-story {
+    display: none;
+  }
 }

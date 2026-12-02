@@ -31,6 +31,7 @@ private struct InstalledSetupSave: Decodable {
     private let location: DesktopLocation
     private var web: WKWebView!
     private var inspection: Task<[String: Any], Error>?
+    private var firstRunCodex: Task<RuntimeCodexStatus, Error>?
     var transferredWindow = false
     private var busy = false
 
@@ -177,6 +178,9 @@ private struct InstalledSetupSave: Decodable {
         }
         if action == "inspect" { return try await inspectCodex() }
         if action == "loginOptions", !settingsOnly {
+            if runtime.usesManagedCodex, firstRunCodex == nil {
+                firstRunCodex = Task { try await runtime.codexStatus() }
+            }
             let status = try await account(["action": "session"])
             let providers = try await account(["action": "providers"])
             return ["accountStatus": status, "providers": providers]
@@ -216,7 +220,14 @@ private struct InstalledSetupSave: Decodable {
                 _ = try await account(["action": "session"])
                 guard try accounts.identity.current() != nil else { throw BridgeError(code: "unauthenticated") }
                 if runtime.usesManagedCodex {
-                    let cli = try await runtime.codexStatus()
+                    let early = try? await firstRunCodex?.value
+                    firstRunCodex = nil
+                    let cli: RuntimeCodexStatus
+                    if let early, early.cliAvailability == "available", FileManager.default.isExecutableFile(atPath: early.selectedPath) {
+                        cli = early
+                    } else {
+                        cli = try await runtime.codexStatus()
+                    }
                     if cli.installOnFirstLogin && cli.issue == .missing { try await runtime.installCodexCli() }
                 }
             }

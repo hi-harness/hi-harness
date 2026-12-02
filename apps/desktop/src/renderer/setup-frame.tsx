@@ -34,8 +34,8 @@ export function SetupProgress({ step, back }: { step: number; back?: (step: numb
   const labels = [
     t('settings.onboarding.01GetToKnowEach'),
     t('settings.onboarding.02ChooseARuntime'),
-    '03 ' + t('setup.access'),
-    '04 ' + t('setup.models'),
+    t('setup.accessStep'),
+    t('setup.modelsStep'),
   ];
   return (
     <>

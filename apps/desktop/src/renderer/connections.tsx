@@ -404,7 +404,14 @@ export function ConnectionsPanel({
       }
       logo={item.presentation.logo}
       description={
-        onboarding ? [item.account, label(item)].filter(Boolean).join(' · ') : (item.account ?? '')
+        onboarding
+          ? [
+              localDevice(item) && item.account === '这台 Mac' ? t('setup.thisMac') : item.account,
+              label(item),
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : (item.account ?? '')
       }
       ready={connected(item)}
       status={label(item)}
