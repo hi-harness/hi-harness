@@ -353,7 +353,7 @@ async function copyClosedFixture(input, destination) {
   for (const suffix of ['-wal', '-shm', '-journal']) {
     await assert.rejects(stat(path + suffix), { code: 'ENOENT' });
   }
-  await mkdir(dirname(destination), { recursive: true });
+  await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
   await copyFile(path, destination, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
   assert.notDeepEqual(await diskIdentity(path), await diskIdentity(destination));
   return async () => {
