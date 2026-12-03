@@ -12,7 +12,70 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
+import { waitForReady } from '../../apps/desktop/dev/windows-ready.mjs';
 import { accountPipe } from '../../apps/desktop/native-windows/account-pipe.mjs';
+
+test('the Windows ready waiter extends only the matching startup to a total of 600 seconds', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hh-windows-startup-progress-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  let onAuth = () => {};
+  const server = createServer((_, response) => {
+    onAuth();
+    response.end('{}');
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const child = { pid: 7, exitCode: null, signalCode: null };
+  const connection = { url: 'http://127.0.0.1:' + server.address().port, token: 'local' };
+  const progress = { phase: 'copy', completed: 1, total: 3 };
+  const startup = { nonce: 'current', hostPid: child.pid, workerPid: 8, migration: progress };
+  const writeStartup = (fields = {}) =>
+    writeFile(join(directory, 'desktop-startup.json'), JSON.stringify({ ...startup, ...fields }));
+  await writeFile(
+    join(directory, 'desktop-ready.json'),
+    JSON.stringify({ nonce: 'current', hostPid: child.pid, config: connection }),
+  );
+
+  let millis = 0;
+  let advance = 95_000;
+  t.mock.method(performance, 'now', () => {
+    const now = millis;
+    millis += advance;
+    return now;
+  });
+  await writeStartup({ nonce: 'stale' });
+  await assert.rejects(waitForReady(directory, 'current', child, child.pid), /runtime_not_ready/);
+
+  await writeStartup();
+  millis = 0;
+  advance = 0;
+  const reported = [];
+  assert.deepEqual(
+    await waitForReady(directory, 'current', child, child.pid, false, (frame) => {
+      reported.push(JSON.parse(frame));
+      millis = 95_000;
+    }),
+    connection,
+  );
+  assert.deepEqual(reported, [progress]);
+  millis = 0;
+  await assert.rejects(
+    waitForReady(directory, 'current', child, child.pid, false, () => {
+      millis = 600_000;
+    }),
+    /runtime_migration_startup_timeout/,
+  );
+  millis = 0;
+  onAuth = () => {
+    millis = 600_500;
+  };
+  await assert.rejects(
+    waitForReady(directory, 'current', child, child.pid, false, () => {
+      millis = 599_900;
+    }),
+    /runtime_migration_startup_timeout/,
+  );
+});
 
 test('the native development service keeps its scope when its port changes', () => {
   const service = (port, file, token) =>
@@ -170,6 +233,14 @@ test(
     const { join } = require('node:path');
     const { createInterface } = require('node:readline');
     const [, , , data, , nonce] = process.argv;
+    const operation = process.env.HH_STORAGE_STARTUP_OPERATION_ID;
+    if (operation) {
+      if (operation !== 'create.instance') throw new Error('unexpected startup operation');
+      writeFileSync(join(data, 'desktop-startup.json'), JSON.stringify({
+        nonce, hostPid: process.pid, workerPid: process.pid,
+        migration: { phase: 'copy', completed: 1, total: 2 }
+      }));
+    }
     let displayName;
     const server = createServer(async (request, response) => {
       response.setHeader('content-type', 'application/json');
@@ -266,6 +337,14 @@ test(
     child.stdin.write('{"kind":"apply_embedding_settings"}\n');
     assert.equal((await lines.next()).value, 'embedding-ready ' + first.slice(6));
     child.stdin.write('{"kind":"apply_storage_primary"}\n');
+    assert.equal((await lines.next()).value, 'storage-ready ' + first.slice(6));
+    child.stdin.write(
+      '{"kind":"apply_storage_primary","storageStartupOperationId":"create.instance"}\n',
+    );
+    assert.equal(
+      (await lines.next()).value,
+      'startup-migration {"phase":"copy","completed":1,"total":2}',
+    );
     assert.equal((await lines.next()).value, 'storage-ready ' + first.slice(6));
     child.stdin.end();
     assert.deepEqual(await closed, [0, null]);

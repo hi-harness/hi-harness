@@ -11,8 +11,15 @@ import {
   databaseBusyExitCode,
   configurationRestartExitCode,
   embeddingRestartExitCode,
+  isRuntimeStartupMigrationProgress,
+  isStorageStartupOperationId,
+  runtimeMigrationStartupTimeoutMs,
+  runtimeStartupTimeoutMs,
   storageRestartExitCode,
+  storageStartupTimeoutExitCode,
   type RuntimeReady,
+  type RuntimeStartupMigrationProgress,
+  type RuntimeStartupState,
 } from '@hh/runtime-service/launch-control';
 import { breadcrumbBatchSchema } from './breadcrumbs.js';
 import type { prepareLocalLaunch } from './launch.js';
@@ -26,8 +33,11 @@ export async function superviseRuntime(options: {
   directory: string;
   resources: string;
   setup: boolean;
+  storageStartupOperationId?: string;
+  startedAt?: number;
   monitoringWorker?: DesktopMonitorWorker | undefined;
   prepare(setup: boolean): ReturnType<typeof prepareLocalLaunch>;
+  publishStartup(state: Omit<RuntimeStartupState, 'nonce' | 'hostPid'>): Promise<void>;
 }): Promise<number> {
   const { entry, directory, resources, monitoringWorker } = options;
   const log = createLogger('desktop-supervisor');
@@ -76,6 +86,11 @@ export async function superviseRuntime(options: {
     /* Optional telemetry never owns Runtime availability. */
   });
   let child: ReturnType<typeof spawn> | undefined;
+  let storageStartupOperationId = options.storageStartupOperationId;
+  let recoveringStorageOperationId: string | undefined;
+  let launchStartedAt = options.startedAt ?? Date.now();
+  let enforceNormalDeadline = true;
+  let interruptStartup: ((attemptId?: string) => void) | undefined;
   let setup = options.setup;
   let promoting = false;
   let stopping = false;
@@ -91,6 +106,7 @@ export async function superviseRuntime(options: {
   const stop = () => {
     if (stopping) return;
     stopping = true;
+    interruptStartup?.();
     log.info('runtime.shutdown_requested');
     child?.stdin?.end();
     deadline = setTimeout(() => {
@@ -130,7 +146,14 @@ export async function superviseRuntime(options: {
       } else if (value?.kind === 'apply_embedding_settings' && target?.connected) {
         target.send({ type: 'hh.applyEmbedding' }, () => {});
       } else if (value?.kind === 'apply_storage_primary' && !setup && target?.connected) {
-        target.send({ type: 'hh.applyStoragePrimary' }, () => {});
+        const operationId = value.storageStartupOperationId;
+        if (operationId !== undefined && !isStorageStartupOperationId(operationId)) return;
+        target.send(
+          { type: 'hh.applyStoragePrimary', storageStartupOperationId: operationId },
+          () => {},
+        );
+      } else if (value?.kind === 'abort_startup' && typeof value.attemptId === 'string') {
+        interruptStartup?.(value.attemptId);
       } else if (breadcrumbBatchSchema.safeParse(value).success) {
         report(value);
       } else if (
@@ -152,12 +175,70 @@ export async function superviseRuntime(options: {
   const env = { ...process.env };
   try {
     while (!stopping) {
-      const launch = await options.prepare(setup);
-      if (stopping) return 0;
+      const id = randomUUID();
+      const startedAt = launchStartedAt;
+      const startupStarted = performance.now() - Math.max(0, Date.now() - startedAt);
+      const operationId = storageStartupOperationId;
+      const recoveryOperationId = recoveringStorageOperationId;
+      let workerPid: number | undefined;
+      let migration: RuntimeStartupMigrationProgress | undefined;
+      let migrationPhaseStartedAt: number | undefined;
+      let timedOut = false;
+      let startupDeadline: ReturnType<typeof setTimeout> | undefined;
+      let timeoutMs = runtimeStartupTimeoutMs;
+      let interruptPrepare!: () => void;
+      const interrupted = new Promise<undefined>((resolve) => {
+        interruptPrepare = () => resolve(undefined);
+      });
+      const timeout = () => {
+        if (timedOut || stopping) return;
+        timedOut = true;
+        log.error('runtime.startup_timeout', { timeoutMs, migrationPhase: migration?.phase });
+        if (
+          workerPid &&
+          child?.pid === workerPid &&
+          child.exitCode === null &&
+          child.signalCode === null
+        )
+          killGroup(workerPid);
+        interruptPrepare();
+      };
+      interruptStartup = (requested) => {
+        if (requested === id) timeout();
+        else if (requested === undefined) interruptPrepare();
+      };
+      function armStartupDeadline(limit: number) {
+        timeoutMs = limit;
+        clearTimeout(startupDeadline);
+        startupDeadline = setTimeout(
+          timeout,
+          Math.max(0, startupStarted + limit - performance.now()),
+        );
+      }
+      if (enforceNormalDeadline) armStartupDeadline(runtimeStartupTimeoutMs);
+      const startupState = {
+        attemptId: id,
+        startedAt,
+        ...(operationId ? { storageStartupOperationId: operationId } : {}),
+        ...(recoveryOperationId ? { recoveringStorageOperationId: recoveryOperationId } : {}),
+      };
+      const launch = await Promise.race([
+        options
+          .publishStartup(startupState)
+          .then(() => (timedOut || stopping ? undefined : options.prepare(setup))),
+        interrupted,
+      ]).catch((error: unknown) => {
+        clearTimeout(startupDeadline);
+        throw error;
+      });
+      if (startupDeadline && performance.now() >= startupStarted + timeoutMs) timeout();
+      if (!launch || timedOut || stopping) {
+        clearTimeout(startupDeadline);
+        return timedOut ? storageStartupTimeoutExitCode : 0;
+      }
       for (const warning of launch.warnings)
         log.warn('desktop.feature_unavailable', { reason: warning });
-      const id = randomUUID();
-      const startedAt = new Date().toISOString();
+      const startedAtText = new Date(startedAt).toISOString();
       const diagnosticFile = 'runtime-' + id + '.json';
       let stderrTail = '';
       let pendingLine = '';
@@ -195,7 +276,6 @@ export async function superviseRuntime(options: {
           stdio: ['pipe', 'inherit', 'pipe', 'ipc'],
         },
       );
-      child.send({ type: 'hh.launch', input: launch.input }, () => {});
       log.info('desktop.startup_phase', {
         phase: 'worker_spawn',
         supervisorElapsedMs: Math.round(process.uptime() * 1000),
@@ -212,7 +292,7 @@ export async function superviseRuntime(options: {
           kind: 'runtime_started',
           id,
           pid: child.pid,
-          startedAt,
+          startedAt: startedAtText,
           diagnosticFile: reports ? diagnosticFile : undefined,
         },
         true,
@@ -221,22 +301,117 @@ export async function superviseRuntime(options: {
         ? setInterval(() => report({ kind: 'runtime_context', id, stderrTail }), 15_000)
         : undefined;
       const worker = child;
+      workerPid = worker.pid;
+      let requestedStorageRestart: string | undefined;
+      let lastProgress = 0;
+
+      let startupPublication = Promise.resolve();
+      function publishStartup(progress?: RuntimeStartupMigrationProgress) {
+        if (!workerPid) return startupPublication;
+        const state = {
+          ...startupState,
+          workerPid,
+          ...(progress && migrationPhaseStartedAt !== undefined
+            ? { migration: progress, migrationPhaseStartedAt }
+            : {}),
+        };
+        startupPublication = startupPublication.then(() => options.publishStartup(state));
+        return startupPublication;
+      }
+      function startupPublicationFailed() {
+        log.error('desktop.startup_publication_failed');
+        worker.stdin?.end();
+      }
+      void publishStartup()
+        .then(() => {
+          if (!worker.connected || stopping || timedOut) return;
+          worker.send(
+            {
+              type: 'hh.launch',
+              input: { ...launch.input, storageStartupOperationId: operationId },
+            },
+            () => {},
+          );
+        })
+        .catch(startupPublicationFailed);
       let readiness: Promise<void> | undefined;
       child.on('message', (value: unknown) => {
         if (!value || typeof value !== 'object' || !('type' in value)) return;
+        if (
+          !stopping &&
+          !timedOut &&
+          !readiness &&
+          'progress' in value &&
+          isRuntimeStartupMigrationProgress(value.progress)
+        ) {
+          const progress = value.progress;
+          if (value.type === 'hh.startupMigrationStarted' && !migration) {
+            migration = progress;
+            lastProgress = performance.now();
+            migrationPhaseStartedAt = Date.now();
+            if (startupDeadline && lastProgress >= startupStarted + timeoutMs) {
+              timeout();
+              return;
+            }
+            armStartupDeadline(runtimeMigrationStartupTimeoutMs);
+            void publishStartup(progress)
+              .then(() => {
+                if (worker.connected && !stopping && !timedOut)
+                  worker.send(
+                    {
+                      type: 'hh.startupMigrationAcknowledged',
+                      deadlineAt: startedAt + runtimeMigrationStartupTimeoutMs,
+                      remainingMs: Math.max(
+                        0,
+                        startupStarted + runtimeMigrationStartupTimeoutMs - performance.now(),
+                      ),
+                    },
+                    () => {},
+                  );
+              })
+              .catch(startupPublicationFailed);
+            return;
+          }
+          if (value.type === 'hh.startupMigrationProgress' && migration) {
+            if (migration.phase !== progress.phase) migrationPhaseStartedAt = Date.now();
+            if (migration.phase !== progress.phase || performance.now() - lastProgress >= 250) {
+              lastProgress = performance.now();
+              void publishStartup(progress).catch(startupPublicationFailed);
+            }
+            migration = progress;
+            return;
+          }
+        }
+        if (
+          value.type === 'hh.storageRestartReady' &&
+          'storageStartupOperationId' in value &&
+          isStorageStartupOperationId(value.storageStartupOperationId)
+        ) {
+          requestedStorageRestart = value.storageStartupOperationId;
+          return;
+        }
         if (
           value.type === 'hh.ready' &&
           'ready' in value &&
           worker.pid &&
           !stopping &&
-          !readiness
+          !readiness &&
+          !timedOut
         ) {
           const ready = value.ready as RuntimeReady;
           report({ kind: 'diagnostic_service', url: ready.url }, true);
-          readiness = launch.ready(ready, worker.pid).catch(() => {
-            log.error('desktop.ready_publication_failed');
-            worker.stdin?.end();
-          });
+          readiness = startupPublication
+            .then(() =>
+              !timedOut && !stopping && workerPid ? launch.ready(ready, workerPid) : undefined,
+            )
+            .then(() => {
+              clearTimeout(startupDeadline);
+              interruptStartup = undefined;
+            })
+            .catch(() => {
+              log.error('desktop.ready_publication_failed');
+              worker.stdin?.end();
+            });
           return;
         }
         if (
@@ -254,8 +429,15 @@ export async function superviseRuntime(options: {
               value.message.kind === 'diagnostic_service',
           );
       });
-      const [code, signal] = (await once(child, 'exit')) as [number | null, string | null];
-      await readiness;
+      const [code, signal] = (await once(child, 'exit').finally(() => {
+        clearTimeout(startupDeadline);
+        interruptStartup = undefined;
+      })) as [number | null, string | null];
+      // Do not launch recovery while a stalled publication could still overwrite its state.
+      const publications = Promise.allSettled([readiness, startupPublication]);
+      const settled = timedOut
+        ? await Promise.race([publications.then(() => true), delay(250, false)])
+        : (await publications, true);
       clearInterval(contextTimer);
       if (child.pid && process.platform !== 'win32') killGroup(child.pid);
       if (child.stderr && !child.stderr.readableEnded)
@@ -271,7 +453,7 @@ export async function superviseRuntime(options: {
           kind: 'runtime_stopped',
           id,
           pid: child.pid,
-          startedAt,
+          startedAt: startedAtText,
           endedAt: new Date().toISOString(),
           code,
           signal,
@@ -283,11 +465,23 @@ export async function superviseRuntime(options: {
       );
       child = undefined;
       if (stopping) return forced || restarting ? 0 : (code ?? 1);
+      if (timedOut) {
+        if (!settled || !operationId || process.platform === 'win32')
+          return storageStartupTimeoutExitCode;
+        recoveringStorageOperationId = operationId;
+        storageStartupOperationId = undefined;
+        launchStartedAt = Date.now();
+        enforceNormalDeadline = true;
+        expires = Date.now() + databaseWaitMs;
+        continue;
+      }
       if (promoting) {
         clearTimeout(deadline);
         if (signal || code !== 0) return code || 1;
         setup = false;
         promoting = false;
+        launchStartedAt = Date.now();
+        enforceNormalDeadline = true;
         log.info('desktop.setup_worker_exited');
         expires = Date.now() + databaseWaitMs;
         continue;
@@ -295,6 +489,11 @@ export async function superviseRuntime(options: {
       // The Windows owner must rebind the account pipe before publishing a new worker.
       if (process.platform === 'win32' && restarting) return code!;
       if (restarting) {
+        recoveringStorageOperationId = undefined;
+        launchStartedAt = Date.now();
+        enforceNormalDeadline = code === storageRestartExitCode;
+        storageStartupOperationId =
+          code === storageRestartExitCode ? requestedStorageRestart : undefined;
         if (code === configurationRestartExitCode) {
           // The new worker must use the saved repair path even if startup discovered another CLI.
           delete env.HH_DESKTOP_DETECTED_CODEX;

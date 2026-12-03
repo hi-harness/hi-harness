@@ -196,7 +196,9 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                     await CheckIdentity(identity, Current);
                     if (storageResult.TryGetProperty("restartRequired", out var restart) &&
                         restart.ValueKind == JsonValueKind.True)
-                        await runtime.ApplyStoragePrimary();
+                        await runtime.ApplyStoragePrimary(
+                            storageResult.TryGetProperty("storageStartupOperationId", out var operation)
+                                ? operation.GetString() : null);
                     result = storageResult.GetRawText();
                 }
                 catch (OperationCanceledException) { error = "identity_changed"; }

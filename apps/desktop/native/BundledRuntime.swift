@@ -23,6 +23,55 @@ struct RuntimeReady: Decodable {
     let canApplyCodex: Bool?; let workerPid: Int?
     let storageControlToken: String?
 }
+struct RuntimeStartupMigrationProgress: Decodable, Equatable {
+    enum Phase: String, Decodable { case schema, copy, check, verify }
+    let phase: Phase
+    let completed: Int?
+    let total: Int?
+}
+private struct RuntimeStartupState: Decodable {
+    let nonce: String
+    let hostPid: Int32
+    let attemptId: String
+    let startedAt: Int64
+    let workerPid: Int?
+    let storageStartupOperationId: String?
+    let recoveringStorageOperationId: String?
+    let migration: RuntimeStartupMigrationProgress?
+    let migrationPhaseStartedAt: Int64?
+}
+private struct PendingStoragePreparation {
+    let requestId = UUID()
+    let operationId: String
+    let previousAttempt: String?
+    let nonce: String
+}
+private struct StorageStartupClock {
+    private var phaseStartedAt: Int64?
+    private var started = ContinuousClock.now
+    private var previous: RuntimeStartupMigrationProgress?
+    private var previousElapsed = -1
+
+    mutating func update(_ state: RuntimeStartupState,
+                         display: (RuntimeStartupMigrationProgress?, Int) -> Void) {
+        let progress = state.migration
+        if phaseStartedAt != state.migrationPhaseStartedAt || previous?.phase != progress?.phase {
+            phaseStartedAt = state.migrationPhaseStartedAt
+            started = Self.instant(at: phaseStartedAt)
+        }
+        let elapsed = progress == nil ? 0 : Int(started.duration(to: .now).components.seconds)
+        if progress != previous || elapsed != previousElapsed && progress != nil {
+            display(progress, elapsed)
+        }
+        previous = progress
+        previousElapsed = elapsed
+    }
+
+    static func instant(at milliseconds: Int64?) -> ContinuousClock.Instant {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        return .now - .milliseconds(max(0, now - (milliseconds ?? now)))
+    }
+}
 struct RuntimeCodexStatus: Decodable {
     let runningPath: String
     let pendingPath: String?
@@ -58,6 +107,10 @@ enum InstalledError: LocalizedError {
     var onUnexpectedExit: (() -> Void)?
     var onCodexCliApplied: ((CodexEnvironmentIssue?) -> Void)?
     var onCodexCliProgress: ((CodexCliProgress?) -> Void)?
+    var onStorageStartupProgress: ((RuntimeStartupMigrationProgress?, Int) -> Void)?
+    private var storageStartupObserver: Task<Void, Never>?
+    private var pendingStoragePreparation: PendingStoragePreparation?
+    private var stopGeneration = 0
     private(set) var codexCliProgress: CodexCliProgress? { didSet { onCodexCliProgress?(codexCliProgress) } }
     private var codexActivation: Task<Void, Never>?
     private var launchNonce: String?
@@ -83,6 +136,67 @@ enum InstalledError: LocalizedError {
               let state = try? JSONDecoder().decode(RuntimeReady.self, from: data),
               state.nonce == launchNonce else { return nil }
         return state
+    }
+    private func startupState(host: Process, nonce: String) -> RuntimeStartupState? {
+        guard let data = try? Data(contentsOf: directory.appendingPathComponent("desktop-startup.json")),
+              let state = try? JSONDecoder().decode(RuntimeStartupState.self, from: data),
+              state.nonce == nonce, state.hostPid == host.processIdentifier else { return nil }
+        return state
+    }
+    private func abortStartup(attemptId: String) async {
+        guard var data = try? JSONEncoder().encode(["kind": "abort_startup", "attemptId": attemptId]) else { return }
+        data.append(10)
+        try? await writeCommand(data)
+    }
+    private func observeStorageRestart(previousAttempt: String?, operationId: String?, nonce: String) {
+        storageStartupObserver?.cancel()
+        storageStartupObserver = Task { [weak self] in
+            guard let self, let host = child else { return }
+            var progress = StorageStartupClock()
+            var attemptId: String?
+            var started = ContinuousClock.now
+            var limit = 90
+            var aborted = false
+            var recovering = false
+            defer { if !Task.isCancelled { self.onStorageStartupProgress?(nil, 0) } }
+            while !Task.isCancelled && host.isRunning {
+                if let state = startupState(host: host, nonce: nonce), state.attemptId != previousAttempt {
+                    let isRecovery = operationId != nil && state.recoveringStorageOperationId == operationId
+                    let matches = operationId == nil || state.storageStartupOperationId == operationId || isRecovery
+                    if matches {
+                        if state.workerPid != nil, let pending = pendingStoragePreparation,
+                           pending.operationId == operationId, pending.previousAttempt == previousAttempt {
+                            pendingStoragePreparation = nil
+                        }
+                        if let pid = state.workerPid, runningRuntime()?.workerPid == pid { return }
+                        if attemptId != state.attemptId {
+                            if recovering && !isRecovery { return }
+                            attemptId = state.attemptId
+                            started = StorageStartupClock.instant(at: state.startedAt)
+                            limit = 90
+                            aborted = false
+                            recovering = isRecovery
+                        }
+                        if !aborted {
+                            if state.migration != nil { limit = 600 }
+                            progress.update(state) { self.onStorageStartupProgress?($0, $1) }
+                        }
+                    }
+                }
+                if ContinuousClock.now >= started + .seconds(limit) {
+                    guard let attemptId, !aborted else { return }
+                    await abortStartup(attemptId: attemptId)
+                    if recovering || operationId == nil { return }
+                    // The host can make one bounded attempt to reopen the published layout.
+                    aborted = true
+                    started = .now
+                    limit = 90
+                    onStorageStartupProgress?(nil, 0)
+                }
+                do { try await Task.sleep(for: .milliseconds(250)) }
+                catch { return }
+            }
+        }
     }
     func ownsManagementTarget(_ config: CollectorConfig) -> Bool {
         guard let current = runningRuntime()?.config, current.url == config.url, current.token == config.token,
@@ -111,7 +225,26 @@ enum InstalledError: LocalizedError {
                 throw BridgeError(code: "invalid_response")
             }
             if result["restartRequired"] as? Bool == true {
-                try await writeCommand(Data("{\"kind\":\"apply_storage_primary\"}\n".utf8))
+                var message = ["kind": "apply_storage_primary"]
+                let operationId = result["storageStartupOperationId"] as? String
+                if let operationId {
+                    message["storageStartupOperationId"] = operationId
+                }
+                let previous = child.flatMap { startupState(host: $0, nonce: running.nonce)?.attemptId }
+                let pending = operationId.map {
+                    PendingStoragePreparation(operationId: $0, previousAttempt: previous, nonce: running.nonce)
+                }
+                var data = try JSONEncoder().encode(message)
+                data.append(10)
+                if let pending { pendingStoragePreparation = pending }
+                do { try await writeCommand(data) }
+                catch {
+                    if pendingStoragePreparation?.requestId == pending?.requestId {
+                        pendingStoragePreparation = nil
+                    }
+                    throw error
+                }
+                observeStorageRestart(previousAttempt: previous, operationId: operationId, nonce: running.nonce)
             }
             return result
         case 400: throw BridgeError(code: "invalid_request")
@@ -338,21 +471,42 @@ enum InstalledError: LocalizedError {
         let nonce = UUID().uuidString
         let process = Process(); process.executableURL = resources.appendingPathComponent("bin/node")
         process.arguments = [resources.appendingPathComponent("app/dist/desktop.js").path, setup ? "serve-setup" : "serve", directory.path, resources.path, nonce] + (port.map { [$0] } ?? [])
-        process.environment = environment; process.currentDirectoryURL = directory
+        process.currentDirectoryURL = directory
         let log: RuntimeLog
         do { log = try await Task.detached { [directory] in try RuntimeLog(directory: directory) }.value }
         catch { throw InstalledError.message(DesktopLanguage.text("无法打开 Runtime 日志。", "Could not open the runtime log."), reason: "runtime_log_unwritable") }
+        if stopping {
+            await log.finish()
+            throw CancellationError()
+        }
         runtimeLog = log
         let lifetime = Pipe()
         process.standardOutput = log.output; process.standardError = log.output; process.standardInput = lifetime
-        process.terminationHandler = { [weak self] _ in Task { @MainActor [weak self] in
-            guard let self, !self.stopping, self.ready else { return }
-            self.onUnexpectedExit?()
+        process.terminationHandler = { [weak self] exited in Task { @MainActor [weak self] in
+            await self?.handleUnexpectedExit(exited)
         } }
         lifetimePipe = lifetime
         do {
+            let started = ContinuousClock.now
+            var launchEnvironment = environment
+            launchEnvironment["HH_DESKTOP_START_STARTED_AT"] = String(Int64(Date().timeIntervalSince1970 * 1000))
+            process.environment = launchEnvironment
             try process.run(); child = process
-            for _ in 0..<360 {
+            var progress = StorageStartupClock()
+            var extended = false
+            defer { if extended { onStorageStartupProgress?(nil, 0) } }
+            while true {
+                let state = startupState(host: process, nonce: nonce)
+                if let state, state.migration != nil {
+                    extended = true
+                    progress.update(state) { self.onStorageStartupProgress?($0, $1) }
+                }
+                let limit = extended ? 600 : 90
+                if ContinuousClock.now >= started + .seconds(limit) ||
+                   (!process.isRunning && process.terminationStatus == 79) {
+                    if process.isRunning, let state { await abortStartup(attemptId: state.attemptId) }
+                    throw InstalledError.message(DesktopLanguage.text("Runtime Service 启动超过 \(limit) 秒，请打开运行日志查看原因。", "The runtime service took longer than \(limit) seconds to start. Open the runtime log for details."), reason: "runtime_ready_timeout")
+                }
                 guard process.isRunning else {
                     if process.terminationStatus == 75 {
                         throw InstalledError.message(DesktopLanguage.text("hi harness 数据仍被另一个运行中的实例占用，请先退出该实例再重试。账号和历史数据已保留。", "Another hi harness instance is using this data. Quit it and try again. Your accounts and history are still saved."), reason: "runtime_storage_busy")
@@ -362,7 +516,7 @@ enum InstalledError: LocalizedError {
                 let file = directory.appendingPathComponent("desktop-ready.json")
                 if FileManager.default.fileExists(atPath: file.path) {
                     let ready = try JSONDecoder().decode(RuntimeReady.self, from: Data(contentsOf: file))
-                    if ready.nonce == nonce {
+                    if ready.nonce == nonce, let state, ready.workerPid == state.workerPid {
                         try CollectorApp.validate(ready.config)
                         port = URL(string: ready.config.url)?.port.map(String.init)
                         warnings = ready.warnings ?? []
@@ -375,8 +529,35 @@ enum InstalledError: LocalizedError {
                 }
                 try await Task.sleep(nanoseconds: 250_000_000)
             }
-            throw InstalledError.message(DesktopLanguage.text("Runtime Service 启动超过 90 秒，请打开运行日志查看原因。", "The runtime service took longer than 90 seconds to start. Open the runtime log for details."), reason: "runtime_ready_timeout")
         } catch { try await stop(); throw error }
+    }
+    private func handleUnexpectedExit(_ exited: Process) async {
+        guard child === exited, !stopping, ready else { return }
+        guard exited.terminationStatus == 79, let pending = pendingStoragePreparation,
+              pending.nonce == launchNonce else {
+            pendingStoragePreparation = nil
+            onUnexpectedExit?()
+            return
+        }
+        pendingStoragePreparation = nil
+        let state = startupState(host: exited, nonce: pending.nonce)
+        let preparationTimedOut = state == nil || state?.attemptId == pending.previousAttempt ||
+            (state?.storageStartupOperationId == pending.operationId && state?.workerPid == nil)
+        guard preparationTimedOut else { onUnexpectedExit?(); return }
+
+        // Preparation timed out before a replacement worker was launched. Recover the
+        // published layout only after the old host and its pending preparation have exited.
+        onStorageStartupProgress?(nil, 0)
+        let recoveryStopGeneration = stopGeneration + 1
+        do {
+            try await stop()
+            guard stopGeneration == recoveryStopGeneration else { return }
+            _ = try await start()
+        } catch is CancellationError {
+            return
+        } catch {
+            onUnexpectedExit?()
+        }
     }
     private let commandQueue = DispatchQueue(label: "hh.runtime.commands", qos: .utility)
     /// 凭据只经原生私有管道交给采集进程，登出也按相同顺序撤销。
@@ -418,8 +599,11 @@ enum InstalledError: LocalizedError {
         }
     }
     func stop() async throws {
+        stopGeneration += 1
         cancelLogin(); stopping = true; ready = false
         codexActivation?.cancel(); codexActivation = nil; launchNonce = nil
+        pendingStoragePreparation = nil
+        storageStartupObserver?.cancel(); storageStartupObserver = nil
         // Ask only the owned Node host to stop. Process.terminate() can also signal
         // its Codex descendants before Runtime has finished closing their sessions.
         let writer = lifetimePipe?.fileHandleForWriting

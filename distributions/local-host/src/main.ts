@@ -3,7 +3,11 @@ import { z } from 'zod';
 import { createRuntimeSecretStore } from '@hh/credentials';
 import { readLocalConfigText } from '@hh/fs';
 import { configureLogging, createLogger } from '@hh/observability';
-import { databaseBusyExitCode } from '@hh/runtime-service/launch-control';
+import {
+  databaseBusyExitCode,
+  isStorageStartupOperationId,
+  storageStartupTimeoutExitCode,
+} from '@hh/runtime-service/launch-control';
 import {
   prepareDesktop,
   saveCodexIsolation,
@@ -12,7 +16,7 @@ import {
 } from './settings.js';
 import { writeDesktopBundle } from './bundle.js';
 import { superviseRuntime } from './supervisor.js';
-import { prepareLocalLaunch } from './launch.js';
+import { prepareLocalLaunch, publishLocalStartup } from './launch.js';
 import { codexArchiveIds, hideOldCodexThreads, restoreOldCodexThreads } from './codex-archive.js';
 configureLogging({
   sink: (line) => {
@@ -81,14 +85,31 @@ async function main(
   if (command === 'serve' || command === 'serve-setup') {
     if (!nonce || !/^[a-zA-Z0-9-]{1,100}$/.test(nonce)) throw new Error('desktop_nonce_required');
     startupPhase('launch_configuration');
-    process.exitCode = await superviseRuntime({
+    const operationId =
+      process.platform === 'win32' ? process.env['HH_STORAGE_STARTUP_OPERATION_ID'] : undefined;
+    const startedAt = Number(process.env['HH_DESKTOP_START_STARTED_AT']);
+    delete process.env['HH_STORAGE_STARTUP_OPERATION_ID'];
+    delete process.env['HH_DESKTOP_START_STARTED_AT'];
+    const exitCode = await superviseRuntime({
       directory,
       resources,
       setup: command === 'serve-setup',
+      ...(command === 'serve' && isStorageStartupOperationId(operationId)
+        ? { storageStartupOperationId: operationId }
+        : {}),
+      ...(Number.isSafeInteger(startedAt) && startedAt > 0 && startedAt <= Date.now()
+        ? { startedAt }
+        : {}),
       monitoringWorker,
       entry: join(dirname(process.argv[1]!), 'runtime.js'),
       prepare: (setup) => prepareLocalLaunch(directory, resources, nonce, setup, port),
+      publishStartup: (state) => publishLocalStartup(directory, nonce, state),
     });
+    if (exitCode === storageStartupTimeoutExitCode) {
+      await new Promise<void>((resolve) => process.stderr.write('', () => resolve()));
+      process.exit(exitCode);
+    }
+    process.exitCode = exitCode;
     return;
   }
   async function selectedCodexPath() {

@@ -17,6 +17,8 @@ using Microsoft.Win32.SafeHandles;
 
 namespace HH.Desktop.Windows;
 
+internal sealed record RuntimeStorageMigrationProgress(string Phase, long? Completed, long? Total, long? PhaseStartedAt);
+
 internal sealed partial class InstalledRuntime : IDisposable
 {
     internal static readonly Uri Origin = new("https://hh-desktop.invalid/");
@@ -39,6 +41,7 @@ internal sealed partial class InstalledRuntime : IDisposable
     internal event Action? CodexReady;
     internal event Action? EmbeddingReady;
     internal event Action? StoragePrimaryReady;
+    internal event Action<RuntimeStorageMigrationProgress?>? StorageStartupProgress;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
@@ -171,6 +174,10 @@ internal sealed partial class InstalledRuntime : IDisposable
             : new[] { Path.Combine(Resources, "client-entry.mjs"), Data, pipe, descriptor, descriptorHash! };
         foreach (var arg in entryArgs)
             start.ArgumentList.Add(arg);
+        var startup = Stopwatch.StartNew();
+        if (OwnsLocalRuntime)
+            start.Environment["HH_DESKTOP_START_STARTED_AT"] =
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
         service = Process.Start(start) ?? throw new IOException("runtime_start_failed");
         service.ErrorDataReceived += (_, entry) => { if (entry.Data != null) Log.Write(entry.Data); };
         service.BeginErrorReadLine();
@@ -179,7 +186,16 @@ internal sealed partial class InstalledRuntime : IDisposable
         await service.StandardInput.BaseStream.WriteAsync(new byte[] { 1 });
         await service.StandardInput.BaseStream.FlushAsync();
         Log.Event("runtime.waiting_for_ready");
-        var ready = await service.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(110));
+        var startupLimit = TimeSpan.FromSeconds(110);
+        string? ready;
+        do
+        {
+            var remaining = startupLimit - startup.Elapsed;
+            if (remaining <= TimeSpan.Zero) throw new TimeoutException("runtime_not_ready");
+            ready = await service.StandardOutput.ReadLineAsync().WaitAsync(remaining);
+            if (!PublishStorageStartupProgress(ready)) break;
+            startupLimit = TimeSpan.FromSeconds(600);
+        } while (true);
         if (ready == null || !Regex.IsMatch(ready, @"\Aready [a-f0-9]{64}\z"))
         {
             Log.Event("runtime.invalid_ready_response");
@@ -192,6 +208,7 @@ internal sealed partial class InstalledRuntime : IDisposable
             PairedConnection = windows.TryGetProperty("connectionId", out var id) ? id.GetString() : "windows-local";
         }
         Log.Event("runtime.ready");
+        StorageStartupProgress?.Invoke(null);
         if (descriptor != null) {
             var preferences = PrivateStorage.PrepareWorkspace("desktop-connections", installed: true);
             File.WriteAllText(Path.Combine(preferences, "last-connection"), descriptor);
@@ -207,7 +224,34 @@ internal sealed partial class InstalledRuntime : IDisposable
 
     internal Task ApplyCodex() => SendWorkerCommand("{\"kind\":\"apply_codex_account\"}");
     internal Task ApplyEmbedding() => !OwnsLocalRuntime ? Task.FromException(new InvalidOperationException("unavailable")) : SendWorkerCommand("{\"kind\":\"apply_embedding_settings\"}");
-    internal Task ApplyStoragePrimary() => !OwnsLocalRuntime ? Task.FromException(new InvalidOperationException("unavailable")) : SendWorkerCommand("{\"kind\":\"apply_storage_primary\"}");
+    internal Task ApplyStoragePrimary(string? operationId) => !OwnsLocalRuntime
+        ? Task.FromException(new InvalidOperationException("unavailable"))
+        : SendWorkerCommand(operationId == null
+            ? "{\"kind\":\"apply_storage_primary\"}"
+            : JsonSerializer.Serialize(new { kind = "apply_storage_primary", storageStartupOperationId = operationId }));
+
+    private bool PublishStorageStartupProgress(string? line)
+    {
+        const string prefix = "startup-migration ";
+        if (!OwnsLocalRuntime || line == null || !line.StartsWith(prefix, StringComparison.Ordinal) || line.Length > 1024)
+            return false;
+        try {
+            using var state = JsonDocument.Parse(line[prefix.Length..]);
+            var value = state.RootElement;
+            var phase = value.GetProperty("phase").GetString();
+            if (phase is not ("schema" or "copy" or "check" or "verify"))
+                return false;
+            long? Number(string key) => value.TryGetProperty(key, out var item) && item.TryGetInt64(out var number)
+                ? number : null;
+            var completed = Number("completed");
+            var total = Number("total");
+            if (completed < 0 || total <= 0 || completed > total) return false;
+            StorageStartupProgress?.Invoke(new(phase, completed, total, Number("phaseStartedAt")));
+            return true;
+        } catch (Exception error) when (error is JsonException or InvalidOperationException or System.Collections.Generic.KeyNotFoundException) {
+            return false;
+        }
+    }
     private Task SendWorkerCommand(string command)
     {
         lock (inputLock) {
@@ -226,8 +270,14 @@ internal sealed partial class InstalledRuntime : IDisposable
         {
             while (await service!.StandardOutput.ReadLineAsync() is { } line)
             {
+                if (PublishStorageStartupProgress(line)) continue;
+                if (line == "startup-migration-reset") { StorageStartupProgress?.Invoke(null); continue; }
                 if (line == "embedding-ready " + serviceId) { EmbeddingReady?.Invoke(); continue; }
-                if (line == "storage-ready " + serviceId) { StoragePrimaryReady?.Invoke(); continue; }
+                if (line == "storage-ready " + serviceId) {
+                    StorageStartupProgress?.Invoke(null);
+                    StoragePrimaryReady?.Invoke();
+                    continue;
+                }
                 if (line != "codex-ready " + serviceId) continue;
                 Log.Event("runtime.codex_ready");
                 CodexReady?.Invoke();
@@ -237,6 +287,7 @@ internal sealed partial class InstalledRuntime : IDisposable
         {
             Log.Event($"runtime.codex_status_stream_closed {error.GetType().Name}");
         }
+        finally { StorageStartupProgress?.Invoke(null); }
     }
 
     internal event Action<bool>? ScopeChanged;

@@ -16,12 +16,73 @@ import {
   configurationRestartExitCode,
   embeddingRestartExitCode,
   databaseBusyExitCode,
+  isStorageStartupOperationId,
   storageRestartExitCode,
   type RuntimeLaunchInput,
   type RuntimeReady,
+  type RuntimeStartupMigrationProgress,
 } from './launch/control.js';
 
 const log = createLogger('runtime-service');
+
+function sendHostMessage(message: Record<string, unknown>): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (!process.send || !process.connected) {
+      reject(new Error('runtime_supervisor_ipc_required'));
+      return;
+    }
+    process.send(message, (error) => (error ? reject(error) : resolve()));
+  });
+}
+
+function createStartupMigrationReporter() {
+  let started: Promise<void> | undefined;
+  let deadline = Infinity;
+  let deadlineAt = Infinity;
+  return {
+    async reportStartupMigration(progress: RuntimeStartupMigrationProgress) {
+      if (started) {
+        await started;
+        await sendHostMessage({ type: 'hh.startupMigrationProgress', progress });
+        return;
+      }
+      const controller = new AbortController();
+      const onDisconnect = () => controller.abort();
+      const acknowledged = (async () => {
+        for (;;) {
+          const [message] = await once(process, 'message', { signal: controller.signal });
+          if (message?.type === 'hh.startupMigrationAcknowledged') {
+            if (
+              !Number.isSafeInteger(message.deadlineAt) ||
+              !Number.isFinite(message.remainingMs) ||
+              message.remainingMs <= 0
+            )
+              throw new Error('storage_creation_interrupted');
+            deadlineAt = message.deadlineAt;
+            deadline = performance.now() + Math.min(message.remainingMs, deadlineAt - Date.now());
+            return;
+          }
+        }
+      })();
+      process.once('disconnect', onDisconnect);
+      started = Promise.all([
+        acknowledged,
+        sendHostMessage({ type: 'hh.startupMigrationStarted', progress }),
+      ])
+        .then(() => undefined)
+        .finally(() => {
+          process.off('disconnect', onDisconnect);
+          controller.abort();
+        });
+      await started;
+    },
+    assertStartupMigrationCurrent() {
+      if (Date.now() >= deadlineAt || performance.now() >= deadline)
+        throw new Error('storage_creation_interrupted');
+    },
+  };
+}
+
 async function main(
   dependencies: RuntimeServiceDependencies,
   accountEmbedding?: Parameters<typeof runtimeMemoryConfiguration>[2],
@@ -123,10 +184,20 @@ async function main(
   const env = launch?.env ?? process.env;
   const { file, directory } = launch ?? (await readConfigurationFile(env));
   const resources = launch?.resources ?? resolve(dirname(process.argv[1]!), '../..');
-  async function restartWhenIdle(code: number) {
+  async function restartWhenIdle(code: number, storageStartupOperationId?: string) {
     if (!service || restartPending) return;
     restartPending = true;
     try {
+      if (storageStartupOperationId) {
+        await sendHostMessage({ type: 'hh.storageRestartReady', storageStartupOperationId });
+        if (!stopping) {
+          // An active run may need user input. Stop admission, then let normal shutdown drain
+          // transactions and interrupt live execution without waiting behind a closed Gateway.
+          service.beginStorageRestart?.();
+          await shutdown(code);
+        }
+        return;
+      }
       while (!stopping) {
         if (await (service.tryPauseForRestart?.() ?? true)) {
           if (!stopping) await shutdown(code);
@@ -200,6 +271,12 @@ async function main(
       connectManagedHarness: harnesses.connect,
       ...dependencies,
       ...(storageControlToken ? { storageControlToken } : {}),
+      ...(launch?.storageStartupOperationId
+        ? { storageStartupOperationId: launch.storageStartupOperationId }
+        : {}),
+      ...(supervised && !dependencies.reportStartupMigration
+        ? createStartupMigrationReporter()
+        : {}),
       ...(monitoring ? { monitoring } : {}),
       ...(launch?.diagnostics
         ? { diagnostics: { ...dependencies.diagnostics, ...launch.diagnostics } }
@@ -235,7 +312,12 @@ async function main(
           return;
         }
         if (message.type === 'hh.applyStoragePrimary' && storageControlToken) {
-          void restartWhenIdle(storageRestartExitCode).catch(() =>
+          const operationId =
+            'storageStartupOperationId' in message &&
+            isStorageStartupOperationId(message.storageStartupOperationId)
+              ? message.storageStartupOperationId
+              : undefined;
+          void restartWhenIdle(storageRestartExitCode, operationId).catch(() =>
             log.warn('runtime.storage_restart_failed'),
           );
           return;

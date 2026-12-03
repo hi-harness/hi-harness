@@ -20,6 +20,7 @@ import type {
   PluginStaticConfiguration,
 } from '@hh/plugin-sdk';
 import type { StorageService } from '@hh/storage';
+import type { RuntimeStartupMigrationProgress } from './launch/control.js';
 
 export interface RuntimeServiceHandle {
   url: string;
@@ -29,6 +30,8 @@ export interface RuntimeServiceHandle {
   >;
   /** Trusted desktop host only. Returns true after pausing dispatch for a planned restart. */
   tryPauseForRestart?(): Promise<boolean>;
+  /** Stop new Gateway requests and dispatch ahead of graceful storage restart. */
+  beginStorageRestart?(): void;
   stop(): Promise<void>;
   /** Trusted, in-process desktop host control. Never exposed through the gateway. */
   localRuntimes?: {
@@ -43,6 +46,12 @@ export interface ExecutionFactoryInput {
 export interface RuntimeServiceDependencies {
   /** Installed local host capability, delivered privately at launch. */
   storageControlToken?: string;
+  /** Operation selected for this worker by its owning host. */
+  storageStartupOperationId?: string;
+  /** The first call waits for the host to publish migration state. */
+  reportStartupMigration?(progress: RuntimeStartupMigrationProgress): Promise<void>;
+  /** Check the owning host's acknowledged startup deadline before publishing. */
+  assertStartupMigrationCurrent?(): void;
   harnessInstallations?: ReturnType<
     typeof import('./install/harness-tools.js').createHarnessInstallations
   >;

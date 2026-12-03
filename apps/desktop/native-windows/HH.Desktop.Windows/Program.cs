@@ -134,18 +134,30 @@ internal sealed class DesktopWindow : Window
     }
     private Window? startupPet;
     private DispatcherTimer? startupAnimation;
+    private System.Windows.Controls.TextBlock? startupText;
+    private System.Windows.Controls.ProgressBar? startupProgress;
+    private DispatcherTimer? startupElapsedTimer;
+    private RuntimeStorageMigrationProgress? displayedStorageProgress;
+    private System.Diagnostics.Stopwatch? startupPhaseClock;
+    private long startupPhaseElapsed;
 
     private void ShowStartupPet()
     {
         var image = new System.Windows.Controls.Image { Source = Icon, Width = 164, Height = 164 };
         var content = new System.Windows.Controls.StackPanel();
         content.Children.Add(image);
+        startupText = new System.Windows.Controls.TextBlock { Text = PetText("startup.loading"),
+            Foreground = System.Windows.Media.Brushes.White, FontSize = 13, TextWrapping = TextWrapping.Wrap };
+        startupProgress = new System.Windows.Controls.ProgressBar { Height = 4, Margin = new Thickness(0, 6, 0, 0),
+            Visibility = Visibility.Collapsed, Maximum = 1 };
+        var status = new System.Windows.Controls.StackPanel();
+        status.Children.Add(startupText);
+        status.Children.Add(startupProgress);
         content.Children.Add(new System.Windows.Controls.Border {
             Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(210, 35, 42, 52)),
             CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 4, 12, 4),
             HorizontalAlignment = HorizontalAlignment.Center,
-            Child = new System.Windows.Controls.TextBlock { Text = PetText("startup.loading"),
-                Foreground = System.Windows.Media.Brushes.White, FontSize = 13, TextWrapping = TextWrapping.Wrap }
+            Child = status
         });
         startupPet = new Window {
             Width = 184, SizeToContent = SizeToContent.Height, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
@@ -177,8 +189,11 @@ internal sealed class DesktopWindow : Window
     {
         startupAnimation?.Stop();
         startupAnimation = null;
+        StopStorageStartupElapsedTimer();
         startupPet?.Close();
         startupPet = null;
+        startupText = null;
+        startupProgress = null;
     }
     private readonly Uri entry;
     private readonly InstalledRuntime? runtime;
@@ -254,6 +269,7 @@ internal sealed class DesktopWindow : Window
             runtime.CodexReady += NotifyCodexReady;
             runtime.EmbeddingReady += NotifyEmbeddingReady;
             runtime.StoragePrimaryReady += NotifyStoragePrimaryReady;
+            runtime.StorageStartupProgress += NotifyStorageStartupProgress;
         } else if (runtime == null) {
             devHttp = new(new SocketsHttpHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false });
             if (devTools is [var node, var hostEntry])
@@ -654,6 +670,70 @@ internal sealed class DesktopWindow : Window
         if (!closed) PetCore?.PostWebMessageAsJson("{\"storagePrimaryReady\":true}");
     }
 
+    private void NotifyStorageStartupProgress(RuntimeStorageMigrationProgress? progress)
+    {
+        Dispatcher.BeginInvoke(() => {
+            if (closed) return;
+            if (progress == null) {
+                StopStorageStartupElapsedTimer();
+                if (!starting) CloseStartupPet();
+                else if (startupText != null && startupProgress != null) {
+                    startupText.Text = PetText("startup.loading");
+                    startupProgress.Visibility = Visibility.Collapsed;
+                }
+                return;
+            }
+            if (startupPet == null) ShowStartupPet();
+            if (progress.Phase != displayedStorageProgress?.Phase || progress.PhaseStartedAt != displayedStorageProgress?.PhaseStartedAt) {
+                var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                startupPhaseElapsed = Math.Max(0, now - (progress.PhaseStartedAt ?? now));
+                startupPhaseClock = System.Diagnostics.Stopwatch.StartNew();
+            }
+            displayedStorageProgress = progress;
+            PaintStorageStartupProgress();
+            if (startupElapsedTimer == null) {
+                startupElapsedTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+                startupElapsedTimer.Tick += (_, _) => PaintStorageStartupProgress();
+                startupElapsedTimer.Start();
+            }
+        });
+    }
+
+    private void PaintStorageStartupProgress()
+    {
+        if (displayedStorageProgress is not { } progress || startupText == null || startupProgress == null)
+            return;
+        var english = runtime?.Language == "en";
+        var label = (english, progress.Phase) switch {
+            (true, "schema") => "Upgrading storage schema…",
+            (true, "check") => "Checking storage…",
+            (true, "verify") => "Verifying storage data…",
+            (true, _) => "Copying storage…",
+            (false, "schema") => "正在升级存储结构…",
+            (false, "check") => "正在检查存储…",
+            (false, "verify") => "正在核对存储数据…",
+            _ => "正在复制存储…",
+        };
+        startupProgress.Visibility = Visibility.Visible;
+        startupProgress.IsIndeterminate = progress.Completed == null || progress.Total == null;
+        if (progress.Completed is long completed && progress.Total is long total) {
+            startupText.Text = $"{label} {completed}/{total}";
+            startupProgress.Value = (double)completed / total;
+        } else {
+            var elapsed = (startupPhaseElapsed + (startupPhaseClock?.ElapsedMilliseconds ?? 0)) / 1000;
+            var count = progress.Completed is long actual ? $" {actual}" : "";
+            startupText.Text = english ? $"{label}{count} · {elapsed}s" : $"{label}{count} · {elapsed} 秒";
+        }
+    }
+
+    private void StopStorageStartupElapsedTimer()
+    {
+        startupElapsedTimer?.Stop();
+        startupElapsedTimer = null;
+        displayedStorageProgress = null;
+        startupPhaseClock = null;
+    }
+
     private void NotifyCodexReady()
     {
         if (!closed) PetCore?.PostWebMessageAsJson("{\"codexReady\":true}");
@@ -712,6 +792,7 @@ internal sealed class DesktopWindow : Window
             runtime.CodexReady -= NotifyCodexReady;
             runtime.EmbeddingReady -= NotifyEmbeddingReady;
             runtime.StoragePrimaryReady -= NotifyStoragePrimaryReady;
+            runtime.StorageStartupProgress -= NotifyStorageStartupProgress;
         }
         Codex?.Dispose();
         devHttp?.Dispose();

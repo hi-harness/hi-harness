@@ -308,6 +308,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     private var startupStatus: NSTextField?
     private var startupProgress: NSProgressIndicator?
     private var startupYieldedFocus = false
+    private var storageStartupPanelShown = false
     init(resources: URL, directory: URL) { runtime = BundledRuntime(resources: resources, directory: directory); updates = DesktopUpdates(resources: resources, directory: directory); super.init() }
     func launch() {
         NSApplication.shared.delegate = self
@@ -330,6 +331,9 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     private func startWithLoading() {
         showStartupPanel()
         runtime.onCodexCliProgress = { [weak self] progress in self?.updateStartupCodexProgress(progress) }
+        runtime.onStorageStartupProgress = { [weak self] progress, elapsed in
+            self?.updateStorageStartupProgress(progress, elapsed: elapsed)
+        }
         Task { [weak self] in
             guard let self else { return }
             do {
@@ -481,6 +485,32 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         }
         panel.contentView?.layoutSubtreeIfNeeded()
         panel.displayIfNeeded()
+    }
+    private func updateStorageStartupProgress(_ progress: RuntimeStartupMigrationProgress?, elapsed: Int) {
+        guard let progress else {
+            if storageStartupPanelShown { dismissStartupPanel() }
+            else { updateStartupStatus(DesktopLanguage.startupTitle) }
+            storageStartupPanelShown = false
+            return
+        }
+        if startupPanel == nil {
+            showStartupPanel()
+            storageStartupPanelShown = true
+        }
+        let text: String
+        switch progress.phase {
+        case .schema: text = DesktopLanguage.text("正在升级存储结构…", "Upgrading storage schema…")
+        case .copy: text = DesktopLanguage.text("正在复制存储…", "Copying storage…")
+        case .check: text = DesktopLanguage.text("正在检查存储…", "Checking storage…")
+        case .verify: text = DesktopLanguage.text("正在核对存储数据…", "Verifying storage data…")
+        }
+        if let completed = progress.completed, let total = progress.total, total > 0 {
+            updateStartupStatus("\(text) \(completed)/\(total)", progress: .fraction(min(1, Double(completed) / Double(total))))
+        } else {
+            let time = DesktopLanguage.text("\(elapsed) 秒", "\(elapsed)s")
+            let count = progress.completed.map { " \($0)" } ?? ""
+            updateStartupStatus("\(text)\(count) · \(time)", progress: .indeterminate)
+        }
     }
     private func configureStartupAnimation(_ icon: NSImageView) {
         let cachedFile = StartupPetAnimation.cacheURL(collector: runtime.directory.appendingPathComponent("collector"))
