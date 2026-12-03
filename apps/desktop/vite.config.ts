@@ -16,23 +16,29 @@ const { hhDesktopPresentation: desktopPresentation, hhDesktopMessages } = JSON.p
 
 // 工作台整页预览复用浏览器开发传输；凭据仍只由本机服务端持有。
 const workbenchData = process.env['HH_UI_SOURCE_ROOT'] && process.env['HH_DATA_DIR'];
-const workbenchMarker = workbenchData ? resolve(workbenchData, 'ui-workbench-preview.json') : undefined;
-const workbenchOptions = workbenchMarker && existsSync(workbenchMarker)
-  ? JSON.parse(readFileSync(workbenchMarker, 'utf8')) as { connectionFile?: string }
+const workbenchMarker = workbenchData
+  ? resolve(workbenchData, 'ui-workbench-preview.json')
   : undefined;
-const workbenchConnectionFile = process.env['HH_UI_PREVIEW_CONNECTION_FILE'] ??
+const workbenchOptions =
+  workbenchMarker && existsSync(workbenchMarker)
+    ? (JSON.parse(readFileSync(workbenchMarker, 'utf8')) as { connectionFile?: string })
+    : undefined;
+const workbenchConnectionFile =
+  process.env['HH_UI_PREVIEW_CONNECTION_FILE'] ??
   (workbenchData && typeof workbenchOptions?.connectionFile === 'string'
     ? resolve(workbenchData, workbenchOptions.connectionFile)
     : undefined);
 // 普通 native 开发保持 Swift 传输；仅工作台源码联调启用同源页面预览。
 const configuredFile =
-  workbenchConnectionFile ?? (process.env['HH_DESKTOP_NATIVE_DEV'] === '1'
+  workbenchConnectionFile ??
+  (process.env['HH_DESKTOP_NATIVE_DEV'] === '1'
     ? undefined
     : (process.env['HH_DESKTOP_CONNECTION_FILE'] ?? process.env['HH_RUNTIME_CONNECTION_FILE']));
 const file = configuredFile ? resolve(configuredFile) : undefined;
-const connection = file && (!workbenchConnectionFile || existsSync(file))
-  ? (JSON.parse(readFileSync(file, 'utf8')) as { url: string; token: string; agentId?: string })
-  : undefined;
+const connection =
+  file && (!workbenchConnectionFile || existsSync(file))
+    ? (JSON.parse(readFileSync(file, 'utf8')) as { url: string; token: string; agentId?: string })
+    : undefined;
 if (connection) {
   const url = new URL(connection.url);
   if (
@@ -114,14 +120,10 @@ export default defineConfig({
         });
       },
     },
-    ...(connection
-      ? [
-          syncProxy!,
-          accounts!.plugin(() => syncProxy!.closeConnections()),
-        ]
-      : []),
+    ...(connection ? [syncProxy!, accounts!.plugin(() => syncProxy!.closeConnections())] : []),
     ...(file && (connection || workbenchConnectionFile)
-      ? [{
+      ? [
+          {
             name: 'hh-desktop-identity',
             configureServer(server) {
               server.watcher.add(file!);
@@ -137,7 +139,8 @@ export default defineConfig({
               server.watcher.on('unlink', restart);
               server.watcher.on('add', restart);
             },
-          }]
+          },
+        ]
       : []),
   ],
   base: './',

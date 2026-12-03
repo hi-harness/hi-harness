@@ -12,7 +12,11 @@ export function SettingsFormLabel({
   className?: string;
   children: ReactNode;
 }) {
-  return <Label id={id} className={`settings-form-label ${className}`}>{children}</Label>;
+  return (
+    <Label id={id} className={`settings-form-label ${className}`}>
+      {children}
+    </Label>
+  );
 }
 
 export function SettingsFormCopy({
@@ -31,7 +35,9 @@ export function SettingsFormCopy({
   const Copy = heading ? 'div' : 'span';
   return (
     <Copy className={`settings-form-copy ${className}`}>
-      <SettingsFormLabel as={heading ? 'h3' : 'span'} id={labelId}>{label}</SettingsFormLabel>
+      <SettingsFormLabel as={heading ? 'h3' : 'span'} id={labelId}>
+        {label}
+      </SettingsFormLabel>
       {description && <small className="settings-form-description">{description}</small>}
     </Copy>
   );

@@ -44,7 +44,10 @@ export function SidechatCreateMenu({
   function openManually(focus?: 'first' | 'last') {
     cancelClose();
     if (focus) {
-      if (content.current) items().at(focus === 'first' ? 0 : -1)?.focus();
+      if (content.current)
+        items()
+          .at(focus === 'first' ? 0 : -1)
+          ?.focus();
       else focusOnOpen.current = focus;
     }
     setMode('manual');
@@ -127,7 +130,10 @@ export function SidechatCreateMenu({
             event.preventDefault();
             const focus = focusOnOpen.current;
             focusOnOpen.current = undefined;
-            if (focus) items().at(focus === 'first' ? 0 : -1)?.focus();
+            if (focus)
+              items()
+                .at(focus === 'first' ? 0 : -1)
+                ?.focus();
           }}
           onCloseAutoFocus={(event) => event.preventDefault()}
           onInteractOutside={(event) => {
@@ -143,7 +149,12 @@ export function SidechatCreateMenu({
           onKeyDown={onMenuKeyDown}
         >
           {!chatDisabled && (
-            <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onCreateChat)}>
+            <button
+              type="button"
+              role="menuitem"
+              tabIndex={-1}
+              onClick={() => choose(onCreateChat)}
+            >
               <Icon name="chat" />
               {t('desktop.sidechats.newChat')}
             </button>

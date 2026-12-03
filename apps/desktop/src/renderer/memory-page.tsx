@@ -295,11 +295,7 @@ function MemoryEntries() {
   const allTypeCount =
     typeCounts && Object.values(typeCounts).reduce((sum, count) => sum + count, 0);
   const showTypeCounts = !showingSimilar && !!allTypeCount;
-  const emptyReason = listedSearch.text
-    ? 'search'
-    : typeFilter !== 'all'
-      ? 'filter'
-      : 'library';
+  const emptyReason = listedSearch.text ? 'search' : typeFilter !== 'all' ? 'filter' : 'library';
   const navigate = (nextPage: number) =>
     load(nextPage, typeFilter, listedSearch.text, listedSearch.mode);
 

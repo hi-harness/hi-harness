@@ -64,7 +64,8 @@
 .goal-page-main {
   min-width: 0;
   min-height: 0;
-  padding: calc(var(--goal-page-top-space) + clamp(64px, 24vh, 208px)) clamp(16px, 5vw, 80px) var(--hh-space-6);
+  padding: calc(var(--goal-page-top-space) + clamp(64px, 24vh, 208px)) clamp(16px, 5vw, 80px)
+    var(--hh-space-6);
   border-inline-start: var(--hh-card-border-width) solid transparent;
   overflow-y: auto;
 }
@@ -456,7 +457,9 @@
   border: var(--hh-card-border-width) solid color-mix(in srgb, var(--border) 58%, transparent);
   border-radius: var(--hh-button-radius);
   background: var(--surface);
-  box-shadow: 0 2px 8px var(--shadow-soft), 0 8px 24px -4px var(--shadow-deep);
+  box-shadow:
+    0 2px 8px var(--shadow-soft),
+    0 8px 24px -4px var(--shadow-deep);
   font-size: 14px;
   min-height: var(--hh-button-height-sm);
 }

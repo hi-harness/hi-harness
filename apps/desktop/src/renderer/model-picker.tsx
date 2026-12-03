@@ -82,7 +82,9 @@ function ModelRow({ group, selected, kind, choose }: RowProps & { group: PickerG
         className="model-picker-choice"
         aria-pressed={!!current}
         disabled={model.available === false}
-        data-ui-tooltip={[model.name, model.unavailableReason, model.budgetLabel].filter(Boolean).join(' · ')}
+        data-ui-tooltip={[model.name, model.unavailableReason, model.budgetLabel]
+          .filter(Boolean)
+          .join(' · ')}
         onClick={() => choose(model)}
       >
         <ModelIcon model={model} kind={kind} />
@@ -294,7 +296,8 @@ export function ModelPicker({
           if (!open || !openedByHover.current) return;
           event.preventDefault();
           engagePicker();
-          if (event.detail === 0) panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+          if (event.detail === 0)
+            panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
         }}
       >
         <ModelIcon model={selectedModel} kind={kind} />

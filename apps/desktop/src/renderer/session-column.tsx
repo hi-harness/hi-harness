@@ -48,7 +48,8 @@ export function useResizableColumn<T extends HTMLElement>({
   const maximum = Math.min(maxColumnWidth, Math.max(minSavedWidth, Math.floor(availableWidth / 2)));
   const minimum = Math.min(200, maximum);
   const clamp = (value: number) => Math.round(Math.min(maximum, Math.max(minimum, value)));
-  const initialWidth = typeof defaultWidth === 'function' ? defaultWidth(availableWidth) : defaultWidth;
+  const initialWidth =
+    typeof defaultWidth === 'function' ? defaultWidth(availableWidth) : defaultWidth;
   const width = clamp(preferredWidth ?? initialWidth);
 
   useLayoutEffect(() => {

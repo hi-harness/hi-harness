@@ -13,7 +13,9 @@
   transition: opacity 140ms ease-in-out;
 }
 .navigation-icon > [data-icon-variant='outline'] {
-  --hh-icon-outline-adjustment: calc(1.5px * var(--hh-icon-units-per-pixel, 1) - var(--hh-icon-source-stroke));
+  --hh-icon-outline-adjustment: calc(
+    1.5px * var(--hh-icon-units-per-pixel, 1) - var(--hh-icon-source-stroke)
+  );
   color: var(--muted);
 }
 .navigation-icon > [data-icon-variant='solid'],
@@ -38,5 +40,7 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .navigation-icon > svg { transition: none; }
+  .navigation-icon > svg {
+    transition: none;
+  }
 }

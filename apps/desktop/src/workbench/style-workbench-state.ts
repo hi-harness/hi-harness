@@ -1,7 +1,13 @@
 import { hhTheme, type HhTheme } from '@hh/design-tokens';
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { wbText } from './style-workbench-copy.js';
-import { applyWorkbenchMode, persistWorkbenchMode, readWorkbenchMode, workbenchModeStorageKey, type WorkbenchMode } from './style-workbench-mode.js';
+import {
+  applyWorkbenchMode,
+  persistWorkbenchMode,
+  readWorkbenchMode,
+  workbenchModeStorageKey,
+  type WorkbenchMode,
+} from './style-workbench-mode.js';
 
 type ThemeSnapshot = { theme: HhTheme; revision: string; canSave: boolean; source: string };
 
@@ -26,7 +32,7 @@ export function useWorkbenchTheme() {
     void fetch('/__ui-workbench/tokens', { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(wbText('loadError'));
-        const next = await response.json() as ThemeSnapshot;
+        const next = (await response.json()) as ThemeSnapshot;
         if (controller.signal.aborted) return;
         setSnapshot(next);
         setTheme(structuredClone(next.theme));
@@ -36,20 +42,30 @@ export function useWorkbenchTheme() {
         if (!controller.signal.aborted)
           setError(cause instanceof Error ? cause.message : wbText('loadError'));
       })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
     return () => controller.abort();
   }, [reload]);
-  useLayoutEffect(() => { applyWorkbenchTheme(theme, mode); }, [theme, mode]);
+  useLayoutEffect(() => {
+    applyWorkbenchTheme(theme, mode);
+  }, [theme, mode]);
   useEffect(() => {
     const changed = (event: StorageEvent) => {
-      if (event.key === workbenchModeStorageKey || event.key === null) setModeState(readWorkbenchMode());
+      if (event.key === workbenchModeStorageKey || event.key === null)
+        setModeState(readWorkbenchMode());
     };
     window.addEventListener('storage', changed);
     return () => window.removeEventListener('storage', changed);
   }, []);
 
-  const changed = Object.entries(theme.colors).filter(([key, value]) => value !== saved.colors[key as keyof HhTheme['colors']]).length
-    + Object.entries(theme.metrics).filter(([key, value]) => value !== saved.metrics[key as keyof HhTheme['metrics']]).length;
+  const changed =
+    Object.entries(theme.colors).filter(
+      ([key, value]) => value !== saved.colors[key as keyof HhTheme['colors']],
+    ).length +
+    Object.entries(theme.metrics).filter(
+      ([key, value]) => value !== saved.metrics[key as keyof HhTheme['metrics']],
+    ).length;
 
   function update(group: 'colors' | 'metrics', key: string, value: string) {
     setNotice('');
@@ -73,22 +89,42 @@ export function useWorkbenchTheme() {
       });
       if (response.status === 409) throw new Error(wbText('conflict'));
       if (!response.ok) throw new Error(wbText('saveError'));
-      const next = await response.json() as ThemeSnapshot;
+      const next = (await response.json()) as ThemeSnapshot;
       setSnapshot(next);
       setTheme(structuredClone(next.theme));
       setSaved(structuredClone(next.theme));
       setNotice(wbText('savedHint'));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : wbText('saveError'));
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+    }
   }
 
   return {
-    theme, mode, loading, saving, error, notice, changed, update, save,
-    setMode(next: WorkbenchMode) { persistWorkbenchMode(next); setModeState(next); },
+    theme,
+    mode,
+    loading,
+    saving,
+    error,
+    notice,
+    changed,
+    update,
+    save,
+    setMode(next: WorkbenchMode) {
+      persistWorkbenchMode(next);
+      setModeState(next);
+    },
     canSave: snapshot?.canSave ?? false,
     source: snapshot?.source ?? 'packages/design-tokens/src/theme.ts',
-    reset() { setTheme(structuredClone(saved)); setError(''); setNotice(''); },
-    refresh() { setReload((value) => value + 1); setNotice(''); },
+    reset() {
+      setTheme(structuredClone(saved));
+      setError('');
+      setNotice('');
+    },
+    refresh() {
+      setReload((value) => value + 1);
+      setNotice('');
+    },
   };
 }

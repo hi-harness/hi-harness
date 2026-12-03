@@ -5,10 +5,7 @@ import { Radio } from '@heroui/react/radio';
 type CardChoiceProps = {
   label: string;
   disabled?: boolean | undefined;
-} & (
-  | { value: string }
-  | { name?: string; selected: boolean; onChange(selected: boolean): void }
-);
+} & ({ value: string } | { name?: string; selected: boolean; onChange(selected: boolean): void });
 
 export function CardChoice(props: CardChoiceProps) {
   const { label, disabled } = props;

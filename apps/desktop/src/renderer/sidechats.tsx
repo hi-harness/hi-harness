@@ -246,13 +246,16 @@ export function Sidechats({
     sidechatDisplayTitle(title).toLocaleLowerCase().includes(needle);
   const sessions = workspace?.sessions.filter((session) => session.archived === showArchived) ?? [];
   const folders = workspace?.folders ?? [];
-  const listEmpty = !sessions.some((session) => matches(session.title)) &&
+  const listEmpty =
+    !sessions.some((session) => matches(session.title)) &&
     !folders.some((folder) => matches(folder.name));
   const noRuntime = Boolean(workspace && !workspace.sources.length);
   // 配置缺失由占位入口承接，实际请求失败继续显示错误提示。
   const runtimeMissingError = noRuntime && error?.kind === 'runtime';
   const visibleError = !loading && !runtimeMissingError ? error : undefined;
-  const showPendingOrigins = Boolean(!loading && !visibleError && !noRuntime && workspace?.pendingOrigins);
+  const showPendingOrigins = Boolean(
+    !loading && !visibleError && !noRuntime && workspace?.pendingOrigins,
+  );
   const showEmptyStates = !loading && !creating && !moving && !visibleError && !showPendingOrigins;
   const emptyKind = needle ? 'search' : showArchived ? 'archived' : 'chats';
   const showRuntimePlaceholder = showEmptyStates && emptyKind === 'chats' && noRuntime;

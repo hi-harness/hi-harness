@@ -93,18 +93,30 @@
 
 .tab-card::after {
   z-index: -2;
-  box-shadow: 0 3px 8px var(--shadow-soft), 0 9px 22px -6px var(--shadow-deep);
+  box-shadow:
+    0 3px 8px var(--shadow-soft),
+    0 9px 22px -6px var(--shadow-deep);
   opacity: 0;
 }
 
 @media (hover: hover) {
-  .tab-card:not(:disabled, [aria-disabled='true'], [data-disabled='true'], :has(> details[open])):hover::after {
+  .tab-card:not(
+      :disabled,
+      [aria-disabled='true'],
+      [data-disabled='true'],
+      :has(> details[open])
+    ):hover::after {
     opacity: 1;
   }
 
   @media (prefers-reduced-motion: no-preference) {
     .tab-card:where(:not(:has(.topic-icon, .idea-icon))) {
-      &:not(:disabled, [aria-disabled='true'], [data-disabled='true'], :has(> details[open])):hover {
+      &:not(
+          :disabled,
+          [aria-disabled='true'],
+          [data-disabled='true'],
+          :has(> details[open])
+        ):hover {
         --tab-card-lift: -2px;
       }
 
@@ -118,7 +130,9 @@
 
       &::after {
         translate: 0 var(--tab-card-lift, 0px);
-        transition: translate 180ms var(--ease-out), opacity 180ms var(--ease-out);
+        transition:
+          translate 180ms var(--ease-out),
+          opacity 180ms var(--ease-out);
       }
     }
 
@@ -128,7 +142,12 @@
   }
 }
 
-.tab-card:where(:not(.skill-row)):not(:disabled, [aria-disabled='true'], [data-disabled='true'], :has(> details[open])):active::after {
+.tab-card:where(:not(.skill-row)):not(
+    :disabled,
+    [aria-disabled='true'],
+    [data-disabled='true'],
+    :has(> details[open])
+  ):active::after {
   opacity: 0.55;
 }
 

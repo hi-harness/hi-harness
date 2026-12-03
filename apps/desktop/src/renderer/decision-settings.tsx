@@ -210,21 +210,23 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
       description={description}
       cardClassName="decision-model-settings"
       headingInside
-      actions={saved && (
-        <button
-          type="button"
-          className="pill primary"
-          aria-haspopup="dialog"
-          disabled={loading}
-          onClick={() => setEditing(true)}
-        >
-          {t(
-            saved.enabled || saved.revision !== null
-              ? 'settings.modelSettings.edit'
-              : 'settings.decisionSettings.configure',
-          )}
-        </button>
-      )}
+      actions={
+        saved && (
+          <button
+            type="button"
+            className="pill primary"
+            aria-haspopup="dialog"
+            disabled={loading}
+            onClick={() => setEditing(true)}
+          >
+            {t(
+              saved.enabled || saved.revision !== null
+                ? 'settings.modelSettings.edit'
+                : 'settings.decisionSettings.configure',
+            )}
+          </button>
+        )
+      }
     >
       {content}
     </SettingsFieldGroup>

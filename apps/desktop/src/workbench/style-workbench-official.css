@@ -3,6 +3,16 @@
 .ui-workbench .wb-official-samples [data-official-control] * {
   all: revert-layer;
 }
-.wb-official-samples { display: grid; gap: var(--hh-space-5); }
-.wb-official-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--hh-space-3); }
-.wb-official-field { width: min(100%, 256px); }
+.wb-official-samples {
+  display: grid;
+  gap: var(--hh-space-5);
+}
+.wb-official-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hh-space-3);
+}
+.wb-official-field {
+  width: min(100%, 256px);
+}

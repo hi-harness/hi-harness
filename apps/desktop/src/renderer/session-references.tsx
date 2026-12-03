@@ -113,8 +113,9 @@ export function useSessionReferences(
       ? []
       : groupOptions.flatMap(({ sessions, more }) => [...sessions, more])),
   ];
-  const activeOption = options.find((option) => option.key === selected)
-    ?? (hasQuery ? options.find((option) => option.kind === 'session') : undefined);
+  const activeOption =
+    options.find((option) => option.key === selected) ??
+    (hasQuery ? options.find((option) => option.kind === 'session') : undefined);
   const activeId = activeOption?.id;
   useLayoutEffect(() => {
     if (menuOpen && activeId)
@@ -318,9 +319,8 @@ export function useSessionReferences(
       event.preventDefault();
       const currentIndex = activeOption ? options.indexOf(activeOption) : -1;
       const direction = event.key === 'ArrowDown' ? 1 : -1;
-      const nextIndex = currentIndex < 0
-        ? (direction > 0 ? 0 : options.length - 1)
-        : currentIndex + direction;
+      const nextIndex =
+        currentIndex < 0 ? (direction > 0 ? 0 : options.length - 1) : currentIndex + direction;
       const next = options[nextIndex];
       if (next) setSelected(next.key);
       return true;

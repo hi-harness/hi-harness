@@ -10,7 +10,8 @@ function hasMultipleLines(element: Element) {
     for (const rect of range.getClientRects()) {
       if (!rect.width || !rect.height) continue;
       if (!firstLine) firstLine = rect;
-      else if (Math.min(firstLine.bottom, rect.bottom) <= Math.max(firstLine.top, rect.top)) return true;
+      else if (Math.min(firstLine.bottom, rect.bottom) <= Math.max(firstLine.top, rect.top))
+        return true;
     }
   }
   return false;
@@ -35,5 +36,9 @@ export function UserMessageText({ text, children = text }: { text: string; child
     observer.observe(element);
     return () => observer.unobserve(element);
   }, [text]);
-  return <div className="user-message-text" ref={ref}>{children}</div>;
+  return (
+    <div className="user-message-text" ref={ref}>
+      {children}
+    </div>
+  );
 }

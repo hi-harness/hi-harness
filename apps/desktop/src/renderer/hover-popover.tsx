@@ -167,8 +167,12 @@ export function HoverPopover(props: HoverPopoverProps) {
             items[next]?.focus();
           }}
         >
-          {props.kind === 'menu' ? props.children(dismiss) : (
-            <UiTooltip as="div" wrap>{props.children}</UiTooltip>
+          {props.kind === 'menu' ? (
+            props.children(dismiss)
+          ) : (
+            <UiTooltip as="div" wrap>
+              {props.children}
+            </UiTooltip>
           )}
         </Popover.Content>
       </Popover.Portal>

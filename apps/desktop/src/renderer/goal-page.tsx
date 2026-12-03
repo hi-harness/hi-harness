@@ -61,7 +61,8 @@ export function GoalActions({
       ref={actions}
       className="goal-actions tab-card-body"
       onBlur={(event) => {
-        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+          setOpen(false);
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !open) return;
@@ -105,11 +106,7 @@ export function GoalActions({
             <button type="button" onClick={() => runAction(onEdit)}>
               {t('desktop.goal.edit')}
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => runAction(onToggle)}
-            >
+            <button type="button" disabled={busy} onClick={() => runAction(onToggle)}>
               {goal.state === 'paused' ? t('desktop.goal.resume') : t('desktop.goal.pause')}
             </button>
             <button

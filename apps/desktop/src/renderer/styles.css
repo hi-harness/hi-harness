@@ -86,23 +86,103 @@ button:disabled {
   gap: 8px;
 }
 /* HeroUI 3.2.8 input / textarea：使用现有字段和原生状态，不替换交互。 */
-:is(.goal-editor, .goal-create-form, .goal-rule-editor, .goal-task-editor, .diagnostics-form, .decision-model-settings, .task-confirmation, .decision-fields) :is(input:not([type='checkbox']):not([type='radio']):not(:where(.hh-date-input-value, [data-hh-date-proxy])), textarea, select)::placeholder {
+:is(
+    .goal-editor,
+    .goal-create-form,
+    .goal-rule-editor,
+    .goal-task-editor,
+    .diagnostics-form,
+    .decision-model-settings,
+    .task-confirmation,
+    .decision-fields
+  )
+  :is(
+    input:not([type='checkbox']):not([type='radio']):not(
+        :where(.hh-date-input-value, [data-hh-date-proxy])
+      ),
+    textarea,
+    select
+  )::placeholder {
   color: var(--field-placeholder);
 }
-:is(.goal-editor, .goal-create-form, .goal-rule-editor, .goal-task-editor, .diagnostics-form, .decision-model-settings, .task-confirmation, .decision-fields) :is(input:not([type='checkbox']):not([type='radio']):not(:where(.hh-date-input-value, [data-hh-date-proxy])), textarea, select):hover:not(:focus):not(:disabled) {
+:is(
+    .goal-editor,
+    .goal-create-form,
+    .goal-rule-editor,
+    .goal-task-editor,
+    .diagnostics-form,
+    .decision-model-settings,
+    .task-confirmation,
+    .decision-fields
+  )
+  :is(
+    input:not([type='checkbox']):not([type='radio']):not(
+        :where(.hh-date-input-value, [data-hh-date-proxy])
+      ),
+    textarea,
+    select
+  ):hover:not(:focus):not(:disabled) {
   background: var(--field-hover);
   border-color: var(--field-border-hover);
 }
-:is(.goal-editor, .goal-create-form, .goal-rule-editor, .goal-task-editor, .diagnostics-form, .decision-model-settings, .task-confirmation, .decision-fields) :is(input:not([type='checkbox']):not([type='radio']):not(:where(.hh-date-input-value, [data-hh-date-proxy])), textarea, select):focus {
+:is(
+    .goal-editor,
+    .goal-create-form,
+    .goal-rule-editor,
+    .goal-task-editor,
+    .diagnostics-form,
+    .decision-model-settings,
+    .task-confirmation,
+    .decision-fields
+  )
+  :is(
+    input:not([type='checkbox']):not([type='radio']):not(
+        :where(.hh-date-input-value, [data-hh-date-proxy])
+      ),
+    textarea,
+    select
+  ):focus {
   background: var(--field-focus);
   border-color: var(--field-border-focus);
   box-shadow: var(--hh-control-focus-ring);
 }
-:is(.goal-editor, .goal-create-form, .goal-rule-editor, .goal-task-editor, .diagnostics-form, .decision-model-settings, .task-confirmation, .decision-fields) :is(input:not([type='checkbox']):not([type='radio']):not(:where(.hh-date-input-value, [data-hh-date-proxy])), textarea, select):disabled {
+:is(
+    .goal-editor,
+    .goal-create-form,
+    .goal-rule-editor,
+    .goal-task-editor,
+    .diagnostics-form,
+    .decision-model-settings,
+    .task-confirmation,
+    .decision-fields
+  )
+  :is(
+    input:not([type='checkbox']):not([type='radio']):not(
+        :where(.hh-date-input-value, [data-hh-date-proxy])
+      ),
+    textarea,
+    select
+  ):disabled {
   opacity: var(--hh-disabled-opacity);
   cursor: var(--cursor-disabled);
 }
-:is(.goal-editor, .goal-create-form, .goal-rule-editor, .goal-task-editor, .diagnostics-form, .decision-model-settings, .task-confirmation, .decision-fields) :is(input:not([type='checkbox']):not([type='radio']):not(:where(.hh-date-input-value, [data-hh-date-proxy])), textarea, select)[aria-invalid='true'] {
+:is(
+    .goal-editor,
+    .goal-create-form,
+    .goal-rule-editor,
+    .goal-task-editor,
+    .diagnostics-form,
+    .decision-model-settings,
+    .task-confirmation,
+    .decision-fields
+  )
+  :is(
+    input:not([type='checkbox']):not([type='radio']):not(
+        :where(.hh-date-input-value, [data-hh-date-proxy])
+      ),
+    textarea,
+    select
+  )[aria-invalid='true'] {
   outline: 1px solid var(--danger);
 }
 
@@ -312,7 +392,9 @@ button:disabled {
 :focus {
   outline: none;
 }
-:where(button, a[href], input, textarea, select, summary, [role='button']):not(:where(.search-field__input, .search-field__clear-button)):focus-visible,
+:where(button, a[href], input, textarea, select, summary, [role='button']):not(
+    :where(.search-field__input, .search-field__clear-button)
+  ):focus-visible,
 .pill:focus-visible,
 .icon-button:focus-visible,
 .ui-select:focus-visible {
@@ -328,13 +410,15 @@ button:disabled {
   background: var(--hover);
   color: var(--ink);
 }
-svg:not(:where(
-  [data-slot='toast-default-icon'],
-  [data-slot='toast-close'] [data-slot='close-button-icon'],
-  [data-slot='search-field-search-icon'],
-  [data-slot='select-default-indicator'],
-  [data-slot^='checkbox-default-indicator--']
-)) {
+svg:not(
+  :where(
+    [data-slot='toast-default-icon'],
+    [data-slot='toast-close'] [data-slot='close-button-icon'],
+    [data-slot='search-field-search-icon'],
+    [data-slot='select-default-indicator'],
+    [data-slot^='checkbox-default-indicator--']
+  )
+) {
   width: 22px;
   height: 22px;
   stroke: currentColor;
@@ -604,7 +688,9 @@ button .hh-loading {
   font-size: 13px;
   line-height: 20px;
   font-weight: 500;
-  transition: box-shadow 160ms var(--ease-out), background-color 160ms var(--ease-out);
+  transition:
+    box-shadow 160ms var(--ease-out),
+    background-color 160ms var(--ease-out);
 }
 .persona:hover:not(:disabled) {
   background: transparent;
@@ -686,7 +772,10 @@ button .hh-loading {
     height 360ms ease;
 }
 .chat-persona .persona strong {
-  transition: font-size 360ms ease, box-shadow 160ms var(--ease-out), background-color 160ms var(--ease-out);
+  transition:
+    font-size 360ms ease,
+    box-shadow 160ms var(--ease-out),
+    background-color 160ms var(--ease-out);
 }
 .persona-connection {
   position: absolute;
@@ -1093,7 +1182,10 @@ button .hh-loading {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: background-color 100ms var(--ease-out), box-shadow 100ms var(--ease-out), transform 250ms var(--ease-smooth);
+  transition:
+    background-color 100ms var(--ease-out),
+    box-shadow 100ms var(--ease-out),
+    transform 250ms var(--ease-smooth);
 }
 .pill.primary {
   background: var(--accent);
@@ -2730,7 +2822,9 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   --hh-pressed-overlay: transparent;
   color: var(--muted);
 }
-.hh-underline-tabs > .tabs__list-container .tabs__tab:is([data-selected='true'], :hover, [data-hovered='true']) {
+.hh-underline-tabs
+  > .tabs__list-container
+  .tabs__tab:is([data-selected='true'], :hover, [data-hovered='true']) {
   background: transparent;
   color: var(--ink-selected);
   font-weight: 500;
@@ -2812,7 +2906,7 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   content: '';
   position: absolute;
   inset-inline-start: calc(var(--hh-space-3) / -2);
-  inset-block-start: .3em;
+  inset-block-start: 0.3em;
   block-size: 1em;
   border-inline-start: var(--hh-divider-width) solid var(--line);
 }
@@ -3449,7 +3543,10 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
 .memory-switch[aria-checked='true']::after {
   transform: translateX(14px);
   background: var(--accent-foreground);
-  box-shadow: 0 0 5px rgb(0 0 0 / 2%), 0 2px 10px rgb(0 0 0 / 6%), 0 0 1px rgb(0 0 0 / 30%);
+  box-shadow:
+    0 0 5px rgb(0 0 0 / 2%),
+    0 2px 10px rgb(0 0 0 / 6%),
+    0 0 1px rgb(0 0 0 / 30%);
 }
 .memory-switch:hover:not(:disabled) {
   background: color-mix(in oklab, var(--default), transparent 20%);
@@ -3836,7 +3933,10 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   font-size: 14px;
   font-weight: 500;
 }
-.decision-fields input:not([type='checkbox']):not([type='radio']):not(:where(.hh-date-input-value, [data-hh-date-proxy])),
+.decision-fields
+  input:not([type='checkbox']):not([type='radio']):not(
+    :where(.hh-date-input-value, [data-hh-date-proxy])
+  ),
 .decision-fields textarea,
 .decision-fields .ui-select-field-trigger {
   width: 100%;
@@ -3857,13 +3957,19 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   line-height: 1.6;
   resize: vertical;
 }
-.decision-fields input:not([type='checkbox']):not([type='radio']):not(:where(.hh-date-input-value, [data-hh-date-proxy])):hover,
+.decision-fields
+  input:not([type='checkbox']):not([type='radio']):not(
+    :where(.hh-date-input-value, [data-hh-date-proxy])
+  ):hover,
 .decision-fields textarea:hover,
 .decision-fields .ui-select-field-trigger:hover {
   background: var(--field-hover);
   border-color: var(--field-border-hover);
 }
-.decision-fields input:not([type='checkbox']):not([type='radio']):not(:where(.hh-date-input-value, [data-hh-date-proxy])):focus-visible,
+.decision-fields
+  input:not([type='checkbox']):not([type='radio']):not(
+    :where(.hh-date-input-value, [data-hh-date-proxy])
+  ):focus-visible,
 .decision-fields textarea:focus-visible {
   border-color: var(--field-border-focus);
   box-shadow: var(--hh-control-focus-ring);
@@ -4062,10 +4168,12 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
 .toggle input:checked + span::after {
   transform: translateX(14px);
   background: var(--accent-foreground);
-  box-shadow: 0 0 5px rgb(0 0 0 / 2%), 0 2px 10px rgb(0 0 0 / 6%), 0 0 1px rgb(0 0 0 / 30%);
+  box-shadow:
+    0 0 5px rgb(0 0 0 / 2%),
+    0 2px 10px rgb(0 0 0 / 6%),
+    0 0 1px rgb(0 0 0 / 30%);
 }
 .toggle input:focus-visible + span {
-
   box-shadow: var(--hh-focus-ring);
 }
 .toggle input:hover:not(:disabled) + span {
@@ -4266,7 +4374,9 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
 .settings-list-row:hover:not(:disabled) {
   background: transparent;
 }
-.settings-list-entry:has(> :is(.settings-list-row, .channel-connect):is(:hover, :focus-visible):not(:disabled)) {
+.settings-list-entry:has(
+  > :is(.settings-list-row, .channel-connect):is(:hover, :focus-visible):not(:disabled)
+) {
   background: var(--list-row-hover);
 }
 .settings-list-row .channel-logo {
@@ -4796,7 +4906,10 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
 }
 .notification-app-switch[aria-checked='true'] > span {
   background: var(--accent-foreground);
-  box-shadow: 0 0 5px rgb(0 0 0 / 2%), 0 2px 10px rgb(0 0 0 / 6%), 0 0 1px rgb(0 0 0 / 30%);
+  box-shadow:
+    0 0 5px rgb(0 0 0 / 2%),
+    0 2px 10px rgb(0 0 0 / 6%),
+    0 0 1px rgb(0 0 0 / 30%);
 }
 .notification-app-switch:disabled > span {
   background: color-mix(in oklab, var(--default-foreground) 20%, transparent);
@@ -6229,7 +6342,8 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   color: var(--field-foreground);
   font-weight: 500;
 }
-.goal-task-editor input:not([type='checkbox']):not(:where(.hh-date-input-value, [data-hh-date-proxy])),
+.goal-task-editor
+  input:not([type='checkbox']):not(:where(.hh-date-input-value, [data-hh-date-proxy])),
 .goal-task-editor textarea,
 .goal-task-editor select {
   width: 100%;
@@ -6943,7 +7057,10 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
 .output-switch[aria-checked='true'] > span {
   transform: translateX(14px);
   background: var(--accent-foreground);
-  box-shadow: 0 0 5px rgb(0 0 0 / 2%), 0 2px 10px rgb(0 0 0 / 6%), 0 0 1px rgb(0 0 0 / 30%);
+  box-shadow:
+    0 0 5px rgb(0 0 0 / 2%),
+    0 2px 10px rgb(0 0 0 / 6%),
+    0 0 1px rgb(0 0 0 / 30%);
 }
 .output-switch:focus-visible {
   outline: none;
@@ -7146,7 +7263,8 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   --main-chat-color: var(--main-chat-color-light, var(--surface));
   --main-chat-ink: var(--main-chat-ink-light, var(--ink));
 }
-:root:is(.dark, [data-theme='dark']) :is(.main-chat-card, .main-chat-color-preview, .main-chat-color-swatch) {
+:root:is(.dark, [data-theme='dark'])
+  :is(.main-chat-card, .main-chat-color-preview, .main-chat-color-swatch) {
   --main-chat-color: var(--main-chat-color-dark, var(--surface));
   --main-chat-ink: var(--main-chat-ink-dark, var(--ink));
 }
@@ -7322,8 +7440,11 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   border-radius: 6px;
   background: var(--main-chat-color);
   color: var(--main-chat-ink);
-  box-shadow: inset 0 0 0 var(--hh-card-border-width) color-mix(in srgb, currentColor 14%, transparent);
-  transition: background-color 160ms ease, color 160ms ease;
+  box-shadow: inset 0 0 0 var(--hh-card-border-width)
+    color-mix(in srgb, currentColor 14%, transparent);
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
 }
 .main-chat-preview-selection .main-chat-avatar {
   width: 28px;
@@ -7403,7 +7524,8 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   border-radius: 7px;
   background: var(--main-chat-color);
   color: var(--main-chat-ink);
-  box-shadow: inset 0 0 0 var(--hh-card-border-width) color-mix(in srgb, currentColor 14%, transparent);
+  box-shadow: inset 0 0 0 var(--hh-card-border-width)
+    color-mix(in srgb, currentColor 14%, transparent);
 }
 .main-chat-color-swatch svg {
   width: 15px;
@@ -7834,7 +7956,11 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   background: linear-gradient(118deg, #f4f6fa, #e4eaf2);
 }
 :root:is(.dark, [data-theme='dark']) .market-art {
-  background: linear-gradient(118deg, var(--surface-secondary), color-mix(in srgb, var(--default) 92%, var(--accent)));
+  background: linear-gradient(
+    118deg,
+    var(--surface-secondary),
+    color-mix(in srgb, var(--default) 92%, var(--accent))
+  );
 }
 .market-art-wash {
   position: absolute;

@@ -11,7 +11,10 @@
 .card-date-editor {
   z-index: 100;
   box-sizing: border-box;
-  width: calc(var(--hh-calendar-day-size) * 7 + var(--hh-date-popover-padding) * 2 + var(--hh-overlay-border-width) * 2);
+  width: calc(
+    var(--hh-calendar-day-size) * 7 + var(--hh-date-popover-padding) * 2 +
+      var(--hh-overlay-border-width) * 2
+  );
   max-width: var(--radix-popover-content-available-width);
   max-height: var(--radix-popover-content-available-height);
   overflow: auto;
@@ -124,7 +127,11 @@
 }
 
 /* 单月默认内容宽 7 × 36px；浮层宽再加两侧各 12px。 */
-:is(.card-date-editor .flatpickr-calendar, .flatpickr-calendar.hh-date-calendar, .flatpickr-calendar.hh-time-calendar) {
+:is(
+  .card-date-editor .flatpickr-calendar,
+  .flatpickr-calendar.hh-date-calendar,
+  .flatpickr-calendar.hh-time-calendar
+) {
   box-sizing: border-box;
   width: calc(var(--hh-calendar-day-size) * 7 + var(--hh-date-popover-padding) * 2);
   max-width: calc(100vw - var(--spacing) * 4);
@@ -259,7 +266,11 @@
     color: var(--accent-soft-foreground);
     cursor: var(--cursor-interactive);
     outline: none;
-    transition: transform 250ms var(--ease-out), background-color 100ms var(--ease-out), box-shadow 100ms var(--ease-out), opacity 150ms var(--ease-out);
+    transition:
+      transform 250ms var(--ease-out),
+      background-color 100ms var(--ease-out),
+      box-shadow 100ms var(--ease-out),
+      opacity 150ms var(--ease-out);
   }
 
   .flatpickr-months .flatpickr-prev-month {
@@ -388,7 +399,9 @@
     outline: none;
     cursor: var(--cursor-interactive);
     -webkit-tap-highlight-color: transparent;
-    transition: transform 250ms var(--ease-out), box-shadow 100ms var(--ease-out);
+    transition:
+      transform 250ms var(--ease-out),
+      box-shadow 100ms var(--ease-out);
   }
 
   .flatpickr-day.today {
@@ -429,7 +442,10 @@
     pointer-events: none;
   }
 
-  .flatpickr-day:is(.flatpickr-disabled, .notAllowed, [aria-disabled='true']):not(.prevMonthDay, .nextMonthDay) {
+  .flatpickr-day:is(.flatpickr-disabled, .notAllowed, [aria-disabled='true']):not(
+      .prevMonthDay,
+      .nextMonthDay
+    ) {
     text-decoration: line-through;
   }
 
@@ -447,7 +463,9 @@
     .flatpickr-day {
       margin-block: calc(var(--spacing) * 0.5);
       background: transparent;
-      transition: box-shadow 100ms var(--ease-out), border-color 100ms var(--ease-out);
+      transition:
+        box-shadow 100ms var(--ease-out),
+        border-color 100ms var(--ease-out);
     }
 
     .flatpickr-day::before {
@@ -464,7 +482,10 @@
       background: var(--hover);
     }
 
-    .flatpickr-day:is(.selected, .startRange, .endRange, .inRange):not(.prevMonthDay, .nextMonthDay) {
+    .flatpickr-day:is(.selected, .startRange, .endRange, .inRange):not(
+        .prevMonthDay,
+        .nextMonthDay
+      ) {
       border-radius: 0;
       background: var(--hover-pressed);
       color: var(--foreground);
@@ -472,13 +493,16 @@
     }
 
     .flatpickr-day:is(.selected, .startRange, .endRange, .inRange):nth-child(7n + 1),
-    .flatpickr-day:is(.prevMonthDay, .flatpickr-disabled) + .flatpickr-day:is(.selected, .startRange, .endRange, .inRange) {
+    .flatpickr-day:is(.prevMonthDay, .flatpickr-disabled)
+      + .flatpickr-day:is(.selected, .startRange, .endRange, .inRange) {
       border-start-start-radius: var(--radius);
       border-end-start-radius: var(--radius);
     }
 
     .flatpickr-day:is(.selected, .startRange, .endRange, .inRange):nth-child(7n),
-    .flatpickr-day:is(.selected, .startRange, .endRange, .inRange):has(+ .flatpickr-day:is(.nextMonthDay, .flatpickr-disabled)) {
+    .flatpickr-day:is(.selected, .startRange, .endRange, .inRange):has(
+        + .flatpickr-day:is(.nextMonthDay, .flatpickr-disabled)
+      ) {
       border-start-end-radius: var(--radius);
       border-end-end-radius: var(--radius);
     }
@@ -503,7 +527,12 @@
       background: var(--ink-selected);
     }
 
-    .flatpickr-day:is(.prevMonthDay, .nextMonthDay):is(.selected, .startRange, .endRange, .inRange) {
+    .flatpickr-day:is(.prevMonthDay, .nextMonthDay):is(
+        .selected,
+        .startRange,
+        .endRange,
+        .inRange
+      ) {
       background: transparent;
       color: var(--muted);
     }
@@ -668,7 +697,10 @@
 }
 
 .flatpickr-calendar:is(.hh-date-calendar, .hh-time-calendar):not(.inline) {
-  width: calc(var(--hh-calendar-day-size) * 7 + var(--hh-date-popover-padding) * 2 + var(--hh-overlay-border-width) * 2);
+  width: calc(
+    var(--hh-calendar-day-size) * 7 + var(--hh-date-popover-padding) * 2 +
+      var(--hh-overlay-border-width) * 2
+  );
   border: var(--hh-overlay-border-width) solid var(--border);
 }
 
@@ -682,7 +714,11 @@
     background: var(--default-hover);
   }
 
-  :is(.card-date-editor .flatpickr-calendar, .flatpickr-calendar.hh-date-calendar, .flatpickr-calendar.hh-time-calendar) {
+  :is(
+    .card-date-editor .flatpickr-calendar,
+    .flatpickr-calendar.hh-date-calendar,
+    .flatpickr-calendar.hh-time-calendar
+  ) {
     .flatpickr-months :is(.flatpickr-prev-month, .flatpickr-next-month):hover,
     .flatpickr-current-month :is(span.cur-month, .flatpickr-monthDropdown-months):hover,
     .numInputWrapper > :is(.arrowUp, .arrowDown):hover {
@@ -705,7 +741,8 @@
       background: var(--default);
     }
 
-    &.rangeMode .flatpickr-day.today:hover:not(.selected, .startRange, .endRange, .inRange)::before {
+    &.rangeMode
+      .flatpickr-day.today:hover:not(.selected, .startRange, .endRange, .inRange)::before {
       background: var(--hover-pressed);
     }
 
@@ -722,7 +759,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  :is(.card-date-editor .flatpickr-calendar, .flatpickr-calendar.hh-date-calendar, .flatpickr-calendar.hh-time-calendar) {
+  :is(
+    .card-date-editor .flatpickr-calendar,
+    .flatpickr-calendar.hh-date-calendar,
+    .flatpickr-calendar.hh-time-calendar
+  ) {
     &.animate.open {
       animation: none;
     }
@@ -750,7 +791,10 @@
   color: var(--field-foreground);
   box-shadow: var(--hh-control-shadow);
   vertical-align: middle;
-  transition: background-color 150ms var(--ease-smooth), border-color 150ms var(--ease-smooth), box-shadow 150ms var(--ease-out);
+  transition:
+    background-color 150ms var(--ease-smooth),
+    border-color 150ms var(--ease-smooth),
+    box-shadow 150ms var(--ease-out);
 }
 .hh-date-input > .hh-date-input-value {
   display: block;
@@ -762,7 +806,8 @@
   height: 100%;
   min-height: 0;
   margin: 0;
-  padding: var(--hh-field-padding-y) calc(var(--spacing) * 2) var(--hh-field-padding-y) var(--hh-field-padding-x);
+  padding: var(--hh-field-padding-y) calc(var(--spacing) * 2) var(--hh-field-padding-y)
+    var(--hh-field-padding-x);
   border: 0;
   border-radius: 0;
   outline: none;
@@ -775,8 +820,15 @@
   font-variant-numeric: tabular-nums;
   opacity: 1;
 }
-.hh-date-input > .hh-date-input-value::placeholder { color: var(--field-placeholder); }
-.hh-date-input > .hh-date-input-value:is(:focus, :hover, :disabled, :read-only) { background: transparent; border: 0; outline: none; box-shadow: none; }
+.hh-date-input > .hh-date-input-value::placeholder {
+  color: var(--field-placeholder);
+}
+.hh-date-input > .hh-date-input-value:is(:focus, :hover, :disabled, :read-only) {
+  background: transparent;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
 .hh-date-input > .hh-date-input-trigger {
   display: inline-flex;
   flex: 0 0 calc(var(--spacing) * 6);
@@ -794,29 +846,69 @@
   box-shadow: none;
   cursor: var(--cursor-interactive);
 }
-.hh-date-input-trigger > svg { width: 16px; height: 16px; flex-shrink: 0; }
-.hh-date-input > .hh-date-input-trigger:disabled { opacity: 1; cursor: var(--cursor-disabled); }
-.hh-date-input[data-disabled='true'],
-.hh-date-input:has(> .hh-date-input-value:disabled) { opacity: var(--hh-disabled-opacity); cursor: var(--cursor-disabled); }
-.settings-time-picker:is([data-disabled='true'], [aria-disabled='true'])
-  :is(.date-input-group__segment, .settings-time-trigger) { opacity: 1; }
-.hh-date-input:focus-within { border-color: var(--field-border-focus); background: var(--field-focus); box-shadow: var(--hh-control-focus-ring); }
-.hh-date-input:has(> .hh-date-input-value[aria-invalid='true']) { outline: 1px solid var(--danger); }
-.hh-date-input:has(> .hh-date-input-value[aria-invalid='true']):focus-within { outline: none; box-shadow: 0 0 0 2px var(--danger); }
-.hh-date-input > [data-hh-date-proxy] { display: none; }
-@media (hover: hover) {
-  .hh-date-input:not([data-disabled='true']):not(:has(> input:disabled)):hover:not(:focus-within) { background: var(--field-hover); border-color: var(--field-border-hover); }
-  .hh-date-input > .hh-date-input-trigger:enabled:hover { background: var(--default-hover); }
+.hh-date-input-trigger > svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
 }
-.goal-task-time > .hh-date-input { flex: 1; }
-.diagnostics-time-controls > .hh-date-input { width: 100%; }
+.hh-date-input > .hh-date-input-trigger:disabled {
+  opacity: 1;
+  cursor: var(--cursor-disabled);
+}
+.hh-date-input[data-disabled='true'],
+.hh-date-input:has(> .hh-date-input-value:disabled) {
+  opacity: var(--hh-disabled-opacity);
+  cursor: var(--cursor-disabled);
+}
+.settings-time-picker:is([data-disabled='true'], [aria-disabled='true'])
+  :is(.date-input-group__segment, .settings-time-trigger) {
+  opacity: 1;
+}
+.hh-date-input:focus-within {
+  border-color: var(--field-border-focus);
+  background: var(--field-focus);
+  box-shadow: var(--hh-control-focus-ring);
+}
+.hh-date-input:has(> .hh-date-input-value[aria-invalid='true']) {
+  outline: 1px solid var(--danger);
+}
+.hh-date-input:has(> .hh-date-input-value[aria-invalid='true']):focus-within {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--danger);
+}
+.hh-date-input > [data-hh-date-proxy] {
+  display: none;
+}
+@media (hover: hover) {
+  .hh-date-input:not([data-disabled='true']):not(:has(> input:disabled)):hover:not(:focus-within) {
+    background: var(--field-hover);
+    border-color: var(--field-border-hover);
+  }
+  .hh-date-input > .hh-date-input-trigger:enabled:hover {
+    background: var(--default-hover);
+  }
+}
+.goal-task-time > .hh-date-input {
+  flex: 1;
+}
+.diagnostics-time-controls > .hh-date-input {
+  width: 100%;
+}
 @media (max-width: 639px) {
-  .hh-date-input > .hh-date-input-value { font-size: 16px; }
+  .hh-date-input > .hh-date-input-value {
+    font-size: 16px;
+  }
 }
 @media (max-width: 420px) {
-  .diagnostics-time-controls > .hh-date-input { grid-column: 1 / -1; }
+  .diagnostics-time-controls > .hh-date-input {
+    grid-column: 1 / -1;
+  }
 }
-@media (prefers-reduced-motion: reduce) { .hh-date-input { transition: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .hh-date-input {
+    transition: none;
+  }
+}
 .flatpickr-calendar.hh-date-calendar:not(.inline) {
   max-height: calc(100dvh - 16px);
   overflow-y: auto;
@@ -832,6 +924,16 @@ button.card-date-trigger {
   font-size: var(--hh-font-size-base);
   font-weight: 400;
 }
-button.card-date-trigger:enabled:hover { background: var(--field-hover); border-color: var(--field-border-hover); }
-button.card-date-trigger:focus-visible { background: var(--field-focus); border-color: var(--field-border-focus); box-shadow: var(--hh-control-focus-ring); }
-button.card-date-trigger:disabled { opacity: var(--hh-disabled-opacity); cursor: var(--cursor-disabled); }
+button.card-date-trigger:enabled:hover {
+  background: var(--field-hover);
+  border-color: var(--field-border-hover);
+}
+button.card-date-trigger:focus-visible {
+  background: var(--field-focus);
+  border-color: var(--field-border-focus);
+  box-shadow: var(--hh-control-focus-ring);
+}
+button.card-date-trigger:disabled {
+  opacity: var(--hh-disabled-opacity);
+  cursor: var(--cursor-disabled);
+}

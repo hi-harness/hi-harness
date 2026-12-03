@@ -153,9 +153,10 @@ export function QuotableMessage({
   const menuOrigin = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!menu) return;
-    const items = () => Array.from(
-      contextMenu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [],
-    );
+    const items = () =>
+      Array.from(
+        contextMenu.current?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [],
+      );
     if (menu.keyboard) items()[0]?.focus({ preventScroll: true });
     const dismiss = (event: Event) => {
       if (!contextMenu.current?.contains(event.target as Node)) setMenu(undefined);
@@ -246,7 +247,8 @@ export function QuotableMessage({
   function openContextMenu(target: Element, x: number, y: number, keyboard: boolean) {
     const image = target.closest<HTMLElement>('[data-image-path]');
     const file = target.closest<HTMLElement>('[data-file-path]')?.dataset.filePath;
-    menuOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    menuOrigin.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFileError('');
     setMenu({
       x: Math.min(x, window.innerWidth - 180),

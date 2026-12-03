@@ -681,7 +681,9 @@ function GraphCanvas({
         </g>
       </svg>
       {hoveredNode && !drag.current && (
-        <UiTooltip as="div" wrap
+        <UiTooltip
+          as="div"
+          wrap
           className={`memory-graph-card ${hoveredNode.type.toLowerCase()}${hoveredOnRight ? ' left' : ''}`}
           role="status"
         >
