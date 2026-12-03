@@ -21,6 +21,7 @@ const labels = {
     save: '保存',
     cancel: '取消',
     saveFailed: '保存失败，请重新打开配置后重试。',
+    loading: '正在读取配置…',
     loadFailed: '读取失败，点击配置重试。',
   },
   en: {
@@ -41,6 +42,7 @@ const labels = {
     save: 'Save',
     cancel: 'Cancel',
     saveFailed: 'Could not save. Reopen settings and try again.',
+    loading: 'Loading settings…',
     loadFailed: 'Could not load. Select Configure to retry.',
   },
 };
@@ -74,9 +76,15 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
     const serviceFor = (url: string) =>
       services.find((service) => service.url === url.replace(/\/+$/, ''));
     const section = document.createElement('section');
-    section.innerHTML = `<button type="button" class="setup-suite setup-model-card" aria-haspopup="dialog"><strong></strong><span class="setup-card-actions"><span data-action></span></span><span class="setup-model-caption"></span><span class="setup-model-description"></span></button>`;
+    section.innerHTML = `<button type="button" class="setup-suite setup-model-card" aria-haspopup="dialog"><strong></strong><span class="setup-card-actions"><span data-action></span></span><span class="setup-model-caption" role="status"></span><span class="setup-model-description"></span></button>`;
     section.querySelector('strong')!.textContent = title;
     section.querySelector('.setup-model-description')!.textContent = description;
+    function notify(target: Element, text: string, tone: 'default' | 'danger', persistent = false) {
+      if (ctx.showFeedback && target instanceof HTMLElement) {
+        target.textContent = '';
+        ctx.showFeedback(target, text, tone, persistent);
+      } else target.textContent = text;
+    }
     const edit = section.querySelector('button')!;
     const action = section.querySelector('[data-action]')!;
     const summary = section.querySelector('.setup-model-caption')!;
@@ -111,6 +119,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
     }
     async function load() {
       edit.disabled = true;
+      summary.textContent = t.loading;
       try {
         const [value, available] = await Promise.all([
           ctx.client.request('GET', '/settings'),
@@ -120,7 +129,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         render(value);
       } catch {
         loaded = false;
-        summary.textContent = t.loadFailed;
+        notify(summary, t.loadFailed, 'danger', true);
       } finally {
         edit.disabled = false;
       }
@@ -198,9 +207,10 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
           const ids = current.models ?? [];
           fillModels(ids, selected);
           verified = true;
-          status.textContent = ids.length ? '' : t.empty;
+          if (ids.length) status.textContent = '';
+          else notify(status, t.empty, 'danger', true);
         } catch {
-          status.textContent = t.failed;
+          notify(status, t.failed, 'danger', true);
         } finally {
           busy = false;
           refresh();
@@ -309,7 +319,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
             enabled: false,
           });
         } catch {
-          status.textContent = t.saveFailed;
+          notify(status, t.saveFailed, 'danger');
         } finally {
           busy = false;
           cancel.disabled = false;
@@ -350,7 +360,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
             const ids = await ctx.client.request('POST', '/models', credentials);
             if (!modal.open) return;
             if (!Array.isArray(ids) || !ids.length) {
-              status.textContent = t.empty;
+              notify(status, t.empty, 'danger', true);
               return;
             }
             model.replaceChildren(new Option(t.select, ''));
@@ -364,7 +374,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
             verified = true;
           }
         } catch {
-          status.textContent = saving ? t.saveFailed : t.failed;
+          notify(status, saving ? t.saveFailed : t.failed, 'danger', !saving);
         } finally {
           busy = false;
           cancel.disabled = false;

@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useState } from 'react';
@@ -110,11 +111,15 @@ export function DecisionRequestDrawer({
           <LoadingLabel>{t('desktop.decisionRequest.loading')}</LoadingLabel>
         </p>
       )}
-      {state.status === 'error' && <p role="alert">{t('desktop.decisionRequest.loadFailed')}</p>}
+      {state.status === 'error' && (
+        <FeedbackToast tone="danger">{t('desktop.decisionRequest.loadFailed')}</FeedbackToast>
+      )}
       {state.status === 'ready' &&
         (state.request ? (
           <>
-            {copyState === 'error' && <p role="alert">{t('desktop.decisionRequest.copyFailed')}</p>}
+            {copyState === 'error' && (
+              <FeedbackToast tone="danger">{t('desktop.decisionRequest.copyFailed')}</FeedbackToast>
+            )}
             <div className="request-batches">
               {bodies.map((body, index) => (
                 <section

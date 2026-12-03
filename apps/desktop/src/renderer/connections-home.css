@@ -1,0 +1,17 @@
+.settings-body:has(> .plugin-tabs-page > .channel-page[data-empty-accounts]) {
+  padding-block: var(--hh-space-4);
+}
+
+.settings-body > .plugin-tabs-page:has(> .channel-page[data-empty-accounts]) {
+  min-block-size: 100%;
+}
+
+.plugin-tabs-page > .channel-page[data-empty-accounts] {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
+.channel-page[data-empty-accounts] > .connection-state {
+  flex: 1 0 auto;
+}

@@ -1,16 +1,18 @@
+import { FeedbackToast } from './result-toast.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { GoalSummary } from '@hh/contracts';
-import { Drawer, Icon, IconButton, PageEmptyPrompt } from './components.js';
+import { Button } from '@heroui/react/button';
+import { Input } from '@heroui/react/input';
+import { TextArea } from '@heroui/react/textarea';
+import { Drawer, Icon, IconButton } from './components.js';
+import { useResizableColumn } from './session-column.js';
+import { TopicIcon } from './topic-icon.js';
+import { UiEmptyState } from './ui-empty-state.js';
 import './goal-page.css';
 
-export const goalStatus = {
-  active: t('desktop.task.inProgress'),
-  paused: t('desktop.task.paused'),
-  achieved: t('desktop.task.completed'),
-  cancelled: t('desktop.goal.ended'),
-};
+const goalSidebarResizeQuery = '(width > 680px)';
 
 export function GoalActions({
   goal,
@@ -23,7 +25,7 @@ export function GoalActions({
 }: {
   goal: GoalSummary;
   busy: boolean;
-  onOpenChat(): void;
+  onOpenChat?: () => void;
   onEdit(): void;
   onManage?: () => void;
   onToggle(): void;
@@ -31,69 +33,87 @@ export function GoalActions({
 }) {
   const [open, setOpen] = useState(false);
   const actionsId = useId();
+  const actions = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const canEdit = goal.state === 'active' || goal.state === 'paused';
+
+  useEffect(() => {
+    if (!open) return;
+    function dismissOutside(event: PointerEvent) {
+      if (event.target instanceof Node && !actions.current?.contains(event.target)) setOpen(false);
+    }
+    document.addEventListener('pointerdown', dismissOutside, true);
+    return () => document.removeEventListener('pointerdown', dismissOutside, true);
+  }, [open]);
+
+  function closeAndRestoreFocus() {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  }
+
+  function runAction(action: () => void) {
+    closeAndRestoreFocus();
+    action();
+  }
+
   return (
     <div
-      className="goal-actions"
+      ref={actions}
+      className="goal-actions tab-card-body"
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
+          setOpen(false);
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || !open) return;
         event.preventDefault();
         event.stopPropagation();
-        setOpen(false);
-        event.currentTarget.querySelector('button')?.focus();
+        closeAndRestoreFocus();
       }}
     >
-      <button
-        type="button"
-        className="icon-button goal-more"
-        aria-label={t('desktop.goal.options', { goal: String(goal.title) })}
+      <IconButton
+        ref={trigger}
+        className="goal-more"
+        icon="more"
+        label={t('desktop.goal.options', { goal: String(goal.title) })}
+        title=""
         aria-expanded={open}
         aria-controls={actionsId}
-        onClick={() => setOpen(!open)}
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          setOpen((current) => !current);
+        }}
+      />
+      <div
+        className="goal-action-list"
+        id={actionsId}
+        hidden={!open}
+        // 保持触发按钮焦点，避免 WebKit 在菜单项 click 之前因失焦关闭菜单。
+        onMouseDown={(event) => event.preventDefault()}
       >
-        ⋯
-      </button>
-      <div className="goal-action-list" id={actionsId} hidden={!open}>
-        <button type="button" onClick={onOpenChat}>
-          {t('desktop.goal.openConversation')}
-        </button>
+        {onOpenChat && (
+          <button type="button" onClick={() => runAction(onOpenChat)}>
+            {t('desktop.goal.openConversation')}
+          </button>
+        )}
         {onManage && (
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-              onManage();
-            }}
-          >
+          <button type="button" onClick={() => runAction(onManage)}>
             {t('desktop.goal.details')}
           </button>
         )}
         {canEdit && (
           <>
-            <button type="button" onClick={onEdit}>
+            <button type="button" onClick={() => runAction(onEdit)}>
               {t('desktop.goal.edit')}
             </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => {
-                setOpen(false);
-                onToggle();
-              }}
-            >
+            <button type="button" disabled={busy} onClick={() => runAction(onToggle)}>
               {goal.state === 'paused' ? t('desktop.goal.resume') : t('desktop.goal.pause')}
             </button>
             <button
               type="button"
               className="goal-danger"
               disabled={busy}
-              onClick={() => {
-                setOpen(false);
-                onEnd();
-              }}
+              onClick={() => runAction(onEnd)}
             >
               {t('desktop.goal.end')}
             </button>
@@ -125,22 +145,57 @@ export function GoalPage({
   starters?: ReactNode;
   onMore?: (() => void) | undefined;
 }) {
-  const current = goals.filter((goal) => goal.state === 'active' || goal.state === 'paused');
+  const [wide, setWide] = useState(() => matchMedia(goalSidebarResizeQuery).matches);
+  const { column, handle, width } = useResizableColumn<HTMLElement>({
+    enabled: wide,
+    storageKey: 'hh.goalListWidth',
+    defaultWidth: (available) => Math.min(272, Math.max(208, available * 0.24)),
+    controlsId: 'goal-page-sidebar',
+  });
+  useEffect(() => {
+    const media = matchMedia(goalSidebarResizeQuery);
+    const update = () => setWide(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  useLayoutEffect(() => {
+    // 背景画板位于滚动区外，与目标列表和手柄读取同一宽度。
+    const main = column.current?.closest<HTMLElement>('.app-main');
+    if (!main) return;
+    main.style.setProperty('--goal-page-sidebar-width', `${width}px`);
+    return () => {
+      main.style.removeProperty('--goal-page-sidebar-width');
+    };
+  }, [column, width]);
+
+  const active = goals.filter((goal) => goal.state === 'active');
+  const paused = goals.filter((goal) => goal.state === 'paused');
   const ended = goals.filter((goal) => goal.state === 'achieved' || goal.state === 'cancelled');
-  function rows(items: readonly GoalSummary[]) {
+  const groups = [
+    { label: 'desktop.task.inProgress', items: active, initiallyOpen: true },
+    { label: 'desktop.task.paused', items: paused, initiallyOpen: true },
+    { label: 'desktop.goal.ended', items: ended, initiallyOpen: false },
+  ] as const;
+  function list(items: readonly GoalSummary[]) {
     return (
-      <ul className="goal-page-list">
+      <ul className="goal-page-list" role="list">
         {items.map((goal) => (
-          <li className="goal-page-item" key={goal.goalId}>
-            <button className="goal-page-row" onClick={() => onOpen(goal.goalId)}>
-              <span className={`goal-page-icon ${goal.state}`}>
-                <Icon name="goals" />
+          <li className="goal-page-item tab-card" key={goal.goalId}>
+            <button
+              type="button"
+              className="goal-page-row tab-card-hit"
+              aria-haspopup="dialog"
+              onClick={() => onOpen(goal.goalId)}
+            >
+              <span className="goal-page-body tab-card-body">
+                <TopicIcon kind="goal" size="compact" />
+                <span className="goal-page-copy">
+                  <strong className="goal-page-title">{goal.title}</strong>
+                  {goal.description && (
+                    <span className="goal-page-description">{goal.description}</span>
+                  )}
+                </span>
               </span>
-              <span className="goal-page-copy">
-                <strong>{goal.title}</strong>
-                <span>{goal.description}</span>
-              </span>
-              {goal.state !== 'active' && <small>{goalStatus[goal.state]}</small>}
             </button>
             {actions(goal)}
           </li>
@@ -149,61 +204,82 @@ export function GoalPage({
     );
   }
   return (
-    <section className="page goal-page">
-      <div className="goal-page-content">
-        <header className="goal-page-heading">
-          <h1>{t('desktop.goal.title')}</h1>
-          <IconButton
-            label={t('desktop.goal.new')}
-            icon="plus"
-            disabled={!onCreate}
-            onClick={() => onCreate?.()}
-          />
-        </header>
-        {error && (
-          <p className="runtime-error" role="alert">
-            {error}
-          </p>
-        )}
-        {!loaded && !error && (
-          <p role="status">
-            <LoadingLabel>{t('desktop.goal.loading')}</LoadingLabel>
-          </p>
-        )}
-        <section className="goal-page-section" aria-label={t('desktop.goal.title')}>
-          {rows(current)}
-          {loaded && !current.length && (
-            <PageEmptyPrompt
-              message={t('desktop.goal.empty')}
-              action={t(onIdeas ? 'desktop.goal.browseIdeas' : 'desktop.goal.create')}
-              onAction={onIdeas ?? onCreate}
-            />
-          )}
+    <section className="page goal-page card-tab">
+      <div className="goal-page-scroll">
+        <aside
+          ref={column}
+          id="goal-page-sidebar"
+          className="goal-page-sidebar"
+          aria-labelledby="goal-page-title"
+        >
+          <header className="card-tab-header">
+            <h1 id="goal-page-title">{t('desktop.goal.title')}</h1>
+            <Button
+              type="button"
+              variant="primary"
+              className="pill primary"
+              fullWidth
+              isDisabled={!onCreate}
+              onPress={() => onCreate?.()}
+            >
+              {t('desktop.goal.new')}
+            </Button>
+          </header>
+          <div className="goal-page-content">
+            {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+            {!loaded && !error && (
+              <p role="status">
+                <LoadingLabel>{t('desktop.goal.loading')}</LoadingLabel>
+              </p>
+            )}
+            {loaded && !active.length && !paused.length && (
+              <UiEmptyState size="sm" title={t('desktop.goal.empty')} media={<Icon name="goals" />}>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="ui-empty-action"
+                  isDisabled={!onIdeas && !onCreate}
+                  onPress={() => (onIdeas ?? onCreate)?.()}
+                >
+                  {t(onIdeas ? 'desktop.goal.browseIdeas' : 'desktop.goal.create')}
+                </Button>
+              </UiEmptyState>
+            )}
+            {groups.map(
+              ({ label, items, initiallyOpen }) =>
+                items.length > 0 && (
+                  <details className="goal-page-group" key={label} open={initiallyOpen}>
+                    <summary>
+                      {t(label)}
+                      <span>
+                        {items.length}
+                        {onMore ? '+' : ''}
+                      </span>
+                      <Icon name="chevron" />
+                    </summary>
+                    {list(items)}
+                  </details>
+                ),
+            )}
+            {onMore && (
+              <button type="button" className="pill goal-page-more" onClick={onMore}>
+                {t('settings.refinement.loadMore')}
+              </button>
+            )}
+          </div>
+        </aside>
+        <section className="goal-page-main" aria-labelledby="goal-starters-title">
+          <div className="goal-starters">
+            <header className="goal-starters-heading">
+              <TopicIcon kind="goal" />
+              <h2 id="goal-starters-title">{t('desktop.goal.create')}</h2>
+              <p>{t('desktop.goal.createDescription')}</p>
+            </header>
+            {starters && <div className="card-tab-grid idea-card-grid">{starters}</div>}
+          </div>
         </section>
-        {ended.length > 0 && (
-          <details className="goal-page-section goal-page-group">
-            <summary>
-              {t('desktop.goal.ended')}
-              <span>
-                {ended.length}
-                {onMore ? '+' : ''}
-              </span>
-            </summary>
-            {rows(ended)}
-          </details>
-        )}
-        {onMore && (
-          <button className="pill" onClick={onMore}>
-            {t('settings.refinement.loadMore')}
-          </button>
-        )}
-        {starters && (
-          <section className="goal-starters" aria-label={t('desktop.goal.create')}>
-            <h2>{t('desktop.goal.create')}</h2>
-            <div className="idea-list">{starters}</div>
-          </section>
-        )}
       </div>
+      {handle}
     </section>
   );
 }
@@ -236,7 +312,9 @@ export function CreateGoalDialog({
       >
         <label>
           {t('desktop.goal.outcome')}
-          <input
+          <Input
+            variant="secondary"
+            fullWidth
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             maxLength={100}
@@ -245,7 +323,9 @@ export function CreateGoalDialog({
         </label>
         <label>
           {t('desktop.goal.assistance')}
-          <textarea
+          <TextArea
+            variant="secondary"
+            fullWidth
             value={description}
             onChange={(event) => setDescription(event.target.value)}
             maxLength={1600}
@@ -253,7 +333,7 @@ export function CreateGoalDialog({
             rows={4}
           />
         </label>
-        {error && <p role="alert">{error}</p>}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
         <footer>
           <button
             type="submit"

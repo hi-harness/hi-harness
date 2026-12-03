@@ -1,0 +1,256 @@
+.wb-avatar-gallery {
+  min-width: 0;
+}
+.wb-avatar-section + .wb-avatar-section {
+  margin-top: calc(var(--spacing) * 6);
+  padding-top: calc(var(--spacing) * 5);
+  border-top: var(--hh-divider-width) solid var(--separator);
+}
+.wb-avatar-section > h4 {
+  margin: 0 0 calc(var(--spacing) * 2);
+  font-size: var(--hh-font-size-base);
+  font-weight: 500;
+}
+.wb-avatar-note {
+  margin: 0 0 calc(var(--spacing) * 4);
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.7;
+}
+.wb-avatar-name {
+  display: grid;
+  gap: var(--spacing);
+  width: min(100%, calc(var(--spacing) * 65));
+  margin-bottom: calc(var(--spacing) * 4);
+  font-size: var(--hh-font-size-sm);
+}
+.wb-avatar-name > input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--hh-control-height);
+  padding: var(--hh-field-padding-y) var(--hh-field-padding-x);
+  border: var(--hh-control-border-width) solid var(--field-border);
+  border-radius: var(--hh-control-radius);
+  background: var(--field-background);
+  color: var(--field-foreground);
+  box-shadow: var(--hh-control-shadow);
+  font: inherit;
+  font-size: var(--hh-font-size-base);
+  line-height: calc(var(--spacing) * 5);
+  outline: none;
+}
+.wb-avatar-name > input:focus-visible {
+  border-color: var(--field-border-focus);
+  background: var(--field-focus);
+  box-shadow: var(--hh-control-focus-ring);
+}
+.wb-avatar-name > small {
+  color: var(--muted);
+  font-size: inherit;
+  line-height: 1.6;
+}
+.wb-avatar-cases {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 130px), 1fr));
+  gap: calc(var(--spacing) * 4);
+}
+.wb-avatar-cases > figure {
+  min-width: 0;
+  margin: 0;
+}
+.wb-avatar-visual {
+  display: grid;
+  place-items: center;
+  min-height: calc(var(--spacing) * 34);
+  padding: calc(var(--spacing) * 3);
+}
+/* 仅清理展示容器的导航布局，头像和入口尺寸沿用真实 rail 规则。 */
+.rail.wb-avatar-rail-sample {
+  display: grid;
+  place-items: center;
+  width: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  z-index: auto;
+}
+.wb-avatar-cases figcaption {
+  display: grid;
+  gap: var(--spacing);
+  color: var(--foreground);
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.6;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.wb-avatar-cases figcaption :is(code, small),
+.wb-avatar-source-line {
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+}
+.wb-avatar-welcome.chat-persona.in-welcome {
+  margin: 0;
+}
+.wb-avatar-persona-entry.persona {
+  position: static;
+  inset: auto;
+  transform: none;
+}
+.wb-avatar-session-figure {
+  grid-column: 1 / -1;
+}
+.chat-drawer.wb-avatar-session-samples {
+  position: static;
+  inset: auto;
+  display: flex;
+  flex-direction: column;
+  width: min(100%, 240px);
+  min-width: 0;
+  gap: 8px;
+  padding: 10px;
+  border: 0;
+  border-radius: var(--hh-menu-item-radius);
+  background: var(--navigation);
+  overflow: visible;
+}
+.wb-avatar-session-samples > .main-chat-card {
+  margin-bottom: 0;
+}
+.wb-avatar-hover-note {
+  margin-top: calc(var(--spacing) * 4);
+}
+.wb-assistant-ground-title {
+  margin: calc(var(--spacing) * 5) 0 calc(var(--spacing) * 3);
+  font-size: var(--hh-font-size-base);
+  font-weight: 500;
+}
+.wb-assistant-ground-samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: calc(var(--spacing) * 4);
+}
+.wb-assistant-ground-samples > figure {
+  min-width: 0;
+  margin: 0;
+}
+.wb-assistant-ground-stage {
+  --hh-assistant-ground: var(--white);
+  --hh-assistant-foreground: var(--foreground);
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: calc(var(--spacing) * 42);
+  padding: calc(var(--spacing) * 6);
+  border: var(--hh-divider-width) solid var(--separator);
+  border-radius: var(--hh-card-radius);
+  background: var(--white);
+  color: var(--foreground);
+}
+.wb-assistant-ground-stage::before {
+  content: '';
+  position: absolute;
+  inset: 65% calc(var(--spacing) * 3) calc(var(--spacing) * 3);
+  background: repeating-linear-gradient(
+    to bottom,
+    color-mix(in srgb, currentColor 12%, transparent) 0 1px,
+    transparent 1px calc(var(--spacing) * 3)
+  );
+  pointer-events: none;
+}
+.wb-assistant-ground-stage.is-dark {
+  --hh-assistant-ground: var(--black);
+  --hh-assistant-foreground: var(--white);
+  background: var(--black);
+  color: var(--white);
+}
+.wb-assistant-ground-stage > .persona {
+  z-index: 1;
+}
+.wb-assistant-ground-samples figcaption {
+  margin-top: calc(var(--spacing) * 2);
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.6;
+  text-align: center;
+}
+.wb-avatar-fallbacks {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: calc(var(--spacing) * 3);
+  margin-top: calc(var(--spacing) * 5);
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.7;
+}
+.wb-avatar-fallback-visual {
+  grid-row: 1 / span 3;
+  padding-top: var(--spacing);
+}
+.wb-avatar-fallbacks strong {
+  font-weight: 500;
+}
+.wb-avatar-fallbacks p {
+  margin: var(--spacing) 0 0;
+  color: var(--muted);
+}
+.wb-avatar-source-line {
+  margin: calc(var(--spacing) * 4) 0 0;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.wb-avatar-size-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.6;
+  text-align: start;
+}
+.wb-avatar-size-table :is(th, td) {
+  padding: calc(var(--spacing) * 2);
+  border-bottom: var(--hh-divider-width) solid var(--separator);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.wb-avatar-size-table th {
+  color: var(--muted);
+  font-weight: 500;
+}
+.wb-avatar-size-table code {
+  font-size: inherit;
+}
+.wb-avatar-parameters {
+  display: grid;
+  gap: calc(var(--spacing) * 3);
+  margin: 0;
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.7;
+}
+.wb-avatar-parameters dt {
+  margin-bottom: var(--spacing);
+  font-weight: 500;
+}
+.wb-avatar-parameters dd {
+  margin: 0;
+  color: var(--muted);
+}
+.wb-avatar-sources {
+  margin-top: calc(var(--spacing) * 4);
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.7;
+}
+.wb-avatar-sources > summary {
+  cursor: var(--cursor-interactive);
+}
+.wb-avatar-sources > code {
+  display: block;
+  margin-top: calc(var(--spacing) * 2);
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}
+@media (hover: hover) {
+  .wb-avatar-name > input:hover:not(:focus) {
+    border-color: var(--field-border-hover);
+    background: var(--field-hover);
+  }
+}

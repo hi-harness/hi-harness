@@ -17,7 +17,7 @@ export function AccountAvatar({ account }: { account: AccountView }) {
       account.displayName.trim() || name,
     ),
   ][0]!.segment.toLocaleUpperCase();
-  // A stable pseudo-random hue keeps the same account recognizable after restarting.
+  // 保留账号原来的稳定色相，将原浅底/深文字反转为同色系深底/浅文字。
   let hash = 0;
   for (const char of account.tenantId + ':' + account.accountId)
     hash = (Math.imul(31, hash) + char.codePointAt(0)!) | 0;
@@ -26,7 +26,7 @@ export function AccountAvatar({ account }: { account: AccountView }) {
     <span
       className="account-avatar"
       aria-hidden="true"
-      style={{ backgroundColor: `hsl(${hue} 36% 89%)`, color: `hsl(${hue} 32% 30%)` }}
+      style={{ backgroundColor: `hsl(${hue} 32% 30%)`, color: `hsl(${hue} 36% 89%)` }}
     >
       {account.avatarDataUrl && failedSource !== account.avatarDataUrl ? (
         <img

@@ -1,3 +1,7 @@
+import { FeedbackToast } from './result-toast.js';
+import { Checkbox } from '@heroui/react/checkbox';
+import { Input } from '@heroui/react/input';
+import { Label } from '@heroui/react/label';
 import { useEffect, useState } from 'react';
 import type { GptImportCredential, RuntimeModelConfiguration } from '@hh/contracts';
 import { client } from './chat-client.js';
@@ -93,7 +97,8 @@ export function GptModelImport({
       </p>
       <label className="settings-form-field">
         {t('settings.decisionSettings.apiKey')}
-        <input
+        <Input
+          variant="secondary"
           type="password"
           autoComplete="new-password"
           disabled={saving}
@@ -124,27 +129,33 @@ export function GptModelImport({
             {models.map((id) => {
               const added = openAi.some((item) => item.model === id);
               return (
-                <label key={id}>
-                  <input
-                    type="checkbox"
-                    checked={added || selected.includes(id)}
-                    disabled={added || saving}
-                    onChange={(event) =>
-                      setSelected(
-                        event.target.checked ? [...selected, id] : selected.filter((v) => v !== id),
-                      )
-                    }
-                  />
-                  {id}
-                  {added && <small>{t('settings.modelSettings.gptAlreadyAdded')}</small>}
-                </label>
+                <Checkbox
+                  key={id}
+                  isSelected={added || selected.includes(id)}
+                  isDisabled={added || saving}
+                  onChange={(checked) =>
+                    setSelected((current) =>
+                      checked ? [...current, id] : current.filter((value) => value !== id),
+                    )
+                  }
+                >
+                  <Checkbox.Content className="gpt-model-option">
+                    <Checkbox.Control>
+                      <Checkbox.Indicator />
+                    </Checkbox.Control>
+                    <Label>
+                      <span>{id}</span>
+                      {added && <small>{t('settings.modelSettings.gptAlreadyAdded')}</small>}
+                    </Label>
+                  </Checkbox.Content>
+                </Checkbox>
               );
             })}
           </div>
         ) : (
-          <p role="status">{t('settings.modelSettings.gptEmpty')}</p>
+          <FeedbackToast blocking>{t('settings.modelSettings.gptEmpty')}</FeedbackToast>
         ))}
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {error && !models && (
         <button className="pill" type="button" onClick={() => setAttempt(attempt + 1)}>
           {t('settings.modelSettings.gptRetry')}

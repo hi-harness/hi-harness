@@ -16,6 +16,7 @@ import {
   type OutputService,
   type OutputChannel,
   type OutputChannelDeclaration,
+  defaultOutputQuietHours,
   outputReviewModelKey,
   type OutputSettings,
   type ToolOrigin,
@@ -150,10 +151,7 @@ const defaults: OutputSettings = {
   dailyLimit: 12,
   cooldownMinutes: 5,
   quietEnabled: true,
-  quietStartMinute: 0,
-  quietEndMinute: 0,
-  quietStart: 22,
-  quietEnd: 8,
+  ...defaultOutputQuietHours,
   mutedItems: [],
 };
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');

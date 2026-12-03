@@ -94,7 +94,7 @@
 }
 .storage-cleanup-row {
   grid-template-columns: minmax(0, 1fr) auto auto;
-  border-top: 1px solid var(--settings-divider);
+  border-top: var(--hh-divider-width) solid var(--settings-divider);
 }
 .storage-cleanup-row p {
   margin-top: 3px;
@@ -107,7 +107,7 @@
 .storage-cleanup-action {
   padding: 5px 10px;
   border-radius: 8px;
-  background: var(--white);
+  background: var(--surface);
   color: var(--ink);
   font-size: 12px;
 }

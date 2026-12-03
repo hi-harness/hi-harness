@@ -1,3 +1,4 @@
+import { Input } from '@heroui/react/input';
 import { OverlayPresence } from './overlay-presence.js';
 import { windowsHost } from './desktop-bridge.js';
 import { hasChatGptLogin } from './account-client.js';
@@ -16,8 +17,9 @@ import type {
 } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { UiSelect } from './ui-select.js';
+import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
-import { useResultToast } from './result-toast.js';
+import { FeedbackToast, useResultToast } from './result-toast.js';
 
 function failure(error: unknown) {
   const code = error instanceof Error ? error.message : '';
@@ -93,9 +95,9 @@ export function DecisionSettingsPanel({
   const title = t('events.processing');
   const prefs = saved?.processing;
   const mode = draftMode ?? prefs?.mode;
-  const recommended = providers.find(
-    (p) => p.providerId === (chatGpt ? 'openai-decisions' : 'jev'),
-  );
+  const recommended =
+    providers.find((p) => p.providerId === (chatGpt ? 'openai-decisions' : 'jev')) ??
+    providers.find((p) => p.providerId === (chatGpt ? 'jev' : 'openai-decisions'));
   const initialProvider = saved?.inherited && !saved.dedicatedConfigured ? recommended : undefined;
   async function change(
     mode: EventProcessingSettings['mode'],
@@ -124,17 +126,19 @@ export function DecisionSettingsPanel({
       setLoading(false);
     }
   }
-  return (
-    <section className="setup-suite setup-main-picker" aria-label={title}>
-      <header>
-        <strong>{title}</strong>
-        {saved && (mode === 'dedicated' || !prefs) && (
-          <button type="button" className="account-link" onClick={() => setEditing(true)}>
-            {t('settings.decisionSettings.configure')}
-          </button>
-        )}
-        <SetupModelCheck ready={Boolean(saved && (mode !== 'main' || !saved.mainUnavailable))} />
-      </header>
+  const configure = saved && (mode === 'dedicated' || !prefs) && (
+    <button
+      type="button"
+      className={onboarding ? 'account-link' : 'pill primary'}
+      aria-haspopup="dialog"
+      disabled={loading}
+      onClick={() => setEditing(true)}
+    >
+      {t('settings.decisionSettings.configure')}
+    </button>
+  );
+  const content = (
+    <>
       {prefs && mode && (
         <>
           <UiSelect
@@ -179,11 +183,7 @@ export function DecisionSettingsPanel({
           </p>
         </>
       )}
-      {error && (
-        <p role="alert" className="runtime-error">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {!saved &&
         (loading ? (
           <LoadingLabel>{t('settings.decisionSettings.loadingDecisionSettings')}</LoadingLabel>
@@ -213,7 +213,26 @@ export function DecisionSettingsPanel({
         )}
       </OverlayPresence>
       {toast}
+    </>
+  );
+  return onboarding ? (
+    <section className="setup-suite setup-main-picker" aria-label={title}>
+      <header>
+        <strong>{title}</strong>
+        {configure}
+        <SetupModelCheck ready={Boolean(saved && (mode !== 'main' || !saved.mainUnavailable))} />
+      </header>
+      {content}
     </section>
+  ) : (
+    <SettingsFieldGroup
+      title={title}
+      cardClassName="decision-model-settings"
+      headingInside
+      actions={configure}
+    >
+      {content}
+    </SettingsFieldGroup>
   );
 }
 
@@ -360,7 +379,8 @@ function DecisionSettingsEditor({
                   </a>
                 )}
               </span>
-              <input
+              <Input
+                variant="secondary"
                 type="password"
                 autoComplete="off"
                 value={useSavedKey ? '••••••••••••' : key}
@@ -381,7 +401,8 @@ function DecisionSettingsEditor({
 
           <label className="settings-form-field">
             {t('settings.decisionSettings.decisionModel')}
-            <input
+            <Input
+              variant="secondary"
               value={draft.model}
               readOnly={draft.provider === 'openai-decisions'}
               required={!selected?.modelOptional}
@@ -391,7 +412,8 @@ function DecisionSettingsEditor({
           </label>
           <label className="settings-form-field">
             {t('settings.decisionSettings.endpoint')}
-            <input
+            <Input
+              variant="secondary"
               type="url"
               value={draft.endpoint}
               required
@@ -424,7 +446,7 @@ function DecisionSettingsEditor({
           <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {toast}
     </SettingsFormDialog>
   );

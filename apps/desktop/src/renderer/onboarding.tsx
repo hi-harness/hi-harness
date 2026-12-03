@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { prefetchOnboardingConnections } from './connections.js';
 import { transitionSetup } from './setup-transition.js';
 import { hasSetup } from './desktop-presentation.js';
@@ -833,17 +834,11 @@ function AgentSelection({
                             )}
                           </>
                         )}
-                        {codexError && (
-                          <p className="runtime-error" role="alert">
-                            {codexError}
-                          </p>
-                        )}
+                        {codexError && <FeedbackToast tone="danger">{codexError}</FeedbackToast>}
                       </div>
                     )}
                     {showCodexControls && !expanded && codexError && (
-                      <p className="runtime-error" role="alert">
-                        {codexError}
-                      </p>
+                      <FeedbackToast tone="danger">{codexError}</FeedbackToast>
                     )}
                   </div>
                 );
@@ -867,14 +862,14 @@ function AgentSelection({
             {t('settings.onboarding.otherConnectedAgentsStayAvailable')}
           </p>
           {!reconnecting && unverified.length > 0 && (
-            <p className="run-muted" role="status">
+            <FeedbackToast blocking>
               {t('settings.onboarding.someLocalAgentsCouldNot')}
-            </p>
+            </FeedbackToast>
           )}
           {!reconnecting && (error || (!loading && failedKinds.length === runtimeKinds.length)) && (
-            <p className="runtime-error" role="alert">
+            <FeedbackToast tone="danger">
               {error || t('settings.onboarding.couldNotVerifyAgentStatus')}
-            </p>
+            </FeedbackToast>
           )}
           <footer className="setup-nav-actions">
             <button
@@ -999,7 +994,7 @@ export function OnboardingCard({
             className="welcome-dismiss"
             onClick={onDismiss}
             aria-label={t('settings.onboarding.dismiss')}
-            title={t('settings.onboarding.dismiss')}
+            data-ui-tooltip={t('settings.onboarding.dismiss')}
           >
             <Icon name="close" />
           </button>

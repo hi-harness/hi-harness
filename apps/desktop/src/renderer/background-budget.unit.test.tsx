@@ -12,10 +12,14 @@ before(async () => {
       value: { addEventListener() {}, localStorage: { getItem: () => language } },
       configurable: true,
     },
-    document: { value: { documentElement: { lang: '' } }, configurable: true },
     BroadcastChannel: { value: undefined, configurable: true },
   });
+  // Keep the document absent during import so React Aria uses its server environment.
   ({ BackgroundBudgetNotice } = await import('./background-budget.js'));
+  Object.defineProperty(globalThis, 'document', {
+    value: { documentElement: { lang: '' } },
+    configurable: true,
+  });
 });
 after(() => {
   Reflect.deleteProperty(globalThis, 'window');

@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopBridge, windowsHost, windowsCodexBridge } from './desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
@@ -844,9 +845,9 @@ export function HarnessSettingsPanel({
                         kind !== 'codex' && <p>{description}</p>
                       )}
                       {(profileErrors[kind] || (kind === 'codex' && codexHealthError)) && (
-                        <p role="alert">
+                        <FeedbackToast blocking>
                           {t('settings.harnessSettings.couldNotLoadConnectionStatus')}
-                        </p>
+                        </FeedbackToast>
                       )}
                       {configured.length > 1 && (
                         <ul>
@@ -984,29 +985,6 @@ export function HarnessSettingsPanel({
                                       : 'settings.version.check',
                                   )}
                                 </button>
-                                {codex?.candidates && codex.candidates.length > 1 && (
-                                  <select
-                                    aria-label={t('settings.onboarding.chooseCodexCli')}
-                                    value={codex.pendingPath ?? codex.runningPath}
-                                    onChange={async (event) => {
-                                      try {
-                                        await client.selectCodexEntry(event.target.value);
-                                        cache.codex = {};
-                                        recheckCodex();
-                                      } catch {
-                                        setCodexUpdateError(
-                                          t('settings.codexAccount.chooseFailed'),
-                                        );
-                                      }
-                                    }}
-                                  >
-                                    {codex.candidates.map((path) => (
-                                      <option key={path} value={path}>
-                                        {path}
-                                      </option>
-                                    ))}
-                                  </select>
-                                )}
                                 {codex && (codex.canRepair || codex.canUpdate || codexBusy) && (
                                   <button
                                     type="button"
@@ -1026,21 +1004,43 @@ export function HarnessSettingsPanel({
                                   </button>
                                 )}
                               </div>
+                              {codex?.candidates && codex.candidates.length > 1 && (
+                                <select
+                                  aria-label={t('settings.onboarding.chooseCodexCli')}
+                                  title={codex.pendingPath ?? codex.runningPath}
+                                  value={codex.pendingPath ?? codex.runningPath}
+                                  onChange={async (event) => {
+                                    try {
+                                      await client.selectCodexEntry(event.target.value);
+                                      cache.codex = {};
+                                      recheckCodex();
+                                    } catch {
+                                      setCodexUpdateError(t('settings.codexAccount.chooseFailed'));
+                                    }
+                                  }}
+                                >
+                                  {codex.candidates.map((path) => (
+                                    <option key={path} value={path}>
+                                      {path}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
                             </div>
                             {codex?.devCodexRestartPending && (
-                              <p role="status">{t('settings.codex.devRestartPending')}</p>
+                              <FeedbackToast>{t('settings.codex.devRestartPending')}</FeedbackToast>
                             )}
                             {codexWarning && !(codex?.canRepair && codex.helperFailures.length) && (
-                              <p role="status">{codexWarning}</p>
+                              <FeedbackToast blocking>{codexWarning}</FeedbackToast>
                             )}
                             {codex?.canRepair && codex.helperFailures.length > 0 && (
                               <>
-                                <p role="status">
+                                <FeedbackToast blocking>
                                   {t(
                                     'settings.harnessSettings.codexInstallationIsIncompleteRepair',
                                   )}
-                                </p>
-                                <details>
+                                </FeedbackToast>
+                                <details className="ui-disclosure">
                                   <summary>
                                     {t('settings.harnessSettings.technicalDetails')}
                                   </summary>
@@ -1084,11 +1084,13 @@ export function HarnessSettingsPanel({
                               </div>
                             )}
                             {codex === null && (
-                              <p role="alert">
+                              <FeedbackToast tone="danger">
                                 {t('settings.harnessSettings.couldNotCheckForUpdates2')}
-                              </p>
+                              </FeedbackToast>
                             )}
-                            {codexUpdateError && <p role="alert">{codexUpdateError}</p>}
+                            {codexUpdateError && (
+                              <FeedbackToast tone="danger">{codexUpdateError}</FeedbackToast>
+                            )}
                           </section>
                           <details
                             className="settings-group cr-advanced"
@@ -1131,12 +1133,14 @@ export function HarnessSettingsPanel({
                         <p>{t('settings.harnessSettings.setupUnavailable')}</p>
                       )}
                       {local && localError && localHarnesses && (
-                        <p role="alert">{t('settings.harnessSettings.couldNotDetectCliTools')}</p>
+                        <FeedbackToast blocking>
+                          {t('settings.harnessSettings.couldNotDetectCliTools')}
+                        </FeedbackToast>
                       )}
                       {activity && !progress && (
-                        <p role={activity.state === 'error' ? 'alert' : 'status'}>
+                        <FeedbackToast tone={activity.state === 'error' ? 'danger' : 'default'}>
                           {activity.message}
-                        </p>
+                        </FeedbackToast>
                       )}
                       {kind === 'pi' && (
                         <ModelSettingsPanel
@@ -1184,7 +1188,7 @@ export function HarnessSettingsPanel({
           )}
         </p>
       )}
-      {configError && <p role="alert">{configError}</p>}
+      {configError && <FeedbackToast tone="danger">{configError}</FeedbackToast>}
     </section>
   );
 }

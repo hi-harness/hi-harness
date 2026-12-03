@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { useEffect, useState } from 'react';
@@ -6,6 +7,7 @@ import { IconButton, Drawer } from './components.js';
 import { desktopIdentity } from './account-client.js';
 import { client } from './chat-client.js';
 import { UiSelect } from './ui-select.js';
+import { DateInput } from './date-input.js';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const hours = Array.from({ length: 24 }, (_, n) => ({ value: pad(n), label: pad(n) }));
@@ -38,12 +40,12 @@ function TimeField({
     <fieldset className="diagnostics-time-field" disabled={disabled}>
       <legend>{label}</legend>
       <div className="diagnostics-time-controls">
-        <input
-          type="date"
+        <DateInput
           aria-label={t('settings.diagnostics.date', { label: label })}
           required
-          value={date}
-          onChange={(event) => onChange(`${event.target.value}T${time}`)}
+          disabled={disabled}
+          value={date ?? ''}
+          onValueChange={(next) => onChange(`${next}T${time}`)}
         />
         <UiSelect
           label={t('settings.diagnostics.hour')}
@@ -290,26 +292,21 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           </div>
         )}
         {upload?.state === 'succeeded' && (
-          <div role="status">
-            <p>{t('settings.diagnostics.feedbackUploaded')}</p>
-            <p className="diagnostics-hint">
-              {t('settings.diagnostics.feedbackId')}
-              {upload.id}
-            </p>
-          </div>
+          <FeedbackToast description={t('settings.diagnostics.feedbackId') + upload.id}>
+            {t('settings.diagnostics.feedbackUploaded')}
+          </FeedbackToast>
         )}
         {upload?.state === 'failed' && (
-          <div role="alert">
-            <p>{diagnosticError(upload.error ?? 'upload_failed')}</p>
-            <p className="diagnostics-hint">
-              {t('settings.diagnostics.feedbackId')}
-              {upload.id}
-            </p>
-          </div>
+          <FeedbackToast
+            tone="danger"
+            description={t('settings.diagnostics.feedbackId') + upload.id}
+          >
+            {diagnosticError(upload.error ?? 'upload_failed')}
+          </FeedbackToast>
         )}
         {error && (
           <>
-            <p role="alert">{error}</p>
+            <FeedbackToast tone="danger">{error}</FeedbackToast>
             <IconButton
               icon="refresh"
               label={t('settings.diagnostics.refreshStatus')}
@@ -321,18 +318,16 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           </>
         )}
         {saved && (
-          <p role="status">
+          <FeedbackToast>
             {t('settings.diagnostics.exported')}
             {saved}
-          </p>
+          </FeedbackToast>
         )}
         {(upload?.warnings.length || upload?.warningCodes?.length
           ? diagnosticWarnings(upload)
           : warnings
         ).map((warning) => (
-          <p role="status" key={warning}>
-            {warning}
-          </p>
+          <FeedbackToast key={warning}>{warning}</FeedbackToast>
         ))}
       </form>
     </Drawer>

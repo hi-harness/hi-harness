@@ -1,9 +1,18 @@
+import { FeedbackToast } from './result-toast.js';
+import { Tabs } from '@heroui/react/tabs';
+import { Checkbox } from '@heroui/react/checkbox';
+import { ToggleButton } from '@heroui/react/toggle-button';
+import { ToggleButtonGroup } from '@heroui/react/toggle-button-group';
 import { IconButton } from './components.js';
-import { modelUsagePages, type ModelUsagePage } from './model-usage-navigation.js';
+import {
+  isModelUsagePage,
+  modelUsagePages,
+  type ModelUsagePage,
+} from './model-usage-navigation.js';
 import { BackgroundBudgetCard } from './background-budget.js';
 import { desktopLanguage, modelUsageGroupTitle, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   modelUsageScenarios,
   modelUsageSources,
@@ -16,6 +25,8 @@ import {
 import { sumUsageTotals } from '@hh/model-usage/totals';
 import { client } from './chat-client.js';
 import './model-usage.css';
+import { DateInput } from './date-input.js';
+import { UiSearchField } from './ui-search-field.js';
 
 const labels: Record<ModelUsageScenario, string> = {
   main_chat: t('settings.modelUsage.mainChat'),
@@ -25,13 +36,16 @@ const labels: Record<ModelUsageScenario, string> = {
   memory_generation: t('settings.modelUsage.memoryGeneration'),
   memory_graph: t('desktop.developerTools.memoryGraph'),
 };
+const usageGroups = ['session', 'model'] as const;
+const usagePurposes = ['all', ...modelUsageScenarios] as const;
+const usageDatePresets = [1, 7, 30] as const;
 const colors: Record<ModelUsageScenario, string> = {
-  main_chat: '#006edb',
-  side_chat: '#9a6fe8',
-  goal_chat: '#27aa9a',
-  event_decision: '#ef9446',
-  memory_generation: '#83b7ed',
-  memory_graph: '#a4773d',
+  main_chat: 'var(--usage-chart-1)',
+  side_chat: 'var(--usage-chart-2)',
+  goal_chat: 'var(--usage-chart-3)',
+  event_decision: 'var(--usage-chart-4)',
+  memory_generation: 'var(--usage-chart-5)',
+  memory_graph: 'var(--muted)',
 };
 const number = (value: number | null) =>
   value === null ? '—' : value.toLocaleString(desktopLanguage());
@@ -139,19 +153,23 @@ function CacheChart({ report }: { report: ModelUsageReport }) {
       </h3>
       <div className="usage-legend usage-toggles">
         {modelUsageScenarios.map((s) => (
-          <label key={s}>
-            <input
-              type="checkbox"
-              checked={selected.includes(s)}
-              style={{ accentColor: colors[s] }}
-              onChange={(e) =>
-                setSelected((previous) =>
-                  e.target.checked ? [...previous, s] : previous.filter((v) => v !== s),
-                )
-              }
-            />
-            {labels[s]}
-          </label>
+          <Checkbox
+            key={s}
+            isSelected={selected.includes(s)}
+            onChange={(checked) =>
+              setSelected((previous) =>
+                checked ? [...previous, s] : previous.filter((v) => v !== s),
+              )
+            }
+          >
+            <Checkbox.Content>
+              <Checkbox.Control>
+                <Checkbox.Indicator />
+              </Checkbox.Control>
+              <i aria-hidden="true" style={{ background: colors[s] }} />
+              {labels[s]}
+            </Checkbox.Content>
+          </Checkbox>
         ))}
       </div>
       <svg
@@ -192,7 +210,14 @@ function CacheChart({ report }: { report: ModelUsageReport }) {
               {points.map(
                 (p) =>
                   p && (
-                    <circle key={p.date} cx={p.x} cy={p.y} r="2.7" fill="white" stroke={colors[s]}>
+                    <circle
+                      key={p.date}
+                      cx={p.x}
+                      cy={p.y}
+                      r="2.7"
+                      fill="var(--surface)"
+                      stroke={colors[s]}
+                    >
                       <title>
                         {p.date} · {labels[s]}: {percent(p.rate)}
                       </title>
@@ -321,34 +346,53 @@ function UsageDetails({ report }: { report: ModelUsageReport }) {
     <section className="usage-details" aria-label={t('settings.modelUsage.usageDetails')}>
       <div className="usage-section-heading">
         <h3>{t('settings.modelUsage.usageDetails')}</h3>
-        <div className="usage-segment">
-          {(['session', 'model'] as const).map((m) => (
-            <button key={m} aria-pressed={mode === m} onClick={() => setMode(m)}>
+        <ToggleButtonGroup
+          className="usage-segment"
+          aria-label={t('settings.modelUsage.usageDetails')}
+          size="sm"
+          isDetached
+          selectionMode="single"
+          disallowEmptySelection
+          selectedKeys={[mode]}
+          onSelectionChange={(keys) => {
+            const next = usageGroups.find((item) => keys.has(item));
+            if (next) setMode(next);
+          }}
+        >
+          {usageGroups.map((m) => (
+            <ToggleButton key={m} id={m}>
               {m === 'session'
                 ? t('settings.modelUsage.bySession')
                 : t('settings.modelUsage.byModel')}
-            </button>
+            </ToggleButton>
           ))}
-        </div>
+        </ToggleButtonGroup>
       </div>
-      <div
+      <ToggleButtonGroup
         className="usage-filters"
-        role="group"
         aria-label={t('settings.modelUsage.filterByPurpose')}
+        size="sm"
+        isDetached
+        selectionMode="single"
+        disallowEmptySelection
+        selectedKeys={[scenario]}
+        onSelectionChange={(keys) => {
+          const next = usagePurposes.find((item) => keys.has(item));
+          if (next) setScenario(next);
+        }}
       >
-        {(['all', ...modelUsageScenarios] as const).map((s) => (
-          <button key={s} aria-pressed={scenario === s} onClick={() => setScenario(s)}>
+        {usagePurposes.map((s) => (
+          <ToggleButton key={s} id={s}>
             {s === 'all' ? t('settings.modelUsage.all') : labels[s]}
-          </button>
+          </ToggleButton>
         ))}
-      </div>
-      <input
-        type="search"
+      </ToggleButtonGroup>
+      <UiSearchField
         className="usage-search"
-        aria-label={t('settings.modelUsage.searchSessionsOrModels')}
+        ariaLabel={t('settings.modelUsage.searchSessionsOrModels')}
         placeholder={t('settings.modelUsage.searchSessionsOrModels')}
         value={search}
-        onChange={(e) => setSearch(e.target.value)}
+        onChange={setSearch}
       />
       {!filtered.length && (
         <p className="usage-note">{t('settings.modelUsage.noUsageRecordsMatchThese')}</p>
@@ -422,21 +466,6 @@ function UsageDetails({ report }: { report: ModelUsageReport }) {
 }
 
 const sourceTabs = ['all', ...modelUsageSources] as const;
-
-function navigateTabs(event: KeyboardEvent<HTMLDivElement>) {
-  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-  const index = tabs.indexOf(event.target as HTMLButtonElement);
-  const next = {
-    ArrowLeft: (index + tabs.length - 1) % tabs.length,
-    ArrowRight: (index + 1) % tabs.length,
-    Home: 0,
-    End: tabs.length - 1,
-  }[event.key];
-  if (next === undefined) return;
-  event.preventDefault();
-  tabs[next]!.focus();
-  tabs[next]!.click();
-}
 
 export function ModelUsagePanel({
   page,
@@ -529,79 +558,77 @@ export function ModelUsagePanel({
     setInvalidRange(false);
     setPreset(null);
   }
-  return (
-    <div className="model-usage-panel">
-      <div
-        className="panel-scope-tabs usage-page-tabs"
-        role="tablist"
-        onKeyDown={navigateTabs}
-        aria-label={t('settings.nav.usage')}
-      >
-        {modelUsagePages.map((item) => (
-          <button
-            key={item}
-            id={`usage-tab-${item}`}
-            role="tab"
-            aria-selected={page === item}
-            aria-controls={`usage-page-${item}`}
-            type="button"
-            tabIndex={page === item ? 0 : -1}
-            onClick={() => onNavigate(item)}
-          >
-            {pageLabels[item]}
-          </button>
-        ))}
-      </div>
-      <div className="usage-toolbar" hidden={budgetPage}>
-        <div className="usage-toolbar-row">
-          <div className="usage-segment">
-            {[1, 7, 30].map((d) => (
-              <button key={d} aria-pressed={preset === d} onClick={() => choose(d)}>
-                {d === 1
-                  ? t('settings.modelUsage.today')
-                  : t('settings.modelUsage.lastDays', { d: d })}
-              </button>
-            ))}
-            <button aria-pressed={preset === null} onClick={() => setPreset(null)}>
-              {t('settings.modelUsage.custom')}
-            </button>
-          </div>
-          <form
-            className="usage-dates"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const values = new FormData(e.currentTarget);
-              apply({
-                startDate: String(values.get('startDate')),
-                endDate: String(values.get('endDate')),
-              });
-            }}
-          >
-            <input
-              type="date"
+  const toolbar = (
+    <div className="usage-toolbar">
+      <div className="usage-toolbar-row">
+        <ToggleButtonGroup
+          className="usage-segment"
+          aria-label={t('desktop.developerTools.dateRange')}
+          size="sm"
+          isDetached
+          selectionMode="single"
+          disallowEmptySelection
+          selectedKeys={[preset === null ? 'custom' : String(preset)]}
+          onSelectionChange={(keys) => {
+            if (keys.has('custom')) setPreset(null);
+            else {
+              const next = usageDatePresets.find((item) => keys.has(String(item)));
+              if (next !== undefined) choose(next);
+            }
+          }}
+        >
+          {usageDatePresets.map((d) => (
+            <ToggleButton
+              key={d}
+              id={String(d)}
+              onPress={() => {
+                if (preset === d) choose(d);
+              }}
+            >
+              {d === 1
+                ? t('settings.modelUsage.today')
+                : t('settings.modelUsage.lastDays', { d: d })}
+            </ToggleButton>
+          ))}
+          <ToggleButton id="custom">{t('settings.modelUsage.custom')}</ToggleButton>
+        </ToggleButtonGroup>
+        <form
+          className="usage-dates"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const values = new FormData(e.currentTarget);
+            apply({
+              startDate: String(values.get('startDate')),
+              endDate: String(values.get('endDate')),
+            });
+          }}
+        >
+          <div className="usage-date-range">
+            <DateInput
               name="startDate"
               aria-label={t('settings.modelUsage.startDate')}
               aria-invalid={invalidRange || undefined}
               aria-describedby={invalidRange ? 'usage-range-error' : undefined}
               value={draft.startDate}
-              onChange={(e) => {
+              onValueChange={(startDate) => {
                 setPreset(null);
-                setDraft({ ...draft, startDate: e.target.value });
+                setDraft({ ...draft, startDate });
               }}
             />
-            <span>—</span>
-            <input
-              type="date"
+            <span aria-hidden="true">—</span>
+            <DateInput
               name="endDate"
               aria-label={t('settings.modelUsage.endDate')}
               aria-invalid={invalidRange || undefined}
               aria-describedby={invalidRange ? 'usage-range-error' : undefined}
               value={draft.endDate}
-              onChange={(e) => {
+              onValueChange={(endDate) => {
                 setPreset(null);
-                setDraft({ ...draft, endDate: e.target.value });
+                setDraft({ ...draft, endDate });
               }}
             />
+          </div>
+          <div className="usage-date-actions">
             <button type="submit" className="usage-apply">
               {t('settings.modelUsage.apply')}
             </button>
@@ -619,139 +646,148 @@ export function ModelUsagePanel({
             >
               ›
             </button>
-          </form>
-          <IconButton
-            icon="refresh"
-            label={t('settings.modelUsage.refreshModelUsage')}
-            onClick={() => setRefresh((v) => v + 1)}
-          />
-        </div>
-        {invalidRange && (
-          <p id="usage-range-error" role="alert" className="usage-range-error">
-            {t('settings.modelUsage.selectAValidDateRange')}
-          </p>
-        )}
+            <IconButton
+              icon="refresh"
+              label={t('settings.modelUsage.refreshModelUsage')}
+              onClick={() => setRefresh((v) => v + 1)}
+            />
+          </div>
+        </form>
       </div>
-      <div className="usage-source-filter" hidden={budgetPage}>
-        <div
-          className="panel-scope-tabs usage-source-tabs"
-          role="tablist"
-          aria-label={t('budget.sourceFilter')}
-          onKeyDown={navigateTabs}
-        >
-          {sourceTabs.map((value) => (
-            <button
-              key={value}
-              id={`usage-source-${value}`}
-              type="button"
-              role="tab"
-              aria-selected={source === value}
-              aria-controls="usage-source-results"
-              tabIndex={source === value ? 0 : -1}
-              onClick={() => setSource(value)}
-            >
-              {t(`budget.source.${value}`)}
-            </button>
-          ))}
-        </div>
-      </div>
-      <div
-        className="usage-scroll"
-        ref={scroll}
-        role="region"
-        aria-label={t('settings.modelUsage.modelUsageScrollableVertically')}
-        tabIndex={0}
-        aria-busy={!budgetPage && loading}
-      >
-        <section
-          hidden={!budgetPage}
-          role="tabpanel"
-          id="usage-page-background-budget"
-          aria-labelledby="usage-tab-background-budget"
-        >
-          <BackgroundBudgetCard load={loadBudget} save={saveBudget} />
-        </section>
-        <div
-          id="usage-source-results"
-          role="tabpanel"
-          aria-labelledby={`usage-source-${source}`}
-          hidden={budgetPage}
-        >
-          {loading && (
-            <p role="status" className="usage-note">
-              <LoadingLabel>{t('settings.modelUsage.loadingModelUsage')}</LoadingLabel>
-            </p>
-          )}
-          {error && (
-            <p role="alert" className="usage-error">
-              {error}{' '}
-              <button onClick={() => setRefresh((v) => v + 1)}>
-                {t('settings.modelUsage.retry')}
-              </button>
-            </p>
-          )}
-          {report && (
-            <>
-              <section
-                hidden={page !== 'model-usage'}
-                role="tabpanel"
-                id="usage-page-model-usage"
-                aria-labelledby="usage-tab-model-usage"
-              >
-                <section
-                  className="usage-overview"
-                  aria-label={t('settings.modelUsage.usageSummary')}
-                >
-                  <span>{t('settings.modelUsage.totalTokens')}</span>
-                  <strong>{number(report.totals.totalTokens)}</strong>
-                  <dl>
-                    {[
-                      [t('settings.modelUsage.inputTokens'), number(report.totals.inputTokens)],
-                      [t('settings.modelUsage.outputTokens'), number(report.totals.outputTokens)],
-                      [
-                        t('settings.modelUsage.cacheReadTokens'),
-                        number(report.totals.cachedInputTokens),
-                      ],
-                      [t('settings.modelUsage.cacheHitRate'), percent(report.totals.cacheHitRate)],
-                    ].map(([label, value]) => (
-                      <div key={label}>
-                        <dt>{label}</dt>
-                        <dd>{value}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </section>
-                <p className="usage-note">
-                  {t('settings.modelUsage.inputIncludesCacheReadsAnd')}
-                  {coverage(report.totals)}.
-                </p>
-                {!report.totals.calls ? (
-                  <div className="usage-empty">{t('settings.modelUsage.noUsageRecordsInThis')}</div>
-                ) : (
-                  <>
-                    <DailyChart report={report} />
-                    <CacheChart report={report} />
-                  </>
-                )}
-                <p className="usage-note">
-                  {t('settings.modelUsage.totalsIncludeReportedUsageMissing')}
-                </p>
-              </section>
-              <section
-                hidden={page !== 'usage-details'}
-                role="tabpanel"
-                id="usage-page-usage-details"
-                aria-labelledby="usage-tab-usage-details"
-              >
-                <UsageDetails report={report} />
-                <p className="usage-note">
-                  {t('settings.modelUsage.totalsIncludeReportedUsageMissing')}
-                </p>
-              </section>
-            </>
-          )}
-        </div>
-      </div>
+      {invalidRange && (
+        <FeedbackToast tone="danger" id="usage-range-error">
+          {t('settings.modelUsage.selectAValidDateRange')}
+        </FeedbackToast>
+      )}
     </div>
+  );
+  const results = (
+    <>
+      {loading && (
+        <p role="status" className="usage-note">
+          <LoadingLabel>{t('settings.modelUsage.loadingModelUsage')}</LoadingLabel>
+        </p>
+      )}
+      {error && (
+        <FeedbackToast
+          tone="danger"
+          timeout={0}
+          action={{
+            children: t('settings.modelUsage.retry'),
+            onPress: () => setRefresh((v) => v + 1),
+          }}
+        >
+          {error}
+        </FeedbackToast>
+      )}
+      {report && (
+        <>
+          <section hidden={page !== 'model-usage'}>
+            <section className="usage-overview" aria-label={t('settings.modelUsage.usageSummary')}>
+              <span>{t('settings.modelUsage.totalTokens')}</span>
+              <strong>{number(report.totals.totalTokens)}</strong>
+              <dl>
+                {[
+                  [t('settings.modelUsage.inputTokens'), number(report.totals.inputTokens)],
+                  [t('settings.modelUsage.outputTokens'), number(report.totals.outputTokens)],
+                  [
+                    t('settings.modelUsage.cacheReadTokens'),
+                    number(report.totals.cachedInputTokens),
+                  ],
+                  [t('settings.modelUsage.cacheHitRate'), percent(report.totals.cacheHitRate)],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <dt>{label}</dt>
+                    <dd>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+            <p className="usage-note">
+              {t('settings.modelUsage.inputIncludesCacheReadsAnd')}
+              {coverage(report.totals)}.
+            </p>
+            {!report.totals.calls ? (
+              <div className="usage-empty">{t('settings.modelUsage.noUsageRecordsInThis')}</div>
+            ) : (
+              <>
+                <DailyChart report={report} />
+                <CacheChart report={report} />
+              </>
+            )}
+            <p className="usage-note">
+              {t('settings.modelUsage.totalsIncludeReportedUsageMissing')}
+            </p>
+          </section>
+          <section hidden={page !== 'usage-details'}>
+            <UsageDetails report={report} />
+            <p className="usage-note">
+              {t('settings.modelUsage.totalsIncludeReportedUsageMissing')}
+            </p>
+          </section>
+        </>
+      )}
+    </>
+  );
+
+  return (
+    <Tabs
+      className="hh-underline-tabs model-usage-panel"
+      variant="secondary"
+      selectedKey={page}
+      onSelectionChange={(key: string | number) => {
+        if (typeof key === 'string' && isModelUsagePage(key)) onNavigate(key);
+      }}
+    >
+      <Tabs.ListContainer className="usage-page-tabs">
+        <Tabs.List aria-label={t('settings.nav.usage')}>
+          {modelUsagePages.map((item) => (
+            <Tabs.Tab key={item} id={item}>
+              {pageLabels[item]}
+              <Tabs.Indicator />
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+      </Tabs.ListContainer>
+      <Tabs.Panel className="usage-page-panel" id={page}>
+        <div
+          className="usage-scroll"
+          ref={scroll}
+          role="region"
+          aria-label={t('settings.modelUsage.modelUsageScrollableVertically')}
+          tabIndex={0}
+        >
+          <section hidden={!budgetPage}>
+            <BackgroundBudgetCard load={loadBudget} save={saveBudget} />
+          </section>
+          <div className="usage-report" hidden={budgetPage}>
+            {toolbar}
+            <Tabs
+              className="hh-underline-tabs usage-source-tabs"
+              variant="secondary"
+              selectedKey={source}
+              onSelectionChange={(key: string | number) => {
+                const selected = sourceTabs.find((item) => item === key);
+                if (selected !== undefined) setSource(selected);
+              }}
+            >
+              <Tabs.ListContainer>
+                <Tabs.List aria-label={t('budget.sourceFilter')}>
+                  {sourceTabs.map((value) => (
+                    <Tabs.Tab key={value} id={value}>
+                      {t(`budget.source.${value}`)}
+                      <Tabs.Indicator />
+                    </Tabs.Tab>
+                  ))}
+                </Tabs.List>
+              </Tabs.ListContainer>
+              <Tabs.Panel className="usage-source-results" id={source} aria-busy={loading}>
+                {results}
+              </Tabs.Panel>
+            </Tabs>
+          </div>
+        </div>
+      </Tabs.Panel>
+    </Tabs>
   );
 }

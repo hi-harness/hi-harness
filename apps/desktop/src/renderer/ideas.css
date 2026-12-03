@@ -1,0 +1,85 @@
+.card-tab-grid > .idea-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  align-items: start;
+  align-content: center;
+  gap: calc(var(--spacing) * 4);
+}
+
+.card-tab-grid > .idea-row > .idea-copy {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  gap: calc(var(--spacing) * 2);
+}
+
+.card-tab-grid > .idea-row .idea-copy > strong {
+  color: var(--foreground);
+  font-size: calc(var(--spacing) * 4);
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.card-tab-grid > .idea-row .idea-copy > span {
+  font-size: var(--hh-font-size-base);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.idea-choice-action {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--hh-button-height-sm);
+  height: var(--hh-button-height-sm);
+  color: var(--muted);
+}
+
+.idea-choice-action > svg {
+  width: var(--hh-icon-size);
+  height: var(--hh-icon-size);
+}
+
+.card-tab-grid > .idea-row > .idea-choice-action {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+  align-self: center;
+}
+
+/* 点子选择器占一列，业务表单和提示独占一行。 */
+.idea-card-grid > :not(.tab-card, [data-idea-placement]) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+/* 同一个 InspirationMenu 只换视觉入口，原弹出内容和开关事件不变。 */
+.composer-inspiration > button.inspiration-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: var(--hh-button-height-sm);
+  height: var(--hh-button-height-sm);
+  min-width: var(--hh-button-height-sm);
+  min-height: var(--hh-button-height-sm);
+  padding: 0;
+  gap: 0;
+  border: var(--hh-control-border-width) solid var(--border);
+  border-radius: var(--hh-button-radius);
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: none;
+}
+.composer-inspiration > button.inspiration-trigger > svg {
+  width: var(--hh-icon-size);
+  height: var(--hh-icon-size);
+}
+.composer-inspiration > button.inspiration-trigger[aria-expanded='true'] {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--foreground);
+}
+.composer-inspiration > button.inspiration-trigger:focus-visible {
+  outline: none;
+  box-shadow: var(--hh-focus-ring);
+}

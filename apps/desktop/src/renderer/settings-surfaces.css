@@ -1,0 +1,194 @@
+/* 统一设置分组底板，深色以弹窗表面为基准略微提亮。 */
+:is(.settings-dialog, .settings-form-dialog, .settings-form-group, .partner-archive) {
+  --hh-settings-surface: var(--white);
+  --hh-settings-field-surface: var(--hh-settings-surface);
+}
+:root:is(.dark, [data-theme='dark'])
+  :is(.settings-dialog, .settings-form-dialog, .settings-form-group, .partner-archive) {
+  --hh-settings-surface: color-mix(in srgb, var(--overlay) 94%, var(--white));
+  --hh-settings-field-surface: color-mix(in srgb, var(--hh-settings-surface) 90%, var(--ink));
+  --hh-settings-secondary-action-background: var(--hh-settings-field-surface);
+}
+.settings-dialog :is(.settings-general, .grouped-settings, .channel-drawer) {
+  --settings-group: var(--hh-settings-surface);
+}
+.settings-form-group,
+.settings-dialog
+  :is(
+    .settings-general-group,
+    .settings-group,
+    .background-budget-card,
+    :is(.settings-body, .settings-subpage-body) .surface,
+    .notification-subscriptions,
+    .notification-permission,
+    .notification-info
+  ) {
+  border: var(--hh-card-border-width) solid var(--border);
+  border-radius: 12px;
+  background: var(--hh-settings-surface);
+  box-shadow: none;
+}
+.settings-dialog .runtime-settings :is(.codex-isolation-entry, .runtime-isolation-unavailable) {
+  padding-inline: 14px;
+}
+
+dialog.settings-form-dialog {
+  background: var(--overlay);
+  color: var(--overlay-foreground);
+}
+
+/* 复合输入框的边界由外壳提供，内层输入和日期浮层沿用原样式。 */
+:is(
+    .settings-dialog .settings-body,
+    .settings-dialog .settings-subpage-body,
+    .settings-form-dialog .settings-form-body,
+    .settings-form-group
+  )
+  :is(
+    input:where(
+      :not([type]),
+      [type='text'],
+      [type='search'],
+      [type='password'],
+      [type='email'],
+      [type='url'],
+      [type='tel'],
+      [type='number'],
+      [type='date'],
+      [type='time'],
+      [type='month']
+    ),
+    textarea,
+    select,
+    .ui-select,
+    .select__trigger,
+    .hh-date-input,
+    .card-date-trigger,
+    .search-field__group,
+    .input-group,
+    .date-input-group,
+    .settings-time-picker
+  ):not(
+    :where(
+      .hh-date-input-value,
+      [data-hh-date-proxy],
+      .flatpickr-calendar input,
+      .flatpickr-calendar select,
+      .search-field__input,
+      .input-group__input,
+      .date-input-group__input,
+      .visually-hidden
+    )
+  ) {
+  --field-background: var(--hh-settings-field-surface);
+  --field-hover: var(--hh-settings-field-surface);
+  --field-focus: var(--hh-settings-field-surface);
+  --hh-control-border-width: var(--hh-card-border-width);
+  --field-border-width: var(--hh-card-border-width);
+  border: var(--hh-control-border-width) solid var(--field-border);
+  background-color: var(--field-background);
+}
+
+/* 独立动作共享内距、描边和键盘焦点，完整列表行仍作为导航入口。 */
+:is(.settings-dialog, .settings-form-dialog, .settings-form-group)
+  :is(
+    .settings-list-entry > .channel-connect,
+    .settings-row-action,
+    .runtime-profile-action,
+    .codex-isolation-archive .runtime-settings-action,
+    .model-settings.embedded .model-settings-header button,
+    .settings-field-group-heading .settings-field-group-actions .pill,
+    .main-chat-appearance .appearance-reset,
+    .general-local-list > .setup-channel-row > a,
+    .runtime-local-configuration > .configuration-link,
+    .notification-add,
+    .notification-permission-action,
+    .cap-show-all,
+    .market-another-account,
+    .desktop-update-actions .pill:not(.primary),
+    .channel-detail-footer > button:not(.channel-disconnect, .danger)
+  ) {
+  --hh-hover-base: var(
+    --hh-settings-action-background,
+    var(--hh-settings-secondary-action-background, transparent)
+  );
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: var(--hh-button-height-sm);
+  padding: 4px 12px;
+  border: var(--hh-card-border-width) solid var(--hh-settings-action-border, var(--border));
+  border-radius: var(--hh-button-radius);
+  background-color: var(--hh-hover-base);
+  color: var(--hh-settings-action-color, var(--foreground));
+  text-decoration: none;
+  text-align: center;
+
+  &:not(:disabled, [aria-disabled='true'], [data-disabled='true']):is(
+      :hover,
+      :focus-visible,
+      :active
+    ) {
+    background-color: var(--hh-hover-base);
+    color: var(--hh-settings-action-color, var(--foreground));
+    text-decoration: none;
+  }
+  @media (hover: hover) {
+    &:not(:disabled, [aria-disabled='true'], [data-disabled='true']):hover {
+      background-image: linear-gradient(
+        var(--hh-hover-overlay, var(--hover)),
+        var(--hh-hover-overlay, var(--hover))
+      );
+    }
+  }
+  &:not(:disabled, [aria-disabled='true'], [data-disabled='true']):active {
+    background-image: linear-gradient(
+      var(--hh-pressed-overlay, var(--hover-pressed)),
+      var(--hh-pressed-overlay, var(--hover-pressed))
+    );
+  }
+  &:focus-visible {
+    outline: none;
+    box-shadow: var(--hh-focus-ring);
+  }
+  &:is(:disabled, [aria-disabled='true'], [data-disabled='true']) {
+    background-color: var(--hh-settings-secondary-action-background, var(--default));
+    color: var(--muted);
+    border-color: var(--border);
+    opacity: var(--hh-disabled-opacity);
+  }
+}
+:is(.settings-dialog, .settings-form-group)
+  :is(
+    .settings-list-entry > .channel-connect,
+    :where(.settings-field-group-heading .settings-field-group-actions) .pill.primary,
+    .general-local-list > .setup-channel-row > a,
+    .notification-add,
+    .notification-permission-action,
+    .channel-detail-footer > :is(.channel-connect, .ego-lite-action)
+  ) {
+  --hh-settings-action-background: var(--hh-primary-background);
+  --hh-settings-action-color: var(--hh-primary-foreground);
+  --hh-settings-action-border: var(--hh-primary-border);
+  --hh-hover-overlay: color-mix(in srgb, var(--hh-primary-foreground) 4%, transparent);
+  --hh-pressed-overlay: color-mix(in srgb, var(--hh-primary-foreground) 8%, transparent);
+}
+.settings-dialog .settings-field-group-heading .settings-field-group-actions .pill {
+  height: auto;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-shadow: none;
+}
+.settings-dialog .runtime-local-configuration > .configuration-link {
+  margin-inline-end: 14px;
+}
+.settings-dialog .runtime-local-configuration:is(:hover, :focus-visible) > .configuration-link {
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+:is(.settings-dialog, .settings-form-group)
+  .settings-list-entry:has(> button.channel-connect:enabled:is(:hover, :focus-visible)):not(
+    :has(> .settings-list-row:hover)
+  ) {
+  background: transparent;
+}

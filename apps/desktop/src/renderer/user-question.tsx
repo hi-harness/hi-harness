@@ -1,7 +1,13 @@
+import { FeedbackToast } from './result-toast.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useId, useState } from 'react';
-import { Icon } from './components.js';
+import { Button } from '@heroui/react/button';
+import { Label } from '@heroui/react/label';
+import { Radio } from '@heroui/react/radio';
+import { RadioGroup } from '@heroui/react/radio-group';
+import { TextArea } from '@heroui/react/textarea';
+import { Icon, IconButton } from './components.js';
 import './user-question.css';
 
 export interface UserQuestion {
@@ -66,47 +72,49 @@ export function UserQuestionCard({
             <Icon name="chat" />
             {heading}
           </span>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label={t('desktop.userQuestion.collapse')}
+          <IconButton
+            icon="close"
+            label={t('desktop.userQuestion.collapse')}
+            title=""
             onClick={onDismiss}
-          >
-            <Icon name="close" />
-          </button>
+          />
         </div>
         <h2 id={`${id}-title`}>{question.question}</h2>
-        <fieldset className="user-question-options" disabled={busy}>
-          <legend className="user-question-legend">{t('desktop.userQuestion.instructions')}</legend>
+        <RadioGroup
+          className="user-question-options"
+          name={id}
+          aria-label={t('desktop.userQuestion.instructions')}
+          value={typeof selected === 'number' ? String(selected) : null}
+          isDisabled={busy}
+          onChange={(value) => {
+            setSelected(Number(value));
+            setOther('');
+          }}
+        >
           {question.options.map((option, index) => (
-            <label className="user-question-option" key={option.label} title={option.description}>
-              <input
-                type="radio"
-                name={id}
-                checked={selected === index}
-                onChange={() => {
-                  setSelected(index);
-                  setOther('');
-                }}
-              />
-              <span className="user-question-number" aria-hidden="true">
-                {index + 1}
-              </span>
-              <span className="user-question-copy">
-                <strong>
-                  {option.label}
-                  {option.recommended && <small>{t('desktop.userQuestion.recommended')}</small>}
-                </strong>
-              </span>
-              <span className="user-question-check" aria-hidden="true">
-                <Icon name="check" />
-              </span>
-            </label>
+            <Radio key={option.label} value={String(index)}>
+              <Radio.Content className="user-question-option" data-ui-tooltip={option.description}>
+                <span className="user-question-number" aria-hidden="true">
+                  {index + 1}
+                </span>
+                <Label className="user-question-copy">
+                  <strong>
+                    {option.label}
+                    {option.recommended && <small>{t('desktop.userQuestion.recommended')}</small>}
+                  </strong>
+                </Label>
+                <span className="user-question-check" aria-hidden="true">
+                  <Icon name="check" />
+                </span>
+              </Radio.Content>
+            </Radio>
           ))}
-        </fieldset>
+        </RadioGroup>
         <footer className="user-question-footer">
-          <textarea
+          <TextArea
             className="user-question-input"
+            variant="secondary"
+            fullWidth
             aria-label={t('desktop.userQuestion.other')}
             placeholder={t('desktop.userQuestion.enterAnswer')}
             disabled={busy}
@@ -118,28 +126,30 @@ export function UserQuestionCard({
             }}
           />
           <div>
-            <button
+            <Button
               type="button"
-              className="user-question-skip"
-              disabled={busy}
-              onClick={() => onAnswer({ kind: 'skip' })}
+              variant="secondary"
+              className="pill user-question-skip"
+              isDisabled={busy}
+              onPress={() => onAnswer({ kind: 'skip' })}
             >
               {t('desktop.userQuestion.skip')}
-            </button>
-            <button type="submit" className="user-question-send" disabled={!answer || busy}>
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              className="pill primary user-question-send"
+              isDisabled={!answer || busy}
+            >
               {busy ? (
                 <LoadingLabel>{t('desktop.userQuestion.sending')}</LoadingLabel>
               ) : (
                 actionLabel
               )}
-            </button>
+            </Button>
           </div>
         </footer>
-        {error && (
-          <p className="runtime-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </form>
     </section>
   );

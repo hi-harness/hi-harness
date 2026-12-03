@@ -1,6 +1,9 @@
+import { FeedbackToast } from './result-toast.js';
+import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { UiSelect } from './ui-select.js';
 import { desktopBridge } from './desktop-bridge.js';
+import { Tabs } from '@heroui/react/tabs';
 import { t } from './locale.js';
 import { desktopLanguage } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -170,6 +173,14 @@ export function PluginSurface({
   compose.current = onCompose;
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [feedback, setFeedback] = useState<{
+    host: HTMLElement;
+    message: string;
+    tone: 'default' | 'danger';
+    persistent: boolean;
+    id: number;
+  }>();
+  const feedbackSequence = useRef(0);
   const plugin = item.plugin!;
   const openGoal = useRef(onOpenGoal);
   openGoal.current = onOpenGoal;
@@ -177,9 +188,11 @@ export function PluginSurface({
   mountChange.current = onMountChange;
   useEffect(() => {
     const stop = new AbortController();
+    setFeedback(undefined);
     const element = document.createElement('div');
     element.className = 'plugin-mount';
-    container.current!.append(element);
+    const surface = container.current!;
+    surface.append(element);
     let mounted: PluginUiInstance | undefined;
     let ready!: () => void;
     const loaded = new Promise<void>((resolve) => {
@@ -215,6 +228,11 @@ export function PluginSurface({
         const initialChat = chatRef.current;
         const instance = await module.mount(element, {
           mountSelect: mountPluginSelect,
+          showFeedback(source, message, tone, persistent = false) {
+            if (stop.signal.aborted || !message || desktopIdentity() !== identity) return;
+            const host = source.closest('dialog') ?? surface;
+            setFeedback({ host, message, tone, persistent, id: ++feedbackSequence.current });
+          },
           ...(item.plugin?.definition.contributions.some(
             (c) => c.id === item.contributionId && c.target === 'settings.models',
           ) && {
@@ -442,12 +460,20 @@ export function PluginSurface({
           <LoadingLabel>{t('settings.pluginUi.loadingPluginUi')}</LoadingLabel>
         </p>
       )}
-      {error && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className="plugin-surface" ref={container} hidden={Boolean(error)} />
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      <div
+        className="plugin-surface"
+        data-idea-placement={idea && placement}
+        ref={container}
+        hidden={Boolean(error)}
+      />
+      {feedback &&
+        createPortal(
+          <FeedbackToast key={feedback.id} tone={feedback.tone} blocking={feedback.persistent}>
+            {feedback.message}
+          </FeedbackToast>,
+          feedback.host,
+        )}
       {error && fallback}
     </>
   );
@@ -474,52 +500,59 @@ export function PluginTabs({
 }) {
   const [selected, setSelected] = useState('core.sources');
   const current = items.find((item) => item.id === selected) ?? items[0];
+  const content = current?.plugin
+    ? (unavailableContent ?? (
+        <PluginSurface
+          key={current.plugin.activationId + current.contributionId}
+          item={current}
+          session={session}
+          navigate={navigate}
+          {...(connectionId ? { connectionId } : {})}
+          fallback={current.id.startsWith('core.') ? children : undefined}
+        />
+      ))
+    : children;
   return (
     <section className="plugin-tabs-page">
       {errors.map((error) => (
-        <p key={error} className="runtime-error" role="alert">
+        <FeedbackToast tone="danger" key={error}>
           {error}
-        </p>
+        </FeedbackToast>
       ))}
-      {items.length > 1 && (
-        <div
-          className="plugin-tabs"
-          role="tablist"
-          aria-label={
-            connectionId
-              ? t('settings.pluginUi.connectionDetails')
-              : t('settings.pluginUi.connectionsPage')
-          }
+      {current && items.length > 1 ? (
+        <Tabs
+          className="hh-underline-tabs plugin-tab-layout"
+          variant="secondary"
+          selectedKey={current.id}
+          onSelectionChange={(key) => setSelected(String(key))}
         >
-          {items.map((item) => (
-            <button
-              key={item.id}
-              role="tab"
-              aria-selected={current?.id === item.id}
-              className={'pill ' + (current?.id === item.id ? 'primary' : '')}
-              onClick={() => setSelected(item.id)}
+          <Tabs.ListContainer>
+            <Tabs.List
+              className="plugin-tabs"
+              aria-label={
+                connectionId
+                  ? t('settings.pluginUi.connectionDetails')
+                  : t('settings.pluginUi.connectionsPage')
+              }
             >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      )}
-      {notice}
-      {current?.plugin ? (
-        <section className="plugin-tab-content" role="tabpanel" aria-label={current.label}>
-          {unavailableContent ?? (
-            <PluginSurface
-              key={current.plugin.activationId + current.contributionId}
-              item={current}
-              session={session}
-              navigate={navigate}
-              {...(connectionId ? { connectionId } : {})}
-              fallback={current.id.startsWith('core.') ? children : undefined}
-            />
-          )}
-        </section>
+              {items.map((item) => (
+                <Tabs.Tab key={item.id} id={item.id}>
+                  {item.label}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              ))}
+            </Tabs.List>
+          </Tabs.ListContainer>
+          {notice}
+          <Tabs.Panel className="plugin-tab-content" id={current.id}>
+            {content}
+          </Tabs.Panel>
+        </Tabs>
       ) : (
-        children
+        <>
+          {notice}
+          {current?.plugin ? <section className="plugin-tab-content">{content}</section> : content}
+        </>
       )}
     </section>
   );

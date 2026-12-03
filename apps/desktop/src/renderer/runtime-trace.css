@@ -5,11 +5,11 @@
 }
 .runtime-trace-group {
   margin-top: 16px;
-  border-top: 1px solid var(--line);
+  border-top: var(--hh-divider-width) solid var(--line);
   padding-top: 12px;
 }
 .runtime-trace-group > summary {
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   padding: 6px 8px;
   border-radius: 9px;
   font-size: 13px;
@@ -45,7 +45,7 @@
 .runtime-trace-table td,
 .runtime-trace-table th {
   padding: 8px 4px;
-  border-bottom: 1px solid var(--line);
+  border-bottom: var(--hh-divider-width) solid var(--line);
 }
 .runtime-trace-table tr:hover,
 .runtime-trace-table tr:focus-visible {
@@ -75,10 +75,10 @@
   background: var(--blue);
 }
 .runtime-trace-error {
-  color: var(--red, #d93025);
+  color: var(--danger);
 }
 .runtime-trace-error .runtime-trace-bar {
-  background: var(--red, #d93025);
+  background: var(--danger);
 }
 .runtime-trace-controls {
   display: flex;
@@ -90,11 +90,12 @@
   color: inherit;
   padding: 5px 10px;
   border-radius: 4px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .runtime-trace-controls button[aria-pressed='true'] {
-  color: var(--blue);
+  color: var(--ink-selected);
   border-color: currentColor;
+  font-weight: 500;
 }
 .runtime-trace-scroll {
   overflow-x: auto;

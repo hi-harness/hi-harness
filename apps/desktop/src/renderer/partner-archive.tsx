@@ -1,4 +1,7 @@
+import { FeedbackToast } from './result-toast.js';
 import { useEffect, useId, useRef, useState } from 'react';
+import { Input } from '@heroui/react/input';
+import { TextArea } from '@heroui/react/textarea';
 import type { AgentView } from '@hh/contracts';
 import { userMemoryTemplate } from '@hh/prompts/user-memory';
 import { archiveDocumentContent } from './archive-document-content.js';
@@ -11,6 +14,7 @@ import { useCompanionAppearance } from './pet-avatar.js';
 import { PetPreview } from './pet-preview.js';
 import { petText } from './pet-text.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
+import { SettingsFormLabel } from './settings-form-row.js';
 import './partner-archive.css';
 
 type MemoryFile = 'agent' | 'user';
@@ -51,27 +55,24 @@ export function PartnerArchive({
 
   return (
     <div className="partner-archive">
-      <div hidden={detail !== undefined}>
-        <button
-          type="button"
-          className="archive-memory-card"
-          aria-label={t('desktop.memory.title')}
-          aria-haspopup="dialog"
-          ref={memoryButton}
-          onClick={() => setLibraryOpen(true)}
-        >
-          <span className="archive-memory-icon">
-            <Icon name="memory" />
-          </span>
-          <span className="archive-memory-label">
-            <strong>{t('desktop.memory.title')}</strong>
-            <span>{t('desktop.chat.archiveMemoryHint')}</span>
-          </span>
-          <span className="archive-card-chevron">
+      <div className="archive-groups" hidden={detail !== undefined}>
+        <div className="archive-card">
+          <button
+            type="button"
+            className="archive-row"
+            aria-label={t('desktop.memory.title')}
+            aria-haspopup="dialog"
+            ref={memoryButton}
+            onClick={() => setLibraryOpen(true)}
+          >
+            <span className="archive-row-copy">
+              <SettingsFormLabel>{t('desktop.memory.title')}</SettingsFormLabel>
+              <small>{t('desktop.chat.archiveMemoryHint')}</small>
+            </span>
             <Icon name="chevron" />
-          </span>
-        </button>
-        <div className="archive-settings">
+          </button>
+        </div>
+        <div className="archive-card">
           <ArchiveName agentName={agentName} onRename={onRename} />
           <button
             ref={appearanceButton}
@@ -79,21 +80,23 @@ export function PartnerArchive({
             className="archive-row"
             onClick={() => setDetail('appearance')}
           >
-            <span>{t('desktop.chat.partnerAppearance')}</span>
+            <SettingsFormLabel>{t('desktop.chat.partnerAppearance')}</SettingsFormLabel>
             <Icon name="chevron" />
           </button>
         </div>
-        <ArchiveDocument
-          file="agent"
-          title={t('settings.memory.agentTitle', { agent: agentName })}
-          onDiscuss={onDiscuss}
-        />
-        <ArchiveDocument
-          file="user"
-          title={t('settings.memory.userTitle', { agent: agentName })}
-          onDiscuss={onDiscuss}
-          refresh={libraryOpen}
-        />
+        <div className="archive-card">
+          <ArchiveDocument
+            file="agent"
+            title={t('settings.memory.agentTitle', { agent: agentName })}
+            onDiscuss={onDiscuss}
+          />
+          <ArchiveDocument
+            file="user"
+            title={t('settings.memory.userTitle', { agent: agentName })}
+            onDiscuss={onDiscuss}
+            refresh={libraryOpen}
+          />
+        </div>
       </div>
       {detail && (
         <section className="archive-detail" aria-label={title}>
@@ -136,6 +139,9 @@ function ArchiveName({
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [error, setError] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const editor = useRef<HTMLInputElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
   const errorId = useId();
   const composing = useRef(false);
   const focused = useRef(false);
@@ -152,6 +158,9 @@ function ArchiveName({
     next.save();
   }
   useEffect(() => flush, []);
+  useEffect(() => {
+    if (editing) editor.current?.focus();
+  }, [editing]);
 
   function schedule(value: string) {
     if (pending.current) clearTimeout(pending.current.timer);
@@ -173,58 +182,96 @@ function ArchiveName({
     }
     pending.current = { timer: setTimeout(flush, 350), save };
   }
+
+  function finish(value: string) {
+    if (!focused.current) return;
+    const name = value.trim();
+    const wasComposing = composing.current;
+    composing.current = false;
+    focused.current = false;
+    setEditing(false);
+    if (!name || name === agentName) setDraft(null);
+    else if (wasComposing || error) schedule(value);
+    flush();
+  }
+
+  function cancel() {
+    if (pending.current) clearTimeout(pending.current.timer);
+    pending.current = undefined;
+    latest.current += 1;
+    composing.current = false;
+    focused.current = false;
+    setEditing(false);
+    setDraft(null);
+    setError(false);
+  }
+
   return (
-    <>
-      <label className="archive-row archive-name-row">
-        <span>{t('desktop.chat.partnerName')}</span>
-        <input
-          type="text"
-          maxLength={120}
-          value={draft ?? agentName}
-          aria-label={t('desktop.chat.editPartnerName')}
-          aria-describedby={error ? errorId : undefined}
-          onFocus={(event) => {
-            focused.current = true;
-            event.currentTarget.select();
-          }}
-          onChange={(event) => {
-            const value = event.currentTarget.value;
-            setDraft(value);
-            schedule(value);
-          }}
-          onCompositionStart={() => {
-            composing.current = true;
-            if (pending.current) {
-              clearTimeout(pending.current.timer);
-              pending.current = undefined;
-            }
-          }}
-          onCompositionEnd={(event) => {
-            composing.current = false;
-            schedule(event.currentTarget.value);
-          }}
-          onBlur={(event) => {
-            focused.current = false;
-            if (!event.currentTarget.value.trim() || event.currentTarget.value.trim() === agentName)
-              setDraft(null);
-            else if (error) schedule(event.currentTarget.value);
-            flush();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && !composing.current) {
+    <div>
+      {editing ? (
+        <div className="archive-row archive-name-row">
+          <SettingsFormLabel>{t('desktop.chat.partnerName')}</SettingsFormLabel>
+          <Input
+            variant="secondary"
+            ref={editor}
+            type="text"
+            maxLength={120}
+            value={draft ?? agentName}
+            aria-label={t('desktop.chat.editPartnerName')}
+            aria-describedby={error ? errorId : undefined}
+            onFocus={(event) => {
+              focused.current = true;
+              event.currentTarget.select();
+            }}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              setDraft(value);
+              schedule(value);
+            }}
+            onCompositionStart={() => {
+              composing.current = true;
+              if (pending.current) {
+                clearTimeout(pending.current.timer);
+                pending.current = undefined;
+              }
+            }}
+            onCompositionEnd={(event) => {
+              composing.current = false;
+              schedule(event.currentTarget.value);
+            }}
+            onBlur={(event) => finish(event.currentTarget.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') event.stopPropagation();
+              if (event.nativeEvent.isComposing || composing.current) return;
+              if (event.key === 'Escape') cancel();
+              else if (event.key === 'Enter') finish(event.currentTarget.value);
+              else return;
               event.preventDefault();
-              event.currentTarget.blur();
-            }
-          }}
-        />
-        <Icon name="edit" />
-      </label>
-      {error && (
-        <p className="form-error archive-name-error" role="alert" id={errorId}>
-          {t('settings.accounts.couldNotSaveTheName')}
-        </p>
+              requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
+            }}
+          />
+        </div>
+      ) : (
+        <button
+          ref={editButton}
+          type="button"
+          className="archive-row archive-name-row"
+          aria-label={`${t('desktop.chat.editPartnerName')} ${draft ?? agentName}`}
+          aria-describedby={error ? errorId : undefined}
+          onClick={() => setEditing(true)}
+        >
+          <SettingsFormLabel>{t('desktop.chat.partnerName')}</SettingsFormLabel>
+          <span className="archive-field-value">
+            <span>{draft ?? agentName}</span>
+          </span>
+        </button>
       )}
-    </>
+      {error && (
+        <FeedbackToast tone="danger" id={errorId}>
+          {t('settings.accounts.couldNotSaveTheName')}
+        </FeedbackToast>
+      )}
+    </div>
   );
 }
 
@@ -232,7 +279,7 @@ function ArchiveAppearance({ onManage }: { onManage(): void }) {
   const appearance = useCompanionAppearance();
   const [failedSource, setFailedSource] = useState('');
   return appearance ? (
-    <div className="archive-appearance">
+    <div className="archive-card archive-appearance">
       <div className="archive-heading">
         <div>
           <h3>{petText(appearance.item).name}</h3>
@@ -251,7 +298,7 @@ function ArchiveAppearance({ onManage }: { onManage(): void }) {
         onError={() => setFailedSource(appearance.source)}
       />
       {failedSource === appearance.source && (
-        <p role="alert">{t('settings.pets.couldNotLoadThePreview')}</p>
+        <FeedbackToast tone="danger">{t('settings.pets.couldNotLoadThePreview')}</FeedbackToast>
       )}
     </div>
   ) : (
@@ -304,16 +351,16 @@ function ArchiveDocument({
     <section className="archive-document">
       <button
         type="button"
-        className="archive-row archive-document-trigger"
+        className="archive-row"
+        aria-label={t('desktop.chat.editArchiveDocument', { title })}
         aria-haspopup="dialog"
         disabled={!doc}
         onClick={() => setEditing(true)}
       >
-        <span className="archive-document-label">
-          <strong>{title}</strong>
-          <span className="archive-summary">{summary || status}</span>
+        <SettingsFormLabel className="archive-document-title">{title}</SettingsFormLabel>
+        <span className="archive-field-value">
+          <small>{summary || status}</small>
         </span>
-        <Icon name="chevron" />
       </button>
       {editing && doc && (
         <ArchiveDocumentEditor
@@ -402,7 +449,7 @@ function ArchiveDocumentEditor({
       leadingAction={
         <button
           type="button"
-          className="archive-discuss"
+          className="pill archive-discuss"
           disabled={busy || dirty}
           onClick={() => {
             onClose();
@@ -446,7 +493,8 @@ function ArchiveDocumentEditor({
     >
       <label className="settings-form-field">
         {file === 'user' && t('desktop.chat.editManualProfile')}
-        <textarea
+        <TextArea
+          variant="secondary"
           className="archive-edit-text"
           rows={12}
           aria-label={title}
@@ -462,21 +510,21 @@ function ArchiveDocumentEditor({
         />
       </label>
       {preferences && (
-        <details className="archive-reading">
+        <details className="archive-reading ui-disclosure">
           <summary>{t('desktop.chat.archiveLearnedPreferences')}</summary>
           <MessageMarkdown text={preferences} />
         </details>
       )}
       {doc.configuredSoul && (
-        <details className="archive-reading">
+        <details className="archive-reading ui-disclosure">
           <summary>{t('desktop.chat.configuredSoul')}</summary>
           <MessageMarkdown text={doc.configuredSoul} />
         </details>
       )}
       {error && (
-        <p role="alert" id={errorId}>
+        <FeedbackToast tone="danger" id={errorId}>
           {t(error)}
-        </p>
+        </FeedbackToast>
       )}
       {needsReload && (
         <button type="button" className="pill" disabled={busy} onClick={reloadLatest}>

@@ -26,7 +26,7 @@ export function EventReference({ reference }: { reference: MessageEventReference
       <button
         type="button"
         className="event-reference"
-        title={reference.title}
+        data-ui-tooltip={reference.title}
         aria-label={t('desktop.eventReference.viewOriginal', { name: String(reference.title) })}
         onClick={() => setOpen(true)}
       >

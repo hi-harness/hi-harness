@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopIdentity } from './account-client.js';
 import { companionContextBridge } from './desktop-bridge.js';
@@ -5,6 +6,9 @@ import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useMemo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { GoalSummary, Task } from '@hh/contracts';
+import { Checkbox } from '@heroui/react/checkbox';
+import { ToggleButton } from '@heroui/react/toggle-button';
+import { ToggleButtonGroup } from '@heroui/react/toggle-button-group';
 import { useGoalPages } from './goal-pages.js';
 import { client } from './chat-client.js';
 import { Drawer, Icon } from './components.js';
@@ -17,17 +21,9 @@ import {
   taskFilters,
   type TaskFilter,
 } from './task-status.js';
+import { TaskStatusChip } from './task-status-chip.js';
 import { TaskConfirmationPanel } from './task-confirmation.js';
 import './items-page.css';
-
-function TaskStatus({ state }: { state: Task['state'] }) {
-  return (
-    <span className={`task-status-label task-color-${state}`}>
-      <i aria-hidden="true" />
-      {taskStatusLabels[state]}
-    </span>
-  );
-}
 
 function TodoGroup({
   label,
@@ -50,17 +46,17 @@ function TodoGroup({
           className="todo-group-toggle"
           aria-label={t('desktop.items.group', {
             action: t(expanded ? 'desktop.items.collapse' : 'desktop.items.expand'),
-            group: String(label),
+            group: label,
           })}
           aria-expanded={expanded}
           aria-controls={listId}
-          onClick={() => setExpanded(!expanded)}
+          onClick={() => setExpanded((current) => !current)}
         >
           <Icon name="chevron" />
         </button>
         <h3 className="todo-group-label">
           {openGoal ? (
-            <button type="button" onClick={openGoal}>
+            <button type="button" aria-haspopup="dialog" onClick={openGoal}>
               {label}
             </button>
           ) : (
@@ -95,6 +91,8 @@ export function ItemsPage({
   goals,
   scopeKey,
   onOpenGoal,
+  goalDetailOpen,
+  goalDetailError,
   onCompose,
   active,
 }: {
@@ -103,6 +101,8 @@ export function ItemsPage({
   versions?: { goalsVersion: string; tasksVersion: string } | undefined;
   scopeKey: string;
   onOpenGoal(goalId: string): void;
+  goalDetailOpen: boolean;
+  goalDetailError: string;
   onCompose(text: string, goalId: Task['goalId']): void;
   active: boolean;
 }) {
@@ -117,6 +117,8 @@ export function ItemsPage({
   const [notice, setNotice] = useState('');
   const [savingIds, setSavingIds] = useState<readonly string[]>([]);
   const save = useRef({ active: false });
+  const itemsBody = useRef<HTMLDivElement>(null);
+  const activeFilterButton = useRef<HTMLButtonElement>(null);
   const reading = active && savingIds.length === 0;
   const open = useItemGroup('open', filter, versions?.tasksVersion, reading && expanded.open);
   const done = useItemGroup(
@@ -181,7 +183,11 @@ export function ItemsPage({
     void client
       .task(selectedId)
       .then((task) => {
-        if (live) setSelectedDetail(task);
+        if (live) {
+          setSelectedDetail((current) =>
+            current?.taskId === task.taskId && current.revision > task.revision ? current : task,
+          );
+        }
       })
       .catch((error) => {
         if (live && /not_found|404/.test(String(error))) setSelectedId(undefined);
@@ -197,7 +203,9 @@ export function ItemsPage({
     (!row || selectedDetail.revision >= row.revision)
       ? selectedDetail
       : row;
-  const visibleTask = active ? selected?.taskId : undefined;
+  const linkedGoalId = selected?.goalId;
+  const selectedDeadline = selected?.dueAt ?? selected?.checkAt;
+  const visibleTask = active && !goalDetailOpen ? selected?.taskId : undefined;
   useEffect(() => {
     if (!visibleTask) return;
     const native = companionContextBridge();
@@ -237,6 +245,7 @@ export function ItemsPage({
     }
     for (const page of Object.values(pages))
       page.setItems((current) => current.map((item) => updated.get(item.taskId) ?? item));
+    setSelectedDetail((current) => (current && updated.get(current.taskId)) ?? current);
     setCheckedIds((current) => new Set([...current].filter((id) => !updated.has(id))));
     if (notificationPending) setNotice(t('desktop.items.notifyFailed'));
     if (failed) setNotice(t('desktop.items.statusUnconfirmed', { count: String(failed) }));
@@ -277,55 +286,69 @@ export function ItemsPage({
           count={group[0]?.groupCount ?? (partial ? group.length + '+' : group.length)}
           openGoal={goalId ? () => onOpenGoal(goalId) : undefined}
         >
-          <ul className="item-list">
+          <ul className="item-list card-tab-grid" role="list">
             {group.map((item) => {
               const canComplete =
                 item.worker === 'human' && (item.state === 'open' || item.state === 'in_progress');
               return (
-                <li className="item-row" key={item.taskId}>
+                <li className="item-row tab-card" key={item.taskId}>
                   {canComplete && (
-                    <label className="item-selection-control">
-                      <input
-                        type="checkbox"
-                        className="item-checkbox"
-                        aria-label={t('desktop.items.select') + item.title}
-                        checked={checkedIds.has(item.taskId)}
-                        disabled={disableChanges}
-                        onChange={(event) => {
-                          const checked = event.currentTarget.checked;
-                          setCheckedIds((current) => {
-                            const next = new Set(current);
-                            if (checked) next.add(item.taskId);
-                            else next.delete(item.taskId);
-                            return next;
-                          });
-                        }}
-                      />
-                    </label>
+                    <Checkbox
+                      className="item-selection-control tab-card-body"
+                      aria-label={t('desktop.items.select') + item.title}
+                      isSelected={checkedIds.has(item.taskId)}
+                      isDisabled={disableChanges}
+                      onChange={(checked) => {
+                        setCheckedIds((current) => {
+                          const next = new Set(current);
+                          if (checked) next.add(item.taskId);
+                          else next.delete(item.taskId);
+                          return next;
+                        });
+                      }}
+                    >
+                      <Checkbox.Content className="item-checkbox-content">
+                        <Checkbox.Control>
+                          <Checkbox.Indicator />
+                        </Checkbox.Control>
+                      </Checkbox.Content>
+                    </Checkbox>
                   )}
                   <button
                     type="button"
-                    className="item-open"
+                    className="item-open tab-card-hit"
                     aria-haspopup="dialog"
                     aria-label={item.title}
-                    aria-describedby={`item-meta-${item.taskId}`}
+                    aria-describedby={`item-status-${item.taskId} item-assignee-${item.taskId}`}
                     onClick={(event) => {
                       event.currentTarget.focus({ preventScroll: true });
                       setSelectedId(item.taskId);
                     }}
                   >
-                    <span className="item-copy">
-                      <span className="item-title">{item.title}</span>
-                      <span className="item-meta" id={`item-meta-${item.taskId}`}>
-                        <TaskStatus state={item.state} />
-                        <span>
-                          {item.worker === 'agent'
-                            ? t('desktop.task.assistant')
-                            : t('desktop.task.mine')}
+                    <span className="item-copy tab-card-body">
+                      <span className="item-card-heading">
+                        <span className="item-card-status" id={`item-status-${item.taskId}`}>
+                          <TaskStatusChip state={item.state} />
                         </span>
+                        <span className="item-title">{item.title}</span>
+                      </span>
+                      <span className="item-card-description">
+                        <span className="item-assignee" id={`item-assignee-${item.taskId}`}>
+                          <Icon name="person" />
+                          {t(
+                            item.worker === 'agent'
+                              ? 'desktop.task.assistant'
+                              : 'desktop.task.mine',
+                          )}
+                        </span>
+                        {item.description.trim() && (
+                          <>
+                            <span className="item-card-divider" aria-hidden="true" />
+                            <span className="item-preview">{item.description}</span>
+                          </>
+                        )}
                       </span>
                     </span>
-                    <Icon name="chevron" />
                   </button>
                 </li>
               );
@@ -335,7 +358,7 @@ export function ItemsPage({
       );
     });
   }
-  function loadAtBoundary(pane: HTMLDivElement) {
+  function loadAtBoundary(pane: HTMLElement) {
     const viewport = pane.getBoundingClientRect();
     for (const state of itemTaskGroups) {
       const page = pages[state];
@@ -346,53 +369,12 @@ export function ItemsPage({
       if (bottom > viewport.top && bottom <= viewport.bottom + 1) void page.more();
     }
   }
-  if (!active) return null;
+  if (!active) return <section className="page card-tab items-page" hidden />;
   return (
-    <div className="items-pane items-todo">
-      <header className="items-task-header">
-        <div className="panel-scope-tabs" role="group" aria-label={t('desktop.items.quickFilters')}>
-          {taskFilters.map((option) => (
-            <button
-              key={option.id}
-              type="button"
-              aria-pressed={filter === option.id}
-              onFocus={({ currentTarget }) => {
-                if (currentTarget.matches(':focus-visible'))
-                  currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' });
-              }}
-              onClick={() => {
-                setFilter(option.id);
-                setCheckedIds(new Set());
-              }}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
-      </header>
-      {(checked.length > 0 || disableChanges) && (
-        <div className="items-selection items-selection-bar">
-          <span className="todo-count" role="status">
-            {disableChanges ? (
-              <LoadingLabel>{t('desktop.items.updating')}</LoadingLabel>
-            ) : (
-              t('desktop.items.selected', { count: String(checked.length) })
-            )}
-          </span>
-          {checked.length > 0 && (
-            <button
-              className="pill primary"
-              disabled={disableChanges}
-              onClick={() => void changeState(checked, 'done')}
-            >
-              {t('desktop.items.completeSelected')}
-            </button>
-          )}
-        </div>
-      )}
-      <div
-        className="items-pane-body"
-        tabIndex={0}
+    <>
+      <section
+        className="page card-tab items-page"
+        aria-labelledby="items-title"
         onScroll={(event) => {
           if (event.currentTarget.scrollTop > 0) loadAtBoundary(event.currentTarget);
         }}
@@ -403,127 +385,240 @@ export function ItemsPage({
         onKeyDown={(event) => {
           const pane = event.currentTarget;
           if (
-            event.target === pane &&
+            event.target === itemsBody.current &&
             ['End', 'PageDown', 'ArrowDown'].includes(event.key) &&
             pane.scrollHeight <= pane.clientHeight
           )
             loadAtBoundary(pane);
         }}
       >
-        {notice && (
-          <p className="items-empty" role="status">
-            {notice}
-          </p>
-        )}
-        {itemTaskGroups
-          .filter((state) => filter !== 'needs_me' || state === 'open')
-          .map((state) => {
-            const tasks = pages[state];
-            const entries = tasks.items
-              .filter((item) => matchesTaskFilter(item, filter))
-              .filter((item) => itemTaskGroup(item.state) === state)
-              .sort(
-                (a, b) =>
-                  Number(b.state === 'awaiting_confirmation') -
-                  Number(a.state === 'awaiting_confirmation'),
-              );
-            return (
-              <details
-                className={`items-group task-state-group task-state-${state}`}
-                key={state}
-                open={expanded[state]}
-                onToggle={(event) => {
-                  const open = event.currentTarget.open;
-                  setExpanded((current) => ({ ...current, [state]: open }));
+        <div className="card-tab-surface">
+          <header className="card-tab-header items-task-header">
+            <h1 id="items-title">{t('settings.App.tasks')}</h1>
+            <div className="items-toolbar">
+              {(checked.length > 0 || disableChanges) && (
+                <div className="items-selection">
+                  <span className="todo-count" role="status">
+                    {disableChanges ? (
+                      <LoadingLabel>{t('desktop.items.updating')}</LoadingLabel>
+                    ) : (
+                      t('desktop.items.selected', { count: String(checked.length) })
+                    )}
+                  </span>
+                  {checked.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        className="pill"
+                        disabled={disableChanges}
+                        onClick={() => {
+                          setCheckedIds(new Set());
+                          activeFilterButton.current?.focus({ preventScroll: true });
+                        }}
+                      >
+                        {t('desktop.action.cancel')}
+                      </button>
+                      <button
+                        type="button"
+                        className="pill primary"
+                        disabled={disableChanges}
+                        onClick={() => void changeState(checked, 'done')}
+                      >
+                        {t('desktop.items.completeSelected')}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+              <ToggleButtonGroup
+                className="items-switch"
+                aria-label={t('desktop.items.quickFilters')}
+                size="sm"
+                isDetached
+                selectionMode="single"
+                disallowEmptySelection
+                selectedKeys={[filter]}
+                onSelectionChange={(keys) => {
+                  const option = taskFilters.find(({ id }) => keys.has(id));
+                  if (!option) return;
+                  setFilter(option.id);
+                  setCheckedIds(new Set());
                 }}
               >
-                <summary>
-                  <Icon name="chevron" />
-                  {taskStatusLabels[state]}
-                  {counts && (
-                    <span className="task-group-count">
-                      {counts
-                        .filter(
-                          (row) =>
-                            matchesTaskFilter(row, filter) && itemTaskGroup(row.state) === state,
-                        )
-                        .reduce((n, row) => n + row.count, 0)}
-                    </span>
-                  )}
-                </summary>
-                {expanded[state] && (
-                  <>
-                    {tasks.loading && (
-                      <p className="items-empty" role="status">
-                        <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
-                      </p>
+                {taskFilters.map((option) => (
+                  <ToggleButton
+                    id={option.id}
+                    key={option.id}
+                    ref={filter === option.id ? activeFilterButton : undefined}
+                    onFocus={({ currentTarget }) => {
+                      if (currentTarget.matches(':focus-visible'))
+                        currentTarget.scrollIntoView({ block: 'nearest', inline: 'center' });
+                    }}
+                    onPress={() => {
+                      if (filter === option.id) setCheckedIds(new Set());
+                    }}
+                  >
+                    {option.label}
+                  </ToggleButton>
+                ))}
+              </ToggleButtonGroup>
+            </div>
+          </header>
+          <div ref={itemsBody} tabIndex={0}>
+            {notice && <FeedbackToast>{notice}</FeedbackToast>}
+            {itemTaskGroups
+              .filter((state) => filter !== 'needs_me' || state === 'open')
+              .map((state) => {
+                const tasks = pages[state];
+                const entries = tasks.items
+                  .filter((item) => matchesTaskFilter(item, filter))
+                  .filter((item) => itemTaskGroup(item.state) === state)
+                  .sort(
+                    (a, b) =>
+                      Number(b.state === 'awaiting_confirmation') -
+                      Number(a.state === 'awaiting_confirmation'),
+                  );
+                return (
+                  <details
+                    className={`items-group task-state-group task-state-${state}`}
+                    key={state}
+                    open={expanded[state]}
+                    onToggle={(event) => {
+                      const open = event.currentTarget.open;
+                      setExpanded((current) => ({ ...current, [state]: open }));
+                    }}
+                  >
+                    <summary>
+                      <Icon name="chevron" />
+                      {taskStatusLabels[state]}
+                      {counts && (
+                        <span className="task-group-count">
+                          {counts
+                            .filter(
+                              (row) =>
+                                matchesTaskFilter(row, filter) &&
+                                itemTaskGroup(row.state) === state,
+                            )
+                            .reduce((n, row) => n + row.count, 0)}
+                        </span>
+                      )}
+                    </summary>
+                    {expanded[state] && (
+                      <>
+                        {tasks.loading && (
+                          <p className="items-empty" role="status">
+                            <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
+                          </p>
+                        )}
+                        {tasks.failed && (
+                          <FeedbackToast
+                            tone="danger"
+                            timeout={0}
+                            action={{
+                              children: t('desktop.items.reload'),
+                              onPress: () => tasks.reload(),
+                            }}
+                          >
+                            {t('desktop.items.loadError')}
+                          </FeedbackToast>
+                        )}
+                        {entries.length > 0
+                          ? groups(entries, !!tasks.cursor)
+                          : !tasks.loading &&
+                            !tasks.failed && (
+                              <p className="items-empty">{t('desktop.task.empty')}</p>
+                            )}
+                      </>
                     )}
-                    {tasks.failed && (
-                      <div className="items-error" role="alert">
-                        {t('desktop.items.loadError')}
-                        <button className="pill" onClick={() => tasks.reload()}>
-                          {t('desktop.items.reload')}
-                        </button>
-                      </div>
-                    )}
-                    {entries.length > 0
-                      ? groups(entries, !!tasks.cursor)
-                      : !tasks.loading &&
-                        !tasks.failed && <p className="items-empty">{t('desktop.task.empty')}</p>}
-                  </>
-                )}
-              </details>
-            );
-          })}
-      </div>
+                  </details>
+                );
+              })}
+          </div>
+        </div>
+      </section>
       <OverlayPresence>
-        {selected && (
+        {active && selected && (
           <Drawer
-            title={t('desktop.items.details')}
+            title={selected.title}
             className="prd-dialog item-dialog"
+            focusTitleOnOpen
             onClose={() => setSelectedId(undefined)}
           >
-            <div className="item-detail-heading">
-              <h2>{selected.title}</h2>
-              {(selected.dueAt ?? selected.checkAt) && (
-                <span className="item-deadline">
-                  {selected.dueAt ? t('desktop.items.due') : t('desktop.items.reminder')}{' '}
-                  {new Date(selected.dueAt ?? selected.checkAt!).toLocaleString(desktopLanguage(), {
-                    month: '2-digit',
-                    day: '2-digit',
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    hour12: false,
-                  })}
-                </span>
+            <dl className="item-detail-fields">
+              <div className="item-detail-field">
+                <dt>{t('desktop.items.status')}</dt>
+                <dd className="item-detail-status">
+                  <TaskStatusChip state={selected.state} />
+                  {selected.blockedBy.length > 0 && (
+                    <span>{t('desktop.items.waitingDependencies')}</span>
+                  )}
+                </dd>
+              </div>
+              <div className="item-detail-field">
+                <dt>{t('desktop.items.assignee')}</dt>
+                <dd>
+                  {t(selected.worker === 'agent' ? 'desktop.task.assistant' : 'desktop.task.mine')}
+                </dd>
+              </div>
+              {selected.description.trim() && (
+                <div className="item-detail-field">
+                  <dt>{t('desktop.items.description')}</dt>
+                  <dd>
+                    <MessageMarkdown text={selected.description} />
+                  </dd>
+                </div>
               )}
-            </div>
-            <p className="item-meta">
-              <TaskStatus state={selected.state} />
-              <span>
-                {selected.worker === 'agent'
-                  ? t('desktop.items.assistantDelivery')
-                  : t('desktop.task.mine')}
-              </span>
-            </p>
-            <div className="item-detail-origin">
-              <span>{t('desktop.items.belongsTo')}</span>
-              {selected.goalId ? (
-                <button
-                  className="item-link"
-                  onClick={() => {
-                    setSelectedId(undefined);
-                    onOpenGoal(selected.goalId!);
-                  }}
-                >
-                  {goals.find((goal) => goal.goalId === selected.goalId)?.title ??
-                    titles[selected.goalId] ??
-                    t('desktop.task.linkedGoal')}
-                </button>
-              ) : (
-                <span>{t('desktop.items.standalone')}</span>
+              {linkedGoalId && (
+                <div className="item-detail-field">
+                  <dt>{t('desktop.items.belongsTo')}</dt>
+                  <dd>
+                    <button
+                      type="button"
+                      className="item-link"
+                      onClick={(event) => {
+                        event.currentTarget.focus({ preventScroll: true });
+                        onOpenGoal(linkedGoalId);
+                      }}
+                    >
+                      {goals.find((goal) => goal.goalId === linkedGoalId)?.title ??
+                        titles[linkedGoalId] ??
+                        t('desktop.task.linkedGoal')}
+                    </button>
+                    {goalDetailError && (
+                      <FeedbackToast tone="danger">{goalDetailError}</FeedbackToast>
+                    )}
+                  </dd>
+                </div>
               )}
-            </div>
+              {selectedDeadline && (
+                <div className="item-detail-field">
+                  <dt>{t(selected.dueAt ? 'desktop.items.due' : 'desktop.items.reminder')}</dt>
+                  <dd>
+                    <time dateTime={selectedDeadline}>
+                      {new Date(selectedDeadline).toLocaleString(desktopLanguage(), {
+                        month: '2-digit',
+                        day: '2-digit',
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        hour12: false,
+                      })}
+                    </time>
+                  </dd>
+                </div>
+              )}
+              {selected.doneWhen.length > 0 && (
+                <div className="item-detail-field">
+                  <dt>{t('desktop.task.criteria')}</dt>
+                  <dd>
+                    <ul className="item-conditions">
+                      {selected.doneWhen.map((condition, index) => (
+                        <li key={index}>{condition}</li>
+                      ))}
+                    </ul>
+                  </dd>
+                </div>
+              )}
+            </dl>
             {selected.state === 'awaiting_confirmation' && (
               <TaskConfirmationPanel
                 key={selected.confirmation?.confirmationId}
@@ -535,24 +630,11 @@ export function ItemsPage({
                 }}
               />
             )}
-            {selected.description && <MessageMarkdown text={selected.description} />}
-            {selected.doneWhen.length > 0 && (
-              <>
-                <h3>{t('desktop.task.criteria')}</h3>
-                <ul className="item-conditions">
-                  {selected.doneWhen.map((condition, index) => (
-                    <li key={index}>{condition}</li>
-                  ))}
-                </ul>
-              </>
-            )}
-            {selected.blockedBy.length > 0 && (
-              <p className="item-meta">{t('desktop.items.waitingDependencies')}</p>
-            )}
             {(selected.state === 'open' || selected.state === 'in_progress') && (
               <div className="detail-actions item-actions">
                 <button
-                  className="item-link item-ignore"
+                  type="button"
+                  className="pill danger item-close-task"
                   disabled={disableChanges}
                   onClick={() => void changeState([selected], 'closed')}
                 >
@@ -560,22 +642,23 @@ export function ItemsPage({
                 </button>
                 {selected.worker === 'human' && (
                   <>
+                    <button type="button" className="pill" onClick={() => compose(selected)}>
+                      {t('desktop.items.askForHelp', { name: agentName })}
+                    </button>
                     <button
-                      className="pill"
+                      type="button"
+                      className="pill primary"
                       disabled={disableChanges}
                       onClick={() => void changeState([selected], 'done')}
                     >
                       {t('desktop.items.complete')}
-                    </button>
-                    <button className="pill primary" onClick={() => compose(selected)}>
-                      {t('desktop.items.askForHelp', { name: agentName })}
                     </button>
                   </>
                 )}
               </div>
             )}
             {selected.state === 'closed' && (
-              <div className="detail-actions">
+              <div className="detail-actions item-actions">
                 <button
                   className="pill"
                   disabled={disableChanges}
@@ -588,6 +671,6 @@ export function ItemsPage({
           </Drawer>
         )}
       </OverlayPresence>
-    </div>
+    </>
   );
 }

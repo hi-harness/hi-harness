@@ -1,11 +1,9 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
-import flatpickrModule from 'flatpickr';
+import flatpickr from 'flatpickr';
 import { Mandarin } from 'flatpickr/dist/l10n/zh.js';
 import { desktopLanguage, t } from './locale.js';
-
-// flatpickr's CommonJS entry exports the picker function directly.
-const flatpickr = flatpickrModule as unknown as typeof flatpickrModule.default;
+import { Icon } from './components.js';
 
 function readDate(value: string | undefined) {
   if (!value) return undefined;
@@ -50,8 +48,8 @@ export function CardDateRange({
   return (
     <Popover.Root open={open && !disabled} onOpenChange={setOpen}>
       <Popover.Trigger className="card-date-trigger" disabled={disabled}>
-        {summary}
-        <span aria-hidden="true">⌄</span>
+        <span>{summary}</span>
+        <Icon name="calendar" />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content

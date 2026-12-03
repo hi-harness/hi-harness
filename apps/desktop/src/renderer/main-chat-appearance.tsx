@@ -1,16 +1,22 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
+import { FeedbackToast } from './result-toast.js';
+import { Input } from '@heroui/react/input';
+import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './components.js';
+import { useDesktopColorMode } from './desktop-color-mode.js';
 import { t } from './locale.js';
 import { MessagePreview } from './message-markdown.js';
+import { SettingsFormLabel } from './settings-form-row.js';
 
 export const mainChatColorKey = 'hh.mainChatCardColor';
-export const defaultMainChatColor = '#edf4fc';
+export const defaultMainChatColor = 'default';
+const defaultColorInput = '#ffffff';
 const colorPattern = /^#[\da-f]{6}$/i;
 const presets = [
-  { color: defaultMainChatColor, label: 'settings.appearance.mistBlue' },
-  { color: '#f2eee7', label: 'settings.appearance.warmGray' },
-  { color: '#edf3ed', label: 'settings.appearance.sage' },
-  { color: '#f1eef8', label: 'settings.appearance.lavender' },
+  { color: defaultColorInput, darkColor: '#303034', label: 'settings.appearance.white' },
+  { color: '#edf4fc', darkColor: '#27364a', label: 'settings.appearance.mistBlue' },
+  { color: '#f2eee7', darkColor: '#37312b', label: 'settings.appearance.warmGray' },
+  { color: '#edf3ed', darkColor: '#29382e', label: 'settings.appearance.sage' },
+  { color: '#f1eef8', darkColor: '#352e44', label: 'settings.appearance.lavender' },
 ] as const;
 
 export function readMainChatColor(storage: Pick<Storage, 'getItem'>): string {
@@ -19,43 +25,72 @@ export function readMainChatColor(storage: Pick<Storage, 'getItem'>): string {
 }
 
 export function mainChatColorStyle(color: string): CSSProperties {
+  if (color === defaultMainChatColor) {
+    return {};
+  }
   const channels = [1, 3, 5].map((offset) => {
     const channel = parseInt(color.slice(offset, offset + 2), 16) / 255;
     return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
   });
   const luminance = channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
+  const darkColor =
+    presets.find((preset) => preset.color === color)?.darkColor ??
+    `color-mix(in srgb, ${color} 19%, var(--navigation))`;
   return {
-    '--main-chat-color': color,
-    '--main-chat-ink': luminance > 0.179 ? '#000000' : '#ffffff',
+    '--main-chat-color-light': color,
+    '--main-chat-color-dark': darkColor,
+    '--main-chat-ink-light': luminance > 0.179 ? '#000000' : '#ffffff',
+    '--main-chat-ink-dark': 'var(--white)',
   } as CSSProperties;
+}
+
+type MainChatCardContentProps = {
+  avatar: ReactNode;
+  agentName: string;
+  message: string;
+};
+
+export function MainChatCardContent({ avatar, agentName, message }: MainChatCardContentProps) {
+  return (
+    <>
+      <span className="main-chat-avatar" aria-hidden="true">
+        {avatar}
+      </span>
+      <span className="main-chat-copy">
+        <span className="main-chat-label">{agentName}</span>
+        <span className="main-chat-preview">
+          <MessagePreview text={message} />
+        </span>
+      </span>
+    </>
+  );
 }
 
 export function MainChatAppearanceSettings({
   color,
   onChange,
-  avatar,
-  agentName,
-  message,
-}: {
+  ...card
+}: MainChatCardContentProps & {
   color: string;
   onChange(color: string): void;
-  avatar: ReactNode;
-  agentName: string;
-  message: string;
 }) {
-  const [draft, setDraft] = useState(color.toUpperCase());
+  const mode = useDesktopColorMode();
+  const titleId = useId();
+  const inputColor = color === defaultMainChatColor ? defaultColorInput : color;
+  const presetColor = mode === 'light' ? inputColor : color;
+  const [draft, setDraft] = useState(inputColor.toUpperCase());
   const [error, setError] = useState('');
-  useEffect(() => setDraft(color.toUpperCase()), [color]);
+  useEffect(() => setDraft(inputColor.toUpperCase()), [inputColor]);
 
   function change(value: string) {
     const next = value.trim().toLowerCase();
-    if (!colorPattern.test(next)) {
+    if (next !== defaultMainChatColor && !colorPattern.test(next)) {
       setError(t('settings.appearance.invalidColor'));
       return;
     }
     try {
       onChange(next);
-      setDraft(next.toUpperCase());
+      setDraft((next === defaultMainChatColor ? defaultColorInput : next).toUpperCase());
       setError('');
     } catch {
       setError(t('settings.appearance.saveFailed'));
@@ -63,10 +98,12 @@ export function MainChatAppearanceSettings({
   }
 
   return (
-    <section className="main-chat-appearance" aria-labelledby="main-chat-appearance-title">
-      <header>
+    <section className="settings-general-group main-chat-appearance" aria-labelledby={titleId}>
+      <div className="main-chat-appearance-heading">
         <div>
-          <h3 id="main-chat-appearance-title">{t('settings.appearance.chatCard')}</h3>
+          <SettingsFormLabel as="h3" id={titleId}>
+            {t('settings.appearance.chatCard')}
+          </SettingsFormLabel>
           <p>{t('settings.appearance.description')}</p>
         </div>
         <button
@@ -77,22 +114,31 @@ export function MainChatAppearanceSettings({
         >
           {t('settings.appearance.reset')}
         </button>
-      </header>
+      </div>
       <div className="main-chat-appearance-body">
         <div
           className="main-chat-color-preview"
           style={mainChatColorStyle(color)}
+          role="group"
           aria-label={t('settings.appearance.preview')}
         >
-          <span className="main-chat-avatar" aria-hidden="true">
-            {avatar}
-          </span>
-          <span className="main-chat-copy">
-            <span className="main-chat-label">{agentName}</span>
-            <span className="main-chat-preview">
-              <MessagePreview text={message} />
+          <div className="main-chat-preview-rail" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </div>
+          <div className="main-chat-preview-sidebar">
+            <span className="main-chat-preview-search" aria-hidden="true" />
+            <span className="main-chat-preview-selection">
+              <MainChatCardContent {...card} />
             </span>
-          </span>
+            <span className="main-chat-preview-placeholder" aria-hidden="true" />
+            <span className="main-chat-preview-placeholder" aria-hidden="true" />
+          </div>
+          <div className="main-chat-preview-workspace" aria-hidden="true">
+            <span />
+            <span />
+          </div>
         </div>
         <div className="main-chat-color-controls">
           <fieldset className="main-chat-color-presets">
@@ -104,11 +150,15 @@ export function MainChatAppearanceSettings({
                   className="visually-hidden"
                   name="main-chat-color"
                   value={preset.color}
-                  checked={color === preset.color}
+                  checked={presetColor === preset.color}
                   onChange={() => change(preset.color)}
+                  onClick={() => {
+                    if (color === defaultMainChatColor && presetColor === preset.color)
+                      change(preset.color);
+                  }}
                 />
-                <span className="main-chat-color-swatch" style={{ background: preset.color }}>
-                  {color === preset.color && <Icon name="check" />}
+                <span className="main-chat-color-swatch" style={mainChatColorStyle(preset.color)}>
+                  {presetColor === preset.color && <Icon name="check" />}
                 </span>
                 <span>{t(preset.label)}</span>
               </label>
@@ -118,13 +168,14 @@ export function MainChatAppearanceSettings({
             <label>
               <input
                 type="color"
-                value={color}
+                value={inputColor}
                 aria-label={t('settings.appearance.custom')}
                 onChange={(event) => change(event.target.value)}
               />
               <span>{t('settings.appearance.custom')}</span>
             </label>
-            <input
+            <Input
+              variant="secondary"
               type="text"
               className="main-chat-color-hex"
               aria-label={t('settings.appearance.hex')}
@@ -134,7 +185,9 @@ export function MainChatAppearanceSettings({
               maxLength={7}
               spellCheck={false}
               onChange={(event) => setDraft(event.target.value)}
-              onBlur={() => change(draft)}
+              onBlur={() => {
+                if (draft.trim().toLowerCase() !== inputColor) change(draft);
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') event.currentTarget.blur();
               }}
@@ -143,9 +196,9 @@ export function MainChatAppearanceSettings({
         </div>
       </div>
       {error && (
-        <p id="main-chat-color-error" role="alert">
+        <FeedbackToast tone="danger" id="main-chat-color-error">
           {error}
-        </p>
+        </FeedbackToast>
       )}
     </section>
   );

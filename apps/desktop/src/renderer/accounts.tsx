@@ -1,7 +1,8 @@
+import { Input } from '@heroui/react/input';
 import { SetupProgress, WelcomeStory } from './setup-frame.js';
 import { transitionSetup } from './setup-transition.js';
 import { desktopBridge } from './desktop-bridge.js';
-import { useResultToast } from './result-toast.js';
+import { FeedbackToast, useResultToast } from './result-toast.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopAgentName, t } from './locale.js';
@@ -20,7 +21,7 @@ import {
   type DesktopAccountStatus,
 } from './account-client.js';
 import { client } from './chat-client.js';
-import { Drawer, Icon } from './components.js';
+import { Drawer, Icon, IconButton } from './components.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { AccountAvatar, accountDisplayName, prepareAccountAvatar } from './account-avatar.js';
 import { PetAvatar as Avatar } from './pet-avatar.js';
@@ -119,11 +120,7 @@ function SignInPage() {
         onBusyChange={setBusy}
         onSubmit={({ action, input }) => changeIdentity(action, input, restartOnboarding)}
       >
-        {error && (
-          <p role="alert" className="runtime-error">
-            {error}
-          </p>
-        )}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </AccountForm>
     );
   const language = <LanguageSettings login disabled={busy} />;
@@ -244,7 +241,7 @@ export function AccountGate({
         <Avatar />
         {error ? (
           <>
-            <p role="alert">{error}</p>
+            <FeedbackToast tone="danger">{error}</FeedbackToast>
             <button className="pill" onClick={() => setRetry(retry + 1)}>
               {t('settings.accounts.reconnect')}
             </button>
@@ -332,7 +329,7 @@ export function AccountPanel({
         <button
           type="button"
           className="account-edit-name"
-          title={editLabel}
+          data-ui-tooltip={editLabel}
           aria-label={label + ' · ' + editLabel}
           disabled={busy || (editingName !== undefined && !editing)}
           hidden={editing}
@@ -395,7 +392,8 @@ export function AccountPanel({
                 if (event.key === 'Enter' && event.nativeEvent.isComposing) event.preventDefault();
               }}
             >
-              <input
+              <Input
+                variant="secondary"
                 autoFocus
                 aria-label={t(
                   agent ? 'settings.accounts.newPaName' : 'settings.accounts.displayNickname',
@@ -411,31 +409,15 @@ export function AccountPanel({
                   setNameError('');
                 }}
               />
-              <button
-                className="icon-button"
-                type="submit"
-                aria-label={saveLabel}
-                title={saveLabel}
-                disabled={!canSave}
-              >
-                <Icon name="check" />
-              </button>
-              <button
-                className="icon-button"
-                type="button"
-                aria-label={t('desktop.action.cancel')}
-                title={t('desktop.action.cancel')}
+              <IconButton icon="check" label={saveLabel} type="submit" disabled={!canSave} />
+              <IconButton
+                icon="close"
+                label={t('desktop.action.cancel')}
                 disabled={busy}
                 onClick={finishName}
-              >
-                <Icon name="close" />
-              </button>
+              />
             </form>
-            {nameError && (
-              <p className="runtime-error" role="alert">
-                {nameError}
-              </p>
-            )}
+            {nameError && <FeedbackToast tone="danger">{nameError}</FeedbackToast>}
           </div>
         )}
       </>
@@ -521,7 +503,8 @@ export function AccountPanel({
   return (
     <Drawer
       title={t('settings.accounts.accountAndPa')}
-      className="account-settings-panel"
+      className="prd-dialog account-settings-panel"
+      focusTitleOnOpen
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -541,7 +524,7 @@ export function AccountPanel({
               disabled={busy}
               accept="image/png,image/jpeg,image/webp,image/gif"
               aria-label={t('settings.accounts.uploadAvatar')}
-              title={
+              data-ui-tooltip={
                 t('settings.accounts.uploadAvatar') + ' · ' + t('settings.accounts.avatarHint')
               }
               onChange={(event) => {
@@ -560,11 +543,7 @@ export function AccountPanel({
           </div>
         </div>
         {toast}
-        {profileError && (
-          <p className="runtime-error" role="alert">
-            {profileError}
-          </p>
-        )}
+        {profileError && <FeedbackToast tone="danger">{profileError}</FeedbackToast>}
       </section>
       <section className="account-agent-section" aria-label={t('settings.accounts.personalAgents')}>
         <header>
@@ -640,11 +619,7 @@ export function AccountPanel({
           <Icon name="logout" />
         </button>
       </section>
-      {error && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {dialog === 'create-agent' && (
         <SettingsFormDialog
           title={t('settings.accounts.createPa')}
@@ -660,7 +635,8 @@ export function AccountPanel({
         >
           <label className="settings-form-field">
             {t('settings.accounts.newPaName')}
-            <input
+            <Input
+              variant="secondary"
               name="agentName"
               placeholder={t('settings.accounts.forExampleWorkAssistantOr')}
               required
@@ -673,11 +649,7 @@ export function AccountPanel({
               }}
             />
           </label>
-          {createError && (
-            <p className="runtime-error" role="alert">
-              {createError}
-            </p>
-          )}
+          {createError && <FeedbackToast tone="danger">{createError}</FeedbackToast>}
         </SettingsFormDialog>
       )}
       {dialog === 'password' && (
@@ -704,7 +676,8 @@ export function AccountPanel({
           />
           <label className="settings-form-field">
             {t('settings.accounts.currentPassword')}
-            <input
+            <Input
+              variant="secondary"
               name="currentPassword"
               type="password"
               autoComplete="current-password"
@@ -720,7 +693,8 @@ export function AccountPanel({
           </label>
           <label className="settings-form-field">
             {t('settings.accounts.newPassword')}
-            <input
+            <Input
+              variant="secondary"
               name="newPassword"
               type="password"
               autoComplete="new-password"
@@ -737,7 +711,8 @@ export function AccountPanel({
           </label>
           <label className="settings-form-field">
             {t('settings.accounts.confirmNewPassword')}
-            <input
+            <Input
+              variant="secondary"
               name="confirmNewPassword"
               type="password"
               autoComplete="new-password"
@@ -753,11 +728,7 @@ export function AccountPanel({
             />
           </label>
           <p className="account-hint">{t('settings.accounts.useAtLeast10Characters')}</p>
-          {passwordError && (
-            <p className="runtime-error" role="alert">
-              {passwordError}
-            </p>
-          )}
+          {passwordError && <FeedbackToast tone="danger">{passwordError}</FeedbackToast>}
         </SettingsFormDialog>
       )}
     </Drawer>
@@ -778,6 +749,22 @@ export function AccountMenu({
   const trigger = useRef<HTMLButtonElement>(null);
   const options = useRef<HTMLDivElement>(null);
   const label = accountDisplayName(account.displayName);
+  // WebKit can mark restored focus as visible even after a pointer-opened menu.
+  // Show the avatar ring when the user explicitly navigates with the keyboard.
+  useEffect(() => {
+    const button = trigger.current!;
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === 'Tab' || event.key.startsWith('Arrow'))
+        button.setAttribute('data-keyboard-navigation', '');
+    };
+    const pointer = () => button.removeAttribute('data-keyboard-navigation');
+    document.addEventListener('keydown', keyboard, true);
+    document.addEventListener('pointerdown', pointer, true);
+    return () => {
+      document.removeEventListener('keydown', keyboard, true);
+      document.removeEventListener('pointerdown', pointer, true);
+    };
+  }, []);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -806,7 +793,7 @@ export function AccountMenu({
         className="account-switch"
         ref={trigger}
         aria-label={t('settings.accounts.accountMenu') + ': ' + label}
-        title={label}
+        data-ui-tooltip={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls="account-dropdown"
@@ -825,7 +812,8 @@ export function AccountMenu({
           <div className="account-dropdown" data-overlay-surface>
             <div className="account-dropdown-card">
               <div className="account-dropdown-profile">
-                <strong>{label}</strong>
+                <AccountAvatar account={account} />
+                <strong data-ui-tooltip={label}>{label}</strong>
               </div>
               <div
                 className="account-dropdown-options"
@@ -886,11 +874,7 @@ export function AccountMenu({
                   )}
                 </button>
               </div>
-              {error && (
-                <p className="runtime-error" role="alert">
-                  {error}
-                </p>
-              )}
+              {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             </div>
           </div>
         )}

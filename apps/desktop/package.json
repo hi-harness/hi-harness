@@ -23,6 +23,12 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@heroui/react": "3.2.8",
+    "@internationalized/date": "3.12.4",
+    "@react-aria/ssr": "3.10.1",
+    "@react-aria/utils": "3.34.1",
+    "@react-spectrum/provider": "3.11.1",
+    "tailwindcss": "4.3.5",
     "@cfworker/json-schema": "4.1.7",
     "@hh/prompts": "workspace:*",
     "@hh/plugin-sdk": "workspace:*",
@@ -36,6 +42,8 @@
     "cronstrue": "3.38.0",
     "d3-force": "3.0.0",
     "react": "19.3.1",
+    "react-aria": "3.53.1",
+    "react-aria-components": "1.22.1",
     "react-dom": "19.3.1",
     "react-markdown": "10.1.0",
     "remark-gfm": "4.0.1",

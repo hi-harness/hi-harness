@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element, showFeedback } from './dom.js';
 
 const messages = {
   attention: ['特别关注', 'Priority'],
@@ -56,7 +56,7 @@ export function mountMessagePriority(root, context, request) {
       draw();
     } catch {
       if (context.signal.aborted) return;
-      feedback.textContent = t('loadError');
+      showFeedback(context, feedback, t('loadError'), 'danger');
       reload.hidden = false;
     }
   }
@@ -98,7 +98,7 @@ export function mountMessagePriority(root, context, request) {
       draw(focusList);
     } catch {
       if (context.signal.aborted) return;
-      feedback.textContent = t('saveError');
+      showFeedback(context, feedback, t('saveError'), 'danger');
       reload.hidden = false;
     }
   }
@@ -171,7 +171,7 @@ export function mountMessagePriority(root, context, request) {
       filter();
     } catch {
       if (context.signal.aborted || !box.isConnected) return;
-      progress.textContent = t('loadError');
+      showFeedback(context, progress, t('loadError'), 'danger');
       results.append(button(t('retry'), 'text-action', () => openPicker(list, section, add)));
     }
   }

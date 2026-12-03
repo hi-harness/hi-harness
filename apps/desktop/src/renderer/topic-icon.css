@@ -1,0 +1,64 @@
+.topic-icon {
+  --topic-icon-size: 40px;
+  --topic-icon-stroke: 1.5px;
+  --topic-icon-gradient-start: var(--topic-icon-light-start);
+  --topic-icon-gradient-end: var(--topic-icon-light-end);
+  --topic-icon-ink: #000;
+  display: inline-grid;
+  flex: none;
+  width: var(--topic-icon-size);
+  height: var(--topic-icon-size);
+}
+.topic-icon-visual {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+}
+.topic-icon > .topic-icon-visual {
+  overflow: hidden;
+  border-radius: calc(var(--topic-icon-size) * 0.3);
+  background: linear-gradient(
+    145deg,
+    var(--topic-icon-gradient-start),
+    var(--topic-icon-gradient-end)
+  );
+}
+.topic-icon[data-mode='dark'],
+:root:is(.dark, [data-theme='dark']) .topic-icon:not([data-mode='light']) {
+  --topic-icon-gradient-start: var(--topic-icon-dark-start);
+  --topic-icon-gradient-end: var(--topic-icon-dark-end);
+  --topic-icon-ink: #f4f4f5;
+}
+.topic-icon:is([data-size='compact'], [data-size='menu']) {
+  --topic-icon-size: var(--hh-idea-menu-icon-size, 24px);
+  --topic-icon-stroke: 1.2px;
+}
+.topic-icon > .topic-icon-visual > .hh-icon {
+  --hh-icon-size: calc(var(--topic-icon-size) * 0.51);
+  --hh-icon-outline-adjustment: calc(
+    max(var(--topic-icon-stroke), var(--hh-icon-min-stroke-px)) *
+      var(--hh-icon-units-per-pixel, 1) - var(--hh-icon-source-stroke)
+  );
+  color: var(--topic-icon-ink);
+}
+.topic-icon[data-size='menu'] > .topic-icon-visual > .hh-icon {
+  --topic-icon-stroke: 0.6px;
+  --hh-icon-min-stroke-px: var(--topic-icon-stroke);
+}
+
+:is(.topic-icon, .idea-icon) {
+  pointer-events: none;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is(.idea-row, .tab-card) .topic-icon-visual {
+    transform: scale(1);
+    transform-origin: center;
+    transition: transform 180ms var(--ease-out);
+    will-change: transform;
+  }
+  :is(.idea-row, .tab-card):not(:disabled, [aria-disabled='true'], [data-disabled='true']):hover
+    .topic-icon-visual {
+    transform: scale(1.06);
+  }
+}

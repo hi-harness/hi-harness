@@ -35,7 +35,10 @@ export function mount(element, context) {
       const value = await context.client.request('GET', '/status');
       if (!context.signal.aborted) renderStatus(status, value);
     } catch {
-      if (!context.signal.aborted) status.textContent = text.error;
+      if (!context.signal.aborted) {
+        if (context.showFeedback) context.showFeedback(status, text.error, 'danger');
+        else status.textContent = text.error;
+      }
     }
   }
   section.append(heading, detail, status);

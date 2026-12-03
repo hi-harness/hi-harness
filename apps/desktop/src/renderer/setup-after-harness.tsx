@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { beginSetupWelcome } from './setup-transition.js';
 import { LoadingLabel } from './loading.js';
 import { OverlayPresence } from './overlay-presence.js';
@@ -85,7 +86,7 @@ function NotificationAccess() {
           {t('setup.settings')}
         </button>
       </div>
-      {error && <p role="alert">{t('setup.permissionError')}</p>}
+      {error && <FeedbackToast blocking>{t('setup.permissionError')}</FeedbackToast>}
     </section>
   );
 }
@@ -279,11 +280,14 @@ function ModelsStep({
                 }))}
               />
             ) : (
-              <p role="status">
-                {error || t(catalog ? 'desktop.chat.noModels' : 'desktop.chat.loading')}
-              </p>
+              !error &&
+              (catalog ? (
+                <FeedbackToast blocking>{t('desktop.chat.noModels')}</FeedbackToast>
+              ) : (
+                <p role="status">{t('desktop.chat.loading')}</p>
+              ))
             )}
-            {error && catalog?.models.length ? <p role="alert">{error}</p> : null}
+            {error ? <FeedbackToast blocking>{error}</FeedbackToast> : null}
             {(error || catalog?.models.length === 0) && (
               <button className="account-link" onClick={() => retry((n) => n + 1)}>
                 {t('settings.onboarding.checkAgain')}

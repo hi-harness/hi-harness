@@ -1,24 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { FeedbackToast } from './result-toast.js';
+import { useEffect, useId, useRef, useState } from 'react';
+import { I18nProvider } from '@heroui/react/rac';
 import {
+  defaultOutputQuietHours,
   outputReviewModelKey,
   type OutputReviewModelOption,
   type OutputSettings,
 } from '@hh/contracts';
 import { desktopIdentity } from './account-client.js';
 import { client } from './chat-client.js';
-import { Icon } from './components.js';
 import { UiSelect } from './ui-select.js';
-import { t } from './locale.js';
+import { UiSwitch } from './ui-switch.js';
+import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-
-function timeOptions(count: number) {
-  return Array.from({ length: count }, (_, n) => ({
-    value: String(n),
-    label: String(n).padStart(2, '0'),
-  }));
-}
-const hours = timeOptions(24);
-const minutes = timeOptions(60);
+import { SettingsFormGroup, SettingsFormRow } from './settings-form-row.js';
+import { SettingsTimeSelect } from './settings-time-select.js';
 
 const cooldownPresets = [0, 5, 10, 15, 30, 60, 120];
 
@@ -39,52 +35,6 @@ let pendingWrite:
   | { identity: ReturnType<typeof desktopIdentity>; request: Promise<OutputSettings> }
   | undefined;
 
-function TimePicker({
-  label,
-  hour,
-  minute,
-  disabled,
-  nextDay,
-  onHour,
-  onMinute,
-}: {
-  label: string;
-  hour: number;
-  minute: number;
-  disabled: boolean;
-  nextDay?: boolean;
-  onHour(value: number): void;
-  onMinute(value: number): void;
-}) {
-  return (
-    <div className="output-time-field" role="group" aria-label={label}>
-      <div className="output-time-label">
-        {label}
-        {nextDay && <span className="output-next-day">{t('settings.output.nextDay')}</span>}
-      </div>
-      <div className="output-time-picker">
-        <UiSelect
-          appearance="compact"
-          label={t('settings.output.hour', { field: label })}
-          value={String(hour)}
-          options={hours}
-          disabled={disabled}
-          onChange={(value) => onHour(Number(value))}
-        />
-        <span aria-hidden="true">:</span>
-        <UiSelect
-          appearance="compact"
-          label={t('settings.output.minute', { field: label })}
-          value={String(minute)}
-          options={minutes}
-          disabled={disabled}
-          onChange={(value) => onMinute(Number(value))}
-        />
-      </div>
-    </div>
-  );
-}
-
 export function OutputRulesSettings() {
   const [settings, setSettings] = useState<OutputSettings>();
   const [invalidHours, setInvalidHours] = useState<QuietHours>();
@@ -95,6 +45,7 @@ export function OutputRulesSettings() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [saveUnconfirmed, setSaveUnconfirmed] = useState(false);
   const needsRefresh = useRef(false);
+  const quietErrorId = useId();
   useEffect(() => {
     let active = true;
     setCatalogFailed(false);
@@ -134,17 +85,24 @@ export function OutputRulesSettings() {
   }, [attempt]);
   if (loadFailed)
     return (
-      <div role="alert">
-        {t('settings.output.loadFailed')}{' '}
-        <button className="pill" onClick={() => setAttempt(attempt + 1)}>
-          {t('settings.connections.retry')}
-        </button>
-      </div>
+      <FeedbackToast
+        tone="danger"
+        timeout={0}
+        action={{
+          children: t('settings.connections.retry'),
+          onPress: () => setAttempt(attempt + 1),
+        }}
+      >
+        {t('settings.output.loadFailed')}
+      </FeedbackToast>
     );
   if (!settings) return <LoadingLabel>{t('settings.memory.loading')}</LoadingLabel>;
   const quiet = invalidHours ?? quietHours(settings);
   const start = quiet.quietStart * 60 + quiet.quietStartMinute;
   const end = quiet.quietEnd * 60 + quiet.quietEndMinute;
+  const quietHoursAreDefault =
+    start === defaultOutputQuietHours.quietStart * 60 + defaultOutputQuietHours.quietStartMinute &&
+    end === defaultOutputQuietHours.quietEnd * 60 + defaultOutputQuietHours.quietEndMinute;
   const modelKey = outputReviewModelKey(settings.reviewModel);
   const modelChoices = models.map(({ selection, label }) => ({
     value: outputReviewModelKey(selection),
@@ -164,7 +122,7 @@ export function OutputRulesSettings() {
       if (identity !== desktopIdentity()) throw new Error('identity_changed');
       return client.saveOutputSettings(change);
     };
-    // Ordered writes let the pickers stay responsive while earlier changes are in flight.
+    // Ordered writes let the controls stay responsive while earlier changes are in flight.
     const request =
       pendingWrite && pendingWrite.identity === identity
         ? pendingWrite.request.then(write, write)
@@ -202,73 +160,73 @@ export function OutputRulesSettings() {
   }
   return (
     <div className="output-rules-settings grouped-settings">
-      <section className="settings-group output-quiet">
-        <div className="output-rule-row">
-          <div className="output-rule-copy">
-            <h3>
-              <Icon name="moon" />
-              {t('settings.output.quiet')}
-            </h3>
-            <p id="output-quiet-hint">{t('settings.output.hint')}</p>
-          </div>
-          <div className="output-toggle-control">
-            <span>
-              {t(quiet.quietEnabled ? 'settings.output.enabled' : 'settings.output.disabled')}
-            </span>
-            <button
-              type="button"
-              className="output-switch"
-              role="switch"
+      <SettingsFormGroup>
+        <SettingsFormRow
+          label={t('settings.output.quiet')}
+          description={<span id="output-quiet-hint">{t('settings.output.hint')}</span>}
+          action={
+            <UiSwitch
               aria-label={t('settings.output.quiet')}
-              aria-checked={quiet.quietEnabled}
+              checked={quiet.quietEnabled}
               aria-describedby="output-quiet-hint"
               onClick={() => changeQuiet({ quietEnabled: !quiet.quietEnabled })}
-            >
-              <span />
-            </button>
-          </div>
-        </div>
-        <div className="output-rule-row output-schedule">
+            />
+          }
+        />
+        <div className="output-schedule">
           <p className="output-zone">{t('settings.output.zone')}</p>
-          <div className="output-quiet-times">
-            <TimePicker
-              label={t('settings.output.start')}
-              hour={quiet.quietStart}
-              minute={quiet.quietStartMinute}
-              disabled={!quiet.quietEnabled}
-              onHour={(quietStart) => changeQuiet({ quietStart })}
-              onMinute={(quietStartMinute) => changeQuiet({ quietStartMinute })}
-            />
-            <span className="output-time-separator" aria-hidden="true">
-              —
-            </span>
-            <TimePicker
-              label={t('settings.output.end')}
-              hour={quiet.quietEnd}
-              minute={quiet.quietEndMinute}
-              nextDay={quiet.quietEnabled && end < start}
-              disabled={!quiet.quietEnabled}
-              onHour={(quietEnd) => changeQuiet({ quietEnd })}
-              onMinute={(quietEndMinute) => changeQuiet({ quietEndMinute })}
-            />
-          </div>
+          <I18nProvider locale={desktopLanguage()}>
+            <div className="output-quiet-times">
+              <SettingsTimeSelect
+                label={t('settings.output.start')}
+                hour={quiet.quietStart}
+                minute={quiet.quietStartMinute}
+                disabled={!quiet.quietEnabled}
+                errorId={invalidHours ? quietErrorId : undefined}
+                onTime={(quietStart, quietStartMinute) =>
+                  changeQuiet({ quietStart, quietStartMinute })
+                }
+              />
+              <span className="output-time-separator" aria-hidden="true">
+                —
+              </span>
+              <SettingsTimeSelect
+                label={t('settings.output.end')}
+                hour={quiet.quietEnd}
+                minute={quiet.quietEndMinute}
+                labelHint={
+                  quiet.quietEnabled &&
+                  end < start && (
+                    <span className="output-next-day">{t('settings.output.nextDay')}</span>
+                  )
+                }
+                disabled={!quiet.quietEnabled}
+                errorId={invalidHours ? quietErrorId : undefined}
+                onTime={(quietEnd, quietEndMinute) => changeQuiet({ quietEnd, quietEndMinute })}
+              />
+            </div>
+          </I18nProvider>
+          <button
+            type="button"
+            className="settings-row-action output-reset-hours"
+            disabled={quietHoursAreDefault}
+            onClick={() => changeQuiet(defaultOutputQuietHours)}
+          >
+            {t('settings.output.resetHours')}
+          </button>
           {invalidHours && (
-            <p className="output-rule-error" role="alert">
+            <FeedbackToast tone="danger" id={quietErrorId}>
               {t('settings.output.invalid')}
-            </p>
+            </FeedbackToast>
           )}
         </div>
-      </section>
-      <div className="settings-group">
-        <section className="output-rule-row output-cooldown">
-          <div className="output-rule-copy">
-            <h3>
-              <Icon name="clock" />
-              {t('settings.output.cooldown')}
-            </h3>
-            <p>{t('settings.output.cooldownHint')}</p>
-          </div>
-          <div className="output-rule-controls">
+      </SettingsFormGroup>
+      <SettingsFormGroup>
+        <SettingsFormRow
+          className="output-cooldown"
+          label={t('settings.output.cooldown')}
+          description={t('settings.output.cooldownHint')}
+          action={
             <UiSelect
               appearance="compact"
               label={t('settings.output.cooldown')}
@@ -282,17 +240,13 @@ export function OutputRulesSettings() {
               }))}
               onChange={(value) => void apply({ cooldownMinutes: Number(value) })}
             />
-          </div>
-        </section>
-        <section className="output-rule-row output-cooldown">
-          <div className="output-rule-copy">
-            <h3>
-              <Icon name="computer" />
-              {t('settings.output.reviewModel')}
-            </h3>
-            <p>{t('settings.output.reviewModelHint')}</p>
-          </div>
-          <div className="output-rule-controls">
+          }
+        />
+        <SettingsFormRow
+          className="output-cooldown"
+          label={t('settings.output.reviewModel')}
+          description={t('settings.output.reviewModelHint')}
+          action={
             <UiSelect
               appearance="compact"
               label={t('settings.output.reviewModel')}
@@ -306,25 +260,24 @@ export function OutputRulesSettings() {
                 })
               }
             />
-            {catalogFailed && (
-              <span role="alert">
-                {t('settings.output.modelsFailed')}{' '}
-                <button
-                  type="button"
-                  className="pill"
-                  onClick={() => setCatalogAttempt(catalogAttempt + 1)}
-                >
-                  {t('settings.connections.retry')}
-                </button>
-              </span>
-            )}
-          </div>
-        </section>
-      </div>
+          }
+        >
+          {catalogFailed && (
+            <FeedbackToast
+              tone="danger"
+              timeout={0}
+              action={{
+                children: t('settings.connections.retry'),
+                onPress: () => setCatalogAttempt(catalogAttempt + 1),
+              }}
+            >
+              {t('settings.output.modelsFailed')}
+            </FeedbackToast>
+          )}
+        </SettingsFormRow>
+      </SettingsFormGroup>
       {saveUnconfirmed && (
-        <p className="output-rule-error" role="alert">
-          {t('settings.output.changeUnconfirmed')}
-        </p>
+        <FeedbackToast tone="danger">{t('settings.output.changeUnconfirmed')}</FeedbackToast>
       )}
     </div>
   );

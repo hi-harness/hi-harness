@@ -15,6 +15,9 @@ export function UiSelect({
   label,
   fieldDescription,
   accessibleLabel = label,
+  className,
+  describedBy,
+  id,
   placeholder = t('settings.uiSelect.selectAnOption'),
   appearance = 'field',
   triggerIcon,
@@ -30,6 +33,9 @@ export function UiSelect({
   label: string;
   fieldDescription?: string;
   accessibleLabel?: string;
+  className?: string;
+  describedBy?: string | undefined;
+  id?: string;
   placeholder?: string;
   appearance?: 'toolbar' | 'field' | 'compact';
   triggerIcon?: ReactNode;
@@ -64,9 +70,16 @@ export function UiSelect({
     >
       <Select.Trigger
         ref={trigger}
-        className={'ui-select ui-select-' + appearance + '-trigger'}
+        id={id}
+        data-field-variant="secondary"
+        className={['ui-select', `ui-select-${appearance}-trigger`, className]
+          .filter(Boolean)
+          .join(' ')}
         aria-label={accessibleLabel}
-        aria-describedby={appearance === 'field' && fieldDescription ? descriptionId : undefined}
+        data-ui-tooltip={`${accessibleLabel} · ${options.find((option) => option.value === value)?.label ?? placeholder}`}
+        aria-describedby={
+          describedBy ?? (appearance === 'field' && fieldDescription ? descriptionId : undefined)
+        }
       >
         {appearance === 'toolbar' && <span className="ui-select-label">{label}</span>}
         {triggerIcon}
@@ -110,7 +123,7 @@ export function UiSelect({
                     <small id={descriptionId + '-option-' + index}>{option.detail}</small>
                   )}
                 </span>
-                <Select.ItemIndicator>
+                <Select.ItemIndicator className="ui-select-indicator">
                   <Icon name="check" />
                 </Select.ItemIndicator>
               </Select.Item>

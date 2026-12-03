@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -51,9 +52,13 @@ export function useSessionReferences(
   onPrepare: () => void,
 ) {
   const [sources, setSources] = useState<SessionReferenceSource[]>([]);
+  const hasSearchableSources = sources.some(isSearchableReferenceSource);
   const [preview, setPreview] = useState<MessageReference>();
   const references = orderedReferences(draft, storedReferences);
   const [menu, setMenu] = useState<Mention>();
+  const menuOpen = Boolean(menu);
+  const hasQuery = Boolean(menu?.query.trim());
+  const menuElement = useRef<HTMLElement>(null);
   const [library, setLibrary] = useState<{ label: string; position: Mention; draft: string }>();
   const [pages, setPages] = useState<ReferencePage[]>([]);
   const groups = referenceGroups(pages);
@@ -62,6 +67,7 @@ export function useSessionReferences(
   const loading = pendingSources.length > 0;
   const [preparing, setPreparing] = useState(false);
   const canChooseFiles = !disabled && !preparing;
+  const canClearQuery = hasSearchableSources && hasQuery && !disabled && !preparing;
   const [error, setError] = useState('');
   const [sourceError, setSourceError] = useState(false);
   const [sourceLoading, setSourceLoading] = useState(false);
@@ -107,12 +113,29 @@ export function useSessionReferences(
       ? []
       : groupOptions.flatMap(({ sessions, more }) => [...sessions, more])),
   ];
-  const activeOption = options.find((option) => option.key === selected) ?? options[0];
+  const activeOption =
+    options.find((option) => option.key === selected) ??
+    (hasQuery ? options.find((option) => option.kind === 'session') : undefined);
   const activeId = activeOption?.id;
   useLayoutEffect(() => {
-    if (menu && selected && activeId)
+    if (menuOpen && activeId)
       document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
-  }, [menu, selected, activeId]);
+  }, [menuOpen, activeId]);
+  useEffect(() => {
+    if (!menuOpen) return;
+    const anchorSelector = `[aria-controls="${CSS.escape(listId)}"]`;
+    function dismissOutside(event: Event) {
+      const target = event.target;
+      if (!(target instanceof Element) || menuElement.current?.contains(target)) return;
+      if (!target.closest(anchorSelector)) setMenu(undefined);
+    }
+    document.addEventListener('pointerdown', dismissOutside, true);
+    document.addEventListener('focusin', dismissOutside);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside, true);
+      document.removeEventListener('focusin', dismissOutside);
+    };
+  }, [menuOpen, listId]);
   const pendingCaret = useRef<{ draft: string; caret: number } | undefined>(undefined);
   function replaceDraft(next: string, caret: number) {
     pendingCaret.current = { draft: next, caret };
@@ -198,7 +221,7 @@ export function useSessionReferences(
       clearTimeout(timer);
       generation.current++;
     };
-  }, [menu?.query, sources, Boolean(menu)]);
+  }, [menu?.query, sources, menuOpen]);
   function changed(text: string, caret: number) {
     setReferences((existing) => existing.filter((ref) => text.includes(referenceToken(ref.id))));
     const match = /(?:^|\s)@([^@\n]*)$/.exec(text.slice(0, caret));
@@ -278,7 +301,14 @@ export function useSessionReferences(
     setMenu(undefined);
     onChooseFiles();
   }
-  function keyDown(event: KeyboardEvent<HTMLDivElement>) {
+  function clearQuery() {
+    if (!menu || !canClearQuery) return;
+    const caret = menu.start + 1;
+    replaceDraft(draft.slice(0, caret) + draft.slice(menu.end), caret);
+    setSelected(undefined);
+    setMenu({ start: menu.start, end: caret, query: '' });
+  }
+  function keyDown(event: KeyboardEvent<HTMLElement>) {
     if (!menu || event.nativeEvent.isComposing) return false;
     if (event.key === 'Escape') {
       event.preventDefault();
@@ -288,7 +318,10 @@ export function useSessionReferences(
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       const currentIndex = activeOption ? options.indexOf(activeOption) : -1;
-      const next = options[currentIndex + (event.key === 'ArrowDown' ? 1 : -1)];
+      const direction = event.key === 'ArrowDown' ? 1 : -1;
+      const nextIndex =
+        currentIndex < 0 ? (direction > 0 ? 0 : options.length - 1) : currentIndex + direction;
+      const next = options[nextIndex];
       if (next) setSelected(next.key);
       return true;
     }
@@ -342,9 +375,7 @@ export function useSessionReferences(
       },
     );
   }
-  useEffect(() => {
-    if (menu && activeId) document.getElementById(activeId)?.scrollIntoView({ block: 'nearest' });
-  }, [activeId, Boolean(menu)]);
+  const showSources = hasSearchableSources || sourceError || sourceLoading;
   const panel = (
     <>
       <OverlayPresence>
@@ -379,148 +410,174 @@ export function useSessionReferences(
         )}
       </OverlayPresence>
       {!library && (error || preparing) && (
-        <p className="chat-reference-status" role={error ? 'alert' : 'status'}>
-          {error || <LoadingLabel>{t('desktop.sessionReferences.loadingChat')}</LoadingLabel>}
-        </p>
+        <>
+          {error ? (
+            <FeedbackToast tone="danger">{error}</FeedbackToast>
+          ) : (
+            <p className="chat-reference-status" role="status">
+              <LoadingLabel>{t('desktop.sessionReferences.loadingChat')}</LoadingLabel>
+            </p>
+          )}
+        </>
       )}
       <OverlayPresence>
         {menu && (
           <section
+            ref={menuElement}
             data-overlay-surface
+            data-upload-only={showSources ? undefined : ''}
             className="chat-reference-menu"
-            aria-label={t('desktop.sessionReferences.addFilesOrChatReferences')}
+            aria-label={t('desktop.sessionReferences.addContext')}
+            onKeyDown={(event) => {
+              if (event.key !== 'Escape' || !keyDown(event)) return;
+              event.stopPropagation();
+              input.current?.focus();
+            }}
           >
-            <header>
-              <div className="chat-reference-menu-label">
-                <strong>{t('desktop.sessionReferences.addContext')}</strong>
-                <span>
-                  {t('desktop.sessionReferences.enterKeywords')}
-                  {sources.some((s) => s.urlOrigins?.length)
-                    ? t('desktop.sessionReferences.pasteLink')
-                    : ''}
-                </span>
-              </div>
-              <button
-                type="button"
-                aria-label={t('desktop.sessionReferences.closePicker')}
-                onClick={() => setMenu(undefined)}
-              >
-                <Icon name="close" />
-              </button>
-            </header>
+            {hasSearchableSources && (
+              <header>
+                <div className="chat-reference-menu-label">
+                  <strong>{t('desktop.sessionReferences.addContext')}</strong>
+                  <span>
+                    {t(
+                      sources.some((source) => source.urlOrigins?.length)
+                        ? 'desktop.sessionReferences.enterKeywordsOrPasteLink'
+                        : 'desktop.sessionReferences.enterKeywords',
+                    )}
+                  </span>
+                </div>
+                {canClearQuery && (
+                  <button
+                    type="button"
+                    aria-label={t('desktop.sessionReferences.clearSearch')}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={clearQuery}
+                  >
+                    {t('desktop.sessionReferences.clear')}
+                  </button>
+                )}
+              </header>
+            )}
             <div
               role="listbox"
               aria-label={t('desktop.sessionReferences.addFilesOrChatReferences')}
               id={listId}
             >
               <div className="chat-reference-options chat-reference-file-row">
-                <div
+                <button
+                  type="button"
                   role="option"
                   id={fileOption.id}
                   aria-selected={activeId === fileOption.id}
-                  aria-disabled={!canChooseFiles}
+                  disabled={!canChooseFiles}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => activate(fileOption)}
                 >
                   <Icon name="paperclip" />
                   <span>{t('desktop.sessionReferences.upload')}</span>
-                </div>
+                </button>
               </div>
-              <div className="chat-reference-list" aria-busy={loading}>
-                {groupOptions.map(({ group, groupId, sessions, more, busy }) => {
-                  const failed = group.pages.some((page) => page.failed);
-                  return (
-                    <div
-                      className="chat-reference-group"
-                      role="group"
-                      aria-labelledby={groupId}
-                      key={group.label}
-                    >
-                      <div className="chat-reference-group-heading">
-                        <strong id={groupId}>{group.label}</strong>
-                        {busy && (
-                          <small role="status">
-                            <LoadingLabel>
-                              {menu.query.trim()
-                                ? t('desktop.sessionReferences.searching')
-                                : t('desktop.sessionReferences.loading')}
-                            </LoadingLabel>
-                          </small>
-                        )}
-                      </div>
-                      <div className="chat-reference-options">
-                        {sessions.map((option) => {
-                          const { item } = option;
-                          return (
-                            <button
-                              type="button"
-                              role="option"
-                              aria-selected={activeId === option.id}
-                              disabled={disabled || preparing}
-                              id={option.id}
-                              key={option.key}
-                              onMouseDown={(event) => event.preventDefault()}
-                              onClick={() => activate(option)}
-                            >
-                              {item.source.iconUrl && (
-                                <img
-                                  className="chat-reference-icon"
-                                  src={item.source.iconUrl}
-                                  alt=""
-                                  aria-hidden="true"
-                                />
-                              )}
-                              <span title={item.title}>{item.title}</span>
-                            </button>
-                          );
-                        })}
-                        {failed && (
-                          <p role="alert">
-                            {group.items.length
-                              ? t('desktop.sessionReferences.partialFailure')
-                              : t('desktop.sessionReferences.unavailable')}
-                          </p>
-                        )}
-                        {!group.items.length && !busy && !failed && (
-                          <p>{t('desktop.sessionReferences.noMatches')}</p>
-                        )}
-                      </div>
+              {showSources && (
+                <div className="chat-reference-list" aria-busy={loading}>
+                  {groupOptions.map(({ group, groupId, sessions, more, busy }) => {
+                    const failed = group.pages.some((page) => page.failed);
+                    return (
                       <div
-                        className="chat-reference-options chat-reference-more"
-                        role="presentation"
+                        className="chat-reference-group"
+                        role="group"
+                        aria-labelledby={groupId}
+                        key={group.label}
                       >
-                        <button
-                          type="button"
-                          role="option"
-                          id={more.id}
-                          aria-selected={activeId === more.id}
-                          aria-label={t('desktop.sessionReferences.moreSource', {
-                            source: String(group.label),
+                        <div className="chat-reference-group-heading">
+                          <strong id={groupId}>{group.label}</strong>
+                          {busy && (
+                            <small role="status">
+                              <LoadingLabel>
+                                {menu.query.trim()
+                                  ? t('desktop.sessionReferences.searching')
+                                  : t('desktop.sessionReferences.loading')}
+                              </LoadingLabel>
+                            </small>
+                          )}
+                        </div>
+                        <div className="chat-reference-options">
+                          {sessions.map((option) => {
+                            const { item } = option;
+                            return (
+                              <button
+                                type="button"
+                                role="option"
+                                aria-selected={activeId === option.id}
+                                disabled={disabled || preparing}
+                                id={option.id}
+                                key={option.key}
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={() => activate(option)}
+                              >
+                                {item.source.iconUrl && (
+                                  <img
+                                    className="chat-reference-icon"
+                                    src={item.source.iconUrl}
+                                    alt=""
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span data-ui-tooltip={item.title}>{item.title}</span>
+                              </button>
+                            );
                           })}
-                          aria-haspopup="dialog"
-                          disabled={disabled || preparing}
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => activate(more)}
+                          {failed && (
+                            <FeedbackToast tone="danger">
+                              {group.items.length
+                                ? t('desktop.sessionReferences.partialFailure')
+                                : t('desktop.sessionReferences.unavailable')}
+                            </FeedbackToast>
+                          )}
+                          {!group.items.length && !busy && !failed && (
+                            <p>{t('desktop.sessionReferences.noMatches')}</p>
+                          )}
+                        </div>
+                        <div
+                          className="chat-reference-options chat-reference-more"
+                          role="presentation"
                         >
-                          <span>{t('desktop.sessionReferences.moreChats')}</span>
-                          <Icon name="chevron" />
-                        </button>
+                          <button
+                            type="button"
+                            role="option"
+                            id={more.id}
+                            aria-selected={activeId === more.id}
+                            aria-label={t('desktop.sessionReferences.moreSource', {
+                              source: String(group.label),
+                            })}
+                            aria-haspopup="dialog"
+                            disabled={disabled || preparing}
+                            onMouseDown={(event) => event.preventDefault()}
+                            onClick={() => activate(more)}
+                          >
+                            <span>{t('desktop.sessionReferences.moreChats')}</span>
+                            <Icon name="chevron" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-                {!groups.length && (
-                  <p>
-                    {sourceError ? (
-                      t('desktop.sessionReferences.sourcesFailed')
-                    ) : sourceLoading ? (
-                      <LoadingLabel>{t('desktop.sessionReferences.loadingSources')}</LoadingLabel>
-                    ) : (
-                      t('desktop.sessionReferences.noSources')
-                    )}
-                  </p>
-                )}
-              </div>
+                    );
+                  })}
+                  {!groups.length && (sourceError || sourceLoading) && (
+                    <>
+                      {sourceError ? (
+                        <FeedbackToast tone="danger">
+                          {t('desktop.sessionReferences.sourcesFailed')}
+                        </FeedbackToast>
+                      ) : (
+                        <p role="status">
+                          <LoadingLabel>
+                            {t('desktop.sessionReferences.loadingSources')}
+                          </LoadingLabel>
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </section>
         )}
@@ -559,7 +616,7 @@ export function useSessionReferences(
     closePicker: () => setMenu(undefined),
     openPicker: () => {
       if (menu) {
-        input.current?.focus();
+        setMenu(undefined);
         return;
       }
       const caret = input.current?.selectionStart ?? draft.length;

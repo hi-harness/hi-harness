@@ -5,14 +5,14 @@
 }
 /* A real footer is the hover bridge. Its negative margin accounts for the list's 12px gap. */
 .message-group:has(.message-actions) {
-  padding-bottom: 28px;
+  padding-bottom: calc(26px + var(--hh-message-actions-gap));
   margin-bottom: -12px;
 }
 .message-group:has(.message-actions) > .steering-status {
-  margin-top: 28px;
+  margin-top: calc(26px + var(--hh-message-actions-gap));
 }
 .message-group > .bubble:has(.message-actions) + .artifact-cards {
-  margin-top: 36px;
+  margin-top: calc(34px + var(--hh-message-actions-gap));
 }
 .message-actions {
   position: absolute;
@@ -23,7 +23,7 @@
   align-items: center;
   width: max-content;
   gap: 8px;
-  padding-top: 14px;
+  padding-top: calc(var(--hh-message-padding-y) + var(--hh-message-actions-gap));
   opacity: 0;
   pointer-events: none;
 }
@@ -61,23 +61,23 @@
   border-radius: 50%;
   background: transparent;
   color: var(--muted);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .message-actions .quote-icon-button {
   position: relative;
   width: 20px;
   height: 20px;
 }
-.message-actions .tooltip {
+.message-actions .hh-inline-tooltip {
   inset: auto auto calc(100% + 4px) 0;
   line-height: 16px;
 }
-.message-group.user .message-actions .tooltip {
+.message-group.user .message-actions .hh-inline-tooltip {
   right: 0;
   left: auto;
 }
-.message-actions .quote-icon-button:hover > .tooltip,
-.message-actions:not(:has(button:hover)) .quote-icon-button:focus-visible > .tooltip {
+.message-actions .quote-icon-button:hover > .hh-inline-tooltip,
+.message-actions:not(:has(button:hover)) .quote-icon-button:focus-visible > .hh-inline-tooltip {
   visibility: visible;
 }
 .message-actions .quote-icon-button svg {
@@ -88,7 +88,7 @@
 .message-actions .quote-icon-button:focus-visible,
 .message-quote .quote-icon-button:hover,
 .message-quote .message-quote-expand:hover {
-  background: var(--hover, #8882);
+  background: var(--default-hover);
 }
 .quote-icon-button svg,
 .message-quote-expand svg {
@@ -104,17 +104,17 @@
 .quote-selection-action {
   position: fixed;
   z-index: 100;
-  background: var(--surface, white);
-  color: var(--text, #20242c);
-  border: 1px solid var(--border, #ddd);
-  border-radius: 8px;
+  background: var(--overlay);
+  color: var(--foreground);
+  border: 0;
+  border-radius: var(--hh-menu-radius);
   padding: 6px;
-  box-shadow: 0 3px 12px #0002;
-  cursor: pointer;
+  box-shadow: var(--hh-overlay-shadow);
+  cursor: var(--cursor-interactive);
   font-size: 12px;
 }
 .quote-selection-action.quote-icon-button {
-  background: var(--surface, white);
+  background: var(--overlay);
   border-radius: 50%;
 }
 .message-quote {
@@ -135,7 +135,7 @@
   pointer-events: none;
 }
 .message-quote:has(.message-quote-expand) {
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .message-quote-actions {
   position: absolute;
@@ -156,9 +156,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.bubble.user .message-quote-text,
+.bubble.user .message-quote,
 .bubble.user .message-quote-expand:is(:hover, :focus-visible) {
-  color: #334155;
+  color: var(--user-foreground);
 }
 .bubble.user .message-quote-expand:is(:hover, :focus-visible) {
   background: color-mix(in srgb, currentColor 12%, transparent);

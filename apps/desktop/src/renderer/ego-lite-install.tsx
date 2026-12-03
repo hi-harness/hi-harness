@@ -1,9 +1,11 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { t } from './locale.js';
 import { useEffect, useRef, useState } from 'react';
 import { Drawer } from './components.js';
 import { SettingsListRow } from './settings-list-row.js';
+import { SettingsFormCopy } from './settings-form-row.js';
 import { desktopIdentity } from './account-client.js';
 
 type Method = 'egoLiteStatus' | 'egoLiteInstall' | 'egoLiteOpen';
@@ -49,14 +51,19 @@ const statuses = {
   ready: t('settings.egoLiteInstall.ready'),
 };
 
-export function WindowsEgoLiteNotice() {
+export function WindowsEgoLiteNotice({
+  inGeneralSettings = false,
+}: {
+  inGeneralSettings?: boolean;
+}) {
   return (
     <div className="setup-channel-row">
-      <img src="./ego-lite.png" alt="" />
-      <span className="settings-list-copy">
-        <strong>{t('settings.egoLiteInstall.egoLiteBrowser')}</strong>
-        <small>{t('settings.egoLiteInstall.windowsSetup')}</small>
-      </span>
+      {!inGeneralSettings && <img src="./ego-lite.png" alt="" />}
+      <SettingsFormCopy
+        className="settings-list-copy"
+        label={t('settings.egoLiteInstall.egoLiteBrowser')}
+        description={t('settings.egoLiteInstall.windowsSetup')}
+      />
       <a className="pill" href="https://lite.ego.app/" target="_blank" rel="noreferrer">
         {t('settings.egoLiteInstall.windowsDownload')}
       </a>
@@ -64,7 +71,13 @@ export function WindowsEgoLiteNotice() {
   );
 }
 
-export function EgoLiteInstall({ cache }: { cache?: EgoLiteStatusCache }) {
+export function EgoLiteInstall({
+  cache,
+  inGeneralSettings = false,
+}: {
+  cache?: EgoLiteStatusCache;
+  inGeneralSettings?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const [snapshot, setSnapshot] = useState<Snapshot | undefined>(cache?.egoLite);
   const [pending, setPending] = useState<Method | undefined>(
@@ -201,9 +214,10 @@ export function EgoLiteInstall({ cache }: { cache?: EgoLiteStatusCache }) {
     <>
       <SettingsListRow
         name={name}
-        logo="./ego-lite.png"
+        logo={inGeneralSettings ? null : './ego-lite.png'}
         description={description}
         status={statusText}
+        hideChevron={inGeneralSettings && state === 'notInstalled'}
         action={
           state === 'notInstalled' &&
           !installing && (
@@ -260,14 +274,14 @@ export function EgoLiteInstall({ cache }: { cache?: EgoLiteStatusCache }) {
               <p className="channel-description" role="status">
                 {status}
               </p>
-              {error && (
-                <p role="alert" className="ingestion-error">
-                  {error.message}
-                </p>
-              )}
+              {error && <FeedbackToast tone="danger">{error.message}</FeedbackToast>}
             </div>
             <footer className="channel-detail-footer">
-              <button disabled={pending !== undefined || installing} onClick={() => void run()}>
+              <button
+                className="ego-lite-action"
+                disabled={pending !== undefined || installing}
+                onClick={() => void run()}
+              >
                 {installing
                   ? phase === 'installing'
                     ? t('settings.egoLiteInstall.installing')

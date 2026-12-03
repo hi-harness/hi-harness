@@ -36,6 +36,24 @@
 .cr-path > button {
   margin-inline-start: auto;
 }
+.cr-groups .cr-release .cr-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.cr-release .cr-row-actions {
+  margin-inline-start: 0;
+  flex-wrap: wrap;
+}
+.cr-release .cr-row-actions > button {
+  flex: none;
+  white-space: nowrap;
+}
+.cr-release .cr-row > select {
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .cr-account-group > .cr-windows-login {
   display: block;
   margin-inline-start: auto;
@@ -71,12 +89,12 @@
   border: 0;
   font: inherit;
   font-size: 12px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .cr-button {
   border-radius: 8px;
   padding: 6px 12px;
-  background: var(--soft, #f1f2f3);
+  background: var(--default);
   color: var(--ink);
 }
 .cr-button.emph {
@@ -85,13 +103,14 @@
 }
 .cr-link {
   background: none;
-  color: #545a77;
+  color: var(--muted);
   padding: 4px 0;
 }
 .cr-button:disabled,
 .cr-link:disabled {
-  opacity: 0.48;
-  cursor: default;
+  color: var(--muted);
+  opacity: var(--hh-disabled-opacity);
+  cursor: var(--cursor-disabled);
 }
 .cr-button:enabled:hover,
 .cr-link:enabled:hover {
@@ -110,7 +129,7 @@
 .cr-groups .cr-prompt {
   margin-top: 12px;
   padding: 12px 0 0;
-  border-top: 1px solid var(--settings-divider);
+  border-top: var(--hh-divider-width) solid var(--settings-divider);
   border-radius: 0;
   background: transparent;
 }
@@ -149,7 +168,7 @@
   font: inherit;
   font-size: 13px;
   text-align: start;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   list-style: none;
 }
 .cr-groups .cr-account-group > .cr-section + button.cr-catalog {
@@ -159,7 +178,7 @@
 .cr-section + .cr-catalog::before {
   position: absolute;
   inset: 0 14px auto;
-  border-top: 1px solid var(--settings-divider);
+  border-top: var(--hh-divider-width) solid var(--settings-divider);
   content: '';
 }
 .cr-groups .cr-advanced[open] > summary {
@@ -184,7 +203,7 @@
 }
 .cr-path {
   padding-block: 12px;
-  border-top: 1px solid var(--settings-divider);
+  border-top: var(--hh-divider-width) solid var(--settings-divider);
   font-size: 13px;
 }
 .cr-path code {

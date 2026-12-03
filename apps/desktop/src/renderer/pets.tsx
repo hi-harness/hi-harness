@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { petText } from './pet-text.js';
 import { t, useDesktopLanguage } from './locale.js';
@@ -10,6 +11,7 @@ import { petBridge, readPetState, type PetState } from './pet-client.js';
 import { PetFrame } from './pet-sprite.js';
 import { PetPreview } from './pet-preview.js';
 import { usePetLibraryTools } from './pet-library-tools.js';
+import { UiSwitch } from './ui-switch.js';
 
 export function PetsPanel() {
   const language = useDesktopLanguage();
@@ -124,16 +126,8 @@ export function PetsPanel() {
         </div>
       </div>
       {library.feedback}
-      {error && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
-      {state?.notice && (
-        <p className="pet-notice" role="status">
-          {state.notice}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      {state?.notice && <FeedbackToast>{state.notice}</FeedbackToast>}
       {!state && loading && (
         <p role="status">
           <LoadingLabel>{t('settings.pets.loadingInstalledPets')}</LoadingLabel>
@@ -197,7 +191,7 @@ export function PetsPanel() {
                   <button
                     type="button"
                     className="pet-icon-button pet-card-delete"
-                    title={t('settings.pets.deletePet')}
+                    data-ui-tooltip={t('settings.pets.deletePet')}
                     aria-label={t('settings.pets.deleteNamedPet', {
                       pet: petText(item, language).name,
                     })}
@@ -217,7 +211,7 @@ export function PetsPanel() {
               <h3>{selectedText.name}</h3>
               <span>v{selected.version}</span>
             </div>
-            <p className="pet-description" title={selectedText.description}>
+            <p className="pet-description" data-ui-tooltip={selectedText.description}>
               {selectedText.description}
             </p>
             {selected.status === 'available' && selected.definition ? (
@@ -232,9 +226,9 @@ export function PetsPanel() {
               </p>
             )}
             {failedAsset === selected.id && (
-              <p className="runtime-error" role="alert">
+              <FeedbackToast tone="danger">
                 {t('settings.pets.couldNotLoadThePreview')}
-              </p>
+              </FeedbackToast>
             )}
             {library.sizeControl}
             {devWindows && selected.status === 'available' && !supports(selected) && (
@@ -329,8 +323,8 @@ function PetVisibilityControl({
     <div className="pet-visibility">
       <label className="pet-label-toggle">
         <span>{t('settings.pets.showDesktopPet')}</span>
-        <input
-          type="checkbox"
+        <UiSwitch
+          as="input"
           role="switch"
           checked={visible ?? false}
           disabled={visible === undefined || saving}
@@ -338,9 +332,7 @@ function PetVisibilityControl({
         />
       </label>
       {failed && (
-        <p className="runtime-error" role="alert">
-          {t('settings.pets.visibilityUnconfirmed')}
-        </p>
+        <FeedbackToast tone="danger">{t('settings.pets.visibilityUnconfirmed')}</FeedbackToast>
       )}
     </div>
   );

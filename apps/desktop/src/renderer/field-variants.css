@@ -1,0 +1,41 @@
+/* 保留 HeroUI secondary 的状态机制，只在字段内把灰色填充映射为产品字段变量。 */
+@layer components {
+  :is(
+    .input--secondary,
+    .textarea--secondary,
+    .input-group--secondary,
+    .search-field--secondary,
+    .select--secondary,
+    .date-input-group--secondary
+  ) {
+    --default: var(--field-background);
+    /* secondary 的静态底保持一致；hover-states.css 另叠透明反馈层。 */
+    --default-hover: var(--field-background);
+  }
+}
+
+/* Radix 继续负责选择行为，字段外壳与 Input / 日期共享同一组参数。 */
+.ui-select[data-field-variant='secondary'] {
+  border: var(--hh-control-border-width) solid var(--field-border);
+  background: var(--field-background);
+  box-shadow: var(--hh-control-shadow);
+}
+.ui-select[data-field-variant='secondary']:is(:hover, [data-state='open']):not(:disabled) {
+  border-color: var(--field-border-hover);
+  background: var(--field-hover);
+}
+.ui-select[data-field-variant='secondary']:focus-visible {
+  border-color: var(--field-border-focus);
+  background: var(--field-focus);
+  box-shadow: var(--hh-control-focus-ring);
+}
+
+/* 搜索入口单独使用半像素描边；复合搜索框仍仅由外壳画边。 */
+:is(input[type='search'], .search-field) {
+  --hh-control-border-width: var(--hh-search-border-width);
+  --field-border-width: var(--hh-search-border-width);
+  --border-width-field: var(--hh-search-border-width);
+}
+.search-field__input {
+  min-inline-size: 0;
+}

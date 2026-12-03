@@ -1,0 +1,111 @@
+.wb-topic-icons > p,
+.wb-topic-icons-recipe p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.wb-topic-icons h4,
+.wb-topic-icons strong {
+  color: var(--foreground);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.wb-topic-icons-samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 215px), 1fr));
+  gap: 10px;
+  margin: 16px 0 20px;
+  padding: 0;
+  list-style: none;
+}
+
+.wb-topic-icons-samples > li {
+  min-width: 0;
+  padding: 12px;
+  border: var(--hh-card-border-width) solid var(--border);
+  border-radius: var(--hh-control-radius);
+}
+
+.wb-topic-icons h4 {
+  margin: 0 0 8px;
+}
+
+.wb-topic-icons-previews {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 84px), 1fr));
+  gap: 6px;
+}
+
+.wb-topic-icons-preview {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 8px 4px 5px;
+  border: var(--hh-card-border-width) solid var(--border);
+  border-radius: var(--hh-control-radius);
+  background: var(--wb-idea-light-surface);
+  color: var(--wb-idea-light-ink);
+  font-size: 11px;
+}
+
+.wb-topic-icons-preview[data-mode='dark'] {
+  background: var(--wb-idea-dark-surface);
+  color: var(--wb-idea-dark-ink);
+}
+
+.wb-topic-icons-preview > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.wb-topic-icons-colors {
+  display: grid;
+  gap: 3px;
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.wb-topic-icons-colors > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  column-gap: 6px;
+}
+
+.wb-topic-icons-colors dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  color: var(--foreground);
+}
+
+.wb-topic-icons-colors dd > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.wb-topic-icons-colors i {
+  width: 9px;
+  height: 9px;
+  border: var(--hh-card-border-width) solid var(--border);
+  border-radius: 50%;
+}
+
+.wb-topic-icons-recipe {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding-inline-start: 22px;
+  list-style: decimal;
+}

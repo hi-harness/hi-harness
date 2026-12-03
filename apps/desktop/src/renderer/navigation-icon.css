@@ -1,0 +1,46 @@
+.navigation-icon {
+  --hh-icon-size: var(--hh-navigation-icon-size, 18px);
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  flex: none;
+  width: var(--hh-icon-size);
+  height: var(--hh-icon-size);
+  pointer-events: none;
+}
+.navigation-icon > svg {
+  grid-area: 1 / 1;
+  transition: opacity 140ms ease-in-out;
+}
+.navigation-icon > [data-icon-variant='outline'] {
+  --hh-icon-outline-adjustment: calc(
+    1.5px * var(--hh-icon-units-per-pixel, 1) - var(--hh-icon-source-stroke)
+  );
+  color: var(--muted);
+}
+.navigation-icon > [data-icon-variant='solid'],
+.navigation-icon[data-active='true'] > [data-icon-variant='outline'] {
+  opacity: 0;
+}
+.navigation-icon[data-active='true'] > [data-icon-variant='solid'] {
+  opacity: 1;
+}
+
+/* 缩放外层，保持 SVG 视口固定，避免逐帧重算线宽和遮罩。 */
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .navigation-icon {
+    transform-origin: center;
+    transition: transform 180ms ease-out;
+  }
+  .navigation-icon[data-active='false'] {
+    will-change: transform;
+  }
+  button:enabled:hover > .navigation-icon[data-active='false'] {
+    transform: scale(1.06);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .navigation-icon > svg {
+    transition: none;
+  }
+}

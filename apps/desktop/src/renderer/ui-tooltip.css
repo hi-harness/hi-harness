@@ -1,0 +1,35 @@
+/* 普通提示与产品画布使用互换的前景、背景色，随当前主题切换。 */
+.hh-tooltip {
+  padding: 5px 9px;
+  border-radius: 9999px;
+  background: var(--ink);
+  color: var(--app);
+  font-size: 12px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.hh-tooltip[data-multiline='true'] {
+  border-radius: 12px;
+}
+.hh-tooltip[data-wrap='true'] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hh-anchored-tooltip {
+  z-index: 100;
+  width: max-content;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  pointer-events: none;
+  word-break: normal;
+}
+
+/* 含可点击内容的轮次预览使用面板表面。 */
+.hh-tooltip.chat-turn-preview {
+  padding: 8px 12px;
+  border: var(--hh-overlay-border-width) solid var(--border);
+  background: var(--overlay);
+  color: var(--overlay-foreground);
+}
