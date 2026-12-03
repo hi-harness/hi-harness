@@ -10,6 +10,7 @@
   },
   "scripts": {
     "dev": "node scripts/dev/dev.mjs",
+    "hh": "node packages/client-sdk/dist/cli.js",
     "runtime:dev": "node scripts/dev/runtime.mjs",
     "start": "node --enable-source-maps scripts/dev/start.mjs",
     "build": "node scripts/build/harness-adapter.mjs --compile && tsc --build && node scripts/build/copy-assets.mjs && node scripts/build/website.mjs && pnpm --filter @hh/desktop build:web",
