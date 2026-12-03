@@ -15,6 +15,15 @@ import {
   type PublicationResult,
   type StoragePublicationRecord,
 } from './publication.js';
+import {
+  readManagedStorageInstances,
+  readStorageControlCommands,
+  readStorageReplicationLayout,
+  type StorageControlCommandRecord,
+  type StorageManagedInstance,
+  type StorageReplicationLayout,
+} from './storage-control-state.js';
+import type { VerifiedStorageEpoch } from './storage-epoch.js';
 
 export { storageFormatKey } from './backend.js';
 
@@ -32,6 +41,9 @@ export interface StorageLayout {
   readonly activeStorages: readonly StorageInstanceConfiguration[];
   readonly pendingPublication?: PendingStoragePublication;
   readonly publications?: readonly StoragePublicationRecord[];
+  readonly managedInstances?: Readonly<Record<string, StorageManagedInstance>>;
+  readonly storageCommands?: readonly StorageControlCommandRecord[];
+  readonly replication?: StorageReplicationLayout;
 }
 
 export function nextStorageInstanceId(key: StorageFormatKey, existingIds: Iterable<string>) {
@@ -117,12 +129,31 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
       publications?.some(({ request }) => request.operationId === pendingPublication.operationId))
   )
     throw new Error('Invalid pending storage publication');
+  const managedInstances =
+    value.managedInstances === undefined
+      ? undefined
+      : readManagedStorageInstances(value.managedInstances);
+  const storageCommands =
+    value.storageCommands === undefined
+      ? undefined
+      : readStorageControlCommands(value.storageCommands);
+  const replication =
+    value.replication === undefined ? undefined : readStorageReplicationLayout(value.replication);
+  if (
+    replication?.targets.includes(primary.id) ||
+    replication?.targets.some((id) => !activeStorages.some((instance) => instance.id === id)) ||
+    (pendingPublication && pendingPublication.online?.epoch !== replication?.epoch)
+  )
+    throw new Error('Invalid storage replication destination');
   return {
     configRevision: value.configRevision,
     primaryStorageId: value.primaryStorageId,
     activeStorages,
     ...(pendingPublication ? { pendingPublication } : {}),
     ...(publications ? { publications } : {}),
+    ...(managedInstances ? { managedInstances } : {}),
+    ...(storageCommands ? { storageCommands } : {}),
+    ...(replication ? { replication } : {}),
   };
 }
 
@@ -138,6 +169,7 @@ export type StoragePublicationQueue = <Result>(
 export type StoragePublicationCompletion = (
   current: StorageLayout,
   result: PublicationResult,
+  epoch?: VerifiedStorageEpoch,
 ) => Promise<StorageLayout>;
 
 function encodeLayout(layout: StorageLayout): Buffer {
@@ -147,11 +179,31 @@ function encodeLayout(layout: StorageLayout): Buffer {
 function assertPublicationCapacity(layout: StorageLayout): void {
   if (!layout.pendingPublication) return;
   const outcomes: PublicationResult[] = [{ state: 'committed' }, largestRejectedPublication()];
+  const online = layout.pendingPublication.online;
+  const { sourceId, targetId } = layout.pendingPublication;
+  // Missing followers use space in both the active transition and its committed receipt.
+  const reservedEpoch = online && {
+    epoch: '00000000-0000-0000-0000-000000000000',
+    previous: { ...online, sequence: Number.MAX_SAFE_INTEGER },
+    verified: [sourceId, targetId],
+    requiresBaseline: layout.activeStorages
+      .filter(
+        ({ id, type }) =>
+          type === 'standard' && id !== targetId && layout.replication?.targets.includes(id),
+      )
+      .map(({ id }) => id),
+  };
   if (
     !Number.isSafeInteger(layout.configRevision + 1) ||
     outcomes.some(
       (result) =>
-        encodeLayout(finishStoragePublication(layout, result)).byteLength > maxLayoutBytes,
+        encodeLayout(
+          finishStoragePublication(
+            layout,
+            result,
+            result.state === 'committed' ? reservedEpoch : undefined,
+          ),
+        ).byteLength > maxLayoutBytes,
     )
   )
     throw new Error('storage_publication_layout_capacity');
@@ -302,11 +354,11 @@ export function createManagedStorageLayout(dataRoot: string) {
   const paths = layoutPaths(dataRoot);
   const layout = new StorageLayoutStore(dataRoot);
   const queue: StoragePublicationQueue = (update) => transactLayout(paths, 'queue', update);
-  const complete: StoragePublicationCompletion = (current, result) =>
+  const complete: StoragePublicationCompletion = (current, result, epoch) =>
     transactLayout(paths, 'complete', async (latest) => {
       if (JSON.stringify(latest) !== JSON.stringify(current))
         throw new Error('storage_config_revision_conflict');
-      const next = finishStoragePublication(current, result);
+      const next = finishStoragePublication(current, result, epoch);
       return { value: next, next };
     });
   return {

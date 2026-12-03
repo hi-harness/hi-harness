@@ -1,7 +1,10 @@
 import type { DataScope, JsonValue } from '@hh/contracts';
 import type { StorageService } from './api.js';
 import type { StorageMigrationBackend, StorageMigrationIdentity } from './migration.js';
+import type { StorageAuxiliaryDelivery } from './replication-coordinator.js';
 import type { StorageReplicationBackend } from './replication.js';
+
+export type { StorageAuxiliaryDelivery } from './replication-coordinator.js';
 
 export type StorageType = 'standard' | 'auxiliary';
 
@@ -41,6 +44,7 @@ export interface StorageBackend<Service extends StorageService = StorageService>
   readonly storage: Service;
   readonly migration?: StorageMigrationBackend;
   readonly replication?: StorageReplicationBackend;
+  readonly auxiliary?: StorageAuxiliaryDelivery;
   close(): Promise<void>;
 }
 
@@ -48,6 +52,8 @@ export interface StorageFormatRegistration<Service extends StorageService = Stor
   extends StorageFormatKey {
   readonly formatComment: string;
   readonly configSchema: StorageConfigSchema;
+  /** Optional private-instance provisioning schema exposed to the installed host. */
+  readonly managedConfigSchema?: StorageConfigSchema;
   /** Identify existing backend data without opening it for writes or running schema work. */
   identify?(
     config: StorageConnectionConfig,
@@ -85,6 +91,9 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
     !registration.formatComment.trim() ||
     typeof registration.configSchema?.parse !== 'function' ||
     registration.configSchema.definition === undefined ||
+    (registration.managedConfigSchema !== undefined &&
+      (typeof registration.managedConfigSchema?.parse !== 'function' ||
+        registration.managedConfigSchema.definition === undefined)) ||
     (registration.identify !== undefined && typeof registration.identify !== 'function') ||
     typeof registration.create !== 'function'
   )

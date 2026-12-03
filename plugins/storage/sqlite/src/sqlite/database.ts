@@ -25,7 +25,10 @@ export interface SqliteStorageAdapterHandle extends SqliteStorageHandle {
   /** Bind a trusted SQLite adapter to this connection's queue. Do not nest queued calls. */
   runSqlite<T>(operation: (database: DatabaseSync) => T | Promise<T>): Promise<T>;
   /** Internal maintenance on the same queue, without producing a business frame. */
-  runSqliteControl<T>(operation: (database: DatabaseSync) => T | Promise<T>): Promise<T>;
+  runSqliteControl<T>(
+    operation: (database: DatabaseSync, replication: SqliteReplication) => T | Promise<T>,
+    invalidateRecords?: boolean,
+  ): Promise<T>;
   readonly replication: StorageReplicationBackend;
 }
 
@@ -105,7 +108,14 @@ export async function openSqliteStorage(
     const progress = createGoalProgressStore(database);
     const accounts = createAccountStore(database);
     return {
-      runSqliteControl: (operation) => enqueue(async () => operation(database)),
+      runSqliteControl: (operation, invalidateRecords) =>
+        enqueue(async () => {
+          try {
+            return await operation(database, replication);
+          } finally {
+            if (invalidateRecords) recordCache.clear();
+          }
+        }),
       replication: {
         state: () => enqueue(async () => replication.state()),
         activate: (input) => enqueue(async () => replication.activate(input)),

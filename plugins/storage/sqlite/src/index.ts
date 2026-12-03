@@ -47,6 +47,10 @@ const sqlite: StorageFormatRegistration = {
       return databasePath === undefined ? {} : { databasePath };
     },
   },
+  managedConfigSchema: {
+    definition: { type: 'object', additionalProperties: false, properties: {} },
+    parse: z.strictObject({}).parse,
+  },
   async identify(value, context) {
     const { databasePath } = connection.parse(value);
     const path = await prepareLocalDatabaseFile(sqlitePath(databasePath, context), {

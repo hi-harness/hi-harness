@@ -39,6 +39,12 @@ export interface StorageMigrationRestoreOptions {
   readonly expectedTarget?: StorageMigrationFingerprint;
 }
 
+export interface StorageFollowerRebaseline {
+  readonly previousPoint: StorageReplicationPoint;
+  readonly targetIdentity: StorageMigrationIdentity;
+  readonly expectedTarget: StorageMigrationFingerprint;
+}
+
 export interface StorageMigrationBackend {
   identify(): Promise<StorageMigrationIdentity>;
   inspect(): Promise<StorageMigrationFingerprint>;
@@ -46,6 +52,11 @@ export interface StorageMigrationBackend {
   restore(
     snapshot: StorageMigrationSnapshot,
     options?: StorageMigrationRestoreOptions,
+  ): Promise<StorageMigrationFingerprint>;
+  /** Replace a proven follower and commit its new checkpoint atomically with the data. */
+  rebaseline?(
+    snapshot: StorageMigrationSnapshot,
+    proof: StorageFollowerRebaseline,
   ): Promise<StorageMigrationFingerprint>;
 }
 

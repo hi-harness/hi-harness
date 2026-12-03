@@ -11,6 +11,13 @@ import {
   type StorageMigrationCopyEvidence,
   type StorageMigrationIdentity,
 } from './migration.js';
+import type { StorageReplicationPoint } from './replication.js';
+import {
+  publishedStorageEpoch,
+  verifyStorageEpoch,
+  type VerifiedStorageEpoch,
+} from './storage-epoch.js';
+import { isStorageOperationName, readReplicationPoint } from './storage-control-state.js';
 
 export interface StoragePublicationRequest {
   readonly operationId: string;
@@ -20,12 +27,28 @@ export interface StoragePublicationRequest {
   readonly evidence: StorageMigrationCopyEvidence;
 }
 
-export interface PendingStoragePublication extends Omit<StoragePublicationRequest, 'evidence'> {
+type StoragePublicationOperation = Omit<StoragePublicationRequest, 'evidence'>;
+
+interface StoragePublicationIdentities {
   readonly sourceIdentity: StorageMigrationIdentity;
   readonly targetIdentity: StorageMigrationIdentity;
-  readonly schemaVersion: number;
-  readonly digest: string;
 }
+
+type OnlineStoragePublication = StoragePublicationOperation &
+  StoragePublicationIdentities & {
+    readonly online: StorageReplicationPoint;
+  };
+
+export type PendingStoragePublication = StoragePublicationOperation &
+  StoragePublicationIdentities &
+  (
+    | { readonly online?: undefined; readonly schemaVersion: number; readonly digest: string }
+    | {
+        readonly online: StorageReplicationPoint;
+        readonly schemaVersion?: number;
+        readonly digest?: string;
+      }
+  );
 
 const rejectionReasons = [
   'configuration_changed',
@@ -43,6 +66,11 @@ export type PublicationResult =
 export interface StoragePublicationRecord {
   readonly request: PendingStoragePublication;
   readonly result: PublicationResult;
+  readonly closedEpoch?: {
+    readonly head: StorageReplicationPoint;
+    readonly nextEpoch: string;
+    readonly missedFollowers: readonly string[];
+  };
 }
 
 export type StoragePublicationStatus = Omit<StoragePublicationRequest, 'evidence'> &
@@ -80,27 +108,37 @@ export function readPendingStoragePublication(value: unknown): PendingStoragePub
     value.sourceId === value.targetId ||
     typeof value.expectedRevision !== 'number' ||
     !Number.isSafeInteger(value.expectedRevision) ||
-    value.expectedRevision < 1 ||
-    typeof value.schemaVersion !== 'number' ||
-    !Number.isSafeInteger(value.schemaVersion) ||
-    value.schemaVersion < 0 ||
-    typeof value.digest !== 'string' ||
-    !/^[a-f0-9]{64}$/.test(value.digest)
+    value.expectedRevision < 1
   )
     throw new Error('Invalid storage publication request');
   const sourceIdentity = readIdentity(value.sourceIdentity);
   const targetIdentity = readIdentity(value.targetIdentity);
   if (storageMigrationAliases(sourceIdentity, targetIdentity))
     throw new Error('storage_migration_alias');
-  return {
+  const intent = {
     operationId: value.operationId,
     sourceId: value.sourceId,
     targetId: value.targetId,
     expectedRevision: value.expectedRevision,
     sourceIdentity,
     targetIdentity,
+  };
+  const online = value.online === undefined ? undefined : readReplicationPoint(value.online);
+  if (online && value.schemaVersion === undefined && value.digest === undefined)
+    return { ...intent, online };
+  if (
+    typeof value.schemaVersion !== 'number' ||
+    !Number.isSafeInteger(value.schemaVersion) ||
+    value.schemaVersion < 0 ||
+    typeof value.digest !== 'string' ||
+    !/^[a-f0-9]{64}$/.test(value.digest)
+  )
+    throw new Error('Invalid storage publication fingerprint');
+  return {
+    ...intent,
     schemaVersion: value.schemaVersion,
     digest: value.digest,
+    ...(online ? { online } : {}),
   };
 }
 
@@ -109,11 +147,56 @@ export function readStoragePublicationRecord(value: unknown): StoragePublication
     throw new Error('Invalid storage publication record');
   const request = readPendingStoragePublication(value.request);
   const result = value.result;
-  if (result.state === 'committed') return { request, result: { state: 'committed' } };
+  if (result.state === 'committed') {
+    const boundary = value.closedEpoch;
+    if (boundary === undefined) return { request, result: { state: 'committed' } };
+    if (!request.online || !isRecord(boundary))
+      throw new Error('Invalid closed storage replication epoch');
+    const head = readReplicationPoint(boundary.head);
+    const { nextEpoch, missedFollowers } = boundary;
+    if (
+      head.epoch !== request.online.epoch ||
+      head.sequence < request.online.sequence ||
+      !isStorageOperationName(nextEpoch) ||
+      nextEpoch === head.epoch ||
+      !Array.isArray(missedFollowers) ||
+      !missedFollowers.length ||
+      !missedFollowers.every(isStorageOperationName) ||
+      new Set(missedFollowers).size !== missedFollowers.length ||
+      missedFollowers.includes(request.sourceId) ||
+      missedFollowers.includes(request.targetId)
+    )
+      throw new Error('Invalid closed storage replication epoch');
+    return {
+      request,
+      result: { state: 'committed' },
+      closedEpoch: { head, nextEpoch, missedFollowers },
+    };
+  }
   const reason = rejectionReasons.find((reason) => reason === result.reason);
-  if (result.state !== 'rejected' || reason === undefined)
+  if (result.state !== 'rejected' || reason === undefined || value.closedEpoch !== undefined)
     throw new Error('Invalid storage publication outcome');
   return { request, result: { state: 'rejected', reason } };
+}
+
+/** A missed follower is replaceable only across a proven, uninterrupted lineage. */
+export function storageRebaselineWithinBoundary(
+  layout: StorageLayout,
+  id: string,
+  point: StorageReplicationPoint,
+): boolean {
+  const transition = layout.replication?.transition;
+  if (!transition?.requiresBaseline?.includes(id)) return false;
+  if (transition.previous.epoch === point.epoch)
+    return point.sequence <= transition.previous.sequence;
+  let nextEpoch = transition.previous.epoch;
+  for (const { closedEpoch } of [...(layout.publications ?? [])].reverse()) {
+    if (closedEpoch?.nextEpoch !== nextEpoch) continue;
+    if (!closedEpoch.missedFollowers.includes(id)) return false;
+    if (closedEpoch.head.epoch === point.epoch) return point.sequence <= closedEpoch.head.sequence;
+    nextEpoch = closedEpoch.head.epoch;
+  }
+  return false;
 }
 
 function status(
@@ -151,14 +234,34 @@ export function expectedStorageIdentity(
 export function finishStoragePublication(
   layout: StorageLayout,
   result: PublicationResult,
+  epoch?: VerifiedStorageEpoch,
 ): StorageLayout {
   const { pendingPublication: request, ...rest } = layout;
   if (!request) throw new Error('storage_publication_not_pending');
+  if (result.state === 'committed' && request.online && (!layout.replication || !epoch))
+    throw new Error('storage_replication_publication_missing_epoch');
+  const closedEpoch =
+    result.state === 'committed' && epoch?.requiresBaseline?.length
+      ? { head: epoch.previous, nextEpoch: epoch.epoch, missedFollowers: epoch.requiresBaseline }
+      : undefined;
   return {
     ...rest,
     configRevision: layout.configRevision + 1,
     primaryStorageId: result.state === 'committed' ? request.targetId : layout.primaryStorageId,
-    publications: [...(layout.publications ?? []), { request, result }],
+    publications: [
+      ...(layout.publications ?? []),
+      { request, result, ...(closedEpoch ? { closedEpoch } : {}) },
+    ],
+    ...(epoch && layout.replication
+      ? {
+          replication: publishedStorageEpoch(
+            layout.primaryStorageId,
+            request.targetId,
+            layout.replication,
+            epoch,
+          ),
+        }
+      : {}),
   };
 }
 
@@ -176,15 +279,22 @@ export async function queueStoragePublication(
   identifyForReopen: (
     instance: StorageInstanceConfiguration,
   ) => Promise<StorageMigrationIdentity | undefined>,
-  { evidence, ...input }: StoragePublicationRequest,
+  input: StoragePublicationRequest | OnlineStoragePublication,
 ): Promise<StoragePublicationStatus> {
-  const request = readPendingStoragePublication({
-    ...input,
-    sourceIdentity: evidence.sourceIdentity,
-    targetIdentity: evidence.targetIdentity,
-    schemaVersion: evidence.fingerprint.schemaVersion,
-    digest: evidence.fingerprint.sha256,
-  });
+  const request = readPendingStoragePublication(
+    'evidence' in input
+      ? {
+          operationId: input.operationId,
+          sourceId: input.sourceId,
+          targetId: input.targetId,
+          expectedRevision: input.expectedRevision,
+          sourceIdentity: input.evidence.sourceIdentity,
+          targetIdentity: input.evidence.targetIdentity,
+          schemaVersion: input.evidence.fingerprint.schemaVersion,
+          digest: input.evidence.fingerprint.sha256,
+        }
+      : input,
+  );
   return queue(async (current) => {
     if (!current) throw new Error('storage_layout_missing');
     const previous = current.publications?.find(
@@ -199,6 +309,10 @@ export async function queueStoragePublication(
       return { value: status(request, previous?.result ?? { state: 'pending' }) };
     }
     if (pending) throw new Error('storage_publication_pending');
+    if (current.replication?.epoch !== request.online?.epoch)
+      throw new Error('storage_replication_publication_requires_current_epoch');
+    if (current.storageCommands?.some(({ operationId }) => operationId === request.operationId))
+      throw new Error('storage_publication_operation_conflict');
     if (current.configRevision !== request.expectedRevision)
       throw new Error('storage_config_revision_conflict');
     if (current.primaryStorageId !== request.sourceId || primaryStorageId !== request.sourceId)
@@ -251,18 +365,18 @@ async function verifyPublication(
   request: PendingStoragePublication,
   backends: ReadonlyMap<string, StorageBackend>,
   identityFailures: ReadonlySet<string>,
-): Promise<PublicationResult> {
+): Promise<{ result: PublicationResult; epoch?: VerifiedStorageEpoch }> {
   if (
     current.configRevision !== request.expectedRevision + 1 ||
     current.primaryStorageId !== request.sourceId ||
     !current.activeStorages.some(({ id, type }) => id === request.targetId && type === 'standard')
   )
-    return { state: 'rejected', reason: 'configuration_changed' };
+    return { result: { state: 'rejected', reason: 'configuration_changed' } };
   if (identityFailures.has(request.targetId))
-    return { state: 'rejected', reason: 'target_changed' };
+    return { result: { state: 'rejected', reason: 'target_changed' } };
   const source = backends.get(request.sourceId)?.migration;
   const target = backends.get(request.targetId)?.migration;
-  if (!source || !target) return { state: 'rejected', reason: 'backend_unavailable' };
+  if (!source || !target) return { result: { state: 'rejected', reason: 'backend_unavailable' } };
   try {
     const [sourceIdentity, targetIdentity] = await Promise.all([
       source.identify(),
@@ -272,32 +386,38 @@ async function verifyPublication(
       storageMigrationAliases(sourceIdentity, targetIdentity) ||
       !storageMigrationIdentityMatches(request.sourceIdentity, sourceIdentity)
     )
-      return { state: 'rejected', reason: 'source_changed' };
+      return { result: { state: 'rejected', reason: 'source_changed' } };
     if (!storageMigrationIdentityMatches(request.targetIdentity, targetIdentity))
-      return { state: 'rejected', reason: 'target_changed' };
-    const [sourceFingerprint, targetFingerprint] = await Promise.all([
-      source.inspect(),
-      target.inspect(),
-    ]);
-    if (
-      request.schemaVersion !== sourceFingerprint.schemaVersion ||
-      request.digest !== sourceFingerprint.sha256
-    )
-      return { state: 'rejected', reason: 'source_changed' };
-    if (
-      request.schemaVersion !== targetFingerprint.schemaVersion ||
-      request.digest !== targetFingerprint.sha256
-    )
-      return { state: 'rejected', reason: 'target_changed' };
+      return { result: { state: 'rejected', reason: 'target_changed' } };
+    let epoch: VerifiedStorageEpoch | undefined;
+    if (request.online) {
+      epoch = await verifyStorageEpoch(current, request.targetId, request.online, backends);
+      if (!epoch) return { result: { state: 'rejected', reason: 'verification_failed' } };
+    } else {
+      const [sourceFingerprint, targetFingerprint] = await Promise.all([
+        source.inspect(),
+        target.inspect(),
+      ]);
+      if (
+        request.schemaVersion !== sourceFingerprint.schemaVersion ||
+        request.digest !== sourceFingerprint.sha256
+      )
+        return { result: { state: 'rejected', reason: 'source_changed' } };
+      if (
+        request.schemaVersion !== targetFingerprint.schemaVersion ||
+        request.digest !== targetFingerprint.sha256
+      )
+        return { result: { state: 'rejected', reason: 'target_changed' } };
+    }
     // Verify file identity again after both backend checkpoints have been read.
     const [sourceAfter, targetAfter] = await Promise.all([source.identify(), target.identify()]);
     if (!storageMigrationIdentityMatches(sourceIdentity, sourceAfter))
-      return { state: 'rejected', reason: 'source_changed' };
+      return { result: { state: 'rejected', reason: 'source_changed' } };
     if (!storageMigrationIdentityMatches(targetIdentity, targetAfter))
-      return { state: 'rejected', reason: 'target_changed' };
-    return { state: 'committed' };
+      return { result: { state: 'rejected', reason: 'target_changed' } };
+    return { result: { state: 'committed' }, ...(epoch ? { epoch } : {}) };
   } catch {
-    return { state: 'rejected', reason: 'verification_failed' };
+    return { result: { state: 'rejected', reason: 'verification_failed' } };
   }
 }
 
@@ -310,6 +430,6 @@ export async function publishPendingStorage(
 ): Promise<StorageLayout> {
   const request = current.pendingPublication;
   if (!request) return current;
-  const result = await verifyPublication(current, request, backends, identityFailures);
-  return complete(current, result);
+  const { result, epoch } = await verifyPublication(current, request, backends, identityFailures);
+  return complete(current, result, epoch);
 }

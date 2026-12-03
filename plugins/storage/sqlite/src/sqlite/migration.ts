@@ -16,7 +16,9 @@ import {
   storageMigrationAliases,
   storageMigrationFingerprintMatches,
   storageMigrationIdentityMatches,
+  type StorageFollowerRebaseline,
   type StorageMigrationBackend,
+  type StorageMigrationRestoreOptions,
   type StorageMigrationSnapshot,
 } from '@hh/storage/migration';
 import type { SqliteStorageAdapterHandle } from './database.js';
@@ -121,6 +123,68 @@ export async function createSqliteMigration(
       throw new Error('storage_migration_identity_changed');
     return identity;
   }
+  async function restore(
+    snapshot: StorageMigrationSnapshot,
+    options?: StorageMigrationRestoreOptions,
+    proof?: StorageFollowerRebaseline,
+  ) {
+    if (
+      snapshot.format.type !== format.type ||
+      snapshot.format.format !== format.format ||
+      snapshot.format.formatVersion !== format.formatVersion
+    )
+      throw new Error('storage_migration_incompatible_format');
+    if (storageMigrationAliases(snapshot.sourceIdentity, await identify()))
+      throw new Error('storage_migration_alias');
+    const directory = await createPrivateTempDirectory('hh-storage-restore-');
+    try {
+      const file = join(directory, 'snapshot.sqlite');
+      await receiveSnapshot(snapshot, file);
+      return await storage.runSqliteControl(async (database, replication) => {
+        const identity = await identify();
+        if (
+          proof &&
+          (!identity.fileKey || !storageMigrationIdentityMatches(proof.targetIdentity, identity))
+        )
+          throw new Error('storage_migration_identity_changed');
+        database
+          .prepare('ATTACH DATABASE ? AS migration_snapshot')
+          .run(pathToFileURL(file).href + '?mode=ro&immutable=1');
+        try {
+          verifyAttachedSnapshot(database, snapshot);
+          const expectedTarget = proof?.expectedTarget ?? options?.expectedTarget;
+          const restoreData = () => {
+            const current = sqliteMigrationFingerprint(database);
+            const alreadyRestored = storageMigrationFingerprintMatches(
+              current,
+              snapshot.fingerprint,
+            );
+            if (!proof && alreadyRestored) return current;
+            if (expectedTarget && !storageMigrationFingerprintMatches(current, expectedTarget))
+              throw new Error('storage_migration_target_changed');
+            if (alreadyRestored) return current;
+            if (current.schemaVersion !== snapshot.fingerprint.schemaVersion)
+              throw new Error('storage_migration_incompatible_schema');
+            if (!expectedTarget && current.datasets.some(({ rowCount }) => rowCount > 0))
+              throw new Error('storage_migration_target_not_empty');
+            restoreSqliteMigrationData(database);
+            const restored = sqliteMigrationFingerprint(database);
+            if (!storageMigrationFingerprintMatches(restored, snapshot.fingerprint))
+              throw new Error('storage_migration_target_mismatch');
+            return restored;
+          };
+          if (!proof) return transaction(database, restoreData);
+          const point = snapshot.replicationPoint;
+          if (!point) throw new Error('storage_replication_snapshot_checkpoint_missing');
+          return replication.replaceFollower(proof.previousPoint, point, restoreData);
+        } finally {
+          database.exec('DETACH DATABASE migration_snapshot');
+        }
+      }, true);
+    } finally {
+      await removeDirectory(directory);
+    }
+  }
   return {
     identify,
     inspect: () =>
@@ -145,50 +209,7 @@ export async function createSqliteMigration(
         throw error;
       }
     },
-    async restore(snapshot, options) {
-      if (
-        snapshot.format.type !== format.type ||
-        snapshot.format.format !== format.format ||
-        snapshot.format.formatVersion !== format.formatVersion
-      )
-        throw new Error('storage_migration_incompatible_format');
-      if (storageMigrationAliases(snapshot.sourceIdentity, await identify()))
-        throw new Error('storage_migration_alias');
-      const directory = await createPrivateTempDirectory('hh-storage-restore-');
-      try {
-        const file = join(directory, 'snapshot.sqlite');
-        await receiveSnapshot(snapshot, file);
-        return await storage.runSqliteControl(async (database) => {
-          await identify();
-          database
-            .prepare('ATTACH DATABASE ? AS migration_snapshot')
-            .run(pathToFileURL(file).href + '?mode=ro&immutable=1');
-          try {
-            verifyAttachedSnapshot(database, snapshot);
-            return transaction(database, () => {
-              const current = sqliteMigrationFingerprint(database);
-              if (storageMigrationFingerprintMatches(current, snapshot.fingerprint)) return current;
-              if (current.schemaVersion !== snapshot.fingerprint.schemaVersion)
-                throw new Error('storage_migration_incompatible_schema');
-              if (options?.expectedTarget) {
-                if (!storageMigrationFingerprintMatches(current, options.expectedTarget))
-                  throw new Error('storage_migration_target_changed');
-              } else if (current.datasets.some(({ rowCount }) => rowCount > 0)) {
-                throw new Error('storage_migration_target_not_empty');
-              }
-              restoreSqliteMigrationData(database);
-              const restored = sqliteMigrationFingerprint(database);
-              if (!storageMigrationFingerprintMatches(restored, snapshot.fingerprint))
-                throw new Error('storage_migration_target_mismatch');
-              return restored;
-            });
-          } finally {
-            database.exec('DETACH DATABASE migration_snapshot');
-          }
-        });
-      } finally {
-        await removeDirectory(directory);
-      }
-    },
+    restore: (snapshot, options) => restore(snapshot, options),
+    rebaseline: (snapshot, proof) => restore(snapshot, undefined, proof),
   };
 }

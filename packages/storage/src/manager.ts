@@ -1,6 +1,17 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { JsonValue } from '@hh/contracts';
+import { isDeepStrictEqual } from 'node:util';
+import {
+  ApplicationError,
+  storageInstancesCommandSchema,
+  type JsonValue,
+  type StorageInstanceAction,
+  type StorageInstancesCommand,
+  type StorageInstancesResult,
+  type StorageInstancesSnapshot,
+} from '@hh/contracts';
 import { acquirePrivateProcessOwner, preparePrivateDirectory } from '@hh/fs';
+import { createLogger } from '@hh/observability';
 import type { StorageService } from './api.js';
 import {
   MissingStorageDataError,
@@ -12,6 +23,7 @@ import {
   type StorageFormatRegistration,
   type StorageOpenContext,
 } from './backend.js';
+import type { StorageReplicationPoint } from './replication.js';
 import {
   createManagedStorageLayout,
   nextStorageInstanceId,
@@ -30,9 +42,16 @@ import {
   lastStoragePublication,
   publishPendingStorage,
   queueStoragePublication,
+  storageRebaselineWithinBoundary,
   type StoragePublicationRequest,
   type StoragePublicationStatus,
 } from './publication.js';
+import {
+  pointsEqual,
+  StorageReplicationCoordinator,
+  type StorageSeed,
+} from './replication-coordinator.js';
+import { activatePublishedStorageEpoch } from './storage-epoch.js';
 
 export { nextStorageInstanceId, StorageLayoutStore } from './layout.js';
 export type { StorageInstanceConfiguration, StorageLayout } from './layout.js';
@@ -68,6 +87,23 @@ export class StorageRegistry<Service extends StorageService = StorageService> {
       }),
     );
   }
+
+  listManagedFormats(): readonly StorageFormatDescription[] {
+    return [...this.#formats.values()].flatMap(
+      ({ type, format, formatVersion, formatComment, managedConfigSchema }) =>
+        managedConfigSchema
+          ? [
+              {
+                type,
+                format,
+                formatVersion,
+                formatComment,
+                configSchema: structuredClone(managedConfigSchema.definition),
+              },
+            ]
+          : [],
+    );
+  }
 }
 
 type OpenFailure =
@@ -95,6 +131,35 @@ export interface StorageManagerOptions<Service extends StorageService>
   extends Omit<StorageOpenContext, 'instanceId' | 'mode' | 'expectedIdentity'> {
   readonly registry: StorageRegistry<Service>;
   readonly initial: InitialStorage;
+}
+
+type StorageCreateCommand = Extract<StorageInstancesCommand, { action: 'create' }>;
+type StorageTargetCommand = Extract<StorageInstancesCommand, { targetId: string }>;
+
+const storageLog = createLogger('storage-manager');
+
+const storageControlConflicts = new Set([
+  'storage_config_revision_conflict',
+  'storage_control_operation_conflict',
+  'storage_publication_operation_conflict',
+  'storage_primary_route_changed',
+  'storage_publication_pending',
+  'storage_replication_target_not_caught_up',
+  'storage_retirement_replication_pending',
+  'storage_retirement_in_progress',
+  'storage_managed_instance_path_exists',
+]);
+
+function storageControlError(error: unknown): ApplicationError {
+  if (error instanceof ApplicationError) return error;
+  if (error instanceof Error && storageControlConflicts.has(error.message))
+    return new ApplicationError(
+      'conflict',
+      'Storage command conflicts with the current instance state',
+    );
+  if (error instanceof Error && error.message === 'storage_publication_invalid_target')
+    return new ApplicationError('invalid_request', 'Invalid storage publication destination');
+  return new ApplicationError('unavailable', 'Storage command could not be completed');
 }
 
 class StorageOpenError extends Error {
@@ -197,19 +262,22 @@ export class StorageManager<Service extends StorageService = StorageService> {
   readonly storage: Service;
   readonly layout: StorageLayoutStore;
   readonly #snapshot: StorageManagerSnapshot;
-  readonly #backends: ReadonlyMap<string, StorageBackend<Service>>;
+  readonly #backends: Map<string, StorageBackend<Service>>;
   readonly #shutdown: () => Promise<void>;
   readonly #exclusive: boolean;
   readonly #queuePublication: StoragePublicationQueue;
   readonly #identifyForReopen: (
     instance: StorageInstanceConfiguration,
   ) => Promise<StorageMigrationIdentity | undefined>;
+  #commandTail = Promise.resolve();
+  #replication?: StorageReplicationCoordinator;
+  #closing: Promise<void> | undefined;
   #stopping = false;
 
   private constructor(
     snapshot: StorageManagerSnapshot,
     layout: StorageLayoutStore,
-    backends: ReadonlyMap<string, StorageBackend<Service>>,
+    backends: Map<string, StorageBackend<Service>>,
     primary: StorageBackend<Service>,
     shutdown: () => Promise<void>,
     exclusive: boolean,
@@ -217,6 +285,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
     identifyForReopen: (
       instance: StorageInstanceConfiguration,
     ) => Promise<StorageMigrationIdentity | undefined>,
+    private readonly registry: StorageRegistry<Service>,
+    private readonly factoryContext: Omit<StorageOpenContext, 'instanceId'>,
   ) {
     this.#snapshot = snapshot;
     this.layout = layout;
@@ -251,11 +321,14 @@ export class StorageManager<Service extends StorageService = StorageService> {
       if (!current && (await layout.hasPublishedLayout()))
         throw new Error('storage_layout_missing');
       const selected = current ?? initialLayout(registry, initial);
+      if (selected.replication && !context.exclusive)
+        throw new Error('storage_replication_requires_owner');
       const { primaryStorageId, activeStorages } = selected;
       const identities = new Map<string, StorageMigrationIdentity>();
       const identityFailures = new Set<string>();
       for (const { id } of activeStorages) {
-        const identity = expectedStorageIdentity(selected, id);
+        const identity =
+          expectedStorageIdentity(selected, id) ?? selected.managedInstances?.[id]?.identity;
         if (identity) identities.set(id, identity);
       }
       const factoryContext: Omit<StorageOpenContext, 'instanceId'> = {
@@ -284,6 +357,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
           instances.push({ ...description, state: 'ready' });
           continue;
         }
+        if (selected.managedInstances?.[description.id]?.ready === false) continue;
         try {
           const backend = await openStorageInstance(
             registry,
@@ -320,7 +394,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
         instances,
         ...(publication ? { publication } : {}),
       };
-      return new StorageManager(
+      const manager = new StorageManager(
         snapshot,
         layout,
         backends,
@@ -338,7 +412,21 @@ export class StorageManager<Service extends StorageService = StorageService> {
             instanceId: instance.id,
           });
         },
+        registry,
+        factoryContext,
       );
+      await manager.#resumeReplication(published);
+      if (context.exclusive && !published.pendingPublication) {
+        for (const instance of published.activeStorages) {
+          if (published.managedInstances?.[instance.id]?.ready === false) {
+            // A durable reservation remains available for a retry if its backend is still offline.
+            await manager.#provisionManaged(instance).catch(() => {
+              storageLog.warn('storage.instance_provision_pending', { instanceId: instance.id });
+            });
+          }
+        }
+      }
+      return manager;
     } catch (error) {
       try {
         // Startup cannot return a handle on failure, so give any remaining close one retry.
@@ -371,8 +459,454 @@ export class StorageManager<Service extends StorageService = StorageService> {
     );
   }
 
+  async executeStorageCommand(input: StorageInstancesCommand): Promise<StorageInstancesResult> {
+    const validated = storageInstancesCommandSchema.safeParse(input);
+    if (!validated.success)
+      throw new ApplicationError('invalid_request', 'Invalid storage command');
+    const command = validated.data;
+    if (!this.#exclusive)
+      throw new ApplicationError('forbidden', 'Storage commands require exclusive ownership');
+    if (this.#stopping) throw new ApplicationError('unavailable', 'Storage is closing');
+    const work = this.#commandTail.then(async () => {
+      if (this.#stopping) throw new Error('storage_closed');
+      let restartRequired: true | undefined;
+      switch (command.action) {
+        case 'list':
+          break;
+        case 'create':
+          await this.#createManaged(command);
+          break;
+        case 'migrate':
+          await this.#startReplication(command);
+          break;
+        case 'requestPrimary':
+          if ((await this.#requestOnlinePrimary(command)).state === 'pending')
+            restartRequired = true;
+          break;
+        case 'retire':
+        case 'cleanup':
+          throw new Error('storage_control_action_unavailable');
+      }
+      return {
+        snapshot: await this.#controlSnapshot(),
+        ...(restartRequired ? { restartRequired } : {}),
+      };
+    });
+    this.#commandTail = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    return work.catch((error: unknown) => {
+      throw storageControlError(error);
+    });
+  }
+
+  /** Fence the selected replica until the manager's retirement layout change completes. */
+  withStorageTargetRetirement<Result>(id: string, work: () => Promise<Result>): Promise<Result> {
+    if (this.#stopping || !this.#exclusive)
+      return Promise.reject(new Error('storage_control_requires_owner'));
+    return (
+      this.#replication?.withTargetRetirement(id, work, async () => {
+        const layout = await this.layout.read();
+        return layout?.activeStorages.some((instance) => instance.id === id) ?? false;
+      }) ?? work()
+    );
+  }
+
+  async #controlSnapshot(): Promise<StorageInstancesSnapshot> {
+    const layout = await this.layout.read();
+    if (!layout || layout.primaryStorageId !== this.#snapshot.primaryStorageId)
+      throw new Error('storage_primary_route_changed');
+    const progress = await this.#replication?.status();
+    return {
+      configRevision: layout.configRevision,
+      primaryStorageId: layout.primaryStorageId,
+      formats: this.registry.listManagedFormats(),
+      instances: layout.activeStorages.map(({ id, type, format, formatVersion }) => {
+        const current = progress?.get(id);
+        const backend = this.#backends.get(id);
+        const state = backend
+          ? 'ready'
+          : layout.managedInstances?.[id]?.ready === false
+            ? 'pending'
+            : 'failed';
+        const actions: StorageInstanceAction[] = [];
+        if (!layout.pendingPublication && id !== layout.primaryStorageId) {
+          if (
+            backend &&
+            !layout.replication?.targets.includes(id) &&
+            (type === 'standard' ? backend.migration && backend.replication : backend.auxiliary)
+          )
+            actions.push('migrate');
+          if (current === 'caught_up' && type === 'standard') actions.push('requestPrimary');
+        }
+        return {
+          id,
+          type,
+          format,
+          formatVersion,
+          state,
+          actions,
+          ...(current ? { progress: current } : {}),
+        };
+      }),
+      ...(lastStoragePublication(layout) ? { publication: lastStoragePublication(layout)! } : {}),
+    };
+  }
+
+  #commandRecord(layout: StorageLayout, command: StorageCreateCommand | StorageTargetCommand) {
+    if (
+      layout.pendingPublication?.operationId === command.operationId ||
+      layout.publications?.some(({ request }) => request.operationId === command.operationId)
+    )
+      throw new Error('storage_control_operation_conflict');
+    const previous = layout.storageCommands?.find(
+      ({ operationId }) => operationId === command.operationId,
+    );
+    if (
+      previous &&
+      (previous.action !== command.action ||
+        previous.expectedRevision !== command.expectedRevision ||
+        ('targetId' in command && previous.targetId !== command.targetId))
+    )
+      throw new Error('storage_control_operation_conflict');
+    return previous;
+  }
+
+  #assertControlRevision(layout: StorageLayout, expectedRevision: number): void {
+    if (layout.configRevision !== expectedRevision)
+      throw new Error('storage_config_revision_conflict');
+    if (layout.primaryStorageId !== this.#snapshot.primaryStorageId)
+      throw new Error('storage_primary_route_changed');
+    if (layout.pendingPublication) throw new Error('storage_publication_pending');
+  }
+
+  async #createManaged(command: StorageCreateCommand): Promise<void> {
+    const registration = this.registry.getFormat(command.format);
+    if (!registration?.managedConfigSchema) throw new Error('storage_managed_format_unavailable');
+    let config: StorageConnectionConfig;
+    try {
+      config = registration.configSchema.parse(
+        registration.managedConfigSchema.parse(command.config),
+      );
+    } catch {
+      throw new ApplicationError('invalid_request', 'Invalid managed storage configuration');
+    }
+    const instance = await this.layout.transact(async (layout) => {
+      if (!layout) throw new Error('storage_layout_missing');
+      const previous = this.#commandRecord(layout, command);
+      if (previous) {
+        const instance = layout.activeStorages.find(({ id }) => id === previous.targetId);
+        if (
+          instance &&
+          (storageFormatKey(instance) !== storageFormatKey(command.format) ||
+            !isDeepStrictEqual(instance.config, config))
+        )
+          throw new Error('storage_control_operation_conflict');
+        return { value: instance };
+      }
+      this.#assertControlRevision(layout, command.expectedRevision);
+      const id = nextStorageInstanceId(command.format, [
+        ...layout.activeStorages.map((entry) => entry.id),
+        ...Object.keys(layout.managedInstances ?? {}),
+      ]);
+      const created: StorageInstanceConfiguration = {
+        ...command.format,
+        id,
+        formatComment: registration.formatComment,
+        config,
+      };
+      if (registration.identify) {
+        let existing: StorageMigrationIdentity | undefined;
+        try {
+          existing = await registration.identify(config, {
+            ...this.factoryContext,
+            mode: 'reopen',
+            instanceId: id,
+          });
+        } catch (error) {
+          if (!(error instanceof MissingStorageDataError)) throw error;
+        }
+        if (existing) throw new Error('storage_managed_instance_path_exists');
+      }
+      return {
+        value: created,
+        next: {
+          ...layout,
+          configRevision: layout.configRevision + 1,
+          activeStorages: [...layout.activeStorages, created],
+          managedInstances: {
+            ...layout.managedInstances,
+            [id]: { operationId: command.operationId, ready: false },
+          },
+          storageCommands: [
+            ...(layout.storageCommands ?? []),
+            {
+              operationId: command.operationId,
+              action: 'create',
+              targetId: id,
+              expectedRevision: command.expectedRevision,
+            },
+          ],
+        },
+      };
+    });
+    if (instance) await this.#provisionManaged(instance);
+  }
+
+  async #provisionManaged(instance: StorageInstanceConfiguration): Promise<void> {
+    if (this.#backends.has(instance.id)) return;
+    const layout = await this.layout.read();
+    const managed = layout?.managedInstances?.[instance.id];
+    if (!layout || !managed || layout.pendingPublication)
+      throw new Error('storage_managed_instance_unavailable');
+    const identities = new Map<string, StorageMigrationIdentity>();
+    for (const [id, backend] of this.#backends) {
+      if (backend.migration) identities.set(id, await backend.migration.identify());
+    }
+    if (managed.identity) identities.set(instance.id, managed.identity);
+    const backend = await openStorageInstance(
+      this.registry,
+      instance,
+      { ...this.factoryContext, mode: managed.ready ? 'reopen' : 'create-or-adopt' },
+      identities,
+    );
+    try {
+      const identity = await backend.migration?.identify();
+      if (
+        identity &&
+        [...identities].some(
+          ([id, other]) => id !== instance.id && storageMigrationAliases(identity, other),
+        )
+      )
+        throw new Error('storage_migration_alias');
+      if (!managed.ready)
+        await this.layout.compareAndSwap(layout.configRevision, async (current) => ({
+          ...current,
+          managedInstances: {
+            ...current.managedInstances,
+            [instance.id]: {
+              operationId: managed.operationId,
+              ready: true,
+              ...(identity ? { identity } : {}),
+            },
+          },
+        }));
+      this.#backends.set(instance.id, backend);
+    } catch (error) {
+      await backend.close();
+      throw error;
+    }
+  }
+
+  async #startReplication(command: StorageTargetCommand): Promise<void> {
+    const layout = await this.layout.transact(async (current) => {
+      if (!current) throw new Error('storage_layout_missing');
+      if (this.#commandRecord(current, command)) return { value: current };
+      this.#assertControlRevision(current, command.expectedRevision);
+      const destination = current.activeStorages.find(({ id }) => id === command.targetId);
+      const target = this.#backends.get(command.targetId);
+      const source = this.#backends.get(current.primaryStorageId);
+      if (
+        !destination ||
+        !source?.migration ||
+        !source.replication ||
+        destination.id === current.primaryStorageId ||
+        !target
+      )
+        throw new Error('storage_replication_target_unavailable');
+      if (
+        destination.type === 'standard'
+          ? !target.migration || !target.replication
+          : !target.auxiliary
+      )
+        throw new Error('storage_replication_target_unavailable');
+      const replication = current.replication ?? { epoch: randomUUID(), targets: [] };
+      const next: StorageLayout = {
+        ...current,
+        configRevision: current.configRevision + 1,
+        replication: {
+          ...replication,
+          targets: [...new Set([...replication.targets, destination.id])],
+        },
+        storageCommands: [
+          ...(current.storageCommands ?? []),
+          {
+            operationId: command.operationId,
+            action: 'migrate',
+            targetId: destination.id,
+            expectedRevision: command.expectedRevision,
+          },
+        ],
+      };
+      return { value: next, next };
+    });
+    await this.#resumeReplication(layout);
+  }
+
+  async #resumeReplication(layout: StorageLayout): Promise<void> {
+    if (!layout.replication) return;
+    if (!this.#replication) {
+      await activatePublishedStorageEpoch(layout, this.#backends);
+      const epoch = layout.replication.epoch;
+      this.#replication = new StorageReplicationCoordinator({
+        source: this.#backends.get(layout.primaryStorageId)!,
+        epoch,
+        target: (id) => this.#backends.get(id),
+        seed: async (id) => (await this.layout.read())?.replication?.seeds?.[id],
+        recordSeed: (id, seed) => this.#recordSeed(epoch, id, seed),
+        mayRebaseline: async (id, identity, previous) => {
+          const current = await this.layout.read();
+          return !!current && this.#mayRebaseline(current, epoch, id, identity, previous);
+        },
+        whileIdle: (prune) =>
+          this.layout.transact(async (current) => {
+            if (
+              !current?.pendingPublication &&
+              current?.replication?.epoch === epoch &&
+              current.replication.targets.length === 0 &&
+              Object.keys(current.replication.seeds ?? {}).length === 0
+            )
+              await prune();
+            return { value: undefined };
+          }),
+      });
+    }
+    for (const id of layout.replication.targets) {
+      const instance = layout.activeStorages.find((item) => item.id === id);
+      if (instance) this.#replication.enroll(id, instance.type);
+    }
+    this.#replication.maintainIdle();
+  }
+
+  #mayRebaseline(
+    layout: StorageLayout,
+    epoch: string,
+    id: string,
+    identity: StorageMigrationIdentity,
+    previous: StorageReplicationPoint,
+  ): boolean {
+    const managed = layout.managedInstances?.[id];
+    const expected = managed?.ready ? managed.identity : expectedStorageIdentity(layout, id);
+    return (
+      this.#exclusive &&
+      !layout.pendingPublication &&
+      layout.primaryStorageId !== id &&
+      layout.replication?.epoch === epoch &&
+      layout.replication.targets.includes(id) &&
+      storageRebaselineWithinBoundary(layout, id, previous) &&
+      layout.activeStorages.some(
+        (instance) => instance.id === id && instance.type === 'standard',
+      ) &&
+      !!expected?.fileKey &&
+      storageMigrationIdentityMatches(expected, identity)
+    );
+  }
+
+  #recordSeed(epoch: string, id: string, seed: StorageSeed): Promise<void> {
+    return this.layout.transact(async (layout) => {
+      const replication = layout?.replication;
+      if (
+        !layout ||
+        !replication ||
+        replication.epoch !== epoch ||
+        !replication.targets.includes(id) ||
+        layout.pendingPublication ||
+        (seed.previousPoint &&
+          !this.#mayRebaseline(layout, epoch, id, seed.targetIdentity, seed.previousPoint))
+      )
+        throw new Error('storage_replication_configuration_changed');
+      return {
+        value: undefined,
+        next: {
+          ...layout,
+          configRevision: layout.configRevision + 1,
+          replication: { ...replication, seeds: { ...replication.seeds, [id]: seed } },
+        },
+      };
+    });
+  }
+
+  async #requestOnlinePrimary(command: StorageTargetCommand): Promise<StoragePublicationStatus> {
+    const layout = await this.layout.read();
+    if (!layout) throw new Error('storage_layout_missing');
+    const previous = layout.publications?.find(
+      ({ request }) => request.operationId === command.operationId,
+    );
+    const pending =
+      layout.pendingPublication?.operationId === command.operationId
+        ? layout.pendingPublication
+        : undefined;
+    const request = previous?.request ?? pending;
+    if (request) {
+      if (
+        !request.online ||
+        request.targetId !== command.targetId ||
+        request.expectedRevision !== command.expectedRevision
+      )
+        throw new Error('storage_control_operation_conflict');
+      return {
+        operationId: request.operationId,
+        sourceId: request.sourceId,
+        targetId: request.targetId,
+        expectedRevision: request.expectedRevision,
+        ...(previous?.result ?? { state: 'pending' }),
+      };
+    }
+    this.#assertControlRevision(layout, command.expectedRevision);
+    const target = this.#backends.get(command.targetId);
+    const source = this.#backends.get(layout.primaryStorageId);
+    if (
+      !layout.replication?.targets.includes(command.targetId) ||
+      !layout.activeStorages.some(
+        ({ id, type }) => id === command.targetId && type === 'standard',
+      ) ||
+      !source?.migration ||
+      !source.replication ||
+      !target?.migration ||
+      !target.replication
+    )
+      throw new Error('storage_publication_invalid_target');
+    const [leader, follower, sourceIdentity, targetIdentity] = await Promise.all([
+      source.replication.state(),
+      target.replication.state(),
+      source.migration.identify(),
+      target.migration.identify(),
+    ]);
+    if (
+      leader?.role !== 'primary' ||
+      follower?.role !== 'follower' ||
+      leader.point.epoch !== layout.replication.epoch ||
+      !pointsEqual(leader.point, follower.point)
+    )
+      throw new Error('storage_replication_target_not_caught_up');
+    return queueStoragePublication(
+      this.#queuePublication,
+      layout.primaryStorageId,
+      this.#backends,
+      this.#identifyForReopen,
+      {
+        operationId: command.operationId,
+        sourceId: layout.primaryStorageId,
+        targetId: command.targetId,
+        expectedRevision: command.expectedRevision,
+        sourceIdentity,
+        targetIdentity,
+        online: leader.point,
+      },
+    );
+  }
+
   close(): Promise<void> {
     this.#stopping = true;
-    return this.#shutdown();
+    return (this.#closing ??= this.#commandTail
+      .then(async () => {
+        await this.#replication?.close();
+        await this.#shutdown();
+      })
+      .catch((error: unknown) => {
+        this.#closing = undefined;
+        throw error;
+      }));
   }
 }

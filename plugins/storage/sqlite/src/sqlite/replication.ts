@@ -519,20 +519,49 @@ export class SqliteReplication {
         for (const definition of sqlGuardDefinitions(schema)) this.db.exec(definition.sql);
       }
       verifyGuards(this.db, schema);
-      if (this.db.prepare('SELECT 1 FROM ' + epochTable + ' WHERE epoch=?').get(input.start.epoch))
-        throw new Error('storage_replication_epoch_conflict');
-      this.db.prepare('INSERT INTO ' + epochTable + ' VALUES(?)').run(input.start.epoch);
-      this.db.exec('DELETE FROM ' + frameTable + '; DELETE FROM ' + receiptTable);
-      this.db
-        .prepare(
-          'INSERT INTO ' +
-            stateTable +
-            ' VALUES(1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET role=excluded.role,' +
-            'epoch=excluded.epoch,position=excluded.position,retained_after=excluded.retained_after',
-        )
-        .run(input.role, input.start.epoch, input.start.sequence, input.start.sequence);
-      return { role: input.role, point: input.start, retainedAfter: input.start.sequence };
+      return this.#enterEpoch(input.role, input.start);
     });
+  }
+
+  replaceFollower<T>(
+    previous: StorageReplicationPoint,
+    start: StorageReplicationPoint,
+    restore: () => T,
+  ): T {
+    this.#requireExclusive();
+    requirePoint(previous);
+    requirePoint(start);
+    return this.#transaction(() => {
+      if (!samePoint(this.#state('follower', previous).point, previous))
+        throw new Error('storage_replication_checkpoint_conflict');
+      verifyGuards(this.db, inventory(this.db));
+      this.#enterEpoch('follower', start);
+      this.#writable = true;
+      try {
+        return restore();
+      } finally {
+        this.#writable = false;
+      }
+    });
+  }
+
+  #enterEpoch(
+    role: StorageReplicationState['role'],
+    point: StorageReplicationPoint,
+  ): StorageReplicationState {
+    if (this.db.prepare('SELECT 1 FROM ' + epochTable + ' WHERE epoch=?').get(point.epoch))
+      throw new Error('storage_replication_epoch_conflict');
+    this.db.prepare('INSERT INTO ' + epochTable + ' VALUES(?)').run(point.epoch);
+    this.db.exec('DELETE FROM ' + frameTable + '; DELETE FROM ' + receiptTable);
+    this.db
+      .prepare(
+        'INSERT INTO ' +
+          stateTable +
+          ' VALUES(1,?,?,?,?) ON CONFLICT(singleton) DO UPDATE SET role=excluded.role,' +
+          'epoch=excluded.epoch,position=excluded.position,retained_after=excluded.retained_after',
+      )
+      .run(role, point.epoch, point.sequence, point.sequence);
+    return { role, point, retainedAfter: point.sequence };
   }
 
   /** The caller serializes this method and all control operations on the same connection. */

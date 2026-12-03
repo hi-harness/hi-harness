@@ -173,6 +173,7 @@ test('replace only a proven inactive destination and roll back partial writes on
   const evidence = await copyStorage(source, retry, { expectedTarget: old });
   assert.deepEqual(evidence.fingerprint, await source.inspect());
   assert.deepEqual(await retry.inspect(), evidence.fingerprint);
+  assert.deepEqual(await retry.restore(snapshot, { expectedTarget: old }), evidence.fingerprint);
 
   await reopened.runSqlite((database) => addRecord(database, 'reverse-copy'));
   const reverse = await copyStorage(retry, source, { expectedTarget: evidence.fingerprint });
