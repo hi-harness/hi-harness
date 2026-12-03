@@ -122,17 +122,11 @@ async function main(
   const env = launch?.env ?? process.env;
   const { file, directory } = launch ?? (await readConfigurationFile(env));
   const resources = launch?.resources ?? resolve(dirname(process.argv[1]!), '../..');
-  async function restartWhenIdle(code: number, activation = true) {
+  async function restartWhenIdle(code: number) {
     if (!service || restartPending) return;
     restartPending = true;
     try {
       while (!stopping) {
-        if (
-          activation &&
-          code === embeddingRestartExitCode &&
-          embedding?.localActivationStatus() !== 'ready'
-        )
-          return;
         if (await (service.tryPauseForRestart?.() ?? true)) {
           if (!stopping) await shutdown(code);
           return;
@@ -145,17 +139,19 @@ async function main(
   }
   try {
     // The same installation configuration selects providers regardless of who launched the CLI.
+    const memoryEnvironment = launch?.memoryEnvironment ?? env;
     if (file.startup?.manageEmbedding)
-      embedding = await runtimeMemoryConfiguration(file.memory, directory, accountEmbedding, () => {
-        void restartWhenIdle(embeddingRestartExitCode).catch(() =>
-          log.warn('runtime.embedding_restart_failed'),
-        );
-      });
+      embedding = await runtimeMemoryConfiguration(
+        file.memory,
+        directory,
+        accountEmbedding,
+        memoryEnvironment,
+      );
     const config = resolveConfiguration(
       embedding ? { ...file, memory: embedding.memory } : file,
       directory,
       env,
-      { memoryEnvironment: launch?.memoryEnvironment ?? env },
+      { memoryEnvironment },
     );
     // The installed host hands its per-device credential to this privately launched worker.
     // Standalone deployments require explicit grants on provisioned account tokens.
@@ -203,7 +199,11 @@ async function main(
         ? { diagnostics: { ...dependencies.diagnostics, ...launch.diagnostics } }
         : {}),
       ...(embedding
-        ? { embeddingTransport: embedding.transport, embeddingSettings: embedding.settings }
+        ? {
+            embeddingTransport: embedding.transport,
+            embeddingSettings: embedding.settings,
+            registerEmbeddingActivation: embedding.setActivationHandler,
+          }
         : {}),
       ...(config.runtimeConfigPath && !dependencies.startLocalRuntimes
         ? { startLocalRuntimes: harnesses.restore }
@@ -223,7 +223,7 @@ async function main(
         if (stopping || !message || typeof message !== 'object' || !('type' in message)) return;
         if (message.type === 'hh.finishOnboarding') {
           void embedding
-            ?.startInitialDownload({ activate: false })
+            ?.startInitialDownload()
             .catch(() => log.warn('runtime.embedding_download_failed'));
           return;
         }
@@ -232,7 +232,6 @@ async function main(
             message.type === 'hh.applyEmbedding'
               ? embeddingRestartExitCode
               : configurationRestartExitCode,
-            false,
           ).catch(() => log.warn('runtime.restart_failed'));
           return;
         }
@@ -242,7 +241,7 @@ async function main(
     log.info('runtime_service.started', { url: service.url });
     if (config.runtimeConfigPath)
       void embedding
-        ?.startInitialDownload({ activate: false })
+        ?.startInitialDownload()
         .catch(() => log.warn('runtime.embedding_download_failed'));
   } catch (error) {
     monitoring?.close();

@@ -699,8 +699,8 @@ async function startWithProvider(
         }
       : undefined);
   type ConversationCompileInput = Parameters<ConversationContextPort['compile']>[1];
-  const recallEmbedding = config.memory?.embedding;
-  const supportsLocalRecallFallback =
+  let recallEmbedding = config.memory?.embedding;
+  const supportsLocalRecallFallback = () =>
     dependencies.embeddingSettings &&
     recallEmbedding?.provider === 'local-onnx' &&
     recallEmbedding.model === 'towing/gte-small-zh' &&
@@ -732,7 +732,7 @@ async function startWithProvider(
                   ? undefined
                   : observePreparation('context.recall_memory', () => recall(context, input));
               const localFallback =
-                !input.background && isMain && supportsLocalRecallFallback && recall
+                !input.background && isMain && supportsLocalRecallFallback() && recall
                   ? () =>
                       observePreparation(
                         'context.recall_memory_fallback',
@@ -1980,6 +1980,21 @@ async function startWithProvider(
       }
     }
     const store = memoryStore;
+    if (store) {
+      dependencies.registerEmbeddingActivation?.(async (configuration, transport) => {
+        const next = configuration
+          ? await createEmbeddingProvider(configuration, modelUsage, transport)
+          : undefined;
+        try {
+          await store.replaceEmbedding({ configuration, provider: next });
+        } catch (error) {
+          await next?.close().catch(() => {});
+          throw error;
+        }
+        embedding = next;
+        recallEmbedding = configuration;
+      });
+    }
     const projection = store ? createMemoryGenerationProjection(hookedStorage, store) : undefined;
     const publishedMemoryStore =
       store && projection

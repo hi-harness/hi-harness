@@ -11,6 +11,7 @@ import { createLogger } from '@hh/observability';
 import {
   createEmbeddingProvider,
   parseMemoryConfiguration,
+  type EmbeddingConfiguration,
   type EmbeddingTransport,
 } from '@hh/memory';
 import { desktopEmbeddingComponent } from './embedding-component.js';
@@ -86,7 +87,7 @@ export async function runtimeMemoryConfiguration(
   configured: unknown,
   directory: string,
   account?: AccountEmbedding,
-  onLocalActivation?: () => void,
+  environment: Readonly<Record<string, string | undefined>> = process.env,
 ) {
   if (
     configured !== undefined &&
@@ -101,11 +102,13 @@ export async function runtimeMemoryConfiguration(
   const configuredAvailable = memory.embedding !== undefined;
   let verified: Preference;
   let requested: RequestedPreference | undefined;
-  const save = async (next: Preference, pending?: RequestedPreference) => {
-    await credentials.write(
+  const persist = (next: Preference, pending?: RequestedPreference) =>
+    credentials.write(
       'selection',
       JSON.stringify(pending ? { verified: next, requested: pending } : next),
     );
+  const save = async (next: Preference, pending?: RequestedPreference) => {
+    await persist(next, pending);
     verified = next;
     requested = pending;
   };
@@ -187,33 +190,52 @@ export async function runtimeMemoryConfiguration(
     return { memory: base, transport: {} };
   }
 
-  const applied = verified;
+  let applied = verified;
   const resolved = resolve(applied);
-  const active =
+  const modeFor = (
+    selection: Preference,
+    candidate: ReturnType<typeof resolve>,
+  ): DesktopEmbeddingStatus['active'] =>
     memory.enabled === false
       ? 'disabled'
-      : 'embedding' in resolved.memory
-        ? applied.mode
+      : 'embedding' in candidate.memory
+        ? selection.mode
         : 'keyword';
+  let active = modeFor(applied, resolved);
   let downloading: AbortController | undefined;
   let install: Promise<boolean> | undefined;
   let download: DesktopEmbeddingStatus['download'];
   let saving = false;
   let validatedCustom: Extract<Preference, { mode: 'custom' }> | undefined;
-  let restartRequired = false;
-  let automaticActivation = false;
+  let activate:
+    | ((
+        configuration: EmbeddingConfiguration | undefined,
+        transport: EmbeddingTransport,
+      ) => Promise<void>)
+    | undefined;
   const saveVerified = async (next: Preference) => {
-    await save(next);
-    automaticActivation = false;
-    restartRequired =
-      next.mode === 'keyword'
-        ? active !== 'keyword'
-        : JSON.stringify(next) !== JSON.stringify(applied) ||
-          (next.mode === 'local' && active !== 'local');
+    if (!activate) throw new ApplicationError('unavailable', 'embedding_settings_unavailable');
+    const candidate = resolve(next);
+    const configuration = parseMemoryConfiguration(
+      candidate.memory,
+      directory,
+      environment,
+    )?.embedding;
+    await persist(next);
+    try {
+      await activate(configuration, candidate.transport);
+    } catch (error) {
+      await persist(verified, requested);
+      throw error;
+    }
+    verified = next;
+    requested = undefined;
+    applied = next;
+    active = modeFor(next, candidate);
   };
   const status = (context: RequestContext): DesktopEmbeddingStatus => ({
     active,
-    selected: memory.enabled === false ? 'disabled' : (requested?.mode ?? verified.mode),
+    selected: memory.enabled === false ? 'disabled' : (requested?.mode ?? applied.mode),
     accountAvailable: Boolean(account),
     localAvailable: component.supported,
     localDownloadBytes: component.downloadBytes,
@@ -224,8 +246,7 @@ export async function runtimeMemoryConfiguration(
       : {}),
     localReady,
     configuredAvailable,
-    restartRequired: restartRequired && !requested && !automaticActivation,
-    ...(automaticActivation && !requested ? { backgroundActivation: true } : {}),
+    restartRequired: false,
     ...(requested?.accountCheck ? { accountCheck: requested.accountCheck } : {}),
     ...(download ? { download } : {}),
     ...(verified.mode === 'custom' && matchesAccount(context, verified.scope)
@@ -240,7 +261,7 @@ export async function runtimeMemoryConfiguration(
   });
 
   async function probe(candidate: ReturnType<typeof resolve>, context?: RequestContext) {
-    const config = parseMemoryConfiguration(candidate.memory, directory)?.embedding;
+    const config = parseMemoryConfiguration(candidate.memory, directory, environment)?.embedding;
     if (!config) throw new ApplicationError('unavailable', 'model_not_ready');
     const provider = await createEmbeddingProvider(config, undefined, candidate.transport);
     try {
@@ -250,7 +271,7 @@ export async function runtimeMemoryConfiguration(
     }
   }
 
-  function startDownload(activate = true) {
+  function startDownload() {
     const controller = new AbortController();
     downloading = controller;
     download = { state: 'downloading', bytes: 0 };
@@ -262,11 +283,9 @@ export async function runtimeMemoryConfiguration(
         controller.signal.throwIfAborted();
         await probe(resolve({ mode: 'local' }, true));
         controller.signal.throwIfAborted();
-        await saveVerified({ mode: 'local' });
-        automaticActivation = activate && restartRequired && !!onLocalActivation;
         localReady = true;
+        await saveVerified({ mode: 'local' });
         download = undefined;
-        if (automaticActivation) onLocalActivation?.();
         return true;
       } catch (error) {
         if (!controller.signal.aborted)
@@ -292,21 +311,21 @@ export async function runtimeMemoryConfiguration(
 
   return {
     ...resolved,
-    async startInitialDownload({ activate = true } = {}) {
+    setActivationHandler(handler: NonNullable<typeof activate>) {
+      activate = handler;
+    },
+    async startInitialDownload() {
       if (
         active === 'disabled' ||
         active === 'local' ||
         !component.supported ||
         (requested?.mode ?? verified.mode) !== 'local' ||
         saving ||
-        downloading ||
-        automaticActivation
+        downloading
       )
         return false;
-      return startDownload(activate);
+      return startDownload();
     },
-    localActivationStatus: () =>
-      !automaticActivation || requested ? 'superseded' : saving ? 'saving' : 'ready',
     async close() {
       downloading?.abort();
       await install;
@@ -323,7 +342,7 @@ export async function runtimeMemoryConfiguration(
           return status(context);
         }
         if (saving) throw new ApplicationError('conflict', 'embedding_settings_busy');
-        if ((downloading || automaticActivation) && input.mode === 'local') return status(context);
+        if (downloading && input.mode === 'local') return status(context);
         if (input.mode === 'configured' && !configuredAvailable)
           throw new ApplicationError('invalid_request', 'embedding_settings_invalid');
         saving = true;
@@ -342,11 +361,13 @@ export async function runtimeMemoryConfiguration(
                 : { mode: 'custom' },
             );
             return status(context);
-          } else if (input.mode === 'local' && active !== 'local') {
-            await save(verified, { mode: 'local' });
-            if (!component.supported) return status(context);
-            void startDownload();
-            return status(context);
+          } else if (input.mode === 'local') {
+            if (!localReady) {
+              await save(verified, { mode: 'local' });
+              if (component.supported) void startDownload();
+              return status(context);
+            }
+            next = { mode: 'local' };
           } else if (input.mode === 'account') {
             next = { mode: 'account', scope };
             try {

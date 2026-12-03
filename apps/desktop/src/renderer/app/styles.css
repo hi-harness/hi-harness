@@ -7684,17 +7684,6 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
 .embedding-download-row button:hover:not(:disabled) {
   background: var(--default-hover);
 }
-.embedding-restart-feedback {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-}
-.embedding-restart-feedback p {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.5;
-}
 .memory-settings .embedding-action {
   min-height: 30px;
   padding: 4px 10px;

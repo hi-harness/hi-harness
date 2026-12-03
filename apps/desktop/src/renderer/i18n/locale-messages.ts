@@ -1006,7 +1006,6 @@ export const zhCN = {
   'settings.embedding.downloadProgress': '本地模型下载进度',
   'settings.embedding.downloadingLocal': '正在下载本地模型',
   'settings.embedding.checkingLocal': '正在校验本地模型',
-  'settings.embedding.activatingLocal': '模型已就绪，将在当前任务结束后自动启用。',
   'settings.embedding.cancelDownload': '取消下载',
   'settings.embedding.editCustom': '编辑 API 配置',
   'settings.embedding.verifyOnly': '验证配置',
@@ -1014,10 +1013,6 @@ export const zhCN = {
   'settings.embedding.switchCustom': '切换到自定义 API',
   'settings.embedding.confirmSwitch': '确认切换',
   'settings.embedding.switchKeyword': '切换到仅关键词检索？',
-  'settings.embedding.confirmRestart': '确认后将保存设置，并重启本地服务以应用更改。',
-  'settings.embedding.confirmManualRestart': '确认后将保存设置。重启应用后生效。',
-  'settings.embedding.savedRestart': '已保存「{mode}」。重启应用后生效。',
-  'settings.embedding.restarting': '已保存「{mode}」，正在重启本地服务…',
   'settings.embedding.modeSaveError': '检索方式保存失败，请重试。',
   'settings.embedding.rebuilding': '正在后台更新向量索引，关键词检索可用。',
   'settings.memorySettings.defaultModel': '默认',
@@ -1049,7 +1044,6 @@ export const zhCN = {
     '验证仅发送测试文本。切换后，用于检索的记忆片段（含已有记忆）和搜索文字将由上述 API 处理。',
   'settings.embedding.validate': '用合成文本验证并保存',
   'settings.embedding.cancel': '取消',
-  'settings.embedding.apply': '重启本地服务并应用',
   'settings.embedding.saved': '已保存 {model}。应用后会在后台更新所需的向量索引。',
   'settings.embedding.working': '正在处理…',
   'settings.embedding.download.downloading': '正在下载或验证本地模型，已接收 {size} MiB。',
@@ -1059,7 +1053,6 @@ export const zhCN = {
   'settings.embedding.saveError': '未能验证或保存。请检查端点、鉴权和向量维度后重试。',
   'settings.embedding.accountError': '账号模型验证失败，请检查登录状态或稍后重试。',
   'settings.embedding.accountQuota': '账号模型额度不足，请检查额度或使用本地模型。',
-  'settings.embedding.restartError': '设置已保存，但本地服务未能重启。请重试或重启应用。',
   'settings.memorySettings.openaiCompatible': 'OpenAI 兼容',
   'settings.memorySettings.couldNotLoad': '读取失败',
   'settings.memorySettings.savedFutureGenerationTasksWill': '已保存，后续生成任务会使用该设置。',
@@ -3816,8 +3809,6 @@ export const en = {
   'settings.embedding.downloadProgress': 'Local model download progress',
   'settings.embedding.downloadingLocal': 'Downloading local model',
   'settings.embedding.checkingLocal': 'Checking local model',
-  'settings.embedding.activatingLocal':
-    'The model will turn on automatically after current tasks finish.',
   'settings.embedding.cancelDownload': 'Cancel download',
   'settings.embedding.editCustom': 'Edit API configuration',
   'settings.embedding.verifyOnly': 'Validate configuration',
@@ -3825,12 +3816,6 @@ export const en = {
   'settings.embedding.switchCustom': 'Switch to custom API',
   'settings.embedding.confirmSwitch': 'Confirm switch',
   'settings.embedding.switchKeyword': 'Switch to keyword-only search?',
-  'settings.embedding.confirmRestart':
-    'Confirm to save this setting and restart the local service.',
-  'settings.embedding.confirmManualRestart':
-    'Confirm to save this setting. Restart the app to apply it.',
-  'settings.embedding.savedRestart': 'Saved “{mode}”. Restart the app to apply it.',
-  'settings.embedding.restarting': 'Saved “{mode}”. Restarting the local service…',
   'settings.embedding.modeSaveError': 'Could not save the search mode. Try again.',
   'settings.embedding.rebuilding': 'The vector index is updating. Keyword search is available.',
   'settings.memorySettings.defaultModel': 'Default',
@@ -3864,7 +3849,6 @@ export const en = {
     'Validation sends only test text. After switching, this API will process memory excerpts, including existing memories, and search queries.',
   'settings.embedding.validate': 'Validate with synthetic text and save',
   'settings.embedding.cancel': 'Cancel',
-  'settings.embedding.apply': 'Restart local service and apply',
   'settings.embedding.saved':
     'Saved {model}. The vector index will update in the background after applying.',
   'settings.embedding.working': 'Working…',
@@ -3878,8 +3862,6 @@ export const en = {
   'settings.embedding.accountError':
     'The account model could not be verified. Check your sign-in or try again later.',
   'settings.embedding.accountQuota': 'Check your account quota or select a local model.',
-  'settings.embedding.restartError':
-    'Settings saved, but the local service could not restart. Try again or restart the app.',
   'settings.memorySettings.openaiCompatible': 'OpenAI compatible',
   'settings.memorySettings.couldNotLoad': 'Could not load',
   'settings.memorySettings.savedFutureGenerationTasksWill':

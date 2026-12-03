@@ -48,6 +48,12 @@ export interface RuntimeServiceDependencies {
   backgroundSubagentRecovery?: boolean;
   embeddingTransport?: import('@hh/memory').EmbeddingTransport;
   embeddingSettings?: import('@hh/gateway').GatewayServices['embeddingSettings'];
+  registerEmbeddingActivation?(
+    activate: (
+      configuration: import('@hh/memory').EmbeddingConfiguration | undefined,
+      transport: import('@hh/memory').EmbeddingTransport,
+    ) => Promise<void>,
+  ): void;
   resolvePetArchive?: import('@hh/gateway').GatewayDependencies['resolvePetArchive'];
   /**
    * Distribution-supplied relevance selection for Memory recall. Used unless
