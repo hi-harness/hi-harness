@@ -133,7 +133,6 @@ test('one event batch commits exact target groups including a multi-target event
   const open = () =>
     createEventService({
       storage: db.storage,
-      decision: decision(recordAll),
       snapshot: async () => snapshot,
       processing: async () => policy,
       dispatchEvents: async (_, input) => {

@@ -21,7 +21,7 @@ export interface EventDependencies {
   onPersist?(tx: StorageTransaction, record: EventRecord): Promise<void> | void;
   /** Atomic derived writes after a complete successful Decision. */
   onDecided?(tx: StorageTransaction, record: EventRecord): Promise<void> | void;
-  /** Omit both to persist incoming events without evaluating them. */
+  /** Dedicated single-event evaluation, when available. */
   decision?: EventDecisionService;
   /** Budget admission is separate from the configured decision capability. */
   canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;

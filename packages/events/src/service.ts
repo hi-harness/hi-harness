@@ -35,7 +35,7 @@ import {
 } from './records.js';
 
 export function createEventService(deps: EventDependencies): EventService {
-  if (Boolean(deps.decision) !== Boolean(deps.snapshot))
+  if (Boolean(deps.decision || deps.dispatchEvents) !== Boolean(deps.snapshot))
     throw new Error('event_decision_snapshot_required');
   if (
     deps.maxAgeSeconds !== undefined &&
