@@ -51,6 +51,9 @@ test('the installed SQLite storage plugin opens independent databases', async (t
   backends.push(second);
   assert.equal(first.storage.databasePath, join(await realpath(dataRoot), 'db', 'pa.sqlite'));
   assert.notEqual(first.storage.databasePath, second.storage.databasePath);
+  assert.equal(first.storage.runSqlite, undefined);
+  assert.equal(first.storage.runSqliteControl, undefined);
+  assert.equal(typeof first.replication.apply, 'function');
   const context = {
     scope: { tenantId: 'test', accountId: 'owner', agentId: 'default' },
     principalId: 'owner',

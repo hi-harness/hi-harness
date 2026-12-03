@@ -1,3 +1,4 @@
+import { beginTransaction } from './transaction.js';
 import { scopeValues } from './scope.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
@@ -40,18 +41,18 @@ export function createGoalProgressStore(database: DatabaseSync): GoalProgressSto
         .get(...scopeValues(scope), input.subject.id);
       if (!owner) return { status: 'not_found' };
       // Check the quota in the write transaction so concurrent publications cannot exceed it.
-      database.exec('BEGIN IMMEDIATE');
+      const transactionScope = beginTransaction(database);
       try {
         const existing = database
           .prepare(`SELECT * FROM progress p WHERE ${scopeWhere} AND p.operation_id = ?`)
           .get(...scopeValues(scope), input.operationId);
         const used = count(database, scope, input.subject, quota?.since);
         if (existing) {
-          database.exec('COMMIT');
+          transactionScope.commit();
           return { status: 'duplicate', progress: fromRow(existing), used };
         }
         if (quota && used >= quota.limit) {
-          database.exec('COMMIT');
+          transactionScope.commit();
           return { status: 'quota_exceeded', used };
         }
         const id = randomUUID();
@@ -82,10 +83,10 @@ export function createGoalProgressStore(database: DatabaseSync): GoalProgressSto
         const row = database
           .prepare(`SELECT * FROM progress p WHERE ${scopeWhere} AND p.operation_id = ?`)
           .get(...scopeValues(scope), input.operationId);
-        database.exec('COMMIT');
+        transactionScope.commit();
         return { status: 'created', progress: fromRow(row!), used: used + 1 };
       } catch (error) {
-        if (database.isTransaction) database.exec('ROLLBACK');
+        transactionScope.rollback();
         throw error;
       }
     },

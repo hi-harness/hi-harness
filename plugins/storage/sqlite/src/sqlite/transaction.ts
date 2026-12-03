@@ -1,15 +1,31 @@
 import type { DatabaseSync } from 'node:sqlite';
 
+export function beginTransaction(database: DatabaseSync) {
+  const nested = database.isTransaction;
+  database.exec(nested ? 'SAVEPOINT hh_storage_domain' : 'BEGIN IMMEDIATE');
+  return {
+    commit() {
+      database.exec(nested ? 'RELEASE hh_storage_domain' : 'COMMIT');
+    },
+    rollback() {
+      // A SQLite error may already have rolled back the outer transaction.
+      if (database.isTransaction)
+        database.exec(
+          nested ? 'ROLLBACK TO hh_storage_domain; RELEASE hh_storage_domain' : 'ROLLBACK',
+        );
+    },
+  };
+}
+
 // Run synchronous database operations only. The transaction never spans model or network waits.
 export function transaction<T>(database: DatabaseSync, operation: () => T): T {
-  database.exec('BEGIN IMMEDIATE');
+  const scope = beginTransaction(database);
   try {
     const result = operation();
-    database.exec('COMMIT');
+    scope.commit();
     return result;
   } catch (error) {
-    // SQLite may already have rolled back after a failed write.
-    if (database.isTransaction) database.exec('ROLLBACK');
+    scope.rollback();
     throw error;
   }
 }

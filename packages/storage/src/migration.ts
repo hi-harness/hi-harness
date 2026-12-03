@@ -1,4 +1,5 @@
 import type { StorageFormatKey } from './backend.js';
+import type { StorageReplicationPoint } from './replication.js';
 
 export interface StorageMigrationIdentity {
   readonly location: string;
@@ -27,6 +28,7 @@ export interface StorageMigrationSnapshot {
   readonly fingerprint: StorageMigrationFingerprint;
   readonly byteLength: number;
   readonly sha256: string;
+  readonly replicationPoint?: StorageReplicationPoint;
   bytes(): AsyncIterable<Uint8Array>;
   readDataset(id: string): AsyncIterable<readonly StorageMigrationRow[]>;
   close(): Promise<void>;
@@ -51,6 +53,7 @@ export interface StorageMigrationCopyEvidence {
   readonly sourceIdentity: StorageMigrationIdentity;
   readonly targetIdentity: StorageMigrationIdentity;
   readonly fingerprint: StorageMigrationFingerprint;
+  readonly replicationPoint?: StorageReplicationPoint;
 }
 
 export function storageMigrationAliases(
@@ -101,7 +104,12 @@ export async function copyStorage(
       throw new Error('storage_migration_identity_changed');
     if (!storageMigrationFingerprintMatches(snapshot.fingerprint, fingerprint))
       throw new Error('storage_migration_target_mismatch');
-    return { sourceIdentity, targetIdentity, fingerprint };
+    return {
+      sourceIdentity,
+      targetIdentity,
+      fingerprint,
+      ...(snapshot.replicationPoint ? { replicationPoint: snapshot.replicationPoint } : {}),
+    };
   } finally {
     await snapshot.close();
   }

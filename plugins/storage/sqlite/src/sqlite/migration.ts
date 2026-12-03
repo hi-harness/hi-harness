@@ -26,6 +26,7 @@ import {
   sqliteMigrationFingerprint,
 } from './migration-data.js';
 import { transaction } from './transaction.js';
+import { readSqliteReplicationState } from './replication.js';
 
 const maxChunkBytes = 64 * 1024;
 
@@ -68,8 +69,10 @@ async function describeSnapshot(
   if (!byteLength) throw new Error('storage_migration_invalid_snapshot_size');
   const raw = new DatabaseSync(file, { readOnly: true });
   let fingerprint: StorageMigrationSnapshot['fingerprint'];
+  let replicationPoint: StorageMigrationSnapshot['replicationPoint'];
   try {
     fingerprint = sqliteMigrationFingerprint(raw);
+    replicationPoint = readSqliteReplicationState(raw)?.point;
   } finally {
     raw.close();
   }
@@ -77,6 +80,7 @@ async function describeSnapshot(
     format: { ...format },
     sourceIdentity,
     fingerprint,
+    ...(replicationPoint ? { replicationPoint } : {}),
     byteLength,
     sha256,
     bytes: () => readLocalFileChunks(file),
@@ -95,6 +99,12 @@ async function describeSnapshot(
 function verifyAttachedSnapshot(database: DatabaseSync, snapshot: StorageMigrationSnapshot): void {
   if (database.prepare('PRAGMA migration_snapshot.quick_check').get()?.quick_check !== 'ok')
     throw new Error('storage_migration_snapshot_corrupt');
+  const point = readSqliteReplicationState(database, 'migration_snapshot')?.point;
+  if (
+    point?.epoch !== snapshot.replicationPoint?.epoch ||
+    point?.sequence !== snapshot.replicationPoint?.sequence
+  )
+    throw new Error('storage_migration_snapshot_checkpoint_mismatch');
   const attached = sqliteMigrationFingerprint(database, 'migration_snapshot');
   if (!storageMigrationFingerprintMatches(snapshot.fingerprint, attached))
     throw new Error('storage_migration_snapshot_fingerprint_mismatch');
@@ -114,7 +124,7 @@ export async function createSqliteMigration(
   return {
     identify,
     inspect: () =>
-      storage.runSqlite(async (database) => {
+      storage.runSqliteControl(async (database) => {
         await identify();
         return sqliteMigrationFingerprint(database);
       }),
@@ -123,7 +133,7 @@ export async function createSqliteMigration(
       try {
         const file = join(directory, 'snapshot.sqlite');
         await (await createPrivateFile(file)).close();
-        const sourceIdentity = await storage.runSqlite(async (database) => {
+        const sourceIdentity = await storage.runSqliteControl(async (database) => {
           const before = await identify();
           await backup(database, file);
           await identify();
@@ -148,7 +158,7 @@ export async function createSqliteMigration(
       try {
         const file = join(directory, 'snapshot.sqlite');
         await receiveSnapshot(snapshot, file);
-        return await storage.runSqlite(async (database) => {
+        return await storage.runSqliteControl(async (database) => {
           await identify();
           database
             .prepare('ATTACH DATABASE ? AS migration_snapshot')

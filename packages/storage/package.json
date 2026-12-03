@@ -39,6 +39,10 @@
     "./migration": {
       "types": "./dist/migration.d.ts",
       "import": "./dist/migration.js"
+    },
+    "./replication": {
+      "types": "./dist/replication.d.ts",
+      "import": "./dist/replication.js"
     }
   },
   "files": [

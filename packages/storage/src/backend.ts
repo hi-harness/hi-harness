@@ -1,6 +1,7 @@
 import type { DataScope, JsonValue } from '@hh/contracts';
 import type { StorageService } from './api.js';
 import type { StorageMigrationBackend, StorageMigrationIdentity } from './migration.js';
+import type { StorageReplicationBackend } from './replication.js';
 
 export type StorageType = 'standard' | 'auxiliary';
 
@@ -39,6 +40,7 @@ export class MissingStorageDataError extends Error {
 export interface StorageBackend<Service extends StorageService = StorageService> {
   readonly storage: Service;
   readonly migration?: StorageMigrationBackend;
+  readonly replication?: StorageReplicationBackend;
   close(): Promise<void>;
 }
 

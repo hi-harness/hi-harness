@@ -18,10 +18,15 @@ import { createGoalProgressStore } from './goal-progress.js';
 import { createRecordCache, recordTransaction } from './records.js';
 import { createAccountStore } from './accounts.js';
 import { assertAccountScope, assertDataScope } from '@hh/contracts';
+import type { StorageReplicationBackend } from '@hh/storage/replication';
+import { SqliteReplication } from './replication.js';
 
 export interface SqliteStorageAdapterHandle extends SqliteStorageHandle {
   /** Bind a trusted SQLite adapter to this connection's queue. Do not nest queued calls. */
   runSqlite<T>(operation: (database: DatabaseSync) => T | Promise<T>): Promise<T>;
+  /** Internal maintenance on the same queue, without producing a business frame. */
+  runSqliteControl<T>(operation: (database: DatabaseSync) => T | Promise<T>): Promise<T>;
+  readonly replication: StorageReplicationBackend;
 }
 
 export async function openSqliteStorage(
@@ -61,8 +66,10 @@ export async function openSqliteStorage(
   }
   const database = new DatabaseSync(location, { enableForeignKeyConstraints: true });
   try {
+    const exclusive = typeof options === 'string' || options.exclusive === true;
+    const replication = new SqliteReplication(database, exclusive);
     if (mustExist) await verifyExistingIdentity();
-    if (typeof options === 'string' || options.exclusive) {
+    if (exclusive) {
       try {
         database.exec(
           'PRAGMA busy_timeout=1000; PRAGMA journal_mode=WAL; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;',
@@ -73,6 +80,7 @@ export async function openSqliteStorage(
         throw error;
       }
     }
+    replication.assertOpen();
     const result = migrate(database, typeof options === 'string' ? undefined : options);
     database.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
     let closed = false;
@@ -80,11 +88,14 @@ export async function openSqliteStorage(
     let closing: Promise<void> | undefined;
     const recordCache = createRecordCache();
     // Async event transactions and Goal operations must never overlap on this connection.
-    function run<T>(operation: () => Promise<T>): Promise<T> {
+    function enqueue<T>(operation: () => Promise<T>): Promise<T> {
       if (closed) return Promise.reject(new Error('storage_closed'));
       const work = observeSqliteQueue(tail, operation);
       tail = work.catch(() => {});
       return work;
+    }
+    function run<T>(operation: () => Promise<T>): Promise<T> {
+      return enqueue(() => replication.capture(operation));
     }
     const versions = new GoalListVersions(
       typeof options === 'string' || options.exclusive === true,
@@ -94,6 +105,21 @@ export async function openSqliteStorage(
     const progress = createGoalProgressStore(database);
     const accounts = createAccountStore(database);
     return {
+      runSqliteControl: (operation) => enqueue(async () => operation(database)),
+      replication: {
+        state: () => enqueue(async () => replication.state()),
+        activate: (input) => enqueue(async () => replication.activate(input)),
+        read: (point, limits) => enqueue(async () => replication.read(point, limits)),
+        projectableDatasets: () => enqueue(async () => replication.projectableDatasets()),
+        project: (frame, datasets) => enqueue(async () => replication.project(frame, datasets)),
+        apply: (frame) =>
+          enqueue(async () => {
+            const point = replication.apply(frame);
+            recordCache.clear();
+            return point;
+          }),
+        prune: (point) => enqueue(async () => replication.prune(point)),
+      },
       runSqlite: (operation) =>
         run(async () => {
           const version = () =>

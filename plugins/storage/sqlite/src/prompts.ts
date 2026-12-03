@@ -1,3 +1,4 @@
+import { beginTransaction } from './sqlite/transaction.js';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gunzip, gzip } from 'node:zlib';
@@ -80,7 +81,7 @@ export function attachPromptCaptureSqlite(
       await storage.runSqlite((db) => {
         // Check again after compression so a disabled capture cannot be written late.
         if (!enabled(db)) return;
-        db.exec('BEGIN IMMEDIATE');
+        const transactionScope = beginTransaction(db);
         try {
           db.prepare('DELETE FROM prompt_captures WHERE captured_at < ?').run(
             promptCaptureExpiry(),
@@ -103,9 +104,9 @@ export function attachPromptCaptureSqlite(
             ) WHERE bytes > ? OR entries > 200
           )`,
           ).run(limits.maxTotalBytes);
-          db.exec('COMMIT');
+          transactionScope.commit();
         } catch (error) {
-          db.exec('ROLLBACK');
+          transactionScope.rollback();
           throw error;
         }
       });

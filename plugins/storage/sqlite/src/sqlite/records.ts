@@ -1,3 +1,4 @@
+import { beginTransaction } from './transaction.js';
 import { eventQueueQueries } from './event-queues.js';
 import { seedOutputIndex } from './migrations/0029-output-index.js';
 import { conversationRows } from './conversation-rows.js';
@@ -514,14 +515,14 @@ export async function recordTransaction<T>(
       });
     },
   };
+  const transactionScope = beginTransaction(db);
   try {
-    db.exec('BEGIN IMMEDIATE');
     cache.checkExternalWrites(db);
     const result = await operation(transaction);
-    db.exec('COMMIT');
+    transactionScope.commit();
     return result;
   } catch (error) {
-    if (db.isTransaction) db.exec('ROLLBACK');
+    transactionScope.rollback();
     throw error;
   } finally {
     active = false;
