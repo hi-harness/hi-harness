@@ -48,6 +48,20 @@ pnpm runtime:dev
 
 在服务主机配置账号凭据和 Harness 配置档。macOS 上进入产物目录，运行 `HH_CONFIG=/absolute/path/hh.json ./hh-runtime`。Windows 上将 `HH_CONFIG` 设置为配置文件的绝对路径，再启动 `hh-runtime.cmd`。直接提供 HTTPS 时，参见[配置与数据](../reference/config.md)。
 
+## 使用命令行客户端
+
+启动 Runtime Service 后，将 `HH_URL` 设为服务的 HTTP(S) 地址，将 `HH_API_TOKEN` 设为账号令牌。可通过 `HH_AGENT_ID` 选择 Agent。在 Runtime 产物目录中运行 macOS 的 `./hh` 或 Windows 的 `hh.cmd`。从源码运行时，在仓库根目录先执行一次 `pnpm exec tsc --build packages/client-sdk`，再用 `pnpm hh` 代替 `./hh`。
+
+```sh
+./hh memory generate --profile codex --text "Cedarviolet 项目每次发布使用 R17 检查清单。"
+./hh memory recall --query "Cedarviolet 检查清单" --mode keyword
+./hh chat send --profile codex --text "Cedarviolet 项目使用哪份检查清单？"
+```
+
+生成命令打开旁聊，等待后台提炼出引用该消息的记忆。服务可能判断一条消息没有长期记忆价值。请配置可用的生成模型并启用 Memory Store。Chat 使用所选 Runtime 的记忆设置，包括已配置的相关性评估或本地召回回退。
+
+命令以 JSON 输出结果。召回保留服务端的部分结果状态。生成默认最多等待 20 分钟，Chat 默认最多等待 2 分钟。使用 `--wait-seconds 0` 可在提交后立即返回，重试时可通过 `--request-id` 复用同一提交标识。客户端超时后，服务端继续执行。
+
 ## 制作 macOS 安装包
 
 在 Apple 芯片的 Mac 上准备官方独立版 Node.js 22.x（22.22.3 或更高版本）、Xcode Command Line Tools，以及 PATH 中的 Swift 6.2 或更高版本。运行 `pnpm package:mac:unsigned` 构建本地验证包。DMG 和 SHA-256 校验文件位于 `.runtime/macos-dist/unsigned/`。安装包包含桌面端、运行服务、本地启动器和 Node.js。

@@ -98,7 +98,11 @@ try {
   // pnpm has staged the files selected by this distribution, including prepared runtime assets.
   await mkdir(join(deployed, 'dist'), { recursive: true });
   await build({
-    entryPoints: [join(distributionRoot, 'src/runtime.ts'), join(distributionRoot, 'src/index.ts')],
+    entryPoints: {
+      runtime: join(distributionRoot, 'src/runtime.ts'),
+      index: join(distributionRoot, 'src/index.ts'),
+      cli: join(root, 'packages/client-sdk/src/cli.ts'),
+    },
     bundle: true,
     platform: 'node',
     format: 'esm',
@@ -183,6 +187,17 @@ try {
     await writeFile(
       join(product, 'hh-runtime'),
       '#!/bin/sh\nexec "$(dirname "$0")/bin/node" "$(dirname "$0")/app/dist/runtime.js" "$@"\n',
+      { mode: 0o755 },
+    );
+  if (process.platform === 'win32')
+    await writeFile(
+      join(product, 'hh.cmd'),
+      '@echo off\r\n"%~dp0bin\\node.exe" "%~dp0app\\dist\\cli.js" %*\r\n',
+    );
+  else
+    await writeFile(
+      join(product, 'hh'),
+      '#!/bin/sh\nexec "$(dirname "$0")/bin/node" "$(dirname "$0")/app/dist/cli.js" "$@"\n',
       { mode: 0o755 },
     );
   await writeFile(join(product, '.hh-runtime-product'), '1\n');
