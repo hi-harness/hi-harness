@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url';
 import { desktopConfigRoot, distributionRoot, distribution } from '../dev/distribution.mjs';
 import { root, findWorkspaces, pnpmCommand } from '../dev/workspaces.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
+import { detachRuntimeFileLinks } from './runtime-file-links.mjs';
 
 const output = resolve(process.argv[2] ?? join(root, '.runtime/products/runtime'));
 const manifest = JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8'));
@@ -95,6 +96,8 @@ try {
       ],
       { ...process.env, HH_DEPLOY_ADAPTER_DIRECTORY: adapter },
     );
+    // Legacy deploy can hard-link workspace files even with package-import-method=copy.
+    await detachRuntimeFileLinks(deployed);
   }
   // pnpm has staged the files selected by this distribution, including prepared runtime assets.
   await mkdir(join(deployed, 'dist'), { recursive: true });
