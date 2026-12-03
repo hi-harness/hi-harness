@@ -1,12 +1,14 @@
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
+import { canonicalWorkspaceRoot, WorkspaceReadError } from '@hh/fs';
 import type { MemoryStore, RecentJsonlStore, RecentMemoryStore } from '@hh/memory/storage-ports';
 import type { ModelUsageStore, PromptCaptureStore } from '@hh/model-usage';
-import type { InstalledPlugins } from '@hh/plugin-sdk';
+import { createPluginRegistry, type InstalledPlugins, type PluginRegistry } from '@hh/plugin-sdk';
 import type { SqliteStorageHandle, SqliteStorageOptions, StorageService } from '@hh/storage';
-import type { StorageBackend, StorageFormatRegistration } from '@hh/storage/backend';
-import { installedPlugins } from '../installed-plugins.js';
+import type { StorageFormatRegistration } from '@hh/storage/backend';
+import { StorageManager, StorageRegistry } from '@hh/storage/manager';
+import { bundledInstalledPlugins } from '../installed-plugins.js';
 
-interface RuntimeStorage extends SqliteStorageHandle {
+export interface RuntimeStorage extends SqliteStorageHandle {
   readonly intelligence: {
     readonly usage: ModelUsageStore;
     readonly prompts: PromptCaptureStore;
@@ -16,6 +18,19 @@ interface RuntimeStorage extends SqliteStorageHandle {
       readonly recentJsonl: RecentJsonlStore;
     };
   };
+}
+
+export async function closeRuntimeStorage(manager: StorageManager): Promise<void> {
+  try {
+    await manager.close();
+  } catch (error) {
+    // The manager keeps track of which handles still need to close.
+    try {
+      await manager.close();
+    } catch (retryError) {
+      throw new AggregateError([error, retryError], 'Runtime storage shutdown failed');
+    }
+  }
 }
 
 function isRuntimeStorage(value: StorageService): value is RuntimeStorage {
@@ -38,32 +53,82 @@ function isRuntimeStorage(value: StorageService): value is RuntimeStorage {
 const isInitialFormat = (format: StorageFormatRegistration) =>
   format.type === 'standard' && format.format === 'sqlite' && format.formatVersion === 1;
 
-export async function loadRuntimeStorageFormats(plugins: InstalledPlugins) {
-  const formats = await plugins.storages();
-  if (formats.some(isInitialFormat) || !process.env['HH_PLUGIN_CATALOG']) return formats;
-  const bundled = await (await installedPlugins()).storages();
-  return [...formats, ...bundled.filter(isInitialFormat)];
-}
+const bundledSQLiteId = 'sqlite-storage';
 
-export async function runtimeStorage(backend: StorageBackend) {
-  if (isRuntimeStorage(backend.storage)) return backend.storage;
-  await backend.close();
-  throw new Error('Storage plugin does not expose the Runtime stores');
+export async function loadRuntimeStorageFormats(
+  plugins: InstalledPlugins,
+  pluginRegistry: PluginRegistry,
+) {
+  const isEnabled = (id: string) => pluginRegistry.policy(id)?.enabled !== false;
+  const formats = await plugins.storages(isEnabled);
+  if (
+    formats.some(isInitialFormat) ||
+    pluginRegistry.list().some(({ manifest }) => manifest.id === bundledSQLiteId)
+  )
+    return formats;
+  const bundled = await bundledInstalledPlugins();
+  if (!bundled) return formats;
+
+  bundled.register(pluginRegistry, ({ kind, id }) => kind === 'storage' && id === bundledSQLiteId);
+  const fallback = await bundled.storages((id) => id === bundledSQLiteId && isEnabled(id));
+  return [...formats, ...fallback.filter(isInitialFormat)];
 }
 
 /** Existing data roots start with the bundled SQLite format until a route is configured. */
-export async function openRuntimeStorage(plugins: InstalledPlugins, options: SqliteStorageOptions) {
-  const formats = await loadRuntimeStorageFormats(plugins);
-  const initialFormats = formats.filter(isInitialFormat);
-  const factory = initialFormats[0];
-  if (!factory || initialFormats.length !== 1)
-    throw new Error('Expected exactly one SQLite v1 storage plugin');
+export async function openRuntimeStorage(
+  plugins: InstalledPlugins,
+  options: SqliteStorageOptions,
+  pluginRegistry = createPluginRegistry(),
+) {
+  plugins.register(pluginRegistry);
+  const registry = new StorageRegistry();
+  for (const registration of await loadRuntimeStorageFormats(plugins, pluginRegistry)) {
+    registry.registerFormat({
+      ...registration,
+      async create(config, context) {
+        const backend = await registration.create(config, context);
+        if (registration.type === 'standard' && !isRuntimeStorage(backend.storage)) {
+          await backend.close();
+          throw new Error('Storage plugin does not expose the Runtime stores');
+        }
+        return backend;
+      },
+    });
+  }
 
   const { databasePath, ...context } = options;
-  const config = factory.configSchema.parse({
-    databasePath: databasePath ?? join(context.dataRoot, 'db', 'pa.sqlite'),
+  const fallback = join(context.dataRoot, 'db', 'pa.sqlite');
+  const configuredPath = resolve(databasePath ?? fallback);
+  const config = configuredPath === fallback ? {} : { databasePath: configuredPath };
+  const manager = await StorageManager.open({
+    ...context,
+    registry,
+    initial: {
+      type: 'standard',
+      format: 'sqlite',
+      formatVersion: 1,
+      config,
+    },
   });
-  return runtimeStorage(
-    await factory.create(config, { ...context, instanceId: 'standard-sqlite-1-001' }),
-  );
+  if (!isRuntimeStorage(manager.storage)) {
+    await manager.close();
+    throw new Error('Storage plugin does not expose the Runtime stores');
+  }
+  try {
+    return { storage: manager.storage, manager, artifactRoot: await artifactRoot(configuredPath) };
+  } catch (error) {
+    await manager.close();
+    throw error;
+  }
+}
+
+async function artifactRoot(databasePath: string) {
+  // Runtime artifacts predate routing. They follow the configured database, not the current primary.
+  const directory = dirname(databasePath);
+  try {
+    return dirname(await canonicalWorkspaceRoot(directory));
+  } catch (error) {
+    if (!(error instanceof WorkspaceReadError) || error.code !== 'not_found') throw error;
+    return dirname(directory);
+  }
 }

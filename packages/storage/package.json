@@ -11,6 +11,10 @@
     "./backend": {
       "types": "./dist/backend.d.ts",
       "import": "./dist/backend.js"
+    },
+    "./manager": {
+      "types": "./dist/manager.d.ts",
+      "import": "./dist/manager.js"
     }
   },
   "files": [

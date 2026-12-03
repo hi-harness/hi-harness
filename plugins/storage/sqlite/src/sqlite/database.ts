@@ -3,8 +3,10 @@ import { createHistoryReader } from './history-read.js';
 import { observeSqliteQueue } from '@hh/observability';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { pathToFileURL } from 'node:url';
 import { prepareLocalDatabaseFile, preparePrivateFile } from '@hh/fs';
 import type { SqliteStorageHandle, SqliteStorageOptions } from '@hh/storage';
+import { MissingStorageDataError, type StorageOpenMode } from '@hh/storage/backend';
 import { migrate } from './migrate.js';
 import { createGoalStore } from './goals.js';
 import { createTaskStore } from './tasks.js';
@@ -20,16 +22,31 @@ export interface SqliteStorageAdapterHandle extends SqliteStorageHandle {
 
 export async function openSqliteStorage(
   options: SqliteStorageOptions | string,
+  mode: StorageOpenMode = 'create-or-adopt',
 ): Promise<SqliteStorageAdapterHandle> {
   if (typeof options !== 'string' && !path.isAbsolute(options.dataRoot))
     throw new Error('dataRoot must be an absolute directory');
+  const mustExist = mode === 'reopen';
   const databasePath = await prepareLocalDatabaseFile(
     typeof options === 'string'
       ? options
       : (options.databasePath ?? path.join(options.dataRoot, 'db', 'pa.sqlite')),
-  );
-  await preparePrivateFile(databasePath);
-  const database = new DatabaseSync(databasePath, { enableForeignKeyConstraints: true });
+    { mustExist },
+  ).catch((error: unknown) => {
+    if (error instanceof Error && error.message === 'database_file_missing')
+      throw new MissingStorageDataError({ cause: error });
+    throw error;
+  });
+  let location: string | URL = databasePath;
+  if (mustExist) {
+    // SQLite itself must refuse to create a file if it disappears after path validation.
+    const existing = pathToFileURL(databasePath);
+    existing.searchParams.set('mode', 'rw');
+    location = existing;
+  } else {
+    await preparePrivateFile(databasePath);
+  }
+  const database = new DatabaseSync(location, { enableForeignKeyConstraints: true });
   try {
     if (typeof options === 'string' || options.exclusive) {
       try {
@@ -159,10 +176,15 @@ export async function openSqliteStorage(
       ...result,
       close() {
         closed = true;
-        closing ??= tail.then(() => {
-          recordCache.clear();
-          database.close();
-        });
+        closing ??= tail
+          .then(() => {
+            recordCache.clear();
+            database.close();
+          })
+          .catch((error: unknown) => {
+            closing = undefined;
+            throw error;
+          });
         return closing;
       },
     };

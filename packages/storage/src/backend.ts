@@ -16,12 +16,22 @@ export interface StorageConfigSchema {
   parse(config: unknown): StorageConnectionConfig;
 }
 
+export type StorageOpenMode = 'create-or-adopt' | 'reopen';
+
 export interface StorageOpenContext {
   readonly dataRoot: string;
   readonly instanceId: string;
+  /** Published instances must already have durable backend data. */
+  readonly mode: StorageOpenMode;
   readonly exclusive?: boolean;
   readonly legacyScope?: DataScope;
   readonly legacyWorkspaceId?: string;
+}
+
+export class MissingStorageDataError extends Error {
+  constructor(options?: ErrorOptions) {
+    super('Storage backend data is missing', options);
+  }
 }
 
 export interface StorageBackend<Service extends StorageService = StorageService> {
@@ -37,4 +47,35 @@ export interface StorageFormatRegistration<Service extends StorageService = Stor
     config: StorageConnectionConfig,
     context: StorageOpenContext,
   ): Promise<StorageBackend<Service>>;
+}
+
+const formatName = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+
+export function storageFormatKey(key: StorageFormatKey): string {
+  const { type, format, formatVersion } = key;
+  if (
+    (type !== 'standard' && type !== 'auxiliary') ||
+    typeof format !== 'string' ||
+    !formatName.test(format) ||
+    format.length > 64 ||
+    !Number.isSafeInteger(formatVersion) ||
+    formatVersion < 1
+  )
+    throw new Error('Invalid storage format key');
+  return `${type}-${format}-${formatVersion}`;
+}
+
+/** Check the complete registration before it can enter a live registry. */
+export function validateStorageFormatRegistration(registration: StorageFormatRegistration): void {
+  if (!registration || typeof registration !== 'object')
+    throw new Error('Invalid storage registration');
+  const key = storageFormatKey(registration);
+  if (
+    typeof registration.formatComment !== 'string' ||
+    !registration.formatComment.trim() ||
+    typeof registration.configSchema?.parse !== 'function' ||
+    registration.configSchema.definition === undefined ||
+    typeof registration.create !== 'function'
+  )
+    throw new Error(`Invalid storage registration: ${key}`);
 }

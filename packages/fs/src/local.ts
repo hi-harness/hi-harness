@@ -58,10 +58,17 @@ export async function readPackageText(url: { protocol: string; href: string }): 
 }
 
 /** Trusted service configuration only. Not an API for client-supplied file paths. */
-export async function prepareLocalDatabaseFile(filename: string): Promise<string> {
+export async function prepareLocalDatabaseFile(
+  filename: string,
+  options: { mustExist?: boolean } = {},
+): Promise<string> {
   const absolute = path.resolve(filename);
-  await mkdir(path.dirname(absolute), { recursive: true, mode: 0o700 });
-  const directory = await realpath(path.dirname(absolute));
+  if (!options.mustExist) await mkdir(path.dirname(absolute), { recursive: true, mode: 0o700 });
+  const directory = await realpath(path.dirname(absolute)).catch((error: NodeJS.ErrnoException) => {
+    if (options.mustExist && error.code === 'ENOENT')
+      throw new Error('database_file_missing', { cause: error });
+    throw error;
+  });
   const resolved = path.join(directory, path.basename(absolute));
   const existing = await lstat(resolved).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
@@ -69,6 +76,11 @@ export async function prepareLocalDatabaseFile(filename: string): Promise<string
   });
   if (existing && (!existing.isFile() || existing.isSymbolicLink())) {
     throw new Error('Database must be a regular file, not a symbolic link');
+  }
+  if (options.mustExist) {
+    if (!existing?.size) throw new Error('database_file_missing');
+    if (existing.nlink !== 1) throw new Error('Database must not have multiple hard links');
+    return resolved;
   }
   const file = await open(resolved, 'a', 0o600);
   await file.close();

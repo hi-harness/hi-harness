@@ -143,7 +143,7 @@ export async function assembleRuntime(
   configurationPath: string,
   integration?: {
     storage: import('@hh/storage').StorageService;
-    dataRoot?: string;
+    artifactRoot?: string;
     goalTasks?: GoalTaskService;
     deviceEnvironmentFile?: string;
     modelUsage?: import('@hh/model-usage').ModelUsageService;
@@ -187,7 +187,7 @@ export async function assembleRuntime(
     registry?: import('@hh/plugin-sdk').PluginRegistry;
   },
 ) {
-  const dataRoot = integration?.dataRoot ?? join(storage.databasePath, '..', '..');
+  const artifactRoot = integration?.artifactRoot ?? join(storage.databasePath, '..', '..');
   let config: z.infer<typeof schema>;
   let migrateProfile:
     | ReturnType<
@@ -332,7 +332,7 @@ export async function assembleRuntime(
         driver: {
           kind: 'pi',
           options: { cwd: profile.cwd, customModels },
-          historyDirectory: join(dataRoot, 'native', 'pi'),
+          historyDirectory: join(artifactRoot, 'native', 'pi'),
         },
       });
     else if (profile.kind === 'opencode') {
@@ -364,7 +364,7 @@ export async function assembleRuntime(
     } else {
       const identityPath =
         profile.deviceIdentityFile ??
-        join(dataRoot, 'runtime-device-' + profile.profileId + '.json');
+        join(artifactRoot, 'runtime-device-' + profile.profileId + '.json');
       let identity: { deviceId: string; publicKeyPem: string; privateKeyPem: string };
       try {
         identity = JSON.parse(await readTextFile(identityPath));
@@ -427,8 +427,8 @@ export async function assembleRuntime(
     version: '1.22.4',
     variables: {},
   });
-  // Each Goal's directory under dataRoot is also its native Runtime cwd.
-  const goalsRoot = join(dataRoot, 'goals');
+  // Each Goal directory is also its native Runtime working directory.
+  const goalsRoot = join(artifactRoot, 'goals');
   const goalTasks = integration?.goalTasks ?? createGoalTaskService(storage);
   const goalWorkspace = createGoalWorkspace(storage, {
     root: goalsRoot,
@@ -887,7 +887,7 @@ export async function assembleRuntime(
     runtimes,
     conversations: bundle.conversations,
     ...(integration?.modelUsage ? { modelUsage: integration.modelUsage } : {}),
-    directory: join(dataRoot, 'subagent-results'),
+    directory: join(artifactRoot, 'subagent-results'),
     onError: () =>
       console.warn('Native subagent result recovery failed; pending receipts retained'),
   });

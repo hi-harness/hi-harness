@@ -1,5 +1,6 @@
 import { createDecisionModelSettings } from '../decisions/decision-settings.js';
 import { installedPlugins } from '../../installed-plugins.js';
+import { createPluginRegistry } from '@hh/plugin-sdk';
 import { createSourceToolService, type ToolService } from '@hh/tools';
 import { createDiagnosticService } from '@hh/diagnostics';
 import { ApplicationError, dataScopeKey, type RequestContext } from '@hh/contracts';
@@ -12,7 +13,7 @@ import { writePrivateTextFile } from '@hh/fs';
 import { join, resolve } from 'node:path';
 import { createRuntimeModelSettings } from '@hh/runtime';
 import { createRuntimeSecretStore } from '@hh/credentials';
-import { openRuntimeStorage } from '../storage.js';
+import { closeRuntimeStorage, openRuntimeStorage } from '../storage.js';
 import { upgradeEventStorage, type EventService } from '@hh/events';
 import {
   createScheduledConversationRouting,
@@ -32,42 +33,73 @@ import { compileConversationContext } from '@hh/context';
 
 export async function startIngestionService(options: IngestionServiceOptions) {
   const installed = options.installedPlugins ?? (await installedPlugins());
-  const storage = await openRuntimeStorage(installed, {
-    dataRoot: options.dataDirectory,
-    exclusive: Boolean(options.runtimeConfigPath),
-  });
+  const {
+    storage,
+    manager: storageManager,
+    artifactRoot,
+  } = await openRuntimeStorage(
+    installed,
+    {
+      dataRoot: options.dataDirectory,
+      exclusive: Boolean(options.runtimeConfigPath),
+    },
+    createPluginRegistry(options.pluginConfiguration),
+  );
   let ingestion: Awaited<ReturnType<typeof assembleIngestion>> | undefined;
   let processing: ReturnType<typeof startEventProcessing> | undefined;
   let sourceTools: ToolService | undefined;
   let cleanupGateway: GatewayHandle | undefined;
   let runtime: Awaited<ReturnType<typeof assembleRuntime>> | undefined;
   let goalDefaultSchedules: GoalDefaultSchedules | undefined;
-  const modelSettings = createRuntimeModelSettings({
-    storage,
-    secrets: createRuntimeSecretStore(resolve(options.dataDirectory, 'auth/runtime-models.json')),
-    providers: options.accountModelProviders ?? [],
-    async assertUnused(context, id) {
-      if (!runtime) return;
-      const state = await runtime.queue.snapshot(context);
-      if (
-        state.conversations.some((c) => c.runtimeModel?.configurationId === id) ||
-        state.runtimeRuns?.some(
-          (detail) =>
-            detail.session.model?.configurationId === id &&
-            !['succeeded', 'failed', 'cancelled'].includes(detail.run.status),
-        )
-      )
-        throw new ApplicationError(
-          'conflict',
-          '请先切换当前 PA 的模型并等待相关任务结束，再删除配置',
-        );
-    },
-  });
+  let modelSettings: ReturnType<typeof createRuntimeModelSettings> | undefined;
+  async function closeService() {
+    const results = await Promise.allSettled(
+      [() => cleanupGateway?.close(), () => ingestion?.close()].map(async (close) => close()),
+    );
+    const failures = results.flatMap((result) =>
+      result.status === 'rejected' ? [result.reason] : [],
+    );
+    for (const close of [
+      () => goalDefaultSchedules?.close(),
+      () => processing?.close(),
+      () => runtime?.close(),
+      () => modelSettings?.close(),
+      () => closeRuntimeStorage(storageManager),
+    ]) {
+      try {
+        await close();
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+    if (failures.length) throw new AggregateError(failures, 'ingestion_stop_failed');
+  }
   try {
+    modelSettings = createRuntimeModelSettings({
+      storage,
+      secrets: createRuntimeSecretStore(resolve(options.dataDirectory, 'auth/runtime-models.json')),
+      providers: options.accountModelProviders ?? [],
+      async assertUnused(context, id) {
+        if (!runtime) return;
+        const state = await runtime.queue.snapshot(context);
+        if (
+          state.conversations.some((c) => c.runtimeModel?.configurationId === id) ||
+          state.runtimeRuns?.some(
+            (detail) =>
+              detail.session.model?.configurationId === id &&
+              !['succeeded', 'failed', 'cancelled'].includes(detail.run.status),
+          )
+        )
+          throw new ApplicationError(
+            'conflict',
+            '请先切换当前 PA 的模型并等待相关任务结束，再删除配置',
+          );
+      },
+    });
     if (options.runtimeConfigPath)
       runtime = await assembleRuntime(storage, options.context, options.runtimeConfigPath, {
         storage,
-        dataRoot: options.dataDirectory,
+        artifactRoot,
         scheduler: () => processing?.scheduler,
         ...(options.shellEnvironment ? { shellEnvironment: options.shellEnvironment } : {}),
         async onGoalCreated(context, goalId) {
@@ -154,7 +186,7 @@ export async function startIngestionService(options: IngestionServiceOptions) {
         storage,
         scheduler: processing.scheduler,
         conversations: queue,
-        goalsRoot: join(options.dataDirectory, 'goals'),
+        goalsRoot: join(artifactRoot, 'goals'),
       });
       await goalDefaultSchedules.resume(options.context);
     }
@@ -198,26 +230,16 @@ export async function startIngestionService(options: IngestionServiceOptions) {
       url: gateway.url,
       storage,
       stop() {
-        stopping ??= (async () => {
-          const results = await Promise.allSettled([gateway.close(), ingestion!.close()]);
-          await goalDefaultSchedules?.close();
-          await processing?.close();
-          await runtime?.close();
-          await modelSettings.close();
-          await storage.close();
-          if (results.some((result) => result.status === 'rejected'))
-            throw new Error('ingestion_stop_failed');
-        })();
+        stopping ??= closeService();
         return stopping;
       },
     };
   } catch (error) {
-    await Promise.allSettled([cleanupGateway?.close(), ingestion?.close()]);
-    await goalDefaultSchedules?.close();
-    await processing?.close();
-    await runtime?.close();
-    await modelSettings.close();
-    await storage.close();
+    try {
+      await closeService();
+    } catch (cleanupError) {
+      throw new AggregateError([error, cleanupError], 'Ingestion startup and cleanup failed');
+    }
     throw error;
   }
 }

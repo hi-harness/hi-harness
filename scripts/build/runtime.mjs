@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rename,
   rm,
   symlink,
@@ -127,7 +128,13 @@ try {
     }),
   );
   run('pnpm', ['exec', 'tsc', '-p', entryConfig]);
-  await cp(catalog, join(deployed, 'dist/plugin-catalog.json'));
+  const packagedCatalog = join(deployed, 'dist/plugin-catalog.json');
+  await cp(catalog, packagedCatalog);
+  const service = join(await realpath(join(deployed, 'node_modules/@hh/runtime-service')), 'dist');
+  await writeFile(
+    join(service, 'bundled-plugin-catalog.txt'),
+    relative(service, packagedCatalog).replaceAll('\\', '/') + '\n',
+  );
   const releaseFile = resolve(process.argv[3] ?? join(desktopConfigRoot, 'desktop-release.json'));
   const releaseText = await readFile(releaseFile, 'utf8').catch((error) => {
     if (process.argv[3] || error.code !== 'ENOENT') throw error;

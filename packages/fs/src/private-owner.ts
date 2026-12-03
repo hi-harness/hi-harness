@@ -1,0 +1,49 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readdir, realpath, rm } from 'node:fs/promises';
+import { isAbsolute, join } from 'node:path';
+import { createPrivateFile } from './private-stream.js';
+
+const bootTime = Math.trunc(performance.timeOrigin);
+const claimName = /^([1-9]\d*)-([1-9]\d*)-[a-f0-9-]{36}$/;
+
+function isLiveOwner(pid: number, startedAt: number) {
+  if (pid === process.pid) return startedAt === bootTime;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // A PID with unknown ownership is conservatively considered live.
+    return (error as NodeJS.ErrnoException).code !== 'ESRCH';
+  }
+}
+
+/** Create and canonicalize a trusted local service directory. */
+export async function preparePrivateDirectory(directory: string): Promise<string> {
+  if (!isAbsolute(directory)) throw new Error('Private directory must be absolute');
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  return realpath(directory);
+}
+
+/** Hold a process lifetime claim without expiration during long synchronous work. */
+export async function acquirePrivateProcessOwner(path: string): Promise<() => Promise<void>> {
+  const directory = await preparePrivateDirectory(path);
+  const name = `${process.pid}-${bootTime}-${randomUUID()}`;
+  const marker = join(directory, name);
+  const release = () => rm(marker, { force: true });
+  const claim = await createPrivateFile(marker);
+  try {
+    await claim.close();
+    // Every contender publishes before checking, so two overlapping claims cannot both win.
+    for (const entry of await readdir(directory)) {
+      if (entry === name) continue;
+      const owner = claimName.exec(entry);
+      if (!owner || isLiveOwner(Number(owner[1]), Number(owner[2])))
+        throw new Error('private_process_owner_in_use');
+      await rm(join(directory, entry), { force: true });
+    }
+    return release;
+  } catch (error) {
+    await release();
+    throw error;
+  }
+}

@@ -1,7 +1,7 @@
-import { readFile, writeFile, cp, readdir, rm, mkdir } from 'node:fs/promises';
+import { readFile, writeFile, cp, readdir, realpath, rm, mkdir } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { distributionRoot } from '../dev/distribution.mjs';
 import { prepareDefaultPet, readEditionPet } from './desktop-assets.mjs';
@@ -9,6 +9,7 @@ import { prepareDefaultPet, readEditionPet } from './desktop-assets.mjs';
 const runtimeOnly = process.argv[2] === '--runtime';
 
 const app = distributionRoot;
+const output = runtimeOnly ? process.argv[3] : join(app, 'dist/plugin-catalog.json');
 const composition = JSON.parse(await readFile(join(app, 'plugin-packages.json'), 'utf8'));
 const pkg = JSON.parse(await readFile(join(app, 'package.json'), 'utf8'));
 if (pkg.hhPrepareAssets) await import(pathToFileURL(join(app, pkg.hhPrepareAssets)).href);
@@ -114,9 +115,17 @@ if (
 )
   throw new Error('Distribution must select a valid default Pet');
 await writeFile(
-  runtimeOnly ? process.argv[3] : join(app, 'dist/plugin-catalog.json'),
+  output,
   JSON.stringify({ version: 1, desktop: composition.desktop, plugins }, null, 2) + '\n',
 );
 console.info('Installed plugin catalog built: ' + plugins.length);
 
-if (!runtimeOnly) await prepareDefaultPet(plugins);
+if (!runtimeOnly) {
+  const service = join(app, 'node_modules/@hh/runtime-service/dist');
+  await mkdir(service, { recursive: true });
+  await writeFile(
+    join(service, 'bundled-plugin-catalog.txt'),
+    relative(await realpath(service), output).replaceAll('\\', '/') + '\n',
+  );
+  await prepareDefaultPet(plugins);
+}

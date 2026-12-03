@@ -57,3 +57,4 @@ export {
 export { projectDirectory } from './local.js';
 
 export { createPrivateFile, readLocalFileChunks } from './private-stream.js';
+export { acquirePrivateProcessOwner, preparePrivateDirectory } from './private-owner.js';

@@ -31,16 +31,19 @@ const sqlite: StorageFormatRegistration = {
   },
   async create(value, context) {
     const { databasePath } = connection.parse(value);
-    const { dataRoot, instanceId, ...options } = context;
-    const storage = await openSqliteStorage({
-      dataRoot,
-      ...options,
-      databasePath:
-        databasePath ??
-        (instanceId === 'standard-sqlite-1-001'
-          ? join(dataRoot, 'db', 'pa.sqlite')
-          : join(dataRoot, 'db', 'instances', instanceId, 'pa.sqlite')),
-    });
+    const { dataRoot, instanceId, mode, ...options } = context;
+    const storage = await openSqliteStorage(
+      {
+        dataRoot,
+        ...options,
+        databasePath:
+          databasePath ??
+          (instanceId === 'standard-sqlite-1-001'
+            ? join(dataRoot, 'db', 'pa.sqlite')
+            : join(dataRoot, 'db', 'instances', instanceId, 'pa.sqlite')),
+      },
+      mode,
+    );
     try {
       const intelligence = {
         usage: attachModelUsageSqlite(storage),

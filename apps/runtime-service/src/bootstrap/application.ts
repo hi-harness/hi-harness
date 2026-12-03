@@ -141,7 +141,7 @@ import {
   type ConversationService,
 } from '@hh/conversations';
 import { createDebugExecution, debugContext } from '@hh/conversations/debug';
-import { openRuntimeStorage } from './storage.js';
+import { closeRuntimeStorage, openRuntimeStorage } from './storage.js';
 import { createPluginHost, createAgentDefineProvider, createPluginRegistry } from '@hh/plugin-sdk';
 import { createPromptService } from '@hh/prompts';
 import {
@@ -253,9 +253,12 @@ export async function startRuntimeService(
     baseDirectory: config.agent.baseDirectory,
     plugins: [...installed.agents(), ...(dependencies.agentDefineProviders ?? [])],
   });
+  let closeStorage: (() => Promise<void>) | undefined;
   try {
     startupPhase(dependencies, 'agent_provider');
-    const service = await startWithProvider(config, dependencies, provider);
+    const service = await startWithProvider(config, dependencies, provider, (close) => {
+      closeStorage = close;
+    });
     let stopping: Promise<void> | undefined;
     return {
       url: service.url,
@@ -274,7 +277,11 @@ export async function startRuntimeService(
       },
     };
   } catch (error) {
-    await provider.close?.();
+    try {
+      await closeStorage?.();
+    } finally {
+      await provider.close?.();
+    }
     throw error;
   }
 }
@@ -283,6 +290,7 @@ async function startWithProvider(
   config: RuntimeServiceConfig,
   dependencies: RuntimeServiceDependencies,
   provider: AgentDefineProvider,
+  registerStorageClose: (close: () => Promise<void>) => void,
 ): Promise<RuntimeServiceHandle> {
   const debugTracing = registerDebugTracing();
   const debugTraces = {
@@ -333,7 +341,6 @@ async function startWithProvider(
     registeredIds.add(registration.definition.manifest.id);
   }
   const registry = createPluginRegistry(config.plugins);
-  dependencies.installedPlugins!.register(registry);
   const pets = createManagedPets(
     dependencies.installedPlugins!.pets(registry),
     resolve(config.storage.dataRoot, 'pets'),
@@ -341,11 +348,20 @@ async function startWithProvider(
   for (const id of Object.keys(config.pluginDefaults ?? {}))
     if (!registrations.some((registration) => registration.definition.manifest.id === id))
       throw new Error('Plugin defaults require an installed extension');
-  const storage = await openRuntimeStorage(dependencies.installedPlugins!, {
-    ...config.storage,
-    databasePath: config.databasePath,
-    exclusive: true,
-  });
+  const {
+    storage,
+    manager: storageManager,
+    artifactRoot,
+  } = await openRuntimeStorage(
+    dependencies.installedPlugins!,
+    {
+      ...config.storage,
+      databasePath: config.databasePath,
+      exclusive: true,
+    },
+    registry,
+  );
+  registerStorageClose(() => storageManager.close());
   const configuredGuest =
     !dependencies.authenticate &&
     !config.gateway.publicUrl &&
@@ -561,7 +577,7 @@ async function startWithProvider(
     }
   } catch (error) {
     await plugins.close();
-    await storage.close();
+    await storageManager.close();
     throw error;
   }
   async function extensionEnabled(context: RequestContext, pluginId: string) {
@@ -680,7 +696,7 @@ async function startWithProvider(
           : undefined);
   } catch {
     await plugins.close();
-    await storage.close();
+    await storageManager.close();
     // Adapter SDK errors can include a credential or URL. Do not propagate them to startup logs.
     throw new Error('Execution adapter initialization failed');
   }
@@ -857,8 +873,8 @@ async function startWithProvider(
     read: createWorkspaceReader({
       workspace: async (context) => (await agents.getDefinition(context)).workspace,
       goals: storage.goals,
-      goalsRoot: join(config.storage.dataRoot, 'goals'),
-      subagentResultsRoot: join(config.storage.dataRoot, 'subagent-results'),
+      goalsRoot: join(artifactRoot, 'goals'),
+      subagentResultsRoot: join(artifactRoot, 'subagent-results'),
     }),
   });
   const goalHooks: GoalMutationHooks = {
@@ -913,7 +929,7 @@ async function startWithProvider(
         {
           storage: hookedStorage,
           memoryEvidence,
-          dataRoot: config.storage.dataRoot,
+          artifactRoot,
           defaultInference,
           deviceEnvironmentFile,
           ...(compiler ? { context: compiler } : {}),
@@ -998,7 +1014,7 @@ async function startWithProvider(
       execution = nativeRuntime.execution;
     } catch (error) {
       await plugins.close();
-      await storage.close();
+      await storageManager.close();
       if (error instanceof Error && error.message === 'invalid_runtime_configuration') throw error;
       log.error('runtime_initialization_failed', {
         errorType: error instanceof Error ? error.name : 'Unknown',
@@ -1030,7 +1046,7 @@ async function startWithProvider(
   const goalWorkspace =
     nativeRuntime?.goalWorkspace ??
     createGoalWorkspace(storage, {
-      root: join(config.storage.dataRoot, 'goals'),
+      root: join(artifactRoot, 'goals'),
       onError: (error, goalId) =>
         log.warn('goal.workspace_failed', {
           goalId,
@@ -1424,7 +1440,7 @@ async function startWithProvider(
       storage,
       scheduler: processing.scheduler,
       conversations,
-      goalsRoot: join(config.storage.dataRoot, 'goals'),
+      goalsRoot: join(artifactRoot, 'goals'),
     });
     // 记忆服务的落点按 Agent workspace/dataRoot 解析，生成循环与端上 CRUD 共用。
     const memoryWikiRoot = async (context: RequestContext) =>
@@ -2771,7 +2787,7 @@ async function startWithProvider(
             ['memory', () => memoryStore?.close()],
             ['plugins', () => plugins.close()],
             ['goal_workspace', () => goalWorkspace.drain()],
-            ['storage', () => storage.close()],
+            ['storage', () => closeRuntimeStorage(storageManager)],
           ] as const) {
             const startedAt = performance.now();
             log.info('runtime_service.stopping', { stage });
@@ -2816,7 +2832,7 @@ async function startWithProvider(
       () => memoryStore?.close(),
       () => plugins.close(),
       () => goalWorkspace.drain(),
-      () => storage.close(),
+      () => storageManager.close(),
     ]) {
       try {
         await close();

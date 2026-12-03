@@ -11,7 +11,10 @@ import {
   type DesktopDecisionContribution,
 } from '@hh/contracts';
 import { z } from 'zod';
-import type { StorageFormatRegistration } from '@hh/storage/backend';
+import {
+  validateStorageFormatRegistration,
+  type StorageFormatRegistration,
+} from '@hh/storage/backend';
 import type {
   AgentDefineProviderPlugin,
   DecisionProviderPlugin,
@@ -170,11 +173,11 @@ const schema = z.strictObject({
     .max(256),
 });
 export interface InstalledPlugins {
-  register(registry: PluginRegistry): void;
+  register(registry: PluginRegistry, include?: (manifest: PluginManifest) => boolean): void;
   extensions(): PluginRegistration[];
   agents(): AgentDefineProviderPlugin[];
   channels(): ChannelPluginFactory[];
-  storages(): Promise<readonly StorageFormatRegistration[]>;
+  storages(isEnabled?: (id: string) => boolean): Promise<readonly StorageFormatRegistration[]>;
   desktopDecisions(): readonly DesktopDecisionContribution[];
   decision(id: string): Promise<DecisionProviderPlugin>;
   pets(registry: PluginRegistry): PetCatalogPort;
@@ -322,20 +325,35 @@ export async function loadInstalledPlugins(
   const family = (kind: PluginManifest['kind']) =>
     entries.filter((entry) => entry.manifest.kind === kind && entry.manifest.contractVersion === 1);
   return {
-    register(registry) {
-      pets.register(registry);
-      for (const entry of entries)
+    register(registry, include) {
+      if (!include) pets.register(registry);
+      for (const entry of entries) {
+        if (include && !include(entry.manifest)) continue;
         registry.register({
           manifest: entry.manifest,
           installation: () => ({ ...statuses.get(entry.manifest.id)! }),
         });
+      }
     },
     pets: (registry) => pets.port(registry),
-    async storages() {
+    async storages(isEnabled = () => true) {
+      const enabled = family('storage').filter((entry) => isEnabled(entry.manifest.id));
       const formats = await Promise.all(
-        family('storage').map(async (entry) =>
-          ((await load(entry)) as StoragePluginDefinition).create(),
-        ),
+        enabled.map(async (entry) => {
+          try {
+            const registrations = await ((await load(entry)) as StoragePluginDefinition).create();
+            if (!Array.isArray(registrations)) throw new Error('Invalid storage registrations');
+            for (const registration of registrations)
+              validateStorageFormatRegistration(registration);
+            return registrations;
+          } catch {
+            statuses.set(entry.manifest.id, {
+              state: 'error',
+              error: 'Storage plugin unavailable or incompatible; check installation and restart',
+            });
+            return [];
+          }
+        }),
       );
       return formats.flat();
     },
