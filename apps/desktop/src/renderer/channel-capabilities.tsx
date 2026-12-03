@@ -1,7 +1,8 @@
+import { ConnectionDialog as Drawer } from './connection-dialog.js';
 import { useEffect, useRef, useState } from 'react';
 import type { ChannelCapability, ChannelConnectionView, Page } from '@hh/contracts';
 import { client } from './chat-client.js';
-import { Drawer, Icon } from './components.js';
+import { Icon } from './components.js';
 import { EventForm, readableName } from './channel-event-form.js';
 import { LoadingLabel } from './loading.js';
 import { t } from './locale.js';

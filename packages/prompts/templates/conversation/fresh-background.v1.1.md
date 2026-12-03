@@ -1,0 +1,1 @@
+This is an independent background turn. Act only when necessary. If you find something worth handing off, give the evidence and recommendation in one or two sentences. The final text becomes internal context in the owning Main or Goal session's next turn. You may finish silently. Do not speak to the user, ask questions, send notifications or publish progress.

@@ -29,25 +29,31 @@ function isLegacyAgentDefault(text: string): boolean {
   return digest !== undefined && createHash('sha256').update(text).digest('hex') === digest;
 }
 
-let defaultAgentText: string | undefined;
+type MemoryWorkspace = Pick<AgentDefinition, 'workspace' | 'initialDisplayLanguage'>;
+type PersonaLanguage = NonNullable<AgentDefinition['initialDisplayLanguage']>;
+const defaultAgentText: Partial<Record<PersonaLanguage, string>> = {};
 let legacyAgentUpgrade: Promise<string | undefined> | undefined;
 
 // Compiled context trims memory text before comparing snapshots.
 export function isCurrentAgentDefault(text: string): boolean {
-  return text === defaultAgentText?.trim();
+  return Object.values(defaultAgentText).some((value) => text === value.trim());
 }
 
-async function renderMemoryTemplate(file: MemoryFile): Promise<string> {
-  if (file === 'agent' && defaultAgentText !== undefined) return defaultAgentText;
-  const text = await loadMemoryTemplate(file);
-  if (file === 'agent') defaultAgentText = text;
+async function renderMemoryTemplate(
+  file: MemoryFile,
+  language: PersonaLanguage = 'en',
+): Promise<string> {
+  if (file === 'agent' && defaultAgentText[language] !== undefined)
+    return defaultAgentText[language];
+  const text = await loadMemoryTemplate(file, language);
+  if (file === 'agent') defaultAgentText[language] = text;
   return text;
 }
 
-async function loadMemoryTemplate(file: MemoryFile): Promise<string> {
+async function loadMemoryTemplate(file: MemoryFile, language: PersonaLanguage): Promise<string> {
   return (
     await createPromptService().render({
-      id: `memory.${file}`,
+      id: file === 'agent' && language === 'en' ? 'memory.agent.en' : `memory.${file}`,
       version: file === 'agent' ? '1.4.0' : '1.0.0',
       variables: {},
     })
@@ -56,14 +62,14 @@ async function loadMemoryTemplate(file: MemoryFile): Promise<string> {
 
 // A failed attempt stays disabled for this process so later turns do not wait again.
 async function loadLegacyAgentUpgrade(): Promise<string | undefined> {
-  if (defaultAgentText !== undefined) return defaultAgentText;
+  if (defaultAgentText['zh-CN'] !== undefined) return defaultAgentText['zh-CN'];
   const timer = new AbortController();
   try {
     const text = await Promise.race([
-      loadMemoryTemplate('agent').catch(() => undefined),
+      loadMemoryTemplate('agent', 'zh-CN').catch(() => undefined),
       delay(3_000, undefined, { signal: timer.signal }),
     ]);
-    if (text !== undefined) defaultAgentText = text;
+    if (text !== undefined) defaultAgentText['zh-CN'] = text;
     return text;
   } finally {
     timer.abort();
@@ -81,7 +87,7 @@ const location = (agent: Pick<AgentDefinition, 'workspace'>, file: MemoryFile) =
 
 /** Read a memory file. A missing file shows the product template without creating the file. */
 export async function readMemory(
-  agent: Pick<AgentDefinition, 'workspace'>,
+  agent: MemoryWorkspace,
   file: MemoryFile,
 ): Promise<MemoryDocument> {
   const target = location(agent, file);
@@ -96,14 +102,11 @@ export async function readMemory(
       ...(modified ? { updatedAt: modified.toISOString() } : {}),
     };
   }
-  return { text: await renderMemoryTemplate(file) };
+  return { text: await renderMemoryTemplate(file, agent.initialDisplayLanguage) };
 }
 
 /** Create a missing memory file from the product template so the Agent can edit it in place. */
-export async function ensureMemory(
-  agent: Pick<AgentDefinition, 'workspace'>,
-  file: MemoryFile,
-): Promise<string> {
+export async function ensureMemory(agent: MemoryWorkspace, file: MemoryFile): Promise<string> {
   const doc = await readMemory(agent, file);
   if (doc.updatedAt) return doc.text;
   const target = location(agent, file);
@@ -114,18 +117,21 @@ export async function ensureMemory(
 }
 
 export async function writeMemory(
-  agent: Pick<AgentDefinition, 'workspace'>,
+  agent: MemoryWorkspace,
   file: MemoryFile,
   text: string,
   expectedText?: string,
 ): Promise<void> {
   if (text.length > memoryMaxChars) throw new Error('memory_too_large');
   await prepareAgentWorkspace(agent.workspace);
-  const defaults = expectedText === undefined ? undefined : await renderMemoryTemplate(file);
-  await updatePrivateTextFile(location(agent, file), (current) => {
+  const defaults =
+    expectedText === undefined
+      ? undefined
+      : await renderMemoryTemplate(file, agent.initialDisplayLanguage);
+  await updatePrivateTextFile(location(agent, file), async (current) => {
     const visible =
       file === 'agent' && current !== undefined && isLegacyAgentDefault(current)
-        ? (defaultAgentText ?? current)
+        ? ((await (legacyAgentUpgrade ??= loadLegacyAgentUpgrade())) ?? current)
         : (current ?? defaults);
     if (expectedText !== undefined && visible !== expectedText)
       throw new ApplicationError('conflict', 'The profile changed. Reload it before saving.');
@@ -133,5 +139,53 @@ export async function writeMemory(
     if (file === 'user' && current?.match(managed)?.[0] !== text.match(managed)?.[0])
       throw new ApplicationError('conflict', 'Correct a managed preference in the memory list.');
     return text;
+  });
+}
+
+// Language values have one owner. The companion file points to the profile instead
+// of duplicating a value that could get out of sync if the process stops mid-write.
+const languageMarker = '<!-- hh:communication-language --> ';
+const languageLabel = 'Preferred communication language: ';
+const profileLines =
+  /<!-- hh-memory:start -->[\s\S]*?(?:<!-- hh-memory:end -->|(?![\s\S]))|^<!-- hh:communication-language --> [^\r\n]*(?:\r?\n|$)/gm;
+
+export function readCommunicationLanguage(profileText: string): string | undefined {
+  const line = profileText
+    .match(profileLines)
+    ?.find((part) => part.startsWith(languageMarker + languageLabel));
+  return line?.slice((languageMarker + languageLabel).length).trim() || undefined;
+}
+
+function updateLanguageLine(text: string, entry: string | null) {
+  // Settings edits can move a manual line. Leave the generated memory block
+  // intact, even if a quoted memory inside it contains the same marker.
+  const rest = text.replace(profileLines, (part) => (part.startsWith(languageMarker) ? '' : part));
+  const next = entry === null ? rest : languageMarker + entry + '\n' + rest;
+  if (next !== text && next.length > memoryMaxChars)
+    throw new ApplicationError('invalid_request', 'The profile would exceed its size limit.');
+  return next;
+}
+
+/** Apply an explicit language choice to the PA files independently of the native sandbox. */
+export async function setCommunicationLanguage(
+  agent: MemoryWorkspace,
+  language: string | null,
+): Promise<void> {
+  const userPath = location(agent, 'user');
+  const agentPath = location(agent, 'agent');
+  // Use the same locks as settings and memory projection. Every language change
+  // takes the user lock first; both transformations are idempotent.
+  await updatePrivateTextFile(userPath, async (current) => {
+    const text = current ?? (await renderMemoryTemplate('user'));
+    const user = updateLanguageLine(text, language === null ? null : languageLabel + language);
+    await updatePrivateTextFile(agentPath, async (persona) =>
+      updateLanguageLine(
+        persona ?? (await renderMemoryTemplate('agent', agent.initialDisplayLanguage)),
+        language === null
+          ? null
+          : 'Follow the explicit communication language in USER.md unless the user asks otherwise.',
+      ),
+    );
+    return user;
   });
 }

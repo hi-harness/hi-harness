@@ -1,18 +1,11 @@
+import { resolve } from 'node:path';
 import { readLocalConfigText } from '@hh/fs';
-import { createPromptService } from '@hh/prompts';
-
-const chineseZones = new Set([
-  'Asia/Shanghai',
-  'Asia/Urumqi',
-  'Asia/Hong_Kong',
-  'Asia/Macau',
-  'Asia/Taipei',
-]);
 
 function languageTag(value: unknown) {
   if (typeof value !== 'string') return undefined;
   try {
-    return Intl.getCanonicalLocales(value)[0];
+    const locale = new Intl.Locale(value);
+    return locale.language && locale.language !== 'und' ? locale.toString() : undefined;
   } catch {
     return undefined;
   }
@@ -27,58 +20,73 @@ function timeZone(value: unknown) {
   }
 }
 
-// Read only the desktop's launch snapshot. A CLI, absent snapshot or invalid field
-// must not substitute the server locale or its UTC fallback for the user's device.
-export async function renderDeviceEnvironment(
-  path?: string,
-  mainConversationId?: string,
-  fresh = false,
-) {
-  const owner = mainConversationId ? '所属主聊：conversationId=' + mainConversationId : '';
-  if (!path) return owner;
-  let deadline: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const environment = await Promise.race([
-      renderSnapshot(path, fresh),
-      new Promise<string>((resolve) => {
-        deadline = setTimeout(() => resolve(''), 3000);
-      }),
-    ]);
-    return [environment, owner].filter(Boolean).join('\n');
-  } finally {
-    clearTimeout(deadline);
-  }
-}
-
-async function renderSnapshot(path: string, fresh: boolean) {
-  let env: { systemLanguage?: unknown; timeZone?: unknown; operatingSystem?: unknown };
+// Device metadata must come from the desktop, never from the server's locale.
+async function readSnapshot(path: string) {
   try {
     const text = await readLocalConfigText(path, { optional: true, maxBytes: 2048 });
     const raw: unknown = text ? JSON.parse(text) : null;
-    if (!raw || typeof raw !== 'object') return '';
-    env = raw;
+    if (!raw || typeof raw !== 'object') return;
+    const env: {
+      interfaceLanguage?: unknown;
+      systemLanguage?: unknown;
+      timeZone?: unknown;
+      operatingSystem?: unknown;
+    } = raw;
+    // The Windows WebView can reload in the new language without restarting its Runtime.
+    // Read the same preference used to render the page, inside the existing snapshot deadline.
+    if (env.operatingSystem === 'Windows') {
+      const saved = await readLocalConfigText(resolve(path, '../../desktop-language'), {
+        optional: true,
+        maxBytes: 2048,
+      });
+      env.interfaceLanguage = saved === 'en' ? 'en' : 'zh-CN';
+    }
+    return env;
   } catch {
-    return '';
+    return;
   }
-  const language = languageTag(env.systemLanguage);
-  const timezone = timeZone(env.timeZone);
+}
+
+async function deviceEnvironment(path?: string) {
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  return path
+    ? await Promise.race([
+        readSnapshot(path),
+        new Promise<undefined>((resolve) => {
+          deadline = setTimeout(() => resolve(undefined), 3000);
+        }),
+      ]).finally(() => clearTimeout(deadline))
+    : undefined;
+}
+
+function displayLanguage(
+  env: Awaited<ReturnType<typeof deviceEnvironment>>,
+): 'en' | 'zh-CN' | undefined {
+  return env?.interfaceLanguage === 'en' || env?.interfaceLanguage === 'zh-CN'
+    ? env.interfaceLanguage
+    : undefined;
+}
+
+export async function readAppDisplayLanguage(path: string) {
+  return displayLanguage(await deviceEnvironment(path)) ?? 'en';
+}
+
+export async function renderDeviceEnvironment(path?: string, mainConversationId?: string) {
+  const env = await deviceEnvironment(path);
+  const interfaceLanguage = displayLanguage(env);
+  const systemLanguage = languageTag(env?.systemLanguage);
+  const timezone = timeZone(env?.timeZone);
+  const appField =
+    interfaceLanguage &&
+    'app display language: ' + (interfaceLanguage === 'en' ? 'English' : 'Simplified Chinese');
+  const systemField = systemLanguage && 'System language: ' + systemLanguage;
   const fields = [
-    language && '系统语言=' + language,
-    timezone && '时区=' + timezone,
-    (env.operatingSystem === 'macOS' || env.operatingSystem === 'Windows') &&
-      '操作系统=' + env.operatingSystem,
+    appField,
+    systemField,
+    timezone && 'Time zone: ' + timezone,
+    (env?.operatingSystem === 'macOS' || env?.operatingSystem === 'Windows') &&
+      'Operating system: ' + env.operatingSystem,
+    mainConversationId && 'Owning main conversation ID: ' + mainConversationId,
   ].filter(Boolean);
-  if (!fields.length) return '';
-  return (
-    await createPromptService().render({
-      id: 'runtime.device-environment',
-      version: '1.0.0',
-      variables: {
-        fields: fields.join(' · '),
-        reply_context: fresh ? '本轮是独立巡检，默认交接语言' : '默认回复语言',
-        default_reply:
-          timezone && chineseZones.has(timezone) ? '中文' : (language ?? '当前对话的语言'),
-      },
-    })
-  ).text.trim();
+  return { fields: fields.join(' · '), languageField: appField || systemField };
 }

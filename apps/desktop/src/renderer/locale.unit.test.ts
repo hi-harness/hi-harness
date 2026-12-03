@@ -69,7 +69,7 @@ test('system language supplies the default and saved changes apply immediately',
     initializeLanguage();
     assert.equal(documentElement.lang, 'en');
     assert.equal(t('settings.nav.general'), 'General');
-    assert.equal(t('settings.connections.thisMac'), 'This Mac');
+    assert.equal(t('setup.thisMac'), 'This Mac');
     assert.equal(t('desktop.chat.mainChat'), 'Main Chat');
     assert.equal(t('desktop.chat.waiting'), 'Queued');
     assert.equal(
@@ -161,6 +161,11 @@ test('device and usage labels follow the app language while external titles rema
     const device = { pluginId: 'macos-notifications', account: '这台 Mac' };
     assert.equal(connectionAccountLabel(device, true), english ? 'This Mac' : '这台 Mac');
     assert.equal(connectionAccountLabel(device, false), english ? 'Source Mac' : '来源 Mac');
+    for (const local of [true, false])
+      assert.equal(
+        connectionAccountLabel({ ...device, account: 'Studio Mac' }, local),
+        'Studio Mac',
+      );
     assert.equal(connectionAccountLabel({ pluginId: 'macos-notifications' }, false), undefined);
     assert.equal(
       connectionAccountLabel({ pluginId: 'feishu', account: '这台 Mac' }, true),

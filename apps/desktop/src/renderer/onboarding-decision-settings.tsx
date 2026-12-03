@@ -56,6 +56,7 @@ export function OnboardingDecisionSettings({
   const [key, setKey] = useState('');
   const [editingKey, setEditingKey] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState<{
     message: string;
     role: 'alert' | 'status';
@@ -129,6 +130,8 @@ export function OnboardingDecisionSettings({
       setFeedback({ role: 'alert', message: t('settings.decisionSettings.enterAnApiKey') });
       return;
     }
+    if (busy) return;
+    setTesting(test);
     setBusy(true);
     setFeedback(undefined);
     const input = {
@@ -164,10 +167,7 @@ export function OnboardingDecisionSettings({
       } else {
         load(await client.saveDecisionSettings(input));
         onSaved?.();
-        setFeedback({
-          role: 'status',
-          message: t('settings.decisionSettings.savedTheNextEventWill'),
-        });
+        setFeedback(undefined);
       }
     } catch (error) {
       onSaveFailed?.();
@@ -179,6 +179,7 @@ export function OnboardingDecisionSettings({
             : failure(error),
       });
     } finally {
+      setTesting(false);
       setBusy(false);
     }
   }
@@ -305,7 +306,11 @@ export function OnboardingDecisionSettings({
                 disabled={busy || !selected}
                 onClick={() => void submit(true)}
               >
-                {t('settings.decisionSettings.testConnection')}
+                {testing ? (
+                  <LoadingLabel>{t('settings.decisionSettings.testing')}</LoadingLabel>
+                ) : (
+                  t('settings.decisionSettings.testConnection')
+                )}
               </button>
             )}
             <button

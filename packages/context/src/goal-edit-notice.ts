@@ -89,5 +89,5 @@ export function goalEditNotice(
     return operation;
   });
   if (!compacted) return message.text;
-  return `${message.text.slice(0, start)}\n已在本轮 Goal 状态差分或快照中给出的值不再复述，以下保留来源、操作和字段；未覆盖的明细仍保留。\n${JSON.stringify({ ...notice, changes }, null, 2)}\n</system-reminder>`;
+  return `${message.text.slice(0, start)}\nValues already included in this turn's Goal snapshot or delta are omitted here. Sources, operations, field names and other details follow.\n${JSON.stringify({ ...notice, changes }, null, 2)}\n</system-reminder>`;
 }

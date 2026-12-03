@@ -10,6 +10,8 @@ For example, in **Friday release**, ask: “This Friday at 4 pm London time, rev
 
 Open the goal details and choose **View rules, tasks, and schedules**. Look for the instruction, whether it is one-time or recurring, and the next run. Open the entry to inspect its timezone and delivery destination.
 
+Built-in titles and instructions follow the app display language. For example, **Daily chat review** appears as **【每日沟通复盘】** in Simplified Chinese. A display-language change preserves instructions you have edited, the schedule time, and its paused state. When you ask the assistant to create a schedule, it follows your conversation language or a language you specify.
+
 ![A one-time schedule named Review open tasks for Friday release, with the next run at 16:00.](../assets/schedules/example.png)
 
 _The example is a single check-in. Confirm the next run and timezone before relying on it._

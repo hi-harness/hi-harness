@@ -956,10 +956,7 @@ export async function routeRuntime(
     if (kinds.length && (kinds.length !== 1 || !kind || !isRuntimeKind(kind)))
       throw new ChannelError('invalid_input');
     const view = url.searchParams.getAll('view');
-    if (
-      view.length &&
-      (view.length !== 1 || (view[0] !== 'main' && !(view[0] === 'selection' && kind === 'codex')))
-    )
+    if (view.length && (view.length !== 1 || (view[0] !== 'main' && view[0] !== 'selection')))
       throw new ChannelError('invalid_input');
     const profileIds = url.searchParams.getAll('profileId');
     const [profileId] = profileIds;

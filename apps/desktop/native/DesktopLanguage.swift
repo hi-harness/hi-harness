@@ -93,6 +93,12 @@ enum DesktopLanguage: String {
         // rawValue is an allowlisted language tag.
         let script = WKUserScript(source: "window.__hhDesktopLanguage = '\(active.rawValue)';",
                                   injectionTime: .atDocumentStart, forMainFrameOnly: true)
-        configuration.userContentController.addUserScript(script)
+        let controller = configuration.userContentController
+        let retained = controller.userScripts.filter {
+            !$0.source.hasPrefix("window.__hhDesktopLanguage = ")
+        }
+        controller.removeAllUserScripts()
+        retained.forEach { controller.addUserScript($0) }
+        controller.addUserScript(script)
     }
 }

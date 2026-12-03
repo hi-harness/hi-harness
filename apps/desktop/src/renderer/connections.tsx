@@ -1,3 +1,4 @@
+import { ConnectionDialog as Drawer } from './connection-dialog.js';
 export { useChannelAuthorization } from './channel-authorization.js';
 import { connectionFailure as failure, useChannelAuthorization } from './channel-authorization.js';
 import { presentation, hasSetup, setupHost } from './desktop-presentation.js';
@@ -20,7 +21,7 @@ import type {
 } from '@hh/contracts';
 import { client } from './chat-client.js';
 import { desktopIdentity } from './account-client.js';
-import { Drawer, Icon, type IconName } from './components.js';
+import { Icon, type IconName } from './components.js';
 import { composePluginUi, PluginSurface, PluginTabs } from './plugin-ui.js';
 import { NotificationApplicationList } from './notification-subscriptions.js';
 import {
@@ -101,6 +102,36 @@ export type ConnectionStatusCache = {
   device?: { state: ReturnType<typeof notificationDeviceState>; selectedApplications: number };
 };
 
+type OnboardingConnections = {
+  identity: ReturnType<typeof desktopIdentity>;
+  items?: ChannelConnectionView[];
+  applications?: ChannelApplication[];
+  pending: Promise<void>;
+};
+let onboardingConnections: OnboardingConnections | undefined;
+export function prefetchOnboardingConnections() {
+  const identity = desktopIdentity();
+  if (onboardingConnections?.identity === identity) return onboardingConnections;
+  const snapshot: OnboardingConnections = {
+    identity,
+    pending: Promise.resolve(),
+  };
+  snapshot.pending = Promise.all([client.connections(), client.channelApplications()]).then(
+    ([items, page]) => {
+      snapshot.items = items;
+      snapshot.applications = page.applications.filter((app) =>
+        ['dingtalk', 'feishu'].includes(app.pluginId),
+      );
+    },
+  );
+  // A failed preload must be retryable when the page is opened.
+  void snapshot.pending.catch(() => {
+    if (onboardingConnections === snapshot) onboardingConnections = undefined;
+  });
+  onboardingConnections = snapshot;
+  return snapshot;
+}
+
 export function ConnectionsPanel({
   cache,
   authorization,
@@ -118,8 +149,17 @@ export function ConnectionsPanel({
   plugins: readonly PluginUiView[];
   navigate(pageId: string): void;
 }) {
-  const [items, setItems] = useState(cache.items);
-  const [suggestedApps, setSuggestedApps] = useState<ChannelApplication[]>([]);
+  const [preloaded] = useState(() => (onboarding ? prefetchOnboardingConnections() : undefined));
+  const [items, setItems] = useState(
+    cache.items ??
+      preloaded?.items?.map((item) => ({
+        ...item,
+        presentation: localizeChannelPresentation(item.presentation, desktopLanguage()),
+      })),
+  );
+  const [suggestedApps, setSuggestedApps] = useState<ChannelApplication[]>(
+    preloaded?.applications ?? [],
+  );
   const [suggestionsFailed, setSuggestionsFailed] = useState(false);
   const [device, setDevice] = useState(cache.device);
   const deviceState = device?.state ?? 'unknown';
@@ -144,8 +184,11 @@ export function ConnectionsPanel({
     let failures = 0;
     async function refresh() {
       try {
-        const catalog = await client.connections();
+        const initial = onboarding && !cache.items ? prefetchOnboardingConnections() : undefined;
+        if (initial) await initial.pending;
+        const catalog = initial?.items ?? (await client.connections());
         if (stopped) return;
+        if (initial?.applications) setSuggestedApps(initial.applications);
         cache.items = catalog.map((item) => ({
           ...item,
           presentation: localizeChannelPresentation(item.presentation, desktopLanguage()),
@@ -217,11 +260,14 @@ export function ConnectionsPanel({
     let failures = 0;
     async function load() {
       try {
-        const page = await client.channelApplications();
+        const initial = revision === 0 ? prefetchOnboardingConnections() : undefined;
+        if (initial) await initial.pending;
+        const applications =
+          initial?.applications ?? (await client.channelApplications()).applications;
         if (!active) return;
         setSuggestionsFailed(false);
         setSuggestedApps(
-          page.applications.filter((app) => ['dingtalk', 'feishu'].includes(app.pluginId)),
+          applications.filter((app) => ['dingtalk', 'feishu'].includes(app.pluginId)),
         );
       } catch {
         if (!active) return;
@@ -640,63 +686,68 @@ export function ConnectionsPanel({
   }
   return (
     <section className="page channel-page grouped-settings">
-      <SettingsListCount>
-        <span className="channel-home-heading">
-          {items && (
-            <span>
-              {t('settings.connections.connectedCount', {
-                count: visibleItems?.filter(connected).length ?? 0,
-              })}
-            </span>
-          )}
-          {!onboarding && (
-            <button
-              type="button"
-              className="pill primary market-add"
-              onClick={() => setMarketOpen(true)}
-            >
-              <Icon name="plus" />
-              {t('market.browse')}
-            </button>
-          )}
-        </span>
-      </SettingsListCount>
-      {marketOpen && (
-        <ApplicationPicker
-          composioOnly={onboarding}
-          onClose={() => setMarketOpen(false)}
-          add={addAccount}
-          resume={
-            authorization.busyId
-              ? () => {
-                  setSelectedId(authorization.busyId);
-                  setConfirmDisconnect(false);
-                }
-              : undefined
-          }
-          onChoose={(app) => {
-            const existing = matches(app).find(
-              (item) =>
-                item.state !== 'disconnected' ||
-                item.lastError ||
-                item.presentation.deviceCapability ||
-                manager(item.pluginId) ||
-                composePluginUi(
-                  'connections.detail.' + item.pluginId,
-                  'slot',
-                  [],
-                  plugins,
-                  desktopLanguage(),
-                ).items.length > 0,
-            );
-            if (!existing) return false;
-            setMarketApp(app);
-            setConfirmDisconnect(false);
-            setSelectedId(existing.connectionId);
-            return true;
-          }}
-        />
-      )}
+      <header className={onboarding ? 'setup-connections-heading' : undefined}>
+        {onboarding && <h2>{t('settings.nav.connections')}</h2>}
+        <SettingsListCount>
+          <span className="channel-home-heading">
+            {items && (
+              <span>
+                {t('settings.connections.connectedCount', {
+                  count: visibleItems?.filter(connected).length ?? 0,
+                })}
+              </span>
+            )}
+            {!onboarding && (
+              <button
+                type="button"
+                className="pill primary market-add"
+                onClick={() => setMarketOpen(true)}
+              >
+                <Icon name="plus" />
+                {t('market.browse')}
+              </button>
+            )}
+          </span>
+        </SettingsListCount>
+      </header>
+      <OverlayPresence>
+        {marketOpen && (
+          <ApplicationPicker
+            composioOnly={onboarding}
+            onClose={() => setMarketOpen(false)}
+            add={addAccount}
+            resume={
+              authorization.busyId
+                ? () => {
+                    setSelectedId(authorization.busyId);
+                    setConfirmDisconnect(false);
+                  }
+                : undefined
+            }
+            onChoose={(app) => {
+              const existing = matches(app).find(
+                (item) =>
+                  item.state !== 'disconnected' ||
+                  item.lastError ||
+                  item.presentation.deviceCapability ||
+                  manager(item.pluginId) ||
+                  composePluginUi(
+                    'connections.detail.' + item.pluginId,
+                    'slot',
+                    [],
+                    plugins,
+                    desktopLanguage(),
+                  ).items.length > 0,
+              );
+              if (!existing) return false;
+              setMarketApp(app);
+              setConfirmDisconnect(false);
+              setSelectedId(existing.connectionId);
+              return true;
+            }}
+          />
+        )}
+      </OverlayPresence>
       {catalogError ? (
         <ConnectionState compact icon="link" tone="error" title={catalogError}>
           <button
@@ -777,7 +828,12 @@ export function ConnectionsPanel({
             name="Composio"
             logo="./composio.svg"
             description={t('setup.browseComposio')}
-            status={t('market.browse')}
+            status=""
+            action={
+              <button className="channel-connect" onClick={() => setMarketOpen(true)}>
+                {t('market.browse')}
+              </button>
+            }
             ready={false}
             onOpen={() => setMarketOpen(true)}
           />

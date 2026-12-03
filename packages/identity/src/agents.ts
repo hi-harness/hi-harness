@@ -18,7 +18,9 @@ interface Directory {
   agents: StoredAgent[];
   creations: Record<string, string>;
 }
+type PersonaLanguage = NonNullable<AgentDefinition['initialDisplayLanguage']>;
 interface StoredAgent extends Omit<AgentView, 'usesDefaultName'> {
+  initialDisplayLanguage?: PersonaLanguage;
   /** Keep the original creation name for idempotent create retries. */
   nameOverride?: string;
 }
@@ -26,10 +28,11 @@ interface StoredAgent extends Omit<AgentView, 'usesDefaultName'> {
 export function createAgentDirectory(
   storage: StorageService,
   provider?: AgentDefineProvider,
+  displayLanguage?: { read(): Promise<PersonaLanguage>; readonly current: PersonaLanguage },
 ): AgentDirectory {
   async function access<T>(
     context: AccountRequestContext,
-    operation: (directory: Directory) => T,
+    operation: (directory: Directory) => T | Promise<T>,
   ): Promise<T> {
     assertAccountScope(context.scope);
     return storage.accountTransaction(context, async (tx) => {
@@ -42,13 +45,14 @@ export function createAgentDirectory(
                 accountId: context.scope.accountId,
                 agentId: 'default',
                 name: 'hi bot',
+                initialDisplayLanguage: (await displayLanguage?.read()) ?? 'en',
                 createdAt: new Date().toISOString(),
               },
             ],
             creations: {},
           };
       const before = JSON.stringify(directory);
-      const value = operation(directory);
+      const value = await operation(directory);
       if (!previous || JSON.stringify(directory) !== before)
         await tx.put('agent_directory_v1', {
           id: 'directory',
@@ -69,7 +73,7 @@ export function createAgentDirectory(
   async function definition(context: RequestContext, agent: StoredAgent): Promise<AgentDefinition> {
     if (!provider) throw new ApplicationError('unavailable', 'AgentDefineProvider is unavailable');
     try {
-      const { nameOverride, ...original } = agent;
+      const { nameOverride, initialDisplayLanguage, ...original } = agent;
       const value = await provider.resolve(structuredClone(context), {
         agent: structuredClone(original),
       });
@@ -93,6 +97,7 @@ export function createAgentDirectory(
         scope: { ...context.scope },
         name: nameOverride ?? value.name,
         workspace: value.workspace,
+        initialDisplayLanguage: initialDisplayLanguage ?? displayLanguage?.current ?? 'en',
         ...(value.soulPath === undefined ? {} : { soulPath: value.soulPath }),
       };
     } catch {
@@ -101,7 +106,7 @@ export function createAgentDirectory(
     }
   }
   async function view(context: AccountRequestContext, agent: StoredAgent): Promise<AgentView> {
-    const { nameOverride, ...original } = agent;
+    const { nameOverride, initialDisplayLanguage: _initialDisplayLanguage, ...original } = agent;
     const name = provider
       ? (await definition(agentContext(context, agent.agentId), agent)).name
       : (nameOverride ?? original.name);
@@ -138,7 +143,7 @@ export function createAgentDirectory(
         /[\u0000-\u001f]/.test(input.name)
       )
         throw new ApplicationError('invalid_request', 'Invalid Agent name or clientAgentId');
-      const created = await access(context, (directory) => {
+      const created = await access(context, async (directory) => {
         const creationKey = createHash('sha256').update(input.clientAgentId).digest('hex');
         const previous = directory.creations[creationKey];
         if (previous) {
@@ -153,6 +158,7 @@ export function createAgentDirectory(
           accountId: context.scope.accountId,
           agentId: randomUUID(),
           name: input.name,
+          initialDisplayLanguage: (await displayLanguage?.read()) ?? 'en',
           createdAt: new Date().toISOString(),
         };
         directory.agents.push(agent);

@@ -1,7 +1,30 @@
 import { LanguageSettings } from './language-settings.js';
-import { Fragment } from 'react';
+import { Fragment, createContext, useContext, type ReactNode } from 'react';
 import { PetAvatar as Avatar } from './pet-avatar.js';
 import { t } from './locale.js';
+
+const SetupShellContext = createContext(false);
+export function SetupPage({
+  children,
+  agentName,
+  className = 'onboarding',
+}: {
+  children: ReactNode;
+  agentName: string;
+  className?: string;
+}) {
+  const nested = useContext(SetupShellContext);
+  if (nested) return <>{children}</>;
+  return (
+    <SetupShellContext value={true}>
+      <main className={`${className} setup-fixed-shell`}>
+        <WelcomeStory agentName={agentName} />
+        <LanguageSettings login />
+        {children}
+      </main>
+    </SetupShellContext>
+  );
+}
 
 export function BrandMark() {
   return (
@@ -30,21 +53,30 @@ export function BrandMark() {
     </svg>
   );
 }
-export function SetupProgress({ step, back }: { step: number; back?: (step: number) => void }) {
+export function SetupProgress({
+  step,
+  back,
+  languageInShell = false,
+}: {
+  step: number;
+  back?: (step: number) => void;
+  languageInShell?: boolean;
+}) {
+  const fixedShell = useContext(SetupShellContext);
   const labels = [
     t('settings.onboarding.01GetToKnowEach'),
     t('settings.onboarding.02ChooseARuntime'),
-    '03 ' + t('setup.access'),
-    '04 ' + t('setup.models'),
+    t('setup.accessStep'),
+    t('setup.modelsStep'),
   ];
   return (
     <>
-      <LanguageSettings login />
+      {!fixedShell && !languageInShell && <LanguageSettings login />}
       <nav className="onboarding-steps setup-progress" aria-label={t('setup.progress')}>
         {labels.map((label, i) => (
           <Fragment key={i}>
             {i > 0 && <i />}
-            {back && i > 0 && i + 1 < step ? (
+            {back && i + 1 < step ? (
               <button onClick={() => back(i + 1)}>{label}</button>
             ) : (
               <span
@@ -69,7 +101,7 @@ export function WelcomeStory({ agentName }: { agentName: string }) {
       </div>
       <div className="welcome-companion">
         <div className="welcome-orbit">
-          <Avatar />
+          <Avatar continuityKey="hh-onboarding-pet-playback" />
         </div>
         <span className="welcome-name">{agentName}</span>
       </div>

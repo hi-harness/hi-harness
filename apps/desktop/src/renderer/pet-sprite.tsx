@@ -10,6 +10,42 @@ import {
 import { petAssetURL } from './pet-client.js';
 import { petPoseAt } from './pet-playback.js';
 
+type Playback = {
+  digest: string;
+  choices: PetMotionChoices;
+  action: PetAction;
+  eventKey: string | number | undefined;
+  clip: PetSequence;
+  started: number;
+  urgent: number;
+  greeting: number;
+  greetClip: PetSequence;
+};
+const continuousPlayback = new Map<string, Playback>();
+function restorePlayback(key: string): Playback | null {
+  const cached = continuousPlayback.get(key);
+  if (cached) return cached;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const value = JSON.parse(raw);
+      if (
+        typeof value.digest === 'string' &&
+        Number.isFinite(value.started) &&
+        Array.isArray(value.clip?.frames) &&
+        Array.isArray(value.clip?.durationsMs)
+      ) {
+        const state = { ...value, choices: new PetMotionChoices() } as Playback;
+        continuousPlayback.set(key, state);
+        return state;
+      }
+    }
+  } catch {
+    /* Playback continuity is optional when storage is unavailable. */
+  }
+  return null;
+}
+
 export function PetFrame({
   item,
   frame,
@@ -84,6 +120,7 @@ export function PetSprite({
   action = 'idle',
   greeting = 0,
   eventKey,
+  continuityKey,
   direction,
   onError,
   onLoad,
@@ -93,13 +130,25 @@ export function PetSprite({
   action?: PetAction;
   greeting?: number;
   eventKey?: string | number | undefined;
+  continuityKey?: string | undefined;
   direction?: number;
   onError?(): void;
   onLoad?(): void;
 }) {
   const definition = item.definition!;
   const area = useRef<HTMLSpanElement>(null);
-  const [pose, setPose] = useState({ frame: definition.posterFrame, atlas: definition.atlas });
+  const playback = useRef<Playback | null>(continuityKey ? restorePlayback(continuityKey) : null);
+  const clock = () => (continuityKey ? Date.now() : performance.now());
+  const [pose, setPose] = useState(() => {
+    const state = playback.current;
+    if (state?.digest === item.contentDigest && state.action === action) {
+      return {
+        frame: petPoseAt(state.clip, clock() - state.started).frame,
+        atlas: state.clip.atlas ?? definition.atlas,
+      };
+    }
+    return { frame: definition.posterFrame, atlas: definition.atlas };
+  });
   const [look, setLook] = useState<number>();
   const [visible, setVisible] = useState(false);
   const [reduced, setReduced] = useState(
@@ -124,18 +173,7 @@ export function PetSprite({
       document.removeEventListener('visibilitychange', visibilityChanged);
     };
   }, []);
-  const [clicked, setClicked] = useState(0);
-  const playback = useRef<{
-    digest: string;
-    choices: PetMotionChoices;
-    action: PetAction;
-    eventKey: typeof eventKey;
-    clip: PetSequence;
-    started: number;
-    urgent: number;
-    greeting: number;
-    greetClip: PetSequence;
-  } | null>(null);
+  const [clicked, setClicked] = useState(() => playback.current?.greeting ?? 0);
   const requested = Math.max(clicked, greeting);
   const gaze = direction ?? look;
   const gazeFrame =
@@ -144,7 +182,7 @@ export function PetSprite({
       ? definition.lookDirections?.[gaze]
       : undefined;
   useEffect(() => {
-    const now = performance.now();
+    const now = clock();
     let state = playback.current;
     if (!state || state.digest !== item.contentDigest) {
       const choices = new PetMotionChoices();
@@ -170,6 +208,15 @@ export function PetSprite({
       state.greeting = requested;
       state.greetClip = state.choices.choose(definition, 'greet', now);
     }
+    if (continuityKey) {
+      continuousPlayback.set(continuityKey, state);
+      try {
+        const { choices: _, ...saved } = state;
+        localStorage.setItem(continuityKey, JSON.stringify(saved));
+      } catch {
+        /* Keep in-memory playback if storage is unavailable. */
+      }
+    }
     const active = state;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const greetEnds = requested + active.greetClip.durationsMs.reduce((sum, ms) => sum + ms, 0);
@@ -188,7 +235,7 @@ export function PetSprite({
         return;
       }
       if (!visible || document.hidden) return;
-      const now = performance.now();
+      const now = clock();
       const waving = requested > active.urgent && now < greetEnds;
       if (!waving && gazeFrame !== undefined) {
         show(gazeFrame, definition.atlas);
@@ -202,12 +249,22 @@ export function PetSprite({
     };
     update();
     return () => clearTimeout(timer);
-  }, [definition, item.contentDigest, action, eventKey, requested, gazeFrame, reduced, visible]);
+  }, [
+    definition,
+    item.contentDigest,
+    action,
+    eventKey,
+    requested,
+    gazeFrame,
+    reduced,
+    visible,
+    continuityKey,
+  ]);
   return (
     <span
       ref={area}
       className="pet-sprite"
-      onClick={() => setClicked(performance.now())}
+      onClick={() => setClicked(clock())}
       onPointerMove={(event) => {
         if (!definition.lookDirections || reduced) return;
         const rect = event.currentTarget.getBoundingClientRect();

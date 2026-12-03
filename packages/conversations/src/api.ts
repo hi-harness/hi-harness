@@ -185,6 +185,12 @@ export interface ConversationService {
     conversationId: string,
     query: { afterSeq?: number; limit: number },
   ): Promise<Page<MessageView>>;
+  /** Original human input and human additions accepted into this managed run. */
+  humanInputsForRun(
+    context: RequestContext,
+    conversationId: string,
+    runId: string,
+  ): Promise<MessageView[]>;
   /** A message window or a selected local message includes its related turns and recorded runs. */
   snapshot(
     context: RequestContext,

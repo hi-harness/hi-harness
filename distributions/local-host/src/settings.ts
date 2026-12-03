@@ -177,6 +177,7 @@ export async function prepareDesktop(
     codexPath: '',
     isolatedCodexHome: true,
     firstRunSetupPending: true,
+    reuseLocalCodexLogin: true,
     decision: defaults,
   };
   await writeJson(join(directory, 'desktop-settings.json'), initialSettings);

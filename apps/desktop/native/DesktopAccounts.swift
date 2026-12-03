@@ -124,7 +124,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
 
     func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> Any {
         let (data, _) = try await requestData(path, post: post, body: body, credential: credential, anonymous: anonymous)
-        return try JSONSerialization.jsonObject(with: data)
+        return try JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])
     }
 
     func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> (Data, HTTPURLResponse) {

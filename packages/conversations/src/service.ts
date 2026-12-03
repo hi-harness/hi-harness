@@ -167,6 +167,27 @@ const textInput = (value: string, max: number) => {
     throw new ApplicationError('invalid_request', 'Text is empty or too long');
 };
 
+async function humanInputsForTurn(
+  state: ConversationRows,
+  work: Work,
+  trigger: MessageView,
+  runId: string,
+) {
+  const human = (m: MessageView) => m.role === 'user' && !m.origin;
+  const steering = await state.messages({
+    conversationId: work.view.conversationId,
+    steeringRunId: runId,
+  });
+  return [trigger, ...steering.filter((m) => m.messageId !== trigger.messageId)]
+    .filter(
+      (m) =>
+        human(m) &&
+        ((m.messageId === trigger.messageId && (!work.trigger || work.trigger.kind === 'human')) ||
+          (m.steering?.runId === runId && m.steering.receipt.status === 'accepted')),
+    )
+    .sort((a, b) => a.seq - b.seq);
+}
+
 export function createConversationService(deps: ConversationDependencies): ConversationService {
   const contexts = new Map<string, RequestContext>();
   const lanes = new Map<string, Promise<void>>();
@@ -544,7 +565,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           role: 'system',
           origin: 'platform',
           sourceRef,
-          text: '系统暂停后，上一次执行已中断。请继续完成上一条用户请求。先核实已完成的步骤和工具操作，只执行剩余工作。',
+          text: 'The system pause interrupted the previous run. Resume the last user request. Verify completed steps and tool outcomes first, then do only the remaining work.',
           displayText: '',
         });
         await enqueue(
@@ -553,7 +574,11 @@ export function createConversationService(deps: ConversationDependencies): Conve
           {
             conversationId: conversation.conversationId,
             clientMessageId: sourceRef,
-            trigger: { kind: 'platform', sourceId: 'hh.wake-continue', summary: '中断后自动继续' },
+            trigger: {
+              kind: 'platform',
+              sourceId: 'hh.wake-continue',
+              summary: 'Resume interrupted work',
+            },
           },
           message,
         );
@@ -626,20 +651,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         }
       if (result.state !== 'succeeded' || work.cancelRequested || !work.requestRef) return;
       if (work.background || conversation.purpose === 'history' || trigger.replyToRunId) return;
-      const human = (m: MessageView) => m.role === 'user' && !m.origin;
-      const steering = await state.messages({
-        conversationId: conversation.conversationId,
-        steeringRunId: result.runId,
-      });
-      const humanMessages = [trigger, ...steering.filter((m) => m.messageId !== trigger.messageId)]
-        .filter(
-          (m) =>
-            human(m) &&
-            ((m.messageId === trigger.messageId &&
-              (!work.trigger || work.trigger.kind === 'human')) ||
-              (m.steering?.runId === result.runId && m.steering.receipt.status === 'accepted')),
-        )
-        .sort((a, b) => a.seq - b.seq);
+      const humanMessages = await humanInputsForTurn(state, work, trigger, result.runId);
       if (!humanMessages.length || spoken) return;
       const request = await getWorkRequest(state.tx, work.view.turnId, work.requestRef);
       if (!request.context.runtime?.toolNames?.includes('request_output')) return;
@@ -656,11 +668,12 @@ export function createConversationService(deps: ConversationDependencies): Conve
           conversation.purpose === 'goal'
             ? 'conversation.goal-reply-reminder'
             : 'conversation.reply-reminder',
-        version: '1.1.0',
+        version: '1.2.0',
         variables: {
           user_messages: humanMessages.map((m) => m.text).join('\n\n'),
           result:
-            resultText(result) || '（上一轮没有最终正文；请结合原问题和已有上下文简短回应。）',
+            resultText(result) ||
+            '(The previous turn had no final text. Answer briefly using the original question and available context.)',
         },
       });
       const message = await append(state, {
@@ -678,7 +691,11 @@ export function createConversationService(deps: ConversationDependencies): Conve
         {
           conversationId: conversation.conversationId,
           clientMessageId: `reply:${result.runId}`,
-          trigger: { kind: 'platform', sourceId: 'hh.reply-reminder', summary: '补充用户回复' },
+          trigger: {
+            kind: 'platform',
+            sourceId: 'hh.reply-reminder',
+            summary: 'Recover the user reply',
+          },
         },
         message,
       );
@@ -2358,6 +2375,13 @@ export function createConversationService(deps: ConversationDependencies): Conve
     },
     attentionInput: (context, checkpoint) =>
       read(context, (state) => attentionInput(state, checkpoint)),
+    humanInputsForRun: (context, conversationId, runId) =>
+      read(context, async (state) => {
+        const work = (await state.work({ conversationId, runIds: [runId], limit: 1 }))[0];
+        if (!work || work.origin.principalId !== context.principalId) return [];
+        const trigger = await state.message(conversationId, work.view.messageId);
+        return trigger ? humanInputsForTurn(state, work, trigger, runId) : [];
+      }),
     snapshot: (context, conversationId, options) =>
       read(context, async (state) => {
         const limit = conversationId ? options?.messageLimit : undefined;

@@ -122,7 +122,7 @@ struct Receipt: Decodable { let eventId: String; let status: String }
 @MainActor private final class DeviceEnvironmentSnapshot {
     private let file: URL
     private let deadline = ContinuousClock.now + .seconds(3)
-    private var fields: [String: String] = [:]
+    private var fields: [String: String] = ["interfaceLanguage": DesktopLanguage.languageTag]
     private var remaining = 2
     private var finished = false
 

@@ -217,6 +217,12 @@ async function main(
       };
       process.on('message', (message: unknown) => {
         if (stopping || !message || typeof message !== 'object' || !('type' in message)) return;
+        if (message.type === 'hh.finishOnboarding') {
+          void embedding
+            ?.startInitialDownload({ activate: false })
+            .catch(() => log.warn('runtime.embedding_download_failed'));
+          return;
+        }
         if (message.type === 'hh.restart' || message.type === 'hh.applyEmbedding') {
           void restartWhenIdle(
             message.type === 'hh.applyEmbedding'
@@ -232,7 +238,7 @@ async function main(
     log.info('runtime_service.started', { url: service.url });
     if (config.runtimeConfigPath)
       void embedding
-        ?.startInitialDownload()
+        ?.startInitialDownload({ activate: false })
         .catch(() => log.warn('runtime.embedding_download_failed'));
   } catch (error) {
     monitoring?.close();

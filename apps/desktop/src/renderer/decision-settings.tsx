@@ -1,3 +1,4 @@
+import { OverlayPresence } from './overlay-presence.js';
 import { windowsHost } from './desktop-bridge.js';
 import { hasChatGptLogin } from './account-client.js';
 import { SetupModelCard } from './setup-model-card.js';
@@ -207,22 +208,24 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
           )}
         </dl>
       )}
-      {editing && saved && (
-        <DecisionSettingsEditor
-          saved={saved}
-          initialProvider={initialProvider}
-          providers={providers}
-          onClose={(reload) => {
-            setEditing(false);
-            if (reload) void refresh();
-          }}
-          onSaved={(value) => {
-            setSaved(value);
-            setEditing(false);
-            showToast(t('settings.decisionSettings.savedTheNextEventWill'));
-          }}
-        />
-      )}
+      <OverlayPresence>
+        {editing && saved && (
+          <DecisionSettingsEditor
+            saved={saved}
+            initialProvider={initialProvider}
+            providers={providers}
+            onClose={(reload) => {
+              setEditing(false);
+              if (reload) void refresh();
+            }}
+            onSaved={(value) => {
+              setSaved(value);
+              setEditing(false);
+              if (!onboarding) showToast(t('settings.decisionSettings.savedTheNextEventWill'));
+            }}
+          />
+        )}
+      </OverlayPresence>
       {toast}
     </section>
   );
@@ -251,6 +254,7 @@ function DecisionSettingsEditor({
   const [key, setKey] = useState('');
   const [editingKey, setEditingKey] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(false);
   const { showToast, toast } = useResultToast();
@@ -275,6 +279,8 @@ function DecisionSettingsEditor({
       setError(t('settings.decisionSettings.enterAnApiKey'));
       return;
     }
+    if (busy) return;
+    setTesting(test);
     setBusy(true);
     setError('');
     const input = {
@@ -310,6 +316,7 @@ function DecisionSettingsEditor({
           : failure(cause),
       );
     } finally {
+      setTesting(false);
       setBusy(false);
     }
   }
@@ -422,7 +429,11 @@ function DecisionSettingsEditor({
               if (event.currentTarget.form?.reportValidity()) void submit(true);
             }}
           >
-            {t('settings.decisionSettings.testConnection')}
+            {testing ? (
+              <LoadingLabel>{t('settings.decisionSettings.testing')}</LoadingLabel>
+            ) : (
+              t('settings.decisionSettings.testConnection')
+            )}
           </button>
           <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>
         </div>

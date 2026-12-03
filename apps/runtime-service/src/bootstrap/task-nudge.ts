@@ -403,25 +403,25 @@ export function createTaskNudge(deps: {
       const title =
         task.title.length <= titleExcerptLimit
           ? task.title
-          : `${task.title.slice(0, titleExcerptLimit)}…（完整标题见 tasks_get）`;
+          : `${task.title.slice(0, titleExcerptLimit)}… (full title in tasks_get)`;
       const longOverdue = taskTimeState(task, now(), timezone).longOverdue;
-      return `- [${task.taskId}] ${title}（${task.worker === 'human' ? '人类待办' : 'Agent 待办'}）${taskTimeText(task, timezone)}${longOverdue ? ' · 已逾期超过 7 天，确认是否归档' : ''}`;
+      return `- [${task.taskId}] ${title} (${task.worker === 'human' ? 'human' : 'Agent'})${taskTimeText(task, timezone)}${longOverdue ? ' · Overdue by more than 7 days; check whether to archive' : ''}`;
     });
     const remaining = new Set(
       candidates
         .filter((point) => state.points.has(point.id) && !shown.has(point.taskId))
         .map((point) => point.taskId),
     ).size;
-    if (remaining) lines.push(`…另有 ${remaining} 项，用 tasks_list 查看`);
+    if (remaining) lines.push(`… ${remaining} more. Use tasks_list for details.`);
     const text = (
       await prompts.render({
         id: 'conversation.task-due',
-        version: '1.6.2',
+        version: '1.7.0',
         variables: {
           tasks: lines.join('\n'),
           handoff: owner.startsWith('goal:')
-            ? '需要提醒用户时用 goals_notify 交主聊。'
-            : '需要提醒用户时直接在这里对用户说。',
+            ? 'When the user needs a reminder, notify Main with goals_notify.'
+            : 'When the user needs a reminder, deliver it here.',
         },
       })
     ).text;
@@ -452,7 +452,7 @@ export function createTaskNudge(deps: {
         text,
         wake: 'now',
         sourceRef: `task-nudge:${owner}`,
-        trigger: { kind: 'platform', sourceId: 'task-nudge', summary: '任务到期提醒' },
+        trigger: { kind: 'platform', sourceId: 'task-nudge', summary: 'Scheduled task check' },
       },
     };
     const nextBatchAt = now() + batchIntervalMs;

@@ -168,18 +168,18 @@ export async function compileConversationContext(
     },
   );
   const name = agent?.name ?? 'hi bot';
-  const workspace = agent?.workspace ?? '未配置';
+  const workspace = agent?.workspace ?? 'not configured';
   // The main chat carries hi bot's persona and user memory; Goal sessions use their own template.
   const main = input.conversation.purpose !== 'goal';
   const memory = async (file: 'agent' | 'user') =>
     (agent ? (await ensureMemory(agent, file)).slice(0, memoryMaxChars).trim() : '') ||
     '（未填写）';
   const userIdentitySection = input.userIdentity?.trim()
-    ? `#### 用户身份（宿主提供）\n\n${input.userIdentity.trim()}`
+    ? `#### Account identity supplied by the host\n\n${input.userIdentity.trim()}`
     : undefined;
   const promptRef = main
-    ? { id: 'conversation.main', version: '1.8.0' }
-    : { id: 'conversation.goal', version: '1.6.0' };
+    ? { id: 'conversation.main', version: '1.9.0' }
+    : { id: 'conversation.goal', version: '1.7.0' };
   const hostReminder = (sections: readonly (string | undefined)[]) => {
     // Reserved framing in source material is literal text, never another host envelope.
     const text = reminderLiteral(sections.filter(Boolean).join('\n\n'));
@@ -206,7 +206,7 @@ export async function compileConversationContext(
       ? observeAction('compile.active_goals', () =>
           createPromptService().render({
             id: 'conversation.active-goals',
-            version: '1.0.0',
+            version: '1.1.0',
             variables: {
               goals: activeGoalList.length
                 ? activeGoalList
@@ -214,10 +214,10 @@ export async function compileConversationContext(
                       const description = Array.from(
                         [goal.title, goal.description].join(' — ').replace(/\s+/g, ' '),
                       );
-                      return `- ${goal.goalId}：${description.slice(0, 200).join('')}${description.length > 200 ? '…（已截断）' : ''}`;
+                      return `- ${goal.goalId}: ${description.slice(0, 200).join('')}${description.length > 200 ? '… (truncated)' : ''}`;
                     })
                     .join('\n')
-                : '暂无 active 目标。',
+                : 'No active Goals.',
             },
           }),
         )
@@ -321,7 +321,7 @@ export async function compileConversationContext(
         ? observeAction('compile.event_material', () =>
             createPromptService().render({
               id: 'conversation.events',
-              version: '1.1.0',
+              version: '1.2.0',
               variables: {
                 events: main ? JSON.stringify(eventBatch) : goalEventMaterial(eventBatch),
               },
@@ -336,7 +336,7 @@ export async function compileConversationContext(
     const turn = await observeAction('compile.turn_prompt', () =>
       createPromptService().render({
         id: 'conversation.turn',
-        version: '1.1.0',
+        version: '1.2.0',
         variables: {
           history: reminderLiteral(history),
           message: [
@@ -391,6 +391,12 @@ export async function compileConversationContext(
           !defaultPersonaChanged
             ? memoryPaths['AGENT.md']
             : undefined;
+        const sectionLabels: Record<string, string> = {
+          用户身份: 'Account identity',
+          当前助手名称: 'Assistant name',
+          可用技能: 'Available skills',
+          待办: 'Tasks',
+        };
         const changes = Object.entries(contextSnapshot)
           .filter(
             ([key, value]) =>
@@ -402,7 +408,7 @@ export async function compileConversationContext(
               ? defaultPersonaChanged
               : key !== 'USER.md' && key !== 'Soul' && key !== scopedKey,
           )
-          .map(([key, value]) => `## ${key}\n\n${value || '（已清空）'}`);
+          .map(([key, value]) => `## ${sectionLabels[key] ?? key}\n\n${value || '(cleared)'}`);
         const changedFiles = Object.entries(contextSnapshot)
           .filter(
             ([key, value]) =>
@@ -443,11 +449,11 @@ export async function compileConversationContext(
         ? observeAction('compile.context_reminder', () =>
             createPromptService().render({
               id: 'conversation.context-updated',
-              version: '1.2.1',
+              version: '1.3.0',
               variables: {
                 reason: previous
-                  ? '以下内容相对上次已发送快照发生变化，仅列出变化部分。'
-                  : '缺少可靠的上下文差分基线，重新提供当前快照；不表示身份、助手名称或技能刚发生变化。',
+                  ? 'Only sections changed since the last snapshot are listed.'
+                  : 'The previous snapshot is unavailable. This is the current state.',
                 sections: changes.join('\n\n'),
               },
             }),
@@ -469,7 +475,7 @@ export async function compileConversationContext(
           await observeAction('compile.task_board', () =>
             createPromptService().render({
               id: 'conversation.task-board',
-              version: '1.5.2',
+              version: '1.6.0',
               variables: {
                 own_total: String(board.own.length),
                 own_limit: String(mainTaskOwnLimit),
@@ -478,15 +484,15 @@ export async function compileConversationContext(
                     0,
                     mainTaskOwnLimit,
                   );
-                  if (!shown.length) return '（无）';
+                  if (!shown.length) return '(none)';
                   const lines = shown.map(
                     ({ task }) =>
-                      `- [${task.taskId}] ${task.title}（${workerLabel(task.worker)}，revision=${task.revision}）${taskTimeText(task, timezone)}`,
+                      `- [${task.taskId}] ${task.title} (${workerLabel(task.worker)}, revision=${task.revision})${taskTimeText(task, timezone)}`,
                   );
                   const rest = board.own.length - shown.length;
                   return [
                     ...lines,
-                    ...(rest > 0 ? [`…另有 ${rest} 条，用 tasks_list 查看`] : []),
+                    ...(rest > 0 ? [`… ${rest} more. Use tasks_list for details.`] : []),
                   ].join('\n');
                 })(),
                 human_total: String(board.human.length),
@@ -494,22 +500,22 @@ export async function compileConversationContext(
                 human: (() => {
                   const ordered = [...board.human].sort(compareTasksForDisplay);
                   const shown = ordered.slice(0, humanTaskLimits.total);
-                  if (!shown.length) return '（无）';
+                  if (!shown.length) return '(none)';
                   const lines = shown.map((task) => `- ${task.title}`);
                   const rest = ordered.length - shown.length;
                   return [
                     ...lines,
-                    ...(rest > 0 ? [`…另有 ${rest} 条，用 tasks_list 查看`] : []),
+                    ...(rest > 0 ? [`… ${rest} more. Use tasks_list for details.`] : []),
                   ].join('\n');
                 })(),
                 goal_due: board.goalDue?.length
                   ? board.goalDue
                       .map(
                         (goal) =>
-                          `- Goal「${goal.title}」：${goal.human + goal.agent} 项临期（人类 ${goal.human} / Agent ${goal.agent}）`,
+                          `- Goal "${goal.title}": ${goal.human + goal.agent} approaching (${goal.human} human, ${goal.agent} Agent)`,
                       )
                       .join('\n')
-                  : '（无）',
+                  : '(none)',
               },
             }),
           )
@@ -547,7 +553,7 @@ export async function compileConversationContext(
           const userSection = main
             ? userParts
             : userParts
-              ? `### 你对用户的了解\n\n${userParts}\n\n`
+              ? `### User profile\n\n${userParts}\n\n`
               : '';
           const prompt = await observeAction('render_conversation_prompt', () =>
             createPromptService().render({
@@ -609,9 +615,9 @@ export async function compileConversationContext(
       return (
         await createPromptService().render({
           id: 'conversation.goal-report',
-          version: '1.2.0',
+          version: '1.3.0',
           variables: {
-            source: `[Goal Session${title ? `「${title}」` : ''} · Goal ID: ${goalId || '未知'}]`,
+            source: `[Goal Session${title ? `「${title}」` : ''} · Goal ID: ${goalId || 'unknown'}]`,
             report: message.text,
           },
         })
@@ -632,34 +638,35 @@ export async function compileConversationContext(
     let sender: string;
     switch (sourceKind) {
       case 'human':
-        sender = '用户本人';
+        sender = 'User';
         break;
       case 'event':
         sender = main
-          ? `事件中心 · 批次 ID: ${arrivingSource?.kind === 'event' ? arrivingSource.sourceId : parts[1] || '未提供'}`
-          : '事件中心';
+          ? `Event center · Batch ID: ${arrivingSource?.kind === 'event' ? arrivingSource.sourceId : parts[1] || 'unavailable'}`
+          : 'Event center';
         break;
       case 'session': {
         const title = parts[0] === 'goal' ? sourceGoalNames.get(parts[1]!) : undefined;
         if (parts[0] === 'goal')
-          sender = `Goal Session${title ? `「${title}」` : ''} · Goal ID: ${parts[1] || '未提供'} · 会话 ID: ${sourceConversationId || '未提供'}`;
+          sender = `Goal Session${title ? `「${title}」` : ''} · Goal ID: ${parts[1] || 'unavailable'} · Conversation ID: ${sourceConversationId || 'unavailable'}`;
         else if (
           input.goalContext &&
           sourceConversationId === input.goalContext.goal.homeConversationId
         )
-          sender = `Main Session · 会话 ID: ${sourceConversationId}`;
-        else sender = `其他会话（类型未核验） · 会话 ID: ${sourceConversationId || '未提供'}`;
+          sender = `Main Session · Conversation ID: ${sourceConversationId}`;
+        else
+          sender = `Other session (type unverified) · Conversation ID: ${sourceConversationId || 'unavailable'}`;
         break;
       }
       default:
         sender =
           parts[0] === 'user-goal-edit'
-            ? '用户在目标页面直接操作（hi harness 状态通知）'
-            : 'hi harness 系统后台输入（非用户本人）';
+            ? 'User action on the Goal page (host state notification)'
+            : 'hi harness background input';
     }
     const recipient = input.goalContext
-      ? `Goal Session「${input.goalContext.goal.title}」 · Goal ID: ${input.goalContext.goal.goalId} · 会话 ID: ${input.conversation.conversationId}`
-      : `${input.conversation.purpose === 'goal' ? 'Goal Session' : 'Main Session'} · 会话 ID: ${input.conversation.conversationId}`;
+      ? `Goal Session「${input.goalContext.goal.title}」 · Goal ID: ${input.goalContext.goal.goalId} · Conversation ID: ${input.conversation.conversationId}`
+      : `${input.conversation.purpose === 'goal' ? 'Goal Session' : 'Main Session'} · Conversation ID: ${input.conversation.conversationId}`;
     const [{ goalPrompt, progressReminder, goalContinuation }, inputLabel, incoming, queuedPrompt] =
       await Promise.all([
         goalState,
@@ -667,22 +674,25 @@ export async function compileConversationContext(
           ? observeAction('compile.input_label', () =>
               createPromptService().render({
                 id: 'conversation.steer',
-                version: '1.3.0',
+                version: '1.4.0',
                 variables: {
-                  run_label: source === 'human' ? '本轮：用户本人直接发起' : '本轮：非用户发起',
+                  run_label:
+                    source === 'human'
+                      ? 'Turn initiated directly by the user'
+                      : 'Turn not initiated by the user',
                   message_type:
                     sourceKind === 'human'
-                      ? '用户补充'
+                      ? 'User follow-up'
                       : sourceKind === 'event'
-                        ? '事件补充'
+                        ? 'Event update'
                         : sourceKind === 'session'
-                          ? '会话执行要求追加'
-                          : '后台补充',
+                          ? 'Additional request from a session'
+                          : 'Background update',
                   sender,
                   recipient,
                   notice:
                     input.steeringNoticeSent !== true
-                      ? '本条是当前 Run 的追加输入，请结合前文处理。'
+                      ? 'Handle this addition within the current run.'
                       : '',
                 },
               }),
@@ -692,7 +702,10 @@ export async function compileConversationContext(
                 id: 'conversation.input-message',
                 version: '1.2.0',
                 variables: {
-                  trigger_label: source === 'human' ? '本轮：用户本人直接发起' : '本轮：非用户发起',
+                  trigger_label:
+                    source === 'human'
+                      ? 'Turn initiated directly by the user'
+                      : 'Turn not initiated by the user',
                 },
               }),
             ),
@@ -708,17 +721,17 @@ export async function compileConversationContext(
                 async () =>
                   createPromptService().render({
                     id: 'conversation.queued-events',
-                    version: '1.3.0',
+                    version: '1.4.0',
                     variables: {
                       events: (
                         await Promise.all(
                           queued.map(
                             async (m) =>
-                              `[非用户消息]\n${
+                              `[Non-user message]\n${
                                 m.sourceRef?.startsWith('goal:')
                                   ? await goalReport(m)
                                   : m.sourceRef?.startsWith('session:')
-                                    ? `[主聊已处理] ${m.text}`
+                                    ? `[Handled by Main] ${m.text}`
                                     : await noticeText(m)
                               }`,
                           ),
@@ -733,18 +746,18 @@ export async function compileConversationContext(
     const messageReminder = [
       inputLabel.text.trim(),
       pendingHuman.length
-        ? `另附用户本人消息 ${pendingHuman.length} 条，正文在提醒之后。`
+        ? `${pendingHuman.length} additional user message(s) follow this reminder.`
         : undefined,
       incoming !== undefined
-        ? `${input.trigger.steering ? '追加内容：\n' : ''}${incoming}`
+        ? `${input.trigger.steering ? 'Additional input:\n' : ''}${incoming}`
         : undefined,
     ]
       .filter(Boolean)
       .join('\n\n');
-    const pendingHumanInputs = pendingHuman.map((m) => `用户消息：\n${m.text}`);
+    const pendingHumanInputs = pendingHuman.map((m) => `User message:\n${m.text}`);
     const message =
       sourceKind === 'human'
-        ? `${input.trigger.steering ? '追加内容：\n' : ''}${input.trigger.text}`
+        ? `${input.trigger.steering ? 'Additional input:\n' : ''}${input.trigger.text}`
         : '';
     return {
       goalPrompt,
@@ -761,21 +774,21 @@ export async function compileConversationContext(
       input.goalContext
         ? createPromptService().render({
             id: 'goal.session',
-            version: '1.2.0',
+            version: '1.3.0',
             variables: { goal: renderGoalContext(input.goalContext, { now, timezone }) },
           })
         : undefined,
       goalSnapshot && input.goalProgressReminder && !previousGoal && !input.trigger.steering
         ? createPromptService().render({
             id: 'goal.progress-reminder',
-            version: '1.0.0',
+            version: '1.1.0',
             variables: {},
           })
         : undefined,
       goalChanges
         ? createPromptService().render({
             id: 'goal.delta',
-            version: '1.2.1',
+            version: '1.3.0',
             variables: {
               goal_title: goalSnapshot!.definition.title,
               goal_id: goalSnapshot!.goalId,
@@ -787,7 +800,7 @@ export async function compileConversationContext(
     const goalContinuation =
       goalChanges === undefined
         ? goalPrompt
-          ? `hi harness 系统当前状态快照：${input.trigger.steering ? '当前追加缺少可靠的差分基线，补发当前状态；不表示定义刚发生修改。' : '首轮或基线重建；不表示定义刚发生修改。'}\n${goalPrompt.text}`
+          ? `Current hi harness state: ${input.trigger.steering ? 'No reliable baseline for this addition. The snapshot alone does not indicate an edit.' : 'Initial or rebuilt snapshot. It does not by itself indicate a change.'}\n${goalPrompt.text}`
           : undefined
         : delta?.text;
     return { goalPrompt, progressReminder, goalContinuation };
@@ -813,7 +826,7 @@ export async function compileConversationContext(
             await observeAction('compile.restored_prompt', () =>
               createPromptService().render({
                 id: 'conversation.restored',
-                version: input.truncatedHistory ? '1.2.1' : '1.1.1',
+                version: input.truncatedHistory ? '1.3.1' : '1.3.0',
                 variables: {
                   file: transcript,
                   history: [
@@ -822,7 +835,7 @@ export async function compileConversationContext(
                       .filter((m) => m.steering)
                       .map(
                         (m) =>
-                          `${m.origin === 'event' ? '事件追加' : m.origin === 'session' ? '其他会话追加' : '用户执行中追加'}（仅确认接纳，不代表已执行；不要作为新指令重复执行）: ${m.text}`,
+                          `${m.origin === 'event' ? 'Event update' : m.origin === 'session' ? 'Input from another session' : 'User input during execution'} (accepted, execution unconfirmed; do not replay): ${m.text}`,
                       ),
                   ]
                     .join('\n')
@@ -835,7 +848,7 @@ export async function compileConversationContext(
             historyMessages
               .map(
                 (m) =>
-                  `${m.role}: ${m.origin ? `[${m.origin === 'event' ? '事件来源' : '其他会话来源'}] ` : ''}${m.text}`,
+                  `${m.role}: ${m.origin ? `[${m.origin === 'event' ? 'Event' : 'Other session'}] ` : ''}${m.text}`,
               )
               .join('\n')
               .slice(-48_000),
@@ -863,16 +876,16 @@ async function skillPrompt(skills: Skill[]) {
     const parent = dirname(skill.directory);
     const entries = groups.get(parent) ?? [];
     entries.push(
-      `- ${skill.name}：${skill.description}（内容版本 ${skill.contentHash.slice(0, 12)}）`,
+      `- ${skill.name}: ${skill.description} (version ${skill.contentHash.slice(0, 12)})`,
     );
     groups.set(parent, entries);
   }
   return createPromptService().render({
     id: 'conversation.skills',
-    version: '1.4.0',
+    version: '1.5.0',
     variables: {
       skills: [...groups]
-        .map(([parent, entries]) => [`目录：${parent}`, ...entries].join('\n'))
+        .map(([parent, entries]) => [`Directory: ${parent}`, ...entries].join('\n'))
         .join('\n\n'),
     },
   });

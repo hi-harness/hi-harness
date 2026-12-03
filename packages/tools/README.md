@@ -1,5 +1,7 @@
 # @hh/tools
 
+`set_communication_language` records or clears the user's explicitly requested lasting language. Supply the language (null clears it) and the user's verbatim instruction from the current run. Main, Goal, and HH-managed Codex/Pi sidechats can submit the change through the host. One-off translations, inferred habits, UI settings, and forwarded reports do not authorize a write.
+
 定义 Goal / Task / 进展及协调工具，并提供可执行入口 `createGoalToolService(storage, options)`。默认注册 11 个存储工具；装配 advance、notify 后增加 `goals_advance({goalId,instruction})` 和 `goals_notify({summary})`。入参以 `goalToolInputs`（Zod）为唯一定义，`goalToolDefinitions` 的 JSON Schema 由它生成。工具名只用字母、数字和下划线，满足模型 API 与 Harness SDK 的命名限制。
 
 goals_create/list/get/edit 管目标；tasks_create/list/get/edit/delete 管待办；goals_publish_progress/list_progress 管发布给用户的汇报。Goal 状态经 goals_edit 的 state 修改。数组修改一次仅允许 append、replace、remove 之一，序号从 1 开始并绑定 expectedRevision。

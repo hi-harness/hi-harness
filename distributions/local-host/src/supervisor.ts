@@ -122,6 +122,8 @@ export async function superviseRuntime(options: {
           if (target.pid && target.exitCode === null && target.signalCode === null)
             killGroup(target.pid);
         }, shutdownMs);
+      } else if (value?.kind === 'finish_onboarding' && target?.connected) {
+        target.send({ type: 'hh.finishOnboarding' }, () => {});
       } else if (value?.kind === 'apply_codex_account' && target?.connected) {
         target.send({ type: 'hh.restart' }, () => {});
       } else if (value?.kind === 'apply_embedding_settings' && target?.connected) {
