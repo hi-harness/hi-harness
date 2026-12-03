@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DecisionProviderError } from '@hh/contracts';
-import { compileMemoryInjection } from '../dist/bootstrap/memory-context.js';
-import * as recallDecision from '../dist/bootstrap/memory-recall-decision.js';
+import { compileMemoryInjection } from '../dist/bootstrap/memory/memory-context.js';
+import * as recallDecision from '../dist/bootstrap/memory/memory-recall-decision.js';
 const context = {
   scope: { tenantId: 'test', accountId: 'a', agentId: 'a' },
   principalId: 'a',

@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import type { AccountView, PetCatalogItem } from '@hh/contracts';
-import { AccountAvatar } from '../renderer/account-avatar.js';
-import { LoadingSpinner } from '../renderer/loading.js';
-import { desktopLanguage } from '../renderer/locale.js';
-import { PetFrame } from '../renderer/pet-sprite.js';
-import { petText } from '../renderer/pet-text.js';
-import { defaultMainChatColor, mainChatColorStyle } from '../renderer/main-chat-appearance.js';
+import { AccountAvatar } from '../renderer/pages/accounts/account-avatar.js';
+import { LoadingSpinner } from '../renderer/ui/loading.js';
+import { desktopLanguage } from '../renderer/i18n/locale.js';
+import { PetFrame } from '../renderer/pages/pets/pet-sprite.js';
+import { petText } from '../renderer/pages/pets/pet-text.js';
+import {
+  defaultMainChatColor,
+  mainChatColorStyle,
+} from '../renderer/pages/settings/main-chat-appearance.js';
 import './style-workbench-avatar.css';
 
 declare const __HH_DEFAULT_PET__: PetCatalogItem;
@@ -465,7 +468,10 @@ export function AvatarSamples() {
         </dl>
         <details className="wb-avatar-sources">
           <summary>{text.sources}</summary>
-          <code>src/renderer/account-avatar.tsx · pet-avatar.tsx · pet-sprite.tsx</code>
+          <code>
+            pages/accounts/account-avatar.tsx · pages/pets/pet-avatar.tsx ·
+            pages/pets/pet-sprite.tsx
+          </code>
           <code>plugins/pets/xiaohai/pet.json · {definition.atlas}</code>
           <code>
             styles.css · pets.css · ui-refinement.css · chat-layout.css · assistant-presentation.css

@@ -154,7 +154,7 @@ Apple Silicon DMG 随包提供 Node 与 Runtime Service。首次启动和更新�
 
 安装版将 Runtime 的标准输出和标准错误合并写入 `runtime.log`。单份最多 100 MiB，含当前文件保留最近 20 份。首次打开超过上限的旧日志时，仅保留末尾 100 MiB。问题反馈会按选定时段读取保留的归档和当前日志。
 
-安装版由独立监护进程管理 Runtime 的进程组：父窗口消失和正常退出使用同一有序关闭协议，超过 10 秒回收仍未结束的自有进程。重新启动只对数据库所有权占用进行有限等待；其他错误保留失败。启动失败后，如果窗口和 Runtime 都未启动，诊断记录完成后选择「退出」会立即结束 hi harness。macOS 上，`tests/packaged-runtime.platform.test.mjs` 用当前构建验证首次设置、配置后的冷启动和再次启动。每次启动都通过认证接口读取数据，再关闭父管道并检查退出码。设置 `HH_TEST_DESKTOP_APP` 可用首次设置用例验证指定的发行包。
+安装版由独立监护进程管理 Runtime 的进程组：父窗口消失和正常退出使用同一有序关闭协议，超过 10 秒回收仍未结束的自有进程。重新启动只对数据库所有权占用进行有限等待；其他错误保留失败。启动失败后，如果窗口和 Runtime 都未启动，诊断记录完成后选择「退出」会立即结束 hi harness。macOS 上，`tests/runtime/packaged-runtime.platform.test.mjs` 用当前构建验证首次设置、配置后的冷启动和再次启动。每次启动都通过认证接口读取数据，再关闭父管道并检查退出码。设置 `HH_TEST_DESKTOP_APP` 可用首次设置用例验证指定的发行包。
 
 已发起关闭后，Runtime 清理失败会记录失败阶段，桌面继续完成退出。其余服务仍按顺序关闭，包括释放数据库。
 
@@ -164,7 +164,7 @@ Apple Silicon DMG 随包提供 Node 与 Runtime Service。首次启动和更新�
 
 活动记录显示邮件主题或通知标题、正文、来源和时间；详情通过 Goal 查询将 goalSessionId 映射为目标名称。事件判断为 wait 时显示等待后续信息，do 的投递回执仅显示已安排；执行完成应在目标会话中核对。打开的活动详情随采集轮询更新。连接页以真实采集心跳判断运行状态，缺少通知读取权限时提供系统设置入口。Gmail 已连接时提供同步、暂停和撤销授权操作。
 
-已判断活动的列表和详情提供「原始请求」入口，显示最近一次判断发送的完整 HTTP 请求正文。分批判断时按顺序纵向展示所有批次，统一滚动；顶部“复制全部原始请求”一次复制本轮全部正文，多批正文之间附批次标题，单批保持原文。原文区域只做语法高亮、视觉折行和滚动；复制保留原始字符、字段顺序和转义。旧记录没有保存原文时显示空状态。`tests/decision-batching.integration.test.mjs` 验证两个 HTTP 批次的实际请求字节与存储记录一致。复制与窗口内展示另做界面验收。
+已判断活动的列表和详情提供「原始请求」入口，显示最近一次判断发送的完整 HTTP 请求正文。分批判断时按顺序纵向展示所有批次，统一滚动；顶部“复制全部原始请求”一次复制本轮全部正文，多批正文之间附批次标题，单批保持原文。原文区域只做语法高亮、视觉折行和滚动；复制保留原始字符、字段顺序和转义。旧记录没有保存原文时显示空状态。`tests/events/decision-batching.integration.test.mjs` 验证两个 HTTP 批次的实际请求字节与存储记录一致。复制与窗口内展示另做界面验收。
 
 旧版交付回执无法确认的活动显示“之前的处理结果需要核对”，保留原判断结果并禁用重新安排，不能通过界面重新执行未知结果的操作。
 
@@ -280,7 +280,7 @@ Pi 模型导入成功后立即刷新目录。目录读取失败时，Pi 详情�
 
 ## 选择器
 
-桌面前端的下拉选择统一使用 `src/renderer/ui-select.tsx` 导出的 `UiSelect`。业务页面不得直接编写原生 `<select>`、`<option>` 或各自封装 Radix Select。设置表单使用默认样式。
+桌面前端的下拉选择统一使用 `src/renderer/ui/ui-select.tsx` 导出的 `UiSelect`。业务页面不得直接编写原生 `<select>`、`<option>` 或各自封装 Radix Select。设置表单使用默认样式。
 
 传入可访问的字段名称、当前值和选项列表。空字符串表示尚未选择，选项值必须非空，使用 `placeholder` 提示空状态。加载或提交期间用 `disabled` 锁定对应字段，单个不可用选项在 `options` 中标记。提交表单需要选择时传入 `required`，业务校验仍由调用页面负责。在弹窗中使用同一组件，菜单会挂载到所属弹窗内。
 
@@ -296,7 +296,7 @@ Pi 模型导入成功后立即刷新目录。目录读取失败时，Pi 详情�
 
 安装版从独立进程采集并暂存崩溃和持续性能异常，原服务可用且当前账号匹配时交给 Runtime。外部交付由发行在服务端注册，公共发行默认关闭。
 
-明确退出时，桌宠关闭即停止接收身份更新、清空内存中的提醒与工作状态，并撤销当前应用的待发和已投递系统通知。退出前已发起的异步刷新不得再排入结果提醒，旧通知点击也不得重新打开窗口；不把退出记作已读，不清理服务端业务记录。普通检查不启动可见的 fixture 桌宠；真实桌面气泡验收需显式执行 `HH_NATIVE_COMPANION_UI=1 node --import ./scripts/dev/distribution.mjs --test --test-name-pattern="native companion only" tests/desktop-companion-bubble.native.test.mjs`，它会显示独立测试应用，结束后关闭。无窗口退出回归见 tests/companion-shutdown.platform.test.mjs。
+明确退出时，桌宠关闭即停止接收身份更新、清空内存中的提醒与工作状态，并撤销当前应用的待发和已投递系统通知。退出前已发起的异步刷新不得再排入结果提醒，旧通知点击也不得重新打开窗口；不把退出记作已读，不清理服务端业务记录。普通检查不启动可见的 fixture 桌宠；真实桌面气泡验收需显式执行 `HH_NATIVE_COMPANION_UI=1 node --import ./scripts/dev/distribution.mjs --test --test-name-pattern="native companion only" tests/desktop/desktop-companion-bubble.native.test.mjs`，它会显示独立测试应用，结束后关闭。无窗口退出回归见 tests/desktop/companion-shutdown.platform.test.mjs。
 
 设置 → 宠物 支持 ZIP 和宠物文件夹预检、动作预览、确认导入/更新、删除用户导入宠物和导出；没有创建入口。导入和导出使用 ZIP 字节，动作在可见帧变化时更新。桌面提供 25%–500% 浮窗大小滑杆（默认 100%）并在本机保留，头像和伙伴面板布局不随之缩放。
 
@@ -364,7 +364,7 @@ PA 模型列表由选定执行器的原生目录和显式支持的扩展组成�
 
 PNG、JPEG、GIF、WebP 在气泡中展示，GIF 保留原始动画，粘贴时优先读取剪贴板原始 GIF；助手消息中的本地绝对图片路径在后台读取，支持工作区外的图片。外部网址不自动加载。点击图片打开独立 macOS 窗口，支持缩放按钮、100%、适应窗口、触控板捏合／滚动及 Esc 关闭；切换身份或退出关闭所有预览。聊天与图片预览去除 WebKit 默认 Reload 菜单项，保留文本编辑及消息自定义右键菜单。完成的消息支持右键引用／复制，图片右键可复制图片、添加到聊天或预览。独立图片预览窗口右键提供「复制图片」。复制 GIF 同时提供原始 GIF 和静态 TIFF 给剪贴板，接收应用是否保留动画取决于其支持。
 
-验收：`tests/native-attachments.platform.test.mjs` 检查原始 GIF 字节、文件大小及读写路径隔离；Markdown 回归覆盖含特殊字符的附件路径、普通用户文字与外部图片限制。原生完整流程使用 `scripts/dev/chat-attachments-native-acceptance.mjs`，需先构建 `.runtime/chat-images/HHImages.app`。该脚本使用本地账号、独立 SQLite／端口／workspace 和受控文件读取执行器，自动化通过不能代替真实模型读取或真实触控板捏合验收。
+验收：`tests/desktop/native-attachments.platform.test.mjs` 检查原始 GIF 字节、文件大小及读写路径隔离；Markdown 回归覆盖含特殊字符的附件路径、普通用户文字与外部图片限制。原生完整流程使用 `scripts/dev/chat-attachments-native-acceptance.mjs`，需先构建 `.runtime/chat-images/HHImages.app`。该脚本使用本地账号、独立 SQLite／端口／workspace 和受控文件读取执行器，自动化通过不能代替真实模型读取或真实触控板捏合验收。
 
 2026-11-11 附件原生验收：独立本地账号完成系统文件选择器添加 GIF、发送、受控执行器读取并回显图片、重启 App 恢复历史、图片右键复制及 PNG 粘贴。新版预览验证了居中缩放、滚动平移、拖动和 Esc；用户实际确认触控板捏合与双指移动正常。原始 GIF 剪贴板优先路径随后完成原生回归：复制 → 粘贴仍为 GIF → 纯图片发送 → 受控回显 → 预览两帧交替，落盘字节与原图一致；预览操作提示已确认移除，Esc 返回主聊。
 
@@ -506,7 +506,7 @@ Windows 飞书连接器通过系统浏览器打开飞书的应用配置页或设
 
 Windows 和 macOS 共用 Runtime 中的钉钉 DWS 登录、账号管理和采集逻辑。Windows 首次连接时会复用可用的 DWS CLI 1.0.68 或更新版本，或下载并校验官方归档，安装到钉钉连接器目录后继续浏览器授权。macOS 首次连接所需的下载由原生宿主处理。
 
-Windows 原生回归在 x64 Visual Studio 开发者终端运行。完成上述仓库构建后，执行 `dotnet build apps/desktop/native-windows/HH.Desktop.Windows -c Release`，再执行 `node --test tests/windows-runtime.platform.test.mjs`，覆盖首次创建及重开工作区、worker 进程回收和 DPAPI。
+Windows 原生回归在 x64 Visual Studio 开发者终端运行。完成上述仓库构建后，执行 `dotnet build apps/desktop/native-windows/HH.Desktop.Windows -c Release`，再执行 `node --test tests/desktop/windows-runtime.platform.test.mjs`，覆盖首次创建及重开工作区、worker 进程回收和 DPAPI。
 
 默认从本工作区的发行入口启动专用 Node worker。每个工作区在公版的 `%LOCALAPPDATA%/hiharness-Development/workspaces` 或员工版的 `%LOCALAPPDATA%/HH-Development/workspaces` 下有独立的账号、数据库及资源目录。启动器取得本次 nonce 对应的就绪记录，以其凭据验证回环 Gateway 后再打开本机 4318 端口的开发页面。桌面宿主用 Job Object 监护 worker 及子进程。关闭主窗可从托盘唤回；从托盘退出时先关闭生命管道，让 worker 最多用 10 秒收尾，再回收本代进程。Codex 或本地记忆模型激活时，启动器重启 worker 并保留窗口。worker 意外退出时关闭开发会话。
 

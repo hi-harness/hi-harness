@@ -135,7 +135,7 @@ for (const { directory, manifest } of workspaces) {
         const argument = node.arguments[0];
         const dynamicPluginBoundary =
           filename === path.resolve(root, 'packages/plugin-sdk/src/loader.ts') ||
-          filename === path.resolve(root, 'apps/desktop/src/renderer/plugin-ui.tsx');
+          filename === path.resolve(root, 'apps/desktop/src/renderer/pages/plugins/plugin-ui.tsx');
         if (dynamicPluginBoundary && argument && !ts.isStringLiteral(argument)) return;
         // The desktop installs a checksum-verified runtime and hands Memory its local file URL.
         if (

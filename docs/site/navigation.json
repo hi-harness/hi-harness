@@ -12,6 +12,7 @@
     "developers/request.md",
     "developers/plugin.md",
     "developers/adapter.md",
+    "developers/file-layout.md",
     "developers/contribute.md"
   ],
   "Reference": ["reference/runtimes.md", "reference/config.md", "reference/sdk.md"],

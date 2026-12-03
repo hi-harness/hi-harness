@@ -78,7 +78,7 @@ product.startChat 的 contextText 选项可携带不显示在草稿中的补充�
 
 AccountModelProvider 是可信发行组合注入的账号模型接入端口：models 返回安全目录及可用性，forward 接收可信账号、实际 PA/业务会话/Run 和原生协议正文。具体 SSO、固定上游和字段映射属于实现包；宿主不识别厂商 ID。目录可见性和额度不等于正式推理成功，禁止用邮箱 Header 冒充登录身份。
 
-`createManagedPets` 将发行 Pet 目录与账号导入目录合并。ZIP 预检、摘要条件更新、删除和导出由此边界提供；tenant/account 隔离、原子文件更新经 @hh/fs。V1 导入包包含清单与单张 PNG，V2 支持清单声明的 PNG、静态 SVG 格图与 GIF 动画，不能覆盖内置 ID。账号导入的 ZIP 原样保存并受 20 MiB 上限约束，已有 Base64 文件可读取和更新。相关回归见[pet-package-lifecycle.integration.test.mjs](../../tests/pet-package-lifecycle.integration.test.mjs)。
+`createManagedPets` 将发行 Pet 目录与账号导入目录合并。ZIP 预检、摘要条件更新、删除和导出由此边界提供；tenant/account 隔离、原子文件更新经 @hh/fs。V1 导入包包含清单与单张 PNG，V2 支持清单声明的 PNG、静态 SVG 格图与 GIF 动画，不能覆盖内置 ID。账号导入的 ZIP 原样保存并受 20 MiB 上限约束，已有 Base64 文件可读取和更新。相关回归见[pet-package-lifecycle.integration.test.mjs](../../tests/plugins/pet-package-lifecycle.integration.test.mjs)。
 
 DesktopDecisionContribution 可声明 defaultEndpoint，供模型设置在选择服务时预填地址；仅为非秘密默认值。
 

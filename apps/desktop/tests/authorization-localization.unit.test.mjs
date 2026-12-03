@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { initializeLanguage } from '../dist/renderer/locale.js';
-import { referenceDisplayTitle } from '../dist/renderer/message-references.js';
+import { initializeLanguage } from '../dist/renderer/i18n/locale.js';
+import { referenceDisplayTitle } from '../dist/renderer/pages/chat/messages/message-references.js';
 
 test('authorization and reference labels follow the App language while source labels stay intact', async (context) => {
   const page = Object.assign(new EventTarget(), {
@@ -24,7 +24,7 @@ test('authorization and reference labels follow the App language while source la
     else Reflect.deleteProperty(globalThis, 'navigator');
   });
   const { authorizationChoiceText, connectionFailure } = await import(
-    '../dist/renderer/channel-authorization.js'
+    '../dist/renderer/pages/connections/channel-authorization.js'
   );
   const legacy = {
     status: 'choose',

@@ -16,7 +16,7 @@ observation 由复核模型评估用户关联（0–40）和后续决策或跟�
 
 未评分的 observation 从 PA 列表、召回和图谱移除。升级后按账号和 Agent 清理已投影的全文、向量及图谱索引，保留原始记忆、Wiki 和裁定记录。人工编辑清除原自动评分时也应用此规则。
 
-相关回归见[observation-admission.integration.test.mjs](../../tests/observation-admission.integration.test.mjs)。[旧版价值准入记录](../../evals/20261117-memory-value-gate.md)采用 1.5 规则。[先前评分样例](../../evals/20261117-memory-importance.md)采用1.4旧规则，只保留为历史证据，不代表当前门槛。新门槛从后续批次生效。读取旧记忆时用已保存的两项分数换算百分制，不写回旧记录。旧 Wiki 和裁定审计保留原始口径。已保存记忆保留原有分数。升级时未处理完的材料可能按新预算重新切分。
+相关回归见[observation-admission.integration.test.mjs](../../tests/execution/observation-admission.integration.test.mjs)。[旧版价值准入记录](../../evals/20261117-memory-value-gate.md)采用 1.5 规则。[先前评分样例](../../evals/20261117-memory-importance.md)采用1.4旧规则，只保留为历史证据，不代表当前门槛。新门槛从后续批次生效。读取旧记忆时用已保存的两项分数换算百分制，不写回旧记录。旧 Wiki 和裁定审计保留原始口径。已保存记忆保留原有分数。升级时未处理完的材料可能按新预算重新切分。
 
 跨会话归纳与本批抽取在同一次整理中完成。每个账号/Agent 保留最近最多 40 条、合计不超过 16,000 UTF-8 字节的原始用户消息（含来源元数据），超预算的单条跳过，不截断原话；助手、事件与平台消息不进入这个窗口。即使查询未生成长期记忆，成功处理后仍保留其原话供后续识别模式。窗口不进入普通记忆列表或召回，不代表完整历史。新能力从后续成功处理的批次开始积累窗口，不自动扫描旧数据或删除已有低价值记忆。
 

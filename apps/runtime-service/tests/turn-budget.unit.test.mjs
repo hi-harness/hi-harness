@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { transformConversationPrompt } from '../dist/bootstrap/conversation-prompts.js';
+import { transformConversationPrompt } from '../dist/bootstrap/conversations/conversation-prompts.js';
 
 const context = {
   scope: { tenantId: 't', accountId: 'a', agentId: 'g' },

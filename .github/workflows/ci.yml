@@ -38,4 +38,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm build:desktop
       - run: pnpm build:runtime
-      - run: node --test --test-name-pattern="Windows client bridge|installed Windows pipe" tests/windows-runtime.platform.test.mjs
+      - run: node --test --test-name-pattern="Windows client bridge|installed Windows pipe" tests/desktop/windows-runtime.platform.test.mjs

@@ -29,7 +29,7 @@ Conversations 的 ConversationExecutionPort 是此服务的持久桥接适配，
 
 `runHarnessInference(harness, input, onUsage)` 通过 Adapter 执行一次无宿主工具的独立推理，观察原生用量并返回原结果；Host 负责连接和资源释放。应用 bootstrap 将产品执行绑定交给 Runtime，将独立推理函数交给发行装配。原生结果未知仍保留未知，不重新派发。
 
-验收：重复提交一次派发、owner 与 ContextPack 一致、错误身份拒绝、取消与审批绑定原 Run、未知不误判或重跑；steer 贯通 Runtime Host / SDK，回执原样返回，其他 principal/scope、空指令、缺失/结束 Run 拒绝，干预不增加派发次数。相关回归见[steering-idempotency.integration.test.mjs](../../tests/steering-idempotency.integration.test.mjs)。
+验收：重复提交一次派发、owner 与 ContextPack 一致、错误身份拒绝、取消与审批绑定原 Run、未知不误判或重跑；steer 贯通 Runtime Host / SDK，回执原样返回，其他 principal/scope、空指令、缺失/结束 Run 拒绝，干预不增加派发次数。相关回归见[steering-idempotency.integration.test.mjs](../../tests/conversations/steering-idempotency.integration.test.mjs)。
 
 Run 与 ContextPack 必须同 scope；同幂等键不同冻结请求拒绝。工具/文本事件先持久写入 Conversation Run 记录，再推进执行账本终态，避免终态先到导致回复丢失。
 

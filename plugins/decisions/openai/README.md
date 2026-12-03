@@ -4,4 +4,4 @@
 
 每个问题使用原 ID 作为 name，返回结果严格校验类型、标签、重复、缺失及额外问题。拒答和非法返回进入既有 pending 流程。超过 400 个问题报告 input_too_large；空问题不发送请求。HTTP 请求原文通过宿主记录器保存，凭据仅进入请求头。
 
-相关回归见[decision-configuration.integration.test.mjs](../../../tests/decision-configuration.integration.test.mjs)。
+相关回归见[decision-configuration.integration.test.mjs](../../../tests/events/decision-configuration.integration.test.mjs)。

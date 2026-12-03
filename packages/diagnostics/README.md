@@ -12,7 +12,7 @@ ZIP 固定包含 runtime.log、decisions.jsonl、executions.jsonl、manifest.jso
 
 文件名为 `HH-diagnostics-账号-YYYYMMDD-HHmm_YYYYMMDD-HHmm.zip`。宿主通过 accountUsername 查询当前认证作用域的登录名，邮箱取 `@` 前缀，其他登录名保留账号；仅提供作用域的宿主使用 accountId。文件名中的账号移除路径等特殊字符并限制长度，时间沿用请求中明确的时区；桌面请求使用本机时区，manifest 仍保存标准化 UTC 时间。
 
-公开接口见 src/api.ts。相关回归见[diagnostic-export.integration.test.mjs](../../tests/diagnostic-export.integration.test.mjs)。
+公开接口见 src/api.ts。相关回归见[diagnostic-export.integration.test.mjs](../../tests/diagnostics/diagnostic-export.integration.test.mjs)。
 
 会话迁移后，诊断按消息创建时间和轮次更新时间读取对应记录。尚未迁移的账号仍从旧会话记录读取，ZIP 中的执行证据采用相同格式。
 
