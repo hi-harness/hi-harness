@@ -6,12 +6,17 @@ import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 import { identifyPrivateFile, prepareLocalDatabaseFile, preparePrivateFile } from '@hh/fs';
 import type { SqliteStorageHandle, SqliteStorageOptions } from '@hh/storage';
-import { MissingStorageDataError, type StorageOpenMode } from '@hh/storage/backend';
+import {
+  MissingStorageDataError,
+  type StorageOpenMode,
+  type StorageSynchronousTopology,
+  type StorageSynchronousWrites,
+} from '@hh/storage/backend';
 import {
   storageMigrationIdentityMatches,
   type StorageMigrationIdentity,
 } from '@hh/storage/migration';
-import { migrate } from './migrate.js';
+import { checkCurrentSqliteSchema, migrate } from './migrate.js';
 import { createGoalStore } from './goals.js';
 import { createTaskStore } from './tasks.js';
 import { createGoalProgressStore } from './goal-progress.js';
@@ -20,6 +25,7 @@ import { createAccountStore } from './accounts.js';
 import { assertAccountScope, assertDataScope } from '@hh/contracts';
 import type { StorageReplicationBackend } from '@hh/storage/replication';
 import { SqliteReplication } from './replication.js';
+import { stageSynchronousWrite } from './synchronous-writes.js';
 
 export interface SqliteStorageAdapterHandle extends SqliteStorageHandle {
   /** Bind a trusted SQLite adapter to this connection's queue. Do not nest queued calls. */
@@ -30,6 +36,7 @@ export interface SqliteStorageAdapterHandle extends SqliteStorageHandle {
     invalidateRecords?: boolean,
   ): Promise<T>;
   readonly replication: StorageReplicationBackend;
+  readonly synchronousWrites: StorageSynchronousWrites;
 }
 
 export async function openSqliteStorage(
@@ -94,6 +101,8 @@ export async function openSqliteStorage(
     let tail: Promise<unknown> = Promise.resolve();
     let closing: Promise<void> | undefined;
     const recordCache = createRecordCache();
+    let topology: StorageSynchronousTopology | null = null;
+    const pendingWrites = new Set<() => void>();
     // Async event transactions and Goal operations must never overlap on this connection.
     function enqueue<T>(operation: () => Promise<T>): Promise<T> {
       if (closed || !database.isOpen) return Promise.reject(new Error('storage_closed'));
@@ -104,7 +113,7 @@ export async function openSqliteStorage(
       return work;
     }
     function run<T>(operation: () => Promise<T>): Promise<T> {
-      return enqueue(() => replication.capture(operation));
+      return enqueue(() => replication.capture(operation, topology));
     }
     const versions = new GoalListVersions(
       typeof options === 'string' || options.exclusive === true,
@@ -113,7 +122,53 @@ export async function openSqliteStorage(
     const tasks = createTaskStore(database, versions);
     const progress = createGoalProgressStore(database);
     const accounts = createAccountStore(database);
+    function invalidateCaches() {
+      recordCache.clear();
+      versions.reset();
+    }
+    const synchronousWrites: StorageSynchronousWrites = {
+      configure(next) {
+        const selected =
+          next?.role === 'primary'
+            ? ({ role: 'primary', targets: [...next.targets] } as const)
+            : next
+              ? ({ role: 'peer' } as const)
+              : null;
+        return enqueue(async () => {
+          if (
+            selected?.role === 'primary' &&
+            (selected.targets.includes(synchronousWrites) ||
+              new Set(selected.targets).size !== selected.targets.length)
+          )
+            throw new Error('storage_synchronous_invalid_targets');
+          replication.validateSynchronousTopology(selected);
+          topology = selected;
+          invalidateCaches();
+        });
+      },
+      checkHealth: () => enqueue(async () => checkCurrentSqliteSchema(database)),
+      prepare(mutation) {
+        const pending = stageSynchronousWrite(enqueue, () => {
+          if (topology?.role !== 'peer') throw new Error('storage_synchronous_target_not_peer');
+          const prepared = replication.prepareSynchronousWrite(mutation);
+          return {
+            rollback: prepared.rollback,
+            commit() {
+              prepared.commit();
+              invalidateCaches();
+            },
+          };
+        });
+        pendingWrites.add(pending.cancel);
+        void pending.completed.then(
+          () => pendingWrites.delete(pending.cancel),
+          () => pendingWrites.delete(pending.cancel),
+        );
+        return pending.ready;
+      },
+    };
     return {
+      synchronousWrites,
       runSqliteControl: (operation, invalidateRecords) =>
         enqueue(async () => {
           try {
@@ -232,6 +287,7 @@ export async function openSqliteStorage(
       ...result,
       close() {
         closed = true;
+        for (const cancel of pendingWrites) cancel();
         closing ??= tail
           .then(() => {
             recordCache.clear();

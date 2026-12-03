@@ -1,5 +1,10 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type {
+  PreparedStorageWrite,
+  StorageSynchronousMutation,
+  StorageSynchronousTopology,
+} from '@hh/storage/backend';
 import type {
   StorageReplicationActivation,
   StorageReplicationChange,
@@ -11,6 +16,7 @@ import type {
 } from '@hh/storage/replication';
 
 import { changedFtsRowIds } from './replication-fts.js';
+import { prepareSynchronousWrites, settleSynchronousWrites } from './synchronous-writes.js';
 import { queuedTransaction, transaction } from './transaction.js';
 
 const prefix = 'hh_storage_replication_';
@@ -244,6 +250,7 @@ function collect(
   schema: Inventory,
   previousSequences: readonly Image[],
   indexSessions: ReadonlyMap<string, ReturnType<DatabaseSync['createSession']>>,
+  durableByteLimit?: number,
 ): Payload | null {
   const rows: Change[] = [];
   let rowBytes = 0;
@@ -251,10 +258,12 @@ function collect(
     const dataset = String(row.dataset);
     const beforeImage = row.before_image === null ? null : String(row.before_image);
     const afterImage = row.after_image === null ? null : String(row.after_image);
-    rowBytes +=
-      (beforeImage === null ? 0 : Buffer.byteLength(beforeImage)) +
-      (afterImage === null ? 0 : Buffer.byteLength(afterImage));
-    if (rowBytes > maxFrameBytes) throw new Error('storage_replication_frame_too_large');
+    if (durableByteLimit !== undefined) {
+      rowBytes +=
+        (beforeImage === null ? 0 : Buffer.byteLength(beforeImage)) +
+        (afterImage === null ? 0 : Buffer.byteLength(afterImage));
+      if (rowBytes > durableByteLimit) throw new Error('storage_replication_frame_too_large');
+    }
     const before = beforeImage === null ? null : (JSON.parse(beforeImage) as Image);
     const after = afterImage === null ? null : (JSON.parse(afterImage) as Image);
     rows.push({ dataset, before, after });
@@ -262,7 +271,8 @@ function collect(
   const fts: IndexChange[] = [];
   for (const [dataset, session] of indexSessions) {
     const changes = session.changeset();
-    if (changes.byteLength > maxFrameBytes) throw new Error('storage_replication_frame_too_large');
+    if (durableByteLimit !== undefined && changes.byteLength > durableByteLimit)
+      throw new Error('storage_replication_frame_too_large');
     const rowids = changedFtsRowIds(changes, dataset + '_content');
     const table = schema.fts.get(dataset)!;
     const lookup = db.prepare(
@@ -277,8 +287,10 @@ function collect(
     for (const key of rowids) {
       const rowid = ['integer', key.toString()] as const;
       const row = lookup.get(key);
-      if (row) rowBytes += Buffer.byteLength(String(row.image));
-      if (rowBytes > maxFrameBytes) throw new Error('storage_replication_frame_too_large');
+      if (durableByteLimit !== undefined) {
+        if (row) rowBytes += Buffer.byteLength(String(row.image));
+        if (rowBytes > durableByteLimit) throw new Error('storage_replication_frame_too_large');
+      }
       fts.push({ dataset, rowid, after: row ? (JSON.parse(String(row.image)) as Image) : null });
     }
   }
@@ -287,6 +299,12 @@ function collect(
   return rows.length || fts.length || changed
     ? { schema: schema.schema, rows, fts, ...(changed ? { sequenceRows: sequences } : {}) }
     : null;
+}
+
+function freezePayload(value: unknown): void {
+  if (!value || typeof value !== 'object') return;
+  for (const child of Object.values(value)) freezePayload(child);
+  Object.freeze(value);
 }
 
 function assertImage(table: Table, image: Image): void {
@@ -414,9 +432,14 @@ function decodeFrame(frame: StorageReplicationFrame): Payload {
     checksum(frame.point, frame.data) !== frame.sha256
   )
     throw new Error('storage_replication_invalid_frame');
-  const payload = JSON.parse(Buffer.from(frame.data).toString('utf8')) as Payload;
+  return validatePayload(JSON.parse(Buffer.from(frame.data).toString('utf8')));
+}
+
+function validatePayload(value: unknown): Payload {
+  const payload = value as Payload;
   if (
     !payload ||
+    typeof payload !== 'object' ||
     typeof payload.schema !== 'string' ||
     !Array.isArray(payload.rows) ||
     !Array.isArray(payload.fts) ||
@@ -479,6 +502,7 @@ export class SqliteReplication {
   constructor(
     private readonly db: DatabaseSync,
     private readonly exclusive: boolean,
+    private readonly durableByteLimit = maxFrameBytes,
   ) {
     db.function(guardFn, () => Number(this.#writable && db.isTransaction));
     db.function(captureFn, () => Number(this.#capturing));
@@ -582,23 +606,33 @@ export class SqliteReplication {
   }
 
   /** The caller serializes this method and all control operations on the same connection. */
-  async capture<T>(operation: () => T | Promise<T>): Promise<T> {
+  async capture<T>(
+    operation: () => T | Promise<T>,
+    topology: StorageSynchronousTopology | null = null,
+  ): Promise<T> {
+    const targets = topology?.role === 'primary' ? topology.targets : [];
     const state = this.state();
-    if (!state) return operation();
+    if (!state && !topology) return operation();
     this.#requireExclusive();
-    if (state.role === 'follower') return this.#readOnly(operation);
+    if (topology?.role === 'primary' && state?.role === 'follower')
+      throw new Error('storage_synchronous_durable_replication_conflict');
+    if (topology?.role === 'peer' || state?.role === 'follower') return this.#readOnly(operation);
+    if (!state && !targets.length) return operation();
     if (!this.#schema) {
-      this.#schema = inventory(this.db);
-      verifyGuards(this.db, this.#schema);
-      installCapture(this.db, this.#schema);
+      const schema = inventory(this.db);
+      if (state) verifyGuards(this.db, schema);
+      installCapture(this.db, schema);
+      this.#schema = schema;
     }
     const schema = this.#schema;
     this.db.exec('BEGIN IMMEDIATE');
     this.#writable = true;
     this.#capturing = true;
     const indexSessions = new Map<string, ReturnType<DatabaseSync['createSession']>>();
+    let prepared: PreparedStorageWrite[] = [];
+    let committed = false;
     try {
-      if (!samePoint(state.point, this.state()?.point))
+      if (state && !samePoint(state.point, this.state()?.point))
         throw new Error('storage_replication_checkpoint_conflict');
       this.#armCommitGate();
       const schemaVersion = this.db.prepare('PRAGMA schema_version').get()?.schema_version;
@@ -610,30 +644,104 @@ export class SqliteReplication {
       if (!this.db.isTransaction) throw new Error('storage_replication_transaction_escaped');
       if (this.db.prepare('PRAGMA schema_version').get()?.schema_version !== schemaVersion)
         throw new Error('storage_replication_schema_changed');
-      const payload = collect(this.db, schema, sequences, indexSessions);
+      const payload = collect(
+        this.db,
+        schema,
+        sequences,
+        indexSessions,
+        state ? this.durableByteLimit : undefined,
+      );
       if (payload) {
-        const point = { epoch: state.point.epoch, sequence: state.point.sequence + 1 };
-        const data = Buffer.from(JSON.stringify(payload));
-        if (data.byteLength > maxFrameBytes) throw new Error('storage_replication_frame_too_large');
-        requirePoint(point);
-        this.db
-          .prepare('INSERT INTO ' + frameTable + ' VALUES(?,?,?,?)')
-          .run(point.epoch, point.sequence, checksum(point, data), data);
-        this.db
-          .prepare('UPDATE ' + stateTable + ' SET position=? WHERE singleton=1')
-          .run(point.sequence);
+        if (state) {
+          const point = { epoch: state.point.epoch, sequence: state.point.sequence + 1 };
+          const data = Buffer.from(JSON.stringify(payload));
+          if (data.byteLength > this.durableByteLimit)
+            throw new Error('storage_replication_frame_too_large');
+          requirePoint(point);
+          this.db
+            .prepare('INSERT INTO ' + frameTable + ' VALUES(?,?,?,?)')
+            .run(point.epoch, point.sequence, checksum(point, data), data);
+          this.db
+            .prepare('UPDATE ' + stateTable + ' SET position=? WHERE singleton=1')
+            .run(point.sequence);
+        }
+        if (targets.length) {
+          freezePayload(payload);
+          const mutation = Object.freeze({ operationId: randomUUID(), payload });
+          prepared = await prepareSynchronousWrites(targets, mutation);
+        }
       }
       this.db.exec('DELETE FROM temp.' + scratch);
       this.db.exec('DELETE FROM temp.' + commitGate + ' WHERE id=1');
       this.db.exec('COMMIT');
+      committed = true;
+      if (prepared.length) await settleSynchronousWrites(prepared, 'commit');
       return result;
     } catch (error) {
-      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      if (committed) throw error;
+      const errors = [error];
+      try {
+        if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      } catch (failure) {
+        errors.push(failure);
+      }
+      try {
+        await settleSynchronousWrites(prepared, 'rollback');
+      } catch (failure) {
+        errors.push(failure);
+      }
+      if (errors.length > 1) throw new AggregateError(errors, 'storage_synchronous_write_failed');
       throw error;
     } finally {
       this.#capturing = false;
       this.#writable = false;
       for (const session of indexSessions.values()) session.close();
+    }
+  }
+
+  validateSynchronousTopology(topology: StorageSynchronousTopology | null): void {
+    if (!topology) return;
+    this.#requireExclusive();
+    const state = this.state();
+    if (state && (topology.role === 'peer' || state.role === 'follower'))
+      throw new Error('storage_synchronous_durable_replication_conflict');
+  }
+
+  prepareSynchronousWrite(mutation: StorageSynchronousMutation) {
+    this.#requireExclusive();
+    if (this.state()) throw new Error('storage_synchronous_durable_replication_conflict');
+    if (
+      typeof mutation?.operationId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(
+        mutation.operationId,
+      )
+    )
+      throw new Error('storage_synchronous_invalid_operation');
+    const payload = validatePayload(mutation.payload);
+    const schema = inventory(this.db);
+    if (this.db.prepare('PRAGMA foreign_keys').get()?.foreign_keys !== 1)
+      throw new Error('storage_replication_foreign_keys_disabled');
+    this.db.exec('BEGIN IMMEDIATE');
+    const rollback = () => {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+    };
+    try {
+      this.db.exec('PRAGMA defer_foreign_keys=ON');
+      applyPayload(this.db, schema, payload);
+      return {
+        rollback,
+        commit: () => {
+          try {
+            this.db.exec('COMMIT');
+          } catch (error) {
+            rollback();
+            throw error;
+          }
+        },
+      };
+    } catch (error) {
+      rollback();
+      throw error;
     }
   }
 

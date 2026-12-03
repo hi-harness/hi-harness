@@ -80,6 +80,23 @@ const migrations = [
   localGuestMigration,
 ];
 const latestVersion = migrations.length;
+const requiredIndexMigrations = [conversationRowsMigration, eventQueuesMigration];
+
+export function checkCurrentSqliteSchema(database: DatabaseSync): void {
+  if (Number(database.prepare('PRAGMA main.user_version').get()?.user_version) !== latestVersion)
+    throw new Error('storage_synchronous_schema_unavailable');
+  const existingIndex = database.prepare(
+    "SELECT 1 FROM main.sqlite_schema WHERE type='index' AND tbl_name='records' AND name=?",
+  );
+  for (const { indexes } of requiredIndexMigrations) {
+    if (indexes.some(({ name }) => !existingIndex.get(name)))
+      throw new Error('storage_synchronous_required_index_missing');
+  }
+  database
+    .prepare('SELECT tenant,account,agent,collection,id,revision,value FROM main.records LIMIT 0')
+    .get();
+  database.prepare('SELECT 1 FROM main.records LIMIT 1').get();
+}
 
 export async function migrate(
   database: DatabaseSync,
@@ -95,11 +112,10 @@ export async function migrate(
     if (version < 0 || version > latestVersion) {
       throw new Error(`Unsupported SQLite schema version: ${version}`);
     }
-    const buildsIndexes = [conversationRowsMigration, eventQueuesMigration];
     const existingIndex = database.prepare(
       "SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?",
     );
-    const requiredRepairs = buildsIndexes.flatMap((migration) =>
+    const requiredRepairs = requiredIndexMigrations.flatMap((migration) =>
       version >= migration.version
         ? migration.indexes.filter(({ name }) => !existingIndex.get(name))
         : [],

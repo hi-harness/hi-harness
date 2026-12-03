@@ -146,11 +146,12 @@ const sqlite: StorageFormatRegistration = {
         memory: await attachMemorySqlite(storage),
       };
       const migration = await createSqliteMigration(storage, sqliteStorageFormat);
-      const { runSqlite, runSqliteControl, replication, ...service } = storage;
+      const { runSqlite, runSqliteControl, replication, synchronousWrites, ...service } = storage;
       return {
         storage: { ...service, intelligence },
         migration,
         replication,
+        synchronousWrites,
         check: () => checkSqliteStorage(storage, migration),
         close: storage.close,
       };

@@ -102,10 +102,34 @@ export class StorageCheckError extends Error {
   }
 }
 
+export interface PreparedStorageWrite {
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+}
+
+export type StorageSynchronousTopology =
+  | { readonly role: 'primary'; readonly targets: readonly StorageSynchronousWrites[] }
+  | { readonly role: 'peer' };
+
+export interface StorageSynchronousMutation {
+  readonly operationId: string;
+  readonly payload: unknown;
+}
+
+/** The owner drains routed writes before configuring any member of the topology. */
+export interface StorageSynchronousWrites {
+  configure(topology: StorageSynchronousTopology | null): Promise<void>;
+  /** Read the expected schema without scanning the database or comparing its contents. */
+  checkHealth?(): Promise<void>;
+  /** Validate and stage the backend's immutable payload without committing it. */
+  prepare(mutation: StorageSynchronousMutation): Promise<PreparedStorageWrite>;
+}
+
 export interface StorageBackend<Service extends StorageService = StorageService> {
   readonly storage: Service;
   readonly migration?: StorageMigrationBackend;
   readonly replication?: StorageReplicationBackend;
+  readonly synchronousWrites?: StorageSynchronousWrites;
   readonly auxiliary?: StorageAuxiliaryDelivery;
   /** Check an instance and return its local metadata, or throw on failure. */
   check?(): Promise<StorageCheckResult>;
