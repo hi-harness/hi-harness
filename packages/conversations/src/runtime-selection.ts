@@ -4,7 +4,7 @@ import type {
   RuntimeModelSelection,
   RuntimePermission,
 } from '@hh/contracts';
-import type { StorageTransaction } from '@hh/storage';
+import type { ChatReadTransaction, ChatWriteTransaction } from '@hh/storage/chat-storage';
 
 /**
  * One Runtime/permission selection per PA, with per-Goal model overrides and per-sidechat
@@ -29,7 +29,7 @@ export interface GoalModelSelection {
 
 /** 当前权限随统一选择保存。切换时在同一事务中换出旧 Profile 的权限并取回新 Profile 的权限。 */
 export async function selectRuntimePermission(
-  tx: StorageTransaction,
+  tx: ChatWriteTransaction,
   previous: ConversationView,
   profileId: string,
   requested: RuntimePermission | null | undefined,
@@ -52,7 +52,7 @@ export async function selectRuntimePermission(
 
 /** Copy a saved choice only when creating a new sidechat. */
 export async function initialSidechatPermission(
-  tx: StorageTransaction,
+  tx: ChatReadTransaction,
   profileId: string,
   main?: ConversationView,
 ): Promise<RuntimePermission | undefined> {
@@ -62,21 +62,21 @@ export async function initialSidechatPermission(
 }
 
 export async function readRuntimeSelection(
-  tx: StorageTransaction,
+  tx: ChatReadTransaction,
   conversationId: string,
 ): Promise<RuntimeSelection | undefined> {
   return (await tx.get<RuntimeSelection>(collection, conversationId))?.value;
 }
 
 export async function readGoalModelSelection(
-  tx: StorageTransaction,
+  tx: ChatReadTransaction,
   conversationId: string,
 ): Promise<GoalModelSelection | undefined> {
   return (await tx.get<GoalModelSelection>(goalModelCollection, conversationId))?.value;
 }
 
 export async function writeGoalModelSelection(
-  tx: StorageTransaction,
+  tx: ChatWriteTransaction,
   conversationId: string,
   selection: GoalModelSelection,
 ): Promise<void> {
@@ -89,7 +89,7 @@ export async function writeGoalModelSelection(
 }
 
 export async function deleteGoalModelSelection(
-  tx: StorageTransaction,
+  tx: ChatWriteTransaction,
   conversationId: string,
 ): Promise<void> {
   if (await tx.get(goalModelCollection, conversationId))
@@ -98,7 +98,7 @@ export async function deleteGoalModelSelection(
 
 /** Snapshot the current main-chat model (including runtime default) when a Goal conversation is first created. */
 export async function seedGoalModelSelection(
-  tx: StorageTransaction,
+  tx: ChatWriteTransaction,
   conversationId: string,
   main?: ConversationView,
 ): Promise<void> {
@@ -111,7 +111,7 @@ export async function seedGoalModelSelection(
 }
 
 export async function readAgentRuntimeSelection(
-  tx: StorageTransaction,
+  tx: ChatReadTransaction,
   main?: ConversationView,
 ): Promise<RuntimeSelection | undefined> {
   const shared = await tx.get<RuntimeSelection>(sharedCollection, 'default');
@@ -127,7 +127,7 @@ export async function readAgentRuntimeSelection(
 
 /** The view as callers know it: the stored selection wins over fields left on an older view. */
 export async function withRuntimeSelection(
-  tx: StorageTransaction,
+  tx: ChatReadTransaction,
   view: ConversationView,
   main?: ConversationView,
 ): Promise<ConversationView> {
@@ -158,7 +158,7 @@ export async function withRuntimeSelection(
 }
 
 export async function writeRuntimeSelection(
-  tx: StorageTransaction,
+  tx: ChatWriteTransaction,
   selection: RuntimeSelection,
   conversationId?: string,
 ): Promise<void> {

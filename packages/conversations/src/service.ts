@@ -1,6 +1,11 @@
 import { withModelUsageSource } from '@hh/model-usage';
 import { rowOutputMessages } from './output-context.js';
 import { conversationMessageKey } from '@hh/storage';
+import {
+  createChatStore,
+  validateMessagePagination,
+  type ChatWriteTransaction,
+} from '@hh/storage/chat-storage';
 import { attentionInput } from './attention-input.js';
 import { recoveryHistory } from './recovery-history.js';
 import { createLogger, createPreparationTiming, observePreparation } from '@hh/observability';
@@ -39,7 +44,6 @@ import type {
 } from '@hh/contracts';
 import type { ConversationService, DeliveryReceipt } from './api.js';
 import type { ConversationDependencies, ConversationRunUpdate } from './ports.js';
-import { getRunBodies, getRunDetail, getRunDetails, putRunDetail } from './run-details.js';
 import {
   saveConversationArtifacts,
   listConversationArtifacts,
@@ -59,7 +63,6 @@ import {
 import { deleteWorkRequest, getWorkRequest, putWorkRequest } from './work-requests.js';
 
 import { ConversationRows, type Control, type Work } from './conversation-rows.js';
-import type { StorageTransaction } from '@hh/storage';
 
 const backgroundWorkLog = createLogger('background-work');
 const recentMainWindowMs = 30 * 60_000;
@@ -79,7 +82,7 @@ function logBackgroundBlock(
   });
 }
 
-const createControl = (tx: StorageTransaction) =>
+const createControl = (tx: ChatWriteTransaction) =>
   tx.put<Control>('conversation-control', {
     id: 'main',
     expectedRevision: null,
@@ -192,6 +195,7 @@ async function humanInputsForTurn(
 }
 
 export function createConversationService(deps: ConversationDependencies): ConversationService {
+  const chats = createChatStore(deps.storage);
   const contexts = new Map<string, RequestContext>();
   const lanes = new Map<string, Promise<void>>();
   // Per-turn signal that stops awaiting known-unsubmitted preparation (authorize/compile).
@@ -349,7 +353,8 @@ export function createConversationService(deps: ConversationDependencies): Conve
     if (closed) throw new ApplicationError('unavailable', 'Conversation service is closed');
     identifier(context.principalId);
     const scope = key(context);
-    const committed = await deps.storage.transaction(context, async (tx) => {
+    // Reads may initialize control or repair a recovered queue on first access.
+    const committed = await chats.write(context, async (tx) => {
       const control =
         (await tx.get<Control>('conversation-control', 'main')) ?? (await createControl(tx));
       let initialQueue: Work[] | undefined;
@@ -412,7 +417,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
     if (!deps.deliverReplyFallback) return;
     let cursor: string | undefined;
     do {
-      const page = await deps.storage.transaction(context, async (tx) => {
+      const page = await chats.read(context, async (tx) => {
         const pending = await tx.list<ReplyFallback>('conversation-reply-fallbacks', {
           limit: 100,
           ...(cursor ? { cursor } : {}),
@@ -433,9 +438,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       });
       for (const row of page.items) {
         await deps.deliverReplyFallback(row.value.context, row.value.text, row.value.origin);
-        await deps.storage.transaction(context, (tx) =>
-          tx.delete('conversation-reply-fallbacks', row.id),
-        );
+        await chats.write(context, (tx) => tx.delete('conversation-reply-fallbacks', row.id));
       }
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
@@ -499,7 +502,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       if (work.phase === 'settled') return;
       if (result.detail) {
         await state.put('conversation-run-index', result.runId, result.detail.run.conversationId);
-        await putRunDetail(state.tx, structuredClone(result.detail));
+        await state.tx.mergeRunDetail(structuredClone(result.detail));
         for (const event of result.detail.events) {
           if (
             event.type !== 'user_input_required' ||
@@ -1121,8 +1124,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
                         'conversation.prepare.run_history',
                         traceScope(work.origin),
                         async () =>
-                          getRunBodies(
-                            state.tx,
+                          state.tx.runBodies(
                             (await state.runIds(conversationId)).filter(
                               (id) =>
                                 !unconfirmedRuns.has(id) &&
@@ -1740,7 +1742,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       });
     },
     sidechatFolders: (context) =>
-      deps.storage.transaction(context, async (tx) => {
+      chats.read(context, async (tx) => {
         const folders: import('@hh/contracts').SidechatFolder[] = [];
         let cursor: string | undefined;
         do {
@@ -1992,7 +1994,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         const artifact = row.value;
         const detail =
           artifact.path && artifact.fileRoot && artifact.runId
-            ? (await getRunDetail(state.tx, artifact.runId))?.value
+            ? (await state.tx.runDetail(artifact.runId))?.value
             : undefined;
         return {
           artifact,
@@ -2133,7 +2135,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         await requireConversation(state, input.conversationId);
         if (input.cardResponse) {
           const response = input.cardResponse;
-          const detail = (await getRunDetail(state.tx, response.runId))?.value;
+          const detail = (await state.tx.runDetail(response.runId))?.value;
           const work = (await state.work({ runIds: [response.runId], limit: 1 }))[0];
           if (!detail || detail.run.conversationId !== input.conversationId || !work)
             throw new ApplicationError('not_found', 'Card not found');
@@ -2426,26 +2428,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
     outputMessages: (context, query) =>
       read(context, (state) => rowOutputMessages(state, context, query)),
     history(context, id, query) {
-      if (
-        !Number.isInteger(query.limit) ||
-        query.limit < 1 ||
-        query.limit > 200 ||
-        !Number.isSafeInteger(query.afterSeq ?? 0) ||
-        (query.afterSeq ?? 0) < 0
-      )
-        throw new ApplicationError('invalid_request', 'Invalid history pagination');
+      validateMessagePagination(query);
       return read(context, async (state) => {
         await requireConversation(state, id);
-        const rows = await state.messages({
-          conversationId: id,
-          afterSeq: query.afterSeq ?? 0,
-          limit: query.limit + 1,
-        });
-        const items = rows.slice(0, query.limit);
-        return {
-          items,
-          ...(rows.length > items.length ? { nextCursor: String(items.at(-1)!.seq) } : {}),
-        };
+        return state.tx.pageMessages(id, query);
       });
     },
     attentionInput: (context, checkpoint) =>
@@ -2505,7 +2491,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           runtimeRuns:
             options?.includeRunDetails === false
               ? []
-              : (await getRunDetails(state.tx, await state.runIds(conversationId, included))).map(
+              : (await state.tx.runDetails(await state.runIds(conversationId, included))).map(
                   (row) => row.value,
                 ),
           ...(hasEarlier ? { hasEarlier: true } : {}),
@@ -2514,7 +2500,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
     getRecordedRun: (context, conversationId, runId) =>
       read(context, async (state) => {
         if ((await state.get('conversation-run-index', runId)) !== conversationId) return null;
-        const row = await getRunDetail(state.tx, runId);
+        const row = await state.tx.runDetail(runId);
         if (!row) throw new ApplicationError('unavailable', 'Conversation run detail is missing');
         const run = row.value.run;
         return run.runId === runId && run.conversationId === conversationId ? run : null;
@@ -2578,7 +2564,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       if (closed) throw new ApplicationError('unavailable', 'Conversation service is closed');
       identifier(context.principalId);
       dataScopeKey(context.scope);
-      const saved = await deps.storage.transaction(context, async (tx) => {
+      const saved = await chats.read(context, async (tx) => {
         const control = await tx.get<Control>('conversation-control', 'main');
         return control && control.value.streamId + ':' + control.value.cursor;
       });
@@ -2677,7 +2663,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
         if (!work) throw new ApplicationError('conflict', 'Question run not found');
         if (!sameAuthority(work.origin, context))
           throw new ApplicationError('forbidden', 'Question owner mismatch');
-        const detail = (await getRunDetail(state.tx, input.runId))?.value;
+        const detail = (await state.tx.runDetail(input.runId))?.value;
         const event = detail?.events.find(
           (e) => e.type === 'user_input_required' && e.request.id === input.requestId,
         );

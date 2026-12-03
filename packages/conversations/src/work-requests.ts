@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ApplicationError, type ConversationBinding, type JsonValue } from '@hh/contracts';
-import type { StorageTransaction } from '@hh/storage';
+import type { ChatReadTransaction, ChatWriteTransaction } from '@hh/storage/chat-storage';
 import type { ConversationRunRequest } from './ports.js';
 
 /** Frozen requests of unsettled turns, one record per turnId, deleted when the turn settles. */
@@ -20,7 +20,7 @@ function requestRef(request: ConversationRunRequest): WorkRequestRef {
 }
 
 export async function putWorkRequest(
-  tx: StorageTransaction,
+  tx: ChatWriteTransaction,
   turnId: string,
   request: ConversationRunRequest,
 ) {
@@ -34,7 +34,7 @@ export async function putWorkRequest(
 }
 
 export async function getWorkRequest(
-  tx: StorageTransaction,
+  tx: ChatReadTransaction,
   turnId: string,
   ref: WorkRequestRef,
 ): Promise<ConversationRunRequest> {
@@ -45,5 +45,5 @@ export async function getWorkRequest(
   return row.value;
 }
 
-export const deleteWorkRequest = (tx: StorageTransaction, turnId: string) =>
+export const deleteWorkRequest = (tx: ChatWriteTransaction, turnId: string) =>
   tx.delete(collection, turnId);

@@ -29,7 +29,11 @@ import {
   type RuntimeSession,
   type RunTrigger,
 } from '@hh/contracts';
-import type { StorageTransaction } from '@hh/storage';
+import {
+  createChatStore,
+  type ChatReadTransaction,
+  type NativeConversationRunLedger as NativeRecord,
+} from '@hh/storage/chat-storage';
 import { createExecutionService, executionRunId } from '@hh/execution';
 import { compileConversationContext } from '@hh/context';
 import type { RuntimeConversationOptions, ChatService } from './chat-api.js';
@@ -49,18 +53,6 @@ import {
 import { messageReferenceMetadata } from './message-references.js';
 import { applyEvent, summarize } from './record.js';
 import { initialSidechatPermission } from './runtime-selection.js';
-import { getRunDetail, putRunDetail } from './run-details.js';
-
-/** Native ledger: idempotency and binding. The Run body has one copy in `conversation-run-details`. */
-interface NativeRecord {
-  principalId: string;
-  requestHash: string;
-  binding: ConversationRunUpdate['binding'];
-  /** Native text item → recorded message id, so replace/append updates one message. */
-  items: Record<string, string>;
-  followupDraftIds?: readonly string[];
-  backgroundBudgetStage?: ContextPack['backgroundBudgetStage'];
-}
 
 /** Last known-sent input within an active Run, not proof that its work has completed. */
 interface PendingContext {
@@ -95,10 +87,10 @@ interface LiveSession {
 const records = 'conversation-runs';
 const budgetFeedback = 'conversation-budget-feedback';
 
-async function readRun(tx: StorageTransaction, context: RequestContext, runId: string) {
+async function readRun(tx: ChatReadTransaction, context: RequestContext, runId: string) {
   const stored = await tx.get<NativeRecord>(records, runId);
   if (!stored || stored.value.principalId !== context.principalId) return null;
-  const detail = await getRunDetail(tx, runId);
+  const detail = await tx.runDetail(runId);
   // Ledger and body are created in one transaction; a gap means storage was edited.
   if (!detail) throw new ApplicationError('unavailable', 'Conversation run detail is missing');
   return { revision: stored.revision, ledger: stored.value, detail: detail.value };
@@ -142,6 +134,7 @@ const messageSource = (ref: string | undefined): Pick<ChatMessage, 'source'> => 
 
 /** One queue and one execution ledger. Desktop snapshots are projections of that queue. */
 export function createRuntimeConversationService(options: RuntimeConversationOptions) {
+  const chats = createChatStore(options.storage);
   const sourceCompiler: ConversationContextPort = options.context ?? {
     supportsIncrementalHistory: true,
     compile: compileConversationContext,
@@ -190,7 +183,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const previousBudgetStage =
         input.background?.sessionPolicy === 'fresh'
           ? undefined
-          : await options.storage.transaction(
+          : await chats.read(
               context,
               async (tx) =>
                 (
@@ -363,7 +356,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     return found;
   };
   async function load(context: RequestContext, id: string) {
-    const found = await options.storage.transaction(context, (tx) => readRun(tx, context, id));
+    const found = await chats.read(context, (tx) => readRun(tx, context, id));
     if (!found) throw new ApplicationError('not_found', 'Run not found');
     return found;
   }
@@ -371,7 +364,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     context: RequestContext,
     id: string,
   ): Promise<ConversationSession[]> {
-    return options.storage.transaction(
+    return chats.read(
       context,
       async (tx) => (await tx.get<ConversationSession[]>(sessionsCollection, id))?.value ?? [],
     );
@@ -462,7 +455,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         if (pack.runtime?.model) view.model = pack.runtime.model;
         else delete view.model;
         try {
-          await options.storage.transaction(context, async (tx) => {
+          await chats.write(context, async (tx) => {
             const stored = await tx.get<ConversationSession[]>(sessionsCollection, id);
             if (!stored) throw new Error('conversation_session_missing');
             await tx.put(sessionsCollection, {
@@ -573,7 +566,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       };
       try {
         if (!freshRunId)
-          await options.storage.transaction(context, async (tx) => {
+          await chats.write(context, async (tx) => {
             const previous = await tx.get<ConversationSession[]>(sessionsCollection, id);
             const history = previous?.value ?? [];
             const last = history.at(-1);
@@ -623,7 +616,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     storage: options.storage,
     runtimes: options.runtimes,
     async onEvent(context, owner, runId, event) {
-      const recorded = await options.storage.transaction(context, async (tx) => {
+      const conversationOwner = owner.kind === 'conversation' ? owner : undefined;
+      const usageSequence =
+        options.modelUsage &&
+        conversationOwner &&
+        (event.type === 'started' || event.type === 'token_usage' || event.type === 'terminal')
+          ? event.sequence
+          : undefined;
+      const recorded = await chats.write(context, async (tx) => {
         const found = await readRun(tx, context, runId);
         if (!found) throw new Error('run_record_missing');
         const { ledger, detail } = found;
@@ -736,9 +736,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           expectedRevision: counter?.revision ?? null,
           value: seq,
         });
-        await putRunDetail(tx, detail);
         // Also strips the inline body from an old ledger row, atomically with the detail write.
-        await tx.put(records, { id: runId, expectedRevision: found.revision, value: ledger });
+        await tx.saveNativeRun(runId, ledger, detail, found.revision, usageSequence);
         return { runtime: detail.session.kind, sessionId: detail.session.sessionId, error };
       });
       if (!recorded) return;
@@ -755,15 +754,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       } catch {
         // A monitoring sink cannot change a committed business result.
       }
-      if (
-        options.modelUsage &&
-        owner.kind === 'conversation' &&
-        (event.type === 'started' || event.type === 'token_usage' || event.type === 'terminal')
-      ) {
-        const found = await options.storage.transaction(context, (tx) =>
-          readRun(tx, context, runId),
-        );
-        const conversation = await conversations.get(context, owner.conversationId);
+      if (options.modelUsage && conversationOwner && usageSequence !== undefined) {
+        const found = await chats.read(context, (tx) => readRun(tx, context, runId));
+        const conversation = await conversations.get(context, conversationOwner.conversationId);
         const detail = found!.detail;
         await options.modelUsage.record(context, {
           id: 'run:' + runId,
@@ -780,7 +773,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             ? { model: detail.session.model.id, provider: detail.session.model.provider }
             : {}),
           occurredAt: detail.run.startedAt,
-          sequence: event.sequence,
+          sequence: usageSequence,
           ...(event.type === 'token_usage' ? { usage: event.usage } : {}),
         });
       }
@@ -896,9 +889,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (dataScopeKey(context.scope) !== dataScopeKey(request.context.scope))
         throw new Error('run_scope_mismatch');
       const id = executionRunId(context, request.owner, request.requestKey);
-      const previous = await options.storage.transaction(context, (tx) =>
-        tx.get<NativeRecord>(records, id),
-      );
+      const previous = await chats.read(context, (tx) => tx.get<NativeRecord>(records, id));
       if (previous) {
         if (previous.value.requestHash !== hash(request))
           throw new Error('run_idempotency_conflict');
@@ -1020,8 +1011,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ],
         },
       };
-      await options.storage
-        .transaction(context, async (tx) => {
+      await chats
+        .write(context, async (tx) => {
           const counter = await tx.get<number>(
             'conversation-record-sequence',
             record.run.conversationId,
@@ -1033,8 +1024,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             expectedRevision: counter?.revision ?? null,
             value: seq,
           });
-          await tx.put(records, { id, expectedRevision: null, value: ledger });
-          await putRunDetail(tx, record);
+          await tx.saveNativeRun(id, ledger, record, null);
         })
         .catch(async (error: unknown) => {
           const current = live.get(sessionKey);
@@ -1207,7 +1197,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         pack.owner.kind === 'conversation'
       ) {
         const conversationId = pack.owner.conversationId;
-        await options.storage.transaction(context, async (tx) => {
+        await chats.write(context, async (tx) => {
           const previous = await tx.get(budgetFeedback, conversationId);
           await tx.put(budgetFeedback, {
             id: conversationId,
@@ -1926,9 +1916,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     async sidechatPermission(context, profileId) {
       profile(context, profileId);
       const main = await conversations.main(context);
-      return options.storage.transaction(context, (tx) =>
-        initialSidechatPermission(tx, profileId, main),
-      );
+      return chats.read(context, (tx) => initialSidechatPermission(tx, profileId, main));
     },
     async createHistoryDraft(context, profileId, clientConversationId) {
       const source = options.runtimes

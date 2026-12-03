@@ -15,6 +15,14 @@
     "./manager": {
       "types": "./dist/manager.d.ts",
       "import": "./dist/manager.js"
+    },
+    "./chat-storage": {
+      "types": "./dist/chat-storage.d.ts",
+      "import": "./dist/chat-storage.js"
+    },
+    "./identity-storage": {
+      "types": "./dist/identity-storage.d.ts",
+      "import": "./dist/identity-storage.js"
     }
   },
   "files": [

@@ -7,11 +7,11 @@ import type {
   ToolOrigin,
 } from '@hh/contracts';
 import { ApplicationError } from '@hh/contracts';
-import type { StorageTransaction } from '@hh/storage';
+import type { ChatReadTransaction, ChatWriteTransaction } from '@hh/storage/chat-storage';
 
 /** Separate rows keep artifact batches out of the conversation history aggregate. */
 export async function saveConversationArtifacts(
-  tx: StorageTransaction,
+  tx: ChatWriteTransaction,
   conversation: ConversationView,
   principalId: string,
   input: SaveConversationArtifactsInput,
@@ -128,7 +128,7 @@ export function artifactView(row: StoredArtifact): ConversationArtifact {
 }
 
 export async function listConversationArtifacts(
-  tx: StorageTransaction,
+  tx: ChatReadTransaction,
   conversationId: string,
   principalId: string,
 ): Promise<ConversationArtifact[]> {

@@ -8,7 +8,8 @@ import type {
   RunTrigger,
   TurnView,
 } from '@hh/contracts';
-import type { StorageTransaction, StoredRecord, ConversationRowQuery } from '@hh/storage';
+import type { StoredRecord, ConversationRowQuery } from '@hh/storage';
+import type { ChatWriteTransaction } from '@hh/storage/chat-storage';
 import { deleteWorkRequest } from './work-requests.js';
 import type { WorkRequestRef } from './work-requests.js';
 
@@ -83,7 +84,7 @@ export class ConversationRows {
   private originalCursor: number;
 
   constructor(
-    readonly tx: StorageTransaction,
+    readonly tx: ChatWriteTransaction,
     readonly control: StoredRecord<Control>,
     private readonly writable: boolean,
   ) {

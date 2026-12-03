@@ -1,5 +1,4 @@
 import { ApplicationError } from '@hh/contracts';
-import { getRunBodies } from './run-details.js';
 import type { AttentionInput, AttentionTurnReference } from './api.js';
 import type {
   ConversationRunDetail,
@@ -194,10 +193,7 @@ export async function attentionInput(
       t.runId && t.state === 'awaiting_approval' && published.has(t.runId) ? [t.runId] : [],
     ),
   );
-  const bodies = await getRunBodies(
-    state.tx,
-    [...published].filter((id) => !approvals.has(id)),
-  );
+  const bodies = await state.tx.runBodies([...published].filter((id) => !approvals.has(id)));
   const pending = await state.tx.getMany<ConversationRunDetail>('conversation-run-details', [
     ...approvals,
   ]);

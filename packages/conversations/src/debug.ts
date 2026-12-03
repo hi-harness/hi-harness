@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { ApplicationError, dataScopeKey, type JsonValue, type RequestContext } from '@hh/contracts';
 import type { StorageService } from '@hh/storage';
+import { createChatStore } from '@hh/storage/chat-storage';
 import type {
   ConversationContextPort,
   ConversationExecutionPort,
@@ -19,10 +20,11 @@ export function createDebugExecution(
   storage: StorageService,
   delayMs = 900,
 ): ConversationExecutionPort {
-  const collection = (_context: RequestContext) => 'debug_execution_v1';
+  const chats = createChatStore(storage);
+  const collection = 'debug_execution_v1';
   async function observe(context: RequestContext, runId: string, cancel: boolean) {
-    return storage.transaction(context, async (tx) => {
-      const row = await tx.get(collection(context), runId);
+    return chats.write(context, async (tx) => {
+      const row = await tx.get(collection, runId);
       if (!row) throw new ApplicationError('not_found', 'Debug run not found');
       const run = row.value as unknown as DebugRun;
       if (run.update.state === 'running' && (cancel || Date.now() >= run.readyAt)) {
@@ -39,7 +41,7 @@ export function createDebugExecution(
                 },
               ],
         };
-        await tx.put(collection(context), {
+        await tx.put(collection, {
           id: runId,
           expectedRevision: row.revision,
           value: run as unknown as JsonValue,
@@ -52,12 +54,12 @@ export function createDebugExecution(
     async submit(context, request) {
       if (dataScopeKey(request.context.scope) !== dataScopeKey(context.scope))
         throw new ApplicationError('forbidden', 'Execution context scope mismatch');
-      return storage.transaction(context, async (tx) => {
+      return chats.write(context, async (tx) => {
         const hash = createHash('sha256').update(JSON.stringify(request)).digest('hex');
         const key = 'request:' + request.requestKey;
-        const existing = await tx.get(collection(context), key);
+        const existing = await tx.get(collection, key);
         if (existing) {
-          const run = (await tx.get(collection(context), String(existing.value)))!
+          const run = (await tx.get(collection, String(existing.value)))!
             .value as unknown as DebugRun;
           if (run.requestHash !== hash)
             throw new ApplicationError('conflict', 'Execution request key reused');
@@ -77,12 +79,12 @@ export function createDebugExecution(
           },
         };
         const run: DebugRun = { requestHash: hash, request, update, readyAt: Date.now() + delayMs };
-        await tx.put(collection(context), {
+        await tx.put(collection, {
           id: update.runId,
           expectedRevision: null,
           value: run as unknown as JsonValue,
         });
-        await tx.put(collection(context), { id: key, expectedRevision: null, value: update.runId });
+        await tx.put(collection, { id: key, expectedRevision: null, value: update.runId });
         return update;
       });
     },
