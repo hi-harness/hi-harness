@@ -23,6 +23,7 @@ const format = {
 };
 const first = 'standard-test-1-001';
 const second = 'standard-test-1-002';
+const fingerprint = { schemaVersion: 1, datasets: [], sha256: 'a'.repeat(64) };
 
 function setup(dataRoot, { onClose, onOpen } = {}) {
   const opened = [];
@@ -30,6 +31,9 @@ function setup(dataRoot, { onClose, onOpen } = {}) {
   const registry = new StorageRegistry();
   registry.registerFormat({
     ...format,
+    async identify({ path }) {
+      return { location: path };
+    },
     async create(config, { instanceId }) {
       if (config.path === 'unavailable') throw new Error('Backend is unavailable');
       opened.push(instanceId);
@@ -41,6 +45,14 @@ function setup(dataRoot, { onClose, onOpen } = {}) {
       };
       return {
         storage: service,
+        migration: {
+          async identify() {
+            return { location: config.path };
+          },
+          async inspect() {
+            return fingerprint;
+          },
+        },
         async close() {
           closed.push(instanceId);
           await onClose?.(instanceId);
@@ -63,7 +75,7 @@ test('persist the initial layout and keep the current route pinned until shutdow
   const persisted = JSON.parse(await readFile(join(config.dataRoot, 'db.json'), 'utf8'));
   assert.equal(persisted.primaryStorageId, first);
   const next = await manager.layout.compareAndSwap(1, async (current) => ({
-    primaryStorageId: second,
+    primaryStorageId: first,
     activeStorages: [
       ...current.activeStorages,
       { ...current.activeStorages[0], id: second, config: { path: 'target' } },
@@ -81,13 +93,35 @@ test('persist the initial layout and keep the current route pinned until shutdow
   await manager.close();
   const reopened = await StorageManager.open(config);
   t.after(() => reopened.close());
-  assert.equal(reopened.snapshot().primaryStorageId, second);
-  assert.equal(await reopened.storage.transaction({}, async (instance) => instance), second);
-  assert.deepEqual(config.opened, [first, second, first]);
-  assert.strictEqual(reopened.close(), reopened.close());
+  await assert.rejects(
+    reopened.layout.compareAndSwap(2, async (current) => ({
+      ...current,
+      primaryStorageId: second,
+    })),
+    /storage_primary_change_requires_publication/,
+  );
+  await reopened.requestPrimaryPublication({
+    operationId: 'pin-until-restart',
+    sourceId: first,
+    targetId: second,
+    expectedRevision: 2,
+    evidence: {
+      sourceIdentity: { location: 'original' },
+      targetIdentity: { location: 'target' },
+      fingerprint,
+    },
+  });
+  assert.equal(await reopened.storage.transaction({}, async (instance) => instance), first);
   await reopened.close();
-  assert.deepEqual(config.closed, [first, second, first]);
-  assert.equal(reopened.getBackend(second), undefined);
+  const published = await StorageManager.open(config);
+  t.after(() => published.close());
+  assert.equal(published.snapshot().primaryStorageId, second);
+  assert.equal(await published.storage.transaction({}, async (instance) => instance), second);
+  assert.deepEqual(config.opened, [first, first, second, first, second]);
+  assert.strictEqual(published.close(), published.close());
+  await published.close();
+  assert.deepEqual(config.closed, [first, first, second, first, second]);
+  assert.equal(published.getBackend(second), undefined);
 });
 
 test('reject duplicate formats and expose unavailable followers without using them for routing', async (t) => {
@@ -123,6 +157,7 @@ test('close an invalid startup and fail closed when a published layout disappear
   );
   const manager = await StorageManager.open(config);
   await manager.close();
+  await writeFile(join(config.dataRoot, 'db', '.storage-layout-recovery'), '{"state":"uncertain"}');
   await rm(join(config.dataRoot, 'db.json'));
   await assert.rejects(StorageManager.open(config), { message: 'storage_layout_missing' });
   assert.deepEqual(config.opened, [first]);

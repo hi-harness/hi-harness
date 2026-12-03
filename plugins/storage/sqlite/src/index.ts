@@ -1,7 +1,12 @@
 import { isAbsolute, join } from 'node:path';
+import { identifyPrivateFile, prepareLocalDatabaseFile } from '@hh/fs';
 import { z } from 'zod';
 import type { StoragePluginDefinition } from '@hh/plugin-sdk';
-import type { StorageFormatRegistration } from '@hh/storage/backend';
+import {
+  MissingStorageDataError,
+  type StorageFormatRegistration,
+  type StorageOpenContext,
+} from '@hh/storage/backend';
 import { attachMemorySqlite } from './memory/index.js';
 import { attachPromptCaptureSqlite } from './prompts.js';
 import { openSqliteStorage } from './sqlite/database.js';
@@ -15,6 +20,18 @@ const connection = z.strictObject({
 });
 
 const sqliteFormat = { type: 'standard', format: 'sqlite', formatVersion: 1 } as const;
+
+function sqlitePath(
+  databasePath: string | undefined,
+  { dataRoot, instanceId }: StorageOpenContext,
+) {
+  return (
+    databasePath ??
+    (instanceId === 'standard-sqlite-1-001'
+      ? join(dataRoot, 'db', 'pa.sqlite')
+      : join(dataRoot, 'db', 'instances', instanceId, 'pa.sqlite'))
+  );
+}
 
 const sqlite: StorageFormatRegistration = {
   ...sqliteFormat,
@@ -30,20 +47,28 @@ const sqlite: StorageFormatRegistration = {
       return databasePath === undefined ? {} : { databasePath };
     },
   },
+  async identify(value, context) {
+    const { databasePath } = connection.parse(value);
+    const path = await prepareLocalDatabaseFile(sqlitePath(databasePath, context), {
+      mustExist: true,
+    }).catch((error: unknown) => {
+      if (error instanceof Error && error.message === 'database_file_missing')
+        throw new MissingStorageDataError({ cause: error });
+      throw error;
+    });
+    return identifyPrivateFile(path);
+  },
   async create(value, context) {
     const { databasePath } = connection.parse(value);
-    const { dataRoot, instanceId, mode, ...options } = context;
+    const { dataRoot, instanceId: _instanceId, mode, expectedIdentity, ...options } = context;
     const storage = await openSqliteStorage(
       {
         dataRoot,
         ...options,
-        databasePath:
-          databasePath ??
-          (instanceId === 'standard-sqlite-1-001'
-            ? join(dataRoot, 'db', 'pa.sqlite')
-            : join(dataRoot, 'db', 'instances', instanceId, 'pa.sqlite')),
+        databasePath: sqlitePath(databasePath, context),
       },
       mode,
+      expectedIdentity,
     );
     try {
       const intelligence = {

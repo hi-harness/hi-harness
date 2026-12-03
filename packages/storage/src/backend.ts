@@ -1,6 +1,6 @@
 import type { DataScope, JsonValue } from '@hh/contracts';
 import type { StorageService } from './api.js';
-import type { StorageMigrationBackend } from './migration.js';
+import type { StorageMigrationBackend, StorageMigrationIdentity } from './migration.js';
 
 export type StorageType = 'standard' | 'auxiliary';
 
@@ -24,6 +24,7 @@ export interface StorageOpenContext {
   readonly instanceId: string;
   /** Published instances must already have durable backend data. */
   readonly mode: StorageOpenMode;
+  readonly expectedIdentity?: StorageMigrationIdentity;
   readonly exclusive?: boolean;
   readonly legacyScope?: DataScope;
   readonly legacyWorkspaceId?: string;
@@ -45,6 +46,11 @@ export interface StorageFormatRegistration<Service extends StorageService = Stor
   extends StorageFormatKey {
   readonly formatComment: string;
   readonly configSchema: StorageConfigSchema;
+  /** Identify existing backend data without opening it for writes or running schema work. */
+  identify?(
+    config: StorageConnectionConfig,
+    context: StorageOpenContext,
+  ): Promise<StorageMigrationIdentity>;
   create(
     config: StorageConnectionConfig,
     context: StorageOpenContext,
@@ -77,6 +83,7 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
     !registration.formatComment.trim() ||
     typeof registration.configSchema?.parse !== 'function' ||
     registration.configSchema.definition === undefined ||
+    (registration.identify !== undefined && typeof registration.identify !== 'function') ||
     typeof registration.create !== 'function'
   )
     throw new Error(`Invalid storage registration: ${key}`);

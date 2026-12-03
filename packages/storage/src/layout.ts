@@ -1,10 +1,20 @@
 import { isAbsolute, join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { readPrivateBytesFile, updatePrivateBytesFile, writePrivateTextFile } from '@hh/fs';
 import {
   storageFormatKey,
   type StorageConnectionConfig,
   type StorageFormatKey,
 } from './backend.js';
+import {
+  finishStoragePublication,
+  largestRejectedPublication,
+  readPendingStoragePublication,
+  readStoragePublicationRecord,
+  type PendingStoragePublication,
+  type PublicationResult,
+  type StoragePublicationRecord,
+} from './publication.js';
 
 export { storageFormatKey } from './backend.js';
 
@@ -20,6 +30,8 @@ export interface StorageLayout {
   readonly configRevision: number;
   readonly primaryStorageId: string;
   readonly activeStorages: readonly StorageInstanceConfiguration[];
+  readonly pendingPublication?: PendingStoragePublication;
+  readonly publications?: readonly StoragePublicationRecord[];
 }
 
 export function nextStorageInstanceId(key: StorageFormatKey, existingIds: Iterable<string>) {
@@ -87,10 +99,30 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
   const primary = activeStorages.find(({ id }) => id === value.primaryStorageId);
   if (primary?.type !== 'standard')
     throw new Error('Storage layout requires an active standard primary');
+  if (value.publications !== undefined && !Array.isArray(value.publications))
+    throw new Error('Invalid storage publication history');
+  const publications = value.publications?.map(readStoragePublicationRecord);
+  if (
+    publications &&
+    new Set(publications.map(({ request }) => request.operationId)).size !== publications.length
+  )
+    throw new Error('Duplicate storage publication operation');
+  const pendingPublication =
+    value.pendingPublication === undefined
+      ? undefined
+      : readPendingStoragePublication(value.pendingPublication);
+  if (
+    pendingPublication &&
+    (pendingPublication.expectedRevision >= value.configRevision ||
+      publications?.some(({ request }) => request.operationId === pendingPublication.operationId))
+  )
+    throw new Error('Invalid pending storage publication');
   return {
     configRevision: value.configRevision,
     primaryStorageId: value.primaryStorageId,
     activeStorages,
+    ...(pendingPublication ? { pendingPublication } : {}),
+    ...(publications ? { publications } : {}),
   };
 }
 
@@ -99,44 +131,91 @@ interface StorageLayoutUpdate<Result> {
   readonly next?: StorageLayout;
 }
 
+export type StoragePublicationQueue = <Result>(
+  update: (current: StorageLayout | undefined) => Promise<StorageLayoutUpdate<Result>>,
+) => Promise<Result>;
+
+export type StoragePublicationCompletion = (
+  current: StorageLayout,
+  result: PublicationResult,
+) => Promise<StorageLayout>;
+
+function encodeLayout(layout: StorageLayout): Buffer {
+  return Buffer.from(JSON.stringify(layout, null, 2) + '\n');
+}
+
+function assertPublicationCapacity(layout: StorageLayout): void {
+  if (!layout.pendingPublication) return;
+  const outcomes: PublicationResult[] = [{ state: 'committed' }, largestRejectedPublication()];
+  if (
+    !Number.isSafeInteger(layout.configRevision + 1) ||
+    outcomes.some(
+      (result) =>
+        encodeLayout(finishStoragePublication(layout, result)).byteLength > maxLayoutBytes,
+    )
+  )
+    throw new Error('storage_publication_layout_capacity');
+}
+
+function layoutPaths(dataRoot: string) {
+  if (!isAbsolute(dataRoot)) throw new Error('Storage data root must be absolute');
+  return {
+    layout: join(dataRoot, 'db.json'),
+    published: join(dataRoot, 'db', '.storage-layout-initialized'),
+    recovery: join(dataRoot, 'db', '.storage-layout-recovery'),
+  };
+}
+
+type StorageLayoutPaths = ReturnType<typeof layoutPaths>;
+
 export class StorageLayoutStore {
-  readonly #path: string;
-  readonly #published: string;
+  readonly #paths: StorageLayoutPaths;
 
   constructor(dataRoot: string) {
-    if (!isAbsolute(dataRoot)) throw new Error('Storage data root must be absolute');
-    this.#path = join(dataRoot, 'db.json');
-    this.#published = join(dataRoot, 'db', '.storage-layout-initialized');
+    this.#paths = layoutPaths(dataRoot);
   }
 
   async read(): Promise<StorageLayout | undefined> {
-    return parseLayout((await readPrivateBytesFile(this.#path, maxLayoutBytes))?.bytes);
+    return parseLayout((await readPrivateBytesFile(this.#paths.layout, maxLayoutBytes))?.bytes);
   }
 
   async hasPublishedLayout(): Promise<boolean> {
-    return (await readPrivateBytesFile(this.#published, 100)) !== undefined;
+    return (await readPrivateBytesFile(this.#paths.published, 100)) !== undefined;
   }
 
   async markPublishedLayout(): Promise<void> {
-    if (!(await this.hasPublishedLayout())) await writePrivateTextFile(this.#published, '1\n');
+    if (!(await this.hasPublishedLayout()))
+      await writePrivateTextFile(this.#paths.published, '1\n');
   }
 
-  async transact<Result>(
+  /** A missing route may only be reconstructed from a sealed copy of the last commit. */
+  async recoverMissingLayout(): Promise<StorageLayout | undefined> {
+    let recovered: StorageLayout | undefined;
+    await updatePrivateBytesFile(this.#paths.layout, maxLayoutBytes, async (content) => {
+      if (content) {
+        recovered = parseLayout(content.bytes);
+        return undefined;
+      }
+      const record = await readPrivateBytesFile(this.#paths.recovery, maxLayoutBytes + 128);
+      if (!record) return undefined;
+      const evidence: unknown = JSON.parse(
+        new TextDecoder('utf-8', { fatal: true }).decode(record.bytes),
+      );
+      if (!isRecord(evidence) || (evidence.state !== 'uncertain' && evidence.state !== 'committed'))
+        throw new Error('Invalid storage layout recovery evidence');
+      if (evidence.state !== 'committed') return undefined;
+      if (!isRecord(evidence.layout)) throw new Error('Missing committed storage layout evidence');
+      const encoded = Buffer.from(JSON.stringify(evidence.layout, null, 2) + '\n');
+      recovered = parseLayout(encoded);
+      return encoded;
+    });
+    return recovered;
+  }
+
+  transact<Result>(
     update: (current: StorageLayout | undefined) => Promise<StorageLayoutUpdate<Result>>,
   ): Promise<Result> {
-    let outcome: StorageLayoutUpdate<Result> | undefined;
-    await updatePrivateBytesFile(this.#path, maxLayoutBytes, async (content) => {
-      const current = parseLayout(content?.bytes);
-      outcome = await update(current);
-      if (outcome.next === undefined) return undefined;
-      if (outcome.next.configRevision !== (current?.configRevision ?? 0) + 1)
-        throw new Error('Storage layout revision must advance by one');
-      const next = Buffer.from(JSON.stringify(outcome.next, null, 2) + '\n');
-      parseLayout(next);
-      return next;
-    });
-    if (!outcome) throw new Error('Storage layout transaction did not execute');
-    return outcome.value;
+    return transactLayout(this.#paths, 'configuration', update);
   }
 
   compareAndSwap(
@@ -150,4 +229,96 @@ export class StorageLayoutStore {
       return { value: next, next };
     });
   }
+}
+
+type LayoutMutation = 'initialize' | 'configuration' | 'queue' | 'complete';
+
+async function transactLayout<Result>(
+  paths: StorageLayoutPaths,
+  mutation: LayoutMutation,
+  update: (current: StorageLayout | undefined) => Promise<StorageLayoutUpdate<Result>>,
+): Promise<Result> {
+  let outcome: StorageLayoutUpdate<Result> | undefined;
+  let replacement: { layout: StorageLayout; bytes: Buffer } | undefined;
+  await updatePrivateBytesFile(paths.layout, maxLayoutBytes, async (content) => {
+    const current = parseLayout(content?.bytes);
+    outcome = await update(structuredClone(current));
+    if (outcome.next === undefined) return undefined;
+    if (!current && mutation !== 'initialize') throw new Error('storage_layout_missing');
+    const supplied = encodeLayout(outcome.next);
+    if (supplied.byteLength > maxLayoutBytes) throw new Error('Invalid storage layout size');
+    const next = parseLayout(supplied)!;
+    if (next.configRevision !== (current?.configRevision ?? 0) + 1)
+      throw new Error('Storage layout revision must advance by one');
+    if (current && mutation !== 'complete' && next.primaryStorageId !== current.primaryStorageId)
+      throw new Error('storage_primary_change_requires_publication');
+    if (current && mutation === 'configuration') {
+      const definitions = new Map(
+        current.activeStorages.map((instance) => [instance.id, instance]),
+      );
+      for (const instance of next.activeStorages) {
+        const previous = definitions.get(instance.id);
+        if (previous && !isDeepStrictEqual(previous, instance))
+          throw new Error('storage_instance_definition_conflict');
+      }
+    }
+    if (
+      mutation !== 'complete' &&
+      JSON.stringify(current?.publications) !== JSON.stringify(next.publications)
+    )
+      throw new Error('storage_publication_history_conflict');
+    if (
+      mutation !== 'queue' &&
+      mutation !== 'complete' &&
+      JSON.stringify(current?.pendingPublication) !== JSON.stringify(next.pendingPublication)
+    )
+      throw new Error('storage_publication_pending');
+    assertPublicationCapacity(next);
+    // Invalidate the previous receipt before replacing db.json. A crash must not allow
+    // recovery to an earlier primary when the layout's atomic replacement is uncertain.
+    await writePrivateTextFile(paths.recovery, '{"state":"uncertain"}\n');
+    replacement = { layout: next, bytes: encodeLayout(next) };
+    return replacement.bytes;
+  });
+  if (!outcome) throw new Error('Storage layout transaction did not execute');
+  const sealed = replacement;
+  if (sealed) {
+    // Reacquire the same lock before sealing, so a later concurrent layout cannot be
+    // superseded by this transaction's receipt. db.json remains the commit point.
+    await updatePrivateBytesFile(paths.layout, maxLayoutBytes, async (content) => {
+      if (content && sealed.bytes.equals(content.bytes))
+        await writePrivateTextFile(
+          paths.recovery,
+          JSON.stringify({ state: 'committed', layout: sealed.layout }) + '\n',
+        );
+      return undefined;
+    });
+  }
+  return outcome.value;
+}
+
+/** Internal boot capabilities. The public layout object exposes only configuration writes. */
+export function createManagedStorageLayout(dataRoot: string) {
+  const paths = layoutPaths(dataRoot);
+  const layout = new StorageLayoutStore(dataRoot);
+  const queue: StoragePublicationQueue = (update) => transactLayout(paths, 'queue', update);
+  const complete: StoragePublicationCompletion = (current, result) =>
+    transactLayout(paths, 'complete', async (latest) => {
+      if (JSON.stringify(latest) !== JSON.stringify(current))
+        throw new Error('storage_config_revision_conflict');
+      const next = finishStoragePublication(current, result);
+      return { value: next, next };
+    });
+  return {
+    layout,
+    queue,
+    complete,
+    initialize(initial: StorageLayout): Promise<void> {
+      return transactLayout(paths, 'initialize', async (current) => {
+        if (current || (await layout.hasPublishedLayout()))
+          throw new Error('storage_config_revision_conflict');
+        return { value: undefined, next: initial };
+      });
+    },
+  };
 }

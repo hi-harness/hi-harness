@@ -4,9 +4,13 @@ import { observeSqliteQueue } from '@hh/observability';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
-import { prepareLocalDatabaseFile, preparePrivateFile } from '@hh/fs';
+import { identifyPrivateFile, prepareLocalDatabaseFile, preparePrivateFile } from '@hh/fs';
 import type { SqliteStorageHandle, SqliteStorageOptions } from '@hh/storage';
 import { MissingStorageDataError, type StorageOpenMode } from '@hh/storage/backend';
+import {
+  storageMigrationIdentityMatches,
+  type StorageMigrationIdentity,
+} from '@hh/storage/migration';
 import { migrate } from './migrate.js';
 import { createGoalStore } from './goals.js';
 import { createTaskStore } from './tasks.js';
@@ -23,6 +27,7 @@ export interface SqliteStorageAdapterHandle extends SqliteStorageHandle {
 export async function openSqliteStorage(
   options: SqliteStorageOptions | string,
   mode: StorageOpenMode = 'create-or-adopt',
+  expectedIdentity?: StorageMigrationIdentity,
 ): Promise<SqliteStorageAdapterHandle> {
   if (typeof options !== 'string' && !path.isAbsolute(options.dataRoot))
     throw new Error('dataRoot must be an absolute directory');
@@ -38,16 +43,25 @@ export async function openSqliteStorage(
     throw error;
   });
   let location: string | URL = databasePath;
+  async function verifyExistingIdentity() {
+    if (expectedIdentity) {
+      const current = await identifyPrivateFile(databasePath);
+      if (!current.fileKey || !storageMigrationIdentityMatches(expectedIdentity, current))
+        throw new Error('storage_database_identity_changed');
+    }
+  }
   if (mustExist) {
     // SQLite itself must refuse to create a file if it disappears after path validation.
     const existing = pathToFileURL(databasePath);
     existing.searchParams.set('mode', 'rw');
     location = existing;
+    await verifyExistingIdentity();
   } else {
     await preparePrivateFile(databasePath);
   }
   const database = new DatabaseSync(location, { enableForeignKeyConstraints: true });
   try {
+    if (mustExist) await verifyExistingIdentity();
     if (typeof options === 'string' || options.exclusive) {
       try {
         database.exec(

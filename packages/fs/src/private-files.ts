@@ -288,7 +288,15 @@ export async function identifyPrivateFile(path: string): Promise<{
 }> {
   const value = await privateFileStat(path);
   const location = await realpath(path);
-  return { location, ...(value.ino === 0n ? {} : { fileKey: `${value.dev}:${value.ino}` }) };
+  // Linux can expose mutable ctime as birthtime where the filesystem lacks creation times.
+  const birth =
+    (process.platform === 'darwin' || process.platform === 'win32') && value.birthtimeNs > 0n
+      ? `:${value.birthtimeNs}`
+      : '';
+  return {
+    location,
+    ...(value.ino === 0n ? {} : { fileKey: `${value.dev}:${value.ino}${birth}` }),
+  };
 }
 
 /** Delete a private file; a missing file is already in the intended state. */
