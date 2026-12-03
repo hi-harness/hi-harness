@@ -174,7 +174,9 @@ export function DecisionSettingsPanel({
                       ? 'events.modelRequired'
                       : 'events.unavailable',
                   )
-                : t('events.mainHint', { minutes: prefs.intervalMinutes })
+                : onboarding
+                  ? t('events.mainOnboardingHint')
+                  : t('events.mainHint', { minutes: prefs.intervalMinutes })
               : mode === 'collect'
                 ? t('events.collectHint')
                 : [saved && providerLabel(saved.provider, selected), saved?.model]

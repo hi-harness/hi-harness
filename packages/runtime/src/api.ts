@@ -81,6 +81,7 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
     input: {
       context: RequestContext;
       nativeSession: boolean;
+      ephemeral?: boolean;
       model?: import('@hh/harness-adapter').CustomModel;
       onConnectionLost?(): void;
       onConnectionRestored?(): void;

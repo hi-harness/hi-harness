@@ -144,6 +144,7 @@ function configureRuntimeProfile(
     async create({
       context,
       nativeSession,
+      ephemeral,
       extension,
       model,
       bridge,
@@ -246,6 +247,7 @@ function configureRuntimeProfile(
           harness = createHarness('codex', {
             ...native,
             ...resolved,
+            ...(ephemeral ? { ephemeral: true } : {}),
             ...(onConnectionLost ? { onConnectionLost } : {}),
             ...(onConnectionRestored ? { onConnectionRestored } : {}),
             ...(startup ? { reconnectOnDisconnect: true } : {}),
