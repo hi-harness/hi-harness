@@ -1,7 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@hh/observability';
 import { listReferencePage, listReferenceProjects } from './reference-projects.js';
-import { ApplicationError, assertDataScope, dataScopeKey, isRuntimeKind } from '@hh/contracts';
+import {
+  EventDispatchSchema,
+  eventDispatchTool,
+  ApplicationError,
+  assertDataScope,
+  dataScopeKey,
+  isRuntimeKind,
+} from '@hh/contracts';
 import { type Harness, ExtensionBridge, type HookName } from '@hh/harness-adapter';
 import type {
   RequestContext,
@@ -205,7 +212,18 @@ export function createRuntimeHost(
     let bridge = bridges.get(key);
     if (!bridge) {
       bridge = createExtension(structuredClone(context))
-        .then((extension) => ExtensionBridge.listen(extension.tools ?? []))
+        .then((extension) =>
+          ExtensionBridge.listen([
+            ...(extension.tools ?? []),
+            {
+              ...eventDispatchTool,
+              inputSchema: eventDispatchTool.inputSchema as Record<
+                string,
+                import('@hh/harness-adapter').Json
+              >,
+            },
+          ]),
+        )
         .catch((error) => {
           bridges.delete(key);
           throw error;
@@ -717,6 +735,65 @@ export function createRuntimeHost(
     return profile.nativeInference;
   }
   return {
+    async runEventDispatch(context, input) {
+      const profile = authorized(context, input.profileId);
+      const selection = input.model;
+      const managed = Boolean(selection?.configurationId || selection?.accountProviderId);
+      const resolved =
+        managed && selection
+          ? await options.modelRegistry?.resolve(
+              context,
+              modelTarget(profile),
+              selection,
+              'event-dispatch:' + input.conversationId,
+            )
+          : undefined;
+      if (managed && !resolved) throw unavailable();
+      const model = resolved?.model ?? selection;
+      const extension = createToolExtension(
+        {
+          version: '1',
+          systemPrompt: '',
+          tools: [eventDispatchTool],
+        },
+        async (call) => {
+          input.signal.throwIfAborted();
+          if (call.name !== eventDispatchTool.name)
+            throw new ApplicationError('forbidden', 'Unexpected dispatch tool');
+          await input.submit(EventDispatchSchema.parse(call.input));
+          return { callId: call.callId, isError: false, output: { committed: true } };
+        },
+      );
+      input.signal.throwIfAborted();
+      const resource = await profile.create({
+        context,
+        nativeSession: false,
+        extension,
+        bridge: () => bridgeFor(context),
+        ...(resolved ? { model: resolved.model } : {}),
+      });
+      try {
+        input.signal.throwIfAborted();
+        const session = await resource.harness.createConversation({
+          toolNames: [eventDispatchTool.name],
+          ...(model
+            ? { model: { id: model.id, ...(model.provider ? { provider: model.provider } : {}) } }
+            : {}),
+        });
+        try {
+          resolved?.beginRun?.(input.attemptId, 'side');
+          await resource.harness.run(session.id, input.instruction, {
+            signal: input.signal,
+            userInputDeniedReason: 'Background event routing is unattended',
+            authorizeTool: async ({ name }) => (name === eventDispatchTool.name ? 'allow' : 'deny'),
+          });
+        } finally {
+          await resource.harness.closeSession(session.id);
+        }
+      } finally {
+        await resource.close();
+      }
+    },
     async nativeInferenceModels(context, profileId) {
       const profile = authorized(context, profileId);
       if (profile.inference) return profile.inference.models?.(context) ?? [];

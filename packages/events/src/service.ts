@@ -7,10 +7,15 @@ import {
   EventSchema,
   EventSearchQuerySchema,
   type EventRecord,
+  type DecidedEventsBatch,
+  type DecisionEvaluation,
+  type EventTarget,
   type EventReceipt,
   type RequestContext,
   type DecisionRequest,
 } from '@hh/contracts';
+import type { StorageTransaction } from '@hh/storage';
+import { processDispatch } from './dispatch.js';
 import type { EventBatch, EventDelivery, EventService } from './api.js';
 import type { EventDependencies } from './ports.js';
 import { createEventDelivery } from './delivery.js';
@@ -19,6 +24,7 @@ import {
   assertCurrentEvent,
   inboxKey,
   listRecords,
+  lastAdvancement,
   scopeKey,
   sourceConversationKey,
   targetKey,
@@ -154,25 +160,41 @@ export function createEventService(deps: EventDependencies): EventService {
       await drain(context, eventId);
       return (await service.get(context, eventId))!;
     },
-    processPending: (context) => drain(context),
+    processPending: (context, retryPending) => drain(context, undefined, retryPending),
+    processBatch(context, settings, signal) {
+      const key = scopeKey(context);
+      const active = running.get(key);
+      if (active) return active;
+      const work = processDispatch(deps, context, settings, signal, applyResult).finally(() =>
+        running.delete(key),
+      );
+      running.set(key, work);
+      return work;
+    },
   };
 
-  function drain(context: RequestContext, explicitId?: string): Promise<void> {
+  function drain(
+    context: RequestContext,
+    explicitId?: string,
+    retryPending = false,
+  ): Promise<void> {
     if (!deps.decision) return Promise.resolve();
     const key = scopeKey(context);
     const active = running.get(key);
     if (active) return active;
-    const work = consume(context, explicitId).finally(() => running.delete(key));
+    const work = consume(context, explicitId, retryPending).finally(() => running.delete(key));
     running.set(key, work);
     return work;
   }
 
-  async function consume(context: RequestContext, explicitId?: string) {
+  async function consume(context: RequestContext, explicitId?: string, retryPending = false) {
     const attempted = new Set<string>();
     while (true) {
       if (deps.decisionEnabled && !(await deps.decisionEnabled(context))) return;
       if (backgroundPauseFor(await deps.canStartBackground?.(context))) return;
       const entries = await deps.storage.transaction(context, async (tx) => {
+        const policy = await deps.processing?.(tx, context);
+        if (policy && policy.mode !== 'dedicated') return [];
         const queue = await listRecords<IngressEntry>(tx, 'event_queue');
         const candidates = [];
         for (const row of queue) {
@@ -211,7 +233,12 @@ export function createEventService(deps: EventDependencies): EventService {
             candidates.push({ row, record: event.value });
         }
         // Fresh arrivals or an explicit request retry failures once; idle ticks do not.
-        if (!explicitId && !candidates.some(({ row }) => row.value.state === 'new')) return [];
+        if (
+          !retryPending &&
+          !explicitId &&
+          !candidates.some(({ row }) => row.value.state === 'new')
+        )
+          return [];
         if (candidates.length) {
           let cursor: string | undefined;
           do {
@@ -246,13 +273,22 @@ export function createEventService(deps: EventDependencies): EventService {
         if (deps.decisionEnabled && !(await deps.decisionEnabled(context))) return;
         if (backgroundPauseFor(await deps.canStartBackground?.(context))) return;
         attempted.add(row.id);
-        await judge(context, row.value, record);
+        await judge(context, row.value, record, row.revision);
       }
       if (explicitId) return;
     }
   }
 
-  async function judge(context: RequestContext, queued: IngressEntry, record: EventRecord) {
+  async function judge(
+    context: RequestContext,
+    queued: IngressEntry,
+    record: EventRecord,
+    revision: number,
+  ) {
+    const policy =
+      deps.processing &&
+      (await deps.storage.transaction(context, (tx) => deps.processing!(tx, context)));
+    if (policy && policy.mode !== 'dedicated') return;
     const snapshot = await deps.snapshot!(context, record.received);
     const { memory_profile: suppliedMemoryProfile, ...routingSnapshot } = snapshot;
     const frozen = queued.memoryOnly
@@ -274,7 +310,7 @@ export function createEventService(deps: EventDependencies): EventService {
     if (!rules.length) {
       await deps.storage.transaction(context, async (tx) => {
         const row = await tx.get<IngressEntry>('event_queue', record.eventId);
-        if (row)
+        if (row?.revision === revision)
           await tx.put<IngressEntry>('event_queue', {
             id: row.id,
             expectedRevision: row.revision,
@@ -283,25 +319,7 @@ export function createEventService(deps: EventDependencies): EventService {
       });
       return;
     }
-    const sourceKey = sourceConversationKey(record.received.event);
-    const last = sourceKey
-      ? await deps.storage.transaction(context, async (tx) => {
-          const previous = (await tx.get<SourceAdvancement>('event_source_progress', sourceKey))
-            ?.value;
-          if (!previous || previous.eventId === record.eventId) return undefined;
-          const source = await tx.get<EventRecord>('events', previous.eventId);
-          if (!source) throw new Error('event_not_found');
-          const { request_id, timestamp, body } = source.value.received.event;
-          return {
-            eventId: previous.eventId,
-            request_id,
-            timestamp,
-            body,
-            targets: previous.targets,
-            decided_at: previous.decidedAt,
-          };
-        })
-      : undefined;
+    const last = await deps.storage.transaction(context, (tx) => lastAdvancement(tx, record));
     let input = DecisionInputSchema.parse({
       ...(queued.memoryOnly ? frozen!.value.input! : routingSnapshot),
       routing_rules: rules,
@@ -399,90 +417,113 @@ export function createEventService(deps: EventDependencies): EventService {
       evaluation = { status: 'decided', batch: result };
     }
     await deps.storage.transaction(context, async (tx) => {
+      const latest = await deps.processing?.(tx, context);
+      if (latest && (latest.mode !== 'dedicated' || latest.revision !== policy?.revision)) return;
+      if ((await tx.get('event_queue', record.eventId))?.revision !== revision) return;
       await tx.put<EventBatch>('event_batches', {
         id: input.batch_id,
         expectedRevision: null,
         value: { input, result, evaluatedAt: new Date().toISOString() },
       });
-      const current = await tx.get<EventRecord>('events', record.eventId);
-      const row = await tx.get<IngressEntry>('event_queue', record.eventId);
-      if (!current || !row) throw new Error('event_not_found');
-      const decisions = new Map(
-        current.value.evaluation?.decisions.map((entry) => [targetKey(entry.target), entry]) ?? [],
-      );
-      for (const entry of result?.events ?? [])
-        decisions.set(targetKey(entry.decision_result.target), entry.decision_result);
-      const remaining = outstanding.filter((target) => !decisions.has(targetKey(target)));
-      const eventEvaluation: EventRecord['evaluation'] =
-        evaluation.status === 'pending'
-          ? {
-              ...(evaluation.reason === 'input_too_large'
-                ? ({ status: 'discarded', reason: 'input_too_large' } as const)
-                : ({ status: 'pending', reason: evaluation.reason } as const)),
-              batchId: input.batch_id,
-              decisions: [...decisions.values()],
-              ...(evaluation.http_status !== undefined
-                ? { http_status: evaluation.http_status }
-                : {}),
-            }
-          : { status: 'decided', batchId: input.batch_id, decisions: [...decisions.values()] };
-      const actionable =
-        result?.events.filter(
-          ({ decision_result }) => decision_result.tag === 'do' || decision_result.tag === 'wait',
-        ) ?? [];
-      const now = new Date().toISOString();
-      for (const {
-        decision_result: { target, tag },
-      } of actionable) {
-        if (tag !== 'do' && tag !== 'wait') continue;
-        await tx.put<InboxEntry>('event_inbox', {
-          id: inboxKey(target, record.eventId),
-          expectedRevision: null,
-          value: { eventId: record.eventId, target, tag, enqueuedAt: now },
-        });
-      }
-      const memoryTag = result?.memory_decisions?.find(
-        (entry) => entry.request_id === record.received.event.request_id,
-      )?.tag;
-      const updated: EventRecord = {
-        ...current.value,
-        evaluation: eventEvaluation,
-        ...(memoryTag ? { memoryDecision: { tag: memoryTag, batchId: input.batch_id } } : {}),
-        ...(actionable.length ? { delivery: { status: 'queued' } as const } : {}),
-      };
-      await tx.put<EventRecord>('events', {
-        id: record.eventId,
-        expectedRevision: current.revision,
-        value: updated,
-      });
-      if (evaluation.status === 'decided') await deps.onDecided?.(tx, updated);
-      if (memoryFailed && eventEvaluation.status !== 'discarded')
-        await tx.put<IngressEntry>('event_queue', {
-          id: row.id,
-          expectedRevision: row.revision,
-          value: { eventId: row.id, state: 'pending', memoryOnly: true },
-        });
-      else if (eventEvaluation.status === 'discarded' || !remaining.length)
-        await tx.delete('event_queue', row.id);
-      else
-        await tx.put<IngressEntry>('event_queue', {
-          id: row.id,
-          expectedRevision: row.revision,
-          value: { eventId: row.id, state: 'pending', targets: remaining },
-        });
-      const advanced = result?.events.some(({ decision_result }) => decision_result.tag === 'do');
-      if (sourceKey && advanced) {
-        const targets = [...decisions.values()]
-          .filter(({ tag }) => tag === 'do')
-          .map(({ target }) => target);
-        const previous = await tx.get('event_source_progress', sourceKey);
-        await tx.put<SourceAdvancement>('event_source_progress', {
-          id: sourceKey,
-          expectedRevision: previous?.revision ?? null,
-          value: { eventId: record.eventId, targets, decidedAt: now },
-        });
-      }
+      await applyResult(tx, record, input.batch_id, result, evaluation, outstanding, memoryFailed);
     });
+  }
+
+  async function applyResult(
+    tx: StorageTransaction,
+    record: EventRecord,
+    batchId: string,
+    result: DecidedEventsBatch | null,
+    evaluation: DecisionEvaluation,
+    outstanding: EventTarget[],
+    memoryFailed: boolean,
+    groups?: Map<string, number>,
+  ) {
+    const current = await tx.get<EventRecord>('events', record.eventId);
+    const row = await tx.get<IngressEntry>('event_queue', record.eventId);
+    if (!current || !row) throw new Error('event_not_found');
+    const decisions = new Map(
+      current.value.evaluation?.decisions.map((entry) => [targetKey(entry.target), entry]) ?? [],
+    );
+    for (const entry of result?.events ?? [])
+      decisions.set(targetKey(entry.decision_result.target), entry.decision_result);
+    const remaining = outstanding.filter((target) => !decisions.has(targetKey(target)));
+    const eventEvaluation: EventRecord['evaluation'] =
+      evaluation.status === 'pending'
+        ? {
+            ...(evaluation.reason === 'input_too_large'
+              ? ({ status: 'discarded', reason: 'input_too_large' } as const)
+              : ({ status: 'pending', reason: evaluation.reason } as const)),
+            batchId,
+            decisions: [...decisions.values()],
+            ...(evaluation.http_status !== undefined
+              ? { http_status: evaluation.http_status }
+              : {}),
+          }
+        : { status: 'decided', batchId, decisions: [...decisions.values()] };
+    const actionable =
+      result?.events.filter(
+        ({ decision_result }) => decision_result.tag === 'do' || decision_result.tag === 'wait',
+      ) ?? [];
+    const now = new Date().toISOString();
+    for (const {
+      decision_result: { target, tag },
+    } of actionable) {
+      if (tag !== 'do' && tag !== 'wait') continue;
+      await tx.put<InboxEntry>('event_inbox', {
+        id: inboxKey(target, record.eventId),
+        expectedRevision: null,
+        value: {
+          eventId: record.eventId,
+          target,
+          tag,
+          enqueuedAt: now,
+          ...(groups?.has(target.id) ? { group: { batchId, index: groups.get(target.id)! } } : {}),
+        },
+      });
+    }
+    const memoryTag = result?.memory_decisions?.find(
+      (entry) => entry.request_id === record.received.event.request_id,
+    )?.tag;
+    const updated: EventRecord = {
+      ...current.value,
+      evaluation: eventEvaluation,
+      ...(memoryTag ? { memoryDecision: { tag: memoryTag, batchId: batchId } } : {}),
+      ...(actionable.length ? { delivery: { status: 'queued' } as const } : {}),
+    };
+    await tx.put<EventRecord>('events', {
+      id: record.eventId,
+      expectedRevision: current.revision,
+      value: updated,
+    });
+    if (evaluation.status === 'decided') await deps.onDecided?.(tx, updated);
+    if (memoryFailed && eventEvaluation.status !== 'discarded')
+      await tx.put<IngressEntry>('event_queue', {
+        id: row.id,
+        expectedRevision: row.revision,
+        value: { eventId: row.id, state: 'pending', memoryOnly: true },
+      });
+    else if (eventEvaluation.status === 'discarded' || !remaining.length)
+      await tx.delete('event_queue', row.id);
+    else
+      await tx.put<IngressEntry>('event_queue', {
+        id: row.id,
+        expectedRevision: row.revision,
+        value: { eventId: row.id, state: 'pending', targets: remaining },
+      });
+    const advanced = result?.events.some(({ decision_result }) => decision_result.tag === 'do');
+    const sourceKey = sourceConversationKey(record.received.event);
+    if (sourceKey && advanced) {
+      const targets = [...decisions.values()]
+        .filter(({ tag }) => tag === 'do')
+        .map(({ target }) => target);
+      const previous = await tx.get('event_source_progress', sourceKey);
+      await tx.put<SourceAdvancement>('event_source_progress', {
+        id: sourceKey,
+        expectedRevision: previous?.revision ?? null,
+        value: { eventId: record.eventId, targets, decidedAt: now },
+      });
+    }
   }
   return service;
 }

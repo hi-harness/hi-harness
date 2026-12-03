@@ -155,6 +155,15 @@ export async function routeRuntime(
     ) {
       const value =
         (await input()) as unknown as import('@hh/contracts').SaveDecisionModelConfiguration;
+      if (parts.length === 2 && 'mode' in value && services.decisions.saveProcessing) {
+        send(
+          await services.decisions.saveProcessing(
+            context,
+            value as unknown as import('@hh/contracts').SaveEventProcessingSettings,
+          ),
+        );
+        return true;
+      }
       send(
         await (parts.length === 2
           ? services.decisions.save(context, value)

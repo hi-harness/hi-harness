@@ -31,7 +31,10 @@ export function createOpenClawBridgePlugin({
         description,
         inputSchema,
       })),
-    ) !== canonical(tools)
+    ) !==
+      canonical(
+        tools.filter((tool) => native.extension.tools?.some((entry) => entry.name === tool.name)),
+      )
   )
     throw new Error('Native and managed tool catalogs differ');
   const nativePlugin = native

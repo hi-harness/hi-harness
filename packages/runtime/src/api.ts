@@ -144,6 +144,18 @@ export interface RuntimeHostOptions {
   ) => Promise<void>;
 }
 export interface ConfiguredRuntimeHost extends RuntimeHost {
+  runEventDispatch(
+    context: RequestContext,
+    input: {
+      profileId: string;
+      conversationId: string;
+      model?: import('@hh/contracts').RuntimeModelSelection;
+      attemptId: string;
+      instruction: string;
+      signal: AbortSignal;
+      submit(value: import('@hh/contracts').EventDispatch): Promise<void>;
+    },
+  ): Promise<void>;
   nativeInferenceModels(
     context: RequestContext,
     profileId: string,

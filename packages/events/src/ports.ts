@@ -4,6 +4,19 @@ import type { EventDecisionService, EventDeliveryReceiver } from './api.js';
 
 export interface EventDependencies {
   storage: StorageService;
+  processing?(
+    tx: StorageTransaction,
+    context: RequestContext,
+  ): Promise<import('@hh/contracts').EventProcessingSettings>;
+  dispatchEvents?(
+    context: RequestContext,
+    input: {
+      attemptId: string;
+      instruction: string;
+      signal: AbortSignal;
+      submit(result: import('@hh/contracts').EventDispatch): Promise<void>;
+    },
+  ): Promise<void>;
   /** Persist derived queue records in the same transaction as each new event. */
   onPersist?(tx: StorageTransaction, record: EventRecord): Promise<void> | void;
   /** Atomic derived writes after a complete successful Decision. */

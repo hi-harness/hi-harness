@@ -2,7 +2,7 @@ import { createNativePlugin, type NativePluginResults } from '@hh/harness-adapte
 import { isAbsolute } from 'node:path';
 import { readTextFile, readTextFileSync } from '@hh/fs';
 import { FileSessionBindings, type HookName, type Json } from '@hh/harness-adapter/driver';
-import type { ToolResult } from '@hh/contracts';
+import { eventDispatchTool, type ToolResult } from '@hh/contracts';
 import type { RuntimeExtensionDefinition } from '@hh/runtime';
 import type { NativeRuntimeConnection } from './harnesses-api.js';
 import { createToolExtension } from '@hh/runtime';
@@ -149,11 +149,13 @@ export function createRuntimeOpenClawPlugin(
   return value.openClawBridge
     ? createNativePlugin('openclaw-bridge', {
         connection: value.openClawBridge,
-        tools: (extension.tools ?? []).map(({ name, description, inputSchema }) => ({
-          name,
-          description,
-          inputSchema,
-        })),
+        tools: [...(extension.tools ?? []), eventDispatchTool].map(
+          ({ name, description, inputSchema }) => ({
+            name,
+            description,
+            inputSchema: inputSchema as Record<string, Json>,
+          }),
+        ),
         native: { extension, bindings, availability },
       })
     : createNativePlugin('openclaw', { extension, options: { bindings, availability } });

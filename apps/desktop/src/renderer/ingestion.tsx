@@ -90,6 +90,9 @@ export function IngestionPanel({
   const recordsRef = useRef(records);
   const [cursor, setCursor] = useState<string>();
   const [deliveryReady, setDeliveryReady] = useState(false);
+  const [processingMode, setProcessingMode] =
+    useState<import('@hh/contracts').EventProcessingSettings['mode']>();
+  const [mainUnavailable, setMainUnavailable] = useState(false);
   const [decisionReady, setDecisionReady] = useState(false);
   const [error, setError] = useState('');
   const [refreshError, setRefreshError] = useState('');
@@ -232,7 +235,13 @@ export function IngestionPanel({
       if (!loadedMore.current) setCursor(page.nextCursor);
       setCatalog(catalog);
       setDeliveryReady(delivery.configured);
-      setDecisionReady(delivery.decisionConfigured !== false);
+      setProcessingMode(delivery.processing?.mode);
+      setMainUnavailable(Boolean(delivery.mainUnavailable));
+      setDecisionReady(
+        delivery.processing
+          ? delivery.processing.mode !== 'collect' && !delivery.mainUnavailable
+          : delivery.decisionConfigured !== false,
+      );
       setLoaded(true);
       setRefreshError(nativeError);
     } catch (error) {
@@ -306,7 +315,15 @@ export function IngestionPanel({
       )}
       {loaded && (!decisionReady || !deliveryReady || desktop?.verification) && (
         <p className="activity-availability">
-          {!decisionReady && <span>{t('settings.ingestion.automaticDecisionsAreDisabled')}</span>}
+          {!decisionReady && (
+            <span>
+              {t(
+                mainUnavailable
+                  ? 'events.unavailable'
+                  : 'settings.ingestion.automaticDecisionsAreDisabled',
+              )}
+            </span>
+          )}
           {(!deliveryReady || desktop?.verification) && (
             <span>{t('settings.ingestion.theGoalExecutionServiceIs')}</span>
           )}
@@ -629,17 +646,19 @@ export function IngestionPanel({
                 </p>
               </div>
             ))}
-            {!selected.expiredAt && selected.evaluation?.status === 'pending' && (
-              <button
-                className="pill"
-                disabled={busy || !decisionReady}
-                onClick={() =>
-                  void act(async () => setSelected(await activity.retry(selected.eventId)))
-                }
-              >
-                {t('settings.ingestion.makeDecisionAgain')}
-              </button>
-            )}
+            {processingMode !== 'main' &&
+              !selected.expiredAt &&
+              selected.evaluation?.status === 'pending' && (
+                <button
+                  className="pill"
+                  disabled={busy || !decisionReady}
+                  onClick={() =>
+                    void act(async () => setSelected(await activity.retry(selected.eventId)))
+                  }
+                >
+                  {t('settings.ingestion.makeDecisionAgain')}
+                </button>
+              )}
             {selected.evaluation?.status === 'decided' &&
               selected.evaluation.decisions.some((decision) => decision.tag === 'do') &&
               selected.delivery?.status !== 'accepted' && (

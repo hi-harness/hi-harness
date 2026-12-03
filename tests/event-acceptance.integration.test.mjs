@@ -122,3 +122,100 @@ test('independent user-memory record is persisted and queued atomically without 
     await db.storage.transaction(context, (tx) => tx.get('test-memory-admission', event.eventId)),
   );
 });
+
+test('one event batch commits exact target groups including a multi-target event and survives retry and restart', async (t) => {
+  const db = await database(t);
+  const policy = { mode: 'main', intervalMinutes: 5, revision: 1 };
+  let run,
+    calls = 0;
+  const deliveries = [];
+  const open = () =>
+    createEventService({
+      storage: db.storage,
+      decision: decision(recordAll),
+      snapshot: async () => snapshot,
+      processing: async () => policy,
+      dispatchEvents: async (_, input) => {
+        calls++;
+        await run(input);
+      },
+      receiver: {
+        accept: async (_, delivery) => {
+          deliveries.push(delivery);
+          return { status: 'accepted', batch_id: delivery.deliveryId };
+        },
+      },
+    });
+  let service = open();
+  const tick = () => service.processBatch(context, { ...policy }, new AbortController().signal);
+  await tick();
+  assert.equal(calls, 0);
+  const [a, b, c, old] = await service.ingestBatch(
+    context,
+    [2, 8, 9, 16].map((age, index) => ({
+      ...untargeted,
+      request_id: 'dispatch-' + index,
+      timestamp: new Date(Date.now() - age * 60_000).toISOString(),
+    })),
+  );
+  run = async () => {};
+  await assert.rejects(tick(), /not_submitted/);
+  assert.ok((await service.get(context, old.eventId)).expiredAt);
+  assert.equal((await service.get(context, a.eventId)).evaluation.status, 'pending');
+  await db.reopen();
+  service = open();
+  const routes = [
+    { target: 'release', eventIds: [a.eventId, b.eventId], summary: 'Release evidence' },
+    { target: 'budget', eventIds: [a.eventId], summary: 'Budget evidence' },
+  ];
+  run = async ({ submit, instruction }) => {
+    assert.ok(instruction.includes(a.eventId));
+    await assert.rejects(submit({ routes, noAction: [] }), /Missing event/);
+    await assert.rejects(submit({ routes, noAction: [a.eventId, c.eventId] }), /Invalid event/);
+    const payload = { routes, noAction: [c.eventId] };
+    await submit(payload);
+    await submit(payload);
+    throw Error('native exit after commit');
+  };
+  await tick();
+  await tick();
+  assert.equal(calls, 2);
+  await service.processDeliveries(context);
+  assert.deepEqual(
+    deliveries.map((d) => [d.summary, d.batch.events.map((e) => e.event.request_id).sort()]).sort(),
+    [
+      ['Budget evidence', ['dispatch-0']],
+      ['Release evidence', ['dispatch-0', 'dispatch-1']],
+    ],
+  );
+  assert.equal((await service.get(context, c.eventId)).delivery, undefined);
+  assert.equal((await service.get(context, a.eventId)).delivery.status, 'accepted');
+});
+
+test('a superseded batch cannot submit after mode changes and its queue stays consumable', async (t) => {
+  const db = await database(t);
+  const policy = { mode: 'main', intervalMinutes: 60, revision: 1 };
+  let receipt;
+  const service = createEventService({
+    storage: db.storage,
+    decision: decision(recordAll),
+    snapshot: async () => snapshot,
+    processing: async () => policy,
+    decisionEnabled: async () => policy.mode === 'dedicated',
+    dispatchEvents: async (_, input) => {
+      policy.mode = 'dedicated';
+      policy.revision++;
+      await input.submit({ routes: [], noAction: [receipt.eventId] });
+    },
+  });
+  receipt = await service.ingest(context, {
+    ...untargeted,
+    timestamp: new Date(Date.now() - 65 * 60_000).toISOString(),
+  });
+  await assert.rejects(
+    service.processBatch(context, { ...policy }, new AbortController().signal),
+    /mode changed/,
+  );
+  await service.processPending(context);
+  assert.equal((await service.get(context, receipt.eventId)).evaluation.status, 'decided');
+});
