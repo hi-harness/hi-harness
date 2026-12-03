@@ -105,7 +105,7 @@ export function SettingsTimeSelect({
       value={value}
       isDisabled={disabled}
       isInvalid={Boolean(errorId)}
-      aria-describedby={errorId ?? descriptionId}
+      {...((errorId ?? descriptionId) && { 'aria-describedby': errorId ?? descriptionId })}
       onChange={(time: Time | null) => {
         if (time) onTime(time.hour, time.minute);
       }}

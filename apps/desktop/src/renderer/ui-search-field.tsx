@@ -46,7 +46,7 @@ export function UiSearchField({
           id={inputId}
           ref={ref}
           maxLength={maxLength}
-          placeholder={placeholder}
+          placeholder={placeholder ?? ''}
           onKeyDown={onKeyDown}
         />
         <SearchField.ClearButton aria-label={t('desktop.memory.clearSearch')}>

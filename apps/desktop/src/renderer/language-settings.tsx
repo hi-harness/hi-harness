@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { transitionLanguage } from './setup-transition.js';
 import { useState } from 'react';
 import { useDesktopLanguage, isDesktopLanguage, saveDesktopLanguage, t } from './locale.js';
@@ -51,7 +52,9 @@ export function LanguageSettings({ login = false, disabled = false } = {}) {
       />
     </div>
   );
-  const notices = failed && <p role="alert">{t('settings.language.saveFailed')}</p>;
+  const notices = failed && (
+    <FeedbackToast tone="danger">{t('settings.language.saveFailed')}</FeedbackToast>
+  );
 
   return login ? (
     <section className="language-settings login-language-settings" aria-label={label}>

@@ -70,7 +70,7 @@
   width: 100%;
   padding: 6px 8px;
   border-radius: var(--hh-menu-item-radius);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .user-question-option:not(:has(input:checked)):hover {
   background: var(--default);
@@ -218,6 +218,6 @@
   background: none;
   color: var(--accent);
   padding: 0 0 8px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   font-size: 12px;
 }

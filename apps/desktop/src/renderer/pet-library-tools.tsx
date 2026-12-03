@@ -1,3 +1,4 @@
+import { FeedbackToast, useResultToast } from './result-toast.js';
 import { presentation } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { petText } from './pet-text.js';
@@ -76,18 +77,7 @@ export function usePetLibraryTools({
   const reading = useRef(false);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, updateMessage] = useState<{
-    text: string;
-    tone: 'success' | 'error' | 'warning';
-  }>();
-  function setMessage(text: string, tone: 'success' | 'error' | 'warning' = 'error') {
-    updateMessage(text ? { text, tone } : undefined);
-  }
-  useEffect(() => {
-    if (!message) return;
-    const timer = setTimeout(() => updateMessage(undefined), 6000);
-    return () => clearTimeout(timer);
-  }, [message]);
+  const { showToast: setMessage, dismissToast, toast } = useResultToast('danger', 6000);
   const [deleting, setDeleting] = useState<PetCatalogItem>();
   const [uncertain, setUncertain] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
@@ -102,7 +92,7 @@ export function usePetLibraryTools({
     if (reading.current || blocked) return;
     reading.current = true;
     setBusy(true);
-    setMessage('');
+    dismissToast();
     setPending(undefined);
     setDeleting(undefined);
     setPreviewFailed(false);
@@ -178,7 +168,7 @@ export function usePetLibraryTools({
     const target = kind === 'import' ? candidate?.preview.item : deleting;
     if (!target || (kind === 'import' && candidate?.identity !== desktopIdentity())) return;
     setBusy(true);
-    setMessage('');
+    dismissToast();
     const identity = desktopIdentity();
     try {
       try {
@@ -199,7 +189,7 @@ export function usePetLibraryTools({
             ? t('settings.petLibraryTools.petDeleted')
             : t('settings.petLibraryTools.petImportedSelectItIn')
           : t('settings.petLibraryTools.theOperationIsIncompleteOr'),
-        done ? 'success' : 'warning',
+        done ? 'default' : 'danger',
       );
       setPending(undefined);
       setDeleting(undefined);
@@ -211,14 +201,14 @@ export function usePetLibraryTools({
                 pet: petText(actual).name,
               })
             : t('settings.petLibraryTools.thePetWasImportedCheck'),
-          applied ? 'success' : 'warning',
+          applied ? 'default' : 'danger',
         );
       } else await onChanged();
     } catch {
       setUncertain(true);
       setPending(undefined);
       setDeleting(undefined);
-      setMessage(t('settings.petLibraryTools.theResultIsUnconfirmedRefresh'), 'warning');
+      setMessage(t('settings.petLibraryTools.theResultIsUnconfirmedRefresh'), 'danger');
     } finally {
       setBusy(false);
     }
@@ -226,7 +216,7 @@ export function usePetLibraryTools({
   async function exportPet() {
     if (!selected) return;
     setBusy(true);
-    setMessage('');
+    dismissToast();
     try {
       if (native)
         await native.postMessage({
@@ -253,7 +243,7 @@ export function usePetLibraryTools({
   async function scale(value: number) {
     if (!native) return;
     setScaleValue(value);
-    setMessage('');
+    dismissToast();
     try {
       await native.postMessage({
         method: 'petScale',
@@ -261,7 +251,7 @@ export function usePetLibraryTools({
         scale: value / 100,
       });
     } catch {
-      setMessage(t('settings.petLibraryTools.theSizeChangeIsUnconfirmed'), 'warning');
+      setMessage(t('settings.petLibraryTools.theSizeChangeIsUnconfirmed'), 'danger');
     }
   }
   const importPetLabel = t('settings.petLibraryTools.importPet');
@@ -289,7 +279,7 @@ export function usePetLibraryTools({
       },
     },
     requestDelete(item: PetCatalogItem) {
-      setMessage('');
+      dismissToast();
       setDeleting(item);
       setPending(undefined);
     },
@@ -416,7 +406,7 @@ export function usePetLibraryTools({
                 });
                 await onChanged();
               } catch {
-                setMessage(t('settings.petLibraryTools.theLabelSettingIsUnconfirmed'), 'warning');
+                setMessage(t('settings.petLibraryTools.theLabelSettingIsUnconfirmed'), 'danger');
               } finally {
                 setBusy(false);
               }
@@ -427,25 +417,7 @@ export function usePetLibraryTools({
     ) : null,
     feedback: (
       <>
-        {message && (
-          <div
-            className={`pet-toast pet-toast-${message.tone}`}
-            role={message.tone === 'error' ? 'alert' : 'status'}
-          >
-            <span className="pet-toast-symbol" aria-hidden="true">
-              {message.tone === 'success' ? '✓' : message.tone === 'error' ? '×' : '!'}
-            </span>
-            <span>{message.text}</span>
-            <button
-              className="pet-icon-button"
-              type="button"
-              aria-label={t('settings.petLibraryTools.dismissNotice')}
-              onClick={() => updateMessage(undefined)}
-            >
-              <Icon name="close" />
-            </button>
-          </div>
-        )}
+        {toast}
         {uncertain && (
           <IconButton
             icon="refresh"
@@ -457,7 +429,7 @@ export function usePetLibraryTools({
                 await client.pets();
                 await onChanged();
                 setUncertain(false);
-                setMessage(t('settings.petLibraryTools.theCatalogWasRefreshedCheck'), 'success');
+                setMessage(t('settings.petLibraryTools.theCatalogWasRefreshedCheck'), 'default');
               } catch {
                 setMessage(t('settings.petLibraryTools.theCatalogIsStillUnavailable'));
               } finally {
@@ -493,7 +465,9 @@ export function usePetLibraryTools({
                   : t('settings.petLibraryTools.confirmToAddThisPet')}
               </p>
               {previewFailed && (
-                <p role="alert">{t('settings.petLibraryTools.thePreviewFailedCheckThe')}</p>
+                <FeedbackToast tone="danger">
+                  {t('settings.petLibraryTools.thePreviewFailedCheckThe')}
+                </FeedbackToast>
               )}
               <div className="pet-confirm-actions">
                 <button

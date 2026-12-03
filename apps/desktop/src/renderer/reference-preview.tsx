@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -68,7 +69,7 @@ export function ReferencePreview({
           </details>
         )}
         {failed ? (
-          <p role="alert">{t('desktop.referencePreview.unavailable')}</p>
+          <FeedbackToast tone="danger">{t('desktop.referencePreview.unavailable')}</FeedbackToast>
         ) : content === undefined ? (
           <p role="status">
             <LoadingLabel>{t('desktop.referencePreview.loading')}</LoadingLabel>

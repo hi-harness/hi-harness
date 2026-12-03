@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { Input } from '@heroui/react/input';
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -277,16 +278,19 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
             !activatingInBackground &&
             status.active !== 'local' && (
               <div className="embedding-download-row">
-                <p className="memory-settings-hint" role="status">
-                  {t(
-                    !status.localAvailable
-                      ? 'settings.embedding.localUnsupported'
-                      : status.download?.state === 'failed' ||
-                          status.download?.state === 'cancelled'
-                        ? `settings.embedding.download.${status.download.state}`
+                {!status.localAvailable ? (
+                  <FeedbackToast blocking>{t('settings.embedding.localUnsupported')}</FeedbackToast>
+                ) : status.download?.state === 'failed' ? (
+                  <FeedbackToast blocking>{t('settings.embedding.download.failed')}</FeedbackToast>
+                ) : (
+                  <p className="memory-settings-hint" role="status">
+                    {t(
+                      status.download?.state === 'cancelled'
+                        ? 'settings.embedding.download.cancelled'
                         : 'settings.embedding.localWaiting',
-                  )}
-                </p>
+                    )}
+                  </p>
+                )}
                 {status.localAvailable && saving !== 'local' && (
                   <button
                     type="button"
@@ -302,13 +306,13 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
 
           {accountIssue && (
             <div className="embedding-download-row">
-              <p className="form-error" role="status">
+              <FeedbackToast blocking>
                 {t(
                   accountIssue === 'quota'
                     ? 'settings.embedding.accountQuota'
                     : 'settings.embedding.accountError',
                 )}
-              </p>
+              </FeedbackToast>
               <button
                 type="button"
                 className="embedding-download-button"
@@ -382,12 +386,18 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
                 </label>
                 <label className="settings-form-field">
                   {t('settings.embedding.key')}
-                  <Input variant="secondary" name="apiKey" type="password" autoComplete="off" maxLength={4096} />
+                  <Input
+                    variant="secondary"
+                    name="apiKey"
+                    type="password"
+                    autoComplete="off"
+                    maxLength={4096}
+                  />
                 </label>
               </fieldset>
               <p className="memory-settings-hint">{t('settings.embedding.consentCustom')}</p>
-              {verified && <p role="status">{t('settings.embedding.verified')}</p>}
-              {error && <p role="alert">{error}</p>}
+              {verified && <FeedbackToast>{t('settings.embedding.verified')}</FeedbackToast>}
+              {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             </SettingsFormDialog>
           )}
           {choosing === 'keyword' && (
@@ -408,15 +418,12 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
                     : 'settings.embedding.confirmManualRestart',
                 )}
               </p>
-              {error && <p role="alert">{error}</p>}
+              {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             </SettingsFormDialog>
           )}
           {status.restartRequired && !choosing && (
             <div className="embedding-restart-feedback">
-              <p
-                className={error ? 'form-error' : 'memory-settings-hint'}
-                role={error ? 'alert' : 'status'}
-              >
+              <FeedbackToast tone={error ? 'danger' : 'default'}>
                 {error ||
                   t(
                     restarting
@@ -426,7 +433,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
                       mode: t(`settings.embedding.mode.${status.selected}`),
                     },
                   )}
-              </p>
+              </FeedbackToast>
               {canRestart && !restarting && (
                 <button
                   className="embedding-action"
@@ -456,9 +463,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
         </p>
       )}
       {error && !choosing && !status?.restartRequired && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
+        <FeedbackToast tone="danger">{error}</FeedbackToast>
       )}
     </SettingsFieldGroup>
   );

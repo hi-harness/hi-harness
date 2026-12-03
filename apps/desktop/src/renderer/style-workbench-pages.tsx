@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import type { HhTheme } from '@hh/design-tokens';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon } from './components.js';
@@ -245,10 +246,13 @@ export function PagesGallery({ theme, colorMode, onColorModeChange }: {
           style={{ width, height: viewportHeight, transform: `scale(${scale})`, visibility: loadState === 'error' ? 'hidden' : undefined }}
           onLoad={handleLoad} onError={() => { stopLoadTimer(); setFailure('loadError'); setLoadState('error'); }} />
       </div>
-      {loadState !== 'ready' && <div className="wb-pages-placeholder" role={loadState === 'error' ? 'alert' : 'status'}>
-        <Icon name="computer" /><p>{loadState === 'error' ? text[failure] : text.loading}</p>
-        {loadState === 'error' && <button type="button" onClick={reload}>{text.reload}</button>}
-      </div>}
+      {loadState === 'error' ? (
+        <FeedbackToast tone="danger" action={{ children: text.reload, onPress: reload }}>
+          {text[failure]}
+        </FeedbackToast>
+      ) : loadState !== 'ready' && (
+        <div className="wb-pages-placeholder" role="status"><Icon name="computer" /><p>{text.loading}</p></div>
+      )}
     </div>
     <p className="wb-pages-data"><Icon name="link" />{text.data}</p>
   </article>;

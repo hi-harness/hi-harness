@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useId, useState } from 'react';
@@ -148,11 +149,7 @@ export function UserQuestionCard({
             </Button>
           </div>
         </footer>
-        {error && (
-          <p className="runtime-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </form>
     </section>
   );

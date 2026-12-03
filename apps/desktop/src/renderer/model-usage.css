@@ -522,7 +522,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   padding: 10px 8px;
   border-radius: 10px;
   font-size: 12px;

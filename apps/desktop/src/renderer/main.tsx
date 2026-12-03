@@ -10,6 +10,7 @@ import { DeveloperToolsWindow } from './developer-tools.js';
 import { InstalledSetupView } from './installed-setup.js';
 import { desktopLanguage } from './locale.js';
 import { PetProvider } from './pet-avatar.js';
+import { DesktopToastLayer } from './result-toast.js';
 import { UiTooltipLayer } from './ui-tooltip-layer.js';
 import './styles.css';
 import './pets.css';
@@ -48,6 +49,7 @@ if (import.meta.env.DEV && location.hash === '#ui-workbench') {
     desktopRoot.render(
       <StrictMode>
         <StyleWorkbench />
+        <DesktopToastLayer />
         <UiTooltipLayer />
       </StrictMode>,
     );
@@ -56,6 +58,7 @@ if (import.meta.env.DEV && location.hash === '#ui-workbench') {
   desktopRoot.render(
     <StrictMode>
       <DeveloperToolsWindow />
+      <DesktopToastLayer />
       <UiTooltipLayer />
     </StrictMode>,
   );
@@ -64,6 +67,7 @@ if (import.meta.env.DEV && location.hash === '#ui-workbench') {
     desktopRoot.render(
       <StrictMode>
         <UserQuestionPreview />
+        <DesktopToastLayer />
         <UiTooltipLayer />
       </StrictMode>,
     );
@@ -74,6 +78,7 @@ if (import.meta.env.DEV && location.hash === '#ui-workbench') {
       <PetProvider>
         {['#setup', '#setup-settings'].includes(location.hash) ? <InstalledSetupView /> : <App />}
       </PetProvider>
+      <DesktopToastLayer />
       <UiTooltipLayer />
     </StrictMode>,
   );

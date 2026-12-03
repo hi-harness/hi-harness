@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { TextArea } from '@heroui/react/textarea';
 import { Input } from '@heroui/react/input';
 import { EmbeddingSettings } from './embedding-settings.js';
@@ -358,7 +359,7 @@ export function MemorySettingsPage() {
                 placeholder={
                   retainingCredentials && direct?.hasApiKey
                     ? t('settings.memorySettings.leaveBlankToKeepThe')
-                    : undefined
+                    : ''
                 }
                 value={draft.apiKey ?? ''}
                 aria-label={t('settings.memorySettings.memoryGenerationApiCredential')}
@@ -410,16 +411,8 @@ export function MemorySettingsPage() {
         {status === 'saving' && (
           <p className="memory-settings-hint">{t('settings.memorySettings.saving')}</p>
         )}
-        {notice && (
-          <p role="status" className="memory-settings-hint">
-            {notice}
-          </p>
-        )}
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        {notice && <FeedbackToast>{notice}</FeedbackToast>}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </SettingsFieldGroup>
       <GraphSettings
         options={modelOptions}
@@ -495,9 +488,9 @@ function RecallModelSettings({
         />
       </div>
       {error && (
-        <p className="form-error" role="alert">
+        <FeedbackToast tone="danger">
           {t('settings.memorySettings.recallModelSaveFailed')}
-        </p>
+        </FeedbackToast>
       )}
     </>
   );
@@ -605,20 +598,16 @@ function GraphSettings({
             />
           </div>
           {graph.configuredEnabled && !graph.effectiveEnabled && graph.reason && (
-            <p className="memory-settings-hint" role="status">
+            <FeedbackToast blocking>
               {t('settings.memorySettings.graphExtractionIsUnavailableSee')}
-            </p>
+            </FeedbackToast>
           )}
         </>
       )}
       {!graph && !error && (
         <LoadingLabel>{t('settings.memorySettings.loadingGraphStatus')}</LoadingLabel>
       )}
-      {error && (
-        <p className="form-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </SettingsFieldGroup>
   );
 }

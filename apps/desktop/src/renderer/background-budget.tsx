@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopIdentity } from './account-client.js';
 import { IconButton } from './components.js';
 import { useEffect, useRef, useState, type Key } from 'react';
@@ -35,11 +36,7 @@ export function BackgroundBudgetNotice({
   pause: BackgroundPause;
 }) {
   if (pause.reason !== 'background_budget_exhausted')
-    return (
-      <p className="background-budget-notice" role="status">
-        {t('budget.unavailable')}
-      </p>
-    );
+    return <FeedbackToast tone="danger">{t('budget.unavailable')}</FeedbackToast>;
   const budget = pause.budget;
   return (
     <p className="background-budget-notice" role="status">
@@ -197,22 +194,20 @@ export function BackgroundBudgetCard({
       </div>
       <p className="usage-note">{t('budget.scope')}</p>
       {error === 'reminder' && snapshot && (
-        <p role="alert" className="usage-error">
-          {t('settings.output.changeUnconfirmed')}
-        </p>
+        <FeedbackToast tone="danger">{t('settings.output.changeUnconfirmed')}</FeedbackToast>
       )}
       {(error === 'load' || error === 'save') && (
-        <p role="alert" className="usage-error">
-          {t(error === 'save' ? 'budget.saveError' : 'budget.loadError')}{' '}
-          <button
-            type="button"
-            className="settings-row-action"
-            disabled={saving}
-            onClick={() => (error === 'save' ? void submit() : setRefresh((v) => v + 1))}
-          >
-            {t('settings.modelUsage.retry')}
-          </button>
-        </p>
+        <FeedbackToast
+          tone="danger"
+          timeout={0}
+          action={{
+            children: t('settings.modelUsage.retry'),
+            onPress: () => (error === 'save' ? void submit() : setRefresh((v) => v + 1)),
+            isDisabled: saving,
+          }}
+        >
+          {t(error === 'save' ? 'budget.saveError' : 'budget.loadError')}
+        </FeedbackToast>
       )}
       {!snapshot && error !== 'load' && <p role="status">{t('budget.loading')}</p>}
       {snapshot && budgetReset && (
@@ -275,7 +270,7 @@ export function BackgroundBudgetCard({
               label={t('budget.limit')}
               labelId="budget-limit-label"
               description={<span id="budget-limit-help">{t('budget.limitHelp')}</span>}
-              action={(
+              action={
                 <Select
                   aria-labelledby="budget-limit-label"
                   aria-describedby="budget-limit-help"
@@ -315,13 +310,13 @@ export function BackgroundBudgetCard({
                     </ListBox>
                   </Select.Popover>
                 </Select>
-              )}
+              }
             />
             <SettingsFormRow
               className="budget-setting-row"
               label={t('budget.resetTime')}
               description={<span id="budget-reset-help">{t('budget.resetHelp')}</span>}
-              action={(
+              action={
                 <I18nProvider locale={desktopLanguage()}>
                   <SettingsTimeSelect
                     hideLabel
@@ -337,7 +332,7 @@ export function BackgroundBudgetCard({
                     }}
                   />
                 </I18nProvider>
-              )}
+              }
             />
             {changed && (
               <div className="budget-form-actions">
@@ -351,17 +346,13 @@ export function BackgroundBudgetCard({
               </div>
             )}
           </form>
-          {saved && (
-            <p role="status" className="usage-note">
-              {t('budget.saved')}
-            </p>
-          )}
+          {saved && <FeedbackToast>{t('budget.saved')}</FeedbackToast>}
           <SettingsFormRow
             className="budget-setting-row"
             label={t('budget.remindersEnabled')}
             labelId="budget-reminders-label"
             description={<span id="budget-reminders-help">{t('budget.remindersHelp')}</span>}
-            action={(
+            action={
               <UiSwitch
                 as="input"
                 id="budget-reminders"
@@ -371,7 +362,7 @@ export function BackgroundBudgetCard({
                 disabled={saving}
                 onChange={(e) => void changeReminder(e.target.checked)}
               />
-            )}
+            }
           />
           <div className="budget-coverage">
             {(['user', 'background', 'unknown'] as const).map((source) => (

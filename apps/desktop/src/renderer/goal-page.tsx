@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -228,11 +229,7 @@ export function GoalPage({
             </Button>
           </header>
           <div className="goal-page-content">
-            {error && (
-              <p className="runtime-error" role="alert">
-                {error}
-              </p>
-            )}
+            {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             {!loaded && !error && (
               <p role="status">
                 <LoadingLabel>{t('desktop.goal.loading')}</LoadingLabel>
@@ -251,19 +248,22 @@ export function GoalPage({
                 </Button>
               </UiEmptyState>
             )}
-            {groups.map(({ label, items, initiallyOpen }) => items.length > 0 && (
-              <details className="goal-page-group" key={label} open={initiallyOpen}>
-                <summary>
-                  {t(label)}
-                  <span>
-                    {items.length}
-                    {onMore ? '+' : ''}
-                  </span>
-                  <Icon name="chevron" />
-                </summary>
-                {list(items)}
-              </details>
-            ))}
+            {groups.map(
+              ({ label, items, initiallyOpen }) =>
+                items.length > 0 && (
+                  <details className="goal-page-group" key={label} open={initiallyOpen}>
+                    <summary>
+                      {t(label)}
+                      <span>
+                        {items.length}
+                        {onMore ? '+' : ''}
+                      </span>
+                      <Icon name="chevron" />
+                    </summary>
+                    {list(items)}
+                  </details>
+                ),
+            )}
             {onMore && (
               <button type="button" className="pill goal-page-more" onClick={onMore}>
                 {t('settings.refinement.loadMore')}
@@ -336,7 +336,7 @@ export function CreateGoalDialog({
             rows={4}
           />
         </label>
-        {error && <p role="alert">{error}</p>}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
         <footer>
           <button
             type="submit"

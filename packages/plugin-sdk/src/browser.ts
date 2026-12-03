@@ -28,6 +28,13 @@ export interface PluginUiInstance {
   beforeSubmit?(): Promise<void>;
 }
 export interface PluginUiContext {
+  /** Display localized feedback in the originating window or dialog. */
+  showFeedback?(
+    source: HTMLElement,
+    message: string,
+    tone: 'default' | 'danger',
+    persistent?: boolean,
+  ): void;
   canUseNativeGptImages?(): Promise<boolean>;
   mountSelect?(select: HTMLSelectElement, label: string): { update(): void; unmount(): void };
   chat?: PluginChatState & PluginChatActions;

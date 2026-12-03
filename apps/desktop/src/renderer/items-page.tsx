@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopIdentity } from './account-client.js';
 import { companionContextBridge } from './desktop-bridge.js';
@@ -459,11 +460,7 @@ export function ItemsPage({
             </div>
           </header>
           <div ref={itemsBody} tabIndex={0}>
-            {notice && (
-              <p className="items-empty" role="status">
-                {notice}
-              </p>
-            )}
+            {notice && <FeedbackToast>{notice}</FeedbackToast>}
             {itemTaskGroups
               .filter((state) => filter !== 'needs_me' || state === 'open')
               .map((state) => {
@@ -494,7 +491,8 @@ export function ItemsPage({
                           {counts
                             .filter(
                               (row) =>
-                                matchesTaskFilter(row, filter) && itemTaskGroup(row.state) === state,
+                                matchesTaskFilter(row, filter) &&
+                                itemTaskGroup(row.state) === state,
                             )
                             .reduce((n, row) => n + row.count, 0)}
                         </span>
@@ -508,17 +506,23 @@ export function ItemsPage({
                           </p>
                         )}
                         {tasks.failed && (
-                          <div className="items-error" role="alert">
+                          <FeedbackToast
+                            tone="danger"
+                            timeout={0}
+                            action={{
+                              children: t('desktop.items.reload'),
+                              onPress: () => tasks.reload(),
+                            }}
+                          >
                             {t('desktop.items.loadError')}
-                            <button className="pill" onClick={() => tasks.reload()}>
-                              {t('desktop.items.reload')}
-                            </button>
-                          </div>
+                          </FeedbackToast>
                         )}
                         {entries.length > 0
                           ? groups(entries, !!tasks.cursor)
                           : !tasks.loading &&
-                            !tasks.failed && <p className="items-empty">{t('desktop.task.empty')}</p>}
+                            !tasks.failed && (
+                              <p className="items-empty">{t('desktop.task.empty')}</p>
+                            )}
                       </>
                     )}
                   </details>
@@ -575,7 +579,9 @@ export function ItemsPage({
                         titles[linkedGoalId] ??
                         t('desktop.task.linkedGoal')}
                     </button>
-                    {goalDetailError && <p role="alert">{goalDetailError}</p>}
+                    {goalDetailError && (
+                      <FeedbackToast tone="danger">{goalDetailError}</FeedbackToast>
+                    )}
                   </dd>
                 </div>
               )}

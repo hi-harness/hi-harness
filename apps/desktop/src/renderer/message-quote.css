@@ -61,7 +61,7 @@
   border-radius: 50%;
   background: transparent;
   color: var(--muted);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .message-actions .quote-icon-button {
   position: relative;
@@ -110,7 +110,7 @@
   border-radius: var(--hh-menu-radius);
   padding: 6px;
   box-shadow: var(--hh-overlay-shadow);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   font-size: 12px;
 }
 .quote-selection-action.quote-icon-button {
@@ -135,7 +135,7 @@
   pointer-events: none;
 }
 .message-quote:has(.message-quote-expand) {
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .message-quote-actions {
   position: absolute;

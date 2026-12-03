@@ -1,4 +1,4 @@
-import { useResultToast } from './result-toast.js';
+import { FeedbackToast, useResultToast } from './result-toast.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -154,8 +154,8 @@ export function CodexIsolationSettings({
         <p role="status">{t('settings.codexIsolation.switchingSessionDirectory')}</p>
       )}
       {toast}
-      {note && <p role="status">{note}</p>}
-      {error && <p role="alert">{error}</p>}
+      {note && <FeedbackToast tone="danger">{note}</FeedbackToast>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </section>
   );
 }

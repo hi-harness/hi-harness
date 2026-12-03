@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { ContentFade } from './content-fade.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { ConnectionDialog as Drawer } from './connection-dialog.js';
@@ -568,11 +569,7 @@ export function ConnectionSettings({
           )}
         </div>
       )}
-      {actionError && (
-        <p className="connection-inline-error" role="alert">
-          {actionError}
-        </p>
-      )}
+      {actionError && <FeedbackToast tone="danger">{actionError}</FeedbackToast>}
     </section>
   );
 }

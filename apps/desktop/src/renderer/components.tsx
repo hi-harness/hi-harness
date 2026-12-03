@@ -3,7 +3,6 @@ import { t } from './locale.js';
 import {
   createContext,
   useContext,
-  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -185,7 +184,7 @@ function WindowDrawer({
 }: DetailProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleElement = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const element = dialog.current;
     const previous = document.activeElement;
     element?.showModal();
@@ -212,6 +211,8 @@ function WindowDrawer({
       <div className="detail-panel">
         <div className="detail-head">
           <span
+            role="heading"
+            aria-level={2}
             ref={focusTitleOnOpen ? titleElement : undefined}
             tabIndex={focusTitleOnOpen ? -1 : undefined}
           >

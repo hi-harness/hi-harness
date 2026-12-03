@@ -51,7 +51,9 @@ export function SettingsFormDialog({
     const first = element.querySelector<HTMLElement>(
       '.settings-form-body :is(input:not([type="hidden"]), textarea, select, [role="combobox"]):not(:disabled):not([hidden])',
     );
-    (first ?? element.querySelector('h2'))?.focus({ preventScroll: true });
+    const initialFocus =
+      first && !first.matches('select, [role="combobox"]') ? first : element.querySelector('h2');
+    initialFocus?.focus({ preventScroll: true });
     return () => {
       element.close();
       // The same commit can re-enable the button that opened this form.

@@ -949,6 +949,8 @@ export const zhCN = {
   'settings.notificationSubscriptions.info': '通知内容与用途',
   'settings.notificationSubscriptions.openPermissions': '打开系统设置',
   'settings.notificationSubscriptions.addApp': '添加应用',
+  'settings.notificationSubscriptions.grantDiskAccessFirst':
+    '请先在系统设置中开启完全磁盘访问权限，再添加应用。',
   'settings.notificationSubscriptions.removeApp': '移除 {name}',
   'settings.computerUseAccess.couldNotLoadAppPermissions': '暂时无法读取应用授权。',
   'settings.computerUseAccess.revocationUnconfirmed':
@@ -2218,6 +2220,8 @@ export const zhCN = {
   'desktop.chat.refreshingRuntime': '正在更新 Runtime 列表…',
   'desktop.chat.refreshRuntimeFailed': '更新失败，当前显示上次结果；重新打开列表可重试。',
   'desktop.chat.noAssistant': '当前没有可用的助手，请检查本地服务配置。',
+  'desktop.chat.noAssistantTitle': '当前没有可用的助手',
+  'desktop.chat.noAssistantHint': '请检查本地服务配置。',
   'desktop.chat.selectedAssistantUnavailable': '当前选择的助手暂不可用，请检查连接或选择其他助手。',
   'desktop.chat.localServiceRetry': '无法连接本地服务，正在重试。',
   'desktop.chat.localServiceUnavailable': '无法连接本地服务，请启动服务后重新连接。',
@@ -2315,7 +2319,6 @@ export const zhCN = {
   'desktop.chat.all': '全部',
   'desktop.chat.emptyHistory': '暂无执行记录',
   'desktop.chat.emptyHistoryDescription': '在对话里发条消息，就能在这里查看执行进度和结果。',
-  'desktop.chat.goToChat': '去聊天',
   'desktop.chat.unhandledMessages': '暂不处理的消息',
   'desktop.chat.goalRunTrace': '目标会话的执行过程',
   'desktop.chat.mainRunTrace': '主聊的执行过程',
@@ -2335,6 +2338,7 @@ export const zhCN = {
   'desktop.chat.goalModelAppliesNext': '仅对当前目标会话生效，正在执行的任务从下一轮生效。',
   'desktop.chat.viewNamedGoal': '查看目标：{title}',
   'desktop.chat.openRuntimeSettings': '打开执行器设置',
+  'desktop.chat.runtimeSettingsAction': '去设置',
   'desktop.chat.goalComposePlaceholder': '聊聊这个目标，或告诉我需要调整什么。',
   'desktop.chat.loadingCard': '正在加载卡片…',
   'desktop.chat.viewTrace': '查看过程',
@@ -3711,6 +3715,8 @@ export const en = {
   'settings.notificationSubscriptions.info': 'Notification data and use',
   'settings.notificationSubscriptions.openPermissions': 'Open System Settings',
   'settings.notificationSubscriptions.addApp': 'Add app',
+  'settings.notificationSubscriptions.grantDiskAccessFirst':
+    'Enable Full Disk Access in System Settings before adding an app.',
   'settings.notificationSubscriptions.removeApp': 'Remove {name}',
   'settings.computerUseAccess.couldNotLoadAppPermissions': 'Could not load app permissions.',
   'settings.computerUseAccess.revocationUnconfirmed':
@@ -5100,6 +5106,8 @@ export const en = {
   'desktop.chat.refreshRuntimeFailed':
     'Refresh failed. Showing the previous results. Reopen the list to try again.',
   'desktop.chat.noAssistant': 'No assistant is available. Check the local service configuration.',
+  'desktop.chat.noAssistantTitle': 'No assistant is available',
+  'desktop.chat.noAssistantHint': 'Check the local service configuration.',
   'desktop.chat.selectedAssistantUnavailable':
     'The selected assistant is unavailable. Check the connection or select another assistant.',
   'desktop.chat.localServiceRetry': 'Could not connect to the local service. Retrying.',
@@ -5208,7 +5216,6 @@ export const en = {
   'desktop.chat.emptyHistory': 'No runs yet',
   'desktop.chat.emptyHistoryDescription':
     'Send a message in the chat to see progress and results here.',
-  'desktop.chat.goToChat': 'Go to chat',
   'desktop.chat.unhandledMessages': 'Messages deferred for later',
   'desktop.chat.goalRunTrace': 'Goal conversation trace',
   'desktop.chat.mainRunTrace': 'Main chat trace',
@@ -5231,6 +5238,7 @@ export const en = {
     'Applies only to this goal session. Active tasks use the change on their next turn.',
   'desktop.chat.viewNamedGoal': 'View goal: {title}',
   'desktop.chat.openRuntimeSettings': 'Open runtime settings',
+  'desktop.chat.runtimeSettingsAction': 'Settings',
   'desktop.chat.goalComposePlaceholder': 'Talk about this goal or tell me what should change.',
   'desktop.chat.loadingCard': 'Loading card…',
   'desktop.chat.viewTrace': 'View trace',

@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -67,14 +68,17 @@ export function SettingsDialog({
   runtimeCountRef(slot: HTMLSpanElement | null): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const [headingSlot, setHeadingSlot] = useState<HTMLSpanElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = document.activeElement;
     const element = dialog.current!;
     element.showModal();
+    title.current?.focus({ preventScroll: true });
     return () => {
       element.close();
-      if (previous instanceof HTMLElement) previous.focus();
+      if (previous instanceof HTMLElement && previous.isConnected)
+        previous.focus({ preventScroll: true });
     };
   }, []);
   const navigation = useContext(SettingsDetailContext)!;
@@ -123,7 +127,9 @@ export function SettingsDialog({
     >
       <div className="settings-layout">
         <aside className="settings-sidebar">
-          <h1 id="settings-title">{t('settings.title')}</h1>
+          <h1 id="settings-title" ref={title} tabIndex={-1}>
+            {t('settings.title')}
+          </h1>
           <nav aria-label={t('settings.categories')}>
             {settingsNavigation
               .filter(([id]) => id !== 'storage-space' || storageSpaceAvailable)

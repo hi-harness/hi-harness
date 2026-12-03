@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { useEffect, useState } from 'react';
@@ -285,26 +286,21 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           </div>
         )}
         {upload?.state === 'succeeded' && (
-          <div role="status">
-            <p>{t('settings.diagnostics.feedbackUploaded')}</p>
-            <p className="diagnostics-hint">
-              {t('settings.diagnostics.feedbackId')}
-              {upload.id}
-            </p>
-          </div>
+          <FeedbackToast description={t('settings.diagnostics.feedbackId') + upload.id}>
+            {t('settings.diagnostics.feedbackUploaded')}
+          </FeedbackToast>
         )}
         {upload?.state === 'failed' && (
-          <div role="alert">
-            <p>{diagnosticError(upload.error ?? 'upload_failed')}</p>
-            <p className="diagnostics-hint">
-              {t('settings.diagnostics.feedbackId')}
-              {upload.id}
-            </p>
-          </div>
+          <FeedbackToast
+            tone="danger"
+            description={t('settings.diagnostics.feedbackId') + upload.id}
+          >
+            {diagnosticError(upload.error ?? 'upload_failed')}
+          </FeedbackToast>
         )}
         {error && (
           <>
-            <p role="alert">{error}</p>
+            <FeedbackToast tone="danger">{error}</FeedbackToast>
             <IconButton
               icon="refresh"
               label={t('settings.diagnostics.refreshStatus')}
@@ -316,15 +312,13 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           </>
         )}
         {saved && (
-          <p role="status">
+          <FeedbackToast>
             {t('settings.diagnostics.exported')}
             {saved}
-          </p>
+          </FeedbackToast>
         )}
         {(upload?.warnings.length ? upload.warnings : warnings).map((warning) => (
-          <p role="status" key={warning}>
-            {warning}
-          </p>
+          <FeedbackToast key={warning}>{warning}</FeedbackToast>
         ))}
       </form>
     </Drawer>

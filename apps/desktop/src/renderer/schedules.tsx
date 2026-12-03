@@ -1,9 +1,11 @@
+import { FeedbackToast } from './result-toast.js';
 import { ScrollLoader } from './scroll-loader.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { BackgroundBudgetNotice } from './background-budget.js';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-import { useEffect, useRef, useState, type ComponentPropsWithRef } from 'react';
+import { UiEmptyState } from './ui-empty-state.js';
+import { useEffect, useRef, useState } from 'react';
 import { Tabs } from '@heroui/react/tabs';
 import type { Schedule } from '@hh/contracts';
 import cronstrue from 'cronstrue';
@@ -307,16 +309,18 @@ export function SchedulesPanel({
   const scheduleContent = (
     <>
       {error && (
-        <div className="schedule-notice" role="status">
-          <p>
-            {schedules
-              ? t('settings.schedules.couldNotUpdateShowingThe')
-              : t('settings.schedules.couldNotLoadSchedules')}
-          </p>
-          <button className="pill" onClick={() => setRefresh((value) => value + 1)}>
-            {t('settings.schedules.retry')}
-          </button>
-        </div>
+        <FeedbackToast
+          tone="danger"
+          timeout={0}
+          action={{
+            children: t('settings.schedules.retry'),
+            onPress: () => setRefresh((value) => value + 1),
+          }}
+        >
+          {schedules
+            ? t('settings.schedules.couldNotUpdateShowingThe')
+            : t('settings.schedules.couldNotLoadSchedules')}
+        </FeedbackToast>
       )}
       {!schedules && !error && (
         <p className="schedule-notice" role="status">
@@ -324,15 +328,16 @@ export function SchedulesPanel({
         </p>
       )}
       {schedules && !groups.some((group) => group.items.length) && (
-        <div className="schedule-empty">
-          <Icon name="clock" />
-          <strong>
-            {filterGoalId
+        <UiEmptyState
+          size="sm"
+          media={<Icon name="clock" />}
+          title={
+            filterGoalId
               ? t('settings.schedules.noPendingSchedulesForThis')
-              : t('settings.schedules.noPendingSchedules')}
-          </strong>
-          {!filterGoalId && <p>{t('settings.schedules.tellHhWhatToDo')}</p>}
-        </div>
+              : t('settings.schedules.noPendingSchedules')
+          }
+          description={!filterGoalId && t('settings.schedules.tellHhWhatToDo')}
+        />
       )}
       {groups
         .filter((group) => group.items.length)
@@ -386,10 +391,7 @@ export function SchedulesPanel({
       >
         <Tabs.ListContainer>
           <Tabs.List aria-label={t('settings.schedules.schedules')}>
-            <Tabs.Tab
-              id="current"
-              render={(props: ComponentPropsWithRef<'div'>) => <div {...props} data-ui-tooltip={currentScopeHint} />}
-            >
+            <Tabs.Tab id="current" data-ui-tooltip={currentScopeHint}>
               {t('settings.refinement.currentChat')}
               <Tabs.Indicator />
             </Tabs.Tab>

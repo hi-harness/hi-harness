@@ -119,7 +119,7 @@
   height: 32px;
   margin-block-start: -16px;
   place-items: center;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .item-checkbox-content {
   display: grid;
@@ -208,7 +208,7 @@
   color: var(--ink);
   font-size: 14px;
   font-weight: 600;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .items-empty,
 .items-error {

@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopBridge, installedWindows, windowsHost } from './desktop-bridge.js';
 import { t } from './locale.js';
@@ -263,7 +264,8 @@ export function QuotableMessage({
       onKeyDown={(event) => {
         if (event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return;
         const target = event.target;
-        if (!enabled || !(target instanceof Element) || contextMenu.current?.contains(target)) return;
+        if (!enabled || !(target instanceof Element) || contextMenu.current?.contains(target))
+          return;
         event.preventDefault();
         const rect = target.getBoundingClientRect();
         openContextMenu(target, rect.left, rect.bottom, true);
@@ -313,7 +315,9 @@ export function QuotableMessage({
           <time
             className="message-action-time"
             dateTime={message.createdAt}
-            data-ui-tooltip={new Date(message.createdAt).toLocaleString('zh-CN', { hourCycle: 'h23' })}
+            data-ui-tooltip={new Date(message.createdAt).toLocaleString('zh-CN', {
+              hourCycle: 'h23',
+            })}
           >
             {messageTime(message.createdAt)}
           </time>
@@ -448,7 +452,7 @@ export function QuotableMessage({
           </div>
         )}
       </OverlayPresence>
-      {fileError && <p role="status">{fileError}</p>}
+      {fileError && <FeedbackToast tone="danger">{fileError}</FeedbackToast>}
       {enabled && selection && (
         <button
           type="button"

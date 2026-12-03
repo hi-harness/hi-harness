@@ -2,7 +2,7 @@ import { Input } from '@heroui/react/input';
 import { SetupProgress, WelcomeStory } from './setup-frame.js';
 import { transitionSetup } from './setup-transition.js';
 import { desktopBridge } from './desktop-bridge.js';
-import { useResultToast } from './result-toast.js';
+import { FeedbackToast, useResultToast } from './result-toast.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopAgentName, t } from './locale.js';
@@ -120,11 +120,7 @@ function SignInPage() {
         onBusyChange={setBusy}
         onSubmit={({ action, input }) => changeIdentity(action, input, restartOnboarding)}
       >
-        {error && (
-          <p role="alert" className="runtime-error">
-            {error}
-          </p>
-        )}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </AccountForm>
     );
   const language = <LanguageSettings login disabled={busy} />;
@@ -245,7 +241,7 @@ export function AccountGate({
         <Avatar />
         {error ? (
           <>
-            <p role="alert">{error}</p>
+            <FeedbackToast tone="danger">{error}</FeedbackToast>
             <button className="pill" onClick={() => setRetry(retry + 1)}>
               {t('settings.accounts.reconnect')}
             </button>
@@ -413,12 +409,7 @@ export function AccountPanel({
                   setNameError('');
                 }}
               />
-              <IconButton
-                icon="check"
-                label={saveLabel}
-                type="submit"
-                disabled={!canSave}
-              />
+              <IconButton icon="check" label={saveLabel} type="submit" disabled={!canSave} />
               <IconButton
                 icon="close"
                 label={t('desktop.action.cancel')}
@@ -426,11 +417,7 @@ export function AccountPanel({
                 onClick={finishName}
               />
             </form>
-            {nameError && (
-              <p className="runtime-error" role="alert">
-                {nameError}
-              </p>
-            )}
+            {nameError && <FeedbackToast tone="danger">{nameError}</FeedbackToast>}
           </div>
         )}
       </>
@@ -556,11 +543,7 @@ export function AccountPanel({
           </div>
         </div>
         {toast}
-        {profileError && (
-          <p className="runtime-error" role="alert">
-            {profileError}
-          </p>
-        )}
+        {profileError && <FeedbackToast tone="danger">{profileError}</FeedbackToast>}
       </section>
       <section className="account-agent-section" aria-label={t('settings.accounts.personalAgents')}>
         <header>
@@ -636,11 +619,7 @@ export function AccountPanel({
           <Icon name="logout" />
         </button>
       </section>
-      {error && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {dialog === 'create-agent' && (
         <SettingsFormDialog
           title={t('settings.accounts.createPa')}
@@ -670,11 +649,7 @@ export function AccountPanel({
               }}
             />
           </label>
-          {createError && (
-            <p className="runtime-error" role="alert">
-              {createError}
-            </p>
-          )}
+          {createError && <FeedbackToast tone="danger">{createError}</FeedbackToast>}
         </SettingsFormDialog>
       )}
       {dialog === 'password' && (
@@ -753,24 +728,14 @@ export function AccountPanel({
             />
           </label>
           <p className="account-hint">{t('settings.accounts.useAtLeast10Characters')}</p>
-          {passwordError && (
-            <p className="runtime-error" role="alert">
-              {passwordError}
-            </p>
-          )}
+          {passwordError && <FeedbackToast tone="danger">{passwordError}</FeedbackToast>}
         </SettingsFormDialog>
       )}
     </Drawer>
   );
 }
 
-export function AccountMenu({
-  account,
-  onConfigure,
-}: {
-  account: AccountView;
-  onConfigure(): void;
-}) {
+export function AccountMenu({ account, onConfigure }: { account: AccountView; onConfigure(): void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -778,6 +743,22 @@ export function AccountMenu({
   const trigger = useRef<HTMLButtonElement>(null);
   const options = useRef<HTMLDivElement>(null);
   const label = accountDisplayName(account.displayName);
+  // WebKit can mark restored focus as visible even after a pointer-opened menu.
+  // Show the avatar ring when the user explicitly navigates with the keyboard.
+  useEffect(() => {
+    const button = trigger.current!;
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === 'Tab' || event.key.startsWith('Arrow'))
+        button.setAttribute('data-keyboard-navigation', '');
+    };
+    const pointer = () => button.removeAttribute('data-keyboard-navigation');
+    document.addEventListener('keydown', keyboard, true);
+    document.addEventListener('pointerdown', pointer, true);
+    return () => {
+      document.removeEventListener('keydown', keyboard, true);
+      document.removeEventListener('pointerdown', pointer, true);
+    };
+  }, []);
   useEffect(() => {
     if (!open) return;
     const outside = (event: PointerEvent) => {
@@ -887,11 +868,7 @@ export function AccountMenu({
                   )}
                 </button>
               </div>
-              {error && (
-                <p className="runtime-error" role="alert">
-                  {error}
-                </p>
-              )}
+              {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             </div>
           </div>
         )}

@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { zhCN } from './locale-messages.js';
 import { ConnectionDialog as Drawer } from './connection-dialog.js';
 export { useChannelAuthorization } from './channel-authorization.js';
@@ -940,9 +941,9 @@ export function ConnectionsPanel({
                         presentation &&
                         selected.pluginId === presentation.channelId &&
                         selected.state !== 'connected' ? (
-                          <p role="status">
+                          <FeedbackToast blocking>
                             {presentation.connectionFailure(selected, false, setupHost())}
-                          </p>
+                          </FeedbackToast>
                         ) : undefined
                       }
                     >
@@ -1007,26 +1008,15 @@ export function ConnectionsPanel({
                           >
                             {t('settings.windowsNotifications.sources')}
                           </button>
-                          <p role="status">
-                            {device?.state === 'permission'
-                              ? t('settings.windowsNotifications.permission')
-                              : t('settings.windowsNotifications.selected', {
-                                  count: device?.selectedApplications ?? 0,
-                                })}
-                          </p>
+                          {device?.state === 'permission' ? (
+                            <FeedbackToast blocking>{t('settings.windowsNotifications.permission')}</FeedbackToast>
+                          ) : (
+                            <p role="status">{t('settings.windowsNotifications.selected', { count: device?.selectedApplications ?? 0 })}</p>
+                          )}
                         </section>
                       )}
                       {macNotifications && (
                         <>
-                          <NotificationApplicationList
-                            onSaved={(count) => {
-                              if (cache.device) {
-                                cache.device = { ...cache.device, selectedApplications: count };
-                                setDevice(cache.device);
-                              }
-                              setRevision((value) => value + 1);
-                            }}
-                          />
                           <section className="notification-permission">
                             <div className="notification-permission-row">
                               <Icon name="shield" />
@@ -1048,12 +1038,23 @@ export function ConnectionsPanel({
                                 </button>
                               )}
                             </div>
-                            {needsPermission(selected) && (
-                              <p role="status">
-                                {t('settings.connections.couldNotReadSystemNotifications')}
-                              </p>
-                            )}
                           </section>
+                          <NotificationApplicationList
+                            diskAccess={
+                              deviceState === 'ready' || deviceState === 'offline'
+                                ? 'granted'
+                                : needsPermission(selected)
+                                  ? 'required'
+                                  : 'unavailable'
+                            }
+                            onSaved={(count) => {
+                              if (cache.device) {
+                                cache.device = { ...cache.device, selectedApplications: count };
+                                setDevice(cache.device);
+                              }
+                              setRevision((value) => value + 1);
+                            }}
+                          />
                         </>
                       )}
                       {!connectedApp && management && (
@@ -1107,7 +1108,10 @@ export function ConnectionsPanel({
                                         <dt>{t('settings.connections.lastFetch')}</dt>
                                         <dd>
                                           {lastSuccessAt ? (
-                                            <time dateTime={lastSuccessAt} data-ui-tooltip={lastSuccessAt}>
+                                            <time
+                                              dateTime={lastSuccessAt}
+                                              data-ui-tooltip={lastSuccessAt}
+                                            >
                                               {sourceTime(lastSuccessAt)}
                                             </time>
                                           ) : (
@@ -1121,7 +1125,10 @@ export function ConnectionsPanel({
                                         <dt>{t('settings.connections.latestEvent')}</dt>
                                         <dd>
                                           {lastEventAt ? (
-                                            <time dateTime={lastEventAt} data-ui-tooltip={lastEventAt}>
+                                            <time
+                                              dateTime={lastEventAt}
+                                              data-ui-tooltip={lastEventAt}
+                                            >
                                               {sourceTime(lastEventAt)}
                                             </time>
                                           ) : (
@@ -1144,11 +1151,7 @@ export function ConnectionsPanel({
                             ))}
                         </details>
                       )}
-                      {createdNotice && (
-                        <p role="status" className="cap-notice">
-                          {t('cap.created')}
-                        </p>
-                      )}
+                      {createdNotice && <FeedbackToast>{t('cap.created')}</FeedbackToast>}
                       {connectedApp && (selected.toolsSupported || contributions.length > 0) && (
                         <section className="cap-abilities">
                           <h3>{t('cap.abilities')}</h3>
@@ -1195,17 +1198,19 @@ export function ConnectionsPanel({
                           <p>{t('settings.connections.manageLocalNotificationPermissionsIn')}</p>
                         )}
                       {localDevice(selected) && deviceState === 'unsupported' && (
-                        <p role="status">{t('settings.connections.thisSystemUsesAnUnsupported')}</p>
+                        <FeedbackToast blocking>
+                          {t('settings.connections.thisSystemUsesAnUnsupported')}
+                        </FeedbackToast>
                       )}
                       {localDevice(selected) &&
                         deviceState === 'offline' &&
                         selected.state === 'connected' && (
-                          <p role="status">
+                          <FeedbackToast blocking>
                             {t('settings.connections.notificationCollectionIsInactiveReopen')}
-                          </p>
+                          </FeedbackToast>
                         )}
                       {selected.lastError && (
-                        <p role="status">
+                        <FeedbackToast blocking>
                           {selected.lastError === 'insufficient_scope'
                             ? t('settings.connections.missingPermissionSources', {
                                 sources: selected.presentation.sources
@@ -1220,13 +1225,9 @@ export function ConnectionsPanel({
                             : selected.state === 'reauthorization_required'
                               ? t('settings.connections.authorizationExpiredReconnectToContinue')
                               : t('settings.connections.theLatestSyncDidNot')}
-                        </p>
+                        </FeedbackToast>
                       )}
-                      {error && (
-                        <p role="alert" className="connection-inline-error">
-                          {error}
-                        </p>
-                      )}
+                      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
                     </PluginTabs>
                   </div>
                   <footer className="channel-detail-footer">

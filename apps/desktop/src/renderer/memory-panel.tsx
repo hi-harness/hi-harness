@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { UiSwitch } from './ui-switch.js';
@@ -769,6 +770,7 @@ export function MemoryPanel({
   const [graphSetting, setGraphSetting] = useState<'ready' | 'saving' | 'checking'>('ready');
   const [statusError, setStatusError] = useState('');
   const [graphSettingNotice, setGraphSettingNotice] = useState('');
+  const [graphSaveFailed, setGraphSaveFailed] = useState(false);
   const generation = useRef(0);
   const detailGeneration = useRef(0);
   useEffect(() => {
@@ -887,6 +889,7 @@ export function MemoryPanel({
     if (!status || !data || loading || graphSetting !== 'ready' || retryState === 'submitting')
       return;
     setGraphSetting('saving');
+    setGraphSaveFailed(false);
     setGraphSettingNotice(t('desktop.graph.saving'));
     setRetryNotice('');
     try {
@@ -898,6 +901,7 @@ export function MemoryPanel({
       );
       window.dispatchEvent(new Event(graphSettingsChanged));
     } catch {
+      setGraphSaveFailed(true);
       setGraphSettingNotice(t('desktop.graph.saveUnconfirmed'));
     }
     setGraphSetting('checking');
@@ -987,17 +991,14 @@ export function MemoryPanel({
         className="memory-panel memory-graph-load-state"
         aria-label={t('desktop.graph.localMemory')}
       >
-        <div className="memory-empty" role={moduleUnavailable ? 'status' : 'alert'}>
+        <div className="memory-empty">
+          {!moduleUnavailable && (
+            <FeedbackToast blocking>{t('desktop.graph.graphReadFailedHint')}</FeedbackToast>
+          )}
           <strong>
             {t(moduleUnavailable ? 'desktop.graph.moduleOff' : 'desktop.graph.graphReadFailed')}
           </strong>
-          <p>
-            {t(
-              moduleUnavailable
-                ? 'desktop.graph.moduleOffHint'
-                : 'desktop.graph.graphReadFailedHint',
-            )}
-          </p>
+          {moduleUnavailable && <p>{t('desktop.graph.moduleOffHint')}</p>}
           <div className="memory-graph-load-actions">
             {onBackToLibrary && (
               <button type="button" className="pill" onClick={onBackToLibrary}>
@@ -1068,25 +1069,19 @@ export function MemoryPanel({
           {!graphOnly && <span className="memory-agent">Agent · {agentName}</span>}
         </div>
       </div>
-      {error && (
-        <div role="alert" className="memory-error">
-          {error}
-        </div>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {data && statusError && statusError !== 'not_found' && (
-        <p role="status" className="memory-graph-retry-notice">
-          {t('desktop.graph.statusReadFailed')}
-        </p>
+        <FeedbackToast tone="danger">{t('desktop.graph.statusReadFailed')}</FeedbackToast>
       )}
       {graphVisible && graphSettingNotice && (
-        <p role="status" className="memory-graph-retry-notice">
+        <FeedbackToast tone={graphSaveFailed ? 'danger' : 'default'}>
           {graphSettingNotice}
-        </p>
+        </FeedbackToast>
       )}
       {graphVisible && retryNotice && (
-        <p role="status" className="memory-graph-retry-notice">
+        <FeedbackToast tone={retryState === 'unconfirmed' ? 'danger' : 'default'}>
           {retryNotice}
-        </p>
+        </FeedbackToast>
       )}
       {loading || waitingForStatus ? (
         <div role="status" className="memory-empty">

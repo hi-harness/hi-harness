@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { Input } from '@heroui/react/input';
 import { useId, useState } from 'react';
 import { Validator, type Schema } from '@cfworker/json-schema';
@@ -190,7 +191,7 @@ function Field({
         max={s.maximum}
         minLength={s.minLength}
         maxLength={s.maxLength}
-        placeholder={s.default != null ? String(s.default) : undefined}
+        placeholder={s.default != null ? String(s.default) : ''}
         value={typeof value === 'string' || typeof value === 'number' ? value : ''}
         onChange={(e) =>
           change(
@@ -345,11 +346,7 @@ export function EventForm({
           <Fields schema={schema} root={schema} values={values} change={setValues} />
           {!visibleFields(schema).length && <p className="cap-hint">{t('cap.noFields')}</p>}
         </fieldset>
-        {error && (
-          <p role="alert" className="connection-inline-error">
-            {error}
-          </p>
-        )}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </div>
       <footer className="cap-actions">
         <button type="button" className="pill" disabled={busy} onClick={back}>

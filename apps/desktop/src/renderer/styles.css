@@ -7,6 +7,8 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   --shadow: var(--hh-surface-shadow);
+  --focus: var(--muted);
+  --cursor-interactive: default;
   --list-row-hover: var(--hover);
   --success-soft-foreground: var(--hh-success-ink);
   --hh-composer-disabled-background: color-mix(in srgb, var(--field-background) 90%, var(--ink));
@@ -24,14 +26,16 @@ body {
   margin: 0;
   font-size: var(--hh-font-size-base);
 }
-button,
+button:where(:not([data-slot^='toast-'])),
 input,
 textarea {
   font: inherit;
   color: inherit;
 }
 button {
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
+}
+button:where(:not([data-slot^='toast-'])) {
   border: 0;
   background: none;
 }
@@ -127,7 +131,7 @@ button:disabled {
   border-bottom: var(--hh-divider-width) solid var(--line);
 }
 .account-password summary {
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   padding: 8px 0;
   color: var(--muted);
 }
@@ -176,6 +180,10 @@ button:disabled {
 }
 .account-switch:active {
   transform: scale(0.94);
+}
+.account-switch:not([data-keyboard-navigation]):focus {
+  outline: none;
+  box-shadow: none;
 }
 .account-avatar {
   display: grid;
@@ -321,6 +329,8 @@ button:disabled {
   color: var(--ink);
 }
 svg:not(:where(
+  [data-slot='toast-default-icon'],
+  [data-slot='toast-close'] [data-slot='close-button-icon'],
   [data-slot='search-field-search-icon'],
   [data-slot='select-default-indicator'],
   [data-slot^='checkbox-default-indicator--']
@@ -1892,60 +1902,18 @@ button .hh-loading {
 .goal-editor .pill {
   align-self: flex-start;
 }
-.storage-toast-region {
+/* Native dialogs are in the top layer and own the positioning of their toasts. */
+dialog > [data-slot='toast-region'] {
   position: absolute;
-  bottom: 94px;
-  left: 50%;
-  z-index: 20;
-  width: max-content;
-  max-width: calc(100% - 32px);
-  transform: translateX(-50%);
+  bottom: 20px;
+  width: min(var(--toast-width), calc(100% - 40px));
+  min-width: 0;
 }
-.result-toast-region {
-  position: fixed;
-  z-index: 120;
-  inset: 20px 12px auto;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
+dialog > [data-slot='toast-region'] [data-slot='toast'] {
+  width: 100%;
+  translate: none;
 }
-dialog > .result-toast-region {
-  position: absolute;
-}
-.toast {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: fit-content;
-  max-width: min(100%, 420px);
-  padding: 8px 16px 8px 9px;
-  border: 1px solid var(--line);
-  border-radius: 24px;
-  background: var(--overlay);
-  color: var(--overlay-foreground);
-  box-shadow: 0 3px 14px rgb(0 0 0 / 12%);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-  text-align: start;
-}
-.result-toast-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 25px;
-  height: 25px;
-  border-radius: 50%;
-  background: var(--subtle);
-}
-.result-toast-icon svg {
-  width: 16px;
-  height: 16px;
-  padding: 2px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-}
+
 @media (max-width: 700px) {
   .rail nav {
     padding-top: 32px;
@@ -2199,7 +2167,7 @@ dialog > .result-toast-region {
   margin-top: 20px;
 }
 .batch-details summary {
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   font-size: 14px;
 }
 
@@ -2386,7 +2354,7 @@ dialog > .result-toast-region {
   min-height: var(--hh-control-height);
   padding: 6px 10px;
   border-radius: var(--hh-menu-item-radius);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   outline: none;
 }
 .ui-select-option[data-highlighted]:not([data-state='checked']) {
@@ -2708,10 +2676,6 @@ dialog > .result-toast-region {
   scrollbar-width: thin;
   scrollbar-color: var(--line) transparent;
 }
-.runs-list:has(> .ui-empty-state) {
-  display: grid;
-  padding-bottom: 0;
-}
 .runs-list::-webkit-scrollbar {
   display: block;
   width: 3px;
@@ -2742,7 +2706,17 @@ dialog > .result-toast-region {
   }
 }
 .schedules-list {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
+}
+.schedules-list > .hh-underline-tabs {
+  min-height: 100%;
+}
+.runs-list:has(> .ui-empty-state:only-child),
+.schedules-list .tabs__panel:has(> .ui-empty-state:only-child) {
+  display: grid;
+  flex: 1;
 }
 .hh-underline-tabs {
   gap: 0;
@@ -2783,6 +2757,9 @@ dialog > .result-toast-region {
   margin-inline: calc(-1 * var(--assistant-panel-gutter));
   padding: 0 var(--assistant-panel-gutter) var(--hh-space-4);
 }
+.runs-panel :is(.runs-list, .schedules-list):has(.ui-empty-state:only-child) {
+  padding-block-end: 0;
+}
 .schedule-item + .schedule-item {
   margin-block-start: var(--assistant-panel-card-gap);
 }
@@ -2792,7 +2769,7 @@ dialog > .result-toast-region {
   width: 100%;
   padding-block: var(--hh-space-3);
   border-radius: var(--hh-control-radius);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .schedule-history > summary::-webkit-details-marker {
   display: none;
@@ -2880,7 +2857,7 @@ dialog > .result-toast-region {
   align-items: center;
   gap: 8px;
   padding: 18px 0 6px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   list-style: none;
 }
 .schedule-history > summary svg {
@@ -2891,26 +2868,6 @@ dialog > .result-toast-region {
 }
 .schedule-notice {
   margin: 18px 6px;
-}
-.schedule-empty {
-  padding: 48px 12px 24px;
-  text-align: center;
-  color: var(--muted);
-}
-.schedule-empty > svg {
-  width: 28px;
-  height: 28px;
-  margin-bottom: 14px;
-}
-.schedule-empty strong {
-  display: block;
-  color: var(--ink);
-  font-size: 14px;
-  font-weight: 500;
-}
-.schedule-empty p {
-  font-size: 12px;
-  line-height: 1.6;
 }
 .schedule-group h3 {
   margin: var(--hh-space-4) 0 var(--hh-space-2);
@@ -3053,7 +3010,7 @@ dialog > .result-toast-region {
   width: fit-content;
   padding: 4px 0;
   color: var(--muted);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   list-style: none;
 }
 .run-history-related > summary::-webkit-details-marker {
@@ -3431,7 +3388,7 @@ dialog > .result-toast-region {
   background: none;
   color: inherit;
   text-align: left;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .memory-card:last-child {
   border-bottom: 0;
@@ -4076,7 +4033,7 @@ dialog > .result-toast-region {
   position: absolute;
   margin: 0;
   opacity: 0;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   z-index: 1;
 }
 .toggle span {
@@ -4512,7 +4469,7 @@ dialog > .result-toast-region {
   color: var(--muted);
 }
 .channel-account-expiry .icon-button:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus);
   outline-offset: 1px;
 }
 .channel-account-expiry .icon-button svg {
@@ -4656,7 +4613,7 @@ dialog > .result-toast-region {
   align-items: center;
   gap: 10px;
   min-height: 34px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .channel-option-group input {
   accent-color: var(--hh-primary-background);
@@ -4765,7 +4722,7 @@ dialog > .result-toast-region {
 }
 .notification-info summary {
   list-style: none;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   font-size: 14px;
   font-weight: 600;
 }
@@ -5171,7 +5128,7 @@ dialog > .result-toast-region {
 }
 .skills-scope summary {
   display: inline-block;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .skills-scope p {
   margin: 4px 0 0;
@@ -6167,7 +6124,7 @@ dialog > .result-toast-region {
 }
 .goal-task-summary {
   padding: var(--tab-card-padding);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   list-style: none;
 }
 .goal-task-summary:focus-visible,
@@ -6593,7 +6550,7 @@ dialog > .result-toast-region {
   background: var(--hover);
 }
 .memory-entry:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 .memory-entry strong,
@@ -6760,6 +6717,7 @@ dialog > .result-toast-region {
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
+.detail-head > [tabindex='-1']:focus,
 .memory-detail-head h2[tabindex='-1']:focus {
   outline: none;
 }
@@ -7097,7 +7055,7 @@ dialog > .result-toast-region {
   justify-content: center;
   min-block-size: 28px;
   padding: 4px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .settings-time-options .list-box-item[data-selected] {
   background: var(--default);
@@ -7432,7 +7390,7 @@ dialog > .result-toast-region {
   display: grid;
   justify-items: center;
   gap: 6px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   color: var(--muted);
   font-size: 11px;
   white-space: nowrap;
@@ -7470,7 +7428,7 @@ dialog > .result-toast-region {
   font-size: 12px;
 }
 .main-chat-custom-color label {
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .main-chat-custom-color input[type='color'] {
   width: 24px;
@@ -7479,7 +7437,7 @@ dialog > .result-toast-region {
   border: 0;
   border-radius: 5px;
   background: transparent;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .main-chat-custom-color input[type='color']::-webkit-color-swatch-wrapper {
   padding: 2px;
@@ -8631,7 +8589,7 @@ dialog > .result-toast-region {
   align-items: center;
   gap: 5px;
   list-style: none;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .cap-optional summary::-webkit-details-marker {
   display: none;
@@ -8684,7 +8642,7 @@ dialog > .result-toast-region {
 }
 .cap-sources summary {
   width: fit-content;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   font-size: 16px;
   font-weight: 600;
 }
@@ -8760,20 +8718,4 @@ dialog > .result-toast-region {
 
 html[data-identity-transition] #root {
   opacity: 0;
-}
-
-/* Success receipts remain legible against white settings dialogs. */
-.result-toast-region .toast {
-  background: #edf9f1;
-  border-color: #b9e4c8;
-  color: #176b3b;
-}
-.result-toast-region .result-toast-icon {
-  background: #218358;
-  color: #fff;
-}
-.result-toast-region .result-toast-icon svg {
-  border: 0;
-  padding: 0;
-  border-radius: 0;
 }

@@ -103,3 +103,5 @@ Event 队列元数据查询只选择宿主运行账本候选，inbox 条目沿�
 连接适配器通过 discover 按需返回工具和可订阅的事件，精确查询返回参数说明。invokeTool 执行当前连接的操作；settings 和 configure 展示及管理订阅。插件可继续通过详情插槽提供专用界面。外部事件进入原有 publish 和关注处理链路。
 
 ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，模型通过 `connections_discover` 和 `connections_execute` 使用该连接的工具。声明 `direct` 时，模型直接使用插件声明的静态工具，并通过 `connectionId` 选择账号。两种模式都可通过 `connections_subscribe` 管理适配器支持的订阅。
+
+桌面插件可通过可选的 `PluginUiContext.showFeedback(source, message, tone, persistent?)` 在当前页面或弹窗显示本地化提示。操作指引与完成回执使用 `default`，失败和异常使用 `danger`。 缺少必需环境时调用 `showFeedback(source, message, 'danger', true)`，让用户手动关闭提示。

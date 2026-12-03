@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { useId, useState } from 'react';
 import { Icon } from './components.js';
 import { desktopLanguage, t } from './locale.js';
@@ -23,27 +24,29 @@ export function AutoDownloadUpdateSetting() {
     <SettingsFormRow
       label={t('settings.version.autoDownload')}
       labelId={labelId}
-      action={typeof enabled === 'boolean' ? (
-        <UiSwitch
-          as="input"
-          aria-labelledby={labelId}
-          checked={enabled}
-          disabled={actionPending}
-          onChange={(event) => void act('desktopSetAutoDownload', event.target.checked)}
-        />
-      ) : (
-        <small className="muted" role="status">
-          {statusLoading ? (
-            <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
-          ) : (
-            t(
-              statusFailed ? 'settings.version.statusFailed' : 'settings.version.autoDownloadUnavailable',
-            )
-          )}
-        </small>
-      )}
+      action={
+        typeof enabled === 'boolean' ? (
+          <UiSwitch
+            as="input"
+            aria-labelledby={labelId}
+            checked={enabled}
+            disabled={actionPending}
+            onChange={(event) => void act('desktopSetAutoDownload', event.target.checked)}
+          />
+        ) : (
+          <small className="muted" role="status">
+            {statusFailed && !statusLoading ? (
+              <FeedbackToast tone="danger">{t('settings.version.statusFailed')}</FeedbackToast>
+            ) : statusLoading ? (
+              <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
+            ) : (
+              t('settings.version.autoDownloadUnavailable')
+            )}
+          </small>
+        )
+      }
     >
-      {autoDownloadError && <p className="runtime-error" role="alert">{autoDownloadError}</p>}
+      {autoDownloadError && <FeedbackToast tone="danger">{autoDownloadError}</FeedbackToast>}
     </SettingsFormRow>
   );
 }
@@ -184,7 +187,9 @@ export function BuildInfo() {
                 </span>
               </div>
             )}
-            {update.updateError && <p role="alert">{update.updateError}</p>}
+            {update.updateError && (
+              <FeedbackToast tone="danger">{update.updateError}</FeedbackToast>
+            )}
             {(showNotes || checkedAt) && (
               <div className="desktop-update-options">
                 {showNotes && (
@@ -223,7 +228,7 @@ export function BuildInfo() {
             )}
           </div>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </details>
     </section>
   );

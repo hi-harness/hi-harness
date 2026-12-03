@@ -60,7 +60,7 @@
   padding: 4px 7px;
 }
 .developer-tools button {
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .developer-tools button:not(.ui-select, .icon-button, [aria-pressed='true']):enabled:hover {
   background: var(--hover, #f4f6f9);
@@ -455,7 +455,7 @@
 }
 .developer-prompt-block > summary {
   min-height: 26px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   padding: 5px 8px;
   font-weight: 600;
   overflow-wrap: anywhere;

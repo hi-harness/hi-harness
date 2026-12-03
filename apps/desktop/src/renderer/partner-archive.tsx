@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Input } from '@heroui/react/input';
 import { TextArea } from '@heroui/react/textarea';
@@ -266,9 +267,9 @@ function ArchiveName({
         </button>
       )}
       {error && (
-        <p className="form-error archive-name-error" role="alert" id={errorId}>
+        <FeedbackToast tone="danger" id={errorId}>
           {t('settings.accounts.couldNotSaveTheName')}
-        </p>
+        </FeedbackToast>
       )}
     </div>
   );
@@ -297,7 +298,7 @@ function ArchiveAppearance({ onManage }: { onManage(): void }) {
         onError={() => setFailedSource(appearance.source)}
       />
       {failedSource === appearance.source && (
-        <p role="alert">{t('settings.pets.couldNotLoadThePreview')}</p>
+        <FeedbackToast tone="danger">{t('settings.pets.couldNotLoadThePreview')}</FeedbackToast>
       )}
     </div>
   ) : (
@@ -521,9 +522,9 @@ function ArchiveDocumentEditor({
         </details>
       )}
       {error && (
-        <p role="alert" id={errorId}>
+        <FeedbackToast tone="danger" id={errorId}>
           {t(error)}
-        </p>
+        </FeedbackToast>
       )}
       {needsReload && (
         <button type="button" className="pill" disabled={busy} onClick={reloadLatest}>

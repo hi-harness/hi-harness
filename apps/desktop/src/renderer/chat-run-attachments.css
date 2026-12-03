@@ -12,7 +12,7 @@
   color: var(--muted);
   font-size: 12px;
   line-height: 20px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .chat-run-hint:hover {
   color: var(--ink);

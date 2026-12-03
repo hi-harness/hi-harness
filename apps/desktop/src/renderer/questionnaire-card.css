@@ -60,7 +60,7 @@
   border-radius: var(--hh-button-radius);
   background: var(--default);
   color: var(--default-foreground);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .card-choices span,
 .card-rank-row span {
@@ -172,7 +172,7 @@
   color: var(--default-foreground);
   font-size: var(--hh-font-size-base);
   font-weight: 500;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .questionnaire-card button:enabled:hover:enabled:hover {
   background: var(--default-hover);

@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { Input } from '@heroui/react/input';
 import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from './desktop-presentation.js';
@@ -61,6 +62,7 @@ export function OnboardingDecisionSettings({
   const [feedback, setFeedback] = useState<{
     message: string;
     role: 'alert' | 'status';
+    blocking?: boolean;
   }>();
   useEffect(() => {
     onBusy?.(busy);
@@ -128,7 +130,11 @@ export function OnboardingDecisionSettings({
     if (!draft) return;
     if (needsKey && !useSavedKey && !key.trim()) {
       onSaveFailed?.();
-      setFeedback({ role: 'alert', message: t('settings.decisionSettings.enterAnApiKey') });
+      setFeedback({
+        role: 'alert',
+        blocking: true,
+        message: t('settings.decisionSettings.enterAnApiKey'),
+      });
       return;
     }
     if (busy) return;
@@ -201,11 +207,7 @@ export function OnboardingDecisionSettings({
           </p>
         </div>
       </div>
-      {!draft && feedback && (
-        <p role="alert" className="runtime-error">
-          {feedback.message}
-        </p>
-      )}
+      {!draft && feedback && <FeedbackToast tone="danger">{feedback.message}</FeedbackToast>}
       {!draft ? (
         <p className="run-muted">
           {busy ? (
@@ -330,9 +332,12 @@ export function OnboardingDecisionSettings({
               )}
             </button>
             {feedback && (
-              <span className="decision-action-result" role={feedback.role}>
+              <FeedbackToast
+                blocking={Boolean(feedback.blocking)}
+                tone={feedback.role === 'alert' ? 'danger' : 'default'}
+              >
                 {feedback.message}
-              </span>
+              </FeedbackToast>
             )}
           </div>
           {!ollama && <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>}

@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { Tabs } from '@heroui/react/tabs';
 import { Checkbox } from '@heroui/react/checkbox';
 import { ToggleButton } from '@heroui/react/toggle-button';
@@ -566,7 +567,13 @@ export function ModelUsagePanel({
           }}
         >
           {usageDatePresets.map((d) => (
-            <ToggleButton key={d} id={String(d)} onPress={() => { if (preset === d) choose(d); }}>
+            <ToggleButton
+              key={d}
+              id={String(d)}
+              onPress={() => {
+                if (preset === d) choose(d);
+              }}
+            >
               {d === 1
                 ? t('settings.modelUsage.today')
                 : t('settings.modelUsage.lastDays', { d: d })}
@@ -637,9 +644,9 @@ export function ModelUsagePanel({
         </form>
       </div>
       {invalidRange && (
-        <p id="usage-range-error" role="alert" className="usage-range-error">
+        <FeedbackToast tone="danger" id="usage-range-error">
           {t('settings.modelUsage.selectAValidDateRange')}
-        </p>
+        </FeedbackToast>
       )}
     </div>
   );
@@ -651,12 +658,16 @@ export function ModelUsagePanel({
         </p>
       )}
       {error && (
-        <p role="alert" className="usage-error">
-          {error}{' '}
-          <button onClick={() => setRefresh((v) => v + 1)}>
-            {t('settings.modelUsage.retry')}
-          </button>
-        </p>
+        <FeedbackToast
+          tone="danger"
+          timeout={0}
+          action={{
+            children: t('settings.modelUsage.retry'),
+            onPress: () => setRefresh((v) => v + 1),
+          }}
+        >
+          {error}
+        </FeedbackToast>
       )}
       {report && (
         <>

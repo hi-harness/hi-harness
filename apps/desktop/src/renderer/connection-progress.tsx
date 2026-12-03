@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import type { ReactNode } from 'react';
 import type { ChannelPresentation } from '@hh/contracts';
 import { Icon, type IconName } from './components.js';
@@ -40,9 +41,14 @@ export function ConnectionState({
           </span>
         )}
       </div>
-      <div className="connection-state-copy" role={tone === 'error' ? 'alert' : 'status'}>
+      <div className="connection-state-copy" role="status">
+        {tone === 'error' && (
+          <FeedbackToast tone="danger" description={description ?? undefined}>
+            {title}
+          </FeedbackToast>
+        )}
         <h2>{title}</h2>
-        {description && <p>{description}</p>}
+        {description && tone !== 'error' && <p>{description}</p>}
       </div>
       {percent !== undefined && <progress value={percent} max={100} aria-label={title} />}
       {children && <div className="connection-state-actions">{children}</div>}

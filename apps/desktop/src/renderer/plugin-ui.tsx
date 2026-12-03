@@ -1,3 +1,5 @@
+import { FeedbackToast } from './result-toast.js';
+import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { UiSelect } from './ui-select.js';
 import { desktopBridge } from './desktop-bridge.js';
@@ -171,6 +173,14 @@ export function PluginSurface({
   compose.current = onCompose;
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
+  const [feedback, setFeedback] = useState<{
+    host: HTMLElement;
+    message: string;
+    tone: 'default' | 'danger';
+    persistent: boolean;
+    id: number;
+  }>();
+  const feedbackSequence = useRef(0);
   const plugin = item.plugin!;
   const openGoal = useRef(onOpenGoal);
   openGoal.current = onOpenGoal;
@@ -178,9 +188,11 @@ export function PluginSurface({
   mountChange.current = onMountChange;
   useEffect(() => {
     const stop = new AbortController();
+    setFeedback(undefined);
     const element = document.createElement('div');
     element.className = 'plugin-mount';
-    container.current!.append(element);
+    const surface = container.current!;
+    surface.append(element);
     let mounted: PluginUiInstance | undefined;
     let ready!: () => void;
     const loaded = new Promise<void>((resolve) => {
@@ -216,6 +228,11 @@ export function PluginSurface({
         const initialChat = chatRef.current;
         const instance = await module.mount(element, {
           mountSelect: mountPluginSelect,
+          showFeedback(source, message, tone, persistent = false) {
+            if (stop.signal.aborted || !message || desktopIdentity() !== identity) return;
+            const host = source.closest('dialog') ?? surface;
+            setFeedback({ host, message, tone, persistent, id: ++feedbackSequence.current });
+          },
           ...(item.plugin?.definition.contributions.some(
             (c) => c.id === item.contributionId && c.target === 'settings.models',
           ) && {
@@ -443,17 +460,20 @@ export function PluginSurface({
           <LoadingLabel>{t('settings.pluginUi.loadingPluginUi')}</LoadingLabel>
         </p>
       )}
-      {error && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       <div
         className="plugin-surface"
         data-idea-placement={idea && placement}
         ref={container}
         hidden={Boolean(error)}
       />
+      {feedback &&
+        createPortal(
+          <FeedbackToast key={feedback.id} tone={feedback.tone} blocking={feedback.persistent}>
+            {feedback.message}
+          </FeedbackToast>,
+          feedback.host,
+        )}
       {error && fallback}
     </>
   );
@@ -480,24 +500,24 @@ export function PluginTabs({
 }) {
   const [selected, setSelected] = useState('core.sources');
   const current = items.find((item) => item.id === selected) ?? items[0];
-  const content = current?.plugin ? (
-    unavailableContent ?? (
-      <PluginSurface
-        key={current.plugin.activationId + current.contributionId}
-        item={current}
-        session={session}
-        navigate={navigate}
-        {...(connectionId ? { connectionId } : {})}
-        fallback={current.id.startsWith('core.') ? children : undefined}
-      />
-    )
-  ) : children;
+  const content = current?.plugin
+    ? (unavailableContent ?? (
+        <PluginSurface
+          key={current.plugin.activationId + current.contributionId}
+          item={current}
+          session={session}
+          navigate={navigate}
+          {...(connectionId ? { connectionId } : {})}
+          fallback={current.id.startsWith('core.') ? children : undefined}
+        />
+      ))
+    : children;
   return (
     <section className="plugin-tabs-page">
       {errors.map((error) => (
-        <p key={error} className="runtime-error" role="alert">
+        <FeedbackToast tone="danger" key={error}>
           {error}
-        </p>
+        </FeedbackToast>
       ))}
       {current && items.length > 1 ? (
         <Tabs
@@ -524,7 +544,9 @@ export function PluginTabs({
             </Tabs.List>
           </Tabs.ListContainer>
           {notice}
-          <Tabs.Panel className="plugin-tab-content" id={current.id}>{content}</Tabs.Panel>
+          <Tabs.Panel className="plugin-tab-content" id={current.id}>
+            {content}
+          </Tabs.Panel>
         </Tabs>
       ) : (
         <>

@@ -17,7 +17,7 @@ import { client } from './chat-client.js';
 import { UiSelect } from './ui-select.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
-import { useResultToast } from './result-toast.js';
+import { FeedbackToast, useResultToast } from './result-toast.js';
 
 function failure(error: unknown) {
   const code = error instanceof Error ? error.message : '';
@@ -98,11 +98,7 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
   const description = t('settings.decisionSettings.decideWhetherNewMessagesNeed');
   const content = (
     <>
-      {error && (
-        <p role="alert" className="runtime-error">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {!saved &&
         (loading ? (
           <LoadingLabel>{t('settings.decisionSettings.loadingDecisionSettings')}</LoadingLabel>
@@ -439,7 +435,7 @@ function DecisionSettingsEditor({
           <small>{t('settings.decisionSettings.testingSendsASyntheticExample')}</small>
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {toast}
     </SettingsFormDialog>
   );

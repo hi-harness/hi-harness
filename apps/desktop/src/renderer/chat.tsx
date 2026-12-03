@@ -57,6 +57,7 @@ import {
   useLayoutEffect,
   useSyncExternalStore,
   useMemo,
+  useCallback,
   useRef,
   useState,
   type ReactNode,
@@ -93,6 +94,7 @@ import { createPortal } from 'react-dom';
 import { ModelPicker } from './model-picker.js';
 import type { RuntimeSelection } from './harness-settings.js';
 import { RuntimeConversationModels } from './model-settings.js';
+import { FeedbackToast } from './result-toast.js';
 import { SettingsDetailContext, Drawer, Icon, IconButton } from './components.js';
 import { PetAvatar as Avatar, chatPetAction } from './pet-avatar.js';
 import { UiEmptyState } from './ui-empty-state.js';
@@ -801,7 +803,40 @@ export type MainDraftRequest = DraftPrefill & {
   conversationId?: string | undefined;
 };
 
+const missingAssistant = Symbol('missingAssistant');
+
+function NoAssistantToast({
+  storageKey,
+  openSettings,
+}: {
+  storageKey: string;
+  openSettings(): void;
+}) {
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem(storageKey) === '1');
+  const dismiss = useCallback(() => {
+    localStorage.setItem(storageKey, '1');
+    setDismissed(true);
+  }, [storageKey]);
+  if (dismissed) return null;
+  return (
+    <div className="chat-runtime-toast">
+      <FeedbackToast
+        description={t('desktop.chat.noAssistantHint')}
+        action={{
+          children: t('desktop.chat.runtimeSettingsAction'),
+          onPress: openSettings,
+        }}
+        blocking
+        onDismiss={dismiss}
+      >
+        {t('desktop.chat.noAssistantTitle')}
+      </FeedbackToast>
+    </div>
+  );
+}
+
 export function ChatView({
+  scopeKey,
   agentName,
   archiveRequest,
   renderArchive,
@@ -837,6 +872,7 @@ export function ChatView({
   desktopMain = false,
   defaultConnectionRevision = 0,
 }: {
+  scopeKey: string;
   agentName: string;
   archiveRequest?: { id: number; manage: boolean } | undefined;
   renderArchive?(
@@ -891,7 +927,7 @@ export function ChatView({
     [chat, setChat] = useState<ChatSnapshot | undefined>(initialChat),
     [quote, setQuote] = useState<{ input: MessageQuoteInput; preview: MessageQuote }>(),
     [error, setError] = useState(''),
-    [runtimeError, setRuntimeError] = useState(''),
+    [runtimeFailure, setRuntimeError] = useState<string | typeof missingAssistant>(''),
     [showRuntimeErrorInChat, setShowRuntimeErrorInChat] = useState(true),
     [switching, setSwitching] = useState(false),
     [pendingRuntime, setPendingRuntime] = useState<ChatProfile | null>(null),
@@ -920,7 +956,11 @@ export function ChatView({
     // A probe can finish after Settings closes. Its warning stays with Settings.
     if (editingRuntime) setShowRuntimeErrorInChat(false);
   }, [editingRuntime]);
-  const chatError = error || (showRuntimeErrorInChat ? runtimeError : '');
+  const unavailableKey = 'hh.missingAssistant.dismissed:' + scopeKey;
+  const runtimeError =
+    runtimeFailure === missingAssistant ? t('desktop.chat.noAssistant') : runtimeFailure;
+  const chatError =
+    error || (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1115,6 +1155,7 @@ export function ChatView({
       chatRef.current = next;
       setProfileId(next.profileId);
       setChat(next);
+      localStorage.removeItem(unavailableKey);
       setRuntimeError('');
       if (desktopMain && runtimeSwitch)
         setProfiles([{ ...runtimeSwitch.target, availability: 'ready' }]);
@@ -1201,7 +1242,7 @@ export function ChatView({
     setRefreshing(true);
     if (!chatRef.current) setSyncState('connecting');
     setShowRuntimeErrorInChat(!editingRuntime);
-    setRuntimeError('');
+    setRuntimeError((previous) => (previous === missingAssistant ? previous : ''));
     try {
       let restored = false;
       if (chatRef.current?.purpose === 'history') {
@@ -1259,6 +1300,8 @@ export function ChatView({
       const target = selectedId
         ? savedProfile
         : (defaultCodex ?? items.find((profile) => profile.availability === 'ready'));
+      if (target?.availability === 'ready') localStorage.removeItem(unavailableKey);
+      if (selectedId || target) setRuntimeError('');
       if (selectedId && !profileId) setProfileId(selectedId);
       if (
         target?.desktopDefaultConnection &&
@@ -1301,7 +1344,7 @@ export function ChatView({
         return;
       }
       const selected = target?.availability === 'ready' ? target : undefined;
-      if (!selectedId && !selected) setRuntimeError(t('desktop.chat.noAssistant'));
+      if (!selectedId && !selected) setRuntimeError(missingAssistant);
       if (
         selected &&
         (chatRef.current?.profileId !== selected.profileId || !chatRef.current.model)
@@ -2412,15 +2455,6 @@ export function ChatView({
         persona.current?.focus();
     });
   }
-  function returnToChat(button: HTMLButtonElement) {
-    const dialog = button.closest('dialog');
-    const focusComposer = () => composerInput.current?.focus();
-    if (dialog) dialog.addEventListener('close', focusComposer, { once: true });
-    else requestAnimationFrame(focusComposer);
-    setRunsOpen(false);
-    setQueryTarget(undefined);
-    setSelectedArtifact(undefined);
-  }
   function discussArchive(text: string) {
     applyIncoming();
     const next = appendText(text);
@@ -2578,16 +2612,7 @@ export function ChatView({
                   media={<Icon name="checklist" />}
                   title={t('desktop.chat.emptyHistory')}
                   description={t('desktop.chat.emptyHistoryDescription')}
-                >
-                  <button
-                    type="button"
-                    className="button button--sm button--secondary ui-empty-action"
-                    disabled={composerDisabled}
-                    onClick={(event) => returnToChat(event.currentTarget)}
-                  >
-                    {t('desktop.chat.goToChat')}
-                  </button>
-                </UiEmptyState>
+                />
               )}
               {panelRuns.slice(0, displayedRunCount).map((item, i) => {
                 const day = dayLabel(item.at);
@@ -2826,7 +2851,9 @@ export function ChatView({
     >
       <div
         className={
-          profileSidebar ? `runs-panel${renderArchive ? ' archive-capable' : ''}` : 'runs-panel-closed'
+          profileSidebar
+            ? `runs-panel${renderArchive ? ' archive-capable' : ''}`
+            : 'runs-panel-closed'
         }
         id={profileSidebar ? controlPrefix + 'execution-history' : undefined}
         role={profileSidebar ? 'complementary' : undefined}
@@ -2869,9 +2896,7 @@ export function ChatView({
                 }),
             })}
             {runtimeError && !selectedProfile?.recovering && (
-              <p className="runtime-error" role="alert">
-                {runtimeError}
-              </p>
+              <FeedbackToast blocking>{runtimeError}</FeedbackToast>
             )}
           </>,
           runtimeSettingsContainer,
@@ -2929,17 +2954,19 @@ export function ChatView({
             </p>
           ))}
         {chatError && (
-          <p className="runtime-error" role="alert">
+          <FeedbackToast
+            tone="danger" blocking={!error && Boolean(runtimeError)}
+            action={
+              !chat
+                ? {
+                    children: t('desktop.chat.openRuntimeSettings'),
+                    onPress: () => onOpenSettings('runtime'),
+                  }
+                : undefined
+            }
+          >
             {chatError}
-            {!chat && (
-              <>
-                {' '}
-                <button type="button" className="pill" onClick={() => onOpenSettings('runtime')}>
-                  {t('desktop.chat.openRuntimeSettings')}
-                </button>
-              </>
-            )}
-          </p>
+          </FeedbackToast>
         )}
       </div>
       <ChatMessages
@@ -3056,9 +3083,13 @@ export function ChatView({
                         assistantMessage
                       />
                     ) : message.cardResponse ? (
-                      <UserMessageText text={t(message.cardResponse.action === 'skip'
-                        ? 'desktop.chat.cardSkipped'
-                        : 'desktop.chat.cardSubmitted')} />
+                      <UserMessageText
+                        text={t(
+                          message.cardResponse.action === 'skip'
+                            ? 'desktop.chat.cardSkipped'
+                            : 'desktop.chat.cardSubmitted',
+                        )}
+                      />
                     ) : (
                       <UserMessage
                         message={message}
@@ -3282,6 +3313,13 @@ export function ChatView({
         )}
         {composerAccessory}
         <div className="chat-composer-actions" ref={setComposerActions} />
+        {runtimeFailure === missingAssistant && !editingRuntime && !error && !hidden && (
+          <NoAssistantToast
+            key={unavailableKey}
+            storageKey={unavailableKey}
+            openSettings={() => onOpenSettings('runtime')}
+          />
+        )}
         <div className="composer-row">
           {sessionRefs.panel}
           <form
@@ -3509,8 +3547,12 @@ export function ChatView({
                   <button
                     type="button"
                     className="stop-execution icon-button"
-                    aria-label={stopping ? t('desktop.chat.runStopping') : t('desktop.chat.stopRun')}
-                    data-ui-tooltip={stopping ? t('desktop.chat.stopping') : t('desktop.chat.stopRun')}
+                    aria-label={
+                      stopping ? t('desktop.chat.runStopping') : t('desktop.chat.stopRun')
+                    }
+                    data-ui-tooltip={
+                      stopping ? t('desktop.chat.stopping') : t('desktop.chat.stopRun')
+                    }
                     disabled={stopping}
                     onClick={() => void stopExecution()}
                   >

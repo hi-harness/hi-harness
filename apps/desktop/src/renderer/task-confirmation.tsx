@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useRef, useState } from 'react';
@@ -67,7 +68,7 @@ export function TaskConfirmationPanel({
           onChange={(event) => setFeedback(event.target.value)}
         />
       </label>
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       <div className="detail-actions item-actions">
         {attempt.current && error ? (
           <button

@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { taskDisplayState, taskStatusOrder } from './task-status.js';
@@ -119,11 +120,7 @@ export function GoalRules({
                   disabled={saving}
                   onChange={(event) => setEdit({ ...edit, text: event.target.value })}
                 />
-                {error && (
-                  <p className="goal-rule-error" role="alert">
-                    {error}
-                  </p>
-                )}
+                {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
                 <div className="goal-rule-actions">
                   <button
                     type="button"
@@ -190,9 +187,7 @@ export function GoalRules({
           </li>
         ))}
       </ol>
-      <span className="goal-save-status" role="status">
-        {saved}
-      </span>
+      <FeedbackToast>{saved}</FeedbackToast>
     </section>
   );
 }
@@ -254,9 +249,7 @@ export function GoalTasks({
           }}
         />
       )}
-      <p className="goal-save-status" role="status">
-        {feedback}
-      </p>
+      <FeedbackToast>{feedback}</FeedbackToast>
       {!tasks.length && <p className="goal-detail-empty">{t('desktop.task.empty')}</p>}
       <ul className="goal-task-list">
         {ordered.map((task) => {

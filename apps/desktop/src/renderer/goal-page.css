@@ -159,7 +159,7 @@
   padding-block: calc(var(--spacing) * 2);
   padding-inline: var(--hh-space-2);
   list-style: none;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .goal-page-group > summary::-webkit-details-marker {
   display: none;

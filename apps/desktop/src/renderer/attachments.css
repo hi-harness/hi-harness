@@ -21,7 +21,7 @@
   text-align: left;
   padding: 6px 8px;
   border-radius: var(--hh-menu-item-radius);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .message-context-menu button:is(:hover, :focus-visible) {
   background: var(--default);
@@ -116,7 +116,7 @@
   display: grid;
   place-items: center;
   padding: 0;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .composer-add > svg {
   width: var(--hh-icon-size);

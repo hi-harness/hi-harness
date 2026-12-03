@@ -1,4 +1,4 @@
-import { button, element } from './dom.js';
+import { button, element, showFeedback } from './dom.js';
 import { mountMessagePriority } from './message-priority.js';
 
 const messages = {
@@ -132,16 +132,19 @@ export function mount(host, context) {
         row.append(info, remove);
         list.append(row);
       }
-      status.textContent = result.inaccessibleDocuments?.length
-        ? t('denied') + ' (' + result.inaccessibleDocuments.length + ')'
-        : result.roots.length
-          ? ''
-          : t('empty');
+      if (result.inaccessibleDocuments?.length) {
+        showFeedback(
+          context,
+          status,
+          t('denied') + ' (' + result.inaccessibleDocuments.length + ')',
+          'danger',
+        );
+      } else status.textContent = result.roots.length ? '' : t('empty');
       retry.hidden = true;
       if (path === '/watch/add') closeForm();
     } catch {
       if (context.signal.aborted) return;
-      status.textContent = t(path === '/watch' ? 'readError' : 'saveError');
+      showFeedback(context, status, t(path === '/watch' ? 'readError' : 'saveError'), 'danger');
       retry.hidden = false;
     } finally {
       controls.forEach((control) => {
@@ -161,7 +164,7 @@ export function mount(host, context) {
       url.password ||
       url.port
     ) {
-      status.textContent = t('invalid');
+      showFeedback(context, status, t('invalid'), 'danger');
       input.focus();
       return;
     }

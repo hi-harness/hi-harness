@@ -36,6 +36,24 @@
 .cr-path > button {
   margin-inline-start: auto;
 }
+.cr-groups .cr-release .cr-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.cr-release .cr-row-actions {
+  margin-inline-start: 0;
+  flex-wrap: wrap;
+}
+.cr-release .cr-row-actions > button {
+  flex: none;
+  white-space: nowrap;
+}
+.cr-release .cr-row > select {
+  min-width: 0;
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .cr-account-group > .cr-windows-login {
   display: block;
   margin-inline-start: auto;
@@ -71,7 +89,7 @@
   border: 0;
   font: inherit;
   font-size: 12px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .cr-button {
   border-radius: 8px;
@@ -150,7 +168,7 @@
   font: inherit;
   font-size: 13px;
   text-align: start;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   list-style: none;
 }
 .cr-groups .cr-account-group > .cr-section + button.cr-catalog {

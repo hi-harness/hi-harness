@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { RankingChoices } from './ranking-choices.js';
 import { CardChoice } from './card-choice.js';
 import { advanceCardTextField } from './card-keyboard.js';
@@ -389,7 +390,7 @@ function QuestionnaireForm({
           )}
         </Button>
       </footer>
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </form>
   );
 }

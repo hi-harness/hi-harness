@@ -327,7 +327,7 @@ html:is(.dark, [data-theme='dark']):has(.onboarding .setup-progress) {
   text-align: start;
   font: inherit;
   color: var(--ink);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .setup-model-card strong {
   font-size: 15px;

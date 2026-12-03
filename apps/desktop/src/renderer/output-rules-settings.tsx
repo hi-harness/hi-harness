@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { useEffect, useId, useRef, useState } from 'react';
 import { I18nProvider } from '@heroui/react/rac';
 import {
@@ -84,12 +85,16 @@ export function OutputRulesSettings() {
   }, [attempt]);
   if (loadFailed)
     return (
-      <div role="alert">
-        {t('settings.output.loadFailed')}{' '}
-        <button className="pill" onClick={() => setAttempt(attempt + 1)}>
-          {t('settings.connections.retry')}
-        </button>
-      </div>
+      <FeedbackToast
+        tone="danger"
+        timeout={0}
+        action={{
+          children: t('settings.connections.retry'),
+          onPress: () => setAttempt(attempt + 1),
+        }}
+      >
+        {t('settings.output.loadFailed')}
+      </FeedbackToast>
     );
   if (!settings) return <LoadingLabel>{t('settings.memory.loading')}</LoadingLabel>;
   const quiet = invalidHours ?? quietHours(settings);
@@ -189,9 +194,12 @@ export function OutputRulesSettings() {
                 label={t('settings.output.end')}
                 hour={quiet.quietEnd}
                 minute={quiet.quietEndMinute}
-                labelHint={quiet.quietEnabled && end < start && (
-                  <span className="output-next-day">{t('settings.output.nextDay')}</span>
-                )}
+                labelHint={
+                  quiet.quietEnabled &&
+                  end < start && (
+                    <span className="output-next-day">{t('settings.output.nextDay')}</span>
+                  )
+                }
                 disabled={!quiet.quietEnabled}
                 errorId={invalidHours ? quietErrorId : undefined}
                 onTime={(quietEnd, quietEndMinute) => changeQuiet({ quietEnd, quietEndMinute })}
@@ -207,9 +215,9 @@ export function OutputRulesSettings() {
             {t('settings.output.resetHours')}
           </button>
           {invalidHours && (
-            <p className="output-rule-error" id={quietErrorId} role="alert">
+            <FeedbackToast tone="danger" id={quietErrorId}>
               {t('settings.output.invalid')}
-            </p>
+            </FeedbackToast>
           )}
         </div>
       </SettingsFormGroup>
@@ -255,23 +263,21 @@ export function OutputRulesSettings() {
           }
         >
           {catalogFailed && (
-            <span role="alert">
-              {t('settings.output.modelsFailed')}{' '}
-              <button
-                type="button"
-                className="pill"
-                onClick={() => setCatalogAttempt(catalogAttempt + 1)}
-              >
-                {t('settings.connections.retry')}
-              </button>
-            </span>
+            <FeedbackToast
+              tone="danger"
+              timeout={0}
+              action={{
+                children: t('settings.connections.retry'),
+                onPress: () => setCatalogAttempt(catalogAttempt + 1),
+              }}
+            >
+              {t('settings.output.modelsFailed')}
+            </FeedbackToast>
           )}
         </SettingsFormRow>
       </SettingsFormGroup>
       {saveUnconfirmed && (
-        <p className="output-rule-error" role="alert">
-          {t('settings.output.changeUnconfirmed')}
-        </p>
+        <FeedbackToast tone="danger">{t('settings.output.changeUnconfirmed')}</FeedbackToast>
       )}
     </div>
   );

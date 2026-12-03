@@ -1,3 +1,4 @@
+import { DesktopToastLayer, FeedbackToast } from '../src/renderer/result-toast.js';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ChatView } from '../src/renderer/chat';
@@ -20,9 +21,10 @@ const chat = {
   canSend: true,
 };
 const noop = () => {};
-function ChatWithSettings() {
+function ChatWithSettings({ initialChat = chat }) {
   const [page, setPage] = useState(null);
   const [models, setModels] = useState(null);
+  const [runtime, setRuntime] = useState(null);
   const [host, setHost] = useState(null);
   const close = () => setPage(null);
   return (
@@ -33,10 +35,11 @@ function ChatWithSettings() {
       <ChatView
         desktopMain
         agentName="Fixture"
-        initialChat={chat}
+        initialChat={initialChat}
         harnessRevision={0}
         modelSettingsRevision={0}
         modelSettingsContainer={models}
+        runtimeSettingsContainer={runtime}
         onOpenSettings={setPage}
       />
       {page && (
@@ -51,6 +54,7 @@ function ChatWithSettings() {
             detailHostRef={setHost}
           >
             {page === 'models' && <div ref={setModels} />}
+            {page === 'runtime' && <div ref={setRuntime} />}
           </SettingsDialog>
         </SettingsDetailContext.Provider>
       )}
@@ -80,20 +84,31 @@ async function verify(language, replyAt) {
       throw new Error(language + ' ' + selector + ': ' + JSON.stringify(actual));
     }
   }
-  const settingsAlert = 'dialog[open] .settings-body [role="alert"]';
-  const chatAlert = '.chat-header-controls [role="alert"]';
+  const settingsAlert =
+    'dialog[open] [data-slot="toast"]:not([data-exiting]) [data-slot="toast-title"]';
+  const chatAlert =
+    'body > [data-slot="toast-region"] [data-slot="toast"]:not([data-exiting]) [data-slot="toast-title"]';
   const warning = t('desktop.chat.selectedAssistantUnavailable');
   const stopError = t('desktop.chat.stopUnconfirmed');
   const close = () => click('dialog[open] .settings-heading-actions button');
   async function openModels() {
     await click('#open-settings');
+    if (document.activeElement !== document.querySelector('#settings-title'))
+      throw new Error('Settings should focus its title on open');
     const buttons = document.querySelectorAll('.settings-sidebar nav button');
     await act(async () =>
       [...buttons].find((button) => button.textContent === t('settings.nav.models')).click(),
     );
   }
   try {
-    await act(async () => root.render(<ChatWithSettings />));
+    await act(async () =>
+      root.render(
+        <>
+          <ChatWithSettings />
+          <DesktopToastLayer />
+        </>,
+      ),
+    );
     expectAlerts(chatAlert, []);
     if (replyAt !== 'chat') await openModels();
     if (replyAt === 'after-close') await close();
@@ -121,8 +136,73 @@ async function verify(language, replyAt) {
   }
 }
 
+async function verifyMissingRuntime(language) {
+  window.__hhDesktopLanguage = language;
+  localStorage.setItem('hh.desktop.language', language);
+  initializeLanguage();
+  client.profiles = async () => [];
+  client.mainConversation = async () => undefined;
+  client.watch = () => ({ close: noop, refresh: noop });
+  const root = createRoot(document.querySelector('#root'));
+  try {
+    await act(async () =>
+      root.render(
+        <>
+          <ChatWithSettings initialChat={null} />
+          <DesktopToastLayer />
+        </>,
+      ),
+    );
+    await act(async () => document.querySelector('#open-settings').click());
+    const settings = document.querySelector('dialog[open]');
+    await act(async () =>
+      [...settings.querySelectorAll('nav button')]
+        .find((button) => button.textContent === t('settings.nav.runtime'))
+        .click(),
+    );
+    const toast = settings.querySelector('[data-slot="toast"].toast--danger');
+    const message = t('desktop.chat.noAssistant');
+    if (toast?.querySelector('[data-slot="toast-title"]')?.textContent !== message)
+      throw new Error('Runtime settings should show the missing assistant as a danger toast');
+    await act(async () => toast.querySelector('[data-slot="toast-close"]').click());
+    if (
+      settings.querySelector('.settings-body').innerText.includes(message) ||
+      settings.querySelector('[data-slot="toast"]:not([data-exiting])')
+    )
+      throw new Error('Runtime error should disappear when dismissed');
+  } finally {
+    await act(async () => root.unmount());
+  }
+}
+
+async function verifyToastLifetime() {
+  const root = createRoot(document.querySelector('#root'));
+  const toast = (variant) =>
+    document.querySelector(`[data-slot="toast"].toast--${variant}:not([data-exiting])`);
+  try {
+    await act(async () =>
+      root.render(
+        <>
+          <DesktopToastLayer />
+          <FeedbackToast>Saved</FeedbackToast>
+          <FeedbackToast blocking>Permission required</FeedbackToast>
+        </>,
+      ),
+    );
+    if (!toast('default') || !toast('danger')) throw new Error('Unexpected toast variants');
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 5600)));
+    if (toast('default') || !toast('danger')) throw new Error('Unexpected toast lifetime');
+    await act(async () => toast('danger').querySelector('[data-slot="toast-close"]').click());
+    if (toast('danger')) throw new Error('Blocking toast did not dismiss');
+  } finally {
+    await act(async () => root.unmount());
+  }
+}
+
 window.IS_REACT_ACT_ENVIRONMENT = true;
+await verifyToastLifetime();
 for (const language of ['zh-CN', 'en']) {
   for (const replyAt of ['chat', 'settings', 'after-close']) await verify(language, replyAt);
+  await verifyMissingRuntime(language);
 }
 document.documentElement.dataset.verification = 'passed';

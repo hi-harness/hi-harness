@@ -183,3 +183,34 @@
     visibility: hidden;
   }
 }
+
+.chat-runtime-toast {
+  container-type: inline-size;
+}
+.chat-runtime-toast [data-slot='toast-region'] {
+  position: relative;
+  inset: auto;
+  translate: none;
+  margin: 0 auto 12px;
+  width: min(100%, var(--toast-width));
+  min-width: 0;
+}
+.chat-runtime-toast [data-slot='toast'] {
+  position: relative;
+  inset: auto;
+  translate: none;
+  width: 100%;
+}
+[data-slot='toast']:focus-within [data-slot='toast-close'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+@container (max-width: 25rem) {
+  .chat-runtime-toast [data-slot='toast'] {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 6px;
+  }
+  .chat-runtime-toast [data-slot='toast-action-button'] {
+    grid-area: 2 / 2;
+  }
+}

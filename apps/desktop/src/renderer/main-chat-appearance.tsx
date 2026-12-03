@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { Input } from '@heroui/react/input';
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from './components.js';
@@ -194,9 +195,9 @@ export function MainChatAppearanceSettings({
         </div>
       </div>
       {error && (
-        <p id="main-chat-color-error" role="alert">
+        <FeedbackToast tone="danger" id="main-chat-color-error">
           {error}
-        </p>
+        </FeedbackToast>
       )}
     </section>
   );

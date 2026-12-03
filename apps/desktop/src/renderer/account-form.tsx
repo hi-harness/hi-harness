@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { Checkbox } from '@heroui/react/checkbox';
 import { Input } from '@heroui/react/input';
 import { Label } from '@heroui/react/label';
@@ -235,7 +236,7 @@ export function AccountForm({
               required
               maxLength={254}
               disabled={busy}
-              placeholder={register ? 'you@example.com' : undefined}
+              placeholder={register ? 'you@example.com' : ''}
               onChange={(event) => {
                 setTransfer(false);
                 if (register) setRegistrationEmail(event.target.value);
@@ -313,7 +314,9 @@ export function AccountForm({
           {transferGuest && (
             <Checkbox isSelected={transfer} isDisabled={busy} onChange={setTransfer}>
               <Checkbox.Content className="transfer-guest">
-                <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
                 <Label>
                   {t('settings.accountForm.transferGuest')}
                   <small>{t('settings.accountForm.transferHelp')}</small>
@@ -335,11 +338,7 @@ export function AccountForm({
         </>
       )}
       {children}
-      {error && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </form>
   );
 }
@@ -418,7 +417,7 @@ export function LocalNameForm({
           onChange={(e) => setName(e.target.value)}
         />
       </label>
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       <button
         className="pill primary auth-submit"
         aria-busy={busy}

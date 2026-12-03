@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { petText } from './pet-text.js';
 import { t, useDesktopLanguage } from './locale.js';
@@ -125,16 +126,8 @@ export function PetsPanel() {
         </div>
       </div>
       {library.feedback}
-      {error && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
-      {state?.notice && (
-        <p className="pet-notice" role="status">
-          {state.notice}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      {state?.notice && <FeedbackToast>{state.notice}</FeedbackToast>}
       {!state && loading && (
         <p role="status">
           <LoadingLabel>{t('settings.pets.loadingInstalledPets')}</LoadingLabel>
@@ -233,9 +226,9 @@ export function PetsPanel() {
               </p>
             )}
             {failedAsset === selected.id && (
-              <p className="runtime-error" role="alert">
+              <FeedbackToast tone="danger">
                 {t('settings.pets.couldNotLoadThePreview')}
-              </p>
+              </FeedbackToast>
             )}
             {library.sizeControl}
             {devWindows && selected.status === 'available' && !supports(selected) && (
@@ -339,9 +332,7 @@ function PetVisibilityControl({
         />
       </label>
       {failed && (
-        <p className="runtime-error" role="alert">
-          {t('settings.pets.visibilityUnconfirmed')}
-        </p>
+        <FeedbackToast tone="danger">{t('settings.pets.visibilityUnconfirmed')}</FeedbackToast>
       )}
     </div>
   );

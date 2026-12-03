@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { ConnectionDialog as Drawer } from './connection-dialog.js';
 import { useEffect, useRef, useState } from 'react';
 import type { ChannelCapability, ChannelConnectionView, Page } from '@hh/contracts';
@@ -117,12 +118,16 @@ export function CapabilityDirectory({
         )}
         {eventId && <header className="cap-form-context">{account}</header>}
         {error ? (
-          <div role="alert" className="cap-empty">
-            <p>{t('cap.loadFailed')}</p>
-            <button className="pill" onClick={() => setRetry((n) => n + 1)}>
-              {t('market.retry')}
-            </button>
-          </div>
+          <FeedbackToast
+            tone="danger"
+            timeout={0}
+            action={{
+              children: t('market.retry'),
+              onPress: () => setRetry((n) => n + 1),
+            }}
+          >
+            {t('cap.loadFailed')}
+          </FeedbackToast>
         ) : eventId ? (
           definition ? (
             <EventForm

@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Input } from '@heroui/react/input';
 import type { createChatClient } from '@hh/client-sdk';
@@ -494,15 +495,27 @@ export function Sidechats({
           </p>
         )}
         {visibleError && (
-          <p role="alert">
-            {visibleError.message} <button onClick={() => void refresh()}>{t('first.retry')}</button>
-          </p>
+          <FeedbackToast
+            tone="danger"
+            timeout={0}
+            action={{
+              children: t('first.retry'),
+              onPress: () => void refresh(),
+            }}
+          >
+            {visibleError.message}
+          </FeedbackToast>
         )}
         {showPendingOrigins && (
-          <p role="status">
-            {t('desktop.sidechats.pendingOrigins')}{' '}
-            <button onClick={() => void refresh()}>{t('first.retry')}</button>
-          </p>
+          <FeedbackToast
+            timeout={0}
+            action={{
+              children: t('first.retry'),
+              onPress: () => void refresh(),
+            }}
+          >
+            {t('desktop.sidechats.pendingOrigins')}
+          </FeedbackToast>
         )}
         {loading && (
           <p role="status">
@@ -522,8 +535,14 @@ export function Sidechats({
                 }
                 size="sm"
                 media={<Icon name={emptyKind === 'search' ? 'search' : 'sidechats'} />}
-                title={emptyKind === 'chats' ? t('desktop.sidechats.welcomeTitle') : emptyCopy.title}
-                description={emptyKind === 'chats' ? t('desktop.sidechats.welcomeDescription') : emptyCopy.description}
+                title={
+                  emptyKind === 'chats' ? t('desktop.sidechats.welcomeTitle') : emptyCopy.title
+                }
+                description={
+                  emptyKind === 'chats'
+                    ? t('desktop.sidechats.welcomeDescription')
+                    : emptyCopy.description
+                }
               >
                 {emptyKind === 'chats' && (
                   <button
@@ -763,13 +782,13 @@ function SidechatEditor({
         />
       ) : (
         <label className="settings-form-field">
-          {t(edit.kind === 'session' ? 'desktop.sidechats.chatName' : 'desktop.sidechats.folderName')}
+          {t(
+            edit.kind === 'session' ? 'desktop.sidechats.chatName' : 'desktop.sidechats.folderName',
+          )}
           <Input
             variant="secondary"
             required={needsName}
-            placeholder={
-              edit.kind === 'session' ? t('desktop.chatTimeline.untitledSideChat') : undefined
-            }
+            placeholder={edit.kind === 'session' ? t('desktop.chatTimeline.untitledSideChat') : ''}
             maxLength={120}
             value={name}
             disabled={locked}
@@ -794,7 +813,7 @@ function SidechatEditor({
       {edit.kind === 'folder' && (
         <p className="connection-hint">{t('desktop.sidechats.removeFolderHint')}</p>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </SettingsFormDialog>
   );
 }

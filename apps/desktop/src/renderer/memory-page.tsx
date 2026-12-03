@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -330,7 +331,8 @@ function MemoryEntries() {
           value={mode}
           isDisabled={busy}
           onOpenChange={(open: boolean) => {
-            if (open) setSearchModePortal(searchModeTrigger.current?.closest('dialog') ?? undefined);
+            if (open)
+              setSearchModePortal(searchModeTrigger.current?.closest('dialog') ?? undefined);
           }}
           onChange={(value: Key | null) => {
             if (value === 'text' || value === 'similar') switchMode(value);
@@ -412,11 +414,7 @@ function MemoryEntries() {
         aria-busy={busy}
         tabIndex={0}
       >
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
         {(!loaded || (busy && !entries.length)) && !error && (
           <p role="status">
             <LoadingLabel>{t('desktop.memory.loading')}</LoadingLabel>
@@ -562,7 +560,7 @@ function MemoryEntries() {
               </header>
               <div className="memory-dialog-body">
                 {detailError ? (
-                  <p role="alert">{detailError}</p>
+                  <FeedbackToast tone="danger">{detailError}</FeedbackToast>
                 ) : (
                   <LoadingLabel>{t('desktop.memory.loading')}</LoadingLabel>
                 )}
@@ -771,11 +769,7 @@ function MemoryDetail({
             </div>
           </div>
           <footer className="memory-dialog-footer">
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
+            {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             {confirmDelete ? (
               <>
                 <span className="memory-detail-score">{t('desktop.memory.deleteQuestion')}</span>
@@ -923,11 +917,7 @@ function MemoryEdit({
             onChange={(event) => setForm({ ...form, content: event.target.value })}
           />
         </label>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </div>
       <footer className="memory-dialog-footer">
         <button type="button" className="pill" onClick={onClose}>

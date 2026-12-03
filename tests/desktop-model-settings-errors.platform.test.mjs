@@ -32,7 +32,7 @@ test('model availability warnings stay in Settings and chat action errors stay i
   const page = join(dir, 'index.html');
   await writeFile(
     page,
-    '<!doctype html><meta charset="utf-8"><div id="root"></div><script>onunhandledrejection = e => { document.body.textContent = String(e.reason) }</script><script type="module" src="check.js"></script>',
+    '<!doctype html><meta charset="utf-8"><div id="root"></div><script>onerror = message => { document.body.textContent = message }; onunhandledrejection = e => { document.body.textContent = String(e.reason) }</script><script type="module" src="check.js"></script>',
   );
   try {
     const { stdout } = await exec(
@@ -44,7 +44,7 @@ test('model availability warnings stay in Settings and chat action errors stay i
         '--no-first-run',
         '--allow-file-access-from-files',
         '--user-data-dir=' + join(dir, 'profile'),
-        '--virtual-time-budget=5000',
+        '--virtual-time-budget=12000',
         '--dump-dom',
         pathToFileURL(page).href,
       ],

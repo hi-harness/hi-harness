@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { useRef, useState } from 'react';
 import { Button } from '@heroui/react/button';
 import { Input } from '@heroui/react/input';
@@ -161,7 +162,7 @@ function FormFields({ card, submit, refresh, initial }: Props & { initial: Form 
                 variant="secondary"
                 fullWidth
                 aria-label={q.title}
-                placeholder={q.placeholder}
+                placeholder={q.placeholder ?? ''}
                 value={q.value ?? ''}
                 onChange={(event) => edit(index, { value: event.target.value })}
               />
@@ -175,7 +176,7 @@ function FormFields({ card, submit, refresh, initial }: Props & { initial: Form 
               fullWidth
               type="text"
               aria-label={q.title}
-              placeholder={q.placeholder}
+              placeholder={q.placeholder ?? ''}
               value={q.value ?? ''}
               onChange={(event) => edit(index, { value: event.target.value })}
             />
@@ -204,7 +205,9 @@ function FormFields({ card, submit, refresh, initial }: Props & { initial: Form 
           </Button>
         </footer>
       )}
-      {unconfirmed && !response && <p role="alert">{t('desktop.cards.unconfirmed')}</p>}
+      {unconfirmed && !response && (
+        <FeedbackToast tone="danger">{t('desktop.cards.unconfirmed')}</FeedbackToast>
+      )}
     </form>
   );
 }

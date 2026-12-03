@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { t, desktopLanguage } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -113,7 +114,12 @@ export function IdeaDialog({
       />
     );
   return (
-    <Drawer title={title} className="prd-dialog idea-detail-dialog" onClose={onClose}>
+    <Drawer
+      title={title}
+      className="prd-dialog idea-detail-dialog"
+      onClose={onClose}
+      focusTitleOnOpen
+    >
       <p className="idea-detail-intro">{description}</p>
       {includes.length > 0 && <h3>{t('desktop.ideas.includes')}</h3>}
       <ul className="idea-detail-includes">
@@ -131,11 +137,7 @@ export function IdeaDialog({
       </ul>
       {how && <h3>{t('desktop.ideas.how')}</h3>}
       <p className="idea-detail-how">{how}</p>
-      {error && (
-        <p role="alert" className="followup-error">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       <footer className="idea-detail-actions">
         <button
           type="button"

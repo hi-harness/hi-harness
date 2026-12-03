@@ -125,10 +125,10 @@
   font-size: 11px;
 }
 .sidechat-row > [draggable='true'] {
-  cursor: grab;
   user-select: none;
 }
 .sidechat-row > [data-dragging] {
+  cursor: grabbing;
   opacity: 0.45;
 }
 .sidechat-row:has(> [aria-current='page']) {

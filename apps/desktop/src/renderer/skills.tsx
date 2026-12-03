@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { Tabs } from '@heroui/react/tabs';
 import { presentation, setupHost } from './desktop-presentation.js';
 import { OverlayPresence } from './overlay-presence.js';
@@ -110,9 +111,7 @@ function SkillDetail({
       <div className="memory-modal-body">
         <div className="memory-doc">
           {failed ? (
-            <p className="runtime-error" role="alert">
-              {t('settings.skills.couldNotLoadTheSkill')}
-            </p>
+            <FeedbackToast tone="danger">{t('settings.skills.couldNotLoadTheSkill')}</FeedbackToast>
           ) : text === undefined ? (
             <p role="status">
               <LoadingLabel>{t('settings.skills.loading')}</LoadingLabel>
@@ -124,11 +123,7 @@ function SkillDetail({
       </div>
       {(confirmDelete || error) && (
         <footer className="memory-modal-foot">
-          {error && (
-            <p className="failed" role="alert">
-              {error}
-            </p>
-          )}
+          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
           {confirmDelete && (
             <div className="skill-delete-confirm">
               <span>{t('settings.skills.confirmNamedDeletion', { name: title })}</span>
@@ -345,25 +340,21 @@ export function SkillsPanel() {
         <Tabs.Panel id={tab}>
           {synced && tab === synced.id && (
             <div className="skills-sync-row">
-              <button className="pill skills-sync" disabled={busy} onClick={() => void syncSkills()}>
+              <button
+                className="pill skills-sync"
+                disabled={busy}
+                onClick={() => void syncSkills()}
+              >
                 {busy ? (
                   <LoadingLabel>{t('settings.skills.syncing')}</LoadingLabel>
                 ) : (
                   synced.syncLabel(setupHost())
                 )}
               </button>
-              {notice && !error && (
-                <span className="skills-notice" role="status">
-                  {notice}
-                </span>
-              )}
+              {notice && !error && <FeedbackToast>{notice}</FeedbackToast>}
             </div>
           )}
-          {error && (
-            <p className="runtime-error" role="alert">
-              {error}
-            </p>
-          )}
+          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
           {!items && !error && (
             <p role="status">
               <LoadingLabel>{t('settings.skills.loadingSkills')}</LoadingLabel>
@@ -372,13 +363,15 @@ export function SkillsPanel() {
           {shown?.length === 0 && (
             <UiEmptyState
               size="sm"
-              title={query
-                ? t('settings.skills.noMatchingSkills')
-                : tab === 'workspace'
-                  ? t('settings.skills.noPersonalSkillsYetDrop')
-                  : synced && tab === synced.id
-                    ? synced.emptyLabel(setupHost())
-                    : t('settings.skills.noOfficialSkillsYet')}
+              title={
+                query
+                  ? t('settings.skills.noMatchingSkills')
+                  : tab === 'workspace'
+                    ? t('settings.skills.noPersonalSkillsYetDrop')
+                    : synced && tab === synced.id
+                      ? synced.emptyLabel(setupHost())
+                      : t('settings.skills.noOfficialSkillsYet')
+              }
             />
           )}
           {shown && shown.length > 0 && (

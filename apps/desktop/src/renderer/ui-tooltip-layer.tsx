@@ -102,15 +102,14 @@ export function UiTooltipLayer() {
   return (
     <Tooltip isOpen onOpenChange={(open) => { if (!open) setHint(null); }}>
       <Tooltip.Content
-        id={id}
         className="hh-anchored-tooltip"
         triggerRef={anchor}
-        UNSTABLE_portalContainer={dialog ?? undefined}
+        {...(dialog && { UNSTABLE_portalContainer: dialog })}
         placement={placement}
         containerPadding={8}
         offset={5}
       >
-        <UiTooltip as="div" wrap>{hint.text}</UiTooltip>
+        <UiTooltip as="div" id={id} wrap>{hint.text}</UiTooltip>
       </Tooltip.Content>
     </Tooltip>
   );

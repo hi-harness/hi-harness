@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopLanguage, t } from './locale.js';
 import { useEffect, useRef, useState } from 'react';
 import { Checkbox } from '@heroui/react/checkbox';
@@ -212,11 +213,15 @@ export function SessionReferenceLibrary({
                     onChange={() => toggle(item.source.id, item.id)}
                   >
                     <Checkbox.Content className="reference-library-row">
-                      <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                      <Checkbox.Control>
+                        <Checkbox.Indicator />
+                      </Checkbox.Control>
                       {item.source.iconUrl && (
                         <img className="chat-reference-icon" src={item.source.iconUrl} alt="" />
                       )}
-                      <span className="reference-library-row-title" data-ui-tooltip={item.title}>{item.title}</span>
+                      <span className="reference-library-row-title" data-ui-tooltip={item.title}>
+                        {item.title}
+                      </span>
                       {item.updatedAt && (
                         <time dateTime={item.updatedAt}>
                           {new Date(item.updatedAt).toLocaleDateString(desktopLanguage(), {
@@ -230,7 +235,9 @@ export function SessionReferenceLibrary({
                 );
               })}
               {request === 'failed' && (
-                <p role="alert">{t('desktop.referenceLibrary.moreUnavailable')}</p>
+                <FeedbackToast tone="danger">
+                  {t('desktop.referenceLibrary.moreUnavailable')}
+                </FeedbackToast>
               )}
               {hasMore && (
                 <button
@@ -255,14 +262,14 @@ export function SessionReferenceLibrary({
         {sections.every((section) => !section.items.length) && !loading && !loadFailed && (
           <p>{t('desktop.referenceLibrary.noChats')}</p>
         )}
-        {loadFailed && <p role="alert">{t('desktop.referenceLibrary.partialFailure')}</p>}
+        {loadFailed && (
+          <FeedbackToast tone="danger">
+            {t('desktop.referenceLibrary.partialFailure')}
+          </FeedbackToast>
+        )}
         {loading && <p role="status">{t('desktop.referenceLibrary.loading')}</p>}
       </div>
-      {error && (
-        <p className="reference-library-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       <footer className="reference-library-footer">
         <span aria-live="polite">
           {selected.length

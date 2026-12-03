@@ -212,7 +212,7 @@
   background: var(--list-row-hover);
 }
 .welcome-choices button:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 .welcome-action-icon {

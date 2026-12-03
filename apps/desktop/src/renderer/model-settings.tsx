@@ -1,7 +1,7 @@
 import { Input } from '@heroui/react/input';
 import { OverlayPresence } from './overlay-presence.js';
 import { SetupModelCheck } from './setup-model-card.js';
-import { useResultToast } from './result-toast.js';
+import { FeedbackToast, useResultToast } from './result-toast.js';
 import { t } from './locale.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
@@ -88,7 +88,7 @@ export function RuntimeConversationModels({
           if (await onSave(key)) showToast(t('settings.modelSettings.modelSaved'));
         }}
       />
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {nextRunNote && <p className="run-muted">{nextRunNote}</p>}
       <OverlayPresence>
         {editing && (
@@ -181,11 +181,7 @@ export function ModelSettingsPanel({
   );
   const content = (
     <>
-      {error && (
-        <p role="alert" className="runtime-error">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast blocking>{error}</FeedbackToast>}
       {toast}
       {importing && (
         <GptModelImport
@@ -486,7 +482,7 @@ function ModelForm({
             }}
           />
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </SettingsFormDialog>
     );
   return (
@@ -568,7 +564,7 @@ function ModelForm({
           }}
         />
       </label>
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </SettingsFormDialog>
   );
 }

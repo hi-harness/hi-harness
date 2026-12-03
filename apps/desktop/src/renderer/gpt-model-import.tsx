@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { Checkbox } from '@heroui/react/checkbox';
 import { Input } from '@heroui/react/input';
 import { Label } from '@heroui/react/label';
@@ -139,7 +140,9 @@ export function GptModelImport({
                   }
                 >
                   <Checkbox.Content className="gpt-model-option">
-                    <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                    <Checkbox.Control>
+                      <Checkbox.Indicator />
+                    </Checkbox.Control>
                     <Label>
                       <span>{id}</span>
                       {added && <small>{t('settings.modelSettings.gptAlreadyAdded')}</small>}
@@ -150,9 +153,9 @@ export function GptModelImport({
             })}
           </div>
         ) : (
-          <p role="status">{t('settings.modelSettings.gptEmpty')}</p>
+          <FeedbackToast blocking>{t('settings.modelSettings.gptEmpty')}</FeedbackToast>
         ))}
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {error && !models && (
         <button className="pill" type="button" onClick={() => setAttempt(attempt + 1)}>
           {t('settings.modelSettings.gptRetry')}

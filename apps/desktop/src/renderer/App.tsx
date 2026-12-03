@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import {
@@ -177,28 +178,41 @@ function InstalledStatus({
 }) {
   if (!warnings.length && !codexWarning) return null;
   return (
-    <div className="installed-status" role="status">
-      {warnings.includes('decision_token_missing') && (
-        <p>{t('settings.App.proactiveFollowIsPausedAdd')}</p>
+    <>
+      {codexWarning && (
+        <FeedbackToast
+          blocking
+          action={
+            onCodexRepair
+              ? { children: t('settings.App.viewCodexRepairOptions'), onPress: onCodexRepair }
+              : undefined
+          }
+        >
+          {codexWarning}
+        </FeedbackToast>
       )}
-      {codexWarning && <p>{codexWarning}</p>}
-      {warnings.includes('runtime_profile_missing') && (
-        <p>{t('settings.App.runtimeProfileMissing')}</p>
-      )}
-      {warnings.includes('runtime_configuration_unavailable') && (
-        <p>{t('settings.App.executionOrDecisionSettingsAre')}</p>
-      )}
-      {onCodexRepair && (
-        <button className="account-link" onClick={onCodexRepair}>
-          {t('settings.App.viewCodexRepairOptions')}
-        </button>
-      )}
-      {(!onCodexRepair || warnings.length > 0) && (
-        <button className="account-link" onClick={onSettings}>
-          {t('settings.App.openSettings')}
-        </button>
-      )}
-    </div>
+      {warnings.map((warning) => {
+        const message =
+          warning === 'decision_token_missing'
+            ? t('settings.App.proactiveFollowIsPausedAdd')
+            : warning === 'runtime_profile_missing'
+              ? t('settings.App.runtimeProfileMissing')
+              : warning === 'runtime_configuration_unavailable'
+                ? t('settings.App.executionOrDecisionSettingsAre')
+                : '';
+        return (
+          message && (
+            <FeedbackToast
+              key={warning}
+              blocking
+              action={{ children: t('settings.App.openSettings'), onPress: onSettings }}
+            >
+              {message}
+            </FeedbackToast>
+          )
+        );
+      })}
+    </>
   );
 }
 const fmtTime = (iso: string) => {
@@ -276,7 +290,7 @@ function GoalRuntimeDetail({
     return (
       <div className="evidence">
         {failed ? (
-          t('settings.App.couldNotLoadGoalDetails')
+          <FeedbackToast tone="danger">{t('settings.App.couldNotLoadGoalDetails')}</FeedbackToast>
         ) : (
           <LoadingLabel>{t('settings.App.loading')}</LoadingLabel>
         )}
@@ -292,7 +306,9 @@ function GoalRuntimeDetail({
   );
   return (
     <>
-      {failed && <p role="status">{t('settings.App.couldNotRefreshShowingThe')}</p>}
+      {failed && (
+        <FeedbackToast tone="danger">{t('settings.App.couldNotRefreshShowingThe')}</FeedbackToast>
+      )}
       <div className="goal-timeline-heading">
         <h3>{t('settings.App.activity')}</h3>
         <GoalStatusChip state={state} />
@@ -996,9 +1012,9 @@ function PersonalAgentApp({
     return (
       <>
         {errors.map((error) => (
-          <p key={error} role="alert">
+          <FeedbackToast tone="danger" key={error}>
             {error}
-          </p>
+          </FeedbackToast>
         ))}
         {items.map((item) => (
           <PluginSurface
@@ -1244,6 +1260,7 @@ function PersonalAgentApp({
 
   const mainChat = mainChatRequired && (
     <ChatView
+      scopeKey={scopeKey}
       composerDrafts={composerDrafts}
       pluginChat={{ session, navigate, items: ui.items }}
       key="main"
@@ -1329,9 +1346,9 @@ function PersonalAgentApp({
       recommendations={
         <div className="chat-plugin-slot">
           {recommendations.errors.map((error) => (
-            <p key={error} className="runtime-error" role="alert">
+            <FeedbackToast tone="danger" key={error}>
               {error}
-            </p>
+            </FeedbackToast>
           ))}
           {recommendations.items
             .filter((item) => item.plugin)
@@ -1368,6 +1385,7 @@ function PersonalAgentApp({
     <>
       {page === 'chat' && chatTarget.kind === 'goal' && (
         <ChatView
+          scopeKey={scopeKey}
           composerDrafts={composerDrafts}
           pluginChat={{ session, navigate, items: ui.items }}
           key={chatTarget.goalId}
@@ -1388,6 +1406,7 @@ function PersonalAgentApp({
       )}
       {page === 'chat' && chatTarget.kind === 'history' && (
         <ChatView
+          scopeKey={scopeKey}
           composerDrafts={composerDrafts}
           pluginChat={{ session, navigate, items: ui.items }}
           key={chatTarget.snapshot.conversationId}
@@ -1487,7 +1506,7 @@ function PersonalAgentApp({
         (showStorageSpace ? (
           <StorageSpacePanel storage={storageSpace} />
         ) : (
-          <p role="status">{t('settings.App.storageIsAvailableInThe')}</p>
+          <FeedbackToast>{t('settings.App.storageIsAvailableInThe')}</FeedbackToast>
         ))}
       {settingsPage === 'connections' && (
         <PluginTabs {...tabs} session={{ account, agent }} navigate={navigate}>
@@ -1626,9 +1645,14 @@ function PersonalAgentApp({
                   aria-current={page === id ? 'page' : undefined}
                   onClick={() => navigate(id)}
                 >
-                  <NavigationIcon name={navigation.find(([key]) => key === id)?.[2] ?? 'apps'} active={page === id} />
+                  <NavigationIcon
+                    name={navigation.find(([key]) => key === id)?.[2] ?? 'apps'}
+                    active={page === id}
+                  />
                   {unreadLabel && <span className="unread-dot" aria-hidden="true" />}
-                  <UiTooltip className="hh-inline-tooltip" aria-hidden="true">{label}</UiTooltip>
+                  <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
+                    {label}
+                  </UiTooltip>
                 </button>
               );
             })}
@@ -1699,7 +1723,7 @@ function PersonalAgentApp({
               {(sidebarGoals.length > 0 || goalPage.cursor || goalsError) && (
                 <section className="goal-session-group" aria-label={t('settings.App.goalSession')}>
                   <h2 className="session-section-title">{t('settings.App.goalSession')}</h2>
-                  {goalsError && <p role="alert">{goalsError}</p>}
+                  {goalsError && <FeedbackToast tone="danger">{goalsError}</FeedbackToast>}
                   <div className="goal-session-rows">
                     {sidebarGoals
                       .filter((goal) =>
@@ -1773,23 +1797,17 @@ function PersonalAgentApp({
           )}
         </header>
         {(attentionOpenError || ui.error || pages.errors.length > 0) && (
-          <div className="plugin-host-notices">
+          <>
             {attentionOpenError && (
-              <p className="runtime-error" role="alert">
-                {attentionOpenError}
-              </p>
+              <FeedbackToast tone="danger">{attentionOpenError}</FeedbackToast>
             )}
-            {ui.error && (
-              <p className="runtime-error" role="status">
-                {ui.error}
-              </p>
-            )}
+            {ui.error && <FeedbackToast tone="danger">{ui.error}</FeedbackToast>}
             {pages.errors.map((error) => (
-              <p key={error} className="runtime-error" role="alert">
+              <FeedbackToast tone="danger" key={error}>
                 {error}
-              </p>
+              </FeedbackToast>
             ))}
-          </div>
+          </>
         )}
         {mainChat}
         {corePage}
@@ -1872,16 +1890,13 @@ function PersonalAgentApp({
           <Drawer
             title={selectedGoal.title}
             className="prd-dialog goal-detail-dialog"
+            focusTitleOnOpen
             onClose={() => setSelectedId('')}
             actions={goalActions(selectedGoal, true)}
           >
             <p className="goal-modal-description">{selectedGoal.description}</p>
-            {goalActionError && <p role="alert">{goalActionError}</p>}
-            {goalsError && (
-              <p className="runtime-error" role="alert">
-                {goalsError}
-              </p>
-            )}
+            {goalActionError && <FeedbackToast tone="danger">{goalActionError}</FeedbackToast>}
+            {goalsError && <FeedbackToast tone="danger">{goalsError}</FeedbackToast>}
             <button
               type="button"
               className="pill goal-modal-continue"
@@ -1914,11 +1929,7 @@ function PersonalAgentApp({
               {endingGoal.title}
               {t('settings.App.andStopFollowingItIts')}
             </p>
-            {goalActionError && (
-              <p className="runtime-error" role="alert">
-                {goalActionError}
-              </p>
-            )}
+            {goalActionError && <FeedbackToast tone="danger">{goalActionError}</FeedbackToast>}
             <div className="detail-actions">
               <button className="pill" disabled={goalUpdating} onClick={() => setEndingGoalId('')}>
                 {t('settings.App.back')}

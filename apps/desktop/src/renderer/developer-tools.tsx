@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { Tabs } from '@heroui/react/tabs';
 import { IconButton } from './components.js';
 import { useEffect, useRef, useState } from 'react';
@@ -163,7 +164,7 @@ function PromptInspector({
       '',
   );
   const capture = inScope.find((value) => value.id === selected);
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState<{ message: string; tone: 'default' | 'danger' }>();
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     if (!selected) return;
@@ -173,7 +174,11 @@ function PromptInspector({
         if (live) setPrompt(value);
       },
       () => {
-        if (live) setStatus(t('desktop.developerTools.captureExpiredOrUnavailable'));
+        if (live)
+          setStatus({
+            message: t('desktop.developerTools.captureExpiredOrUnavailable'),
+            tone: 'danger',
+          });
       },
     );
     return () => {
@@ -183,11 +188,12 @@ function PromptInspector({
   async function exportPrompt() {
     if (!prompt) return;
     setSaving(true);
-    setStatus('');
+    setStatus(undefined);
     try {
-      if (await savePrompt(prompt)) setStatus(t('desktop.developerTools.exportedLocally'));
+      if (await savePrompt(prompt))
+        setStatus({ message: t('desktop.developerTools.exportedLocally'), tone: 'default' });
     } catch {
-      setStatus(t('desktop.developerTools.exportFailed'));
+      setStatus({ message: t('desktop.developerTools.exportFailed'), tone: 'danger' });
     } finally {
       setSaving(false);
     }
@@ -223,7 +229,7 @@ function PromptInspector({
               onClick={() => {
                 if (item.id === selected) return;
                 setPrompt(undefined);
-                setStatus('');
+                setStatus(undefined);
                 setSelected(item.id);
               }}
             >
@@ -269,11 +275,7 @@ function PromptInspector({
           {t('desktop.developerTools.readingCapture')}
         </p>
       )}
-      {status && (
-        <p className="developer-note" role="status">
-          {status}
-        </p>
-      )}
+      {status && <FeedbackToast tone={status.tone}>{status.message}</FeedbackToast>}
     </section>
   );
 }
@@ -525,10 +527,16 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
             options={[
               { value: 'all-sessions', label: t('desktop.developerTools.allConversations') },
               ...(sessionId && !sessions.has(sessionId)
-                ? [{ value: sessionId, label: t('desktop.developerTools.conversationWithoutUsage') }]
+                ? [
+                    {
+                      value: sessionId,
+                      label: t('desktop.developerTools.conversationWithoutUsage'),
+                    },
+                  ]
                 : []),
               ...sessionOptions.map(({ id, title, total }) => ({
-                value: id, label: `${title} · ${n(total)} Token`,
+                value: id,
+                label: `${title} · ${n(total)} Token`,
               })),
             ]}
           />
@@ -542,7 +550,8 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
             setDays(Number(next));
           }}
           options={[1, 7, 30].map((day) => ({
-            value: String(day), label: t('settings.modelUsage.lastDays', { d: day }),
+            value: String(day),
+            label: t('settings.modelUsage.lastDays', { d: day }),
           }))}
         />
         <UiSelect
@@ -558,7 +567,8 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
             { value: 'all-stages', label: t('desktop.developerTools.allStages') },
             ...(stage && !stages.has(stage) ? [{ value: stage, label: stageLabel(stage) }] : []),
             ...availableStages.map(({ key, total }) => ({
-              value: key, label: `${stageLabel(key)} · ${n(total)} Token`,
+              value: key,
+              label: `${stageLabel(key)} · ${n(total)} Token`,
             })),
           ]}
         />
@@ -568,11 +578,7 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
           onClick={() => setRevision((value) => value + 1)}
         />
       </div>
-      {error && (
-        <p role="alert" className="developer-note">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {filteredTotals ? <UsageNumbers totals={filteredTotals} /> : <UsageNumbers />}
       <div className="developer-split">
         <aside
@@ -590,9 +596,9 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
               {t('desktop.developerTools.loadingOperations')}
             </p>
           ) : !loaded.result ? (
-            <p className="developer-note" role="alert">
+            <FeedbackToast tone="danger">
               {t('desktop.developerTools.couldNotLoadOperations')}
-            </p>
+            </FeedbackToast>
           ) : !items.length ? (
             <p className="developer-note">
               {t('desktop.developerTools.noUsageRecordsInThisRange')}
@@ -764,7 +770,9 @@ function ModelInspector({ captureEnabled }: { captureEnabled: boolean | undefine
                     </button>
                   )}
                 </div>
-                {conversationError && <p role="alert">{conversationError}</p>}
+                {conversationError && (
+                  <FeedbackToast tone="danger">{conversationError}</FeedbackToast>
+                )}
               </header>
               {isRun && (
                 <p className="developer-note developer-run-caption">
@@ -873,9 +881,9 @@ function DeveloperToolsContent() {
         )}
       </label>
       {error && (
-        <p className="developer-note" role="alert">
+        <FeedbackToast tone="danger">
           {t('desktop.developerTools.couldNotChangeCaptureSettings')}
-        </p>
+        </FeedbackToast>
       )}
       <Tabs.Panel id={tab}>
         {tab === 'models' ? (
@@ -944,13 +952,17 @@ export function DeveloperToolsWindow() {
       {state === 'ready' ? (
         <DeveloperToolsContent />
       ) : (
-        <p className="developer-empty" role={state === 'loading' ? 'status' : 'alert'}>
-          {t(
-            state === 'loading'
-              ? 'desktop.developerTools.loadingUsage'
-              : 'desktop.developerTools.couldNotLoadUsage',
+        <>
+          {state === 'loading' ? (
+            <p className="developer-empty" role="status">
+              {t('desktop.developerTools.loadingUsage')}
+            </p>
+          ) : (
+            <FeedbackToast tone="danger">
+              {t('desktop.developerTools.couldNotLoadUsage')}
+            </FeedbackToast>
           )}
-        </p>
+        </>
       )}
     </main>
   );

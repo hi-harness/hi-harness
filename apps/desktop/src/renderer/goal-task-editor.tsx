@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useState } from 'react';
@@ -271,11 +272,7 @@ export function TaskEditor({
             </Checkbox>
           ))}
       </fieldset>
-      {error && (
-        <p role="alert" className="goal-rule-error">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {deleting && <p className="goal-rule-error">{t('desktop.task.deletionEffect')}</p>}
       <div className="goal-rule-actions">
         {task && (
@@ -396,11 +393,7 @@ export function TaskConditions({
               onChange={(e) => setEdit({ ...edit, text: e.target.value })}
             />
           </label>
-          {error && (
-            <p role="alert" className="goal-rule-error">
-              {error}
-            </p>
-          )}
+          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
           <div className="goal-rule-actions">
             {!!edit.number && (
               <button

@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { t } from './locale.js';
@@ -269,11 +270,7 @@ export function EgoLiteInstall({
               <p className="channel-description" role="status">
                 {status}
               </p>
-              {error && (
-                <p role="alert" className="ingestion-error">
-                  {error.message}
-                </p>
-              )}
+              {error && <FeedbackToast tone="danger">{error.message}</FeedbackToast>}
             </div>
             <footer className="channel-detail-footer">
               <button

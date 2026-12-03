@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Input } from '@heroui/react/input';
 import { Checkbox } from '@heroui/react/checkbox';
@@ -513,9 +514,13 @@ export function StyleWorkbench() {
       <div className="wb-nav-footer"><span>HeroUI 3.2.8</span><a href="https://heroui.com/en/docs/react/components/search-field" target="_blank" rel="noreferrer">{wbText('heroReference')} ↗</a><a href="https://preview.gravity-ui.com/icons/" target="_blank" rel="noreferrer">Gravity UI Icons ↗</a></div>
     </nav>
     <main className="wb-content">
-      {(state.error || state.notice || state.loading) && <div className={`wb-notice ${state.error ? 'is-error' : ''}`} role={state.error ? 'alert' : 'status'}>
-        <span>{state.error || state.notice || wbText('loading')}</span>{state.error && <button type="button" onClick={state.refresh}>{wbText('retry')}</button>}
-      </div>}
+      {state.error ? (
+        <FeedbackToast tone="danger" action={{ children: wbText('retry'), onPress: state.refresh }}>
+          {state.error}
+        </FeedbackToast>
+      ) : state.notice ? (
+        <FeedbackToast>{state.notice}</FeedbackToast>
+      ) : state.loading && <div className="wb-notice" role="status">{wbText('loading')}</div>}
       <div className="wb-intro"><span className="wb-eyebrow">PRODUCT FOUNDATIONS</span><h1>{wbText('preview')}</h1><p>{wbText('sourceNote')}</p>
         <div className="wb-counts"><span>{Object.keys(state.theme.colors).length} <small>{wbText('colors')}</small></span><span>{Object.keys(state.theme.metrics).length} <small>{wbText('parameters')}</small></span><span>{iconNames.length} <small>{wbText('icons')}</small></span></div>
       </div>

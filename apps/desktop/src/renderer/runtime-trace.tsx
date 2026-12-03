@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useState } from 'react';
@@ -218,7 +219,7 @@ export function RuntimeTracePanel() {
   return (
     <div className="developer-traces">
       <p className="runtime-trace-hint">{t('desktop.trace.refreshHint')}</p>
-      {error && <p role="alert">{t('desktop.trace.retrying')}</p>}
+      {error && <FeedbackToast tone="danger">{t('desktop.trace.retrying')}</FeedbackToast>}
       {!traces && !error && (
         <p role="status">
           <LoadingLabel>{t('desktop.trace.loading')}</LoadingLabel>

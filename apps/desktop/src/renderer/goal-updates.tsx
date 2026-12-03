@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -161,20 +162,14 @@ export function GoalUpdatesPanel({
   }
   return (
     <div className="updates-feed items-progress">
-      {error && (
-        <p role="alert" className="followup-error">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {loading && (
         <p role="status">
           <LoadingLabel>{t('desktop.goal.updatesLoading')}</LoadingLabel>
         </p>
       )}
       {goalError && !selected && (
-        <p role="alert" className="followup-error">
-          {t('desktop.goal.openFailed')}
-        </p>
+        <FeedbackToast tone="danger">{t('desktop.goal.openFailed')}</FeedbackToast>
       )}
       {items.length > 0 && (
         <div className="card-tab-grid update-list">
@@ -265,9 +260,7 @@ export function GoalUpdatesPanel({
             )}
             <EvidenceLinks refs={selected.evidenceRefs} />
             {goalError && (
-              <p role="alert" className="followup-error">
-                {t('desktop.goal.openFailed')}
-              </p>
+              <FeedbackToast tone="danger">{t('desktop.goal.openFailed')}</FeedbackToast>
             )}
             <footer className="detail-actions">
               <Button

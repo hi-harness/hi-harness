@@ -1,10 +1,10 @@
 /* 交互底层只叠透明前景色；原填充、文字、焦点环和禁用状态各自保留。 */
-button { border-radius: var(--hh-button-radius); }
+button:where(:not([data-slot^='toast-'])) { border-radius: var(--hh-button-radius); }
 summary { border-radius: var(--hh-control-radius); }
 :where(button, summary, .artifact-menu > a) { --hh-hover-base: transparent; }
 :is(.schedule-history, .settings-fold, .ui-disclosure, .cap-optional, .notification-info) > summary {
   --hh-hover-overlay: transparent;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 
 /* 未封装的普通按钮也有反馈，但不改它们自己的 background-color。 */

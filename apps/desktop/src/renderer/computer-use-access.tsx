@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useState } from 'react';
@@ -43,23 +44,26 @@ export function ComputerUseAccessPanel() {
   return (
     <SettingsFormRow
       label={t('settings.computerUseAccess.computerUseAppPermissions')}
-      description={loaded && t(
-        grants.length
-          ? 'settings.computerUseAccess.theseAppsAreAlwaysAllowed'
-          : 'settings.computerUseAccess.noPersistentPermissionsSelectAlways',
-      )}
-      action={loaded && (
-        <span className="settings-list-status" role="status">
-          {grants.length
-            ? t('settings.computerUseAccess.allowedCount', { count: grants.length })
-            : t('settings.computerUseAccess.noneAllowed')}
-        </span>
-      )}
+      description={
+        loaded &&
+        t(
+          grants.length
+            ? 'settings.computerUseAccess.theseAppsAreAlwaysAllowed'
+            : 'settings.computerUseAccess.noPersistentPermissionsSelectAlways',
+        )
+      }
+      action={
+        loaded && (
+          <span className="settings-list-status" role="status">
+            {grants.length
+              ? t('settings.computerUseAccess.allowedCount', { count: grants.length })
+              : t('settings.computerUseAccess.noneAllowed')}
+          </span>
+        )
+      }
     >
-      {!loaded && !error && (
-        <LoadingLabel>{t('settings.computerUseAccess.loading')}</LoadingLabel>
-      )}
-      {error && <p className="runtime-error" role="alert">{error}</p>}
+      {!loaded && !error && <LoadingLabel>{t('settings.computerUseAccess.loading')}</LoadingLabel>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {grants.length > 0 && (
         <ul className="local-access-grants">
           {grants.map((grant) => (

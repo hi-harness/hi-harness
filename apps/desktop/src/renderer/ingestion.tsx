@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { ScrollLoader } from './scroll-loader.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopBridge, windowsHost } from './desktop-bridge.js';
@@ -313,16 +314,8 @@ export function IngestionPanel({
           )}
         </p>
       )}
-      {displayError && (
-        <p className="ingestion-error" role="alert">
-          {displayError}
-        </p>
-      )}
-      {displayNotice && (
-        <p className="ingestion-notice" role="status">
-          {displayNotice}
-        </p>
-      )}
+      {displayError && <FeedbackToast tone="danger">{displayError}</FeedbackToast>}
+      {displayNotice && <FeedbackToast>{displayNotice}</FeedbackToast>}
       <div className="event-list settings-group">
         {supportsActivity && !loaded && !displayError && (
           <p role="status">
@@ -524,7 +517,7 @@ export function IngestionPanel({
               <p className="event-attention-hint">
                 {t('settings.ingestion.hhUsesTheFullDecision')}
               </p>
-              {attentionError && <p role="alert">{attentionError}</p>}
+              {attentionError && <FeedbackToast tone="danger">{attentionError}</FeedbackToast>}
               <div className="event-attention-actions">
                 <button
                   className="pill primary"
@@ -604,7 +597,11 @@ export function IngestionPanel({
                 {t('settings.ingestion.originalRequest')}
               </button>
             )}
-            {goalNamesError && <p role="alert">{t('settings.ingestion.couldNotLoadTheGoal')}</p>}
+            {goalNamesError && (
+              <FeedbackToast tone="danger">
+                {t('settings.ingestion.couldNotLoadTheGoal')}
+              </FeedbackToast>
+            )}
             {selected.memoryDecision && (
               <div className="evidence">
                 <strong>{t('settings.ingestion.userMemoryDecision')}</strong>

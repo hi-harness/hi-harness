@@ -9,7 +9,7 @@
   padding-top: 12px;
 }
 .runtime-trace-group > summary {
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   padding: 6px 8px;
   border-radius: 9px;
   font-size: 13px;
@@ -90,7 +90,7 @@
   color: inherit;
   padding: 5px 10px;
   border-radius: 4px;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .runtime-trace-controls button[aria-pressed='true'] {
   color: var(--ink-selected);

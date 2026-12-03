@@ -148,7 +148,7 @@
   border-radius: var(--hh-menu-item-radius);
   text-align: left;
   color: inherit;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .chat-reference-options > [role='option'][aria-selected='true'] {
   background: var(--hover);
@@ -195,7 +195,7 @@
   flex: none;
 }
 button.chat-reference-chip {
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   color: inherit;
   text-align: left;
 }
@@ -344,7 +344,7 @@ button.chat-reference-chip:focus-visible,
   min-height: 40px;
   padding: 8px;
   border-radius: var(--hh-menu-item-radius);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .reference-library-row[data-selected],
 .reference-library-row:not([data-disabled]):hover {
@@ -454,7 +454,7 @@ button.chat-reference-chip:focus-visible,
   border-radius: inherit;
   background: transparent;
   color: inherit;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -481,7 +481,7 @@ button.chat-reference-chip:focus-visible,
   border: 0;
   background: transparent;
   color: var(--accent);
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 
 .reference-preview-link {

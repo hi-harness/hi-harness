@@ -1,11 +1,10 @@
 import { useEffect, useEffectEvent, useId, useRef, useState, type InputHTMLAttributes } from 'react';
-import flatpickrModule from 'flatpickr';
+import flatpickr from 'flatpickr';
 import type { Instance } from 'flatpickr/dist/types/instance.js';
 import { Mandarin } from 'flatpickr/dist/l10n/zh.js';
 import { Icon } from './components.js';
 import { desktopLanguage, t } from './locale.js';
 
-const flatpickr = flatpickrModule as unknown as typeof flatpickrModule.default;
 type Mode = 'date' | 'time';
 
 export type DateInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange'> & {
