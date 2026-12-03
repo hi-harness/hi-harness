@@ -261,17 +261,34 @@ export async function archivePrivateFiles(
   for (const [source, name] of files) await rename(source, join(destination, name));
 }
 
-/** Existing ownership ledgers must never be implicitly created during recovery. */
-export async function assertExistingPrivateFile(path: string): Promise<void> {
+async function privateFileStat(path: string) {
   if (!isAbsolute(path)) throw new Error('Private file path must be absolute');
-  const value = await lstat(path);
+  const value = await lstat(path, { bigint: true });
+  const owner = process.getuid?.();
   if (
     !value.isFile() ||
     value.isSymbolicLink() ||
-    value.nlink !== 1 ||
-    (process.platform !== 'win32' && (value.uid !== process.getuid?.() || value.mode & 0o077))
+    value.nlink !== 1n ||
+    (process.platform !== 'win32' &&
+      (owner === undefined || value.uid !== BigInt(owner) || (value.mode & 0o077n) !== 0n))
   )
     throw new Error('Expected an existing private regular file');
+  return value;
+}
+
+/** Existing ownership ledgers must never be implicitly created during recovery. */
+export async function assertExistingPrivateFile(path: string): Promise<void> {
+  await privateFileStat(path);
+}
+
+/** Compare private files even when their configured paths differ. */
+export async function identifyPrivateFile(path: string): Promise<{
+  location: string;
+  fileKey?: string;
+}> {
+  const value = await privateFileStat(path);
+  const location = await realpath(path);
+  return { location, ...(value.ino === 0n ? {} : { fileKey: `${value.dev}:${value.ino}` }) };
 }
 
 /** Delete a private file; a missing file is already in the intended state. */

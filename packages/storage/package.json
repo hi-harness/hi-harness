@@ -35,6 +35,10 @@
     "./extension-storage": {
       "types": "./dist/extension-storage.d.ts",
       "import": "./dist/extension-storage.js"
+    },
+    "./migration": {
+      "types": "./dist/migration.d.ts",
+      "import": "./dist/migration.js"
     }
   },
   "files": [

@@ -5,6 +5,7 @@ import type { StorageFormatRegistration } from '@hh/storage/backend';
 import { attachMemorySqlite } from './memory/index.js';
 import { attachPromptCaptureSqlite } from './prompts.js';
 import { openSqliteStorage } from './sqlite/database.js';
+import { createSqliteMigration } from './sqlite/migration.js';
 import { attachModelUsageSqlite } from './usage.js';
 
 export { attachMemorySqlite, attachModelUsageSqlite, attachPromptCaptureSqlite, openSqliteStorage };
@@ -13,10 +14,10 @@ const connection = z.strictObject({
   databasePath: z.string().min(1).refine(isAbsolute, 'Database path must be absolute').optional(),
 });
 
+const sqliteFormat = { type: 'standard', format: 'sqlite', formatVersion: 1 } as const;
+
 const sqlite: StorageFormatRegistration = {
-  type: 'standard',
-  format: 'sqlite',
-  formatVersion: 1,
+  ...sqliteFormat,
   formatComment: 'v1: A single SQLite database per storage instance',
   configSchema: {
     definition: {
@@ -50,7 +51,8 @@ const sqlite: StorageFormatRegistration = {
         prompts: attachPromptCaptureSqlite(storage),
         memory: await attachMemorySqlite(storage),
       };
-      return { storage: { ...storage, intelligence }, close: storage.close };
+      const migration = await createSqliteMigration(storage, sqliteFormat);
+      return { storage: { ...storage, intelligence }, migration, close: storage.close };
     } catch (error) {
       await storage.close();
       throw error;

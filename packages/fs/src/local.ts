@@ -77,9 +77,10 @@ export async function prepareLocalDatabaseFile(
   if (existing && (!existing.isFile() || existing.isSymbolicLink())) {
     throw new Error('Database must be a regular file, not a symbolic link');
   }
+  if (existing && existing.nlink !== 1)
+    throw new Error('Database must not have multiple hard links');
   if (options.mustExist) {
     if (!existing?.size) throw new Error('database_file_missing');
-    if (existing.nlink !== 1) throw new Error('Database must not have multiple hard links');
     return resolved;
   }
   const file = await open(resolved, 'a', 0o600);

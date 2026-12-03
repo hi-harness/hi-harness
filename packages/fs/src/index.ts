@@ -23,6 +23,7 @@ export { readLogWindow, streamLogWindow } from './log-window.js';
 export {
   archivePrivateFiles,
   assertExistingPrivateFile,
+  identifyPrivateFile,
   preparePrivateFile,
   replacePrivateDirectory,
   writePrivateTextFile,
