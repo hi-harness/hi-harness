@@ -193,14 +193,14 @@ test('ZIP retains per-target judgment, exact handoff, failed execution and only 
   );
   await recordLocalObservation(storage);
   const before = await storage.transaction(context, (tx) => tx.list('events', { limit: 100 }));
-  const result = decode(
-    await createDiagnosticService({
-      storage,
-      logPath,
-      build: { version: 'test', token: 'synthetic-build-value' },
-      decisionProvider: 'synthetic',
-    }).export(context, range),
-  );
+  const exported = await createDiagnosticService({
+    storage,
+    logPath,
+    build: { version: 'test', token: 'synthetic-build-value' },
+    decisionProvider: 'synthetic',
+  }).export(context, range);
+  assert.deepEqual(exported.warningCodes, ['runtime_logs_missing_timestamps']);
+  const result = decode(exported);
   assert.deepEqual(
     result.decisions
       .filter((r) => r.collection === 'event_batches')[0]

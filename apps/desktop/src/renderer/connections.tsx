@@ -1,4 +1,3 @@
-import { zhCN } from './locale-messages.js';
 import { ConnectionDialog as Drawer } from './connection-dialog.js';
 export { useChannelAuthorization } from './channel-authorization.js';
 import { connectionFailure as failure, useChannelAuthorization } from './channel-authorization.js';
@@ -8,7 +7,7 @@ import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
 import { ApplicationPicker, ConnectionSettings } from './channel-settings.js';
 import { CapabilityDirectory } from './channel-capabilities.js';
 import { ConnectionState } from './connection-progress.js';
-import { desktopLanguage, t } from './locale.js';
+import { connectionAccountLabel, desktopLanguage, t } from './locale.js';
 import { SettingsListCount } from './settings.js';
 import { SettingsListRow } from './settings-list-row.js';
 import { installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
@@ -291,7 +290,6 @@ export function ConnectionsPanel({
   const selected = visibleItems?.find((item) => item.connectionId === selectedId);
   const management = selected && manager(selected.pluginId);
   const selectedError = authorization.errorId === selectedId ? authorization.error : '';
-  const account = selected?.account;
   const detailTabs = composePluginUi(
     'connections.detail.' + (selected?.pluginId ?? ''),
     'slot',
@@ -303,6 +301,7 @@ export function ConnectionsPanel({
   const windowsDevice = (item: ChannelConnectionView) => item.pluginId === picker?.pluginId;
   const localDevice = (item: ChannelConnectionView) =>
     nativeDesktop && item.presentation.deviceCapability === 'system-notifications';
+  const account = selected && connectionAccountLabel(selected, localDevice(selected));
   const needsPermission = (item: ChannelConnectionView) =>
     localDevice(item) && deviceState === 'permission';
   const signedIn = (item: ChannelConnectionView) => item.state === 'connected';
@@ -432,45 +431,39 @@ export function ConnectionsPanel({
       authorization.busyId === item.connectionId ||
       authorization.continueId === item.connectionId,
   );
-  const accountRow = (item: ChannelConnectionView) => (
-    <SettingsListRow
-      key={item.connectionId}
-      name={
-        <>
-          {item.presentation.name}
-          {presentation &&
-            item.pluginId === presentation.channelId &&
-            connectorCli.needsAttention && (
-              <span
-                className="unread-dot connector-status-dot"
-                role="img"
-                aria-label={presentation.cliAttention(setupHost())}
-              />
-            )}
-        </>
-      }
-      logo={item.presentation.logo}
-      description={
-        onboarding
-          ? [
-              localDevice(item) && item.account === zhCN['setup.thisMac']
-                ? t('setup.thisMac')
-                : item.account,
-              label(item),
-            ]
-              .filter(Boolean)
-              .join(' · ')
-          : (item.account ?? '')
-      }
-      ready={connected(item)}
-      status={label(item)}
-      action={(!signedIn(item) || needsPermission(item)) && connectButton(item)}
-      onOpen={() => {
-        setSelectedId(item.connectionId);
-        setConfirmDisconnect(false);
-      }}
-    />
-  );
+  const accountRow = (item: ChannelConnectionView) => {
+    const account = connectionAccountLabel(item, localDevice(item));
+    return (
+      <SettingsListRow
+        key={item.connectionId}
+        name={
+          <>
+            {item.presentation.name}
+            {presentation &&
+              item.pluginId === presentation.channelId &&
+              connectorCli.needsAttention && (
+                <span
+                  className="unread-dot connector-status-dot"
+                  role="img"
+                  aria-label={presentation.cliAttention(setupHost())}
+                />
+              )}
+          </>
+        }
+        logo={item.presentation.logo}
+        description={
+          onboarding ? [account, label(item)].filter(Boolean).join(' · ') : (account ?? '')
+        }
+        ready={connected(item)}
+        status={label(item)}
+        action={(!signedIn(item) || needsPermission(item)) && connectButton(item)}
+        onOpen={() => {
+          setSelectedId(item.connectionId);
+          setConfirmDisconnect(false);
+        }}
+      />
+    );
+  };
   const matches = (app: ChannelApplication) =>
     visibleItems?.filter(
       (item) =>
@@ -649,7 +642,7 @@ export function ConnectionsPanel({
           item.lastError === 'insufficient_scope'
             ? t('connection.scopeMissing')
             : item.state === 'reauthorization_required'
-              ? t('settings.connections.authorizationExpiredReconnectToContinue')
+              ? t('connection.authorizationRejected')
               : t('settings.connections.couldNotCompleteTheAction');
         return (
           <ConnectionState
@@ -1190,7 +1183,7 @@ export function ConnectionsPanel({
                                   .join(' / '),
                               })
                             : selected.state === 'reauthorization_required'
-                              ? t('settings.connections.authorizationExpiredReconnectToContinue')
+                              ? t('connection.authorizationRejected')
                               : t('settings.connections.theLatestSyncDidNot')}
                         </p>
                       )}

@@ -79,6 +79,8 @@ test('attention reports completed human replies, not tool steps, raw events or a
   );
   assert.equal(result.items[0].title, '回复已准备好');
   assert.equal(result.items[0].sourceLabel, '主聊');
+  assert.deepEqual(result.items[0].presentation, { source: 'main', variant: 'reply' });
+  assert.equal(result.items[0].summary, '草稿已整理');
   assert.equal(result.items[0].systemNotification, true);
 });
 
@@ -102,6 +104,11 @@ test('side chat results and pending approvals keep their own notification destin
     assert.equal(item.conversationId, 'side');
     assert.equal(item.conversationPurpose, 'history');
     assert.equal(item.sourceLabel, '旁聊：整理思路');
+    assert.deepEqual(item.presentation, {
+      source: 'side',
+      conversationTitle: '整理思路',
+      variant: key.startsWith('approval:') ? 'approval' : 'reply',
+    });
   }
   const main = items.find((item) => item.key === 'result:main-result');
   assert.equal(main.conversationId, 'main');

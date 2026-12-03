@@ -1,7 +1,7 @@
 import { IconButton } from './components.js';
 import { modelUsagePages, type ModelUsagePage } from './model-usage-navigation.js';
 import { BackgroundBudgetCard } from './background-budget.js';
-import { desktopLanguage, t } from './locale.js';
+import { desktopLanguage, modelUsageGroupTitle, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
@@ -293,7 +293,7 @@ function UsageDetails({ report }: { report: ModelUsageReport }) {
   const filtered = report.groups.filter(
     (g) =>
       (scenario === 'all' || g.scenario === scenario) &&
-      `${g.title} ${g.model ?? ''} ${g.provider ?? ''}`
+      `${modelUsageGroupTitle(g)} ${g.model ?? ''} ${g.provider ?? ''}`
         .toLowerCase()
         .includes(search.toLowerCase()),
   );
@@ -401,7 +401,7 @@ function UsageDetails({ report }: { report: ModelUsageReport }) {
                 {list.map((items) => (
                   <details className="usage-session" key={items[0]!.sessionId}>
                     <summary>
-                      <span>{items[0]!.title || labels[s]}</span>
+                      <span>{modelUsageGroupTitle(items[0]!) || labels[s]}</span>
                       <small>
                         {items.length}
                         {t('settings.modelUsage.models')}

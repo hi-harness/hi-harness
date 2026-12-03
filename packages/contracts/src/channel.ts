@@ -147,7 +147,12 @@ export interface ChannelConnectionView extends ChannelConnection {
 
 export type ChannelConnectResult =
   | { status: 'connected' }
-  | { status: 'choose'; label: string; choices: readonly { id: string; label: string }[] }
+  | {
+      status: 'choose';
+      label: string;
+      labels?: Readonly<Record<string, string>>;
+      choices: readonly { id: string; label: string; labels?: Readonly<Record<string, string>> }[];
+    }
   | { status: 'authorizing'; flow: AuthorizationFlow };
 
 export interface ChannelDelivery {

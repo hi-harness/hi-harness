@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
-import { ApplicationError, type DiagnosticRange } from '@hh/contracts';
+import { ApplicationError, type DiagnosticRange, type DiagnosticWarningCode } from '@hh/contracts';
 import { createPrivateFile, streamLogWindow } from '@hh/fs';
 import { ZipFile } from 'yazl';
 
@@ -57,11 +57,11 @@ export async function createArchive(path: string) {
 export async function* runtimeLog(
   path: string | undefined,
   range: DiagnosticRange,
-  warnings: string[],
+  warningCodes: DiagnosticWarningCode[],
 ) {
   const report = (status: { undatedLines: number } | null) => {
-    if (!status) warnings.push('运行日志不可用，已导出判断和执行记录。');
-    else if (status.undatedLines) warnings.push('部分日志缺少可定位的时间戳，未包含在所选时段内。');
+    if (!status) warningCodes.push('runtime_logs_unavailable');
+    else if (status.undatedLines) warningCodes.push('runtime_logs_missing_timestamps');
   };
   if (path) yield* streamLogWindow(path, Date.parse(range.from), Date.parse(range.to), report);
   else report(null);

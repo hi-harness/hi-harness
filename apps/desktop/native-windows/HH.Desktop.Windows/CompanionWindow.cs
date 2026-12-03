@@ -355,8 +355,8 @@ internal sealed class CompanionWindow : Window
             rows.Children.Add(Section(group.Key ? "pet.action" : "pet.result", group.Count()));
             foreach (var item in group) {
                 var content = new StackPanel { Margin = new Thickness(0, 10, 0, 10) };
-                content.Children.Add(PanelText(item.GetProperty("title").GetString()!, 13, FontWeights.Medium));
-                var summary = item.GetProperty("summary").GetString();
+                var (title, summary) = InstalledRuntime.AttentionCopy(item, main.PetLanguage);
+                content.Children.Add(PanelText(title, 13, FontWeights.Medium));
                 if (!string.IsNullOrWhiteSpace(summary)) {
                     var caption = PanelText(summary, 12, FontWeights.Normal, PanelMuted);
                     caption.Margin = new Thickness(0, 4, 0, 0);
@@ -364,7 +364,7 @@ internal sealed class CompanionWindow : Window
                 }
                 var message = PanelButton(content, double.NaN, double.NaN, footer: true);
                 message.Margin = new Thickness(0, 0, 0, 6);
-                System.Windows.Automation.AutomationProperties.SetName(message, item.GetProperty("title").GetString()!);
+                System.Windows.Automation.AutomationProperties.SetName(message, title);
                 message.Click += (_, _) => {
                     panel.IsOpen = false;
                     if (identity == null || identity != pets.Identity) return;

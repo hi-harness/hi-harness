@@ -405,14 +405,16 @@ function TriggerEvents({ batchId }: { batchId: string }) {
     <>
       {grouped.map((same) => {
         const { event } = same[0]!;
-        const tags = same
-          .map(
-            ({ decision_result: d }) =>
-              (d.target.type === 'goal_session'
-                ? t('desktop.chat.goal')
-                : t('desktop.chat.mainChat')) + tagLabels[d.tag],
-          )
-          .join('，');
+        const tags = new Intl.ListFormat(desktopLanguage()).format(
+          same.map(({ decision_result: d }) =>
+            t('desktop.chat.relatedDecision', {
+              scope: t(
+                d.target.type === 'goal_session' ? 'desktop.chat.goal' : 'desktop.chat.mainChat',
+              ),
+              decision: tagLabels[d.tag],
+            }),
+          ),
+        );
         return (
           <div key={event.request_id} className="trigger-event">
             <div className="run-muted">

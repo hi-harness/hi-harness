@@ -2,7 +2,7 @@ import { t } from './locale.js';
 import { UserMessage as AttachmentMessage } from './message-markdown.js';
 import { Fragment } from 'react';
 import type { ChatMessage, MessageReference, SessionReferenceSource } from '@hh/contracts';
-import { messageReferences } from './message-references.js';
+import { messageReferences, referenceDisplayTitle } from './message-references.js';
 import { referenceSegments } from './reference-draft.js';
 
 function ReferenceChip({
@@ -14,20 +14,21 @@ function ReferenceChip({
   inline?: boolean;
   onPreview: (reference: MessageReference) => void;
 }) {
+  const title = referenceDisplayTitle(reference.title);
   return (
     <button
       type="button"
       className={'chat-reference-chip' + (inline ? ' message-inline-reference' : '')}
-      title={`${reference.sourceLabel} · ${reference.title}`}
-      aria-label={t('desktop.referenceChips.viewReference', { title: String(reference.title) })}
-      data-reference-copy={reference.sourceUrl ?? `@${reference.sourceLabel} · ${reference.title}`}
+      title={`${reference.sourceLabel} · ${title}`}
+      aria-label={t('desktop.referenceChips.viewReference', { title })}
+      data-reference-copy={reference.sourceUrl ?? `@${reference.sourceLabel} · ${title}`}
       onClick={() => onPreview(reference)}
     >
       {reference.iconUrl && (
         <img className="chat-reference-icon" src={reference.iconUrl} alt="" aria-hidden="true" />
       )}
       <span className="chat-reference-source">{reference.sourceLabel}</span>
-      <span className="chat-reference-title">{reference.title}</span>
+      <span className="chat-reference-title">{title}</span>
     </button>
   );
 }

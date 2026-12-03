@@ -1,4 +1,4 @@
-import { t } from './locale.js';
+import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { taskDisplayState, taskStatusLabels, taskStatusOrder } from './task-status.js';
 import { TaskConfirmationPanel } from './task-confirmation.js';
@@ -7,6 +7,19 @@ import type { GoalEditResult } from '@hh/client-sdk';
 import { TaskEditor, TaskConditions, type TaskActions } from './goal-task-editor.js';
 import type { Goal, Task } from '@hh/contracts';
 import { taskUrgency } from './task-time.js';
+
+function deliveryWarning(result: GoalEditResult<unknown>) {
+  const destinations = result.notificationUnconfirmed;
+  if (destinations?.length) {
+    const list = new Intl.ListFormat(desktopLanguage()).format(
+      destinations.map((kind) =>
+        t(kind === 'main' ? 'desktop.chat.mainChat' : 'desktop.goal.deliveryConversation'),
+      ),
+    );
+    return t('desktop.goal.updateDeliveryDestinations', { destinations: list });
+  }
+  return result.notificationWarnings?.length ? t('desktop.goal.updateDeliveryUnconfirmed') : '';
+}
 
 export function GoalRules({
   goal,
@@ -49,11 +62,8 @@ export function GoalRules({
       onSaved(result);
       setEdit(undefined);
       setSaved(
-        result.notificationWarnings?.length
-          ? result.notificationWarnings.join(' ')
-          : deleting
-            ? t('desktop.goal.ruleDeleted')
-            : t('desktop.goal.ruleSaved'),
+        deliveryWarning(result) ||
+          t(deleting ? 'desktop.goal.ruleDeleted' : 'desktop.goal.ruleSaved'),
       );
       setConfirmDelete(false);
     } catch (cause) {
@@ -206,7 +216,7 @@ export function GoalTasks({
   const [editing, setEditing] = useState<Task | 'new'>();
   const [feedback, setFeedback] = useState('');
   function changed(result: import('./goal-task-editor.js').TaskSaveResult) {
-    setFeedback(result.notificationWarnings?.join(' ') || t('desktop.goal.taskUpdated'));
+    setFeedback(deliveryWarning(result) || t('desktop.goal.taskUpdated'));
     onChanged(result);
   }
   const rank = (task: Task) => taskStatusOrder.indexOf(taskDisplayState(task.state));
@@ -275,7 +285,7 @@ export function GoalTasks({
           const meta = task.createdAt
             ? t('desktop.goal.createdAt', {
                 time: String(
-                  new Date(task.createdAt).toLocaleString('zh-CN', {
+                  new Date(task.createdAt).toLocaleString(desktopLanguage(), {
                     year: 'numeric',
                     month: '2-digit',
                     day: '2-digit',

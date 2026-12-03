@@ -177,12 +177,17 @@ export function renderAttention(state: AttentionCheckpoint) {
       createdAt: t.updatedAt,
       ...(t.runId ? { runId: t.runId } : {}),
     };
+    const origin = {
+      source: side ? ('side' as const) : view.goalId ? ('goal' as const) : ('main' as const),
+      ...(view.title && (side || view.goalId) ? { conversationTitle: view.title } : {}),
+    };
     for (const approvalId of t.approvals ?? []) {
       const key = 'approval:' + t.runId + ':' + approvalId;
       items.set(key, {
         ...base,
         key,
         kind: 'approval',
+        presentation: { ...origin, variant: 'approval' },
         approvalId,
         title: '需要你确认',
         summary: (view.title || '当前会话') + '正在等待审批，查看请求后决定是否允许。',
@@ -196,6 +201,7 @@ export function renderAttention(state: AttentionCheckpoint) {
         ...base,
         key,
         kind: 'failed',
+        presentation: { ...origin, variant: 'failed' },
         title: '这次处理没有完成',
         summary: (view.title || '当前会话') + '遇到了问题，打开会话查看原因。',
         requiresAction: true,
@@ -214,6 +220,10 @@ export function renderAttention(state: AttentionCheckpoint) {
       ...base,
       key: result.key,
       kind: 'result',
+      presentation: {
+        ...(source ? { source: 'goal' as const, conversationTitle: source.title } : origin),
+        variant: result.humanBanner !== undefined ? 'reply' : source ? 'goal-update' : 'message',
+      },
       messageId: result.messageId,
       title:
         result.humanBanner !== undefined ? '回复已准备好' : source ? '目标有新进展' : '有新消息',

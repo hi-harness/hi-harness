@@ -4,7 +4,7 @@ import { hasChatGptLogin } from './account-client.js';
 import { SetupModelCheck } from './setup-model-card.js';
 import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from './desktop-presentation.js';
-import { t } from './locale.js';
+import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useState } from 'react';
 import type {
@@ -48,7 +48,7 @@ function testFailure(result: { reason?: string; httpStatus?: number }, account: 
 function providerLabel(provider: string, selected?: DesktopDecisionContribution) {
   return provider === 'deployment'
     ? t('settings.decisionSettings.deployment')
-    : (selected?.label ?? provider);
+    : (selected?.labels?.[desktopLanguage()] ?? selected?.label ?? provider);
 }
 
 export function DecisionSettingsPanel({

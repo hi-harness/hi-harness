@@ -403,6 +403,16 @@ export async function assembleRuntime(
       id: 'hh-goals',
       name: '目标与任务管理',
       description: '让 PA 创建和管理目标、待办与进展，推进目标执行并向主聊汇报结果。',
+      localization: {
+        defaultLocale: 'zh-CN',
+        translations: {
+          en: {
+            name: 'Goal and task management',
+            description:
+              'Let the assistant manage goals, tasks, and progress and report results in Main Chat.',
+          },
+        },
+      },
       kind: 'runtime',
       version: '3',
       contractVersion: 1,

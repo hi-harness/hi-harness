@@ -391,7 +391,7 @@ internal class Setup {
                 label.Text=ex.Message;
                 button.Text=T("退出应用并安装","Quit and install");
             }
-            catch(OperationCanceledException) {label.Text=T("已取消安装。","Installation cancelled.");}
+            catch(OperationCanceledException) {label.Text=T("已取消安装。","Installation canceled.");}
             catch(Exception ex) {label.Text=T("安装未完成。","Installation did not finish.");MessageBox.Show(form,ex.Message,Title,MessageBoxButtons.OK,MessageBoxIcon.Error);}
             finally {timer.Stop();elapsed.Visible=false;busy=false;button.Enabled=true;progress.Visible=false;}
         };

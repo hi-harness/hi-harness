@@ -198,6 +198,16 @@ export function createRuntimeHost(
       id: 'hh-tools',
       name: 'PA 工具接入',
       description: '将 PA 已授权的工具接入 Codex、OpenClaw 等执行环境，让助手在处理任务时调用。',
+      localization: {
+        defaultLocale: 'zh-CN',
+        translations: {
+          en: {
+            name: 'Assistant tool access',
+            description:
+              'Make authorized tools available to the assistant in runtimes such as Codex and OpenClaw.',
+          },
+        },
+      },
       kind: 'runtime',
       version: '3',
       contractVersion: 1,

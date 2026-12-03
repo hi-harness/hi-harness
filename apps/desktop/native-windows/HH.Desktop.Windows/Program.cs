@@ -53,7 +53,7 @@ internal static class Program
             descriptor = args is ["--connection", var explicitFile] ? Path.GetFullPath(explicitFile)
                 : File.Exists(recent) ? File.ReadAllText(recent) : null;
             if (descriptor == null || !File.Exists(descriptor)) {
-                var picker = new Microsoft.Win32.OpenFileDialog { Filter = "Runtime connection (*.json)|*.json" };
+                var picker = new Microsoft.Win32.OpenFileDialog { Filter = "Runtime connection files (*.json)|*.json" };
                 if (picker.ShowDialog() != true) return 0;
                 descriptor = picker.FileName;
             }
@@ -69,7 +69,7 @@ internal static class Program
                 profileId = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(fields)));
             } catch (Exception e) when (e is IOException or JsonException or InvalidOperationException or UnauthorizedAccessException) {
                 if (File.Exists(recent) && File.ReadAllText(recent) == descriptor) File.Delete(recent);
-                System.Windows.MessageBox.Show("Could not read the Runtime connection file.");
+                System.Windows.MessageBox.Show("Could not read the runtime connection file. Choose a valid JSON connection file.");
                 return 1;
             }
             if (args is ["--connection", _]) args = [];
