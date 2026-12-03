@@ -6,11 +6,12 @@ import {
   DecisionProviderError,
   type DecisionProvider,
   type DecisionModelSettings,
+  type EventProcessingSettings,
   type RequestContext,
   type SaveDecisionModelConfiguration,
 } from '@hh/contracts';
 import { createScopedSecretStore, type SecretStore } from '@hh/credentials';
-import type { StorageService } from '@hh/storage';
+import type { StorageService, StorageTransaction } from '@hh/storage';
 import type { InstalledPlugins, PluginStaticConfiguration } from '@hh/plugin-sdk';
 import { createConfiguredDecisionProvider } from './decision.js';
 import type { DecisionConfiguration } from '../../api.js';
@@ -46,6 +47,7 @@ export function createDecisionModelSettings(options: {
   configuration?: Readonly<Record<string, PluginStaticConfiguration>>;
   defaults?: DecisionConfiguration;
   fallback?: DecisionProvider;
+  mainUnavailable?(context: RequestContext): Promise<string | undefined>;
 }) {
   const providers = options.installed.desktopDecisions();
   const configured = options.defaults;
@@ -208,10 +210,87 @@ export function createDecisionModelSettings(options: {
         : { ok: false, reason: 'provider_error' };
     }
   }
+  const processingCollection = 'event-processing-settings';
+  const processingInput = z.strictObject({
+    mode: z.enum(['main', 'dedicated', 'collect']),
+    intervalMinutes: z.union([z.literal(5), z.literal(15), z.literal(30), z.literal(60)]),
+    expectedRevision: z.number().int().positive().nullable(),
+  });
+  async function processing(
+    tx: StorageTransaction,
+    context: RequestContext,
+  ): Promise<EventProcessingSettings> {
+    const row = await tx.get<Omit<EventProcessingSettings, 'revision'>>(
+      processingCollection,
+      context.principalId,
+    );
+    if (row) return { ...row.value, revision: row.revision };
+    const model = await tx.get<Saved>(collection, context.principalId);
+    return {
+      mode: model
+        ? model.value.enabled
+          ? 'dedicated'
+          : 'collect'
+        : options.fallback
+          ? 'dedicated'
+          : 'main',
+      intervalMinutes: 5,
+      revision: null,
+    };
+  }
   const api: DecisionModelSettings = {
     async get(context) {
       const row = await read(context);
-      return publicValue(row?.value ?? initial(), row?.revision ?? null);
+      const prefs = await options.storage.transaction(context, (tx) => processing(tx, context));
+      const mainUnavailable =
+        prefs.mode === 'main' ? await options.mainUnavailable?.(context) : undefined;
+      return {
+        ...publicValue(row?.value ?? initial(), row?.revision ?? null),
+        dedicatedConfigured: row
+          ? Boolean(
+              row.value.secretRef ||
+                row.value.provider === 'deployment' ||
+                providers.some(
+                  (p) => p.providerId === row.value.provider && p.authentication !== 'token',
+                ),
+            )
+          : Boolean(options.fallback),
+        enabled: prefs.mode === 'dedicated',
+        processing: prefs,
+        ...(mainUnavailable ? { mainUnavailable } : {}),
+      };
+    },
+    async saveProcessing(context, input) {
+      const parsed = processingInput.safeParse(input);
+      if (!parsed.success)
+        throw new ApplicationError('invalid_request', 'Invalid event processing settings');
+      const { mode, intervalMinutes, expectedRevision } = parsed.data;
+      const model = await read(context);
+      if (mode === 'dedicated') {
+        const saved = model?.value ?? initial();
+        await prepare(
+          context,
+          {
+            expectedRevision: model?.revision ?? null,
+            enabled: true,
+            provider: saved.provider,
+            endpoint: saved.endpoint,
+            model: saved.model,
+          },
+          true,
+        );
+      }
+      await options.storage.transaction(context, async (tx) => {
+        const current = await tx.get<Saved>(collection, context.principalId);
+        if (mode === 'dedicated' && current?.revision !== model?.revision)
+          throw new ApplicationError('conflict', 'Decision settings changed');
+        await tx.put(processingCollection, {
+          id: context.principalId,
+          expectedRevision,
+          value: { mode, intervalMinutes },
+        });
+      });
+      return api.get(context);
     },
     async providers() {
       const items = options.installed
@@ -282,12 +361,21 @@ export function createDecisionModelSettings(options: {
           await secrets(context).write(next.secretRef, token);
         }
       }
-      let row;
+
       try {
-        row = await options.storage.transaction(context, async (tx) => {
+        await options.storage.transaction(context, async (tx) => {
           const current = await tx.get<Saved>(collection, context.principalId);
           if ((current?.revision ?? null) !== value.expectedRevision)
             throw new ApplicationError('conflict', 'Decision settings changed');
+          const prefs = await processing(tx, context);
+          await tx.put(processingCollection, {
+            id: context.principalId,
+            expectedRevision: prefs.revision,
+            value: {
+              mode: value.enabled ? 'dedicated' : 'collect',
+              intervalMinutes: prefs.intervalMinutes,
+            },
+          });
           return tx.put(collection, {
             id: context.principalId,
             expectedRevision: value.expectedRevision,
@@ -302,7 +390,7 @@ export function createDecisionModelSettings(options: {
       // In-flight providers already hold their resolved token.
       if (previous?.value.secretRef && previous.value.secretRef !== next.secretRef)
         await secrets(context).delete(previous.value.secretRef);
-      return publicValue(row.value, row.revision);
+      return api.get(context);
     },
     async test(context, input) {
       const { provider } = await prepare(context, input, true);
@@ -311,7 +399,12 @@ export function createDecisionModelSettings(options: {
   };
   async function resolveSelection(request: RequestContext, forRecall = false) {
     const row = await read(request);
-    if (row && !row.value.enabled && !forRecall) throw new Error('decision_not_configured');
+    if (
+      !forRecall &&
+      (await options.storage.transaction(request, (tx) => processing(tx, request))).mode !==
+        'dedicated'
+    )
+      throw new Error('decision_not_configured');
     const value = row?.value ?? initial();
     const provider = row
       ? (
@@ -333,8 +426,12 @@ export function createDecisionModelSettings(options: {
   return {
     api,
     accountModels,
+    processing,
     async enabled(context: RequestContext) {
-      return (await api.get(context)).enabled;
+      return (
+        (await options.storage.transaction(context, (tx) => processing(tx, context))).mode ===
+        'dedicated'
+      );
     },
     async resolveRecallProvider(request: RequestContext, providerId: string | null) {
       if (!providerId) {

@@ -53,3 +53,4 @@ export * from './output.js';
 export { isHhHistory } from './harness-history.js';
 export * from './goal-followup.js';
 export * from './ideas.js';
+export * from './event-dispatch.js';

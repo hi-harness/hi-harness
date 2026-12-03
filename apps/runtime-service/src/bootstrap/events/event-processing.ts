@@ -130,6 +130,8 @@ export function startEventProcessing(
   storage: StorageService,
   options: Pick<
     EventDependencies,
+    | 'processing'
+    | 'dispatchEvents'
     | 'snapshot'
     | 'receiver'
     | 'maxAgeSeconds'
@@ -161,6 +163,8 @@ export function startEventProcessing(
   const decision = options.provider ? createEventDecisionService(options.provider) : undefined;
   const events = createEventService({
     storage,
+    ...(options.processing && { processing: options.processing }),
+    ...(options.dispatchEvents && { dispatchEvents: options.dispatchEvents }),
     onDeliveryError: (context, error) =>
       createLogger('event-processing').error('event_delivery.admission_failed', {
         ...context.scope,
@@ -295,6 +299,7 @@ export function startEventProcessing(
   });
   const scopes = new Map<string, Promise<ReturnType<typeof startLoop>[]>>();
   let closed = false;
+  const shutdown = new AbortController();
   return {
     events,
     scheduler,
@@ -311,9 +316,31 @@ export function startEventProcessing(
         if (closed) return [];
         await scheduler.resume(context);
         if (closed) return [];
+        let due: { revision: number | null; time: number } | undefined;
+        let previousMode: string | undefined;
+        async function consume() {
+          if (!options.processing) return events.processPending(context);
+          const policy = await storage.transaction(context, (tx) =>
+            options.processing!(tx, context),
+          );
+          const switched = previousMode !== undefined && previousMode !== policy.mode;
+          previousMode = policy.mode;
+          if (policy.mode !== 'main') {
+            due = undefined;
+            if (policy.mode === 'dedicated') await events.processPending(context, switched);
+            return;
+          }
+          const now = Date.now();
+          const interval = policy.intervalMinutes * 60_000;
+          if (!due || due.revision !== policy.revision)
+            due = { revision: policy.revision, time: now + interval };
+          if (now < due.time) return;
+          due.time = now + interval;
+          await events.processBatch(context, policy, shutdown.signal);
+        }
         return [
-          ...(options.provider
-            ? [startLoop(() => events.processPending(context), 250, 'after-completion', 'decision')]
+          ...(options.provider || options.dispatchEvents
+            ? [startLoop(consume, 250, 'after-completion', 'event-consumption')]
             : []),
           startLoop(() => events.processDeliveries(context), 500, 'after-completion', 'delivery'),
         ];
@@ -328,6 +355,7 @@ export function startEventProcessing(
     },
     async close() {
       closed = true;
+      shutdown.abort();
       const starts = await Promise.allSettled(scopes.values());
       const stops = await Promise.allSettled([
         scheduler.close(),

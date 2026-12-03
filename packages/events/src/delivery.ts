@@ -4,7 +4,7 @@ import {
   type EventRecord,
   type RequestContext,
 } from '@hh/contracts';
-import type { EventDeliveryMetadata } from '@hh/storage';
+import type { EventDeliveryMetadata, StorageTransaction } from '@hh/storage';
 import type { EventDependencies } from './ports.js';
 import { flushInboxes } from './inbox.js';
 import {
@@ -13,6 +13,29 @@ import {
   scopeKey,
   type DeliveryEntry,
 } from './records.js';
+
+export async function requeuePendingDeliveries(tx: StorageTransaction) {
+  let cursor: string | undefined;
+  do {
+    const page = await tx.eventDeliveryPage({
+      limit: 10,
+      state: 'pending',
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const metadata of page.items) {
+      const row = await tx.get<DeliveryEntry>('event_delivery_queue', metadata.id);
+      if (!row) continue;
+      assertCurrentDelivery(row.value);
+      if (row.value.state === 'pending')
+        await tx.put<DeliveryEntry>('event_delivery_queue', {
+          id: row.id,
+          expectedRevision: row.revision,
+          value: { ...row.value, state: 'queued' },
+        });
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+}
 
 /** Frozen retries, bounded metadata reads and two concurrent handoffs per account across Agents. */
 export function createEventDelivery(deps: EventDependencies) {

@@ -32,6 +32,11 @@ export type EventRecord = {
         reason: 'input_too_large';
         http_status?: number;
       };
+  /** Detail projection for partially delivered multi-target events. */
+  handoffs?: {
+    target: import('./event.js').EventTarget;
+    state: 'queued' | 'pending' | 'accepted';
+  }[];
   /** Absent before a successful Decision; receipt confirms durable receipt, not Agent execution. */
   delivery?:
     | { status: 'queued' }

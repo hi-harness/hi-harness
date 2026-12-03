@@ -13,6 +13,7 @@ import type {
   RuntimeKind,
   RuntimeModel,
   RuntimeModelSelection,
+  SaveEventProcessingSettings,
 } from '@hh/contracts';
 import { client } from '../../host/chat-client.js';
 import {
@@ -149,6 +150,7 @@ function ModelsStep({
 }) {
   const [catalog, setCatalog] = useState<{ profileId: string; models: RuntimeModel[] }>();
   const [kind, setKind] = useState('');
+  const [processing, setProcessing] = useState<SaveEventProcessingSettings>();
   const [editingMain, setEditingMain] = useState(false);
   const [choice, setChoice] = useState('');
   const [revision, retry] = useState(0);
@@ -219,6 +221,7 @@ function ModelsStep({
           await new Promise((resolve) => setTimeout(resolve, 750));
         }
       }
+      if (model && processing) await client.saveEventProcessing(processing);
       finish();
     } catch {
       welcome.cancel();
@@ -313,7 +316,7 @@ function ModelsStep({
             </SettingsFormDialog>
           )}
         </OverlayPresence>
-        <DecisionSettingsPanel onboarding />
+        <DecisionSettingsPanel onDraft={setProcessing} />
       </div>
       <footer className="setup-final-actions">
         <button

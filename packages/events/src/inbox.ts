@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { backgroundPauseFor, type EventRecord, type RequestContext } from '@hh/contracts';
 import type { EventInboxMetadata, StoredRecord } from '@hh/storage';
-import type { EventDelivery } from './api.js';
+import type { EventBatch, EventDelivery } from './api.js';
 import type { EventDependencies } from './ports.js';
-import { targetKey, type DeliveryEntry } from './records.js';
+import { inboxKey, targetKey, type DeliveryEntry } from './records.js';
 
 const MAX_EVENTS = 128;
 const MAX_BYTES = 256 * 1024;
@@ -67,10 +67,32 @@ export async function flushInboxes(
           bytes += Buffer.byteLength(JSON.stringify(entry), 'utf8') + (selected.length ? 1 : 0);
           selected.push({ row, entry });
         }
-        await add(first);
+        const group = first.value.group;
+        const route =
+          group &&
+          (await tx.get<EventBatch>('event_batches', group.batchId))?.value.dispatch?.routes[
+            group.index
+          ];
+        // A committed dispatch group carries one summary for exactly these originals.
+        if (group) {
+          if (!route || route.target !== candidate.target.id)
+            throw new Error('dispatch_route_missing');
+          for (const id of route.eventIds) {
+            const row = await tx.get<EventInboxMetadata>(
+              'event_inbox',
+              inboxKey(candidate.target, id),
+            );
+            if (
+              row?.value.group?.batchId !== group.batchId ||
+              row.value.group.index !== group.index
+            )
+              throw new Error('dispatch_event_missing');
+            await add(row);
+          }
+        } else await add(first);
         const full = () => selected.length > MAX_EVENTS || bytes > MAX_BYTES;
         let after: string | undefined;
-        while (!full()) {
+        while (!group && !full()) {
           const entries = await tx.eventInboxPage({
             target: candidate.target,
             through: new Date(Math.min(now, due)).toISOString(),
@@ -78,13 +100,13 @@ export async function flushInboxes(
             ...(after ? { cursor: after } : {}),
           });
           for (const row of entries.items) {
-            if (row.id !== first.id) await add(row);
+            if (!row.value.group && row.id !== first.id) await add(row);
             if (full()) break;
           }
           if (!entries.nextCursor || full()) break;
           after = entries.nextCursor;
         }
-        if (due > now && !full()) return false;
+        if (!group && due > now && !full()) return false;
         selected.sort(
           (a, b) =>
             a.row.value.enqueuedAt.localeCompare(b.row.value.enqueuedAt) ||
@@ -95,8 +117,10 @@ export async function flushInboxes(
           createdAt: new Date(now).toISOString(),
           deliveryId,
           parentBatchId: deliveryId,
+          ...(group && { dispatchBatchId: group.batchId }),
           target: candidate.target,
-          summary: `${selected.length} related event(s); ${actions} require action.`,
+          summary:
+            route?.summary ?? `${selected.length} related event(s); ${actions} require action.`,
           batch: { batch_id: deliveryId, events: selected.map(({ entry }) => entry) },
         };
         await tx.put<EventDelivery>('event_deliveries', {

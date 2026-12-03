@@ -253,9 +253,14 @@ export function createApplicationHandler(services: GatewayServices) {
         return;
       }
       if (request.method === 'GET' && url.pathname === '/v1/delivery') {
+        const model = await services.decisions?.get(context);
         send(200, {
           configured: services.events.deliveryConfigured(),
-          decisionConfigured: await services.events.decisionConfigured(context),
+          decisionConfigured: model?.enabled ?? (await services.events.decisionConfigured(context)),
+          ...(model?.processing && {
+            processing: model.processing,
+            ...(model.mainUnavailable && { mainUnavailable: model.mainUnavailable }),
+          }),
         });
         return;
       }

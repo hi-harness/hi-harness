@@ -264,6 +264,7 @@ export function withEventContext(
         const type = goal ? 'goal_session' : 'main_session';
         return {
           batch_id: batch.batch_id,
+          ...(goal && delivery?.dispatchBatchId ? { summary: delivery.summary } : {}),
           events: batch.events.filter(
             ({ decision_result: { target } }) => target.id === targetId && target.type === type,
           ),

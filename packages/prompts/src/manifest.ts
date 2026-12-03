@@ -2,6 +2,13 @@ import type { PromptDescriptor } from './api.js';
 
 export const promptManifest = [
   {
+    id: 'decision.dispatch',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/decision/dispatch.v1.md',
+    variables: ['materials'],
+  },
+  {
     id: 'conversation.background-budget-restored',
     version: '1.1.0',
     status: 'draft',

@@ -259,6 +259,7 @@ export interface StorageTransaction {
   appendOutbox(input: { id: string; destination: string; payload: JsonValue }): Promise<void>;
 }
 export interface EventInboxMetadata {
+  group?: { batchId: string; index: number };
   eventId: string;
   target: EventTarget;
   tag: 'do' | 'wait';

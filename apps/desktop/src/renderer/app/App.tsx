@@ -1572,7 +1572,7 @@ function PersonalAgentApp({
       {settingsPage === 'models' && (
         <section className="page unified-model-settings grouped-settings">
           <div ref={setModelSettingsContainer} />
-          <DecisionSettingsPanel onboarding />
+          <DecisionSettingsPanel />
           {featureOptions('settings.models')}
         </section>
       )}

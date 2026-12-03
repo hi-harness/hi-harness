@@ -1180,7 +1180,25 @@ async function startWithProvider(
       : config.decision === undefined
         ? dependencies.ingestion?.provider
         : undefined;
+    async function mainDispatchProfile(context: RequestContext) {
+      const main = await conversations.main(context);
+      const runtimes = nativeRuntime?.runtimes;
+      const profiles = runtimes?.list(context) ?? [];
+      const profile = main.runtimeProfileId
+        ? profiles.find((p) => p.profileId === main.runtimeProfileId)
+        : profiles[0];
+      return { main, runtimes, profile };
+    }
     const decisionSettings = createDecisionModelSettings({
+      mainUnavailable: async (context) => {
+        const { main, runtimes, profile } = await mainDispatchProfile(context);
+        if (!profile || !runtimes) return 'main_harness_unavailable';
+        if (profile.kind === 'pi' && !main.runtimeModel) return 'model_unselected';
+        return runtimes.desktopDefaultStatus?.(context, profile.profileId)?.availability ===
+          'unavailable'
+          ? 'main_harness_unavailable'
+          : undefined;
+      },
       modelUsage,
       storage,
       secrets: createRuntimeSecretStore(
@@ -1201,6 +1219,18 @@ async function startWithProvider(
           ? { onActivity: dependencies.monitoring.activity }
           : {}),
         provider: decisionSettings.resolveProvider,
+        processing: decisionSettings.processing,
+        dispatchEvents: async (context, input) => {
+          const { main, runtimes, profile } = await mainDispatchProfile(context);
+          if (!runtimes || !profile)
+            throw new ApplicationError('unavailable', 'main_harness_unavailable');
+          await runtimes.runEventDispatch(context, {
+            ...input,
+            profileId: profile.profileId,
+            conversationId: main.conversationId,
+            ...(main.runtimeModel && { model: main.runtimeModel }),
+          });
+        },
         decisionEnabled: decisionSettings.enabled,
         canStartBackground,
         mergeWindowMs: async (context) =>

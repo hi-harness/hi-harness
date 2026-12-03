@@ -39,5 +39,10 @@ export interface IngestionClient {
   eventRequest(eventId: string): Promise<DecisionRequest | null>;
   retry(eventId: string): Promise<EventRecord>;
   deliver(eventId: string): Promise<EventRecord>;
-  deliveryStatus(): Promise<{ configured: boolean; decisionConfigured: boolean }>;
+  deliveryStatus(): Promise<{
+    configured: boolean;
+    decisionConfigured: boolean;
+    processing?: import('@hh/contracts').EventProcessingSettings;
+    mainUnavailable?: string;
+  }>;
 }
