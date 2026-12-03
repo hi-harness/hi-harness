@@ -898,7 +898,7 @@ export const zhCN = {
   'settings.decisionSettings.serviceDefault': '服务默认模型',
   'settings.decisionSettings.reload': '重新加载',
   'settings.decisionSettings.decideWhetherNewMessagesNeed':
-    '收到新消息时，帮你判断哪些要马上处理，哪些可以再等等，哪些只需记下来。',
+    '收到事件时，帮你决定是否需要处理。推荐选用高性价比的模型，如jev, openai decision。',
   'settings.decisionSettings.loadingDecisionSettings': '正在读取判断配置…',
   'settings.decisionSettings.decisionSettingsAreUnavailable': '判断配置尚未加载。',
   'settings.decisionSettings.working': '处理中…',
@@ -1331,6 +1331,8 @@ export const zhCN = {
   'events.mode.collect': '仅收集事件',
   'events.interval': '处理间隔',
   'events.minutes': '{minutes} 分钟',
+  'events.mainOnboardingHint':
+    '主聊负责整理事件时，会有一定事件延迟。使用专用决策模型，实时性更佳。',
   'events.mainHint': '每 {minutes} 分钟自动整理事件，并交给相关会话或目标。',
   'events.collectHint': '继续采集事件，停止自动处理。',
   'events.modelRequired': '请先选择主聊模型。事件会继续采集。',
@@ -3698,7 +3700,7 @@ export const en = {
   'settings.decisionSettings.serviceDefault': 'Service default',
   'settings.decisionSettings.reload': 'Reload settings',
   'settings.decisionSettings.decideWhetherNewMessagesNeed':
-    'Decide whether new messages need action, more context, or a record.',
+    'Decide whether incoming events need action. We recommend a cost-effective model such as JEV or OpenAI Decisions.',
   'settings.decisionSettings.loadingDecisionSettings': 'Loading decision settings…',
   'settings.decisionSettings.decisionSettingsAreUnavailable': 'Decision settings are unavailable.',
   'settings.decisionSettings.working': 'Working…',
@@ -4173,6 +4175,8 @@ export const en = {
   'events.mode.collect': 'Collect events only',
   'events.interval': 'Processing interval',
   'events.minutes': '{minutes} minutes',
+  'events.mainOnboardingHint':
+    'Main Chat processes events in batches, so there can be a delay. A dedicated decision model can respond sooner.',
   'events.mainHint':
     'Every {minutes} minutes, organize events and send them to relevant conversations or goals.',
   'events.collectHint': 'Collect incoming events without processing them automatically.',

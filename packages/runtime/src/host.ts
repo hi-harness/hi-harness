@@ -782,6 +782,7 @@ export function createRuntimeHost(
       const resource = await profile.create({
         context,
         nativeSession: false,
+        ephemeral: true,
         extension,
         bridge: () => bridgeFor(context),
         ...(resolved ? { model: resolved.model } : {}),
