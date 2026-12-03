@@ -260,6 +260,7 @@ export function assembleIngestion(
     ...(typeof registry !== 'undefined' ? { registry } : {}),
     ingest: events.ingest,
     ingestBatch: events.ingestBatch,
+    ingestBatchWithCheckpoint: events.ingestBatch,
     searchEvents: events.search,
   });
 

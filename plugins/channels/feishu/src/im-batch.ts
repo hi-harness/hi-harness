@@ -143,9 +143,8 @@ export async function openImBatches(
   }
   async function publishPending() {
     if (!checkpoint.pending.length) return;
-    await run.commit({ events: checkpoint.pending });
+    await run.commit({ events: checkpoint.pending, checkpoint: { ...checkpoint, pending: [] } });
     checkpoint.pending = [];
-    await save();
   }
   const nextDeadline = () =>
     Math.min(...Object.values(checkpoint.buffers).map((buffer) => buffer.deadline));

@@ -1,30 +1,10 @@
 import type { Event, EventRecord, EventTarget, RequestContext } from '@hh/contracts';
 import type { StorageTransaction, StoredRecord } from '@hh/storage';
-import type { EventDelivery } from './api.js';
+import type { EventInboxMetadata } from '@hh/storage';
+import type { DeliveryEntry, EventReadTransaction } from '@hh/storage/ingestion-storage';
 
-export interface IngressEntry {
-  claim?: { id: string; expiresAt: number; revision: number | null };
-  /** Routing is frozen in the previous event batch; retry only the memory question. */
-  memoryOnly?: boolean;
-  eventId: string;
-  state: 'new' | 'pending';
-  /** Targets deferred because they were unavailable in a previous snapshot. */
-  targets?: EventTarget[];
-}
-
-export interface InboxEntry {
-  group?: { batchId: string; index: number };
-  eventId: string;
-  target: EventTarget;
-  tag: 'do' | 'wait';
-  enqueuedAt: string;
-}
-
-export interface SourceAdvancement {
-  eventId: string;
-  targets: EventTarget[];
-  decidedAt: string;
-}
+export type { DeliveryEntry, IngressEntry, SourceAdvancement } from '@hh/storage/ingestion-storage';
+export type InboxEntry = EventInboxMetadata;
 
 export const inboxKey = (target: EventTarget, eventId: string) =>
   JSON.stringify([targetKey(target), eventId]);
@@ -34,12 +14,6 @@ export function sourceConversationKey(event: Event): string | undefined {
   if (typeof connection_id !== 'string' || typeof source_conversation_id !== 'string')
     return undefined;
   return JSON.stringify([connection_id, event.client.app, source_conversation_id]);
-}
-
-export interface DeliveryEntry {
-  delivery: EventDelivery;
-  eventIds: string[];
-  state: 'queued' | 'pending';
 }
 
 export const targetKey = (target: EventTarget) => JSON.stringify([target.type, target.id]);
@@ -55,11 +29,23 @@ export function assertCurrentDelivery(entry: DeliveryEntry) {
   if (!entry.delivery) throw new Error('event_data_migration_required');
 }
 
-export async function listRecords<T>(tx: StorageTransaction, collection: string) {
+export function listRecords<T>(tx: StorageTransaction, collection: string) {
+  return readAllRows<T>((query) => tx.list(collection, query));
+}
+
+export function eventQueueRecords(tx: EventReadTransaction) {
+  return readAllRows(tx.queue.page);
+}
+
+async function readAllRows<T>(
+  pageRows: (
+    query: import('@hh/contracts').PageQuery,
+  ) => Promise<import('@hh/contracts').Page<StoredRecord<T>>>,
+) {
   const records: StoredRecord<T>[] = [];
   let cursor: string | undefined;
   do {
-    const page = await tx.list<T>(collection, { limit: 100, ...(cursor ? { cursor } : {}) });
+    const page = await pageRows({ limit: 100, ...(cursor ? { cursor } : {}) });
     records.push(...page.items);
     cursor = page.nextCursor;
   } while (cursor);
@@ -67,14 +53,14 @@ export async function listRecords<T>(tx: StorageTransaction, collection: string)
 }
 
 export async function lastAdvancement(
-  tx: StorageTransaction,
+  tx: EventReadTransaction,
   record: EventRecord,
 ): Promise<import('@hh/contracts').DecisionInput['last_advancement']> {
   const sourceKey = sourceConversationKey(record.received.event);
   if (!sourceKey) return undefined;
-  const previous = (await tx.get<SourceAdvancement>('event_source_progress', sourceKey))?.value;
+  const previous = (await tx.sourceProgress.get(sourceKey))?.value;
   if (!previous || previous.eventId === record.eventId) return undefined;
-  const source = await tx.get<EventRecord>('events', previous.eventId);
+  const source = await tx.events.get(previous.eventId);
   if (!source) throw new Error('event_not_found');
   const { request_id, timestamp, body } = source.value.received.event;
   return {

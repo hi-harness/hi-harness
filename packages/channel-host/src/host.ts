@@ -20,6 +20,7 @@ import { singleApplication, type ChannelRegistration } from '@hh/plugin-sdk';
 import { randomUUID } from 'node:crypto';
 import { createLogger } from '@hh/observability';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createConnectionStore, type ChannelSyncState } from '@hh/storage/ingestion-storage';
 import type { ChannelHost } from './api.js';
 import type { ChannelHostDependencies } from './ports.js';
 
@@ -36,15 +37,12 @@ type BackgroundStatus = {
   active: Map<string, ChannelSyncStatus>;
   lastFailure?: ChannelSyncStatus;
 };
-type SavedBackgroundStatus = {
-  active: ChannelSyncStatus[];
-  lastFailure?: ChannelSyncStatus;
-};
 
 type ConnectionRetry = { delayMs: number; timer: NodeJS.Timeout };
 
 export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   const log = createLogger('channel-host');
+  const connections = createConnectionStore(deps.storage);
   const statusWrites = new Set<Promise<unknown>>();
   const watches = new Set<() => void>();
   const registrations = new Map<string, ChannelRegistration>();
@@ -160,8 +158,6 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   watchdog.unref();
   const localId = (context: RequestContext, id: string) =>
     JSON.stringify([context.principalId, id]);
-  const groupKey = (context: RequestContext, id: string, groupId: string) =>
-    JSON.stringify([context.principalId, id, groupId]);
   const key = (context: RequestContext, id: string) =>
     JSON.stringify([
       context.scope.tenantId,
@@ -183,22 +179,18 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     return work;
   }
   async function save(context: RequestContext, connection: ChannelConnection) {
-    await deps.storage.transaction(context, async (tx) => {
-      const id = localId(context, connection.connectionId);
-      const previous = await tx.get<ChannelConnection & { presentation?: ChannelPresentation }>(
-        'connections',
-        id,
-      );
-      await tx.put('connections', {
-        id,
-        expectedRevision: previous?.revision ?? null,
-        value: {
+    await connections.write(context, async (tx) => {
+      const previous = await tx.get(connection.connectionId);
+      const registration = registrations.get(connection.connectionId);
+      await tx.save(
+        {
           ...connection,
-          ...(registrations.get(connection.connectionId)?.applicationId
-            ? { presentation: registrations.get(connection.connectionId)?.plugin.presentation }
+          ...(registration?.applicationId && registration.plugin.presentation
+            ? { presentation: registration.plugin.presentation }
             : {}),
         },
-      });
+        previous?.revision ?? null,
+      );
     });
   }
   function bind(
@@ -228,19 +220,12 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   }
   async function loadBindings(context: RequestContext) {
     if (![...deployments.values()].some((d) => !d.registration)) return;
-    await deps.storage.transaction(context, async (tx) => {
+    await connections.read(context, async (tx) => {
       let cursor: string | undefined;
       do {
-        const page = await tx.list<ChannelConnection & { presentation?: ChannelPresentation }>(
-          'connections',
-          {
-            limit: 100,
-            ...(cursor ? { cursor } : {}),
-          },
-        );
-        for (const { id, value } of page.items) {
+        const page = await tx.list({ limit: 100, ...(cursor ? { cursor } : {}) });
+        for (const { value } of page.items) {
           if (
-            id !== localId(context, value.connectionId) ||
             registrations.has(value.connectionId) ||
             !value.applicationId ||
             !deployments.has(value.pluginId) ||
@@ -362,15 +347,10 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
 
   function persistStatus(context: RequestContext, id: string, status: ChannelSyncStatus) {
     const snapshot = structuredClone(status);
-    const work = deps.storage
-      .transaction(context, async (tx) => {
-        const recordId = groupKey(context, id, status.groupId);
-        const previous = await tx.get('channel_sync', recordId);
-        await tx.put('channel_sync', {
-          id: recordId,
-          expectedRevision: previous?.revision ?? null,
-          value: snapshot,
-        });
+    const work = connections
+      .write(context, async (tx) => {
+        const previous = await tx.getPoll(id, status.groupId);
+        await tx.savePoll(id, snapshot, previous?.revision ?? null);
       })
       .catch(() =>
         log.error('channel.sync.status_save_failed', { connectionId: id, groupId: status.groupId }),
@@ -385,13 +365,10 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   ): Promise<ChannelSyncStatus[]> {
     const current = active.get(key(context, id));
     if (current) return structuredClone([...current.statuses.values()]);
-    return deps.storage.transaction(context, async (tx) => {
+    return connections.read(context, async (tx) => {
       const result: ChannelSyncStatus[] = [];
       for (const group of collectionGroups(id) ?? [{ id: 'default' }]) {
-        const saved = await tx.get<ChannelSyncStatus>(
-          'channel_sync',
-          groupKey(context, id, group.id),
-        );
+        const saved = await tx.getPoll(id, group.id);
         if (saved) result.push(saved.value);
       }
       return result;
@@ -402,9 +379,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     const identity = key(context, id);
     const current = background.get(identity);
     if (current) return current;
-    const saved = await deps.storage.transaction(context, (tx) =>
-      tx.get<SavedBackgroundStatus>('channel_sync_background', localId(context, id)),
-    );
+    const saved = await connections.read(context, (tx) => tx.getBackground(id));
     const loaded = background.get(identity);
     if (loaded) return loaded;
     const restored: BackgroundStatus = {
@@ -448,19 +423,14 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     }
     // Progress is immediately visible in diagnostics; persist starts, outcomes and timeouts.
     if (previous?.state === status.state && !status.endedAt) return;
-    const snapshot: SavedBackgroundStatus = structuredClone({
+    const snapshot: ChannelSyncState = structuredClone({
       active: [...state.active.values()],
       ...(state.lastFailure ? { lastFailure: state.lastFailure } : {}),
     });
-    const work = deps.storage
-      .transaction(context, async (tx) => {
-        const recordId = localId(context, id);
-        const previous = await tx.get('channel_sync_background', recordId);
-        await tx.put('channel_sync_background', {
-          id: recordId,
-          expectedRevision: previous?.revision ?? null,
-          value: snapshot,
-        });
+    const work = connections
+      .write(context, async (tx) => {
+        const previous = await tx.getBackground(id);
+        await tx.saveBackground(id, snapshot, previous?.revision ?? null);
       })
       .catch(() =>
         log.error('channel.sync.status_save_failed', { connectionId: id, groupId: status.groupId }),
@@ -765,9 +735,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       if (!app) throw new ChannelError('invalid_input');
       const id = bind(context, pluginId, applicationId, randomUUID(), app.presentation);
       return serial(context, id, async () => {
-        const saved = await deps.storage.transaction(context, (tx) =>
-          tx.get<ChannelConnection>('connections', localId(context, id)),
-        );
+        const saved = await connections.read(context, (tx) => tx.get(id));
         if (saved) return { ...saved.value, applicationId };
         const connection: ChannelConnection = {
           connectionId: id,
@@ -1164,7 +1132,12 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
           state: 'connecting',
         };
         await save(context, connection);
-        const checkpointId = localId(context, id);
+        function requireCheckpointGroup(groupId?: string) {
+          if (groupId !== undefined && !/^[a-zA-Z0-9_-]{1,100}$/.test(groupId))
+            throw new ChannelError('invalid_input');
+        }
+        const readCheckpoint = (groupId?: string) =>
+          connections.read(context, (tx) => tx.getCheckpoint(id, groupId));
         let adapter: ChannelAdapter | undefined;
         const ownedEvent = (value: Event): Event => {
           signal.throwIfAborted();
@@ -1221,41 +1194,55 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
             async publish(value) {
               return deps.ingest(context, ownedEvent(value));
             },
-            async publishBatch(values) {
-              return deps.ingestBatch(context, values.map(ownedEvent));
+            async publishBatch(values, commit) {
+              if (!commit) return deps.ingestBatch(context, values.map(ownedEvent));
+              if (!deps.ingestBatchWithCheckpoint) throw new ChannelError('unsupported');
+              requireCheckpointGroup(commit.groupId);
+              if (commit.batchId !== undefined && !/^[a-zA-Z0-9_-]{1,160}$/.test(commit.batchId))
+                throw new ChannelError('invalid_input');
+              if (
+                commit.expectedRevision !== null &&
+                (!Number.isSafeInteger(commit.expectedRevision) || commit.expectedRevision < 1)
+              )
+                throw new ChannelError('invalid_input');
+              const writeSignal = commit.signal ? AbortSignal.any([signal, commit.signal]) : signal;
+              writeSignal.throwIfAborted();
+              return deps.ingestBatchWithCheckpoint(context, values.map(ownedEvent), {
+                connectionId: id,
+                ...(commit.groupId !== undefined ? { groupId: commit.groupId } : {}),
+                ...(commit.batchId !== undefined ? { batchId: commit.batchId } : {}),
+                expectedRevision: commit.expectedRevision,
+                value: commit.checkpoint,
+                signal: writeSignal,
+              });
             },
             async loadCheckpoint(connectionId, groupId) {
               if (connectionId !== id) throw new ChannelError('invalid_input');
-              if (groupId !== undefined && !/^[a-zA-Z0-9_-]{1,100}$/.test(groupId))
-                throw new ChannelError('invalid_input');
-              return deps.storage.transaction(
-                context,
-                async (tx) =>
-                  (
-                    await tx.get<{ checkpoint: JsonValue }>(
-                      'channel_checkpoints',
-                      groupId === undefined ? checkpointId : groupKey(context, id, groupId),
-                    )
-                  )?.value.checkpoint ?? null,
-              );
+              requireCheckpointGroup(groupId);
+              return (await readCheckpoint(groupId))?.value.checkpoint ?? null;
             },
+            ...(deps.ingestBatchWithCheckpoint
+              ? {
+                  async loadCheckpointVersion(connectionId: string, groupId?: string) {
+                    if (connectionId !== id) throw new ChannelError('invalid_input');
+                    requireCheckpointGroup(groupId);
+                    const row = await readCheckpoint(groupId);
+                    return row
+                      ? { checkpoint: row.value.checkpoint, revision: row.revision }
+                      : null;
+                  },
+                }
+              : {}),
             async saveCheckpoint(connectionId, checkpoint, groupId, runSignal) {
               if (connectionId !== id) throw new ChannelError('invalid_input');
-              if (groupId !== undefined && !/^[a-zA-Z0-9_-]{1,100}$/.test(groupId))
-                throw new ChannelError('invalid_input');
+              requireCheckpointGroup(groupId);
               const writeSignal = runSignal ? AbortSignal.any([signal, runSignal]) : signal;
               writeSignal.throwIfAborted();
-              await deps.storage.transaction(context, async (tx) => {
+              await connections.write(context, async (tx) => {
                 writeSignal.throwIfAborted();
-                const recordId =
-                  groupId === undefined ? checkpointId : groupKey(context, id, groupId);
-                const previous = await tx.get('channel_checkpoints', recordId);
+                const previous = await tx.getCheckpoint(id, groupId);
                 writeSignal.throwIfAborted();
-                await tx.put('channel_checkpoints', {
-                  id: recordId,
-                  expectedRevision: previous?.revision ?? null,
-                  value: { checkpoint },
-                });
+                await tx.putCheckpoint(id, checkpoint, previous?.revision ?? null, groupId);
                 writeSignal.throwIfAborted();
               });
             },
@@ -1329,11 +1316,11 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     },
     list: async (context) => {
       await loadBindings(context);
-      return deps.storage.transaction(context, async (tx) => {
+      return connections.read(context, async (tx) => {
         const result: ChannelConnection[] = [];
         for (const [id, { plugin }] of registrations) {
           if (!permitted(context, id)) continue;
-          const saved = await tx.get<ChannelConnection>('connections', localId(context, id));
+          const saved = await tx.get(id);
           if (!saved) continue;
           result.push({
             ...saved.value,
@@ -1431,12 +1418,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       for (const registration of registrations.values()) {
         const id = registration.connectionId;
         if (!permitted(context, id)) continue;
-        const saved = await deps.storage.transaction(context, (tx) =>
-          tx.get<ChannelConnection & { presentation?: ChannelPresentation }>(
-            'connections',
-            localId(context, id),
-          ),
-        );
+        const saved = await connections.read(context, (tx) => tx.get(id));
         const deployment = deployments.get(registration.plugin.manifest.id);
         if (
           saved &&

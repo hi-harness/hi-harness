@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { backgroundPauseFor, type EventRecord, type RequestContext } from '@hh/contracts';
+import { backgroundPauseFor, type RequestContext } from '@hh/contracts';
 import type { EventInboxMetadata, StoredRecord } from '@hh/storage';
-import type { EventBatch, EventDelivery } from './api.js';
+import type { EventStore } from '@hh/storage/ingestion-storage';
+import type { EventDelivery } from './api.js';
 import type { EventDependencies } from './ports.js';
-import { inboxKey, targetKey, type DeliveryEntry } from './records.js';
+import { inboxKey, targetKey } from './records.js';
 
 const MAX_EVENTS = 128;
 const MAX_BYTES = 256 * 1024;
@@ -11,12 +12,13 @@ const MAX_BYTES = 256 * 1024;
 /** One bounded target page per tick; a rotating cursor prevents a blocked target starving peers. */
 export async function flushInboxes(
   deps: EventDependencies,
+  store: EventStore,
   context: RequestContext,
   cursor?: string,
 ): Promise<string | undefined> {
   if (backgroundPauseFor(await deps.canStartBackground?.(context))) return cursor;
   const windowMs = (await deps.mergeWindowMs?.(context)) ?? 5_000;
-  const page = await deps.storage.transaction(context, (tx) =>
+  const page = await store.read(context, (tx) =>
     tx.eventInboxTargets({ limit: 100, ...(cursor ? { cursor } : {}) }),
   );
   let frozen = 0;
@@ -29,7 +31,7 @@ export async function flushInboxes(
         (await deps.receiver.admission(context, candidate.target)) === 'deferred'
       )
         continue;
-      const created = await deps.storage.transaction(context, async (tx) => {
+      const created = await store.write(context, async (tx) => {
         if ((await tx.eventDeliveryPage({ limit: 1, target: candidate.target })).items.length)
           return false;
         let first: StoredRecord<EventInboxMetadata> | undefined;
@@ -58,7 +60,7 @@ export async function flushInboxes(
         let bytes = Buffer.byteLength(JSON.stringify({ batch_id: deliveryId, events: [] }), 'utf8');
         async function add(row: StoredRecord<EventInboxMetadata>) {
           if (targetKey(row.value.target) !== candidate.key) return;
-          const event = await tx.get<EventRecord>('events', row.value.eventId);
+          const event = await tx.events.get(row.value.eventId);
           if (!event) throw new Error('event_not_found');
           const entry = {
             ...event.value.received,
@@ -69,19 +71,13 @@ export async function flushInboxes(
         }
         const group = first.value.group;
         const route =
-          group &&
-          (await tx.get<EventBatch>('event_batches', group.batchId))?.value.dispatch?.routes[
-            group.index
-          ];
+          group && (await tx.batches.get(group.batchId))?.value.dispatch?.routes[group.index];
         // A committed dispatch group carries one summary for exactly these originals.
         if (group) {
           if (!route || route.target !== candidate.target.id)
             throw new Error('dispatch_route_missing');
           for (const id of route.eventIds) {
-            const row = await tx.get<EventInboxMetadata>(
-              'event_inbox',
-              inboxKey(candidate.target, id),
-            );
+            const row = await tx.inbox.get(inboxKey(candidate.target, id));
             if (
               row?.value.group?.batchId !== group.batchId ||
               row.value.group.index !== group.index
@@ -123,12 +119,12 @@ export async function flushInboxes(
             route?.summary ?? `${selected.length} related event(s); ${actions} require action.`,
           batch: { batch_id: deliveryId, events: selected.map(({ entry }) => entry) },
         };
-        await tx.put<EventDelivery>('event_deliveries', {
+        await tx.deliveries.put({
           id: deliveryId,
           expectedRevision: null,
           value: delivery,
         });
-        await tx.put<DeliveryEntry>('event_delivery_queue', {
+        await tx.deliveryQueue.put({
           id: deliveryId,
           expectedRevision: null,
           value: {
@@ -137,7 +133,7 @@ export async function flushInboxes(
             state: 'queued',
           },
         });
-        for (const { row } of selected) await tx.delete('event_inbox', row.id);
+        for (const { row } of selected) await tx.inbox.delete(row.id);
         return true;
       });
       if (created && ++frozen >= 10) return last;

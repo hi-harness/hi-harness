@@ -148,6 +148,15 @@ export interface PluginLifecycle {
   start?(): Promise<void>;
   stop(): Promise<void>;
 }
+export interface ChannelCheckpointPublication {
+  groupId?: string;
+  /** Required when publishing events. Repeat the same ID after an uncertain acknowledgement. */
+  batchId?: string;
+  expectedRevision: number | null;
+  checkpoint: JsonValue;
+  signal?: AbortSignal;
+}
+
 export interface ChannelPluginContext {
   request: RequestContext;
   signal: AbortSignal;
@@ -155,8 +164,16 @@ export interface ChannelPluginContext {
   reportSyncStatus?(status: ChannelSyncStatus, kind?: 'poll' | 'background'): void;
   config: Readonly<Record<string, JsonValue>>;
   publish(event: Event): Promise<EventReceipt>;
-  publishBatch(events: readonly Event[]): Promise<readonly EventReceipt[]>;
+  publishBatch(
+    events: readonly Event[],
+    checkpoint?: ChannelCheckpointPublication,
+  ): Promise<readonly EventReceipt[]>;
   loadCheckpoint(connectionId: string, groupId?: string): Promise<JsonValue | null>;
+  /** Optional so adapters also run under hosts implementing the legacy checkpoint methods. */
+  loadCheckpointVersion?(
+    connectionId: string,
+    groupId?: string,
+  ): Promise<{ checkpoint: JsonValue; revision: number } | null>;
   saveCheckpoint(
     connectionId: string,
     checkpoint: JsonValue,

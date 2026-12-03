@@ -269,10 +269,10 @@ export function startEventProcessing(
   });
   if (options.onActivity) {
     const ingestBatch = events.ingestBatch;
-    events.ingestBatch = async (context, values) => {
+    events.ingestBatch = async (context, values, checkpoint) => {
       if (values.length) observe(context, { phase: 'ingestion_started', count: values.length });
       try {
-        const result = await ingestBatch(context, values);
+        const result = await ingestBatch(context, values, checkpoint);
         const persisted = result.filter((r) => r.status === 'persisted');
         if (values.length)
           observe(context, {

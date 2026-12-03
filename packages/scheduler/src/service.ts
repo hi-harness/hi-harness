@@ -13,7 +13,12 @@ import {
   type ScheduleSource,
   type ScheduleFields,
 } from '@hh/contracts';
-import type { ScheduleTiming, StorageService, StorageTransaction, StoredRecord } from '@hh/storage';
+import type { ScheduleTiming, StorageService, StoredRecord } from '@hh/storage';
+import {
+  createJobStore,
+  type JobReadTransaction,
+  type JobWriteTransaction,
+} from '@hh/storage/ingestion-storage';
 import type { ScheduledDelivery, SchedulerService } from './api.js';
 import { createClock, clockScope } from './clock.js';
 import { latestFire, nextFire } from './time.js';
@@ -40,7 +45,6 @@ interface ScopeState {
   parked: Map<string, EventTarget>;
   wakes: Map<string, number>;
 }
-const collection = 'schedules';
 const backgroundWorkLog = createLogger('background-work');
 const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function clearBackgroundPause(schedule: Schedule) {
@@ -71,6 +75,7 @@ export function createSchedulerService(deps: {
   canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
   now?: () => number;
 }): SchedulerService {
+  const jobs = createJobStore<Record>(deps.storage);
   const now = deps.now ?? Date.now;
   const timer = createClock(now);
   const scopes = new Map<string, ScopeState>();
@@ -142,9 +147,8 @@ export function createSchedulerService(deps: {
     state.loading = (async () => {
       let cursor: string | undefined;
       do {
-        const page = await deps.storage.transaction(context, (tx) =>
-          tx.listScheduleTiming({
-            ownerPrincipalId: context.principalId,
+        const page = await jobs.read(context, (tx) =>
+          tx.listTiming({
             limit: 200,
             ...(cursor ? { cursor } : {}),
           }),
@@ -169,17 +173,16 @@ export function createSchedulerService(deps: {
     });
     return state.loading;
   }
-  async function owned(tx: StorageTransaction, context: RequestContext, id: string) {
-    const row = await tx.get<Record>(collection, id);
-    if (!row || row.value.deleted || row.value.ownerPrincipalId !== context.principalId)
-      throw new ApplicationError('not_found', 'Schedule not found');
+  async function owned(tx: JobReadTransaction<Record>, id: string) {
+    const row = await tx.get(id);
+    if (!row || row.value.deleted) throw new ApplicationError('not_found', 'Schedule not found');
     return row;
   }
   function expect(row: StoredRecord<Record>, version: number) {
     if (row.value.version !== version)
       throw new ApplicationError('conflict', 'Schedule version changed');
   }
-  async function save(tx: StorageTransaction, row: StoredRecord<Record>, value: Record) {
+  async function save(tx: JobWriteTransaction<Record>, row: StoredRecord<Record>, value: Record) {
     // An unknown side effect belongs to the frozen occurrence, not the edited plan.
     if (!value.pending?.attempted) {
       delete value.pending;
@@ -190,14 +193,14 @@ export function createSchedulerService(deps: {
       version: row.value.version + 1,
       updatedAt: new Date(now()).toISOString(),
     };
-    await tx.put(collection, { id: row.id, expectedRevision: row.revision, value: saved });
+    await tx.put({ id: row.id, expectedRevision: row.revision, value: saved });
     return saved;
   }
   async function mutation(
     context: RequestContext,
-    run: (tx: StorageTransaction) => Promise<Record>,
+    run: (tx: JobWriteTransaction<Record>) => Promise<Record>,
   ) {
-    const record = await deps.storage.transaction(context, run);
+    const record = await jobs.write(context, run);
     remember(context, record);
     return view(record);
   }
@@ -253,9 +256,7 @@ export function createSchedulerService(deps: {
           ? hash([oldHash, null, null, null, 'decision'])
           : undefined;
       // Read old creation identity before resolving today's routing defaults.
-      const previous = await deps.storage.transaction(context, (tx) =>
-        tx.get<Record>(collection, scheduleId),
-      );
+      const previous = await jobs.read(context, (tx) => tx.get(scheduleId));
       const replay = (record: Record) => {
         const decisionReplay =
           legacyDecisionHash !== undefined &&
@@ -278,7 +279,7 @@ export function createSchedulerService(deps: {
       if (fields.target && fields.target.type !== 'decision')
         await deps.validateTarget?.(context, fields.target);
       return mutation(context, async (tx) => {
-        const raced = await tx.get<Record>(collection, scheduleId);
+        const raced = await tx.get(scheduleId);
         if (raced) return replay(raced.value);
         const timestamp = now();
         const nextFireAt = nextFire(fields, timestamp, scheduleId);
@@ -299,16 +300,15 @@ export function createSchedulerService(deps: {
           createdAt: new Date(timestamp).toISOString(),
           updatedAt: new Date(timestamp).toISOString(),
         };
-        await tx.put(collection, { id: scheduleId, expectedRevision: null, value: schedule });
+        await tx.put({ id: scheduleId, expectedRevision: null, value: schedule });
         return schedule;
       });
     },
-    get: (context, id) =>
-      deps.storage.transaction(context, async (tx) => view((await owned(tx, context, id)).value)),
+    get: (context, id) => jobs.read(context, async (tx) => view((await owned(tx, id)).value)),
     findByOperationId(context, operationId) {
-      return deps.storage.transaction(context, async (tx) => {
+      return jobs.read(context, async (tx) => {
         try {
-          return view((await owned(tx, context, hash([context.principalId, operationId]))).value);
+          return view((await owned(tx, hash([context.principalId, operationId]))).value);
         } catch (error) {
           if (error instanceof ApplicationError && error.code === 'not_found') return undefined;
           throw error;
@@ -318,11 +318,8 @@ export function createSchedulerService(deps: {
     list(context, query) {
       if (!Number.isInteger(query.limit) || query.limit < 1 || query.limit > 100)
         return Promise.reject(new ApplicationError('invalid_request', 'Invalid page size'));
-      return deps.storage.transaction(context, async (tx) => {
-        const page = await tx.listSchedules<Record>({
-          ...query,
-          ownerPrincipalId: context.principalId,
-        });
+      return jobs.read(context, async (tx) => {
+        const page = await tx.list(query);
         return { ...page, items: page.items.map((row) => view(row.value)) };
       });
     },
@@ -331,15 +328,15 @@ export function createSchedulerService(deps: {
         patch.target === null
           ? await sourceTarget(
               context,
-              await deps.storage.transaction(context, async (tx) => {
-                const row = await owned(tx, context, id);
+              await jobs.read(context, async (tx) => {
+                const row = await owned(tx, id);
                 expect(row, version);
                 return row.value.source;
               }),
             )
           : undefined;
       return mutation(context, async (tx) => {
-        const row = await owned(tx, context, id);
+        const row = await owned(tx, id);
         expect(row, version);
         if (row.value.state === 'cancelled' || row.value.state === 'completed')
           throw new ApplicationError('conflict', 'Finished schedules cannot be edited');
@@ -371,7 +368,7 @@ export function createSchedulerService(deps: {
     },
     cancel(context, id, version) {
       return mutation(context, async (tx) => {
-        const row = await owned(tx, context, id);
+        const row = await owned(tx, id);
         expect(row, version);
         if (row.value.state === 'completed' || row.value.state === 'cancelled') return row.value;
         return save(tx, row, { ...row.value, state: 'cancelled', nextFireAt: null });
@@ -379,7 +376,7 @@ export function createSchedulerService(deps: {
     },
     async delete(context, id, version) {
       await mutation(context, async (tx) => {
-        const row = await owned(tx, context, id);
+        const row = await owned(tx, id);
         expect(row, version);
         return save(tx, row, { ...row.value, deleted: true, state: 'cancelled', nextFireAt: null });
       });
@@ -396,8 +393,8 @@ export function createSchedulerService(deps: {
     fired: boolean,
     cancelled = false,
   ) {
-    const record = await deps.storage.transaction(context, async (tx) => {
-      const row = await tx.get<Record>(collection, id);
+    const record = await jobs.write(context, async (tx) => {
+      const row = await tx.get(id);
       if (
         !row?.value.pending ||
         row.value.pending.delivery.requestId !== pending.delivery.requestId
@@ -415,7 +412,7 @@ export function createSchedulerService(deps: {
       }
       if (fired) value.lastFiredAt = pending.delivery.plannedAt;
       value.updatedAt = new Date(now()).toISOString();
-      await tx.put(collection, { id, expectedRevision: row.revision, value });
+      await tx.put({ id, expectedRevision: row.revision, value });
       return value;
     });
     if (record) remember(context, record);
@@ -424,8 +421,8 @@ export function createSchedulerService(deps: {
     const failureKey = JSON.stringify([clockScope(context), id]);
     let missingCapability = false;
     try {
-      const row = await deps.storage.transaction(context, (tx) => tx.get<Record>(collection, id));
-      if (!row || row.value.ownerPrincipalId !== context.principalId) return;
+      const row = await jobs.read(context, (tx) => tx.get(id));
+      if (!row) return;
       let pending = row.value.pending;
       if (!pending) {
         const plan = row.value;
@@ -504,13 +501,13 @@ export function createSchedulerService(deps: {
           retryAt: now(),
         };
         const reserved = pending;
-        const current = await deps.storage.transaction(context, async (tx) => {
-          const current = await tx.get<Record>(collection, id);
+        const current = await jobs.write(context, async (tx) => {
+          const current = await tx.get(id);
           if (!current || current.revision !== row.revision)
             return { row: current, reserved: false };
           const value = { ...current.value, nextFireAt: plannedAt, pending: reserved };
           clearBackgroundPause(value);
-          const saved = await tx.put(collection, { id, expectedRevision: current.revision, value });
+          const saved = await tx.put({ id, expectedRevision: current.revision, value });
           return { row: saved, reserved: true };
         });
         if (!current.reserved) {
@@ -546,8 +543,8 @@ export function createSchedulerService(deps: {
         }
       }
       if (pause) {
-        const blocked = await deps.storage.transaction(context, async (tx) => {
-          const current = await tx.get<Record>(collection, id);
+        const blocked = await jobs.write(context, async (tx) => {
+          const current = await tx.get(id);
           const delivery = current?.value.pending;
           if (
             !current ||
@@ -565,7 +562,7 @@ export function createSchedulerService(deps: {
           if (changed) value.backgroundPause = pause;
           if (pause.reason === 'background_budget_exhausted') value.pauseReason = pause.reason;
           else delete value.pauseReason;
-          await tx.put(collection, { id, expectedRevision: current.revision, value });
+          await tx.put({ id, expectedRevision: current.revision, value });
           return { record: value, changed, previousReason };
         });
         if (blocked) {
@@ -582,8 +579,8 @@ export function createSchedulerService(deps: {
         }
         return;
       }
-      const claimed = await deps.storage.transaction(context, async (tx) => {
-        const current = await tx.get<Record>(collection, id);
+      const claimed = await jobs.write(context, async (tx) => {
+        const current = await tx.get(id);
         const delivery = current?.value.pending;
         if (!current || !delivery || delivery.delivery.requestId !== identity) return null;
         const value = {
@@ -591,7 +588,7 @@ export function createSchedulerService(deps: {
           pending: { ...delivery, attempted: true, parked: false },
         };
         clearBackgroundPause(value);
-        await tx.put(collection, { id, expectedRevision: current.revision, value });
+        await tx.put({ id, expectedRevision: current.revision, value });
         return {
           pending: value.pending,
           previousReason: current.value.backgroundPause?.reason ?? current.value.pauseReason,
@@ -624,8 +621,8 @@ export function createSchedulerService(deps: {
           },
         });
       if (result === 'deferred') {
-        const record = await deps.storage.transaction(context, async (tx) => {
-          const current = await tx.get<Record>(collection, id);
+        const record = await jobs.write(context, async (tx) => {
+          const current = await tx.get(id);
           if (!current?.value.pending || current.value.pending.delivery.requestId !== identity)
             return;
           const value: Record = {
@@ -643,7 +640,7 @@ export function createSchedulerService(deps: {
               value.version !== pending!.delivery.scheduleVersion)
           )
             delete value.pending;
-          await tx.put(collection, { id, expectedRevision: current.revision, value });
+          await tx.put({ id, expectedRevision: current.revision, value });
           return value;
         });
         if (record) {
@@ -663,8 +660,8 @@ export function createSchedulerService(deps: {
       failures.set(failureKey, attempts);
       const at = now() + Math.min(60_000, 1000 * 2 ** Math.min(attempts - 1, 6));
       try {
-        const record = await deps.storage.transaction(context, async (tx) => {
-          const current = await tx.get<Record>(collection, id);
+        const record = await jobs.write(context, async (tx) => {
+          const current = await tx.get(id);
           if (!current?.value.pending) return;
           const value = {
             ...current.value,
@@ -676,7 +673,7 @@ export function createSchedulerService(deps: {
               uncertain: current.value.pending.uncertain || current.value.pending.attempted,
             },
           };
-          await tx.put(collection, { id, expectedRevision: current.revision, value });
+          await tx.put({ id, expectedRevision: current.revision, value });
           return value;
         });
         if (record) remember(context, record);

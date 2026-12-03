@@ -23,6 +23,10 @@
     "./identity-storage": {
       "types": "./dist/identity-storage.d.ts",
       "import": "./dist/identity-storage.js"
+    },
+    "./ingestion-storage": {
+      "types": "./dist/ingestion-storage.d.ts",
+      "import": "./dist/ingestion-storage.js"
     }
   },
   "files": [

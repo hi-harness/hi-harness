@@ -4,17 +4,13 @@ import {
   type EventRecord,
   type RequestContext,
 } from '@hh/contracts';
-import type { EventDeliveryMetadata, StorageTransaction } from '@hh/storage';
+import type { EventDeliveryMetadata } from '@hh/storage';
+import type { EventStore, EventWriteTransaction } from '@hh/storage/ingestion-storage';
 import type { EventDependencies } from './ports.js';
 import { flushInboxes } from './inbox.js';
-import {
-  assertCurrentDelivery,
-  assertCurrentEvent,
-  scopeKey,
-  type DeliveryEntry,
-} from './records.js';
+import { assertCurrentDelivery, assertCurrentEvent, scopeKey } from './records.js';
 
-export async function requeuePendingDeliveries(tx: StorageTransaction) {
+export async function requeuePendingDeliveries(tx: EventWriteTransaction) {
   let cursor: string | undefined;
   do {
     const page = await tx.eventDeliveryPage({
@@ -23,11 +19,11 @@ export async function requeuePendingDeliveries(tx: StorageTransaction) {
       ...(cursor ? { cursor } : {}),
     });
     for (const metadata of page.items) {
-      const row = await tx.get<DeliveryEntry>('event_delivery_queue', metadata.id);
+      const row = await tx.deliveryQueue.get(metadata.id);
       if (!row) continue;
       assertCurrentDelivery(row.value);
       if (row.value.state === 'pending')
-        await tx.put<DeliveryEntry>('event_delivery_queue', {
+        await tx.deliveryQueue.put({
           id: row.id,
           expectedRevision: row.revision,
           value: { ...row.value, state: 'queued' },
@@ -38,7 +34,7 @@ export async function requeuePendingDeliveries(tx: StorageTransaction) {
 }
 
 /** Frozen retries, bounded metadata reads and two concurrent handoffs per account across Agents. */
-export function createEventDelivery(deps: EventDependencies) {
+export function createEventDelivery(deps: EventDependencies, store: EventStore) {
   const running = new Map<string, Promise<void>>();
   const accounts = new Map<string, number>();
   const inboxCursors = new Map<string, string>();
@@ -46,7 +42,7 @@ export function createEventDelivery(deps: EventDependencies) {
   async function flush(context: RequestContext) {
     const scope = scopeKey(context);
     try {
-      const cursor = await flushInboxes(deps, context, inboxCursors.get(scope));
+      const cursor = await flushInboxes(deps, store, context, inboxCursors.get(scope));
       if (cursor) inboxCursors.set(scope, cursor);
       else inboxCursors.delete(scope);
     } catch (error) {
@@ -60,7 +56,7 @@ export function createEventDelivery(deps: EventDependencies) {
       await flush(context);
       let cursor: string | undefined;
       do {
-        const page = await deps.storage.transaction(context, (tx) =>
+        const page = await store.read(context, (tx) =>
           tx.eventDeliveryPage({ limit: 10, eventId, ...(cursor ? { cursor } : {}) }),
         );
         for (const row of page.items) await send(context, row, true);
@@ -73,7 +69,7 @@ export function createEventDelivery(deps: EventDependencies) {
       await flush(context);
       const scope = scopeKey(context);
       const cursor = queueCursors.get(scope);
-      const page = await deps.storage.transaction(context, (tx) =>
+      const page = await store.read(context, (tx) =>
         tx.eventDeliveryPage({ limit: 10, state: 'queued', ...(cursor ? { cursor } : {}) }),
       );
       if (page.nextCursor) queueCursors.set(scope, page.nextCursor);
@@ -86,10 +82,7 @@ export function createEventDelivery(deps: EventDependencies) {
     },
   };
   async function getEvent(context: RequestContext, eventId: string) {
-    const record = await deps.storage.transaction(
-      context,
-      async (tx) => (await tx.get<EventRecord>('events', eventId))?.value,
-    );
+    const record = await store.read(context, async (tx) => (await tx.events.get(eventId))?.value);
     if (!record) throw new Error('event_not_found');
     assertCurrentEvent(record);
     return record;
@@ -129,9 +122,7 @@ export function createEventDelivery(deps: EventDependencies) {
     // A known durable receipt remains retrievable even after the budget is exhausted.
     if (admission !== 'accepted' && backgroundPauseFor(await deps.canStartBackground?.(context)))
       return;
-    const row = await deps.storage.transaction(context, (tx) =>
-      tx.get<DeliveryEntry>('event_delivery_queue', metadata.id),
-    );
+    const row = await store.read(context, (tx) => tx.deliveryQueue.get(metadata.id));
     if (!row) return;
     assertCurrentDelivery(row.value);
     if (!explicit && row.value.state !== 'queued') return;
@@ -145,18 +136,18 @@ export function createEventDelivery(deps: EventDependencies) {
     } catch {
       outcome = { status: 'pending', reason: 'receipt_unconfirmed' };
     }
-    await deps.storage.transaction(context, async (tx) => {
-      const current = await tx.get<DeliveryEntry>('event_delivery_queue', metadata.id);
+    await store.write(context, async (tx) => {
+      const current = await tx.deliveryQueue.get(metadata.id);
       if (!current) return;
-      if (outcome.status === 'accepted') await tx.delete('event_delivery_queue', metadata.id);
+      if (outcome.status === 'accepted') await tx.deliveryQueue.delete(metadata.id);
       else
-        await tx.put<DeliveryEntry>('event_delivery_queue', {
+        await tx.deliveryQueue.put({
           id: metadata.id,
           expectedRevision: current.revision,
           value: { ...current.value, state: 'pending' },
         });
       for (const eventId of row.value.eventIds) {
-        const event = await tx.get<EventRecord>('events', eventId);
+        const event = await tx.events.get(eventId);
         if (!event) throw new Error('event_not_found');
         const outstanding = await tx.eventOutstanding(eventId);
         const delivery: NonNullable<EventRecord['delivery']> =
@@ -165,7 +156,7 @@ export function createEventDelivery(deps: EventDependencies) {
             : outstanding === 'queued'
               ? { status: 'queued' }
               : outcome;
-        await tx.put<EventRecord>('events', {
+        await tx.events.put({
           id: eventId,
           expectedRevision: event.revision,
           value: { ...event.value, delivery },

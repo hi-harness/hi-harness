@@ -26,6 +26,8 @@ The counters belong to this plugin instance. A changed counter is fine. For a fi
 
 A channel plugin has a different boundary. It converts an upstream item into an `Event`, then uses the supplied channel context to publish it and save a checkpoint. Use a stable `request_id` for the same source item. An event receipt contains `eventId` and a status of `persisted` or `duplicate`. Advance the source checkpoint after durable acknowledgement. Preserve the source position if the result is unknown.
 
+When the host supplies `loadCheckpointVersion`, pass the returned revision and the next checkpoint as the second argument to `publishBatch`. Use `null` for a missing checkpoint. The host commits events and the checkpoint together. Give the frozen batch a stable `batchId` and reuse the same events, checkpoint, and revision if acknowledgement is uncertain. A different batch using an older checkpoint revision reports a conflict. The original publish and checkpoint methods remain available for older hosts.
+
 The Composio channel installs its CLI on first connection. It supports Windows x64, macOS arm64 and x64, and Linux arm64 and x64.
 
 | Reference module                            | What to inspect                                                 |

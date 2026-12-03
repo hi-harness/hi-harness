@@ -16,20 +16,23 @@ import { withDispatchMaterial } from './dispatch-material.js';
 import { requeuePendingDeliveries } from './delivery.js';
 import { compileEventDispatch } from '@hh/context';
 import type { StorageTransaction } from '@hh/storage';
+import type { EventStore, EventWriteTransaction } from '@hh/storage/ingestion-storage';
 import type { EventBatch } from './api.js';
 import type { EventDependencies } from './ports.js';
-import { lastAdvancement, listRecords, targetKey, type IngressEntry } from './records.js';
+import { lastAdvancement, eventQueueRecords, targetKey } from './records.js';
 
 const leaseMs = 10 * 60_000;
 const invalid = (message: string) => new ApplicationError('invalid_request', message);
 
 export async function processDispatch(
   deps: EventDependencies,
+  store: EventStore,
   context: RequestContext,
   settings: EventProcessingSettings,
   shutdown: AbortSignal,
   apply: (
-    tx: StorageTransaction,
+    tx: EventWriteTransaction,
+    shared: StorageTransaction,
     record: EventRecord,
     batchId: string,
     result: DecidedEventsBatch,
@@ -52,9 +55,9 @@ export async function processDispatch(
     return policy.mode === 'main' && policy.revision === settings.revision;
   };
   const signal = AbortSignal.any([shutdown, AbortSignal.timeout(leaseMs)]);
-  const claimed = await deps.storage.transaction(context, async (tx) => {
-    if (!(await current(tx))) return [];
-    const queue = await listRecords<IngressEntry>(tx, 'event_queue');
+  const claimed = await store.write(context, async (tx, shared) => {
+    if (!(await current(shared))) return [];
+    const queue = await eventQueueRecords(tx);
     const now = Date.now();
     if (
       queue.some(
@@ -65,22 +68,22 @@ export async function processDispatch(
       return [];
     const records = [];
     for (const row of queue) {
-      const event = await tx.get<EventRecord>('events', row.id);
+      const event = await tx.events.get(row.id);
       if (!event) throw new Error('event_not_found');
       if (
         Date.parse(event.value.received.event.timestamp) <
         now - (settings.intervalMinutes + 10) * 60_000
       ) {
-        await tx.put('events', {
+        await tx.events.put({
           id: row.id,
           expectedRevision: event.revision,
           value: { ...event.value, expiredAt: new Date(now).toISOString() },
         });
-        await tx.delete('event_queue', row.id);
+        await tx.queue.delete(row.id);
         continue;
       }
       if (row.value.memoryOnly) continue;
-      await tx.put('event_queue', {
+      await tx.queue.put({
         id: row.id,
         expectedRevision: row.revision,
         value: {
@@ -142,15 +145,15 @@ export async function processDispatch(
     };
     const submit = async (value: import('@hh/contracts').EventDispatch) => {
       const dispatch = EventDispatchSchema.parse(value);
-      await deps.storage.transaction(context, async (tx) => {
-        const previous = (await tx.get<EventBatch>('event_batches', attemptId))?.value.dispatch;
+      await store.write(context, async (tx, shared) => {
+        const previous = (await tx.batches.get(attemptId))?.value.dispatch;
         if (previous) {
           if (!isDeepStrictEqual(previous, dispatch))
             throw new ApplicationError('conflict', 'Different routes already committed');
           return;
         }
         signal.throwIfAborted();
-        if (!(await current(tx)))
+        if (!(await current(shared)))
           throw new ApplicationError('conflict', 'Event processing mode changed');
         const none = new Set(dispatch.noAction);
         if (none.size !== dispatch.noAction.length || [...none].some((id) => !candidates.has(id)))
@@ -170,7 +173,7 @@ export async function processDispatch(
         for (const { record } of claimed) {
           const targets = candidates.get(record.eventId);
           if (!targets) continue;
-          const row = await tx.get<IngressEntry>('event_queue', record.eventId);
+          const row = await tx.queue.get(record.eventId);
           if (row?.value.claim?.id !== attemptId || row.value.claim.expiresAt <= Date.now())
             throw new ApplicationError('conflict', 'Event claim expired');
           const routes = groups.get(record.eventId);
@@ -185,6 +188,7 @@ export async function processDispatch(
           const local = { batch_id: attemptId, events };
           await apply(
             tx,
+            shared,
             record,
             attemptId,
             local,
@@ -195,7 +199,7 @@ export async function processDispatch(
           );
           result.events.push(...events);
         }
-        await tx.put<EventBatch>('event_batches', {
+        await tx.batches.put({
           id: attemptId,
           expectedRevision: null,
           value: { input, result, dispatch, evaluatedAt: new Date().toISOString() },
@@ -206,8 +210,8 @@ export async function processDispatch(
     await withDispatchMaterial(materials, signal, async (path, readMaterial) => {
       const instruction = await compileEventDispatch(input, path, materials.length);
       evidence = { input, result: null, evaluatedAt: new Date().toISOString() };
-      await deps.storage.transaction(context, async (tx) => {
-        await tx.put('event_requests', {
+      await store.write(context, async (tx) => {
+        await tx.requests.put({
           id: attemptId,
           expectedRevision: null,
           value: { body: instruction },
@@ -220,19 +224,19 @@ export async function processDispatch(
     if (!committed) {
       if (evidence && !shutdown.aborted) {
         const failed = evidence;
-        await deps.storage.transaction(context, async (tx) => {
-          if (!(await current(tx))) return;
+        await store.write(context, async (tx, shared) => {
+          if (!(await current(shared))) return;
           const records = [];
           for (const { record } of claimed) {
-            const row = await tx.get<IngressEntry>('event_queue', record.eventId);
+            const row = await tx.queue.get(record.eventId);
             if (row?.value.claim?.id === attemptId) records.push(record);
           }
           if (!records.length) return;
-          await tx.put('event_batches', { id: attemptId, expectedRevision: null, value: failed });
+          await tx.batches.put({ id: attemptId, expectedRevision: null, value: failed });
           for (const record of records) {
-            const original = await tx.get<EventRecord>('events', record.eventId);
+            const original = await tx.events.get(record.eventId);
             if (!original) throw new Error('event_not_found');
-            await tx.put<EventRecord>('events', {
+            await tx.events.put({
               id: record.eventId,
               expectedRevision: original.revision,
               value: {
@@ -251,12 +255,12 @@ export async function processDispatch(
       throw error;
     }
   } finally {
-    await deps.storage.transaction(context, async (tx) => {
+    await store.write(context, async (tx) => {
       for (const { record } of claimed) {
-        const row = await tx.get<IngressEntry>('event_queue', record.eventId);
+        const row = await tx.queue.get(record.eventId);
         if (row?.value.claim?.id !== attemptId) continue;
         const { claim: _claim, ...value } = row.value;
-        await tx.put('event_queue', { id: row.id, expectedRevision: row.revision, value });
+        await tx.queue.put({ id: row.id, expectedRevision: row.revision, value });
       }
     });
   }

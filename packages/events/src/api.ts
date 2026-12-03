@@ -7,36 +7,15 @@ import type {
   EventSearchQuery,
   DecisionEvaluation,
   EventRecord,
-  DecisionInput,
-  DecidedEventsBatch,
   EventTarget,
   BatchReceipt,
   DecisionRequest,
   DecisionRequestRecorder,
 } from '@hh/contracts';
 
-/** Immutable evidence for one evaluation, retained after downstream receipt. */
-export interface EventBatch {
-  dispatch?: import('@hh/contracts').EventDispatch;
-  /** Absent in older evidence; original event timestamps remain available. */
-  evaluatedAt?: string;
-  /** null only for legacy decided batches whose original snapshot was never stored. */
-  input: DecisionInput | null;
-  /** null when the evaluation failed without publishing a decision. */
-  result: DecidedEventsBatch | null;
-}
+import type { EventBatch, EventDelivery, ReceiveCheckpoint } from '@hh/storage/ingestion-storage';
 
-/** One target's durable handoff. Retries preserve every field, including summary and IDs. */
-export interface EventDelivery {
-  /** Time the handoff was frozen; absent on older deliveries. */
-  createdAt?: string;
-  deliveryId: string;
-  parentBatchId: string;
-  dispatchBatchId?: string;
-  target: EventTarget;
-  summary: string;
-  batch: DecidedEventsBatch;
-}
+export type { EventBatch, EventDelivery } from '@hh/storage/ingestion-storage';
 
 export interface EventDeliveryReceiver {
   /** Acknowledge durable acceptance, not execution; deduplicate by deliveryId. */
@@ -56,7 +35,11 @@ export interface EventService {
   search(context: RequestContext, query: EventSearchQuery): Promise<Page<EventRecord>>;
   ingest(context: RequestContext, event: Event): Promise<EventReceipt>;
   /** Atomically publish source events without combining their Decision evaluations. */
-  ingestBatch(context: RequestContext, events: readonly Event[]): Promise<readonly EventReceipt[]>;
+  ingestBatch(
+    context: RequestContext,
+    events: readonly Event[],
+    checkpoint?: ReceiveCheckpoint,
+  ): Promise<readonly EventReceipt[]>;
   /** Exact persisted-ingress lookup; does not evaluate or deliver the event. */
   hasRequest(context: RequestContext, requestId: string): Promise<boolean>;
   get(context: RequestContext, eventId: string): Promise<EventRecord | null>;

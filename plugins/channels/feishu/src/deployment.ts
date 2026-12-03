@@ -1,4 +1,5 @@
 import { singleApplication } from '@hh/plugin-sdk';
+import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { z } from 'zod';
 import { ChannelError, type Event, type JsonValue, type PluginManifest } from '@hh/contracts';
@@ -112,12 +113,49 @@ export const channelPlugin: ChannelPluginFactory = {
                 watch = createDocWatch(host, connectionId, identity);
                 priority = createMessagePriority(host, connectionId, identity);
                 for (const { id: groupId } of sources) {
+                  let checkpointRevision: number | null = null;
+                  async function saveBatch(
+                    checkpoint: JsonValue,
+                    signal: AbortSignal,
+                    events: readonly Event[] = [],
+                  ) {
+                    if (!host.loadCheckpointVersion || groupId !== 'im') {
+                      if (events.length) await host.publishBatch(events);
+                      await host.saveCheckpoint(connectionId, checkpoint, groupId, signal);
+                      return;
+                    }
+                    const batchId = events.length
+                      ? createHash('sha256')
+                          .update(
+                            JSON.stringify([
+                              checkpointRevision,
+                              events.map(({ request_id }) => request_id),
+                            ]),
+                          )
+                          .digest('hex')
+                      : undefined;
+                    const receipts = await host.publishBatch(events, {
+                      groupId,
+                      checkpoint,
+                      expectedRevision: checkpointRevision,
+                      ...(batchId ? { batchId } : {}),
+                      signal,
+                    });
+                    checkpointRevision = (checkpointRevision ?? 0) + 1;
+                    return receipts;
+                  }
                   const worker = createChannelWorker({
                     url: new URL('./collection-worker.js', import.meta.url),
                     reportSyncStatus: (status, kind) => host.reportSyncStatus?.(status, kind),
                     async request(op, args, { signal }) {
                       signal.throwIfAborted();
-                      if (op === 'checkpoint') return host.loadCheckpoint(connectionId, groupId);
+                      if (op === 'checkpoint') {
+                        if (groupId !== 'im' || !host.loadCheckpointVersion)
+                          return host.loadCheckpoint(connectionId, groupId);
+                        const state = await host.loadCheckpointVersion(connectionId, groupId);
+                        checkpointRevision = state?.revision ?? null;
+                        return state?.checkpoint ?? null;
+                      }
                       if (op === 'cli') return read(args as string[], signal);
                       if (op === 'priority' && groupId === 'im') return priority.read();
                       if (op === 'watch' && groupId === 'docs') return watch.list();
@@ -128,13 +166,15 @@ export const channelPlugin: ChannelPluginFactory = {
                       signal.throwIfAborted();
                       const entry = value as
                         | { event: Event }
-                        | { events: Event[] }
+                        | { events: Event[]; checkpoint?: JsonValue }
                         | { checkpoint: JsonValue }
                         | { noticeId: string };
                       if ('event' in entry) return host.publish(entry.event);
-                      if ('events' in entry) return host.publishBatch(entry.events);
-                      if ('checkpoint' in entry)
-                        return host.saveCheckpoint(connectionId, entry.checkpoint, groupId, signal);
+                      if ('events' in entry)
+                        return entry.checkpoint === undefined
+                          ? host.publishBatch(entry.events)
+                          : saveBatch(entry.checkpoint, signal, entry.events);
+                      if ('checkpoint' in entry) return saveBatch(entry.checkpoint, signal);
                       if ('noticeId' in entry && groupId === 'docs')
                         return notices.ack(entry.noticeId, signal);
                       throw new ChannelError('invalid_input');
