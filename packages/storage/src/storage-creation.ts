@@ -1,0 +1,376 @@
+import { createLogger } from '@hh/observability';
+import type { StorageService } from './api.js';
+import {
+  StorageCheckError,
+  type StorageBackend,
+  type StorageCheckResult,
+  type StorageFormatRegistration,
+  type StorageOpenContext,
+} from './backend.js';
+import type {
+  StorageCreationMutation,
+  StorageInstanceConfiguration,
+  StorageLayout,
+} from './layout.js';
+import {
+  storageMigrationAliases,
+  storageMigrationIdentityMatches,
+  verifyStorageMigration,
+  type StorageMigrationIdentity,
+  type StorageMigrationMethod,
+} from './migration.js';
+import { isStorageOperationName } from './storage-control-state.js';
+
+const log = createLogger('storage-manager');
+const phases = ['copying', 'checking', 'verifying', 'publishing'] as const;
+type CreationPhase = (typeof phases)[number];
+const failures = [
+  'storage_creation_interrupted',
+  'storage_creation_source_changed',
+  'storage_creation_copy_failed',
+  'storage_creation_check_failed',
+  'storage_creation_verify_failed',
+  'storage_managed_format_unavailable',
+  'storage_migration_alias',
+  'storage_migration_identity_changed',
+  'storage_migration_incompatible_format',
+  'storage_migration_schema_mismatch',
+  'storage_migration_foreign_key_mismatch',
+  'storage_migration_target_has_sidecars',
+  'storage_migration_target_mismatch',
+  'storage_check_file_missing',
+  'storage_check_invalid_schema_version',
+  'storage_check_integrity_failed',
+  'storage_check_foreign_key_failed',
+] as const;
+type CreationFailure = (typeof failures)[number];
+const identityLimit = 4096;
+
+interface CreationSettings {
+  readonly operationId: string;
+  readonly expectedRevision: number;
+  readonly sourceId: string;
+  readonly sourceIdentity: StorageMigrationIdentity;
+  readonly target: StorageInstanceConfiguration;
+  readonly method: StorageMigrationMethod;
+  readonly verifyData: boolean;
+  readonly makePrimary: boolean;
+}
+
+export type StorageCreationRecord = CreationSettings &
+  (
+    | { readonly state: 'pending' }
+    | { readonly state: 'completed' }
+    | { readonly state: 'running'; readonly phase: CreationPhase }
+    | { readonly state: 'failed'; readonly phase: CreationPhase; readonly error: CreationFailure }
+  );
+
+function record(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function readStorageCreation(
+  value: unknown,
+  readTarget: (data: unknown) => StorageInstanceConfiguration,
+): StorageCreationRecord {
+  if (
+    !record(value) ||
+    !isStorageOperationName(value.operationId) ||
+    !isStorageOperationName(value.sourceId) ||
+    typeof value.expectedRevision !== 'number' ||
+    !Number.isSafeInteger(value.expectedRevision) ||
+    value.expectedRevision < 1 ||
+    !record(value.sourceIdentity) ||
+    typeof value.sourceIdentity.location !== 'string' ||
+    !value.sourceIdentity.location ||
+    value.sourceIdentity.location.length > identityLimit ||
+    (value.sourceIdentity.fileKey !== undefined &&
+      (typeof value.sourceIdentity.fileKey !== 'string' ||
+        !value.sourceIdentity.fileKey ||
+        value.sourceIdentity.fileKey.length > identityLimit)) ||
+    (value.method !== 'logical' && value.method !== 'physical') ||
+    typeof value.verifyData !== 'boolean' ||
+    typeof value.makePrimary !== 'boolean'
+  )
+    throw new Error('Invalid storage creation');
+  const target = readTarget(value.target);
+  if (target.type !== 'standard' || target.id === value.sourceId)
+    throw new Error('Invalid storage creation destination');
+  const settings: CreationSettings = {
+    operationId: value.operationId,
+    expectedRevision: value.expectedRevision,
+    sourceId: value.sourceId,
+    sourceIdentity: {
+      location: value.sourceIdentity.location,
+      ...(value.sourceIdentity.fileKey ? { fileKey: value.sourceIdentity.fileKey } : {}),
+    },
+    target,
+    method: value.method,
+    verifyData: value.verifyData,
+    makePrimary: value.makePrimary,
+  };
+  if (value.state === 'pending' || value.state === 'completed')
+    return { ...settings, state: value.state };
+  const phase = phases.find((candidate) => candidate === value.phase);
+  if (phase && value.state === 'running') return { ...settings, state: 'running', phase };
+  const error = failures.find((candidate) => candidate === value.error);
+  if (phase && error && value.state === 'failed')
+    return { ...settings, state: 'failed', phase, error };
+  throw new Error('Invalid storage creation state');
+}
+
+export function replaceCreation(
+  layout: StorageLayout,
+  creation: StorageCreationRecord,
+): StorageLayout {
+  return {
+    ...layout,
+    configRevision: layout.configRevision + 1,
+    storageCreations: (layout.storageCreations ?? []).map((current) =>
+      current.operationId === creation.operationId ? creation : current,
+    ),
+  };
+}
+
+function publishCreation(
+  layout: StorageLayout,
+  creation: StorageCreationRecord,
+  identity: StorageMigrationIdentity,
+): StorageLayout {
+  const id = creation.target.id;
+  return {
+    ...replaceCreation(layout, { ...creation, state: 'completed' }),
+    activeStorages: [...layout.activeStorages, creation.target],
+    primaryStorageId: creation.makePrimary ? id : layout.primaryStorageId,
+    managedInstances: {
+      ...layout.managedInstances,
+      [id]: { operationId: creation.operationId, ready: true, identity },
+    },
+    synchronousStorageIds: [...(layout.synchronousStorageIds ?? [creation.sourceId]), id],
+  };
+}
+
+export function storageCreationOutcomes(layout: StorageLayout): readonly StorageLayout[] {
+  const pending = layout.storageCreations?.find(({ state }) => state === 'pending');
+  if (!pending) return [];
+  // Each code unit can be escaped as six JSON bytes. Reserve for the largest valid identity.
+  const padded = '\u0000'.repeat(identityLimit);
+  const largestError = failures.reduce((a, b) => (a.length >= b.length ? a : b));
+  const largestPhase = phases.reduce((a, b) => (a.length >= b.length ? a : b));
+  return [
+    replaceCreation(layout, { ...pending, state: 'running', phase: largestPhase }),
+    replaceCreation(layout, {
+      ...pending,
+      state: 'failed',
+      phase: largestPhase,
+      error: largestError,
+    }),
+    publishCreation(layout, pending, { location: padded, fileKey: padded }),
+  ].map((outcome) => ({ ...outcome, configRevision: Number.MAX_SAFE_INTEGER }));
+}
+
+interface StorageStartupCreation<Service extends StorageService> {
+  readonly layout: StorageLayout;
+  readonly selectedOperation?: string;
+  readonly mutate: StorageCreationMutation;
+  readonly backends: Map<string, StorageBackend<Service>>;
+  readonly format: (
+    target: StorageInstanceConfiguration,
+  ) => StorageFormatRegistration<Service> | undefined;
+  readonly context: Omit<StorageOpenContext, 'instanceId'>;
+  readonly assertCurrent?: () => void;
+}
+
+class StorageCreationExpired extends Error {}
+
+function knownFailure(error: unknown, fallback: CreationFailure): CreationFailure {
+  return (
+    (error instanceof Error && failures.find((reason) => reason === error.message)) || fallback
+  );
+}
+
+function checkMetadata(metadata: Partial<StorageCheckResult>) {
+  return Object.fromEntries(
+    (['schemaVersion', 'rowCount', 'mainBytes', 'walBytes'] as const).flatMap((key) => {
+      const count = metadata[key];
+      return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0
+        ? [[key, count]]
+        : [];
+    }),
+  );
+}
+
+export async function applyStartupCreation<Service extends StorageService>({
+  layout,
+  selectedOperation,
+  mutate,
+  backends,
+  format,
+  context,
+  assertCurrent,
+}: StorageStartupCreation<Service>): Promise<StorageLayout> {
+  const creation = layout.storageCreations?.find(
+    ({ state }) => state === 'pending' || state === 'running',
+  );
+  if (!creation || !context.exclusive) return layout;
+  function change(record: StorageCreationRecord, publishIdentity?: StorageMigrationIdentity) {
+    return mutate(async (current) => {
+      if (!current || current.configRevision !== layout.configRevision)
+        throw new Error('storage_config_revision_conflict');
+      const next = publishIdentity
+        ? publishCreation(current, record, publishIdentity)
+        : replaceCreation(current, record);
+      return {
+        value: next,
+        next,
+        ...(publishIdentity &&
+          assertCurrent && {
+            beforeReplace() {
+              try {
+                assertCurrent();
+              } catch (error) {
+                throw new StorageCreationExpired('storage_creation_interrupted', { cause: error });
+              }
+            },
+          }),
+      };
+    }).then((updated) => (layout = updated));
+  }
+  if (creation.state === 'running')
+    return change({ ...creation, state: 'failed', error: 'storage_creation_interrupted' });
+  if (selectedOperation !== creation.operationId) return layout;
+
+  let phase: CreationPhase = 'copying';
+  let failure: CreationFailure = 'storage_creation_source_changed';
+  const targetId = creation.target.id;
+  const diagnostic = {
+    operationId: creation.operationId,
+    instanceId: targetId,
+    backend: creation.target.format,
+  };
+  const { reportStartupMigration: report } = context;
+  let progress: Promise<void> = Promise.resolve();
+  let reportError: unknown;
+  let lastReport = -Infinity;
+  let targetIdentity: StorageMigrationIdentity;
+  async function fail(error: unknown) {
+    await progress;
+    await backends.get(targetId)?.close();
+    backends.delete(targetId);
+    const reason = knownFailure(error, failure);
+    log.warn('storage.creation_failed', { ...diagnostic, phase, reason });
+    return change({ ...creation!, state: 'failed', phase, error: reason });
+  }
+  async function measure<Result>(
+    event: string,
+    operation: () => Promise<Result>,
+    metadata?: (result: Result) => Record<string, unknown>,
+  ): Promise<Result> {
+    const started = performance.now();
+    const elapsed = () => Math.round(performance.now() - started);
+    try {
+      const result = await operation();
+      log.info(event, { ...diagnostic, status: 'ok', elapsedMs: elapsed(), ...metadata?.(result) });
+      return result;
+    } catch (error) {
+      log.warn(event, {
+        ...diagnostic,
+        status: 'failed',
+        elapsedMs: elapsed(),
+        reason: knownFailure(error, failure),
+        ...(error instanceof StorageCheckError ? checkMetadata(error.metadata) : {}),
+      });
+      throw error;
+    }
+  }
+  await change({ ...creation, state: 'running', phase });
+  try {
+    const source = backends.get(creation.sourceId)?.migration;
+    const sourceFormat = layout.activeStorages.find(({ id }) => id === creation.sourceId);
+    if (
+      !sourceFormat ||
+      !source ||
+      layout.primaryStorageId !== creation.sourceId ||
+      !storageMigrationIdentityMatches(creation.sourceIdentity, await source.identify()) ||
+      (creation.makePrimary && layout.replication)
+    )
+      throw new Error('storage_creation_source_changed');
+    failure = 'storage_creation_copy_failed';
+    const registration = format(creation.target);
+    if (
+      !registration?.provisionManagedCopy ||
+      !registration.canCopyManagedFrom?.(sourceFormat, creation.method)
+    )
+      throw new Error('storage_managed_format_unavailable');
+    await report?.({ phase: 'copy' });
+    const provision = registration.provisionManagedCopy.bind(registration);
+    const target = await measure('storage.creation_copied', () =>
+      provision(
+        creation.target.config,
+        { ...context, instanceId: targetId, managedOperationId: creation.operationId },
+        source,
+        {
+          method: creation.method,
+          ...(report && {
+            onProgress(update) {
+              const now = performance.now();
+              if (now - lastReport < 250 || reportError) return;
+              lastReport = now;
+              progress = progress
+                .then(() => report({ phase: 'copy', ...update }))
+                .catch((error: unknown) => {
+                  reportError = error;
+                });
+            },
+          }),
+        },
+      ),
+    );
+    // Make outer startup cleanup responsible for this handle as soon as provisioning returns.
+    backends.set(targetId, target);
+    await progress;
+    if (reportError) throw reportError;
+    failure = 'storage_creation_check_failed';
+    phase = 'checking';
+    await change({ ...creation, state: 'running', phase });
+    await report?.({ phase: 'check' });
+    if (!target.migration || !target.check) throw new Error('storage_creation_check_unavailable');
+    targetIdentity = await target.migration.identify();
+    for (const [id, backend] of backends) {
+      if (
+        id !== targetId &&
+        backend.migration &&
+        storageMigrationAliases(targetIdentity, await backend.migration.identify())
+      )
+        throw new Error('storage_migration_alias');
+    }
+    await measure('storage.creation_checked', target.check.bind(target), checkMetadata);
+    if (creation.verifyData) {
+      phase = 'verifying';
+      failure = 'storage_creation_verify_failed';
+      await change({ ...creation, state: 'running', phase });
+      await report?.({ phase: 'verify' });
+      const migration = target.migration;
+      await measure('storage.creation_verified', () => verifyStorageMigration(source, migration));
+    } else {
+      log.info('storage.creation_verified', { ...diagnostic, status: 'skipped' });
+    }
+    if (
+      !storageMigrationIdentityMatches(creation.sourceIdentity, await source.identify()) ||
+      !storageMigrationIdentityMatches(targetIdentity, await target.migration.identify())
+    )
+      throw new Error('storage_migration_identity_changed');
+  } catch (error) {
+    return fail(error);
+  }
+  await change({ ...creation, state: 'running', phase: 'publishing' });
+  // A layout commit may have reached disk even when sealing its recovery receipt fails.
+  // Fail startup in that case so the next process uses the actual published route.
+  try {
+    return await change({ ...creation, state: 'completed' }, targetIdentity);
+  } catch (error) {
+    if (!(error instanceof StorageCreationExpired)) throw error;
+    phase = 'publishing';
+    return fail(error);
+  }
+}

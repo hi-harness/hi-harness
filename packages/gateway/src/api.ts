@@ -70,6 +70,7 @@ export interface ExternalAccountLogin {
 export interface GatewayHandle {
   url: string;
   nativeUrl: string;
+  beginDrain(): void;
   close(): Promise<void>;
 }
 

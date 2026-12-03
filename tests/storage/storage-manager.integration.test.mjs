@@ -5,6 +5,7 @@ import { link, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'nod
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
+import { MissingStorageDataError } from '../../packages/storage/dist/backend.js';
 import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
@@ -24,6 +25,235 @@ const format = {
 const first = 'standard-test-1-001';
 const second = 'standard-test-1-002';
 const fingerprint = { schemaVersion: 1, datasets: [], sha256: 'a'.repeat(64) };
+
+async function controlledCreation(t, { failFirstCheck = false } = {}) {
+  const dataRoot = await testDirectory('storage-controlled-create-');
+  const registry = new StorageRegistry();
+  const copies = [];
+  const filePaths = new Set();
+  let checked = 0;
+  let inspected = 0;
+  const openBackend = ({ path }, { instanceId }) => {
+    filePaths.add(path);
+    return {
+      storage: { transaction: async (_context, operation) => operation(instanceId) },
+      migration: {
+        async identify() {
+          return { location: path };
+        },
+        async inspect() {
+          inspected++;
+          return fingerprint;
+        },
+      },
+      async check() {
+        checked++;
+        if (failFirstCheck && checked === 1) throw new Error('Private path from the backend');
+        return { schemaVersion: 1, rowCount: 10, mainBytes: 4096, walBytes: 0 };
+      },
+      async close() {},
+    };
+  };
+  registry.registerFormat({
+    ...format,
+    managedConfigSchema: format.configSchema,
+    canCopyManagedFrom: (source) => source.format === format.format,
+    async identify({ path }) {
+      if (!filePaths.has(path)) throw new MissingStorageDataError();
+      return { location: path };
+    },
+    async provisionManagedCopy(config, context, source, options) {
+      copies.push([
+        context.managedOperationId,
+        config.path,
+        options.method,
+        (await source.identify()).location,
+      ]);
+      options.onProgress({ completed: 10, total: 10 });
+      return openBackend(config, context);
+    },
+    create: async (...args) => openBackend(...args),
+  });
+  const seen = [];
+  async function open(storageStartupOperationId, assertStartupMigrationCurrent) {
+    const manager = await StorageManager.open({
+      registry,
+      initial: { ...format, config: { path: 'source' } },
+      dataRoot,
+      exclusive: true,
+      supportsStorageStartup: true,
+      storageStartupOperationId,
+      assertStartupMigrationCurrent,
+      async reportStartupMigration(progress) {
+        seen.push(progress);
+      },
+    });
+    t.after(() => manager.close());
+    return manager;
+  }
+  return { open, copies, seen, checked: () => checked, inspected: () => inspected };
+}
+
+const createStorage = {
+  action: 'create',
+  operationId: 'startup-copy',
+  expectedRevision: 1,
+  format: { type: format.type, format: format.format, formatVersion: format.formatVersion },
+  config: { path: 'target' },
+};
+
+test('reserve a standard instance and publish it only after its selected cold migration', async (t) => {
+  const { open, copies, checked, inspected, seen } = await controlledCreation(t);
+  const manager = await open();
+  const create = { ...createStorage, makePrimary: true };
+  const queued = await manager.executeStorageCommand(create);
+  assert.equal(queued.storageStartupOperationId, create.operationId);
+  assert.equal(queued.restartRequired, true);
+  assert.equal(queued.snapshot.formats[0].physicalCopyAvailable, true);
+  assert.deepEqual(queued.snapshot.instances.at(-1).creation, {
+    operationId: create.operationId,
+    state: 'pending',
+  });
+  assert.deepEqual(
+    (await manager.layout.read()).activeStorages.map(({ id }) => id),
+    [first],
+  );
+  await assert.rejects(manager.executeStorageCommand({ ...create, copyMethod: 'physical' }), {
+    code: 'conflict',
+  });
+  await manager.close();
+
+  const ordinary = await open('some-other-operation');
+  assert.equal(ordinary.snapshot().primaryStorageId, first);
+  assert.equal(copies.length, 0);
+  await ordinary.close();
+
+  const migrated = await open(create.operationId);
+  assert.deepEqual(copies, [[create.operationId, 'target', 'logical', 'source']]);
+  assert.equal(checked(), 1);
+  assert.equal(inspected(), 0);
+  assert.deepEqual(seen, [
+    { phase: 'copy' },
+    { phase: 'copy', completed: 10, total: 10 },
+    { phase: 'check' },
+  ]);
+  assert.equal(migrated.snapshot().primaryStorageId, second);
+  assert.deepEqual((await migrated.layout.read()).synchronousStorageIds, [first, second]);
+  assert.equal((await migrated.executeStorageCommand(create)).restartRequired, undefined);
+});
+
+test('offer an identity-preserving retry after the target check fails', async (t) => {
+  const { open, copies, checked, inspected } = await controlledCreation(t, {
+    failFirstCheck: true,
+  });
+  const manager = await open();
+  await manager.executeStorageCommand({
+    ...createStorage,
+    copyMethod: 'physical',
+    verifyData: true,
+  });
+  await manager.close();
+
+  const failed = await open(createStorage.operationId);
+  assert.equal(failed.snapshot().primaryStorageId, first);
+  assert.equal(failed.getBackend(second), undefined);
+  const snapshot = (await failed.executeStorageCommand({ action: 'list' })).snapshot;
+  assert.deepEqual(snapshot.instances.at(-1).creation, {
+    operationId: createStorage.operationId,
+    state: 'failed',
+    phase: 'checking',
+    error: 'storage_creation_check_failed',
+  });
+  const retry = {
+    action: 'retryCreate',
+    operationId: createStorage.operationId,
+    targetId: second,
+    expectedRevision: snapshot.configRevision,
+  };
+  const queued = await failed.executeStorageCommand(retry);
+  assert.equal(queued.storageStartupOperationId, createStorage.operationId);
+  assert.deepEqual(await failed.executeStorageCommand(retry), queued);
+  await failed.close();
+
+  const migrated = await open(createStorage.operationId);
+  assert.ok(migrated.getBackend(second));
+  assert.equal(checked(), 2);
+  assert.equal(inspected(), 2);
+  assert.deepEqual(
+    copies,
+    Array(2).fill([createStorage.operationId, 'target', 'physical', 'source']),
+  );
+});
+
+test('reserve space for creation outcomes before accepting a request or retry', async (t) => {
+  async function fillLayout(manager) {
+    const current = await manager.layout.read();
+    const filler = {
+      id: 'auxiliary-padding-1-001',
+      type: 'auxiliary',
+      format: 'padding',
+      formatVersion: 1,
+      formatComment: 'Unopened filler',
+      config: { padding: 'x'.repeat(1024 * 1024 - 4096) },
+    };
+    return manager.layout.compareAndSwap(current.configRevision, async (layout) => ({
+      ...layout,
+      activeStorages: [...layout.activeStorages, filler],
+    }));
+  }
+  const initial = await controlledCreation(t);
+  const manager = await initial.open();
+  const tight = await fillLayout(manager);
+  await assert.rejects(
+    manager.executeStorageCommand({ ...createStorage, expectedRevision: tight.configRevision }),
+    { code: 'conflict' },
+  );
+  assert.equal((await manager.layout.read()).storageCreations, undefined);
+  await manager.close();
+  const reopened = await initial.open(createStorage.operationId);
+  assert.equal(reopened.snapshot().primaryStorageId, first);
+  assert.deepEqual(initial.copies, []);
+
+  const retryCase = await controlledCreation(t, { failFirstCheck: true });
+  const beforeFailure = await retryCase.open();
+  await beforeFailure.executeStorageCommand(createStorage);
+  await beforeFailure.close();
+  const failed = await retryCase.open(createStorage.operationId);
+  const tightRetry = await fillLayout(failed);
+  await assert.rejects(
+    failed.executeStorageCommand({
+      action: 'retryCreate',
+      operationId: createStorage.operationId,
+      targetId: second,
+      expectedRevision: tightRetry.configRevision,
+    }),
+    { code: 'conflict' },
+  );
+  assert.equal((await failed.layout.read()).storageCreations[0].state, 'failed');
+});
+
+test('an expired startup attempt cannot publish an otherwise healthy copy', async (t) => {
+  const { open, checked } = await controlledCreation(t);
+  const manager = await open();
+  await manager.executeStorageCommand({ ...createStorage, makePrimary: true });
+  await manager.close();
+  let checkedDeadline = false;
+  const failed = await open(createStorage.operationId, () => {
+    checkedDeadline = true;
+    throw new Error('storage_creation_interrupted');
+  });
+  assert.equal(checkedDeadline, true);
+  assert.equal(checked(), 1);
+  assert.equal(failed.snapshot().primaryStorageId, first);
+  assert.equal(failed.getBackend(second), undefined);
+  const { snapshot } = await failed.executeStorageCommand({ action: 'list' });
+  assert.deepEqual(snapshot.instances.at(-1).creation, {
+    operationId: createStorage.operationId,
+    state: 'failed',
+    phase: 'publishing',
+    error: 'storage_creation_interrupted',
+  });
+});
 
 function setup(dataRoot, { onClose, onOpen } = {}) {
   const opened = [];

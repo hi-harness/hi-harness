@@ -108,6 +108,16 @@ async function socket(url, cursor, token = 'alice', mode) {
   return { ws, events, wait: (predicate) => eventually(() => events.find(predicate)) };
 }
 
+test('a controlled storage pause fences new HTTP writes before Gateway shutdown', async (t) => {
+  const f = await fixture(t);
+  const { conversationId } = await f.create();
+  f.gateway.beginDrain();
+  f.conversations.pauseDispatch();
+  assert.equal((await f.send(conversationId, 'must not be accepted')).status, 503);
+  const snapshot = await f.conversations.snapshot(alice);
+  assert.equal(JSON.stringify(snapshot).includes('must not be accepted'), false);
+});
+
 test('HTTP and WS scope isolation, validation and Origin checks', async (t) => {
   const f = await fixture(t);
   const { conversationId } = await f.create();

@@ -2956,6 +2956,9 @@ export function createConversationService(deps: ConversationDependencies): Conve
       tick();
       return false;
     },
+    pauseDispatch() {
+      dispatchPaused = true;
+    },
     async close() {
       stopping = true;
       clearInterval(timer);

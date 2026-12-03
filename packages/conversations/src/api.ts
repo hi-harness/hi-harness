@@ -244,5 +244,6 @@ export interface ConversationService {
   resume(context: RequestContext): Promise<void>;
   /** Pause queue dispatch only if the service is still idle after pending dispatches settle. */
   tryPauseDispatch(isIdle: () => boolean): Promise<boolean>;
+  pauseDispatch(): void;
   close(): Promise<void>;
 }

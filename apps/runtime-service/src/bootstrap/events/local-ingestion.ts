@@ -232,6 +232,7 @@ export async function startConfiguredIngestionService(
       ...(service.storage ? { storage: service.storage } : {}),
       ...(service.localRuntimes ? { localRuntimes: service.localRuntimes } : {}),
       ...(service.tryPauseForRestart ? { tryPauseForRestart: service.tryPauseForRestart } : {}),
+      ...(service.beginStorageRestart ? { beginStorageRestart: service.beginStorageRestart } : {}),
       async stop() {
         try {
           await service.stop();

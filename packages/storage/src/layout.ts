@@ -26,6 +26,11 @@ import {
   type StorageReplicationLayout,
 } from './storage-control-state.js';
 import type { VerifiedStorageEpoch } from './storage-epoch.js';
+import {
+  readStorageCreation,
+  storageCreationOutcomes,
+  type StorageCreationRecord,
+} from './storage-creation.js';
 
 export { storageFormatKey } from './backend.js';
 
@@ -48,6 +53,8 @@ export interface StorageLayout {
   readonly replication?: StorageReplicationLayout;
   readonly retiredStorages?: readonly RetiredStorageRecord[];
   readonly cleanupOperations?: readonly StorageCleanupRecord[];
+  readonly storageCreations?: readonly StorageCreationRecord[];
+  readonly synchronousStorageIds?: readonly string[];
 }
 
 export function nextStorageInstanceId(key: StorageFormatKey, existingIds: Iterable<string>) {
@@ -170,12 +177,46 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
       }))
   )
     throw new Error('Invalid storage cleanup history');
+  if (value.storageCreations !== undefined && !Array.isArray(value.storageCreations))
+    throw new Error('Invalid storage creation history');
+  const storageCreations = value.storageCreations?.map((entry: unknown) =>
+    readStorageCreation(entry, readInstance),
+  );
+  if (
+    storageCreations &&
+    (new Set(storageCreations.map(({ target }) => target.id)).size !== storageCreations.length ||
+      storageCreations.filter(({ state }) => state === 'pending' || state === 'running').length >
+        1 ||
+      storageCreations.some(({ target, sourceId, expectedRevision, state }) => {
+        const published = [...activeStorages, ...(retiredStorages ?? [])].some(
+          ({ id }) => target.id === id,
+        );
+        return (
+          expectedRevision >= configRevision ||
+          (state === 'completed') !== published ||
+          ((state === 'pending' || state === 'running') && sourceId !== primary.id)
+        );
+      }))
+  )
+    throw new Error('Invalid storage creation history');
+  const synchronousStorageIds = value.synchronousStorageIds;
+  if (
+    synchronousStorageIds !== undefined &&
+    (!Array.isArray(synchronousStorageIds) ||
+      !synchronousStorageIds.includes(primary.id) ||
+      new Set(synchronousStorageIds).size !== synchronousStorageIds.length ||
+      synchronousStorageIds.some(
+        (entry) => !activeStorages.some(({ id, type }) => entry === id && type === 'standard'),
+      ))
+  )
+    throw new Error('Invalid synchronous storage destinations');
   const operationIds = [
     ...(publications?.map(({ request }) => request.operationId) ?? []),
     ...(pendingPublication ? [pendingPublication.operationId] : []),
     ...(storageCommands?.map(({ operationId }) => operationId) ?? []),
     ...(retiredStorages?.map(({ operationId }) => operationId) ?? []),
     ...(cleanupOperations?.map(({ operationId }) => operationId) ?? []),
+    ...(storageCreations?.map(({ operationId }) => operationId) ?? []),
   ];
   if (new Set(operationIds).size !== operationIds.length)
     throw new Error('storage_control_operation_conflict');
@@ -196,12 +237,15 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     ...(replication ? { replication } : {}),
     ...(retiredStorages ? { retiredStorages } : {}),
     ...(cleanupOperations ? { cleanupOperations } : {}),
+    ...(storageCreations ? { storageCreations } : {}),
+    ...(synchronousStorageIds ? { synchronousStorageIds } : {}),
   };
 }
 
 interface StorageLayoutUpdate<Result> {
   readonly value: Result;
   readonly next?: StorageLayout;
+  readonly beforeReplace?: () => void;
 }
 
 export type StoragePublicationQueue = <Result>(
@@ -210,6 +254,7 @@ export type StoragePublicationQueue = <Result>(
 
 export type StorageRetirementMutation = StoragePublicationQueue;
 export type StorageCleanupMutation = StoragePublicationQueue;
+export type StorageCreationMutation = StoragePublicationQueue;
 
 export type StoragePublicationCompletion = (
   current: StorageLayout,
@@ -328,7 +373,14 @@ export class StorageLayoutStore {
   }
 }
 
-type LayoutMutation = 'initialize' | 'configuration' | 'queue' | 'complete' | 'retire' | 'cleanup';
+type LayoutMutation =
+  | 'initialize'
+  | 'configuration'
+  | 'queue'
+  | 'complete'
+  | 'retire'
+  | 'cleanup'
+  | 'creation';
 
 async function transactLayout<Result>(
   paths: StorageLayoutPaths,
@@ -337,60 +389,86 @@ async function transactLayout<Result>(
 ): Promise<Result> {
   let outcome: StorageLayoutUpdate<Result> | undefined;
   let replacement: { layout: StorageLayout; bytes: Buffer } | undefined;
-  await updatePrivateBytesFile(paths.layout, maxLayoutBytes, async (content) => {
-    const current = parseLayout(content?.bytes);
-    outcome = await update(structuredClone(current));
-    if (outcome.next === undefined) return undefined;
-    if (!current && mutation !== 'initialize') throw new Error('storage_layout_missing');
-    const supplied = encodeLayout(outcome.next);
-    if (supplied.byteLength > maxLayoutBytes) throw new Error('Invalid storage layout size');
-    const next = parseLayout(supplied)!;
-    if (next.configRevision !== (current?.configRevision ?? 0) + 1)
-      throw new Error('Storage layout revision must advance by one');
-    if (current && mutation !== 'complete' && next.primaryStorageId !== current.primaryStorageId)
-      throw new Error('storage_primary_change_requires_publication');
-    if (
-      current &&
-      mutation !== 'retire' &&
-      (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) ||
-        current.activeStorages.some(
-          ({ id }) => !next.activeStorages.some((candidate) => candidate.id === id),
-        ))
-    )
-      throw new Error('storage_instance_change_requires_retirement');
-    if (current && mutation === 'configuration') {
-      const definitions = new Map(
-        current.activeStorages.map((instance) => [instance.id, instance]),
-      );
-      for (const instance of next.activeStorages) {
-        const previous = definitions.get(instance.id);
-        if (previous && !isDeepStrictEqual(previous, instance))
-          throw new Error('storage_instance_definition_conflict');
+  await updatePrivateBytesFile(
+    paths.layout,
+    maxLayoutBytes,
+    async (content) => {
+      const current = parseLayout(content?.bytes);
+      outcome = await update(structuredClone(current));
+      if (outcome.next === undefined) return undefined;
+      if (!current && mutation !== 'initialize') throw new Error('storage_layout_missing');
+      const supplied = encodeLayout(outcome.next);
+      if (supplied.byteLength > maxLayoutBytes) throw new Error('Invalid storage layout size');
+      const next = parseLayout(supplied)!;
+      if (next.configRevision !== (current?.configRevision ?? 0) + 1)
+        throw new Error('Storage layout revision must advance by one');
+      if (
+        current &&
+        mutation !== 'complete' &&
+        mutation !== 'creation' &&
+        next.primaryStorageId !== current.primaryStorageId
+      )
+        throw new Error('storage_primary_change_requires_publication');
+      if (
+        mutation !== 'creation' &&
+        (!isDeepStrictEqual(current?.storageCreations, next.storageCreations) ||
+          current?.storageCreations?.some(
+            ({ state }) => state === 'pending' || state === 'running',
+          ))
+      )
+        throw new Error('storage_creation_pending');
+      if (
+        current &&
+        mutation !== 'retire' &&
+        (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) ||
+          current.activeStorages.some(
+            ({ id }) => !next.activeStorages.some((candidate) => candidate.id === id),
+          ))
+      )
+        throw new Error('storage_instance_change_requires_retirement');
+      if (current && mutation === 'configuration') {
+        const definitions = new Map(
+          current.activeStorages.map((instance) => [instance.id, instance]),
+        );
+        for (const instance of next.activeStorages) {
+          const previous = definitions.get(instance.id);
+          if (previous && !isDeepStrictEqual(previous, instance))
+            throw new Error('storage_instance_definition_conflict');
+        }
       }
-    }
-    if (
-      mutation !== 'cleanup' &&
-      !isDeepStrictEqual(current?.cleanupOperations, next.cleanupOperations)
-    )
-      throw new Error('storage_cleanup_history_conflict');
-    if (
-      mutation !== 'complete' &&
-      JSON.stringify(current?.publications) !== JSON.stringify(next.publications)
-    )
-      throw new Error('storage_publication_history_conflict');
-    if (
-      mutation !== 'queue' &&
-      mutation !== 'complete' &&
-      JSON.stringify(current?.pendingPublication) !== JSON.stringify(next.pendingPublication)
-    )
-      throw new Error('storage_publication_pending');
-    assertPublicationCapacity(next);
-    // Invalidate the previous receipt before replacing db.json. A crash must not allow
-    // recovery to an earlier primary when the layout's atomic replacement is uncertain.
-    await writePrivateTextFile(paths.recovery, '{"state":"uncertain"}\n');
-    replacement = { layout: next, bytes: encodeLayout(next) };
-    return replacement.bytes;
-  });
+      if (
+        mutation !== 'cleanup' &&
+        !isDeepStrictEqual(current?.cleanupOperations, next.cleanupOperations)
+      )
+        throw new Error('storage_cleanup_history_conflict');
+      if (
+        mutation !== 'complete' &&
+        JSON.stringify(current?.publications) !== JSON.stringify(next.publications)
+      )
+        throw new Error('storage_publication_history_conflict');
+      if (
+        mutation !== 'queue' &&
+        mutation !== 'complete' &&
+        JSON.stringify(current?.pendingPublication) !== JSON.stringify(next.pendingPublication)
+      )
+        throw new Error('storage_publication_pending');
+      assertPublicationCapacity(next);
+      if (
+        next.storageCreations?.some(({ state }) => state === 'pending') &&
+        (!Number.isSafeInteger(next.configRevision + 5) ||
+          storageCreationOutcomes(next).some(
+            (outcome) => encodeLayout(outcome).byteLength > maxLayoutBytes,
+          ))
+      )
+        throw new Error('storage_creation_layout_capacity');
+      // Invalidate the previous receipt before replacing db.json. A crash must not allow
+      // recovery to an earlier primary when the layout's atomic replacement is uncertain.
+      await writePrivateTextFile(paths.recovery, '{"state":"uncertain"}\n');
+      replacement = { layout: next, bytes: encodeLayout(next) };
+      return replacement.bytes;
+    },
+    () => outcome?.beforeReplace?.(),
+  );
   if (!outcome) throw new Error('Storage layout transaction did not execute');
   const sealed = replacement;
   if (sealed) {
@@ -415,6 +493,7 @@ export function createManagedStorageLayout(dataRoot: string) {
   const queue: StoragePublicationQueue = (update) => transactLayout(paths, 'queue', update);
   const retire: StorageRetirementMutation = (update) => transactLayout(paths, 'retire', update);
   const cleanup: StorageCleanupMutation = (update) => transactLayout(paths, 'cleanup', update);
+  const creation: StorageCreationMutation = (update) => transactLayout(paths, 'creation', update);
   const complete: StoragePublicationCompletion = (current, result, epoch) =>
     transactLayout(paths, 'complete', async (latest) => {
       if (JSON.stringify(latest) !== JSON.stringify(current))
@@ -427,6 +506,7 @@ export function createManagedStorageLayout(dataRoot: string) {
     queue,
     retire,
     cleanup,
+    creation,
     complete,
     initialize(initial: StorageLayout): Promise<void> {
       return transactLayout(paths, 'initialize', async (current) => {

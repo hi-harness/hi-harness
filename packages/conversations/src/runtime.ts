@@ -2111,6 +2111,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     execution: port,
     tryPauseForRestart: (isIdle: () => boolean) =>
       conversations.tryPauseDispatch(() => execution.isIdle() && isIdle()),
+    pauseDispatch: conversations.pauseDispatch,
     close: () => chat.close(),
   };
 }

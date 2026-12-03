@@ -34,11 +34,17 @@ import {
   nextStorageInstanceId,
   type StorageInstanceConfiguration,
   type StorageCleanupMutation,
+  type StorageCreationMutation,
   type StorageLayout,
   type StorageLayoutStore,
   type StoragePublicationQueue,
   type StorageRetirementMutation,
 } from './layout.js';
+import {
+  applyStartupCreation,
+  replaceCreation,
+  type StorageCreationRecord,
+} from './storage-creation.js';
 import {
   storageMigrationAliases,
   storageMigrationIdentityMatches,
@@ -103,7 +109,7 @@ export class StorageRegistry<Service extends StorageService = StorageService> {
     );
   }
 
-  listManagedFormats(): readonly StorageFormatDescription[] {
+  listManagedFormats(includeStartup = false): readonly StorageFormatDescription[] {
     return [...this.#formats.values()].flatMap(
       ({
         type,
@@ -112,9 +118,13 @@ export class StorageRegistry<Service extends StorageService = StorageService> {
         formatComment,
         managedConfigSchema,
         provisionManaged,
+        provisionManagedCopy,
         identify,
       }) =>
-        managedConfigSchema && (provisionManaged || (type === 'auxiliary' && !identify))
+        managedConfigSchema &&
+        (provisionManaged ||
+          (includeStartup && provisionManagedCopy) ||
+          (type === 'auxiliary' && !identify))
           ? [
               {
                 type,
@@ -154,6 +164,9 @@ export interface StorageManagerOptions<Service extends StorageService>
   extends Omit<StorageOpenContext, 'instanceId' | 'mode' | 'expectedIdentity'> {
   readonly registry: StorageRegistry<Service>;
   readonly initial: InitialStorage;
+  readonly supportsStorageStartup?: boolean;
+  readonly storageStartupOperationId?: string;
+  readonly assertStartupMigrationCurrent?: () => void;
 }
 
 type StorageCreateCommand = Extract<StorageInstancesCommand, { action: 'create' }>;
@@ -173,6 +186,9 @@ const storageControlConflicts = new Set([
   'storage_retirement_primary',
   'storage_cleanup_target_unavailable',
   'storage_managed_instance_path_exists',
+  'storage_creation_pending',
+  'storage_creation_layout_capacity',
+  'storage_creation_source_changed',
 ]);
 
 function storageControlError(error: unknown): ApplicationError {
@@ -330,6 +346,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
     private readonly registry: StorageRegistry<Service>,
     private readonly factoryContext: Omit<StorageOpenContext, 'instanceId'>,
     private readonly usesImplicitStoragePath: boolean,
+    private readonly supportsStorageStartup: boolean,
+    private readonly mutateCreation: StorageCreationMutation,
   ) {
     this.#snapshot = snapshot;
     this.layout = layout;
@@ -346,10 +364,13 @@ export class StorageManager<Service extends StorageService = StorageService> {
   static async open<Service extends StorageService>({
     registry,
     initial,
+    supportsStorageStartup = false,
+    storageStartupOperationId,
+    assertStartupMigrationCurrent,
     ...context
   }: StorageManagerOptions<Service>): Promise<StorageManager<Service>> {
     const dataRoot = await preparePrivateDirectory(context.dataRoot);
-    const { layout, initialize, queue, complete, retire, cleanup } =
+    const { layout, initialize, queue, complete, retire, cleanup, creation } =
       createManagedStorageLayout(dataRoot);
     const releaseOwner = context.exclusive
       ? await acquirePrivateProcessOwner(join(dataRoot, 'db', '.runtime-owners')).catch(
@@ -432,6 +453,19 @@ export class StorageManager<Service extends StorageService = StorageService> {
       } else {
         await initialize(selected);
       }
+      published = await applyStartupCreation({
+        layout: published,
+        ...(storageStartupOperationId ? { selectedOperation: storageStartupOperationId } : {}),
+        mutate: creation,
+        backends,
+        format: (target) => registry.getFormat(target),
+        context: factoryContext,
+        ...(assertStartupMigrationCurrent ? { assertCurrent: assertStartupMigrationCurrent } : {}),
+      });
+      for (const { config, ...description } of published.activeStorages) {
+        if (backends.has(description.id) && !instances.some(({ id }) => id === description.id))
+          instances.push({ ...description, state: 'ready' });
+      }
       await layout.markPublishedLayout();
       const publication = lastStoragePublication(published);
       const snapshot = {
@@ -463,6 +497,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
         registry,
         factoryContext,
         Object.keys(initial.config).length === 0,
+        supportsStorageStartup,
+        creation,
       );
       await manager.#resumeReplication(published);
       if (context.exclusive && !published.pendingPublication) {
@@ -521,11 +557,33 @@ export class StorageManager<Service extends StorageService = StorageService> {
     const work = this.#commandTail.then(async () => {
       if (this.#stopping) throw new Error('storage_closed');
       let restartRequired: true | undefined;
+      let storageStartupOperationId: string | undefined;
       switch (command.action) {
         case 'list':
           break;
         case 'create':
-          await this.#createManaged(command);
+          if (this.supportsStorageStartup && command.format.type === 'standard') {
+            if (await this.#queueCreation(command)) storageStartupOperationId = command.operationId;
+          } else {
+            if (
+              command.copyMethod !== undefined ||
+              command.makePrimary !== undefined ||
+              command.verifyData !== undefined
+            )
+              throw new ApplicationError(
+                'invalid_request',
+                'Storage initialization is unavailable for this format or host',
+              );
+            await this.#createManaged(command);
+          }
+          break;
+        case 'retryCreate':
+          if (!this.supportsStorageStartup)
+            throw new ApplicationError(
+              'invalid_request',
+              'Storage initialization is unavailable for this host',
+            );
+          if (await this.#retryCreation(command)) storageStartupOperationId = command.operationId;
           break;
         case 'migrate':
           await this.#startReplication(command);
@@ -549,7 +607,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
       }
       return {
         snapshot: await this.#controlSnapshot(),
-        ...(restartRequired ? { restartRequired } : {}),
+        ...(restartRequired || storageStartupOperationId ? { restartRequired: true as const } : {}),
+        ...(storageStartupOperationId ? { storageStartupOperationId } : {}),
       };
     });
     this.#commandTail = work.then(
@@ -756,10 +815,30 @@ export class StorageManager<Service extends StorageService = StorageService> {
     if (!layout || layout.primaryStorageId !== this.#snapshot.primaryStorageId)
       throw new Error('storage_primary_route_changed');
     const progress = await this.#replication?.status();
+    const primary = layout.activeStorages.find(({ id }) => id === layout.primaryStorageId)!;
+    const creationInFlight = layout.storageCreations?.some(
+      ({ state }) => state === 'pending' || state === 'running',
+    );
     return {
       configRevision: layout.configRevision,
       primaryStorageId: layout.primaryStorageId,
-      formats: this.registry.listManagedFormats(),
+      formats: this.registry
+        .listManagedFormats(this.supportsStorageStartup)
+        .filter(
+          (format) =>
+            !this.supportsStorageStartup ||
+            format.type === 'auxiliary' ||
+            this.registry.getFormat(format)?.canCopyManagedFrom?.(primary, 'logical'),
+        )
+        .map((format) => ({
+          ...format,
+          ...(this.supportsStorageStartup &&
+            format.type === 'standard' &&
+            storageFormatKey(format) === storageFormatKey(primary) &&
+            this.registry.getFormat(format)?.canCopyManagedFrom?.(primary, 'physical') && {
+              physicalCopyAvailable: true,
+            }),
+        })),
       instances: [
         ...layout.activeStorages.map<StorageInstancesSnapshot['instances'][number]>(
           ({ id, type, format, formatVersion }) => {
@@ -772,7 +851,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
                 : 'failed';
             const enrolled = layout.replication?.targets.includes(id);
             const actions: StorageInstanceAction[] = [];
-            if (!layout.pendingPublication && id !== layout.primaryStorageId) {
+            if (!layout.pendingPublication && !creationInFlight && id !== layout.primaryStorageId) {
               if (
                 backend &&
                 !enrolled &&
@@ -799,6 +878,34 @@ export class StorageManager<Service extends StorageService = StorageService> {
             };
           },
         ),
+        ...(layout.storageCreations ?? []).flatMap<StorageInstancesSnapshot['instances'][number]>(
+          (entry) => {
+            if (entry.state === 'completed') return [];
+            const { id, type, format, formatVersion } = entry.target;
+            return [
+              {
+                id,
+                type,
+                format,
+                formatVersion,
+                state: entry.state === 'failed' ? 'failed' : 'pending',
+                actions:
+                  this.supportsStorageStartup &&
+                  !layout.pendingPublication &&
+                  layout.primaryStorageId === entry.sourceId &&
+                  (entry.state === 'pending' || (entry.state === 'failed' && !creationInFlight))
+                    ? ['retryCreate']
+                    : [],
+                creation: {
+                  operationId: entry.operationId,
+                  state: entry.state,
+                  ...('phase' in entry ? { phase: entry.phase } : {}),
+                  ...('error' in entry ? { error: entry.error } : {}),
+                },
+              },
+            ];
+          },
+        ),
         ...(await Promise.all(
           (layout.retiredStorages ?? []).map((retired) => this.#retiredControlRow(layout, retired)),
         )),
@@ -812,6 +919,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       layout.pendingPublication?.operationId === command.operationId ||
       layout.publications?.some(({ request }) => request.operationId === command.operationId) ||
       layout.retiredStorages?.some(({ operationId }) => operationId === command.operationId) ||
+      layout.storageCreations?.some(({ operationId }) => operationId === command.operationId) ||
       layout.cleanupOperations?.some(({ operationId }) => operationId === command.operationId)
     )
       throw new Error('storage_control_operation_conflict');
@@ -834,6 +942,123 @@ export class StorageManager<Service extends StorageService = StorageService> {
     if (layout.primaryStorageId !== this.#snapshot.primaryStorageId)
       throw new Error('storage_primary_route_changed');
     if (layout.pendingPublication) throw new Error('storage_publication_pending');
+  }
+
+  async #queueCreation(command: StorageCreateCommand): Promise<boolean> {
+    const registration = this.registry.getFormat(command.format);
+    if (!registration?.managedConfigSchema || !registration.provisionManagedCopy)
+      throw new Error('storage_managed_format_unavailable');
+    let config: StorageConnectionConfig;
+    try {
+      config = registration.configSchema.parse(
+        registration.managedConfigSchema.parse(command.config),
+      );
+    } catch {
+      throw new ApplicationError('invalid_request', 'Invalid managed storage configuration');
+    }
+    const method = command.copyMethod ?? 'logical';
+    const verifyData = command.verifyData ?? false;
+    const makePrimary = command.makePrimary ?? false;
+    return this.mutateCreation(async (layout) => {
+      if (!layout) throw new Error('storage_layout_missing');
+      const previous = layout.storageCreations?.find(
+        ({ operationId }) => operationId === command.operationId,
+      );
+      if (previous) {
+        if (
+          previous.expectedRevision !== command.expectedRevision ||
+          method !== previous.method ||
+          makePrimary !== previous.makePrimary ||
+          verifyData !== previous.verifyData ||
+          storageFormatKey(command.format) !== storageFormatKey(previous.target) ||
+          !isDeepStrictEqual(config, previous.target.config)
+        )
+          throw new Error('storage_control_operation_conflict');
+        return { value: previous.state === 'pending' };
+      }
+      if (this.#commandRecord(layout, command))
+        throw new Error('storage_control_operation_conflict');
+      this.#assertControlRevision(layout, command.expectedRevision);
+      if (layout.storageCreations?.some(({ state }) => state === 'pending' || state === 'running'))
+        throw new Error('storage_creation_pending');
+      const source = layout.activeStorages.find(({ id }) => id === layout.primaryStorageId)!;
+      if (
+        !registration.canCopyManagedFrom?.(source, method) ||
+        (method === 'physical' && storageFormatKey(source) !== storageFormatKey(command.format)) ||
+        (makePrimary && layout.replication)
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'Requested storage initialization is unsupported',
+        );
+      const migration = this.#backends.get(source.id)?.migration;
+      if (!migration) throw new Error('storage_creation_source_changed');
+      const id = nextStorageInstanceId(command.format, [
+        ...layout.activeStorages.map((entry) => entry.id),
+        ...Object.keys(layout.managedInstances ?? {}),
+        ...(layout.retiredStorages?.map((entry) => entry.id) ?? []),
+        ...(layout.storageCreations?.map(({ target }) => target.id) ?? []),
+        ...(layout.publications?.flatMap(({ request }) => [request.sourceId, request.targetId]) ??
+          []),
+      ]);
+      if (registration.identify) {
+        const occupied = await registration
+          .identify(config, {
+            ...this.factoryContext,
+            instanceId: id,
+            mode: 'reopen',
+          })
+          .catch((error: unknown) => {
+            if (!(error instanceof MissingStorageDataError)) throw error;
+            return undefined;
+          });
+        if (occupied) throw new Error('storage_managed_instance_path_exists');
+      }
+      const creation: StorageCreationRecord = {
+        state: 'pending',
+        operationId: command.operationId,
+        expectedRevision: command.expectedRevision,
+        sourceId: source.id,
+        sourceIdentity: await migration.identify(),
+        target: { ...command.format, formatComment: registration.formatComment, id, config },
+        method,
+        verifyData,
+        makePrimary,
+      };
+      return {
+        value: true,
+        next: {
+          ...layout,
+          configRevision: layout.configRevision + 1,
+          storageCreations: [...(layout.storageCreations ?? []), creation],
+        },
+      };
+    });
+  }
+
+  async #retryCreation(command: StorageTargetCommand): Promise<boolean> {
+    return this.mutateCreation(async (layout) => {
+      if (!layout) throw new Error('storage_layout_missing');
+      const creation = layout.storageCreations?.find(
+        ({ operationId }) => operationId === command.operationId,
+      );
+      if (!creation || creation.target.id !== command.targetId)
+        throw new Error('storage_control_operation_conflict');
+      if (creation.state === 'completed' || creation.state === 'running') return { value: false };
+      if (creation.state === 'pending') return { value: true };
+      this.#assertControlRevision(layout, command.expectedRevision);
+      if (layout.storageCreations?.some(({ state }) => state === 'pending' || state === 'running'))
+        throw new Error('storage_creation_pending');
+      const source = this.#backends.get(creation.sourceId)?.migration;
+      if (
+        layout.primaryStorageId !== creation.sourceId ||
+        !source ||
+        !storageMigrationIdentityMatches(creation.sourceIdentity, await source.identify())
+      )
+        throw new Error('storage_creation_source_changed');
+      const { phase: _phase, error: _error, ...settings } = creation;
+      return { value: true, next: replaceCreation(layout, { ...settings, state: 'pending' }) };
+    });
   }
 
   async #createManaged(command: StorageCreateCommand): Promise<void> {
@@ -870,6 +1095,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
         ...layout.activeStorages.map((entry) => entry.id),
         ...Object.keys(layout.managedInstances ?? {}),
         ...(layout.retiredStorages?.map(({ id }) => id) ?? []),
+        ...(layout.storageCreations?.map(({ target }) => target.id) ?? []),
         ...(layout.publications?.flatMap(({ request }) => [request.sourceId, request.targetId]) ??
           []),
       ]);

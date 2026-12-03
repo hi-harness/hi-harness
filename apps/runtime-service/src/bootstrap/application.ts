@@ -265,6 +265,7 @@ export async function startRuntimeService(
       ...(service.storage ? { storage: service.storage } : {}),
       ...(service.localRuntimes ? { localRuntimes: service.localRuntimes } : {}),
       ...(service.tryPauseForRestart ? { tryPauseForRestart: service.tryPauseForRestart } : {}),
+      ...(service.beginStorageRestart ? { beginStorageRestart: service.beginStorageRestart } : {}),
       stop() {
         stopping ??= (async () => {
           try {
@@ -359,6 +360,16 @@ async function startWithProvider(
       databasePath: config.databasePath,
       databasePathExplicit: config.databasePathExplicit,
       exclusive: true,
+      ...(dependencies.reportStartupMigration && {
+        reportStartupMigration: dependencies.reportStartupMigration,
+        supportsStorageStartup: Boolean(dependencies.storageControlToken),
+      }),
+      ...(dependencies.storageStartupOperationId && {
+        storageStartupOperationId: dependencies.storageStartupOperationId,
+      }),
+      ...(dependencies.assertStartupMigrationCurrent && {
+        assertStartupMigrationCurrent: dependencies.assertStartupMigrationCurrent,
+      }),
     },
     registry,
   );
@@ -2769,6 +2780,10 @@ async function startWithProvider(
       url: gateway.url,
       ...(localRuntimes ? { localRuntimes } : {}),
       ...(nativeRuntime ? { tryPauseForRestart: nativeRuntime.tryPauseForRestart } : {}),
+      beginStorageRestart() {
+        gateway!.beginDrain();
+        nativeRuntime?.pauseDispatch();
+      },
       storage: {
         databasePath: storage.databasePath,
         schemaVersion: storage.schemaVersion,

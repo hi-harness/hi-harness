@@ -73,6 +73,7 @@ export async function startGateway(
     );
   };
   const log = createLogger('gateway');
+  let admissionPaused = false;
   const originAllowed = (origin: string | undefined) =>
     !origin || origin === serviceOrigin || (options.allowedOrigins ?? []).includes(origin);
   const context: GatewayContext = {
@@ -99,10 +100,13 @@ export async function startGateway(
     perMessageDeflate: false,
     verifyClient: (info: { req: IncomingMessage }) => {
       const accepted =
-        !context.draining && hostAllowed(info.req) && originAllowed(info.req.headers.origin);
+        !admissionPaused &&
+        !context.draining &&
+        hostAllowed(info.req) &&
+        originAllowed(info.req.headers.origin);
       if (!accepted)
         log.warn('ws.upgrade_rejected', {
-          reason: context.draining ? 'draining' : 'origin_not_allowed',
+          reason: admissionPaused || context.draining ? 'draining' : 'origin_not_allowed',
         });
       return accepted;
     },
@@ -139,6 +143,10 @@ export async function startGateway(
     response.setHeader('X-Request-Id', request.requestId);
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
+    if (admissionPaused) {
+      respond(response, 503, { error: 'unavailable' });
+      return;
+    }
     if (request.url?.split('?', 1)[0] === hostStoragePath) {
       if (!hostStorage || !localOrigin || !hostAllowed(request) || context.draining) {
         respond(response, 404, { error: 'not_found' });
@@ -238,6 +246,7 @@ export async function startGateway(
     nativeServer = createServer((request, response) => {
       const route = request.url?.split('?')[0] ?? '';
       if (
+        admissionPaused ||
         context.draining ||
         request.headers.origin ||
         !nativeCallbackPath(route) ||
@@ -277,6 +286,9 @@ export async function startGateway(
   return {
     url: serviceOrigin,
     nativeUrl,
+    beginDrain() {
+      admissionPaused = true;
+    },
     close() {
       closing ??= (async () => {
         context.draining = true;

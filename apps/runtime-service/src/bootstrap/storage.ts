@@ -77,7 +77,12 @@ export async function loadRuntimeStorageFormats(
 /** Existing data roots start with the bundled SQLite format until a route is configured. */
 export async function openRuntimeStorage(
   plugins: InstalledPlugins,
-  options: SqliteStorageOptions & { readonly databasePathExplicit?: boolean },
+  options: SqliteStorageOptions & {
+    readonly databasePathExplicit?: boolean;
+    readonly supportsStorageStartup?: boolean;
+    readonly storageStartupOperationId?: string;
+    readonly assertStartupMigrationCurrent?: () => void;
+  },
   pluginRegistry = createPluginRegistry(),
 ) {
   plugins.register(pluginRegistry);
@@ -93,6 +98,21 @@ export async function openRuntimeStorage(
         }
         return backend;
       },
+      ...(registration.provisionManagedCopy && {
+        async provisionManagedCopy(config, context, source, copyOptions) {
+          const backend = await registration.provisionManagedCopy!(
+            config,
+            context,
+            source,
+            copyOptions,
+          );
+          if (!isRuntimeStorage(backend.storage)) {
+            await backend.close();
+            throw new Error('Storage plugin does not expose the Runtime stores');
+          }
+          return backend;
+        },
+      }),
     });
   }
 
