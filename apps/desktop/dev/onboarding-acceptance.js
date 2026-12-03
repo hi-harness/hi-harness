@@ -59,7 +59,9 @@ let profiles =
 window.webkit = {
   messageHandlers: {
     hh: {
-      postMessage: async ({ method, action, kind }) => {
+      postMessage: async ({ method, action, kind, input }) => {
+        if (method === 'account' && action === 'updateProfile')
+          return { ...session, account: { ...session.account, ...input } };
         if (method === 'installedSetup') {
           if (action === 'firstRunSettings')
             return { settings, defaults: settings.decision, decisionProviders };
@@ -339,7 +341,13 @@ function Preview() {
     h(
       PetProvider,
       null,
-      !stage ? h(InstalledSetupView) : h(OnboardingGate, { key: revision, session }, guide),
+      !stage
+        ? h(InstalledSetupView)
+        : h(
+            OnboardingGate,
+            { key: revision, session, onUpdated: (updated) => Object.assign(session, updated) },
+            guide,
+          ),
     ),
   );
 }

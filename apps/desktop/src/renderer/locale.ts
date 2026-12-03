@@ -62,7 +62,10 @@ export function preferredDesktopLanguage(): DesktopLanguage {
   return activeLanguage;
 }
 
-export async function saveDesktopLanguage(language: DesktopLanguage) {
+export async function saveDesktopLanguage(
+  language: DesktopLanguage,
+  commit: (update: () => void) => void | Promise<void> = (update) => update(),
+) {
   const native = desktopBridge();
   if (native) {
     await native.postMessage({ method: 'setDesktopLanguage', locale: language });
@@ -71,10 +74,12 @@ export async function saveDesktopLanguage(language: DesktopLanguage) {
   } else {
     window.localStorage.setItem(preferenceKey, language);
   }
-  activeLanguage = language;
-  window.__hhDesktopLanguage = language;
-  document.documentElement.lang = language;
-  for (const listener of listeners) listener();
+  await commit(() => {
+    activeLanguage = language;
+    window.__hhDesktopLanguage = language;
+    document.documentElement.lang = language;
+    for (const listener of listeners) listener();
+  });
 }
 
 export function t(key: MessageKey, values: Readonly<Record<string, string | number>> = {}) {

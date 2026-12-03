@@ -24,3 +24,4 @@ export { createWorkspaceReadToolService } from './context-read-tools.js';
 export { deliverCard, askUserInputSchema, genericFormSchema } from './card-tools.js';
 export { createConversationHistoryToolService } from './history-tool.js';
 export { createFollowupToolService } from './followups.js';
+export { createCommunicationLanguageTool } from './communication-language.js';

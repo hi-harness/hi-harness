@@ -127,7 +127,12 @@ export async function createHarnessRuntime(
             ? []
             : await bindingInput.activeToolNames();
         let toolNames = activeNames.filter(
-          (name) => allowed.has(name) && (!requested || requested.includes(name)),
+          (name) =>
+            allowed.has(name) &&
+            (!requested || requested.includes(name)) &&
+            (input.purpose !== 'sidechat' ||
+              input.sidechatOrigin === 'hh' ||
+              name !== 'set_communication_language'),
         );
         if (
           nativeSession &&

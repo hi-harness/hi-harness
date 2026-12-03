@@ -44,6 +44,16 @@ private struct InstalledSetupSave: Decodable {
         window.title = settingsOnly ? DesktopLanguage.text("hi harness · 执行器设置", "hi harness · Runtime settings") : DesktopLanguage.text("欢迎使用 hi harness", "Welcome to hi harness")
         window.titlebarAppearsTransparent = true; window.backgroundColor = NSColor(srgbRed: 249.0 / 255.0, green: 249.0 / 255.0, blue: 249.0 / 255.0, alpha: 1)
         window.isReleasedWhenClosed = false; window.minSize = NSSize(width: 680, height: 660); window.delegate = self
+        if !settingsOnly {
+            window.styleMask.remove(.resizable)
+            let available = (window.screen ?? NSScreen.main)?.visibleFrame.size ?? NSSize(width: 960, height: 780)
+            let size = NSSize(width: min(960, available.width - 32), height: min(780, available.height - 56))
+            window.setContentSize(size)
+            window.contentMinSize = size
+            window.contentMaxSize = size
+            window.collectionBehavior.insert(.fullScreenNone)
+            window.standardWindowButton(.zoomButton)?.isEnabled = false
+        }
         let configuration = WKWebViewConfiguration()
         configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: configuration)
@@ -116,6 +126,7 @@ private struct InstalledSetupSave: Decodable {
                 replyHandler(nil, "invalid_request"); return
             }
             language.save()
+            DesktopLanguage.install(in: web.configuration)
             window.title = settingsOnly ? DesktopLanguage.text("hi harness · 执行器设置", "hi harness · Runtime settings") : DesktopLanguage.text("欢迎使用 hi harness", "Welcome to hi harness")
             replyHandler(NSNull(), nil)
             return
@@ -180,6 +191,12 @@ private struct InstalledSetupSave: Decodable {
                     "decisionProviders": try runtime.decisionProviders(),
                     "defaults": try JSONSerialization.jsonObject(with: JSONEncoder().encode(defaultDecision))]
         }
+        if action == "scanResult", !settingsOnly {
+            let input = body["input"] as? [String: Any]
+            let pending = input?["kind"] as? String == "codex" ? runtime.onboardingScan : runtime.onboardingInstallationsScan
+            guard let pending else { return NSNull() }
+            return try JSONSerialization.jsonObject(with: await pending.value)
+        }
         if action == "inspect" { return try await inspectCodex() }
         if action == "loginOptions", !settingsOnly {
             let status = try await account(["action": "session"])
@@ -221,8 +238,17 @@ private struct InstalledSetupSave: Decodable {
                 _ = try await account(["action": "session"])
                 guard try accounts.identity.current() != nil else { throw BridgeError(code: "unauthenticated") }
                 if runtime.usesManagedCodex {
-                    let cli = try await runtime.codexStatus()
-                    if cli.installOnFirstLogin && cli.issue == .missing { try await runtime.installCodexCli() }
+                    let early = try? JSONDecoder().decode(RuntimeCodexStatus.self, from: await runtime.onboardingScan?.value ?? Data())
+                    let cli: RuntimeCodexStatus
+                    if let early, early.cliAvailability == "available", FileManager.default.isExecutableFile(atPath: early.selectedPath) {
+                        cli = early
+                    } else {
+                        cli = try await runtime.codexStatus()
+                    }
+                    if cli.installOnFirstLogin && cli.issue == .missing {
+                        runtime.onboardingScan = nil
+                        try await runtime.installCodexCli()
+                    }
                 }
             }
             var updated = value.settings
@@ -310,7 +336,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
                 let settings = try runtime.launchSettings()
                 if settings == nil || settings?.firstRunSetupPending == true {
                     updateStartupStatus(DesktopLanguage.startupPreparingSetup, progress: .indeterminate)
-                    config = try await runtime.start(setup: true)
+                    runtime.beginOnboardingScan()
+                    config = try await runtime.start()
                     guard !quitting else { return }
                     try showSetup(runtime.readSettings())
                 } else {
@@ -323,7 +350,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         }
     }
     private func showStartupPanel() {
-        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 112, height: 128),
+        let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 160, height: 176),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -336,8 +363,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         icon.imageScaling = .scaleProportionallyUpOrDown
         icon.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            icon.widthAnchor.constraint(equalToConstant: 96),
-            icon.heightAnchor.constraint(equalToConstant: 96),
+            icon.widthAnchor.constraint(equalToConstant: 144),
+            icon.heightAnchor.constraint(equalToConstant: 144),
         ])
         let label = NSTextField(labelWithString: DesktopLanguage.startupTitle)
         label.textColor = .labelColor
@@ -370,6 +397,12 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         let progress = NSProgressIndicator()
         progress.style = .bar
         progress.minValue = 0; progress.maxValue = 1
+        progress.wantsLayer = true
+        if let tint = CIFilter(name: "CIColorMonochrome") {
+            tint.setValue(CIColor(red: 0.57, green: 0.72, blue: 0.84), forKey: kCIInputColorKey)
+            tint.setValue(1.0, forKey: kCIInputIntensityKey)
+            progress.contentFilters = [tint]
+        }
         progress.isHidden = true
         progress.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(progress)
@@ -393,8 +426,14 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         }
         configureStartupAnimation(icon)
         content.layoutSubtreeIfNeeded()
+        panel.alphaValue = 0
         panel.orderFrontRegardless()
         panel.displayIfNeeded()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.5
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            panel.animator().alphaValue = 1
+        }
         if let duration = CollectorApp.startupElapsedTime() {
             NSLog("hi harness startup Pet displayed: %d ms", duration)
         }
@@ -434,8 +473,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         case nil:
             bar.stopAnimation(nil)
         }
-        let width = max(progress == nil ? 112 : 360, ceil(label.intrinsicContentSize.width) + 48)
-        let height: CGFloat = progress == nil ? 128 : 170
+        let width = max(progress == nil ? 160 : 360, ceil(label.intrinsicContentSize.width) + 48)
+        let height: CGFloat = progress == nil ? 176 : 218
         let frame = panel.frame
         if frame.width != width || frame.height != height {
             panel.setFrame(NSRect(x: frame.midX - width / 2, y: frame.maxY - height, width: width, height: height), display: true)
@@ -478,8 +517,15 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         startupStatus = nil; startupProgress = nil
     }
     private func revealStartupWindow(_ window: NSWindow) {
-        guard startupPanel != nil, !quitting else { return }
-        window.alphaValue = 1
+        guard let startupPanel, !quitting else { return }
+        if let screen = startupPanel.screen {
+            let bounds = screen.visibleFrame
+            window.setFrameOrigin(NSPoint(
+                x: (bounds.midX - window.frame.width / 2).rounded(),
+                y: (bounds.midY - window.frame.height / 2).rounded()
+            ))
+        }
+        window.alphaValue = 0
         window.ignoresMouseEvents = false
         if startupYieldedFocus {
             window.orderBack(nil)
@@ -488,6 +534,11 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             window.orderFrontRegardless()
         }
         dismissStartupPanel()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.5
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            window.animator().alphaValue = 1
+        }
     }
     private func startupFailed(_ error: Error) {
         dismissStartupPanel()
@@ -555,13 +606,9 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         var startupWarnings: [String] = []
         guard !quitting else { return }
         do {
-            if fromSetup {
-                do { config = try await runtime.promoteSetupWorker() }
-                catch {
-                    guard !quitting else { return }
-                    try await runtime.stop()
-                    config = try await runtime.start()
-                }
+            if fromSetup, let existing = self.config {
+                config = existing
+                runtime.markSetup("existing_worker_reused")
             }
             else { config = try await runtime.start() }
         }
@@ -580,6 +627,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         let window = DesktopWindow(config: config, location: try DesktopLocation(arguments: []), initialPage: initialPage, requiresLogin: true, startupWarnings: runtime.warnings.filter { $0 != "codex_missing" } + startupWarnings, updates: updates)
         window.ownsManagementTarget = { [runtime] target in runtime.ownsManagementTarget(target) }
         window.codexCliProgress = runtime.codexCliProgress
+        window.onFinishOnboarding = { [runtime] in try await runtime.finishOnboarding() }
         window.onMonitoring = { [runtime] incident in runtime.reportIncident(incident) }
         window.onDiagnosticSessionChanged = { [runtime] credential in runtime.updateDiagnosticSession(url: config.url, credential: credential) }
         window.onSettings = { [weak self] in Task { await self?.openSettings() } }
@@ -615,6 +663,10 @@ private func installedRuntimeMessage(_ error: Error) -> String {
             window.onLaunchContentReady = { [weak self] in self?.revealStartupWindow($0) }
         }
         if fromSetup, let source = setup {
+            window.onboardingInstallationsScan = runtime.onboardingInstallationsScan
+            runtime.onboardingInstallationsScan = nil
+            window.onboardingScan = runtime.onboardingScan
+            runtime.onboardingScan = nil
             let reveal = window.onLaunchContentReady
             window.onLaunchContentReady = { visible in source.close(); reveal?(visible) }
             source.transferredWindow = true

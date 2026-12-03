@@ -5,7 +5,7 @@
   "contractVersion": 1,
   "implementation": "implemented",
   "name": "小嗨",
-  "description": "头顶小绿芽的蓝色气泡伙伴，陪你工作、等待和休息。",
+  "description": "小嗨会一直陪伴你。",
   "pet": {
     "schemaVersion": 2,
     "renderer": "sprite-sheet",
@@ -177,7 +177,8 @@
     "defaultLocale": "zh-CN",
     "translations": {
       "en": {
-        "name": "hi"
+        "name": "hi",
+        "description": "Hi will always be by your side."
       }
     }
   }

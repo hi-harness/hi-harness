@@ -42,7 +42,7 @@ import { createUnifiedOutput } from './unified-output.js';
 import { bindGoalTools } from './goal-tool-binding.js';
 import { withGoalContext } from './goal-context.js';
 import { withGoalWorkspace } from './goal-workspace.js';
-import { compileConversationContext } from '@hh/context';
+import { compileConversationContext, readCommunicationLanguage } from '@hh/context';
 import { resolveConfigPath, resolveCommand } from '../config-paths.js';
 
 /** Where each native Runtime looks for project skills, relative to the session cwd. */
@@ -411,7 +411,7 @@ export async function assembleRuntime(
   });
   const prompt = await createPromptService().render({
     id: 'runtime.goals',
-    version: '1.22.3',
+    version: '1.22.4',
     variables: {},
   });
   // Each Goal's directory under dataRoot is also its native Runtime cwd.
@@ -539,21 +539,21 @@ export async function assembleRuntime(
     );
   }
   const sourcePrompt = integration?.tools
-    ? await createPromptService().render({ id: 'runtime.sources', version: '1.2.1', variables: {} })
+    ? await createPromptService().render({ id: 'runtime.sources', version: '1.2.2', variables: {} })
     : undefined;
   const sharedSystem = await createPromptService().render({
     id: 'conversation.system',
-    version: '1.25.14',
+    version: '1.26.0',
     variables: {},
   });
   const mainRules = await createPromptService().render({
     id: 'conversation.main-rules',
-    version: '1.22.16',
+    version: '1.23.0',
     variables: {},
   });
   const goalRules = await createPromptService().render({
     id: 'conversation.goal-rules',
-    version: '1.21.5',
+    version: '1.22.0',
     variables: {},
   });
   const systemPrompt = [
@@ -561,7 +561,7 @@ export async function assembleRuntime(
     (
       await createPromptService().render({
         id: 'runtime.artifacts',
-        version: '1.2.2',
+        version: '1.2.3',
         variables: {},
       })
     ).text,
@@ -579,7 +579,7 @@ export async function assembleRuntime(
     bindRuntime: createHarnessRuntime,
     completeInference: runHarnessInference,
     get sidechatToolNames() {
-      return conversationIntegration?.sidechatToolNames ?? [];
+      return ['set_communication_language', ...(conversationIntegration?.sidechatToolNames ?? [])];
     },
     ...(integration?.defaultInference ? { defaultInference: integration.defaultInference } : {}),
     onModelDiscovery: (profileId, timing) =>
@@ -732,6 +732,35 @@ export async function assembleRuntime(
           (input.conversation.goalId
             ? await storage.goals.get(request.scope, input.conversation.goalId)
             : undefined);
+        const device = await renderDeviceEnvironment(
+          integration?.deviceEnvironmentFile,
+          input.conversation.purpose === 'goal' && goal?.ownerPrincipalId === request.principalId
+            ? goal.homeConversationId
+            : undefined,
+        );
+        const nativeSidechat = input.conversation.purpose === 'history';
+        if (nativeSidechat || input.trigger.steering) {
+          // Native side chats keep their own system prompt. Send just the applicable language
+          // fact, including the English fallback if neither the user nor the device supplies one.
+          const savedLanguage =
+            !nativeSidechat || input.conversation.sidechatOrigin === 'hh'
+              ? readCommunicationLanguage(pack.contextSnapshot?.['USER.md'] ?? '')
+              : undefined;
+          const languageFact = savedLanguage
+            ? 'User’s saved communication language: ' +
+              JSON.stringify(savedLanguage).replaceAll('<', '\\u003c')
+            : nativeSidechat
+              ? 'If the user’s language is unclear, use ' +
+                (device.languageField ?? 'English') +
+                '.'
+              : device.languageField;
+          if (languageFact) {
+            const reminder = '\n\n<system-reminder>\n' + languageFact + '\n</system-reminder>';
+            if (nativeSidechat)
+              pack.nativeInstruction = (pack.nativeInstruction ?? input.trigger.text) + reminder;
+            else pack.continuation = (pack.continuation ?? input.trigger.text) + reminder;
+          }
+        }
         runtime.systemPrompt = [
           // Disabling tools must not remove the shared product principles.
           integration?.registry?.policy('hh-tools')?.enabled === false
@@ -739,20 +768,14 @@ export async function assembleRuntime(
             : undefined,
           runtime.systemPrompt,
           input.conversation.purpose === 'goal' ? goalRules.text : mainRules.text,
-          await renderDeviceEnvironment(
-            integration?.deviceEnvironmentFile,
-            input.conversation.purpose === 'goal' && goal?.ownerPrincipalId === request.principalId
-              ? goal.homeConversationId
-              : undefined,
-            input.background?.sessionPolicy === 'fresh',
-          ),
+          device.fields,
         ]
           .filter(Boolean)
           .join('\n\n');
         if (input.conversation.purpose === 'goal') {
           const guidance = await createPromptService().render({
             id: 'goal.updates',
-            version: '1.3.0',
+            version: '1.4.0',
             variables: {},
           });
           runtime.systemPrompt = [runtime.systemPrompt, guidance.text].filter(Boolean).join('\n\n');
@@ -787,7 +810,7 @@ export async function assembleRuntime(
         if (cwd) {
           const cwdPrompt = await createPromptService().render({
             id: 'runtime.cwd',
-            version: '1.0.0',
+            version: '1.1.0',
             variables: { cwd },
           });
           runtime.systemPrompt = [runtime.systemPrompt, cwdPrompt.text]
@@ -796,12 +819,12 @@ export async function assembleRuntime(
         }
         const delegation = await createPromptService().render({
           id: 'runtime.delegation-support',
-          version: '1.0.0',
+          version: '1.1.0',
           variables: {
             support:
               profile?.kind === 'codex'
-                ? '当前 Codex 已接入子任务完成后的持久化回投和所属会话唤醒'
-                : '当前 Runtime 尚未接入原生子任务的异步完成回投，不依赖结束父回合后自动收到结果',
+                ? 'Codex persists subtask completion results, delivers them back to the owning conversation and wakes that conversation'
+                : 'this runtime does not deliver native subtask results asynchronously, so do not end the parent turn expecting results to arrive automatically',
           },
         });
         runtime.systemPrompt = [runtime.systemPrompt, delegation.text].filter(Boolean).join('\n');

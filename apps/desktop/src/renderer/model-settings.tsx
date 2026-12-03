@@ -1,4 +1,5 @@
 import { Input } from '@heroui/react/input';
+import { OverlayPresence } from './overlay-presence.js';
 import { SetupModelCheck } from './setup-model-card.js';
 import { useResultToast } from './result-toast.js';
 import { t } from './locale.js';
@@ -89,14 +90,16 @@ export function RuntimeConversationModels({
       />
       {error && <p role="alert">{error}</p>}
       {nextRunNote && <p className="run-muted">{nextRunNote}</p>}
-      {editing && (
-        <SettingsFormDialog title={customTitle} onClose={() => setEditing(false)}>
-          <ModelSettingsPanel
-            protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
-            onChanged={onModelsChanged}
-          />
-        </SettingsFormDialog>
-      )}
+      <OverlayPresence>
+        {editing && (
+          <SettingsFormDialog title={customTitle} onClose={() => setEditing(false)}>
+            <ModelSettingsPanel
+              protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
+              onChanged={onModelsChanged}
+            />
+          </SettingsFormDialog>
+        )}
+      </OverlayPresence>
       {toast}
     </SettingsFieldGroup>
   );

@@ -29,6 +29,7 @@ export interface PluginUiInstance {
 }
 export interface PluginUiContext {
   canUseNativeGptImages?(): Promise<boolean>;
+  mountSelect?(select: HTMLSelectElement, label: string): { update(): void; unmount(): void };
   chat?: PluginChatState & PluginChatActions;
   accountProviderId?: string;
   pluginId: string;

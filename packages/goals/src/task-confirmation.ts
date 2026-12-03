@@ -34,7 +34,7 @@ export function createTaskConfirmationService(
     const text = (
       await prompts.render({
         id: 'conversation.task-confirmation',
-        version: '1.4.0',
+        version: '1.5.0',
         variables: { receipt: JSON.stringify(receipt) },
       })
     ).text;

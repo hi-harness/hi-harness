@@ -1,6 +1,7 @@
 import { dataScopeKey, type AccountSessionView } from '@hh/contracts';
 
 export type OnboardingStage =
+  | 'welcome'
   | 'agent'
   | 'access'
   | 'models'
@@ -24,7 +25,8 @@ export function readOnboarding(
   key: string,
 ): OnboardingStage | undefined {
   const value = storage.getItem(key);
-  return value === 'agent' ||
+  return value === 'welcome' ||
+    value === 'agent' ||
     value === 'access' ||
     value === 'models' ||
     value === 'connectors' ||

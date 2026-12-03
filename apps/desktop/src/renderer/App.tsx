@@ -464,9 +464,9 @@ export function App() {
   useDesktopLanguage();
   return (
     <AccountGate>
-      {(session) => (
+      {(session, onUpdated) => (
         <DesktopUpdateProvider>
-          <OnboardingGate key={onboardingKey(session)} session={session}>
+          <OnboardingGate key={onboardingKey(session)} session={session} onUpdated={onUpdated}>
             <RestoreDesktopChat session={session} />
           </OnboardingGate>
         </DesktopUpdateProvider>

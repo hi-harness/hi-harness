@@ -1,6 +1,6 @@
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { petText } from './pet-text.js';
-import { t } from './locale.js';
+import { t, useDesktopLanguage } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useRef, useState } from 'react';
 import { petGrids, type PetCatalogItem } from '@hh/contracts';
@@ -13,6 +13,7 @@ import { usePetLibraryTools } from './pet-library-tools.js';
 import { UiSwitch } from './ui-switch.js';
 
 export function PetsPanel() {
+  const language = useDesktopLanguage();
   const [state, setState] = useState<PetState>();
   const [selectedId, setSelectedId] = useState('');
   const [error, setError] = useState('');
@@ -63,7 +64,7 @@ export function PetsPanel() {
   }, []);
   const items = state?.catalog?.items;
   const selected = items?.find((item) => item.id === selectedId);
-  const selectedText = selected && petText(selected);
+  const selectedText = selected && petText(selected, language);
   const library = usePetLibraryTools({
     state,
     selected,
@@ -174,7 +175,7 @@ export function PetsPanel() {
                     )}
                   </span>
                   <span className="pet-card-copy">
-                    <strong>{petText(item).name}</strong>
+                    <strong>{petText(item, language).name}</strong>
                     <small>
                       v{item.version}
                       {' · '}{' '}
@@ -198,7 +199,9 @@ export function PetsPanel() {
                     type="button"
                     className="pet-icon-button pet-card-delete"
                     data-ui-tooltip={t('settings.pets.deletePet')}
-                    aria-label={t('settings.pets.deleteNamedPet', { pet: petText(item).name })}
+                    aria-label={t('settings.pets.deleteNamedPet', {
+                      pet: petText(item, language).name,
+                    })}
                     disabled={library.blocked}
                     onClick={() => library.requestDelete(item)}
                   >

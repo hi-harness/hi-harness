@@ -3,6 +3,8 @@ import { Input } from '@heroui/react/input';
 import { Label } from '@heroui/react/label';
 import { ToggleButton } from '@heroui/react/toggle-button';
 import { ToggleButtonGroup } from '@heroui/react/toggle-button-group';
+import { transitionSetup as transitionSetupContent } from './setup-transition.js';
+
 import type { AccountLoginProviderView, AccountView } from '@hh/contracts';
 import { desktopAgentName, desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -19,6 +21,8 @@ export interface AccountSubmission {
   };
 }
 export type AccountLoginProvider = AccountLoginProviderView;
+
+const transitionSetup = (update: () => void) => transitionSetupContent(update, false, true);
 
 const lastUsernameKey = 'hh.desktop.lastUsername';
 const accountModes = ['register', 'login'] as const;
@@ -159,12 +163,14 @@ export function AccountForm({
           type="button"
           className="auth-method-switch"
           disabled={busy}
-          onClick={() => {
-            setEmailMode(!showEmail);
-            setVisible(false);
-            setError('');
-            setPassword('');
-          }}
+          onClick={() =>
+            transitionSetup(() => {
+              setEmailMode(!showEmail);
+              setVisible(false);
+              setError('');
+              setPassword('');
+            })
+          }
         >
           {showEmail
             ? t('settings.accountForm.otherSignInOptions')
@@ -184,11 +190,13 @@ export function AccountForm({
             onSelectionChange={(keys) => {
               const next = accountModes.find((value) => keys.has(value));
               if (!next || next === mode) return;
-              setMode(next);
-              setTransfer(false);
-              setVisible(false);
-              setError('');
-              setPassword('');
+              transitionSetup(() => {
+                setMode(next);
+                setTransfer(false);
+                setVisible(false);
+                setError('');
+                setPassword('');
+              });
             }}
           >
             {accountModes.map((value) => (
@@ -337,11 +345,13 @@ export function AccountForm({
 }
 
 export function LocalNameForm({
+  initialName,
   transferGuest,
   submit,
   submitEmail,
   onBusyChange,
 }: {
+  initialName?: string;
   transferGuest?: string | undefined;
   submit: (name: string) => Promise<void>;
   submitEmail: ((value: AccountSubmission) => Promise<void>) | undefined;
@@ -349,7 +359,7 @@ export function LocalNameForm({
 }) {
   const [emailMode, setEmailMode] = useState(false);
   const [nickname, setName] = useState<string>();
-  const name = nickname ?? t('settings.accountForm.defaultNickname');
+  const name = nickname ?? initialName ?? t('settings.accountForm.defaultNickname');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   if (emailMode && submitEmail)
@@ -366,7 +376,7 @@ export function LocalNameForm({
           type="button"
           className="auth-method-switch"
           disabled={busy}
-          onClick={() => setEmailMode(false)}
+          onClick={() => transitionSetup(() => setEmailMode(false))}
         >
           {t('settings.accountForm.continueLocally')}
         </button>
@@ -409,7 +419,12 @@ export function LocalNameForm({
         />
       </label>
       {error && <p role="alert">{error}</p>}
-      <button className="pill primary auth-submit" disabled={busy || !name.trim()}>
+      <button
+        className="pill primary auth-submit"
+        aria-busy={busy}
+        aria-disabled={busy || !name.trim()}
+        disabled={!name.trim()}
+      >
         {t('settings.accountForm.next')}
       </button>
       {submitEmail && (
@@ -417,7 +432,7 @@ export function LocalNameForm({
           type="button"
           className="auth-method-switch"
           disabled={busy}
-          onClick={() => setEmailMode(true)}
+          onClick={() => transitionSetup(() => setEmailMode(true))}
         >
           {t('settings.accountForm.signInOrRegisterWith')}
         </button>

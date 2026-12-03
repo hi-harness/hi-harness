@@ -163,6 +163,24 @@ async function installPackage(kind: Exclude<InstallKind, 'codex'>, stage: string
   }
 }
 
+// Environment discovery never starts an RPC session or checks runtime capabilities.
+export async function probeHarnessVersion(entry: Entry) {
+  try {
+    return await withPrivateTempDirectory(async (home) => {
+      const { stdout } = await exec(entry.command, [...entry.args, '--version'], {
+        timeout: 5000,
+        windowsHide: true,
+        maxBuffer: 65536,
+        cwd: home,
+        env: installEnvironment(home),
+      });
+      return /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(stdout)?.[0];
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 export async function probeHarness(kind: InstallKind, entry: Entry) {
   try {
     if (kind === 'pi') {
@@ -339,7 +357,7 @@ export function createHarnessInstallations(
   let findingCodex: Promise<Found | undefined> | undefined;
   let inspectingCodex: Promise<Found | undefined> | undefined;
   function discover(kind: InstallKind, versionOnly = false) {
-    if (kind !== 'codex') return find(kind);
+    if (kind !== 'codex') return find(kind, versionOnly);
     if (versionOnly)
       return (inspectingCodex ??= find(kind, true).finally(() => {
         inspectingCodex = undefined;
@@ -361,7 +379,9 @@ export function createHarnessInstallations(
       )
         continue;
       const version = versionOnly
-        ? await versionForStatus(entry.command)
+        ? kind === 'codex'
+          ? await versionForStatus(entry.command)
+          : await probeHarnessVersion(entry)
         : await probe(kind, entry);
       if (version) {
         if (kind === 'codex' && (await selection()).lastVerified !== entry.command) {

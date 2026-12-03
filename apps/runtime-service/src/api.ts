@@ -200,7 +200,7 @@ export interface RuntimeServiceDependencies {
     refreshGoal?(context: RequestContext, goalId: string): Promise<void>;
     register(context: RequestContext, goalId: string): Promise<unknown>;
   }): {
-    initialize(context: RequestContext): Promise<void>;
+    initialize(context: RequestContext, locale?: 'zh-CN' | 'en'): Promise<void>;
     step(context: RequestContext, step: string, locale: 'zh-CN' | 'en'): Promise<void>;
   };
 }

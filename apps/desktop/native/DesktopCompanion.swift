@@ -129,7 +129,7 @@ private final class CompanionSpeechPanel: NSPanel {
     }
     func show() {
         guard !isClosed else { return }
-        guard pet == nil else { return }
+        if pet != nil { revealPet(); return }
         let pet = CompanionPanel(contentRect: NSRect(origin: .zero, size: petWindowSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         pet.title = DesktopLanguage.text("hi harness 桌宠", "hi harness pet")
         pet.isOpaque = false; pet.backgroundColor = .clear; pet.hasShadow = false
@@ -143,7 +143,13 @@ private final class CompanionSpeechPanel: NSPanel {
         pet.setFrameOrigin(clamped(origin, size: pet.frame.size))
         pet.contentView?.layoutSubtreeIfNeeded()
         pet.contentView?.displayIfNeeded()
+        pet.alphaValue = 0
         pet.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.5
+            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            pet.animator().alphaValue = 1
+        }
         self.pet = pet
         petVisible = true
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -202,6 +208,23 @@ private final class CompanionSpeechPanel: NSPanel {
             center.delegate = nil
             center.removeAllPendingNotificationRequests()
             center.removeAllDeliveredNotifications()
+        }
+    }
+    func hideForIdentityChange() {
+        dismissSpeech()
+        dismissPanel()
+        petVisible = false
+        if let pet {
+            NSAnimationContext.runAnimationGroup({ context in
+                context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.5
+                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                pet.animator().alphaValue = 0
+            }, completionHandler: { [weak self, weak pet] in
+                Task { @MainActor in
+                    guard let self, !self.petVisible else { return }
+                    pet?.orderOut(nil)
+                }
+            })
         }
     }
     func resetIdentity() {
@@ -639,7 +662,14 @@ private final class CompanionSpeechPanel: NSPanel {
     }
     func revealPet() {
         guard let pet else { return }
-        pet.orderFrontRegardless(); petVisible = true
+        let wasVisible = petVisible
+        petVisible = true
+        if !wasVisible { pet.alphaValue = 0 }
+        pet.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.5
+            pet.animator().alphaValue = 1
+        }
     }
     func hidePet() { dismissSpeech(); pet?.orderOut(nil); petVisible = false; dismissPanel() }
     private func clamped(_ point: NSPoint, size: NSSize) -> NSPoint {

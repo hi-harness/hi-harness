@@ -76,7 +76,7 @@ test('a failed notification reports saved state, still attempts the other sessio
   assert.equal(deliveries[1].trigger.kind, 'platform');
   assert.match(
     deliveries[1].text,
-    /^<system-reminder>[\s\S]*继续保持当前工作[\s\S]*<\/system-reminder>$/,
+    /^<system-reminder>[\s\S]*Continue the active work[\s\S]*<\/system-reminder>$/,
   );
 });
 

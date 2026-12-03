@@ -891,6 +891,8 @@ export function ChatView({
     [chat, setChat] = useState<ChatSnapshot | undefined>(initialChat),
     [quote, setQuote] = useState<{ input: MessageQuoteInput; preview: MessageQuote }>(),
     [error, setError] = useState(''),
+    [runtimeError, setRuntimeError] = useState(''),
+    [showRuntimeErrorInChat, setShowRuntimeErrorInChat] = useState(true),
     [switching, setSwitching] = useState(false),
     [pendingRuntime, setPendingRuntime] = useState<ChatProfile | null>(null),
     [switchingPermission, setSwitchingPermission] = useState(false),
@@ -913,6 +915,12 @@ export function ChatView({
     [runConversation, setRunConversation] = useState(''),
     [heldBatch, setHeldBatch] = useState(''),
     [run, setRun] = useState<ConversationRun>();
+  const editingRuntime = Boolean(modelSettingsContainer || runtimeSettingsContainer);
+  useEffect(() => {
+    // A probe can finish after Settings closes. Its warning stays with Settings.
+    if (editingRuntime) setShowRuntimeErrorInChat(false);
+  }, [editingRuntime]);
+  const chatError = error || (showRuntimeErrorInChat ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1051,8 +1059,13 @@ export function ChatView({
   const appliedAddition = useRef<typeof draftAddition>(undefined);
   chatRef.current = chat;
   const purpose = goal ? 'goal' : chat?.purpose === 'history' ? 'history' : 'main';
+  function reportSettingsError(message: string) {
+    setShowRuntimeErrorInChat(false);
+    setRuntimeError(message);
+  }
   async function open(
     profile: string,
+    reportError: (message: string) => void,
     model?: RuntimeModelSelection | null,
     permission?: RuntimePermission,
     runtimeSwitch?: { target: ChatProfile; checkReady(): Promise<boolean> },
@@ -1063,13 +1076,13 @@ export function ChatView({
     setSwitching(true);
     if (runtimeSwitch) setPendingRuntime(runtimeSwitch.target);
     setSwitchingPermission(permission !== undefined);
-    setError('');
+    reportError('');
     try {
       if (runtimeSwitch) {
         const ready = await withinSwitchLimit(runtimeSwitch.checkReady());
         if (version !== viewVersion.current) return;
         if (!ready) {
-          setError(t('desktop.chat.selectedAssistantUnavailable'));
+          reportError(t('desktop.chat.selectedAssistantUnavailable'));
           return;
         }
       }
@@ -1080,7 +1093,7 @@ export function ChatView({
         );
         if (desktopIdentity() !== identity || version !== viewVersion.current) return;
         if (healthy === false) {
-          setError(t('desktop.chat.codexFixFirst'));
+          reportError(t('desktop.chat.codexFixFirst'));
           window.dispatchEvent(new Event('hh-codex-health-changed'));
           return;
         }
@@ -1102,12 +1115,13 @@ export function ChatView({
       chatRef.current = next;
       setProfileId(next.profileId);
       setChat(next);
+      setRuntimeError('');
       if (desktopMain && runtimeSwitch)
         setProfiles([{ ...runtimeSwitch.target, availability: 'ready' }]);
       return next;
     } catch (error) {
       if (version === viewVersion.current) {
-        setError(
+        reportError(
           error instanceof SwitchTimeout
             ? t('desktop.chat.switchTimedOut')
             : t('desktop.chat.switchFailed'),
@@ -1169,7 +1183,7 @@ export function ChatView({
       !activeCatalog.error &&
       activeCatalog.items.some((item) => item.available !== false)
     ) {
-      void open(chat.profileId);
+      void open(chat.profileId, setError);
     }
   }, [hidden, historyKind, chat?.conversationId, chat?.model, activeCatalog]);
   function loadProfiles(profileId?: string) {
@@ -1186,7 +1200,8 @@ export function ChatView({
     const view = viewVersion.current;
     setRefreshing(true);
     if (!chatRef.current) setSyncState('connecting');
-    setError('');
+    setShowRuntimeErrorInChat(!editingRuntime);
+    setRuntimeError('');
     try {
       let restored = false;
       if (chatRef.current?.purpose === 'history') {
@@ -1265,9 +1280,11 @@ export function ChatView({
               current.map((profile) => (profile.profileId === status.profileId ? status : profile)),
             );
             if (status.availability === 'ready') {
-              if (!chatRef.current?.model) void open(status.profileId);
+              if (!chatRef.current?.model) void open(status.profileId, setRuntimeError);
             } else if (!status.recovering) {
-              setError(status.unavailableReason ?? t('desktop.chat.selectedAssistantUnavailable'));
+              setRuntimeError(
+                status.unavailableReason ?? t('desktop.chat.selectedAssistantUnavailable'),
+              );
             }
           },
           () => {
@@ -1278,21 +1295,21 @@ export function ChatView({
               !selectionPending.current &&
               (!chatRef.current || chatRef.current.profileId === target.profileId)
             )
-              setError(t('desktop.chat.selectedAssistantUnavailable'));
+              setRuntimeError(t('desktop.chat.selectedAssistantUnavailable'));
           },
         );
         return;
       }
       const selected = target?.availability === 'ready' ? target : undefined;
-      if (!selectedId && !selected) setError(t('desktop.chat.noAssistant'));
+      if (!selectedId && !selected) setRuntimeError(t('desktop.chat.noAssistant'));
       if (
         selected &&
         (chatRef.current?.profileId !== selected.profileId || !chatRef.current.model)
       ) {
-        await open(selected.profileId);
+        await open(selected.profileId, setRuntimeError);
       } else {
         if (selectedId && !selected)
-          setError(
+          setRuntimeError(
             savedProfile?.unavailableReason ?? t('desktop.chat.selectedAssistantUnavailable'),
           );
         if (!restored) {
@@ -1308,7 +1325,7 @@ export function ChatView({
         setSyncError(t('desktop.chat.localServiceRetry'));
       } else {
         setSyncState('disconnected');
-        setError(t('desktop.chat.localServiceUnavailable'));
+        setRuntimeError(t('desktop.chat.localServiceUnavailable'));
       }
     } finally {
       if (mounted.current && version === refreshVersion.current) setRefreshing(false);
@@ -2148,10 +2165,10 @@ export function ChatView({
       disabled: model.available === false,
     })),
   ];
-  const selectModel = async (key: string) => {
+  const selectModel = async (key: string, reportError: (message: string) => void) => {
     const selected = models.find((model) => modelKey(model) === key);
     if (!selected || selected.available === false) return false;
-    const updated = await open(profileId, {
+    const updated = await open(profileId, reportError, {
       id: selected.id,
       ...(selected.provider ? { provider: selected.provider } : {}),
       ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
@@ -2174,7 +2191,7 @@ export function ChatView({
         selected={selectedModelKey}
         unlisted={selectedModelKey && !listedSelection ? chat?.model?.id : undefined}
         disabled={!chat || selectionLocked || modelsLoading}
-        onSelect={selectModel}
+        onSelect={(key) => selectModel(key, setError)}
         onSettings={() => onOpenSettings('models')}
       />
     </div>
@@ -2191,7 +2208,7 @@ export function ChatView({
       (chat.model || !modelsLoading) &&
       connectionState === 'online',
   );
-  const launchContentReady = Boolean(chat || error || syncError);
+  const launchContentReady = Boolean(chat || error || runtimeError || syncError);
   useEffect(() => {
     onStartupReadyChange?.(startupReady);
   }, [onStartupReadyChange, startupReady]);
@@ -2846,11 +2863,14 @@ export function ChatView({
               selectionLocked: selectionLocked || refreshing,
               desktopMain,
               onSelectProfile: (target, checkReady) =>
-                void open(target.profileId, undefined, undefined, { target, checkReady }),
+                void open(target.profileId, reportSettingsError, undefined, undefined, {
+                  target,
+                  checkReady,
+                }),
             })}
-            {error && !selectedProfile?.recovering && (
+            {runtimeError && !selectedProfile?.recovering && (
               <p className="runtime-error" role="alert">
-                {error}
+                {runtimeError}
               </p>
             )}
           </>,
@@ -2871,13 +2891,13 @@ export function ChatView({
             placeholder={modelPlaceholder}
             busy={selectionLocked}
             disabled={!chat || modelsLoading}
-            error={error}
+            error={runtimeError}
             nextRunNote={
               active(chat) || chat?.status === 'queued'
                 ? t(goal ? 'desktop.chat.goalModelAppliesNext' : 'desktop.chat.modelAppliesNext')
                 : ''
             }
-            onSave={selectModel}
+            onSave={(key) => selectModel(key, reportSettingsError)}
           />,
           modelSettingsContainer,
         )}
@@ -2908,9 +2928,9 @@ export function ChatView({
               {goal.title}
             </p>
           ))}
-        {error && (
+        {chatError && (
           <p className="runtime-error" role="alert">
-            {error}
+            {chatError}
             {!chat && (
               <>
                 {' '}
@@ -3417,7 +3437,7 @@ export function ChatView({
                           if (level === chat.permission) return close();
                           if (level === 'full' && !fullConfirm) return setFullConfirm(true);
                           close();
-                          void open(profileId, undefined, level);
+                          void open(profileId, setError, undefined, level);
                         }}
                       >
                         <Icon name={permissionLabels[level].icon} />

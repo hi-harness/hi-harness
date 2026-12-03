@@ -1,5 +1,6 @@
 import { Input } from '@heroui/react/input';
 import { SetupProgress, WelcomeStory } from './setup-frame.js';
+import { transitionSetup } from './setup-transition.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { useResultToast } from './result-toast.js';
 import { hasSetup, presentation } from './desktop-presentation.js';
@@ -43,16 +44,29 @@ async function changeIdentity(
     | 'changePassword'
     | 'externalLogin',
   input?: unknown,
+  restartOnboarding = false,
 ) {
   await accountRequest(action, input);
-  if (action === 'local' || action === 'externalLogin' || action === 'register') {
+  if (
+    restartOnboarding ||
+    action === 'local' ||
+    action === 'externalLogin' ||
+    action === 'register'
+  ) {
     const { session } = await accountRequest('session');
     if (
       session &&
-      (action === 'local' || action === 'register' || hasSetup(session.account.providerId))
+      (restartOnboarding ||
+        action === 'local' ||
+        action === 'register' ||
+        hasSetup(session.account.providerId))
     ) {
       const key = onboardingKey(session);
-      if (!readOnboarding(localStorage, key))
+      if (restartOnboarding) {
+        localStorage.removeItem(key + ':kind');
+        localStorage.removeItem(key + ':profile');
+        localStorage.setItem(key, 'agent');
+      } else if (!readOnboarding(localStorage, key))
         localStorage.setItem(key, hasSetup(session.account.providerId) ? 'connectors' : 'agent');
     }
   }
@@ -61,6 +75,7 @@ async function changeIdentity(
 }
 
 function SignInPage() {
+  const [restartOnboarding, setRestartOnboarding] = useState(false);
   const [transferGuest, setTransferGuest] = useState<string>();
   const [providers, setProviders] = useState<AccountLoginProvider[]>();
   const [busy, setBusy] = useState(false);
@@ -92,9 +107,9 @@ function SignInPage() {
         submitEmail={
           providers.some((provider) => provider.exclusive)
             ? undefined
-            : ({ action, input }) => changeIdentity(action, input)
+            : ({ action, input }) => changeIdentity(action, input, restartOnboarding)
         }
-        submit={(displayName) => changeIdentity('local', { displayName })}
+        submit={(displayName) => changeIdentity('local', { displayName }, restartOnboarding)}
         onBusyChange={setBusy}
       />
     ) : (
@@ -103,7 +118,7 @@ function SignInPage() {
         providers={providers}
         onExternalLogin={(providerId) => changeIdentity('externalLogin', { providerId })}
         onBusyChange={setBusy}
-        onSubmit={({ action, input }) => changeIdentity(action, input)}
+        onSubmit={({ action, input }) => changeIdentity(action, input, restartOnboarding)}
       >
         {error && (
           <p role="alert" className="runtime-error">
@@ -115,12 +130,22 @@ function SignInPage() {
   const language = <LanguageSettings login disabled={busy} />;
   if (desktopBridge() && !presentation)
     return (
-      <main className="onboarding onboarding-agent-select">
+      <main className="onboarding onboarding-agent-select signed-out-welcome">
         <WelcomeStory agentName={desktopAgentName()} />
+        {language}
         <section className="onboarding-panel">
-          {language}
-          <SetupProgress step={1} />
+          {restartOnboarding && <SetupProgress step={1} languageInShell />}
           {form}
+          {!restartOnboarding && (
+            <button
+              type="button"
+              className="account-link restart-onboarding-link"
+              disabled={busy}
+              onClick={() => transitionSetup(() => setRestartOnboarding(true))}
+            >
+              {t('setup.restartOnboarding')}
+            </button>
+          )}
         </section>
       </main>
     );
@@ -144,7 +169,10 @@ function SignInPage() {
 export function AccountGate({
   children,
 }: {
-  children: (session: AccountSessionView) => ReactNode;
+  children: (
+    session: AccountSessionView,
+    onUpdated: (updated: AccountSessionView) => void,
+  ) => ReactNode;
 }) {
   const [status, setStatus] = useState<DesktopAccountStatus>();
   const [error, setError] = useState('');
@@ -207,7 +235,8 @@ export function AccountGate({
     };
   }, [retry]);
   useLaunchContent(Boolean(error || (status && !status.session)));
-  if (status?.session) return children(status.session);
+  if (status?.session)
+    return children(status.session, (session) => setStatus({ ...status, session }));
   if (status && !error) return <SignInPage />;
   return (
     <main className="account-welcome">

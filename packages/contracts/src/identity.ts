@@ -6,6 +6,8 @@ export interface AgentDefinition {
   name: string;
   /** Absolute PA Runtime Service workspace; independent of the native Runtime's cwd/workspace. */
   workspace: string;
+  /** Display language at PA creation, used only to seed a missing AGENT.md. */
+  initialDisplayLanguage?: 'zh-CN' | 'en';
   /** Absolute user-supplied Soul file path; content loading belongs to Context. */
   soulPath?: string;
 }

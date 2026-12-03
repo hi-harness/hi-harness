@@ -8751,3 +8751,29 @@ dialog > .result-toast-region {
     animation: none;
   }
 }
+
+.market-categories {
+  max-width: var(--radix-popover-content-available-width);
+  max-height: var(--radix-popover-content-available-height);
+  overflow: auto;
+}
+
+html[data-identity-transition] #root {
+  opacity: 0;
+}
+
+/* Success receipts remain legible against white settings dialogs. */
+.result-toast-region .toast {
+  background: #edf9f1;
+  border-color: #b9e4c8;
+  color: #176b3b;
+}
+.result-toast-region .result-toast-icon {
+  background: #218358;
+  color: #fff;
+}
+.result-toast-region .result-toast-icon svg {
+  border: 0;
+  padding: 0;
+  border-radius: 0;
+}

@@ -1,3 +1,4 @@
+import { transitionLanguage } from './setup-transition.js';
 import { useState } from 'react';
 import { useDesktopLanguage, isDesktopLanguage, saveDesktopLanguage, t } from './locale.js';
 import { SettingsFormRow } from './settings-form-row.js';
@@ -18,7 +19,7 @@ export function LanguageSettings({ login = false, disabled = false } = {}) {
     setBusy(true);
     setFailed(false);
     try {
-      await saveDesktopLanguage(value);
+      await saveDesktopLanguage(value, transitionLanguage);
     } catch {
       setFailed(true);
     } finally {

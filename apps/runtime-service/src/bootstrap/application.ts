@@ -45,6 +45,7 @@ import {
   createRuntimeSecretStore,
   prepareIsolatedCodexLogin,
 } from '@hh/credentials';
+import { communicationLanguageTool } from './communication-language.js';
 import { createLocalCodexInference } from '../native-inference.js';
 import { upgradeEventStorage } from '@hh/events';
 import {
@@ -53,6 +54,7 @@ import {
   startLoop,
 } from './event-processing.js';
 import { createConfiguredDecisionProvider } from './decision.js';
+import { readAppDisplayLanguage } from './device-environment.js';
 import { createDefaultSchedules, defaultScheduleIds } from './default-schedules.js';
 import { createTaskConfirmationService } from '@hh/goals';
 import { createGoalDefaultSchedules, type GoalDefaultSchedules } from './goal-default-schedules.js';
@@ -277,6 +279,11 @@ async function startWithProvider(
       debugTracing.list({ ...context.scope, principalId: context.principalId }),
   };
   configureLogging({ level: config.logLevel });
+  const deviceEnvironmentFile = join(
+    config.agent.baseDirectory,
+    '.runtime/desktop-environment.json',
+  );
+  let displayLanguage = await readAppDisplayLanguage(deviceEnvironmentFile);
   const log = createLogger('runtime-service');
   log.info('runtime_service.paths_resolved', {
     dataRoot: config.storage.dataRoot,
@@ -343,7 +350,13 @@ async function startWithProvider(
   const activeLocalAccounts = () => Promise.all(config.accounts.map(activeLocalAccount));
   const goalTasks = createGoalTaskService(storage);
   startupPhase(dependencies, 'storage');
-  const agents = createAgentDirectory(storage, provider);
+  const agents = createAgentDirectory(storage, provider, {
+    // A WebView can change language without restarting the service. Only PA creation needs a fresh read.
+    read: () => readAppDisplayLanguage(deviceEnvironmentFile),
+    get current() {
+      return displayLanguage;
+    },
+  });
   const accounts = createAccountAuthentication(storage.accounts, async (owner) => {
     const context = await agents.resolve(owner, 'default');
     const { workspace } = await agents.getDefinition(context);
@@ -732,7 +745,7 @@ async function startWithProvider(
                     return account
                       ? prompts.render({
                           id: 'conversation.account-identity',
-                          version: '1.0.0',
+                          version: '1.1.0',
                           variables: {
                             display_name: account.displayName,
                             username: account.username,
@@ -806,6 +819,10 @@ async function startWithProvider(
           : {},
       ),
   });
+  const languageTool = communicationLanguageTool(
+    (context) => agents.getDefinition(context),
+    () => conversations,
+  );
   const workspaceTools = createWorkspaceReadToolService({
     read: createWorkspaceReader({
       workspace: async (context) => (await agents.getDefinition(context)).workspace,
@@ -866,10 +883,7 @@ async function startWithProvider(
         {
           storage: hookedStorage,
           defaultInference,
-          deviceEnvironmentFile: join(
-            config.agent.baseDirectory,
-            '.runtime/desktop-environment.json',
-          ),
+          deviceEnvironmentFile,
           ...(compiler ? { context: compiler } : {}),
           goalTasks,
           ...goalHooks,
@@ -942,6 +956,7 @@ async function startWithProvider(
             ...(sourceTools ? [sourceTools] : []),
             skillTools,
             workspaceTools,
+            languageTool,
           ],
           registry,
           authorizeDispatch: dependencies.authorizeDispatch ?? authorizeLocal,
@@ -1132,6 +1147,7 @@ async function startWithProvider(
             !dependencies.managesAccountSchedules?.((await readAccount(context))?.providerId),
         ),
         Boolean(execution && compiler && !usesDebugExecution),
+        displayLanguage,
       );
       memoryProcessing?.resume(context);
       await conversations.resume(context);
@@ -1342,6 +1358,7 @@ async function startWithProvider(
       conversations,
     });
     goalDefaultSchedules = createGoalDefaultSchedules({
+      displayLanguage: () => displayLanguage,
       storage,
       scheduler: processing.scheduler,
       conversations,
@@ -2224,10 +2241,7 @@ async function startWithProvider(
         },
         async status() {
           const rows = await Promise.all(
-            harnessKinds.map(async (kind) => [
-              kind,
-              Boolean(await installs.discover(kind, kind === 'codex')),
-            ]),
+            harnessKinds.map(async (kind) => [kind, Boolean(await installs.discover(kind, true))]),
           );
           return Object.fromEntries(rows);
         },
@@ -2394,7 +2408,14 @@ async function startWithProvider(
         ? {
             onAccountSession(context) {
               setImmediate(() => {
-                void opening?.initialize(context).catch((error: unknown) => {
+                void (async () => {
+                  const locale = await readAppDisplayLanguage(deviceEnvironmentFile);
+                  if (displayLanguage !== locale) {
+                    displayLanguage = locale;
+                    await resumeAgent(context);
+                  }
+                  await opening?.initialize(context, locale);
+                })().catch((error: unknown) => {
                   log.warn('first_run.message_goal_initialization_failed', {
                     errorType: error instanceof Error ? error.name : 'Unknown',
                   });

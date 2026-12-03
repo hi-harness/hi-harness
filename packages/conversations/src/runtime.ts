@@ -269,7 +269,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (fresh) {
         const guidance = await createPromptService().render({
           id: 'conversation.fresh-background',
-          version: '1.0.0',
+          version: '1.1.0',
           variables: {},
         });
         pack.instruction = [pack.instruction, guidance.text.trim()].join('\n\n');
@@ -539,6 +539,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       });
       const session = await adapter.createSession({
         sessionBindingId: freshRunId ?? id,
+        ...(conversation.sidechatOrigin ? { sidechatOrigin: conversation.sidechatOrigin } : {}),
         purpose:
           conversation.purpose === 'goal'
             ? 'goal_run'
@@ -1857,7 +1858,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (!quote.text.trim()) throw new ApplicationError('invalid_request', 'Empty quote');
     const rendered = await createPromptService().render({
       id: 'conversation.message-quote',
-      version: '1.0.0',
+      version: '1.1.0',
       variables: { quote: JSON.stringify(quote), message: input.text },
     });
     return { ...message, text: rendered.text, displayText: input.displayText ?? input.text, quote };
@@ -1998,6 +1999,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             if (status) return status;
             if (desktopMain === 'selection') return { ...p, availability: 'unavailable' as const };
           }
+          // Choosing a configured Agent must not acquire a runtime connection.
+          // Execution readiness is checked when the Agent is actually used.
+          if (desktopMain === 'selection') return { ...p, availability: 'ready' as const };
           try {
             return {
               ...p,
