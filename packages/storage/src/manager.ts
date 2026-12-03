@@ -31,6 +31,7 @@ import {
   type StorageLayout,
   type StorageLayoutStore,
   type StoragePublicationQueue,
+  type StorageRetirementMutation,
 } from './layout.js';
 import {
   storageMigrationAliases,
@@ -52,6 +53,11 @@ import {
   type StorageSeed,
 } from './replication-coordinator.js';
 import { activatePublishedStorageEpoch } from './storage-epoch.js';
+import {
+  persistStorageRetirement,
+  storageRetirementReplay,
+  storageRetirementTarget,
+} from './retirement.js';
 
 export { nextStorageInstanceId, StorageLayoutStore } from './layout.js';
 export type { StorageInstanceConfiguration, StorageLayout } from './layout.js';
@@ -147,11 +153,14 @@ const storageControlConflicts = new Set([
   'storage_replication_target_not_caught_up',
   'storage_retirement_replication_pending',
   'storage_retirement_in_progress',
+  'storage_retirement_primary',
   'storage_managed_instance_path_exists',
 ]);
 
 function storageControlError(error: unknown): ApplicationError {
   if (error instanceof ApplicationError) return error;
+  if (error instanceof Error && error.message === 'storage_retirement_target_unavailable')
+    return new ApplicationError('not_found', 'Storage instance is unavailable for retirement');
   if (error instanceof Error && storageControlConflicts.has(error.message))
     return new ApplicationError(
       'conflict',
@@ -266,6 +275,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
   readonly #shutdown: () => Promise<void>;
   readonly #exclusive: boolean;
   readonly #queuePublication: StoragePublicationQueue;
+  readonly #retireLayout: StorageRetirementMutation;
+  readonly #retired = new Set<string>();
   readonly #identifyForReopen: (
     instance: StorageInstanceConfiguration,
   ) => Promise<StorageMigrationIdentity | undefined>;
@@ -282,6 +293,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     shutdown: () => Promise<void>,
     exclusive: boolean,
     queuePublication: StoragePublicationQueue,
+    retireLayout: StorageRetirementMutation,
     identifyForReopen: (
       instance: StorageInstanceConfiguration,
     ) => Promise<StorageMigrationIdentity | undefined>,
@@ -295,6 +307,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     this.#shutdown = shutdown;
     this.#exclusive = exclusive;
     this.#queuePublication = queuePublication;
+    this.#retireLayout = retireLayout;
     this.#identifyForReopen = identifyForReopen;
   }
 
@@ -304,7 +317,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     ...context
   }: StorageManagerOptions<Service>): Promise<StorageManager<Service>> {
     const dataRoot = await preparePrivateDirectory(context.dataRoot);
-    const { layout, initialize, queue, complete } = createManagedStorageLayout(dataRoot);
+    const { layout, initialize, queue, complete, retire } = createManagedStorageLayout(dataRoot);
     const releaseOwner = context.exclusive
       ? await acquirePrivateProcessOwner(join(dataRoot, 'db', '.runtime-owners')).catch(
           (error: unknown) => {
@@ -402,6 +415,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
         shutdown,
         context.exclusive === true,
         queue,
+        retire,
         async (instance) => {
           const registration = registry.getFormat(instance);
           if (!registration?.identify) return undefined;
@@ -443,7 +457,9 @@ export class StorageManager<Service extends StorageService = StorageService> {
   }
 
   getBackend(instanceId: string): StorageBackend<Service> | undefined {
-    return this.#stopping ? undefined : this.#backends.get(instanceId);
+    return this.#stopping || this.#retired.has(instanceId)
+      ? undefined
+      : this.#backends.get(instanceId);
   }
 
   /** Persist an explicit request without changing the route of the running Runtime. */
@@ -484,6 +500,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
             restartRequired = true;
           break;
         case 'retire':
+          await this.#retireManaged(command);
+          break;
         case 'cleanup':
           throw new Error('storage_control_action_unavailable');
       }
@@ -502,15 +520,69 @@ export class StorageManager<Service extends StorageService = StorageService> {
   }
 
   /** Fence the selected replica until the manager's retirement layout change completes. */
-  withStorageTargetRetirement<Result>(id: string, work: () => Promise<Result>): Promise<Result> {
+  withStorageTargetRetirement<Result>(
+    id: string,
+    work: (leaveStaleCopy: boolean) => Promise<Result>,
+  ): Promise<Result> {
     if (this.#stopping || !this.#exclusive)
       return Promise.reject(new Error('storage_control_requires_owner'));
     return (
-      this.#replication?.withTargetRetirement(id, work, async () => {
-        const layout = await this.layout.read();
-        return layout?.activeStorages.some((instance) => instance.id === id) ?? false;
-      }) ?? work()
+      this.#replication?.withTargetRetirement(
+        id,
+        work,
+        async () => {
+          const layout = await this.layout.read();
+          return layout?.activeStorages.some((instance) => instance.id === id) ?? false;
+        },
+        async () => this.#retirementMayLeaveStaleCopy(await this.layout.read(), id),
+      ) ?? work(false)
     );
+  }
+
+  #retirementMayLeaveStaleCopy(layout: StorageLayout | undefined, id: string): boolean {
+    const replication = layout?.replication;
+    return (
+      replication?.transition?.requiresBaseline?.includes(id) === true &&
+      replication.targets.includes(id)
+    );
+  }
+
+  async #retireManaged(command: StorageTargetCommand): Promise<void> {
+    const layout = await this.layout.read();
+    if (!layout) throw new Error('storage_layout_missing');
+    if (!storageRetirementReplay(layout, command)) {
+      const primaryId = this.#snapshot.primaryStorageId;
+      storageRetirementTarget(layout, primaryId, command);
+      await this.withStorageTargetRetirement(command.targetId, (leaveStaleCopy) =>
+        persistStorageRetirement(
+          this.layout,
+          this.#retireLayout,
+          primaryId,
+          command,
+          async (current, instance) => {
+            // An explicitly abandoned replica cannot authorize destructive cleanup.
+            if (leaveStaleCopy) return undefined;
+            const managed = current.managedInstances?.[instance.id];
+            const expected = managed?.identity;
+            if (!managed?.ready || !expected?.fileKey) return undefined;
+            const actual = await this.#identifyForReopen(instance).catch(() => undefined);
+            if (!actual || !storageMigrationIdentityMatches(expected, actual)) return undefined;
+            return {
+              config: instance.config,
+              identity: { ...expected, fileKey: expected.fileKey },
+            };
+          },
+        ),
+      );
+    }
+    const id = command.targetId;
+    this.#retired.add(id);
+    this.#replication?.forgetRetiredTarget(id);
+    // A failed close retains the owned handle for a repeated command or Runtime shutdown.
+    const backend = this.#backends.get(id);
+    if (!backend) return;
+    await backend.close();
+    this.#backends.delete(id);
   }
 
   async #controlSnapshot(): Promise<StorageInstancesSnapshot> {
@@ -522,34 +594,54 @@ export class StorageManager<Service extends StorageService = StorageService> {
       configRevision: layout.configRevision,
       primaryStorageId: layout.primaryStorageId,
       formats: this.registry.listManagedFormats(),
-      instances: layout.activeStorages.map(({ id, type, format, formatVersion }) => {
-        const current = progress?.get(id);
-        const backend = this.#backends.get(id);
-        const state = backend
-          ? 'ready'
-          : layout.managedInstances?.[id]?.ready === false
-            ? 'pending'
-            : 'failed';
-        const actions: StorageInstanceAction[] = [];
-        if (!layout.pendingPublication && id !== layout.primaryStorageId) {
-          if (
-            backend &&
-            !layout.replication?.targets.includes(id) &&
-            (type === 'standard' ? backend.migration && backend.replication : backend.auxiliary)
-          )
-            actions.push('migrate');
-          if (current === 'caught_up' && type === 'standard') actions.push('requestPrimary');
-        }
-        return {
+      instances: [
+        ...layout.activeStorages.map<StorageInstancesSnapshot['instances'][number]>(
+          ({ id, type, format, formatVersion }) => {
+            const current = progress?.get(id);
+            const backend = this.#backends.get(id);
+            const state = backend
+              ? 'ready'
+              : layout.managedInstances?.[id]?.ready === false
+                ? 'pending'
+                : 'failed';
+            const enrolled = layout.replication?.targets.includes(id);
+            const actions: StorageInstanceAction[] = [];
+            if (!layout.pendingPublication && id !== layout.primaryStorageId) {
+              if (
+                backend &&
+                !enrolled &&
+                (type === 'standard' ? backend.migration && backend.replication : backend.auxiliary)
+              )
+                actions.push('migrate');
+              if (current === 'caught_up' && type === 'standard') actions.push('requestPrimary');
+              if (
+                !enrolled ||
+                current === 'caught_up' ||
+                ((!backend || current === 'failed') &&
+                  this.#retirementMayLeaveStaleCopy(layout, id))
+              )
+                actions.push('retire');
+            }
+            return {
+              id,
+              type,
+              format,
+              formatVersion,
+              state,
+              actions,
+              ...(current ? { progress: current } : {}),
+            };
+          },
+        ),
+        ...(layout.retiredStorages ?? []).map(({ id, type, format, formatVersion }) => ({
           id,
           type,
           format,
           formatVersion,
-          state,
-          actions,
-          ...(current ? { progress: current } : {}),
-        };
-      }),
+          state: 'retired' as const,
+          actions: [],
+        })),
+      ],
       ...(lastStoragePublication(layout) ? { publication: lastStoragePublication(layout)! } : {}),
     };
   }
@@ -557,7 +649,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
   #commandRecord(layout: StorageLayout, command: StorageCreateCommand | StorageTargetCommand) {
     if (
       layout.pendingPublication?.operationId === command.operationId ||
-      layout.publications?.some(({ request }) => request.operationId === command.operationId)
+      layout.publications?.some(({ request }) => request.operationId === command.operationId) ||
+      layout.retiredStorages?.some(({ operationId }) => operationId === command.operationId)
     )
       throw new Error('storage_control_operation_conflict');
     const previous = layout.storageCommands?.find(
@@ -609,6 +702,9 @@ export class StorageManager<Service extends StorageService = StorageService> {
       const id = nextStorageInstanceId(command.format, [
         ...layout.activeStorages.map((entry) => entry.id),
         ...Object.keys(layout.managedInstances ?? {}),
+        ...(layout.retiredStorages?.map(({ id }) => id) ?? []),
+        ...(layout.publications?.flatMap(({ request }) => [request.sourceId, request.targetId]) ??
+          []),
       ]);
       const created: StorageInstanceConfiguration = {
         ...command.format,

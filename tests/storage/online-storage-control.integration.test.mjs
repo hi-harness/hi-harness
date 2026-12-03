@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFile, rename, writeFile } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
@@ -276,6 +278,148 @@ test('an offline SQLite follower rebaselines across epochs and can become primar
     assert.deepEqual((await get(manager, id)).value, { primary });
 });
 
+test('an unavailable follower with a pending baseline can be retired without overwriting its replacement', async (t) => {
+  let offline = false;
+  const open = await install(t, {
+    sqlite(registration) {
+      return {
+        ...registration,
+        async create(config, openContext) {
+          if (!openContext.instanceId.endsWith('-003'))
+            return registration.create(config, openContext);
+          if (offline) throw new Error('Fixture third instance is offline');
+          const backend = await registration.create(config, openContext);
+          return {
+            ...backend,
+            migration: {
+              ...backend.migration,
+              async rebaseline() {
+                throw new Error('Fixture interrupted after the baseline intent committed');
+              },
+            },
+          };
+        },
+      };
+    },
+  });
+  let manager = await open();
+  const second = await enrollSqlite(manager, 'second');
+  const third = await enrollSqlite(manager, 'third');
+  const { location } = await manager.getBackend(third).migration.identify();
+  await action(manager, {
+    action: 'requestPrimary',
+    targetId: second,
+    operationId: 'promote-second',
+  });
+  offline = true;
+  await manager.close();
+  manager = await open();
+  assert.equal((await list(manager)).primaryStorageId, second);
+  await manager.close();
+  offline = false;
+  manager = await open();
+  await until(
+    () => instance(manager, third),
+    (entry) => entry.progress === 'failed',
+  );
+  assert.ok((await manager.layout.read()).replication.seeds[third].previousPoint);
+  await manager.close();
+  await rename(location, `${location}.original`);
+  const original = await readFile(`${location}.original`);
+  const replacement = new DatabaseSync(location);
+  replacement.exec("CREATE TABLE unrelated(value TEXT); INSERT INTO unrelated VALUES('preserve')");
+  replacement.close();
+  const bytes = await readFile(location);
+
+  manager = await open();
+  assert.equal((await list(manager)).primaryStorageId, second);
+  assert.equal(manager.getBackend(third), undefined);
+  assert.deepEqual((await instance(manager, third)).actions, ['retire']);
+  await put(manager, 'preserved-on-new-primary', { primary: 'B' });
+  await action(manager, { action: 'retire', targetId: third, operationId: 'retire-missing-third' });
+  assert.equal((await instance(manager, third)).state, 'retired');
+  assert.deepEqual((await instance(manager, third)).actions, []);
+  assert.deepEqual(await readFile(location), bytes);
+  assert.deepEqual(await readFile(`${location}.original`), original);
+});
+
+test('preserve an old follower ahead of the sealed cutover boundary', async (t) => {
+  const open = await install(t);
+  let manager = await open();
+  const first = (await list(manager)).primaryStorageId;
+  await put(manager, 'before-rollback', { preserve: true });
+  const second = await enrollSqlite(manager, 'second');
+  const third = await enrollSqlite(manager, 'third');
+  const initialPoint = (await manager.getBackend(first).replication.state()).point;
+  const [source, target, witness] = await Promise.all(
+    [first, second, third].map((id) => manager.getBackend(id).migration.identify()),
+  );
+  await manager.close();
+  const [sourceImage, targetImage] = await Promise.all([
+    readFile(source.location),
+    readFile(target.location),
+  ]);
+
+  manager = await open();
+  await put(manager, 'only-on-ahead-follower', { preserve: true });
+  await until(
+    () => instance(manager, third),
+    (entry) => entry.progress === 'caught_up',
+  );
+  const ahead = (await manager.getBackend(third).replication.state()).point;
+  assert.equal(ahead.epoch, initialPoint.epoch);
+  assert.ok(ahead.sequence > initialPoint.sequence);
+  await manager.close();
+
+  // Restore A and B in place, retaining their registered file identities and C's later commit.
+  await Promise.all([
+    writeFile(source.location, sourceImage),
+    writeFile(target.location, targetImage),
+  ]);
+  manager = await open();
+  await until(
+    () => instance(manager, second),
+    (entry) => entry.actions.includes('requestPrimary'),
+  );
+  await action(manager, {
+    action: 'requestPrimary',
+    targetId: second,
+    operationId: 'switch-after-rollback',
+  });
+  await manager.close();
+  manager = await open();
+  assert.equal((await list(manager)).primaryStorageId, second);
+  const layout = await manager.layout.read();
+  assert.deepEqual(layout.publications.at(-1).closedEpoch, {
+    head: initialPoint,
+    nextEpoch: layout.replication.epoch,
+    missedFollowers: [third],
+  });
+  await until(
+    () => instance(manager, third),
+    (entry) => entry.progress === 'failed',
+  );
+  assert.deepEqual((await manager.getBackend(third).replication.state()).point, ahead);
+  assert.equal((await manager.layout.read()).replication.seeds?.[third], undefined);
+  assert.equal(await get(manager, 'only-on-ahead-follower'), null);
+  await action(manager, {
+    action: 'retire',
+    targetId: third,
+    operationId: 'preserve-ahead-follower',
+  });
+  assert.equal((await instance(manager, third)).state, 'retired');
+  assert.deepEqual((await instance(manager, third)).actions, []);
+  const database = new DatabaseSync(witness.location, { readOnly: true });
+  try {
+    const row = database
+      .prepare('SELECT value FROM records WHERE collection=? AND id=?')
+      .get(collection, 'only-on-ahead-follower');
+    assert.deepEqual(JSON.parse(row.value), { preserve: true });
+  } finally {
+    database.close();
+  }
+});
+
 test('rebaseline a follower that missed successive sealed epochs', async (t) => {
   let offline = false;
   const open = await install(t, {
@@ -327,6 +471,34 @@ test('rebaseline a follower that missed successive sealed epochs', async (t) => 
       transaction.get(collection, 'after-two-switches'),
     );
   assert.deepEqual(followed.value, { present: true });
+});
+
+test('the journal prunes after the last target retires and a future target takes a fresh baseline', async (t) => {
+  const open = await install(t);
+  let manager = await open();
+  const primary = (await list(manager)).primaryStorageId;
+  const target = await enrollSqlite(manager, 'first-target');
+  await action(manager, { action: 'retire', targetId: target, operationId: 'retire-last' });
+  await put(manager, 'while-idle', { keep: true });
+  await until(
+    () => manager.getBackend(primary).replication.state(),
+    ({ retainedAfter, point }) => retainedAfter === point.sequence && retainedAfter > 0,
+  );
+  await manager.close();
+  manager = await open();
+  for (let index = 0; index < 8; index++)
+    await put(manager, `after-idle-restart-${index}`, { keep: true });
+  await until(
+    () => manager.getBackend(primary).replication.state(),
+    ({ retainedAfter, point }) => retainedAfter === point.sequence && retainedAfter >= 9,
+  );
+  const next = await enrollSqlite(manager, 'new-target');
+  const followed = await manager
+    .getBackend(next)
+    .storage.transaction(context, (transaction) =>
+      transaction.get(collection, 'after-idle-restart-7'),
+    );
+  assert.deepEqual(followed.value, { keep: true });
 });
 
 test('auxiliary selection and retry stay independent of standard replication', async (t) => {

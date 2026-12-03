@@ -15,6 +15,7 @@ import {
   type PublicationResult,
   type StoragePublicationRecord,
 } from './publication.js';
+import { readRetiredStorage, type RetiredStorageRecord } from './retirement.js';
 import {
   readManagedStorageInstances,
   readStorageControlCommands,
@@ -44,6 +45,7 @@ export interface StorageLayout {
   readonly managedInstances?: Readonly<Record<string, StorageManagedInstance>>;
   readonly storageCommands?: readonly StorageControlCommandRecord[];
   readonly replication?: StorageReplicationLayout;
+  readonly retiredStorages?: readonly RetiredStorageRecord[];
 }
 
 export function nextStorageInstanceId(key: StorageFormatKey, existingIds: Iterable<string>) {
@@ -105,6 +107,7 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     !Array.isArray(value.activeStorages)
   )
     throw new Error('Invalid storage layout');
+  const configRevision = value.configRevision;
   const activeStorages = value.activeStorages.map(readInstance);
   if (new Set(activeStorages.map(({ id }) => id)).size !== activeStorages.length)
     throw new Error('Duplicate storage instance ID');
@@ -139,6 +142,24 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
       : readStorageControlCommands(value.storageCommands);
   const replication =
     value.replication === undefined ? undefined : readStorageReplicationLayout(value.replication);
+  if (value.retiredStorages !== undefined && !Array.isArray(value.retiredStorages))
+    throw new Error('Invalid retired storage history');
+  const retiredStorages = value.retiredStorages?.map(readRetiredStorage);
+  if (
+    retiredStorages &&
+    (new Set([...activeStorages, ...retiredStorages].map(({ id }) => id)).size !==
+      activeStorages.length + retiredStorages.length ||
+      retiredStorages.some(({ retiredRevision }) => retiredRevision > configRevision))
+  )
+    throw new Error('Invalid retired storage history');
+  const operationIds = [
+    ...(publications?.map(({ request }) => request.operationId) ?? []),
+    ...(pendingPublication ? [pendingPublication.operationId] : []),
+    ...(storageCommands?.map(({ operationId }) => operationId) ?? []),
+    ...(retiredStorages?.map(({ operationId }) => operationId) ?? []),
+  ];
+  if (new Set(operationIds).size !== operationIds.length)
+    throw new Error('storage_control_operation_conflict');
   if (
     replication?.targets.includes(primary.id) ||
     replication?.targets.some((id) => !activeStorages.some((instance) => instance.id === id)) ||
@@ -154,6 +175,7 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     ...(managedInstances ? { managedInstances } : {}),
     ...(storageCommands ? { storageCommands } : {}),
     ...(replication ? { replication } : {}),
+    ...(retiredStorages ? { retiredStorages } : {}),
   };
 }
 
@@ -165,6 +187,8 @@ interface StorageLayoutUpdate<Result> {
 export type StoragePublicationQueue = <Result>(
   update: (current: StorageLayout | undefined) => Promise<StorageLayoutUpdate<Result>>,
 ) => Promise<Result>;
+
+export type StorageRetirementMutation = StoragePublicationQueue;
 
 export type StoragePublicationCompletion = (
   current: StorageLayout,
@@ -283,7 +307,7 @@ export class StorageLayoutStore {
   }
 }
 
-type LayoutMutation = 'initialize' | 'configuration' | 'queue' | 'complete';
+type LayoutMutation = 'initialize' | 'configuration' | 'queue' | 'complete' | 'retire';
 
 async function transactLayout<Result>(
   paths: StorageLayoutPaths,
@@ -304,6 +328,15 @@ async function transactLayout<Result>(
       throw new Error('Storage layout revision must advance by one');
     if (current && mutation !== 'complete' && next.primaryStorageId !== current.primaryStorageId)
       throw new Error('storage_primary_change_requires_publication');
+    if (
+      current &&
+      mutation !== 'retire' &&
+      (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) ||
+        current.activeStorages.some(
+          ({ id }) => !next.activeStorages.some((candidate) => candidate.id === id),
+        ))
+    )
+      throw new Error('storage_instance_change_requires_retirement');
     if (current && mutation === 'configuration') {
       const definitions = new Map(
         current.activeStorages.map((instance) => [instance.id, instance]),
@@ -354,6 +387,7 @@ export function createManagedStorageLayout(dataRoot: string) {
   const paths = layoutPaths(dataRoot);
   const layout = new StorageLayoutStore(dataRoot);
   const queue: StoragePublicationQueue = (update) => transactLayout(paths, 'queue', update);
+  const retire: StorageRetirementMutation = (update) => transactLayout(paths, 'retire', update);
   const complete: StoragePublicationCompletion = (current, result, epoch) =>
     transactLayout(paths, 'complete', async (latest) => {
       if (JSON.stringify(latest) !== JSON.stringify(current))
@@ -364,6 +398,7 @@ export function createManagedStorageLayout(dataRoot: string) {
   return {
     layout,
     queue,
+    retire,
     complete,
     initialize(initial: StorageLayout): Promise<void> {
       return transactLayout(paths, 'initialize', async (current) => {
