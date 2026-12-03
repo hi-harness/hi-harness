@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { HeroUIControlIcon } from '../renderer/control-icons.js';
+import { HeroUIControlIcon } from '../renderer/ui/control-icons.js';
 import { wbText } from './style-workbench-copy.js';
 import './style-workbench-official.css';
 

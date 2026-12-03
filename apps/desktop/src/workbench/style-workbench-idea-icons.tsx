@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 import type { HhTheme } from '@hh/design-tokens';
-import { TopicIcon, topicIconPalettes, type TopicIconKind } from '../renderer/topic-icon.js';
-import { desktopLanguage } from '../renderer/locale.js';
+import { TopicIcon, topicIconPalettes, type TopicIconKind } from '../renderer/ui/topic-icon.js';
+import { desktopLanguage } from '../renderer/i18n/locale.js';
 import './style-workbench-idea-icons.css';
 
 const topicLabels = {

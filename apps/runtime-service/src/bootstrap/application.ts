@@ -2,28 +2,28 @@ import { isLocalExecutableFile } from '@hh/fs';
 import { homedir } from 'node:os';
 import { harnessKinds } from '../install/harness-tools.js';
 import { builtInIdeas } from '../plugins/ideas.js';
-import { createRuntimeFollowups } from './followups.js';
+import { createRuntimeFollowups } from './conversations/followups.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
 import { createGoalTaskService } from '@hh/goals';
-import { createDesktopGoals } from './desktop-goals.js';
+import { createDesktopGoals } from './goals/desktop-goals.js';
 import { createGoalWorkspace, type GoalMutationHooks } from '@hh/goals';
 import { runHarnessInference } from '@hh/execution';
 import { createAttentionReader } from '@hh/notifications';
-import { withMemoryRead } from './memory-read.js';
+import { withMemoryRead } from './memory/memory-read.js';
 import {
   createModelUsageService,
   createBackgroundBudgetService,
   observeForConversation,
 } from '@hh/model-usage';
 import { attachModelUsageSqlite, attachPromptCaptureSqlite } from '@hh/model-usage/sqlite';
-import { transformConversationPrompt } from './conversation-prompts.js';
+import { transformConversationPrompt } from './conversations/conversation-prompts.js';
 import {
   assessRecallWithDecision,
   codexRecallProvider,
   createMainMemoryAssessor,
-} from './memory-recall-decision.js';
-import type { MemoryContextAssessor } from './memory-context.js';
-import { createDecisionModelSettings } from './decision-settings.js';
+} from './memory/memory-recall-decision.js';
+import type { MemoryContextAssessor } from './memory/memory-context.js';
+import { createDecisionModelSettings } from './decisions/decision-settings.js';
 import { createManagedPets } from '@hh/plugin-sdk';
 import { join, resolve } from 'node:path';
 import { createSessionReferenceService } from '@hh/context';
@@ -45,21 +45,24 @@ import {
   createRuntimeSecretStore,
   prepareIsolatedCodexLogin,
 } from '@hh/credentials';
-import { communicationLanguageTool } from './communication-language.js';
+import { communicationLanguageTool } from './conversations/communication-language.js';
 import { createLocalCodexInference } from '../native-inference.js';
 import { upgradeEventStorage } from '@hh/events';
 import {
   createScheduledConversationRouting,
   startEventProcessing,
   startLoop,
-} from './event-processing.js';
-import { createConfiguredDecisionProvider } from './decision.js';
+} from './events/event-processing.js';
+import { createConfiguredDecisionProvider } from './decisions/decision.js';
 import { readAppDisplayLanguage } from './device-environment.js';
-import { createDefaultSchedules, defaultScheduleIds } from './default-schedules.js';
+import { createDefaultSchedules, defaultScheduleIds } from './schedules/default-schedules.js';
 import { createTaskConfirmationService } from '@hh/goals';
-import { createGoalDefaultSchedules, type GoalDefaultSchedules } from './goal-default-schedules.js';
-import { createTaskNudge, type TaskNudgeService } from './task-nudge.js';
-import { createMemoryProcessing } from './memory-processing.js';
+import {
+  createGoalDefaultSchedules,
+  type GoalDefaultSchedules,
+} from './goals/goal-default-schedules.js';
+import { createTaskNudge, type TaskNudgeService } from './goals/task-nudge.js';
+import { createMemoryProcessing } from './memory/memory-processing.js';
 import {
   createLlmMemoryModel,
   createMemoryGenerationProjection,
@@ -86,15 +89,15 @@ import {
   skillSummaries,
   prewarmSkillCatalog,
 } from '@hh/skills';
-import { assembleIngestion } from './ingestion.js';
-import { withGoalContext } from './goal-context.js';
+import { assembleIngestion } from './events/ingestion.js';
+import { withGoalContext } from './goals/goal-context.js';
 import {
   createConversationEventReceiver,
   queryEventDetails,
   liveDecisionSnapshot,
   withEventContext,
-} from './event-routing.js';
-import { startConfiguredIngestionService } from './local-ingestion.js';
+} from './events/event-routing.js';
+import { startConfiguredIngestionService } from './events/local-ingestion.js';
 import {
   compileConversationContext,
   initializeEnterpriseContext,
@@ -150,7 +153,7 @@ import { writeRuntimeState } from './runtime-state.js';
 import { createExternalAccountLogin } from './account-login.js';
 import { installedPlugins } from '../installed-plugins.js';
 
-import { createMemoryGenerationSettings } from './memory-generation-settings.js';
+import { createMemoryGenerationSettings } from './memory/memory-generation-settings.js';
 
 /** 装配入口：仅加入已实现依赖，禁止把 scaffold 插件注册为可调度能力。 */
 function startupPhase(dependencies: RuntimeServiceDependencies, phase: string) {

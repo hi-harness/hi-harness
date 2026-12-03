@@ -1,8 +1,8 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChatView } from '../src/renderer/chat';
-import { client } from '../src/renderer/chat-client';
-import '../src/renderer/styles.css';
+import { ChatView } from '../src/renderer/pages/chat/chat';
+import { client } from '../src/renderer/host/chat-client';
+import '../src/renderer/app/styles.css';
 window.IS_REACT_ACT_ENVIRONMENT = true;
 const base = {
   conversationId: 'fixture',

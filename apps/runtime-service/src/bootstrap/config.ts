@@ -10,7 +10,7 @@ import {
   type ModelProviderConfig,
 } from '@hh/contracts';
 import type { PluginStaticConfiguration } from '@hh/plugin-sdk';
-import { readDecisionConfiguration } from './decision.js';
+import { readDecisionConfiguration } from './decisions/decision.js';
 import { resolveServicePaths } from '../config-paths.js';
 import type {
   HhConfigFile,

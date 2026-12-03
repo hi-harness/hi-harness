@@ -1,0 +1,1972 @@
+import { FeedbackToast } from '../ui/result-toast.js';
+import { hasSetup, presentation } from './desktop-presentation.js';
+import {
+  desktopBridge,
+  installedWindows,
+  windowsHost,
+  windowsRequest,
+} from '../host/desktop-bridge.js';
+import {
+  EgoLiteInstall,
+  WindowsEgoLiteNotice,
+  type EgoLiteStatusCache,
+} from '../pages/harnesses/ego-lite-install.js';
+import { ComputerUseAccessPanel } from '../pages/settings/computer-use-access.js';
+import { AccountAvatar, accountDisplayName } from '../pages/accounts/account-avatar.js';
+import { OverlayPresence } from '../ui/overlay-presence.js';
+import { isModelUsagePage } from '../pages/models/model-usage-navigation.js';
+import { LoadingLabel } from '../ui/loading.js';
+import { SessionColumn } from './session-column.js';
+import { NavigationIcon } from './navigation-icon.js';
+import { OnboardingGate, OnboardingCard } from '../pages/onboarding/onboarding.js';
+import { onboardingKey, readOnboarding } from '../pages/onboarding/onboarding-state.js';
+import { DeveloperTools } from '../pages/diagnostics/developer-tools.js';
+import { useLaunchContent } from './launch-content.js';
+import { Sidechats } from '../pages/chat/sidechats.js';
+import { UiTooltip } from '../ui/ui-tooltip.js';
+import {
+  SettingsDialog,
+  settingsNavigation,
+  isSettingsPage,
+  normalizeSettingsPage,
+} from '../pages/settings/settings.js';
+import { DiagnosticsDialog } from '../pages/diagnostics/diagnostics.js';
+import { StorageSpacePanel, useStorageSpace } from '../pages/settings/storage/storage-space.js';
+import { recordMonitoringView } from '../host/monitoring.js';
+import { LanguageSettings } from '../pages/settings/language-settings.js';
+import { AppearanceSettings } from '../pages/settings/appearance-settings.js';
+import {
+  MainChatAppearanceSettings,
+  MainChatCardContent,
+  mainChatColorKey,
+  mainChatColorStyle,
+  readMainChatColor,
+} from '../pages/settings/main-chat-appearance.js';
+import { desktopAgentName, desktopLanguage, t, useDesktopLanguage } from '../i18n/locale.js';
+import { AutoDownloadUpdateSetting, BuildInfo } from '../pages/settings/build-info.js';
+import { DesktopUpdateButton, DesktopUpdateProvider } from '../pages/settings/desktop-update.js';
+import { appendDraftText, ConversationDrafts } from '../pages/chat/composer-draft.js';
+import { ChatView, type AttentionNavigation, type MainDraftRequest } from '../pages/chat/chat.js';
+import { SchedulesPanel } from '../pages/schedules/schedules.js';
+import type { IdeaView } from '@hh/contracts';
+import { IdeaChoice, IdeaDialog, IdeasPanel, InspirationMenu } from '../pages/ideas/ideas.js';
+import { GoalUpdatesPanel, useGoalUpdates } from '../pages/goals/goal-updates.js';
+import { dataScopeKey } from '@hh/contracts';
+import { GoalRules, GoalTasks } from '../pages/goals/goal-detail.js';
+import { ItemsPage } from '../pages/goals/items-page.js';
+import { GoalActions, GoalPage } from '../pages/goals/goal-page.js';
+import { GoalStatusChip } from '../pages/goals/goal-status-chip.js';
+import { PartnerArchive } from '../pages/archive/partner-archive.js';
+import { OutputRulesSettings } from '../pages/settings/output-rules-settings.js';
+import { MemorySettingsPage } from '../pages/memory/memory-settings.js';
+import { useGoalPages, useGoalVersions } from '../pages/goals/goal-pages.js';
+import { client } from '../host/chat-client.js';
+import type {
+  Goal as FullGoal,
+  GoalProgress,
+  GoalSummary,
+  AccountSessionView,
+  ChatSnapshot,
+} from '@hh/contracts';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Drawer, Icon, SettingsDetailContext } from '../ui/components.js';
+import { IngestionPanel } from '../pages/connections/ingestion.js';
+import {
+  ConnectionsPanel,
+  useChannelAuthorization,
+  useConnectorCliStatus,
+  type ConnectionStatusCache,
+} from '../pages/connections/connections.js';
+import { AccountGate, AccountPanel, AccountMenu } from '../pages/accounts/accounts.js';
+import { desktopIdentity } from '../host/account-client.js';
+import { PluginsPanel } from '../pages/plugins/plugins.js';
+import { PetsPanel } from '../pages/pets/pets.js';
+import { PetAvatar as Avatar } from '../pages/pets/pet-avatar.js';
+import { SkillsPanel } from '../pages/skills/skills.js';
+import { DecisionSettingsPanel } from '../pages/settings/decisions/decision-settings.js';
+import { CodexIsolationSettings } from '../pages/harnesses/codex-isolation.js';
+import {
+  HarnessSettingsPanel,
+  type CodexCliProgress,
+} from '../pages/harnesses/harness-settings.js';
+import { ModelUsagePanel } from '../pages/models/model-usage.js';
+import { SettingsFormGroup, SettingsFormLabel } from '../pages/settings/settings-form-row.js';
+import {
+  composePluginUi,
+  PluginSurface,
+  PluginTabs,
+  usePluginUi,
+} from '../pages/plugins/plugin-ui.js';
+
+const navigation = [
+  ['chat', 'settings.App.mainChat', 'rail-chat'],
+  ['ideas', 'settings.App.ideas', 'rail-ideas'],
+  ['goals', 'settings.App.goals', 'goals'],
+  ['updates', 'settings.App.progress', 'progress-feed'],
+  ['todo', 'settings.App.tasks', 'rail-items'],
+  ...settingsNavigation,
+] as const;
+type Page = string;
+function normalizeAppPage(page: Page): Page {
+  if (page === 'items') return 'updates';
+  if (page === 'tasks') return 'todo';
+  return normalizeSettingsPage(page);
+}
+type ChatTarget =
+  | { kind: 'main' }
+  | { kind: 'goal'; goalId: string; title: string }
+  | {
+      kind: 'history';
+      snapshot: ChatSnapshot;
+    };
+const pageFromHash = (): Page => {
+  const value = normalizeAppPage(location.hash.slice(1));
+  return isModelUsagePage(value) ||
+    navigation.some(([id]) => id === value) ||
+    value === 'memory' ||
+    /^[a-z][a-z0-9-]*:[a-z][a-z0-9-]*$/.test(value)
+    ? value
+    : 'chat';
+};
+interface InstalledDesktopStatus {
+  warnings: string[];
+  settingsAvailable: boolean;
+  storageSpaceAvailable?: boolean;
+  codexWarning?: string;
+  codexRepairRequired?: boolean;
+  codexCliProgress?: CodexCliProgress | null;
+  codexIsolation?: boolean;
+  codexArchiveAvailable?: boolean;
+}
+
+function useInstalledStatus(runtimeOpen: boolean) {
+  const [status, setStatus] = useState<InstalledDesktopStatus>();
+  const bridge = desktopBridge();
+  useEffect(() => {
+    if (!bridge) return;
+    let active = true;
+    let statusRequest = 0;
+    let liveProgress: CodexCliProgress | null | undefined;
+    const onProgress = (event: Event) => {
+      const progress = (event as CustomEvent<CodexCliProgress | null>).detail;
+      liveProgress = progress;
+      setStatus((current) => current && { ...current, codexCliProgress: progress });
+    };
+    const refresh = () => {
+      const request = ++statusRequest;
+      void bridge.postMessage({ method: 'installedStatus', identity: desktopIdentity() }).then(
+        (value) => {
+          if (!active || request !== statusRequest) return;
+          const snapshot = value as InstalledDesktopStatus;
+          setStatus(
+            liveProgress === undefined ? snapshot : { ...snapshot, codexCliProgress: liveProgress },
+          );
+        },
+        () => {},
+      );
+    };
+    window.addEventListener('hh-codex-cli-progress', onProgress);
+    window.addEventListener('hh-codex-cli-applied', refresh);
+    refresh();
+    return () => {
+      active = false;
+      window.removeEventListener('hh-codex-cli-progress', onProgress);
+      window.removeEventListener('hh-codex-cli-applied', refresh);
+    };
+  }, [bridge, runtimeOpen]);
+  return status;
+}
+
+function InstalledStatus({
+  warnings,
+  codexWarning,
+  onSettings,
+  onCodexRepair,
+}: {
+  warnings: readonly string[];
+  codexWarning: string | undefined;
+  onSettings(): void;
+  onCodexRepair: (() => void) | undefined;
+}) {
+  if (!warnings.length && !codexWarning) return null;
+  return (
+    <>
+      {codexWarning && (
+        <FeedbackToast
+          blocking
+          action={
+            onCodexRepair
+              ? { children: t('settings.App.viewCodexRepairOptions'), onPress: onCodexRepair }
+              : undefined
+          }
+        >
+          {codexWarning}
+        </FeedbackToast>
+      )}
+      {warnings.map((warning) => {
+        const message =
+          warning === 'decision_token_missing'
+            ? t('settings.App.proactiveFollowIsPausedAdd')
+            : warning === 'runtime_profile_missing'
+              ? t('settings.App.runtimeProfileMissing')
+              : warning === 'runtime_configuration_unavailable'
+                ? t('settings.App.executionOrDecisionSettingsAre')
+                : '';
+        return (
+          message && (
+            <FeedbackToast
+              key={warning}
+              blocking
+              action={{ children: t('settings.App.openSettings'), onPress: onSettings }}
+            >
+              {message}
+            </FeedbackToast>
+          )
+        );
+      })}
+    </>
+  );
+}
+const fmtTime = (iso: string) => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(desktopLanguage(), { hour12: false });
+};
+const goalTimelineTime = (value: string) =>
+  new Date(value).toLocaleString(desktopLanguage(), {
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+function GoalRuntimeDetail({
+  versions,
+  goalId,
+  state,
+  managing,
+  onCloseManagement,
+}: {
+  goalId: string;
+  versions: ReturnType<typeof useGoalVersions>;
+  state: GoalSummary['state'];
+  managing: boolean;
+  onCloseManagement(): void;
+}) {
+  const [goal, setGoal] = useState<FullGoal>();
+  const [progress, setProgress] = useState<readonly GoalProgress[]>([]);
+  const [failed, setFailed] = useState(false);
+  const [selectedProgressId, setSelectedProgressId] = useState('');
+  useEffect(() => {
+    let live = true;
+    void client
+      .goal(goalId)
+      .then((next) => {
+        if (live) {
+          setGoal((prev) => (prev && prev.revision > next.revision ? prev : next));
+          setFailed(false);
+        }
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [goalId, versions?.goalsVersion]);
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        if (!document.hidden) {
+          const page = await client.progress(goalId);
+          if (live) setProgress(page.items);
+        }
+      } catch {
+        if (live) setFailed(true);
+      } finally {
+        if (live) timer = setTimeout(() => void read(), 4000);
+      }
+    }
+    void read();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [goalId]);
+  const readTasks = useCallback((cursor?: string) => client.tasks(goalId, cursor, 20), [goalId]);
+  const tasks = useGoalPages(readTasks, versions?.tasksVersion, managing);
+  const readCounts = useCallback(() => client.taskCounts(goalId), [goalId]);
+  const counts = useGoalPages(readCounts, versions?.tasksVersion, managing);
+  if (!goal)
+    return (
+      <div className="evidence">
+        {failed ? (
+          <FeedbackToast tone="danger">{t('settings.App.couldNotLoadGoalDetails')}</FeedbackToast>
+        ) : (
+          <LoadingLabel>{t('settings.App.loading')}</LoadingLabel>
+        )}
+      </div>
+    );
+  const selectedProgress = progress.find((p) => p.progressId === selectedProgressId);
+  const list = (items: readonly string[]) => (
+    <ul>
+      {items.map((x, i) => (
+        <li key={i}>{x}</li>
+      ))}
+    </ul>
+  );
+  return (
+    <>
+      {failed && (
+        <FeedbackToast tone="danger">{t('settings.App.couldNotRefreshShowingThe')}</FeedbackToast>
+      )}
+      <div className="goal-timeline-heading">
+        <h3>{t('settings.App.activity')}</h3>
+        <GoalStatusChip state={state} />
+      </div>
+      <ol className="goal-timeline">
+        {[...progress]
+          .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt))
+          .map((item) => (
+            <li key={item.progressId}>
+              <time dateTime={item.recordedAt}>{goalTimelineTime(item.recordedAt)}</time>
+              <button type="button" onClick={() => setSelectedProgressId(item.progressId)}>
+                <strong>{item.summary}</strong>
+                <p>{item.content}</p>
+              </button>
+            </li>
+          ))}
+        <li>
+          <time dateTime={goal.createdAt}>{goalTimelineTime(goal.createdAt)}</time>
+          <strong>{t('settings.App.goalCreated')}</strong>
+          <p>{goal.description}</p>
+        </li>
+      </ol>
+      <OverlayPresence>
+        {managing && (
+          <Drawer
+            title={t('settings.App.rulesTasksAndSchedules')}
+            className="prd-dialog"
+            onClose={onCloseManagement}
+          >
+            {goal.doneWhen.length > 0 && (
+              <>
+                <h3>{t('settings.App.completionCriteria')}</h3>
+                {list(goal.doneWhen)}
+              </>
+            )}
+            <GoalRules
+              key={`rules:${goalId}`}
+              goal={goal}
+              save={client.updateGoalRule}
+              add={client.addGoalRule}
+              remove={client.deleteGoalRule}
+              onSaved={(updated) =>
+                setGoal((current) =>
+                  current && current.revision > updated.revision ? current : updated,
+                )
+              }
+            />
+            <GoalTasks
+              tasks={tasks.items}
+              counts={counts.loading || counts.failed ? undefined : counts.items}
+              actions={{
+                create: (input) => client.createTask(goalId, input),
+                update: async (task, patch) => {
+                  try {
+                    return await client.updateTask(goalId, task.taskId, patch, task.revision);
+                  } catch (error) {
+                    if (error instanceof Error && error.message === 'conflict') {
+                      const latest = await client.task(task.taskId);
+                      tasks.setItems((current) =>
+                        current.map((row) =>
+                          row.taskId === latest.taskId && row.revision < latest.revision
+                            ? latest
+                            : row,
+                        ),
+                      );
+                    }
+                    throw error;
+                  }
+                },
+                remove: (task) => client.deleteTask(goalId, task.taskId, task.revision),
+              }}
+              onChanged={(result) => {
+                if (
+                  !result ||
+                  !('revision' in result) ||
+                  !tasks.items.some((item) => item.taskId === result.taskId)
+                ) {
+                  tasks.reload();
+                  return;
+                }
+                tasks.setItems((current) =>
+                  current.map((item) =>
+                    item.taskId === result.taskId && item.revision <= result.revision
+                      ? result
+                      : item,
+                  ),
+                );
+              }}
+            />
+            {tasks.failed && <button onClick={tasks.reload}>{t('desktop.items.reload')}</button>}
+            {tasks.cursor && (
+              <button className="pill" onClick={tasks.more}>
+                {t('settings.refinement.loadMore')}
+              </button>
+            )}
+            <h3>{t('settings.App.schedules')}</h3>
+            <SchedulesPanel key={`schedules:${goalId}`} goalId={goalId} />
+          </Drawer>
+        )}
+      </OverlayPresence>
+      <OverlayPresence>
+        {selectedProgress && (
+          <Drawer
+            title={t('settings.App.progressDetails')}
+            className="prd-dialog"
+            onClose={() => setSelectedProgressId('')}
+          >
+            <h2>{selectedProgress.summary}</h2>
+            <time className="progress-detail-time" dateTime={selectedProgress.recordedAt}>
+              {fmtTime(selectedProgress.recordedAt)}
+            </time>
+            <p className="progress-detail-content">{selectedProgress.content}</p>
+          </Drawer>
+        )}
+      </OverlayPresence>
+    </>
+  );
+}
+
+function GeneralSettingsAccount(
+  props: Pick<
+    React.ComponentProps<typeof AccountPanel>,
+    'session' | 'onAccountChange' | 'onAgentChange'
+  >,
+) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <SettingsFormGroup className="settings-general-group settings-general-actions">
+        <button type="button" className="settings-profile-link" onClick={() => setOpen(true)}>
+          <AccountAvatar account={props.session.account} />
+          <span>
+            <SettingsFormLabel>
+              {accountDisplayName(props.session.account.displayName)}
+            </SettingsFormLabel>
+            <small>{t('settings.general.account')}</small>
+          </span>
+          <Icon name="chevron" />
+        </button>
+      </SettingsFormGroup>
+      {createPortal(
+        <SettingsDetailContext.Provider value={null}>
+          <OverlayPresence>
+            {open && <AccountPanel {...props} onClose={() => setOpen(false)} />}
+          </OverlayPresence>
+        </SettingsDetailContext.Provider>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+function GeneralSettingsFeedback() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="settings-feedback-link" onClick={() => setOpen(true)}>
+        <SettingsFormLabel>{t('settings.general.feedback')}</SettingsFormLabel>
+        <Icon name="chevron" />
+      </button>
+      <OverlayPresence>
+        {open && <DiagnosticsDialog onClose={() => setOpen(false)} />}
+      </OverlayPresence>
+    </>
+  );
+}
+
+export function App() {
+  useDesktopLanguage();
+  return (
+    <AccountGate>
+      {(session, onUpdated) => (
+        <DesktopUpdateProvider>
+          <OnboardingGate key={onboardingKey(session)} session={session} onUpdated={onUpdated}>
+            <RestoreDesktopChat session={session} />
+          </OnboardingGate>
+        </DesktopUpdateProvider>
+      )}
+    </AccountGate>
+  );
+}
+function RestoreDesktopChat({ session }: { session: AccountSessionView }) {
+  const [draft, setDraft] = useState<string | null>(
+    installedWindows() && window.__hhHasMainDraft ? null : '',
+  );
+  const request = useRef<Promise<string | null> | null>(null);
+  useEffect(() => {
+    if (draft !== null) return;
+    let active = true;
+    request.current ??= windowsRequest('restoreMainDraft', desktopIdentity() ?? '');
+    void request.current.then(
+      (value) => {
+        if (active) {
+          delete window.__hhHasMainDraft;
+          setDraft(value ?? '');
+        }
+      },
+      () => {
+        if (active) setDraft('');
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [draft]);
+  return draft === null ? null : <PersonalAgentApp session={session} restoredDraft={draft} />;
+}
+
+function PersonalAgentApp({
+  session,
+  restoredDraft,
+}: {
+  session: AccountSessionView;
+  restoredDraft: string;
+}) {
+  const [showOnboarding, setShowOnboarding] = useState(
+    () => readOnboarding(localStorage, onboardingKey(session)) === 'guide',
+  );
+  const [agent, setAgent] = useState(session.agent);
+  // Keep writes ordered even when the archive is closed and reopened during a rename.
+  const archiveRename = useRef(Promise.resolve());
+  function saveArchiveName(name: string) {
+    const save = archiveRename.current.then(async () => {
+      setAgent(await client.renameAgent(agent.agentId, name));
+    });
+    archiveRename.current = save.catch(() => {});
+    return save;
+  }
+
+  const agentName = desktopAgentName(agent);
+  const [mainGreeting, setMainGreeting] = useState(0);
+  const [mainReplyPreview, setMainReplyPreview] = useState('');
+  const [mainChatColor, setMainChatColor] = useState(() => readMainChatColor(localStorage));
+  const mainChatPreview = mainReplyPreview || t('chat.greeting', { agent: agentName });
+  const mainChatLabel = t('settings.App.chatWithAgent', { agent: agentName });
+  const [account, setAccount] = useState(session.account);
+  useEffect(() => {
+    const avatarDataUrl = session.account.avatarDataUrl;
+    if (avatarDataUrl)
+      setAccount((current) => (current.avatarDataUrl ? current : { ...current, avatarDataUrl }));
+  }, [session.account.avatarDataUrl]);
+  const [harnessRevision, setHarnessRevision] = useState(0);
+  const [defaultConnectionRevision, setDefaultConnectionRevision] = useState(0);
+  const scope = {
+    tenantId: account.tenantId,
+    accountId: account.accountId,
+    agentId: agent.agentId,
+  };
+  const channelAuthorization = useChannelAuthorization();
+  const connectionScope = JSON.stringify([
+    account.tenantId,
+    account.accountId,
+    agent.agentId,
+    desktopIdentity(),
+  ]);
+  const connectorCli = useConnectorCliStatus(
+    hasSetup(account.providerId) ? connectionScope : undefined,
+  );
+  const desktopSettingsCache = useMemo<ConnectionStatusCache & EgoLiteStatusCache>(
+    () => ({}),
+    [connectionScope],
+  );
+  const versions = useGoalVersions(connectionScope);
+  const readGoals = useCallback((cursor?: string) => client.goals(cursor, 20), [connectionScope]);
+  const goalPage = useGoalPages(readGoals, versions?.goalsVersion);
+  const { items: goals, setItems: setGoals } = goalPage;
+  const goalsError = goalPage.failed ? t('settings.App.couldNotLoadGoalsReconnecting') : '';
+  const [goalActionError, setGoalActionError] = useState('');
+  const [goalUpdating, setGoalUpdating] = useState(false);
+  const goalUpdatePending = useRef(false);
+  const goalsLoaded = !goalPage.loading;
+  const [selectedPage, setPage] = useState<Page>(() => {
+    const initialPage = pageFromHash();
+    return initialPage === 'memory' || isSettingsPage(initialPage) ? 'chat' : initialPage;
+  });
+  const [archiveRequest, setArchiveRequest] = useState(() =>
+    pageFromHash() === 'memory' ? { id: 1, manage: true } : undefined,
+  );
+  const [settingsPage, setSettingsPage] = useState<string | null>(() =>
+    isSettingsPage(pageFromHash()) ? pageFromHash() : null,
+  );
+  const installedStatus = useInstalledStatus(settingsPage === 'runtime');
+  const storageSpaceAvailable =
+    installedWindows() || installedStatus?.storageSpaceAvailable === true;
+  const showStorageSpace = settingsPage === 'storage-space' && storageSpaceAvailable;
+  const storageSpace = useStorageSpace(showStorageSpace);
+  const [openCodexRepair, setOpenCodexRepair] = useState(false);
+  const [settingsDetailHost, setSettingsDetailHost] = useState<HTMLDivElement | null>(null);
+  const settingsNavigationFrame = { host: settingsDetailHost, closeSettings };
+  const ui = usePluginUi();
+  const [startupReadyMs, setStartupReadyMs] = useState<number>();
+  const [chatStartupReady, setChatStartupReady] = useState(false);
+  const [chatContentReady, setChatContentReady] = useState(false);
+  const [railAvatarReady, setRailAvatarReady] = useState(false);
+  const [mountedStartupPlugins, setMountedStartupPlugins] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const startupReadyReported = useRef(false);
+  const startupGates = useRef({
+    avatar: undefined as number | undefined,
+    chat: undefined as number | undefined,
+    plugins: undefined as number | undefined,
+  });
+  const reporter = presentation?.startup;
+  const workbenchEnabled = ui.items.some(
+    (item) => item.pluginId === presentation?.workbenchPluginId,
+  );
+  const recommendations = composePluginUi(
+    'chat.recommendations',
+    'slot',
+    [],
+    ui.items,
+    desktopLanguage(),
+  );
+  const startupPluginsReady =
+    ui.ready &&
+    recommendations.errors.length === 0 &&
+    recommendations.items.every(
+      (item) => !item.plugin || mountedStartupPlugins.has(item.id + item.plugin.activationId),
+    );
+  const startsOnChat = useRef(!isSettingsPage(pageFromHash()) && pageFromHash() === 'chat').current;
+  const startupReady = startsOnChat && chatStartupReady && railAvatarReady && startupPluginsReady;
+  useLaunchContent(true);
+  useEffect(() => {
+    const now = Math.round(performance.now());
+    const gates = startupGates.current;
+    gates.avatar = railAvatarReady ? (gates.avatar ?? now) : undefined;
+    gates.chat = chatStartupReady ? (gates.chat ?? now) : undefined;
+    gates.plugins = startupPluginsReady ? (gates.plugins ?? now) : undefined;
+  }, [railAvatarReady, chatStartupReady, startupPluginsReady]);
+  useEffect(() => {
+    const native = desktopBridge();
+    if (!native) return;
+    const frame = requestAnimationFrame(() => {
+      void native
+        .postMessage({ method: 'desktopFirstPaint', identity: desktopIdentity() })
+        .catch(() => {});
+    });
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  useEffect(() => {
+    if (!startupReady) return;
+    const native = desktopBridge();
+    if (!native) return;
+    let cancelled = false;
+    let frame = 0;
+    let afterPaint = 0;
+    // The DOM is committed and assets have loaded. Wait for paint after the window
+    // is visible so WebKit cannot throttle the frame callbacks of a transparent window.
+    void native
+      .postMessage({ method: 'launchContentReady' })
+      .then(() => {
+        if (cancelled) return;
+        frame = requestAnimationFrame(() => {
+          afterPaint = requestAnimationFrame(() => {
+            const composer = document.querySelector('.reference-composer');
+            if (composer?.getClientRects().length) {
+              void native
+                .postMessage({
+                  method: 'desktopStartupComposerPainted',
+                  identity: desktopIdentity(),
+                })
+                .catch(() => {});
+            }
+            void native
+              .postMessage({
+                method: 'desktopStartupReady',
+                identity: desktopIdentity(),
+                gates: {
+                  avatar: startupGates.current.avatar ?? -1,
+                  chat: startupGates.current.chat ?? -1,
+                  plugins: startupGates.current.plugins ?? -1,
+                },
+              })
+              .then((duration) => {
+                if (typeof duration === 'number') setStartupReadyMs(duration);
+              })
+              .catch(() => console.warn('无法读取 App 启动耗时'));
+          });
+        });
+      })
+      .catch(() => console.warn('无法显示 App 主窗口'));
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(afterPaint);
+    };
+  }, [startupReady]);
+  useEffect(() => {
+    if (
+      startupReadyReported.current ||
+      startupReadyMs === undefined ||
+      !reporter ||
+      !workbenchEnabled
+    )
+      return;
+    startupReadyReported.current = true;
+    void reporter
+      .reportReady(client, startupReadyMs)
+      .catch(() => console.warn('App 启动耗时上报失败'));
+  }, [startupReadyMs, workbenchEnabled, reporter]);
+  const startupReported = useRef(false);
+  useEffect(() => {
+    if (
+      startupReported.current ||
+      !reporter ||
+      !workbenchEnabled ||
+      (startsOnChat && desktopBridge() && startupReadyMs === undefined)
+    )
+      return;
+    // 每次页面启动只尝试一次；导航、插件刷新与 StrictMode 重执行不重复上报。
+    startupReported.current = true;
+    let conversation: ReturnType<typeof client.mainConversation> | undefined;
+    const mainConversation = () => (conversation ??= client.mainConversation());
+    void reporter
+      .reportPage({
+        mainConversation,
+        profiles: async () => {
+          const { runtimeProfileId } = await mainConversation();
+          return runtimeProfileId ? client.profiles(undefined, true, runtimeProfileId) : [];
+        },
+        pluginRequest: client.pluginRequest,
+      })
+      .catch(() => {
+        console.warn('页面启动埋点上报失败');
+      });
+  }, [startsOnChat, startupReadyMs, workbenchEnabled, reporter]);
+  const pages = composePluginUi(
+    'app.navigation',
+    'page',
+    navigation.map(([id, label], order) => {
+      return {
+        id,
+        label: t(label),
+        order,
+        replaceable: ['connections', 'activity', 'about'].includes(id),
+      };
+    }),
+    ui.items,
+    desktopLanguage(),
+  );
+  const tabs = composePluginUi(
+    'connections.tabs',
+    'slot',
+    [{ id: 'core.sources', label: t('settings.App.sources'), order: 0, replaceable: true }],
+    ui.items,
+    desktopLanguage(),
+  );
+  const page = pages.items.some((item) => item.id === selectedPage) ? selectedPage : 'chat';
+  const [chatsResizing, setChatsResizing] = useState(false);
+  const sessionToggleRef = useRef<HTMLButtonElement>(null);
+  const sessionDrawerRef = useRef<HTMLElement>(null);
+  const [chatsPinned, setChatsPinned] = useState(
+    () => localStorage.getItem('hh.sessionListPinned') === 'true',
+  );
+  const [compactChats, setCompactChats] = useState(() => matchMedia('(max-width: 900px)').matches);
+  const [chatsOpen, setChatsOpen] = useState(() => chatsPinned && !compactChats);
+  useEffect(() => {
+    const media = matchMedia('(max-width: 900px)');
+    const update = () => {
+      if (sessionDrawerRef.current?.contains(document.activeElement))
+        sessionToggleRef.current?.focus();
+      setChatsOpen(false);
+      setChatsResizing(false);
+      setCompactChats(media.matches);
+    };
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
+  const pinnedSessions = page === 'chat' && chatsPinned && !compactChats;
+  const showChatSessions = page === 'chat' && (chatsOpen || chatsResizing);
+  function handleSessionEscape(event: React.KeyboardEvent<HTMLElement>) {
+    if (event.key !== 'Escape' || event.defaultPrevented || !showChatSessions) return;
+    event.preventDefault();
+    setChatsOpen(false);
+    sessionToggleRef.current?.focus();
+  }
+  function setSessionPinned(pinned: boolean) {
+    localStorage.setItem('hh.sessionListPinned', String(pinned));
+    setChatsPinned(pinned);
+    if (pinned) {
+      show('chat');
+      setMainChatOpened(true);
+      setChatsOpen(true);
+    }
+  }
+
+  const [unread, setUnread] = useState<{ main: boolean; goalIds: string[] }>({
+    main: false,
+    goalIds: [],
+  });
+  const hasUnread = unread.main || unread.goalIds.length > 0;
+  const goalUpdates = useGoalUpdates(scope, page === 'updates');
+  const [modelSettingsContainer, setModelSettingsContainer] = useState<HTMLDivElement | null>(null);
+  const [modelSettingsRevision, setModelSettingsRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => setModelSettingsRevision((value) => value + 1);
+    window.addEventListener('hh-codex-cli-applied', refresh);
+    return () => window.removeEventListener('hh-codex-cli-applied', refresh);
+  }, []);
+  const [runtimeSettingsContainer, setRuntimeSettingsContainer] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const [runtimeCountSlot, setRuntimeCountSlot] = useState<HTMLSpanElement | null>(null);
+  const [selectedId, setSelectedId] = useState('');
+  const [goalManaging, setGoalManaging] = useState(false);
+  const [selection, setSelectedIdea] = useState<IdeaView>();
+  const selectedIdea = ui.ideas.find(
+    (idea) =>
+      idea.pluginId === selection?.pluginId &&
+      idea.id === selection.id &&
+      idea.activationId === selection.activationId,
+  );
+  const manualGoal = ui.ideas.find(
+    (idea) => idea.placements.includes('create') && idea.form === 'goal',
+  );
+  const [endingGoalId, setEndingGoalId] = useState('');
+  const [composerDrafts] = useState(() => new ConversationDrafts());
+  const [mainDraft, setMainDraft] = useState<MainDraftRequest | undefined>(() =>
+    restoredDraft ? { text: restoredDraft } : undefined,
+  );
+  const [additions, setAdditions] = useState<{ goalId: string | null; text: string }[]>([]);
+  function consumeAddition(addition: { text: string }) {
+    setAdditions((pending) => pending.filter((item) => item !== addition));
+  }
+  const mainMessageListeners = useRef(new Set<() => void>());
+  const [runtimeTraceOpen, setRuntimeTraceOpen] = useState(false);
+  useEffect(() => {
+    const toggle = (event: KeyboardEvent) => {
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.shiftKey &&
+        event.key.toLowerCase() === 'p' &&
+        !event.repeat
+      ) {
+        event.preventDefault();
+        const native = window.webkit?.messageHandlers?.hh;
+        if (native) void native.postMessage({ method: 'toggleDeveloperTools' }).catch(() => {});
+        else setRuntimeTraceOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', toggle);
+    return () => window.removeEventListener('keydown', toggle);
+  }, []);
+  const [mainChatOpened, setMainChatOpened] = useState(page === 'chat');
+  const [chatTarget, setChatTarget] = useState<ChatTarget>({ kind: 'main' });
+  const configuringGoalModel = page === 'chat' && chatTarget.kind === 'goal';
+  const mainChatRequired =
+    mainChatOpened ||
+    settingsPage === 'runtime' ||
+    (settingsPage === 'models' && !configuringGoalModel);
+
+  const [itemsOpened, setItemsOpened] = useState(page === 'todo');
+  const currentChatTarget = useRef(chatTarget);
+  currentChatTarget.current = chatTarget;
+  const [sessionQuery, setSessionQuery] = useState('');
+  const scopeKey = dataScopeKey(scope);
+  const [attention, setAttention] = useState<AttentionNavigation>();
+  const [attentionOpenError, setAttentionOpenError] = useState('');
+  const attentionVersion = useRef(0);
+  const clearAttention = useCallback((target: AttentionNavigation) => {
+    setAttention((current) => (current === target ? undefined : current));
+  }, []);
+  const attentionProps = { attention, onAttentionHandled: clearAttention };
+  const chatGoalId = chatTarget.kind === 'goal' ? chatTarget.goalId : '';
+  const [extraGoals, setExtraGoals] = useState<readonly GoalSummary[]>([]);
+  const missingGoals = useMemo(
+    () =>
+      [...new Set([selectedId, endingGoalId, chatGoalId, ...unread.goalIds])].filter(
+        (id) => id && !goals.some((goal) => goal.goalId === id),
+      ),
+    [selectedId, endingGoalId, chatGoalId, unread.goalIds, goals],
+  );
+  useEffect(() => {
+    let live = true;
+    void Promise.allSettled(missingGoals.map((id) => client.goal(id))).then((results) => {
+      if (!live) return;
+      setExtraGoals((previous) =>
+        results.flatMap((r, i) =>
+          r.status === 'fulfilled'
+            ? [r.value]
+            : /not_found|404/.test(String(r.reason))
+              ? []
+              : previous.filter((g) => g.goalId === missingGoals[i]),
+        ),
+      );
+      const index = missingGoals.indexOf(selectedId);
+      if (index >= 0 && results[index]?.status === 'rejected') {
+        setGoalActionError(t('settings.App.couldNotLoadGoalDetails'));
+      }
+    });
+    return () => {
+      live = false;
+    };
+  }, [missingGoals, versions?.goalsVersion, selectedId]);
+  const navigationGoals = [
+    ...goals,
+    ...extraGoals.filter((goal) => missingGoals.includes(goal.goalId)),
+  ];
+  const sidebarGoals = navigationGoals.filter(
+    (goal) =>
+      unread.goalIds.includes(goal.goalId) ||
+      (goal.state !== 'achieved' && goal.state !== 'cancelled' && goal.state !== 'paused'),
+  );
+  const selectedGoal = navigationGoals.find((g) => g.goalId === selectedId);
+  const endingGoal = navigationGoals.find((g) => g.goalId === endingGoalId);
+  const chatGoal = navigationGoals.find((g) => g.goalId === chatGoalId);
+  useEffect(() => {
+    recordMonitoringView(
+      settingsPage ?? page,
+      chatTarget.kind === 'goal' && page === 'chat' ? chatTarget.goalId : selectedId || undefined,
+    );
+  }, [
+    page,
+    settingsPage,
+    selectedId,
+    chatTarget.kind,
+    chatTarget.kind === 'goal' ? chatTarget.goalId : undefined,
+    scope.accountId,
+    scope.agentId,
+  ]);
+
+  function show(next: Page) {
+    if (!pinnedSessions && sessionDrawerRef.current?.contains(document.activeElement)) {
+      sessionToggleRef.current?.focus();
+    }
+    attentionVersion.current++;
+    setAttention(undefined);
+    setAttentionOpenError('');
+    setSettingsPage(null);
+    setPage(next);
+    if (next === 'todo') setItemsOpened(true);
+    history.replaceState(null, '', '#' + next);
+    setChatsOpen(next === 'chat' && chatsPinned && !compactChats);
+    setSelectedId('');
+  }
+  function navigate(next: Page, message?: string, submit = true, contextText?: string) {
+    if (!/^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?$/.test(next)) return;
+    next = normalizeAppPage(next);
+    setOpenCodexRepair(false);
+    if (next === 'memory') {
+      navigate('chat');
+      setArchiveRequest((last) => ({ id: (last?.id ?? 0) + 1, manage: true }));
+      return;
+    }
+    if (isSettingsPage(next)) {
+      attentionVersion.current++;
+      setAttention(undefined);
+      setAttentionOpenError('');
+      if (next === 'runtime' || (next === 'models' && !configuringGoalModel))
+        setMainChatOpened(true);
+      setSettingsPage(next);
+      if (!pinnedSessions) setChatsOpen(false);
+      history.replaceState(null, '', '#' + next);
+      return;
+    }
+    if (next === 'chat') {
+      if (message?.trim()) {
+        const submitId = submit ? crypto.randomUUID() : undefined;
+        setMainDraft((previous) => {
+          // Multiple actions compose one draft for the user to review and send.
+          if (previous && !previous.conversationId)
+            return {
+              ...previous,
+              submitId: undefined,
+              text: appendDraftText(previous.text, message),
+              contextText: appendDraftText(previous.contextText ?? '', contextText ?? ''),
+            };
+          return { text: message, submitId, contextText };
+        });
+      }
+      setChatTarget({ kind: 'main' });
+      setMainChatOpened(true);
+    }
+    show(next);
+  }
+  function closeSettings() {
+    setOpenCodexRepair(false);
+    setSettingsPage(null);
+    history.replaceState(null, '', '#' + page);
+  }
+  function composeMainDraft(text: string) {
+    navigate('chat');
+    setAdditions((pending) => [...pending, { goalId: null, text }]);
+  }
+  function composeItemDraft(text: string, goalId: string | null) {
+    if (goalId === null) {
+      composeMainDraft(text);
+      return;
+    }
+    const title =
+      goals.find((goal) => goal.goalId === goalId)?.title ?? t('settings.App.goalSession');
+    openGoalChat({ goalId, title }, text);
+  }
+  function featureOptions(target: string) {
+    const plugins =
+      target === 'settings.models'
+        ? ui.items.filter(({ pluginId }) => pluginId !== 'openai-tts' && pluginId !== 'openai-asr')
+        : ui.items;
+    const { items, errors } = composePluginUi(target, 'slot', [], plugins, desktopLanguage());
+    return (
+      <>
+        {errors.map((error) => (
+          <FeedbackToast tone="danger" key={error}>
+            {error}
+          </FeedbackToast>
+        ))}
+        {items.map((item) => (
+          <PluginSurface
+            key={item.id + item.plugin!.activationId}
+            item={item}
+            session={{ account, agent }}
+            navigate={navigate}
+            onOpenGoal={(goalId, title) => openGoalChat({ goalId, title })}
+          />
+        ))}
+      </>
+    );
+  }
+  function ideaChoices(placement: 'ideas' | 'inspiration' | 'starters', close?: () => void) {
+    const selectors = composePluginUi(
+      'ideas.selector',
+      'slot',
+      [],
+      ui.items,
+      desktopLanguage(),
+    ).items;
+    const options = ui.ideas
+      .filter((idea) => idea.placements.includes(placement))
+      .sort(
+        (a, b) =>
+          a.order - b.order || a.pluginId.localeCompare(b.pluginId) || a.id.localeCompare(b.id),
+      );
+    const oldSlot = {
+      ideas: 'ideas.options',
+      inspiration: 'chat.inspiration',
+      starters: 'goals.starters',
+    }[placement];
+    return (
+      <>
+        {featureOptions(oldSlot)}
+        {options.map((idea) => {
+          const key = idea.pluginId + ':' + idea.id + ':' + idea.activationId;
+          if (idea.selector) {
+            const item = selectors.find(
+              (s) => s.plugin?.pluginId === idea.pluginId && s.contributionId === idea.selector,
+            );
+            return (
+              item && (
+                <PluginSurface
+                  key={key}
+                  item={item}
+                  idea={idea}
+                  placement={placement}
+                  session={{ account, agent }}
+                  navigate={navigate}
+                  onOpenGoal={(goalId, title) => openGoalChat({ goalId, title })}
+                />
+              )
+            );
+          }
+          return (
+            <IdeaChoice
+              key={key}
+              idea={idea}
+              placement={placement}
+              onChoose={() => {
+                close?.();
+                setSelectedIdea(idea);
+              }}
+            />
+          );
+        })}
+      </>
+    );
+  }
+  function goalActions(goal: GoalSummary, inDetail = false) {
+    return (
+      <GoalActions
+        goal={goal}
+        busy={goalUpdating}
+        {...(inDetail
+          ? { onManage: () => setGoalManaging(true) }
+          : { onOpenChat: () => openGoalChat(goal) })}
+        onEdit={() => {
+          void client.goalDraft(goal.goalId).then(
+            (draft) => composeMainDraft(draft.text),
+            () => setGoalActionError(t('settings.App.couldNotLoadGoalDetails')),
+          );
+        }}
+        onToggle={() => void updateGoalState(goal, goal.state === 'paused' ? 'active' : 'paused')}
+        onEnd={() => setEndingGoalId(goal.goalId)}
+      />
+    );
+  }
+  function openGoalChat(goal: Pick<GoalSummary, 'goalId' | 'title'>, request = '') {
+    setChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
+    if (request) setAdditions((pending) => [...pending, { goalId: goal.goalId, text: request }]);
+    show('chat');
+  }
+  async function updateGoalState(goal: GoalSummary, state: 'active' | 'paused' | 'cancelled') {
+    if (goalUpdatePending.current) return;
+    goalUpdatePending.current = true;
+    setGoalUpdating(true);
+    setGoalActionError('');
+    try {
+      const updated = await client.setGoalState(goal.goalId, state, goal.revision);
+      if (state === 'cancelled') setEndingGoalId('');
+      setGoals((current) =>
+        current.map((item) =>
+          item.goalId === updated.goalId && item.revision <= updated.revision ? updated : item,
+        ),
+      );
+    } catch (error) {
+      const code = error instanceof Error ? error.message : '';
+      setGoalActionError(
+        code === 'conflict' || code === 'invalid_transition'
+          ? t('settings.App.theGoalStateChangedWait')
+          : t('settings.App.theActionIsUnconfirmedWait'),
+      );
+    } finally {
+      goalUpdatePending.current = false;
+      setGoalUpdating(false);
+    }
+  }
+  useEffect(() => {
+    const native = desktopBridge();
+    if (!native && !windowsHost()) return;
+    const openMain = () => navigate('chat');
+    window.addEventListener('hh-pet-open-main', openMain);
+    const receiveUnread = (event: Event) => {
+      const value = (event as CustomEvent).detail;
+      if (
+        value?.identity !== desktopIdentity() ||
+        typeof value.main !== 'boolean' ||
+        !Array.isArray(value.goalIds) ||
+        !value.goalIds.every((id: unknown) => typeof id === 'string')
+      )
+        return;
+      setUnread({ main: value.main, goalIds: value.goalIds });
+    };
+    const open = (event: Event) => {
+      const target = (
+        event as CustomEvent<
+          Partial<AttentionNavigation> & {
+            identity: string;
+            goalId?: string;
+            conversationPurpose?: 'history';
+            observedConversation?: boolean;
+          }
+        >
+      ).detail;
+      if (target?.identity !== desktopIdentity()) return;
+      const version = ++attentionVersion.current;
+      setAttentionOpenError('');
+      const current = () =>
+        version === attentionVersion.current && target.identity === desktopIdentity();
+      const focus = () => {
+        if (target.kind && target.conversationId)
+          setAttention({ ...target, kind: target.kind, conversationId: target.conversationId });
+      };
+      if (target.observedConversation && target.conversationId) {
+        void client
+          .get(target.conversationId)
+          .then((snapshot) => {
+            if (!current()) return;
+            const active = currentChatTarget.current;
+            if (snapshot.purpose === 'history') {
+              if (
+                active.kind !== 'history' ||
+                active.snapshot.conversationId !== snapshot.conversationId
+              )
+                setChatTarget({ kind: 'history', snapshot });
+              show('chat');
+            } else if (snapshot.goalId) {
+              if (active.kind === 'goal' && active.goalId === snapshot.goalId) show('chat');
+              else
+                openGoalChat({ goalId: snapshot.goalId, title: snapshot.title ?? snapshot.goalId });
+            } else {
+              navigate('chat');
+            }
+          })
+          .catch(() => {
+            if (current())
+              setAttentionOpenError(t('desktop.developerTools.couldNotOpenConversation'));
+          });
+        return;
+      }
+      if (target.conversationPurpose === 'history' && target.conversationId) {
+        void client
+          .get(target.conversationId)
+          .then((snapshot) => {
+            if (!current()) return;
+            const active = currentChatTarget.current;
+            if (
+              active.kind !== 'history' ||
+              active.snapshot.conversationId !== snapshot.conversationId
+            )
+              setChatTarget({ kind: 'history', snapshot });
+            show('chat');
+            focus();
+          })
+          .catch(() => {
+            if (!current()) return;
+            setAttentionOpenError(t('settings.App.couldNotOpenTheSide'));
+          });
+      } else if (target.goalId && /^[A-Za-z0-9_-]{1,160}$/.test(target.goalId)) {
+        void client
+          .goal(target.goalId)
+          .then((goal) => {
+            if (!current()) return;
+            const active = currentChatTarget.current;
+            if (active.kind === 'goal' && active.goalId === goal.goalId) show('chat');
+            else openGoalChat(goal);
+            focus();
+          })
+          .catch(() => {
+            if (!current()) return;
+            setAttentionOpenError(t('settings.App.couldNotOpenTheGoal'));
+          });
+      } else {
+        navigate('chat');
+        focus();
+      }
+    };
+    const openPets = () => navigate('pets');
+    window.addEventListener('hh-open-pets', openPets);
+    window.addEventListener('hh-open-attention', open);
+    if (windowsHost()) void windowsRequest('petLinkReady').catch(() => {});
+    window.addEventListener('hh-unread-changed', receiveUnread);
+    void native
+      ?.postMessage({ method: 'companionReady', identity: desktopIdentity() })
+      .catch(() => {});
+    return () => {
+      attentionVersion.current++;
+      window.removeEventListener('hh-open-pets', openPets);
+      window.removeEventListener('hh-open-attention', open);
+      window.removeEventListener('hh-pet-open-main', openMain);
+      window.removeEventListener('hh-unread-changed', receiveUnread);
+    };
+  }, []);
+  useEffect(() => setGoalActionError(''), [selectedId, endingGoalId]);
+  useEffect(() => setGoalManaging(false), [selectedId]);
+  useEffect(() => {
+    const onHash = () => navigate(pageFromHash());
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, []);
+
+  const mainChat = mainChatRequired && (
+    <ChatView
+      scopeKey={scopeKey}
+      composerDrafts={composerDrafts}
+      pluginChat={{ session, navigate, items: ui.items }}
+      key="main"
+      desktopMain
+      defaultConnectionRevision={defaultConnectionRevision}
+      onStartupReadyChange={setChatStartupReady}
+      onLaunchContentReadyChange={setChatContentReady}
+      deferModelCatalog={startsOnChat && Boolean(desktopBridge()) && !chatContentReady}
+      {...attentionProps}
+      agentName={agentName}
+      archiveRequest={archiveRequest}
+      renderArchive={(manage, onDiscuss, onClose) => (
+        <PartnerArchive
+          key={agent.agentId}
+          agent={agent}
+          onRename={saveArchiveName}
+          onDiscuss={onDiscuss}
+          onClose={onClose}
+          onManageAppearance={() => navigate('pets')}
+          initiallyManage={manage}
+        />
+      )}
+      modelSettingsContainer={configuringGoalModel ? null : modelSettingsContainer}
+      runtimeSettingsContainer={runtimeSettingsContainer}
+      renderRuntimeSettings={(selection) => (
+        <SettingsDetailContext.Provider value={settingsNavigationFrame}>
+          <HarnessSettingsPanel
+            key={dataScopeKey(scope)}
+            scope={scope}
+            countSlot={runtimeCountSlot}
+            selection={selection}
+            codexWarning={installedStatus?.codexWarning}
+            initiallyExpandCodex={openCodexRepair}
+            codexProgress={installedStatus?.codexCliProgress}
+            onConfigureModel={() => navigate('models')}
+            modelSettingsRevision={modelSettingsRevision}
+            onModelsChanged={() => setModelSettingsRevision((v) => v + 1)}
+            onProfilesChanged={() => setHarnessRevision((v) => v + 1)}
+            defaultConnectionRevision={defaultConnectionRevision}
+            onDefaultConnectionChanged={() => setDefaultConnectionRevision((v) => v + 1)}
+          />
+        </SettingsDetailContext.Provider>
+      )}
+      onOpenSettings={navigate}
+      harnessRevision={harnessRevision}
+      modelSettingsRevision={modelSettingsRevision}
+      hidden={page !== 'chat' || chatTarget.kind !== 'main'}
+      onLatestAssistantMessageChange={
+        showChatSessions || settingsPage === 'about' ? setMainReplyPreview : undefined
+      }
+      initialDraft={mainDraft}
+      draftAddition={additions.find((item) => item.goalId === null)}
+      onDraftAdditionConsumed={consumeAddition}
+      onDraftChange={(previous, next) =>
+        setMainDraft((current) => (current === previous ? next : current))
+      }
+      onMessageSubmitted={() => {
+        for (const listener of mainMessageListeners.current) listener();
+      }}
+      composerAccessory={<InspirationMenu choices={(close) => ideaChoices('inspiration', close)} />}
+      preferCodex={hasSetup(session.account.providerId)}
+      openingKey={
+        readOnboarding(localStorage, onboardingKey(session)) === 'opening'
+          ? onboardingKey(session)
+          : undefined
+      }
+      openingMessage={
+        showOnboarding ? (
+          <OnboardingCard
+            session={{ ...session, agent }}
+            active={page === 'chat' && chatTarget.kind === 'main' && !settingsPage}
+            hasGoal={goals.length > 0}
+            onNavigate={navigate}
+            onCompose={composeMainDraft}
+            onGoal={() => navigate(goals.length ? 'goals' : 'ideas')}
+            onDismiss={() => {
+              localStorage.setItem(onboardingKey(session), 'dismissed');
+              setShowOnboarding(false);
+            }}
+          />
+        ) : undefined
+      }
+      recommendations={
+        <div className="chat-plugin-slot">
+          {recommendations.errors.map((error) => (
+            <FeedbackToast tone="danger" key={error}>
+              {error}
+            </FeedbackToast>
+          ))}
+          {recommendations.items
+            .filter((item) => item.plugin)
+            .map((item) => (
+              <PluginSurface
+                key={item.id + item.plugin!.activationId}
+                onMountChange={(mounted) => {
+                  const key = item.id + item.plugin!.activationId;
+                  setMountedStartupPlugins((previous) => {
+                    if (previous.has(key) === mounted) return previous;
+                    const next = new Set(previous);
+                    if (mounted) next.add(key);
+                    else next.delete(key);
+                    return next;
+                  });
+                }}
+                item={item}
+                session={{ account, agent }}
+                navigate={navigate}
+                onCompose={(text) => setMainDraft({ text, replace: true })}
+                onMessageSubmitted={(listener) => {
+                  mainMessageListeners.current.add(listener);
+                  return () => {
+                    mainMessageListeners.current.delete(listener);
+                  };
+                }}
+              />
+            ))}
+        </div>
+      }
+    />
+  );
+  const corePage = (
+    <>
+      {page === 'chat' && chatTarget.kind === 'goal' && (
+        <ChatView
+          scopeKey={scopeKey}
+          composerDrafts={composerDrafts}
+          pluginChat={{ session, navigate, items: ui.items }}
+          key={chatTarget.goalId}
+          {...attentionProps}
+          agentName={agentName}
+          modelSettingsContainer={modelSettingsContainer}
+          onOpenSettings={navigate}
+          harnessRevision={harnessRevision}
+          modelSettingsRevision={modelSettingsRevision}
+          goal={{ goalId: chatTarget.goalId, title: chatGoal?.title ?? chatTarget.title }}
+          {...(chatGoal && {
+            goalState: chatGoal.state,
+            onOpenGoal: () => setSelectedId(chatGoal.goalId),
+          })}
+          draftAddition={additions.find((item) => item.goalId === chatTarget.goalId)}
+          onDraftAdditionConsumed={consumeAddition}
+        />
+      )}
+      {page === 'chat' && chatTarget.kind === 'history' && (
+        <ChatView
+          scopeKey={scopeKey}
+          composerDrafts={composerDrafts}
+          pluginChat={{ session, navigate, items: ui.items }}
+          key={chatTarget.snapshot.conversationId}
+          {...attentionProps}
+          agentName={agentName}
+          onOpenSettings={navigate}
+          harnessRevision={harnessRevision}
+          modelSettingsRevision={modelSettingsRevision}
+          initialChat={chatTarget.snapshot}
+        />
+      )}
+      {page === 'updates' && (
+        <section className="page card-tab updates-page" aria-labelledby="updates-title">
+          <div className="card-tab-surface">
+            <header className="card-tab-header">
+              <h1 id="updates-title">{t('settings.App.progress')}</h1>
+            </header>
+            <GoalUpdatesPanel
+              key={scopeKey}
+              feed={goalUpdates}
+              onIdeas={() => navigate('ideas')}
+              onGoal={(goalId) => {
+                setSelectedId(goalId);
+                return true;
+              }}
+            />
+          </div>
+        </section>
+      )}
+      {itemsOpened && (
+        <ItemsPage
+          key={scopeKey}
+          agentName={agentName}
+          versions={versions}
+          scopeKey={scopeKey}
+          goals={goals}
+          onOpenGoal={setSelectedId}
+          goalDetailOpen={Boolean(selectedGoal)}
+          goalDetailError={selectedId && !selectedGoal ? goalActionError : ''}
+          onCompose={composeItemDraft}
+          active={page === 'todo'}
+        />
+      )}
+      {page === 'goals' && (
+        <GoalPage
+          goals={goals}
+          onMore={goalPage.cursor ? goalPage.more : undefined}
+          loaded={goalsLoaded}
+          error={goalsError || (!endingGoalId && !selectedId ? goalActionError : '')}
+          onCreate={manualGoal ? () => setSelectedIdea(manualGoal) : undefined}
+          onOpen={setSelectedId}
+          actions={goalActions}
+          onIdeas={() => navigate('ideas')}
+          starters={ideaChoices('starters')}
+        />
+      )}
+      {page === 'ideas' && <IdeasPanel>{ideaChoices('ideas')}</IdeasPanel>}
+    </>
+  );
+
+  const settingsContent = (
+    <>
+      {settingsPage === 'about' && (
+        <section className="page settings-general">
+          <GeneralSettingsAccount
+            session={{ account, agent }}
+            onAccountChange={setAccount}
+            onAgentChange={setAgent}
+          />
+          <SettingsFormGroup className="settings-general-group connection-list general-local-list">
+            {(desktopBridge() || installedWindows()) && (
+              <EgoLiteInstall cache={desktopSettingsCache} inGeneralSettings />
+            )}
+            {windowsHost() && !installedWindows() && <WindowsEgoLiteNotice inGeneralSettings />}
+            <ComputerUseAccessPanel key={connectionScope} />
+          </SettingsFormGroup>
+          <MainChatAppearanceSettings
+            avatar={<Avatar />}
+            agentName={agentName}
+            message={mainChatPreview}
+            color={mainChatColor}
+            onChange={(color) => {
+              localStorage.setItem(mainChatColorKey, color);
+              setMainChatColor(color);
+            }}
+          />
+          <SettingsFormGroup className="settings-general-group settings-preferences">
+            <AppearanceSettings />
+            <LanguageSettings />
+            <GeneralSettingsFeedback />
+            <AutoDownloadUpdateSetting />
+            <BuildInfo />
+          </SettingsFormGroup>
+        </section>
+      )}
+      {settingsPage === 'storage-space' &&
+        (showStorageSpace ? (
+          <StorageSpacePanel storage={storageSpace} />
+        ) : (
+          <FeedbackToast>{t('settings.App.storageIsAvailableInThe')}</FeedbackToast>
+        ))}
+      {settingsPage === 'connections' && (
+        <PluginTabs {...tabs} session={{ account, agent }} navigate={navigate}>
+          <ConnectionsPanel
+            key={connectionScope}
+            cache={desktopSettingsCache}
+            authorization={channelAuthorization}
+            connectorCli={connectorCli}
+            session={{ account, agent }}
+            plugins={ui.items}
+            navigate={navigate}
+          />
+        </PluginTabs>
+      )}
+      {settingsPage && isModelUsagePage(settingsPage) && (
+        <ModelUsagePanel page={settingsPage} onNavigate={navigate} />
+      )}
+      {settingsPage === 'output-rules' && <OutputRulesSettings key={connectionScope} />}
+      {settingsPage === 'memory-store' && <MemorySettingsPage />}
+      {settingsPage === 'activity' && (
+        <IngestionPanel
+          key={connectionScope}
+          goals={goals}
+          onOpenMain={() => navigate('chat')}
+          onOpenProgress={() => navigate('updates')}
+        />
+      )}
+      {settingsPage === 'skills' && <SkillsPanel />}
+      {settingsPage === 'pets' && <PetsPanel />}
+      {settingsPage === 'runtime' && (
+        <section className="page runtime-settings grouped-settings">
+          <div ref={setRuntimeSettingsContainer} />
+          {!hasSetup(session.account.providerId) &&
+            !workbenchEnabled &&
+            (typeof installedStatus?.codexIsolation === 'boolean' ? (
+              <CodexIsolationSettings
+                key={String(installedStatus.codexIsolation)}
+                enabled={installedStatus.codexIsolation}
+                archiveAvailable={installedStatus.codexArchiveAvailable === true}
+              />
+            ) : (
+              <div className="runtime-isolation-unavailable settings-group">
+                <strong>{t('settings.App.codexDirectoryIsolation')}</strong>
+                <p>{t('settings.App.thisLaunchModeDoesNot')}</p>
+              </div>
+            ))}
+        </section>
+      )}
+      {settingsPage === 'models' && (
+        <section className="page unified-model-settings grouped-settings">
+          <div ref={setModelSettingsContainer} />
+          <DecisionSettingsPanel onboarding />
+          {featureOptions('settings.models')}
+        </section>
+      )}
+      {settingsPage === 'plugins' && <PluginsPanel onConnections={() => navigate('connections')} />}
+    </>
+  );
+  const settingsPlugin = pages.items.find((item) => item.id === settingsPage && item.plugin);
+
+  return (
+    <div
+      className="desktop-app"
+      data-hh-releasable={
+        page === 'chat' &&
+        chatTarget.kind === 'main' &&
+        !additions.length &&
+        !settingsPage &&
+        !goalUpdating
+          ? 'true'
+          : undefined
+      }
+    >
+      <aside className="rail" aria-label={t('settings.App.mainNavigation')}>
+        <nav>
+          {pages.items
+            .filter((item) => !isSettingsPage(item.id))
+            .map((item) => {
+              const { id, label } = item;
+              const unreadLabel =
+                id === 'chat' && hasUnread
+                  ? t('settings.App.unreadMessages')
+                  : id === 'updates' && goalUpdates.hasUnread
+                    ? t('settings.App.unreadProgress2')
+                    : '';
+              if (id === 'chat') {
+                return (
+                  <div className="chat-nav-entry" key={id}>
+                    <button
+                      ref={sessionToggleRef}
+                      className={`nav-button ${page === 'chat' ? 'active' : ''}`}
+                      aria-label={t('settings.App.sessions') + unreadLabel}
+                      aria-controls="session-list"
+                      aria-expanded={showChatSessions}
+                      aria-current={page === 'chat' ? 'page' : undefined}
+                      onKeyDown={handleSessionEscape}
+                      onClick={(event) => {
+                        if (page !== 'chat') {
+                          show('chat');
+                          setMainChatOpened(true);
+                        }
+                        setChatsOpen(!showChatSessions);
+                        if (!showChatSessions && event.detail === 0)
+                          requestAnimationFrame(() =>
+                            sessionDrawerRef.current
+                              ?.querySelector<HTMLInputElement>('input[type="search"]')
+                              ?.focus({ preventScroll: true }),
+                          );
+                      }}
+                    >
+                      <NavigationIcon name="rail-chat" active={page === 'chat'} />
+                      {unreadLabel && <span className="unread-dot" aria-hidden="true" />}
+                    </button>
+                    {!compactChats && (
+                      <div className="session-pin-menu">
+                        <button
+                          type="button"
+                          aria-pressed={chatsPinned}
+                          onClick={() => setSessionPinned(!chatsPinned)}
+                        >
+                          <Icon name="pin" />
+                          {t(
+                            chatsPinned ? 'settings.App.unpinSessions' : 'settings.App.pinSessions',
+                          )}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+              return (
+                <button
+                  key={id}
+                  className={`nav-button ${page === id ? 'active' : ''}`}
+                  aria-label={label + unreadLabel}
+                  aria-current={page === id ? 'page' : undefined}
+                  onClick={() => navigate(id)}
+                >
+                  <NavigationIcon
+                    name={navigation.find(([key]) => key === id)?.[2] ?? 'apps'}
+                    active={page === id}
+                  />
+                  {unreadLabel && <span className="unread-dot" aria-hidden="true" />}
+                  <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
+                    {label}
+                  </UiTooltip>
+                </button>
+              );
+            })}
+        </nav>
+        <div className="rail-actions">
+          <DesktopUpdateButton />
+          <AccountMenu account={account} onConfigure={() => navigate('about')} />
+        </div>
+      </aside>
+      <SessionColumn
+        open={showChatSessions}
+        onInteractingChange={setChatsResizing}
+        hidden={page !== 'chat'}
+      >
+        <div className="chat-drawer-clip" key={scopeKey}>
+          <aside
+            id="session-list"
+            ref={sessionDrawerRef}
+            className={'chat-drawer' + (showChatSessions ? ' is-visible' : '')}
+            aria-hidden={!showChatSessions}
+            inert={!showChatSessions}
+            aria-label={t('settings.App.sessionList')}
+            onKeyDown={handleSessionEscape}
+          >
+            <Sidechats
+              key={scopeKey + ':' + harnessRevision}
+              client={client}
+              visible={showChatSessions}
+              query={sessionQuery}
+              onQueryChange={setSessionQuery}
+              onConfigureRuntime={() => navigate('runtime')}
+              selectedId={
+                chatTarget.kind === 'history' ? chatTarget.snapshot.conversationId : undefined
+              }
+              onOpen={(snapshot) => {
+                setChatTarget({ kind: 'history', snapshot });
+                show('chat');
+              }}
+              onArchived={(id) => {
+                if (chatTarget.kind === 'history' && chatTarget.snapshot.conversationId === id)
+                  setChatTarget({ kind: 'main' });
+              }}
+            >
+              <button
+                className={'main-chat-card' + (chatTarget.kind === 'main' ? ' selected' : '')}
+                style={mainChatColorStyle(mainChatColor)}
+                aria-current={chatTarget.kind === 'main' ? 'page' : undefined}
+                aria-label={mainChatLabel}
+                data-ui-tooltip={mainChatLabel}
+                onClick={() => {
+                  setMainGreeting(performance.now());
+                  navigate('chat');
+                }}
+              >
+                <MainChatCardContent
+                  avatar={<Avatar greeting={mainGreeting} onReadyChange={setRailAvatarReady} />}
+                  agentName={agentName}
+                  message={mainChatPreview}
+                />
+                {unread.main && (
+                  <span
+                    className="unread-dot"
+                    role="img"
+                    aria-label={t('settings.App.unreadMessages2')}
+                  />
+                )}
+              </button>
+              {(sidebarGoals.length > 0 || goalPage.cursor || goalsError) && (
+                <section className="goal-session-group" aria-label={t('settings.App.goalSession')}>
+                  <h2 className="session-section-title">{t('settings.App.goalSession')}</h2>
+                  {goalsError && <FeedbackToast tone="danger">{goalsError}</FeedbackToast>}
+                  <div className="goal-session-rows">
+                    {sidebarGoals
+                      .filter((goal) =>
+                        goal.title
+                          .toLocaleLowerCase()
+                          .includes(sessionQuery.trim().toLocaleLowerCase()),
+                      )
+                      .map((goal) => (
+                        <button
+                          key={goal.goalId}
+                          className={
+                            page === 'chat' &&
+                            chatTarget.kind === 'goal' &&
+                            chatTarget.goalId === goal.goalId
+                              ? 'selected'
+                              : ''
+                          }
+                          aria-label={t('settings.App.openGoalSession', { title: goal.title })}
+                          data-ui-tooltip={goal.title}
+                          onClick={() => openGoalChat(goal)}
+                        >
+                          <span className="goal-session-label">
+                            <span className="goal-session-title">{goal.title}</span>
+                          </span>
+                          {unread.goalIds.includes(goal.goalId) && (
+                            <span
+                              className="unread-dot"
+                              role="img"
+                              aria-label={t('settings.App.unreadMessages2')}
+                            />
+                          )}
+                        </button>
+                      ))}
+                    {goalPage.cursor && (
+                      <button onClick={goalPage.more}>{t('settings.refinement.loadMore')}</button>
+                    )}
+                  </div>
+                </section>
+              )}
+            </Sidechats>
+          </aside>
+        </div>
+      </SessionColumn>
+      <main className="app-main">
+        <InstalledStatus
+          warnings={installedStatus?.settingsAvailable ? installedStatus.warnings : []}
+          codexWarning={installedStatus?.codexWarning}
+          onSettings={() => navigate('runtime')}
+          onCodexRepair={
+            installedStatus?.codexRepairRequired
+              ? () => {
+                  navigate('runtime');
+                  setOpenCodexRepair(true);
+                }
+              : undefined
+          }
+        />
+        <header className="app-header">
+          {page !== 'chat' && (
+            <button
+              className="persona"
+              aria-label={t('settings.App.returnToMainChat')}
+              data-ui-tooltip={t('settings.App.mainChat')}
+              onClick={() => navigate('chat')}
+            >
+              <span className="persona-avatar">
+                <Avatar />
+              </span>
+              <strong data-ui-tooltip={agentName}>{agentName}</strong>
+            </button>
+          )}
+        </header>
+        {(attentionOpenError || ui.error || pages.errors.length > 0) && (
+          <>
+            {attentionOpenError && (
+              <FeedbackToast tone="danger">{attentionOpenError}</FeedbackToast>
+            )}
+            {ui.error && <FeedbackToast tone="danger">{ui.error}</FeedbackToast>}
+            {pages.errors.map((error) => (
+              <FeedbackToast tone="danger" key={error}>
+                {error}
+              </FeedbackToast>
+            ))}
+          </>
+        )}
+        {mainChat}
+        {corePage}
+      </main>
+      <OverlayPresence>
+        {settingsPage && (
+          <SettingsDetailContext.Provider value={settingsNavigationFrame}>
+            <SettingsDialog
+              detailHostRef={setSettingsDetailHost}
+              page={settingsPage}
+              onNavigate={navigate}
+              onClose={closeSettings}
+              storageSpaceAvailable={storageSpaceAvailable}
+              headingActions={
+                showStorageSpace && (
+                  <button
+                    type="button"
+                    className="icon-button storage-refresh"
+                    aria-label={
+                      storageSpace.busy === 'refresh'
+                        ? t('settings.App.refreshing2')
+                        : t('settings.App.refreshStorage')
+                    }
+                    aria-busy={storageSpace.busy === 'refresh'}
+                    data-ui-tooltip={t('settings.App.refreshStorage')}
+                    disabled={Boolean(storageSpace.busy)}
+                    onClick={storageSpace.refresh}
+                  >
+                    <Icon name="refresh" />
+                  </button>
+                )
+              }
+              connectionsNeedAttention={connectorCli.needsAttention}
+              runtimeCountRef={setRuntimeCountSlot}
+              extraPages={pages.items.filter((item) => item.id.includes(':'))}
+            >
+              {settingsPlugin ? (
+                <PluginSurface
+                  key={settingsPlugin.plugin!.activationId + settingsPlugin.contributionId}
+                  item={settingsPlugin}
+                  session={{ account, agent }}
+                  navigate={navigate}
+                  fallback={settingsContent}
+                />
+              ) : settingsPage.includes(':') ? (
+                <p role="status">
+                  {ui.revision ? (
+                    t('settings.App.thisPluginPageIsUnavailable')
+                  ) : (
+                    <LoadingLabel>{t('settings.App.loadingPluginPage')}</LoadingLabel>
+                  )}
+                </p>
+              ) : (
+                settingsContent
+              )}
+            </SettingsDialog>
+          </SettingsDetailContext.Provider>
+        )}
+      </OverlayPresence>
+      <OverlayPresence>
+        {runtimeTraceOpen && (
+          <DeveloperTools key={scopeKey} onClose={() => setRuntimeTraceOpen(false)} />
+        )}
+      </OverlayPresence>
+      <OverlayPresence>
+        {selectedIdea && (
+          <IdeaDialog
+            key={selectedIdea.activationId + selectedIdea.id}
+            idea={selectedIdea}
+            onClose={() => setSelectedIdea(undefined)}
+            onCompose={(text) => {
+              setSelectedIdea(undefined);
+              composeMainDraft(text);
+            }}
+          />
+        )}
+      </OverlayPresence>
+      <OverlayPresence>
+        {selectedGoal && (
+          <Drawer
+            title={selectedGoal.title}
+            className="prd-dialog goal-detail-dialog"
+            focusTitleOnOpen
+            onClose={() => setSelectedId('')}
+            actions={goalActions(selectedGoal, true)}
+          >
+            <p className="goal-modal-description">{selectedGoal.description}</p>
+            {goalActionError && <FeedbackToast tone="danger">{goalActionError}</FeedbackToast>}
+            {goalsError && <FeedbackToast tone="danger">{goalsError}</FeedbackToast>}
+            <button
+              type="button"
+              className="pill goal-modal-continue"
+              onClick={() => openGoalChat(selectedGoal)}
+            >
+              {t('settings.App.openSession')}
+            </button>
+            <GoalRuntimeDetail
+              key={selectedGoal.goalId}
+              goalId={selectedGoal.goalId}
+              state={selectedGoal.state}
+              versions={versions}
+              managing={goalManaging}
+              onCloseManagement={() => setGoalManaging(false)}
+            />
+          </Drawer>
+        )}
+      </OverlayPresence>
+      <OverlayPresence>
+        {endingGoal && (
+          <Drawer
+            title={t('settings.App.endGoal')}
+            className="prd-dialog goal-form-dialog"
+            onClose={() => {
+              if (!goalUpdatePending.current) setEndingGoalId('');
+            }}
+          >
+            <p>
+              {t('settings.App.end')}
+              {endingGoal.title}
+              {t('settings.App.andStopFollowingItIts')}
+            </p>
+            {goalActionError && <FeedbackToast tone="danger">{goalActionError}</FeedbackToast>}
+            <div className="detail-actions">
+              <button className="pill" disabled={goalUpdating} onClick={() => setEndingGoalId('')}>
+                {t('settings.App.back')}
+              </button>
+              <button
+                className="pill primary"
+                disabled={
+                  goalUpdating ||
+                  endingGoal.state === 'cancelled' ||
+                  endingGoal.state === 'achieved'
+                }
+                onClick={() => void updateGoalState(endingGoal, 'cancelled')}
+              >
+                {goalUpdating ? (
+                  <LoadingLabel>{t('settings.App.ending')}</LoadingLabel>
+                ) : (
+                  t('settings.App.endGoal')
+                )}
+              </button>
+            </div>
+          </Drawer>
+        )}
+      </OverlayPresence>
+    </div>
+  );
+}

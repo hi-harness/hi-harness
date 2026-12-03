@@ -8,7 +8,7 @@ const sourceRenderer = new URL('../../apps/desktop/src/renderer/', import.meta.u
 registerHooks({
   resolve(specifier, context, nextResolve) {
     if (
-      specifier.startsWith('./') &&
+      (specifier.startsWith('./') || specifier.startsWith('../')) &&
       specifier.endsWith('.css') &&
       context.parentURL?.startsWith(compiledRenderer)
     ) {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { archiveDocumentContent } from '../dist/renderer/archive-document-content.js';
+import { archiveDocumentContent } from '../dist/renderer/pages/archive/archive-document-content.js';
 
 const template = readFileSync(
   new URL('../../../packages/prompts/templates/memory/user.v1.md', import.meta.url),

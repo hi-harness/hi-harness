@@ -97,13 +97,13 @@ export default defineConfig({
           return resolve(distributionRoot, 'dist/plugin-catalog.json');
         if (
           source === './default-edition-messages.js' &&
-          importer?.endsWith('/renderer/locale.ts') &&
+          importer?.endsWith('/renderer/i18n/locale.ts') &&
           hhDesktopMessages
         )
           return resolve(distributionRoot, hhDesktopMessages);
         if (
           source === './default-presentation.js' &&
-          importer?.endsWith('/renderer/desktop-presentation.tsx') &&
+          importer?.endsWith('/renderer/app/desktop-presentation.tsx') &&
           desktopPresentation
         )
           return resolve(distributionRoot, desktopPresentation);

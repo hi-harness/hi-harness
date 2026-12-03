@@ -4,15 +4,15 @@ import catalog from 'virtual:hh-onboarding-plugin-catalog';
 // Development-only: real onboarding components, synthetic account/bridge, no model or personal data.
 import React, { useState, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { InstalledSetupView } from '../src/renderer/installed-setup';
-import { OnboardingGate, OnboardingCard } from '../src/renderer/onboarding';
-import { onboardingKey, readOnboarding } from '../src/renderer/onboarding-state';
-import { rememberIdentity } from '../src/renderer/account-client';
-import { PetProvider } from '../src/renderer/pet-avatar';
-import { client } from '../src/renderer/chat-client';
+import { InstalledSetupView } from '../src/renderer/pages/onboarding/installed-setup';
+import { OnboardingGate, OnboardingCard } from '../src/renderer/pages/onboarding/onboarding';
+import { onboardingKey, readOnboarding } from '../src/renderer/pages/onboarding/onboarding-state';
+import { rememberIdentity } from '../src/renderer/host/account-client';
+import { PetProvider } from '../src/renderer/pages/pets/pet-avatar';
+import { client } from '../src/renderer/host/chat-client';
 import { hhColors } from '@hh/design-tokens';
-import '../src/renderer/styles.css';
-import '../src/renderer/pets.css';
+import '../src/renderer/app/styles.css';
+import '../src/renderer/pages/pets/pets.css';
 const h = React.createElement;
 for (const [name, value] of Object.entries(hhColors))
   document.documentElement.style.setProperty('--' + name, value);

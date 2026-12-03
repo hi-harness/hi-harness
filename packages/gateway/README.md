@@ -50,7 +50,7 @@ POST /v1/goals/:goalId/state 接受 state（active/paused）和 expectedRevision
 
 POST /v1/goals 只接受 title、description、rules，复用绑定当前主体和主聊的 goals_create，直接保存 ongoing Goal，不调用模型或创建执行。拒绝客户端指定归属或类型；未知结果不得直接重试。
 
-Computer Use 应用授权的列表与撤销接口在完整应用和独立功能服务中均经当前账号认证接入；不提供直接创建授权的 HTTP 接口。相关回归见[persistent-grants.integration.test.mjs](../../tests/persistent-grants.integration.test.mjs)。
+Computer Use 应用授权的列表与撤销接口在完整应用和独立功能服务中均经当前账号认证接入；不提供直接创建授权的 HTTP 接口。相关回归见[persistent-grants.integration.test.mjs](../../tests/policy/persistent-grants.integration.test.mjs)。
 目标动态通过 GET /v1/goal-updates 查询，沿普通账号和 PA 鉴权。动态没有客户端写入接口。
 
 GET /v1/notifications 在账号与 PA 认证后，通过 Notifications 包从已提交的会话变化更新提醒投影，包含持久游标、运行／排队数和提醒候选；不发送通知、不审批或重试。桌面以同作用域 WS 变化刷新它，通知权限、静音和原生交付属于桌面宿主。

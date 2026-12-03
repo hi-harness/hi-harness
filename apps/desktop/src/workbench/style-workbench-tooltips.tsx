@@ -1,5 +1,5 @@
-import { desktopLanguage } from '../renderer/locale.js';
-import { UiTooltip } from '../renderer/ui-tooltip.js';
+import { desktopLanguage } from '../renderer/i18n/locale.js';
+import { UiTooltip } from '../renderer/ui/ui-tooltip.js';
 import './style-workbench-tooltips.css';
 
 /** 与产品提示复用同一内容壳，按实际文本行数切换圆角。 */

@@ -12,7 +12,7 @@ Main/Goal 新产生的普通 final 保留原始 text，以 `displayText: ''` 隐
 
 普通聊天交付保存客户端提交 ID，并通过聊天快照返回，供桌面合并本地气泡和已入库消息。确认原执行结束且追加未交给执行器时，同一条消息按原 wake 策略入队或留存。
 
-`saveArtifacts(context, conversationId, input)` 在同一 Storage 事务内验证会话归属并批量追加产物元数据，按输入顺序返回带 UUID id 的产物数组；调用时统一校验字段，整批失败则回滚。产物使用独立 `conversation-artifacts` 记录，不创建消息或 Run。每次调用都新增，结果未知不得自动重试。HTTP 协议、字段映射和范围见[会话产物上报](../../docs/api/conversation-artifacts.md)。相关回归见[artifact-storage.integration.test.mjs](../../tests/artifact-storage.integration.test.mjs)。
+`saveArtifacts(context, conversationId, input)` 在同一 Storage 事务内验证会话归属并批量追加产物元数据，按输入顺序返回带 UUID id 的产物数组；调用时统一校验字段，整批失败则回滚。产物使用独立 `conversation-artifacts` 记录，不创建消息或 Run。每次调用都新增，结果未知不得自动重试。HTTP 协议、字段映射和范围见[会话产物上报](../../docs/api/conversation-artifacts.md)。相关回归见[artifact-storage.integration.test.mjs](../../tests/storage/artifact-storage.integration.test.mjs)。
 
 原生提问和人工回答写入同一会话消息序列。`respondUserInput` 匹配会话、Run、原生请求和题号，复核原主体；先保存回答与 unknown 回执，再续接原请求。相同回答重复提交返回原记录，不重复交付；不同回答、跨会话或过期请求拒绝。提问期间普通聊天仍走 deliver/steer。同一会话的原生输入交付串行，消息仍即时落库，重复请求即时读取原回执，较慢的 steer 不会被后来的回答超越；此串行不等待 Agent 整轮完成，不占用存储事务或执行 lane。重启不能恢复原生待答 Promise，未确认回答不得自动重发。
 
@@ -42,7 +42,7 @@ Main/Goal 新产生的普通 final 保留原始 text，以 `displayText: ''` 隐
 
 事件交付保留完整材料，不应用普通文本消息的 32K 输入上限；来源权限及 Event 入站校验仍由事件链路负责。交付不改变原 Run 的身份、工具或配置；追加要求需通过原主体、scope 和委托校验，消息保留人类、事件或会话来源。原生已接纳不等于模型已经消费。原生调用在事务和执行 lane 外完成，避免跨会话工具汇报持锁等待。历史 Work / steering / external 记录保持原语义；相同旧命令重投返回原回执，不因升级重新交付。新增交付字段可缺省，不增加 SQLite 表结构或批量重写历史；降级至旧程序的执行语义不作保证。
 
-`chat.steer(context, { conversationId, runId, clientMessageId, text })` 校验原会话、执行及主体，经 Execution 公共入口追加要求。消息先持久保存 unknown，再按真实回执更新；重复键只返回原记录，内容或 Run 不一致拒绝。返回 ChatSnapshot，消息的 steering 保留原 Run 与 receipt；不创建 Turn、不排队或重新派发，执行已结束返回 conflict。message.updated 沿现有游标同步；重启后的未确认追加保持 unknown。相关回归见[steering-idempotency.integration.test.mjs](../../tests/steering-idempotency.integration.test.mjs)。
+`chat.steer(context, { conversationId, runId, clientMessageId, text })` 校验原会话、执行及主体，经 Execution 公共入口追加要求。消息先持久保存 unknown，再按真实回执更新；重复键只返回原记录，内容或 Run 不一致拒绝。返回 ChatSnapshot，消息的 steering 保留原 Run 与 receipt；不创建 Turn、不排队或重新派发，执行已结束返回 conflict。message.updated 沿现有游标同步；重启后的未确认追加保持 unknown。相关回归见[steering-idempotency.integration.test.mjs](../../tests/conversations/steering-idempotency.integration.test.mjs)。
 
 调度器从已提交状态维护待处理会话集合，只轮询未结清且未阻塞的会话；空闲 Agent 不读取历史。入队、取消、核对和回执提交后更新集合，重启由 resume 从持久状态重建，暂停 Goal 的排队工作仍检查恢复条件。只读查询不做整份状态的序列化比对；写入仍使用原事务和 revision 校验。
 
@@ -66,7 +66,7 @@ Run 正文（run、session、events）存于 conversation-run-details，原生�
 
 ContextPack.runtime 的 systemPrompt、toolNames、cwd 随请求冻结。主聊与 Goal 各自绑定原生 Session。配置未变时继续复用。已有成功 Run，且 Runtime 支持原地更新时，仅变更 systemPrompt 会保留 Session 和原生历史；首个成功 Run 之前换用新 Session，避免恢复尚无记录的 Codex 线程。原地更新没有返回成功时，本轮派发失败，后续派发重建 Session 并沿用既有历史恢复规则。其他无法原地更新的配置变化只替换对应 Session。配置解析与产品权限归 Runtime，Driver 声明原子能力，Adapter 计算领域依赖与语义约束；Host 管理连接及环境，不判断领域能力。
 
-Goal 会话的工具列表排除 goals_create 和 goals_advance，适用于默认目录及显式配置；保留 goals_notify 等其他已配置工具。跨目标协作通过 goals_notify 交主聊协调，工具隐藏不替代业务权限校验。相关回归见[conversation-runtime.integration.test.mjs](../../tests/conversation-runtime.integration.test.mjs)。
+Goal 会话的工具列表排除 goals_create 和 goals_advance，适用于默认目录及显式配置；保留 goals_notify 等其他已配置工具。跨目标协作通过 goals_notify 交主聊协调，工具隐藏不替代业务权限校验。相关回归见[conversation-runtime.integration.test.mjs](../../tests/conversations/conversation-runtime.integration.test.mjs)。
 
 Runtime 配置按 PA 统一保存。切换时已准备的请求和运行中的 Run 保留原配置，下一次派发按最新设置重建所需的底层 Session；业务原文保留，不复用私有推理。派发时若绑定的原生会话仍在且会话上下文未变，发送 Context 的 continuation，否则发送完整 instruction；编译输入附带本会话的 Run 记录，供 Context 恢复历史。当前编译器尚无自动摘要、检查点压缩。PA AgentDefinition、Prompt transforms 随请求冻结，Runtime 校验其 scope 与绑定一致；PA workspace 不作为底层会话工作目录的绑定条件。
 
@@ -84,7 +84,7 @@ ChatSnapshot 保留 queued，区分等待派发与实际执行；暂停目标的
 
 PA 插件推送走 appendExternalMessage 的幂等/同步链；Storage 和 Prompt 拦截在宿主装配，Conversations 不反向依赖 PluginHost。`@hh/conversations/debug` 仅为 Echo fixture。执行详情和未结清轮次的冻结请求各自独立存储（conversation-run-details、conversation-work-requests）；轮次结清即删除冻结请求，只保留指纹和冻结时的绑定，用于迟到回执与过期绑定校验，见 [ADR](../../docs/adr/proposed/20261105-conversation-work-requests.md)。
 
-公开 API 与依赖见 api.ts / chat-api.ts / ports.ts；[HTTP/WS 协议](../../docs/api/gateway-conversations-mvp.md)。相关回归见[conversation-gateway.integration.test.mjs](../../tests/conversation-gateway.integration.test.mjs)、[conversation-runtime.integration.test.mjs](../../tests/conversation-runtime.integration.test.mjs)、[release-data-migration.integration.test.mjs](../../tests/release-data-migration.integration.test.mjs)。
+公开 API 与依赖见 api.ts / chat-api.ts / ports.ts；[HTTP/WS 协议](../../docs/api/gateway-conversations-mvp.md)。相关回归见[conversation-gateway.integration.test.mjs](../../tests/conversations/conversation-gateway.integration.test.mjs)、[conversation-runtime.integration.test.mjs](../../tests/conversations/conversation-runtime.integration.test.mjs)、[release-data-migration.integration.test.mjs](../../tests/storage/release-data-migration.integration.test.mjs)。
 
 ConversationRun 的 starting 保留排队接纳与原生开始的区别；业务事件按现有当前观察序列去重，不维护云端持久交付 ACK。断线后结果未知的 Run 不因新连接就解除阻塞。
 
