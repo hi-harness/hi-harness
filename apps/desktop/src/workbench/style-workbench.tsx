@@ -1,4 +1,4 @@
-import { FeedbackToast } from './result-toast.js';
+import { FeedbackToast } from '../renderer/result-toast.js';
 import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import { Input } from '@heroui/react/input';
 import { Checkbox } from '@heroui/react/checkbox';
@@ -13,24 +13,24 @@ import {
   iconNames,
   iconMetadata,
   type IconName,
-} from './components.js';
-import { UiSearchField } from './ui-search-field.js';
-import { UiSelect } from './ui-select.js';
-import { UiSwitch } from './ui-switch.js';
-import { SettingsFormGroup, SettingsFormRow } from './settings-form-row.js';
-import { SettingsListRow } from './settings-list-row.js';
-import { MessageMarkdown } from './message-markdown.js';
-import { UserMessageText } from './user-message-text.js';
-import { PermissionMenu } from './permission-menu.js';
-import { ModelPicker } from './model-picker.js';
-import { modelKey } from './model-catalog.js';
-import { desktopLanguage, t } from './locale.js';
+} from '../renderer/components.js';
+import { UiSearchField } from '../renderer/ui-search-field.js';
+import { UiSelect } from '../renderer/ui-select.js';
+import { UiSwitch } from '../renderer/ui-switch.js';
+import { SettingsFormGroup, SettingsFormRow } from '../renderer/settings-form-row.js';
+import { SettingsListRow } from '../renderer/settings-list-row.js';
+import { MessageMarkdown } from '../renderer/message-markdown.js';
+import { UserMessageText } from '../renderer/user-message-text.js';
+import { PermissionMenu } from '../renderer/permission-menu.js';
+import { ModelPicker } from '../renderer/model-picker.js';
+import { modelKey } from '../renderer/model-catalog.js';
+import { desktopLanguage, t } from '../renderer/locale.js';
 import { wbText, tokenLabel } from './style-workbench-copy.js';
 import { useWorkbenchTheme } from './style-workbench-state.js';
-import { resolvedColor, resolvedMetric, themeProperty } from './theme-style.js';
+import { resolvedColor, resolvedMetric, themeProperty } from '../renderer/theme-style.js';
 import { OfficialSamples } from './style-workbench-official.js';
-import { DateInput, TimeInput } from './date-input.js';
-import { CardDateRange } from './card-date-range.js';
+import { DateInput, TimeInput } from '../renderer/date-input.js';
+import { CardDateRange } from '../renderer/card-date-range.js';
 import { PagesGallery } from './style-workbench-pages.js';
 import {
   EmptyStateSamples,
@@ -39,7 +39,7 @@ import {
 } from './style-workbench-quality.js';
 import { AvatarSamples } from './style-workbench-avatar.js';
 import { ColorFoundations } from './style-workbench-colors.js';
-import { NavigationIcon } from './navigation-icon.js';
+import { NavigationIcon } from '../renderer/navigation-icon.js';
 import { TooltipSamples } from './style-workbench-tooltips.js';
 import { TopicIconGuidelines } from './style-workbench-idea-icons.js';
 import './style-workbench.css';

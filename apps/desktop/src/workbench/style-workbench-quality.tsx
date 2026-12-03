@@ -1,10 +1,10 @@
 import { useState, type CSSProperties } from 'react';
-import { Icon, type IconName } from './components.js';
-import { UiEmptyState } from './ui-empty-state.js';
-import { sidechatEmptyCopy, type SidechatEmptyKind } from './sidechat-empty-copy.js';
-import { SidechatRuntimePlaceholder } from './sidechats.js';
+import { Icon, type IconName } from '../renderer/components.js';
+import { UiEmptyState } from '../renderer/ui-empty-state.js';
+import { sidechatEmptyCopy, type SidechatEmptyKind } from '../renderer/sidechat-empty-copy.js';
+import { SidechatRuntimePlaceholder } from '../renderer/sidechats.js';
 import { wbText } from './style-workbench-copy.js';
-import { t } from './locale.js';
+import { t } from '../renderer/locale.js';
 import './style-workbench-quality.css';
 
 export function EmptyStateSamples() {

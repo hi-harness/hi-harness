@@ -1,11 +1,11 @@
 import { useState } from 'react';
 import type { AccountView, PetCatalogItem } from '@hh/contracts';
-import { AccountAvatar } from './account-avatar.js';
-import { LoadingSpinner } from './loading.js';
-import { desktopLanguage } from './locale.js';
-import { PetFrame } from './pet-sprite.js';
-import { petText } from './pet-text.js';
-import { defaultMainChatColor, mainChatColorStyle } from './main-chat-appearance.js';
+import { AccountAvatar } from '../renderer/account-avatar.js';
+import { LoadingSpinner } from '../renderer/loading.js';
+import { desktopLanguage } from '../renderer/locale.js';
+import { PetFrame } from '../renderer/pet-sprite.js';
+import { petText } from '../renderer/pet-text.js';
+import { defaultMainChatColor, mainChatColorStyle } from '../renderer/main-chat-appearance.js';
 import './style-workbench-avatar.css';
 
 declare const __HH_DEFAULT_PET__: PetCatalogItem;

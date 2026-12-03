@@ -1,11 +1,11 @@
-import { FeedbackToast } from './result-toast.js';
+import { FeedbackToast } from '../renderer/result-toast.js';
 import type { HhTheme } from '@hh/design-tokens';
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
-import { Icon } from './components.js';
-import { workbenchColorModeRequest } from './desktop-color-mode.js';
-import { desktopLanguage } from './locale.js';
+import { Icon } from '../renderer/components.js';
+import { workbenchColorModeRequest } from '../renderer/desktop-color-mode.js';
+import { desktopLanguage } from '../renderer/locale.js';
 import { applyWorkbenchMode, type WorkbenchMode } from './style-workbench-mode.js';
-import { UiSelect } from './ui-select.js';
+import { UiSelect } from '../renderer/ui-select.js';
 import './style-workbench-pages.css';
 
 const pages = [

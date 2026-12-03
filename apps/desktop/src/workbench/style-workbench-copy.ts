@@ -1,4 +1,4 @@
-import { desktopLanguage } from './locale.js';
+import { desktopLanguage } from '../renderer/locale.js';
 
 const zhCN = {
   title: '样式工作台',

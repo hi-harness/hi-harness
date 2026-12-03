@@ -2,7 +2,7 @@ import {
   applyDesktopColorMode,
   readAppliedDesktopColorMode,
   type DesktopColorMode,
-} from './desktop-color-mode.js';
+} from '../renderer/desktop-color-mode.js';
 
 export type WorkbenchMode = DesktopColorMode;
 export const workbenchModeStorageKey = 'hh.ui-workbench.mode';

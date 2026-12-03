@@ -1,8 +1,19 @@
 import type { CSSProperties } from 'react';
 import type { HhTheme } from '@hh/design-tokens';
-import { TopicIcon, topicIconPalettes, type TopicIconKind } from './topic-icon.js';
-import { desktopLanguage } from './locale.js';
+import { TopicIcon, topicIconPalettes, type TopicIconKind } from '../renderer/topic-icon.js';
+import { desktopLanguage } from '../renderer/locale.js';
 import './style-workbench-idea-icons.css';
+
+const topicLabels = {
+  meetings: ['例会', 'Meetings'],
+  messages: ['消息', 'Messages'],
+  documents: ['文档', 'Documents'],
+  todos: ['待办', 'To-dos'],
+  inspection: ['巡检', 'Inspection'],
+  discover: ['探索', 'Discovery'],
+  progress: ['进展', 'Progress'],
+  goal: ['目标', 'Goals'],
+} as const satisfies Record<TopicIconKind, readonly [zh: string, en: string]>;
 
 const colorRoles = [
   ['light', '浅色底板', 'Light surface'],
@@ -53,7 +64,7 @@ export function TopicIconGuidelines({ theme }: { theme: HhTheme }) {
           const palette = topicIconPalettes[kind];
           return (
             <li key={kind}>
-              <h4>{palette.label[english ? 1 : 0]}</h4>
+              <h4>{topicLabels[kind][english ? 1 : 0]}</h4>
               <div className="wb-topic-icons-previews">
                 {(['light', 'dark'] as const).map((mode) => (
                   <div key={mode} className="wb-topic-icons-preview" data-mode={mode}>
