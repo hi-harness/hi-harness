@@ -3,9 +3,11 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { openSqliteStorage } from '@hh/storage/sqlite';
+import {
+  openSqliteStorage,
+  attachModelUsageSqlite,
+} from '../../../plugins/storage/sqlite/dist/index.js';
 import { createBackgroundBudgetService, createModelUsageService } from '@hh/model-usage';
-import { attachModelUsageSqlite } from '@hh/model-usage/sqlite';
 
 const context = {
   scope: { tenantId: 't', accountId: 'a', agentId: 'g' },

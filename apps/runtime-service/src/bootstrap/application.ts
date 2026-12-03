@@ -19,7 +19,6 @@ import {
   createBackgroundBudgetService,
   observeForConversation,
 } from '@hh/model-usage';
-import { attachModelUsageSqlite, attachPromptCaptureSqlite } from '@hh/model-usage/sqlite';
 import {
   transformConversationPrompt,
   type ConversationMemoryRecall,
@@ -142,8 +141,7 @@ import {
   type ConversationService,
 } from '@hh/conversations';
 import { createDebugExecution, debugContext } from '@hh/conversations/debug';
-import { openSqliteStorage } from '@hh/storage/sqlite';
-import { attachMemorySqlite } from '@hh/memory/sqlite';
+import { openRuntimeStorage } from './storage.js';
 import { createPluginHost, createAgentDefineProvider, createPluginRegistry } from '@hh/plugin-sdk';
 import { createPromptService } from '@hh/prompts';
 import {
@@ -343,7 +341,7 @@ async function startWithProvider(
   for (const id of Object.keys(config.pluginDefaults ?? {}))
     if (!registrations.some((registration) => registration.definition.manifest.id === id))
       throw new Error('Plugin defaults require an installed extension');
-  const storage = await openSqliteStorage({
+  const storage = await openRuntimeStorage(dependencies.installedPlugins!, {
     ...config.storage,
     databasePath: config.databasePath,
     exclusive: true,
@@ -573,14 +571,14 @@ async function startWithProvider(
   }
   const hookedStorage = plugins.wrapStorage(storage);
   const modelUsage = createModelUsageService({
-    store: attachModelUsageSqlite(storage),
-    prompts: attachPromptCaptureSqlite(storage),
+    store: storage.intelligence.usage,
+    prompts: storage.intelligence.prompts,
     onError: () =>
       log.error('model_observation.write_failed', { reason: 'observation_not_persisted' }),
   });
   const backgroundBudget = createBackgroundBudgetService({
     storage,
-    usage: attachModelUsageSqlite(storage),
+    usage: storage.intelligence.usage,
   });
   const canStartBackground = async (context: RequestContext): Promise<BackgroundAdmission> => {
     try {
@@ -859,8 +857,8 @@ async function startWithProvider(
     read: createWorkspaceReader({
       workspace: async (context) => (await agents.getDefinition(context)).workspace,
       goals: storage.goals,
-      goalsRoot: join(storage.databasePath, '..', '..', 'goals'),
-      subagentResultsRoot: join(storage.databasePath, '..', '..', 'subagent-results'),
+      goalsRoot: join(config.storage.dataRoot, 'goals'),
+      subagentResultsRoot: join(config.storage.dataRoot, 'subagent-results'),
     }),
   });
   const goalHooks: GoalMutationHooks = {
@@ -915,6 +913,7 @@ async function startWithProvider(
         {
           storage: hookedStorage,
           memoryEvidence,
+          dataRoot: config.storage.dataRoot,
           defaultInference,
           deviceEnvironmentFile,
           ...(compiler ? { context: compiler } : {}),
@@ -1031,7 +1030,7 @@ async function startWithProvider(
   const goalWorkspace =
     nativeRuntime?.goalWorkspace ??
     createGoalWorkspace(storage, {
-      root: join(storage.databasePath, '..', '..', 'goals'),
+      root: join(config.storage.dataRoot, 'goals'),
       onError: (error, goalId) =>
         log.warn('goal.workspace_failed', {
           goalId,
@@ -1425,7 +1424,7 @@ async function startWithProvider(
       storage,
       scheduler: processing.scheduler,
       conversations,
-      goalsRoot: join(storage.databasePath, '..', '..', 'goals'),
+      goalsRoot: join(config.storage.dataRoot, 'goals'),
     });
     // 记忆服务的落点按 Agent workspace/dataRoot 解析，生成循环与端上 CRUD 共用。
     const memoryWikiRoot = async (context: RequestContext) =>
@@ -1699,7 +1698,7 @@ async function startWithProvider(
           () => rawMemoryModel.generate(context, request, callOptions),
         ),
     };
-    const memoryStorage = await attachMemorySqlite(storage);
+    const memoryStorage = storage.intelligence.memory;
     const recentMemory = config.memory?.enabled
       ? createRecentMemoryService(memoryStorage.recentMemory, memoryStorage.recentJsonl)
       : undefined;

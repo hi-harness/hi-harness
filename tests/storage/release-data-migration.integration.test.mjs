@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { openSqliteStorage } from '../../packages/storage/dist/sqlite/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 
 const scope = { tenantId: 'tenant', accountId: 'account', agentId: 'agent' };
 async function directory(t) {

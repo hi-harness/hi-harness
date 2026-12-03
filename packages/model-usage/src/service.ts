@@ -11,8 +11,12 @@ import {
   type RequestContext,
 } from '@hh/contracts';
 import { usageCapture } from './protocol.js';
-import type { ModelUsageService, ModelUsageStore, UsageAggregate } from './api.js';
-import type { attachPromptCaptureSqlite } from './prompts.js';
+import type {
+  ModelUsageService,
+  ModelUsageStore,
+  PromptCaptureStore,
+  UsageAggregate,
+} from './api.js';
 
 const token = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const usageSchema = z
@@ -77,7 +81,7 @@ function dateRange(input: ModelUsageQuery) {
 
 export function createModelUsageService(options: {
   store: ModelUsageStore;
-  prompts?: ReturnType<typeof attachPromptCaptureSqlite>;
+  prompts?: PromptCaptureStore;
   onError(error: unknown): void;
 }): ModelUsageService {
   const service: ModelUsageService = {

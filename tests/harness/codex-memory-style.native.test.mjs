@@ -7,7 +7,7 @@ import {
   createCodexMemoryModel,
   createMemoryService,
 } from '../../packages/memory/dist/generation.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 
 test(
   'live memory prompts learn reply and execution styles with evidence and scope',

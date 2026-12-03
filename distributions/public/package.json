@@ -29,7 +29,8 @@
     "@hh/channel-composio": "workspace:*",
     "@hh/channel-windows-notifications": "workspace:*",
     "@hh/model-openai-asr": "workspace:*",
-    "@hh/model-openai-tts": "workspace:*"
+    "@hh/model-openai-tts": "workspace:*",
+    "@hh/storage-sqlite": "workspace:*"
   },
   "hhWindowsBuild": {
     "artifactPrefix": "HH-Public"

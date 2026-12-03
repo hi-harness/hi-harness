@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';

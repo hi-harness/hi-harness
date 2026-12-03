@@ -11,7 +11,7 @@ import { test } from 'node:test';
 import { assembleRuntime } from '../../apps/runtime-service/dist/bootstrap/runtime.js';
 import { createChatClient } from '../../packages/client-sdk/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createDiagnosticService } from '../../packages/diagnostics/dist/index.js';
 import { configureLogging, resetLogging } from '../../packages/observability/dist/index.js';
 

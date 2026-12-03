@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { distributionRoot } from '../../scripts/dev/distribution.mjs';
 
@@ -22,6 +23,51 @@ test('the built catalog matches the selected plugin packages', async () => {
       assert.ok(entry.files.length);
     }
   }
+});
+
+test('the installed SQLite storage plugin opens independent databases', async (t) => {
+  const { loadInstalledPlugins } = await import('../../packages/plugin-sdk/dist/index.js');
+  const installed = await loadInstalledPlugins(
+    join(distributionRoot, 'dist/plugin-catalog.json'),
+    () => assert.fail('The assembled catalog uses package-relative module paths'),
+  );
+  const formats = await installed.storages();
+  const factories = formats.filter(
+    (format) =>
+      format.type === 'standard' && format.format === 'sqlite' && format.formatVersion === 1,
+  );
+  assert.equal(factories.length, 1);
+  const [factory] = factories;
+  const dataRoot = await mkdtemp(join(tmpdir(), 'hh-storage-plugin-'));
+  const backends = [];
+  t.after(async () => {
+    await Promise.all(backends.map((backend) => backend.close()));
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const options = factory.configSchema.parse({});
+  const first = await factory.create(options, { dataRoot, instanceId: 'standard-sqlite-1-001' });
+  backends.push(first);
+  const second = await factory.create(options, { dataRoot, instanceId: 'standard-sqlite-1-002' });
+  backends.push(second);
+  assert.equal(first.storage.databasePath, join(await realpath(dataRoot), 'db', 'pa.sqlite'));
+  assert.notEqual(first.storage.databasePath, second.storage.databasePath);
+  const context = {
+    scope: { tenantId: 'test', accountId: 'owner', agentId: 'default' },
+    principalId: 'owner',
+    requestId: 'storage-plugin',
+    traceId: 'storage-plugin',
+  };
+  await first.storage.transaction(context, (tx) =>
+    tx.put('plugin-test', { id: 'first', expectedRevision: null, value: 'first' }),
+  );
+  assert.equal(
+    await second.storage.transaction(context, (tx) => tx.get('plugin-test', 'first')),
+    null,
+  );
+  assert.equal(
+    (await first.storage.transaction(context, (tx) => tx.get('plugin-test', 'first'))).value,
+    'first',
+  );
 });
 
 test('skill sync and source operations require a registered distribution source', async () => {

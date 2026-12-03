@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createSchedulerService } from '../../packages/scheduler/dist/index.js';
 import { createTaskNudge } from '../../apps/runtime-service/dist/bootstrap/goals/task-nudge.js';
 

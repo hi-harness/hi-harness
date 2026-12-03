@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { generateKeyPairSync, createHash } from 'node:crypto';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createFileSecretStore } from '../../packages/credentials/dist/index.js';
 import { createRuntimeModelSettings } from '../../packages/runtime/dist/index.js';
 import {

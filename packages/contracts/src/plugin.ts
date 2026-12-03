@@ -42,7 +42,7 @@ export interface PluginDisplayLocalization {
 export type PluginManifest = ExecutablePluginManifest | import('./pet.js').PetPluginManifest;
 export interface ExecutablePluginManifest {
   id: string;
-  kind: 'channel' | 'runtime' | 'decision' | 'extension' | 'agent-definition';
+  kind: 'channel' | 'runtime' | 'decision' | 'extension' | 'agent-definition' | 'storage';
   version: string;
   contractVersion: number;
   implementation: 'scaffold' | 'experimental' | 'implemented';

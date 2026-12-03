@@ -48,7 +48,7 @@ The app composes pages. Settings navigation opens memory settings, while `pages/
 ## Runtime, packages and tests
 
 - **Runtime wiring.** Keep `apps/runtime-service/src/main.ts` as the process entry and `bootstrap/application.ts` as the composition entry. Find memory reads and context wiring in `bootstrap/memory/` and goal workspace and tool binding in `bootstrap/goals/`. The `events/`, `decisions/`, `conversations/` and `schedules/` subdirectories hold the corresponding wiring. Memory retrieval algorithms and goal rules belong in `packages/memory` and `packages/goals`, respectively.
-- **Package internals.** Use a flat `src/` for a small package. Create a subdirectory when a responsibility has a distinct entry and several related files, as in `packages/storage/src/sqlite/migrations/`. Ordered collections such as migrations and templates can stay flat. File counts help locate crowded directories. Use ownership and callers to decide where to split them.
+- **Package internals.** Use a flat `src/` for a small package. Create a subdirectory when a responsibility has a distinct entry and several related files, as in `plugins/storage/sqlite/src/sqlite/migrations/`. Ordered collections such as migrations and templates can stay flat. File counts help locate crowded directories. Use ownership and callers to decide where to split them.
 - **Test placement.** Colocate renderer unit tests with their subject. Keep package tests in the owning package's `tests/`. Group cross-package cases by behavior, as in `tests/scheduler/schedule-delivery-recovery.integration.test.mjs`. Preserve the layer suffix and check paths to Swift and C# test programs and fixtures when moving platform tests.
 
 ## Verify directory changes

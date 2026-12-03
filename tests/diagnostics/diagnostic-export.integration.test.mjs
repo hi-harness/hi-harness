@@ -5,12 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import test from 'node:test';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
-import { createDiagnosticService } from '../../packages/diagnostics/dist/index.js';
 import {
+  openSqliteStorage,
   attachModelUsageSqlite,
   attachPromptCaptureSqlite,
-} from '../../packages/model-usage/dist/sqlite.js';
+} from '../../plugins/storage/sqlite/dist/index.js';
+import { createDiagnosticService } from '../../packages/diagnostics/dist/index.js';
+
 import { ApplicationError } from '../../packages/contracts/dist/index.js';
 import { setTimeout as delay } from 'node:timers/promises';
 

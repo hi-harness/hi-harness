@@ -3,12 +3,13 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openSqliteStorage } from '../../packages/storage/dist/sqlite/index.js';
-import { createModelUsageService } from '../../packages/model-usage/dist/index.js';
 import {
+  openSqliteStorage,
   attachModelUsageSqlite,
   attachPromptCaptureSqlite,
-} from '../../packages/model-usage/dist/sqlite.js';
+} from '../../plugins/storage/sqlite/dist/index.js';
+import { createModelUsageService } from '../../packages/model-usage/dist/index.js';
+
 import { startGateway } from '../../packages/gateway/dist/index.js';
 
 const context = {

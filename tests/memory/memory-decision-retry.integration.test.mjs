@@ -7,7 +7,7 @@ import {
   createEventService,
   createEventDecisionService,
 } from '../../packages/events/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 const fixture = JSON.parse(
   await readFile(new URL('../fixtures/decision/input.json', import.meta.url), 'utf8'),
 );

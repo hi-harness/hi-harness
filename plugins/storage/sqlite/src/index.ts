@@ -1,0 +1,68 @@
+import { isAbsolute, join } from 'node:path';
+import { z } from 'zod';
+import type { StoragePluginDefinition } from '@hh/plugin-sdk';
+import type { StorageFormatRegistration } from '@hh/storage/backend';
+import { attachMemorySqlite } from './memory/index.js';
+import { attachPromptCaptureSqlite } from './prompts.js';
+import { openSqliteStorage } from './sqlite/database.js';
+import { attachModelUsageSqlite } from './usage.js';
+
+export { attachMemorySqlite, attachModelUsageSqlite, attachPromptCaptureSqlite, openSqliteStorage };
+
+const connection = z.strictObject({
+  databasePath: z.string().min(1).refine(isAbsolute, 'Database path must be absolute').optional(),
+});
+
+const sqlite: StorageFormatRegistration = {
+  type: 'standard',
+  format: 'sqlite',
+  formatVersion: 1,
+  formatComment: 'v1: A single SQLite database per storage instance',
+  configSchema: {
+    definition: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { databasePath: { type: 'string', title: 'Database path' } },
+    },
+    parse(value) {
+      const { databasePath } = connection.parse(value);
+      return databasePath === undefined ? {} : { databasePath };
+    },
+  },
+  async create(value, context) {
+    const { databasePath } = connection.parse(value);
+    const { dataRoot, instanceId, ...options } = context;
+    const storage = await openSqliteStorage({
+      dataRoot,
+      ...options,
+      databasePath:
+        databasePath ??
+        (instanceId === 'standard-sqlite-1-001'
+          ? join(dataRoot, 'db', 'pa.sqlite')
+          : join(dataRoot, 'db', 'instances', instanceId, 'pa.sqlite')),
+    });
+    try {
+      const intelligence = {
+        usage: attachModelUsageSqlite(storage),
+        prompts: attachPromptCaptureSqlite(storage),
+        memory: await attachMemorySqlite(storage),
+      };
+      return { storage: { ...storage, intelligence }, close: storage.close };
+    } catch (error) {
+      await storage.close();
+      throw error;
+    }
+  },
+};
+
+export const sqliteStoragePlugin = {
+  manifest: {
+    id: 'sqlite-storage',
+    kind: 'storage',
+    version: '1',
+    contractVersion: 1,
+    implementation: 'implemented',
+    name: 'SQLite storage',
+  },
+  create: () => [sqlite],
+} satisfies StoragePluginDefinition;

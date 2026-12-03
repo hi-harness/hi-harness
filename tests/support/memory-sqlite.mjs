@@ -1,5 +1,4 @@
-import { openSqliteStorage } from '../../packages/storage/dist/sqlite/index.js';
-import { attachMemorySqlite } from '../../packages/memory/dist/sqlite/index.js';
+import { openSqliteStorage, attachMemorySqlite } from '../../plugins/storage/sqlite/dist/index.js';
 
 export async function openMemorySqlite(options) {
   const storage = await openSqliteStorage(options);

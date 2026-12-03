@@ -8,6 +8,7 @@ packages:
   - plugins/channels/documents/*
   - plugins/decisions/*
   - plugins/models/*
+  - plugins/storage/*
   - plugins/observability/*
   - plugins/extensions/*
   - plugins/pets/*

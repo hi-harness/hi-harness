@@ -11,11 +11,13 @@ import {
   type DesktopDecisionContribution,
 } from '@hh/contracts';
 import { z } from 'zod';
+import type { StorageFormatRegistration } from '@hh/storage/backend';
 import type {
   AgentDefineProviderPlugin,
   DecisionProviderPlugin,
   PluginDefinition,
   PluginRegistration,
+  StoragePluginDefinition,
 } from './api.js';
 import type { ChannelPluginFactory } from './channel-deployment.js';
 import type { PluginRegistry } from './registry.js';
@@ -99,7 +101,7 @@ const ui = z
   });
 const manifest = z.strictObject({
   id,
-  kind: z.enum(['extension', 'channel', 'decision', 'agent-definition', 'runtime']),
+  kind: z.enum(['extension', 'channel', 'decision', 'agent-definition', 'runtime', 'storage']),
   version: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$/),
   contractVersion: z.number().int().positive(),
   implementation: z.enum(['implemented', 'experimental', 'scaffold']),
@@ -172,6 +174,7 @@ export interface InstalledPlugins {
   extensions(): PluginRegistration[];
   agents(): AgentDefineProviderPlugin[];
   channels(): ChannelPluginFactory[];
+  storages(): Promise<readonly StorageFormatRegistration[]>;
   desktopDecisions(): readonly DesktopDecisionContribution[];
   decision(id: string): Promise<DecisionProviderPlugin>;
   pets(registry: PluginRegistry): PetCatalogPort;
@@ -328,6 +331,14 @@ export async function loadInstalledPlugins(
         });
     },
     pets: (registry) => pets.port(registry),
+    async storages() {
+      const formats = await Promise.all(
+        family('storage').map(async (entry) =>
+          ((await load(entry)) as StoragePluginDefinition).create(),
+        ),
+      );
+      return formats.flat();
+    },
     extensions: () =>
       family('extension').map((entry) => ({
         definition: {

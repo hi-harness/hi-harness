@@ -93,6 +93,8 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
   const groups = new Map<keyof typeof kinds, PluginCatalogEntry[]>();
   for (const entry of catalog ?? []) {
     const kind = entry.manifest.kind;
+    // Storage instances are managed in Storage Space.
+    if (kind === 'storage') continue;
     const entries = groups.get(kind);
     if (entries) entries.push(entry);
     else groups.set(kind, [entry]);

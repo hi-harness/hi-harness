@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { ChannelError } from '../../packages/contracts/dist/index.js';
 import { createChannelHost } from '../../packages/channel-host/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 
 test('default connections recover from temporary startup failure on a timer and after restart', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });

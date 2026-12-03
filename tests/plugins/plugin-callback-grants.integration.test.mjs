@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createPluginHost } from '../../packages/plugin-sdk/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 
 const alice = {
   scope: { tenantId: 't', accountId: 'alice', agentId: 'default' },

@@ -1,7 +1,7 @@
 import { testDirectory } from '../support/test-directory.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 
 const scope = { tenantId: 'default', accountId: 'workspace-a', agentId: 'default' };
 const otherScope = { tenantId: 'default', accountId: 'workspace-b', agentId: 'default' };

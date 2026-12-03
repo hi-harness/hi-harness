@@ -58,6 +58,9 @@
     },
     {
       "path": "../../plugins/models/openai-tts"
+    },
+    {
+      "path": "../../plugins/storage/sqlite"
     }
   ]
 }

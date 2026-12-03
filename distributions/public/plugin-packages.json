@@ -2,6 +2,10 @@
   "version": 1,
   "packages": [
     {
+      "module": "@hh/storage-sqlite",
+      "export": "sqliteStoragePlugin"
+    },
+    {
       "module": "@hh/plugin-agent-define-local",
       "export": "localAgentDefinePlugin"
     },

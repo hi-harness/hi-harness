@@ -12,9 +12,9 @@
       "types": "./dist/generation.d.ts",
       "import": "./dist/generation.js"
     },
-    "./sqlite": {
-      "types": "./dist/sqlite/index.d.ts",
-      "import": "./dist/sqlite/index.js"
+    "./storage-ports": {
+      "types": "./dist/storage-ports.d.ts",
+      "import": "./dist/storage-ports.js"
     }
   },
   "files": [

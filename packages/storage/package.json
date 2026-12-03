@@ -8,9 +8,9 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./sqlite": {
-      "types": "./dist/sqlite/index.d.ts",
-      "import": "./dist/sqlite/index.js"
+    "./backend": {
+      "types": "./dist/backend.d.ts",
+      "import": "./dist/backend.js"
     }
   },
   "files": [
@@ -23,8 +23,7 @@
   "dependencies": {
     "@hh/contracts": "workspace:*",
     "@hh/fs": "workspace:*",
-    "@hh/observability": "workspace:*",
-    "rregex": "1.12.0"
+    "@hh/observability": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "22.20.5"

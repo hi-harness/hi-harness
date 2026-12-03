@@ -34,7 +34,7 @@ SQLite 生成记录、Wiki、客户端来源列表保留每条来源的会话定
 
 近期消息使用 `createRecentMemoryService(storage.recentMemory, storage.recentJsonl)`。可信接收方写入后即可关键词召回；提炼方通过领取和确认接口消费窗口。长期召回可显式追加单独的近期消息结果，详见[短期消息接入](../../docs/api/recent-memory-integration.md)。 调用方选定的 JSONL 窗口可以分批导入本地 SQLite，按导入 ID 分页读取或删除，详见[JSONL 接入](../../docs/api/recent-jsonl.md)。
 
-`src/api.ts` 导出 `MemoryService` 和公共 DTO。使用 `createMemoryService({storage, config, embedding?, graph?, reranker?, authorizeGoal?, onError?})` 创建服务，返回 Promise；完成初始化后才能对外接收请求。`storage` 由 bootstrap 调用 `@hh/memory/sqlite` 的 `attachMemorySqlite` 显式装配。该适配器负责长期和短期 Memory 的专用 SQL，并复用 `@hh/storage` 的同一连接、串行队列、关闭生命周期和0016–0021 迁移。模型依赖由 bootstrap 通过 `createEmbeddingProvider` / `createGraphExtractor` / `createMemoryReranker` 显式装配。
+`src/api.ts` 导出 `MemoryService` 和公共 DTO。使用 `createMemoryService({storage, config, embedding?, graph?, reranker?, authorizeGoal?, onError?})` 创建服务，返回 Promise；完成初始化后才能对外接收请求。`storage` 由 bootstrap 从已注册的 SQLite 插件实例注入。该适配器负责长期和短期 Memory 的专用 SQL，并复用 `@hh/storage` 的同一连接、串行队列、关闭生命周期和0016–0021 迁移。模型依赖由 bootstrap 通过 `createEmbeddingProvider` / `createGraphExtractor` / `createMemoryReranker` 显式装配。
 
 - `upsert(context, input)`：原文、配置、分块、FTS 与模型加工任务事务接收，按 operationId 幂等和 expectedRevision 并发控制；关键词立即可查，向量和图谱异步处理。
 - `recall(context, input)`：keyword/vector/graph/hybrid 模式；召回前用规则识别 query 的时间窗口与 current/history/causal 意图并随结果返回，有时间窗口时 hybrid 增加 temporal 通道；默认混合召回后调用 JEV 过滤。

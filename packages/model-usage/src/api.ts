@@ -6,6 +6,8 @@ import type {
   ModelUsageOperation,
   ModelUsageOperationQuery,
   PromptCaptureSource,
+  PromptCapture,
+  PromptCaptureSettings,
   ModelUsageScenario,
   ModelUsageStage,
   ModelUsageReader,
@@ -62,6 +64,18 @@ export interface ModelUsageStore {
     utcOffsetMinutes: number,
     filter?: { source?: ModelUsageSource; allAgents?: boolean },
   ): Promise<UsageAggregate[]>;
+}
+export interface PromptCaptureStore {
+  settings(context: RequestContext, enabled?: boolean): Promise<PromptCaptureSettings>;
+  record(
+    context: RequestContext,
+    observationId: string,
+    source: PromptCaptureSource,
+    content: () => Record<string, string>,
+    capturedAt?: string,
+    captureId?: string,
+  ): Promise<void>;
+  prompt(context: RequestContext, id: string): Promise<PromptCapture>;
 }
 export interface ModelUsageService extends ModelUsageReader, ModelObservationReader {
   capturePrompt(

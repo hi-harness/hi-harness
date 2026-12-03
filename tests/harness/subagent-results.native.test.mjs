@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { createRuntimeHost } from '../../apps/runtime-service/dist/harnesses.js';
 import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createSubagentResults } from '../../apps/runtime-service/dist/bootstrap/conversations/subagent-results.js';
 async function probe(t, active) {
   const root = await mkdtemp(join(tmpdir(), 'hh-native-child-')),

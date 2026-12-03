@@ -48,7 +48,7 @@ apps/desktop/src/renderer/
 ## Runtime、包和测试
 
 - **Runtime 装配。** 保留 `apps/runtime-service/src/main.ts` 的进程入口和 `bootstrap/application.ts` 的装配入口。记忆读取和上下文装配在 `bootstrap/memory/`，目标工作区和工具绑定在 `bootstrap/goals/`；事件、判断、会话和调度的装配分别在 `events/`、`decisions/`、`conversations/` 和 `schedules/` 子目录。记忆召回算法和目标规则分别由 `packages/memory`、`packages/goals` 维护。
-- **包内分组。** 小包直接在 `src/` 下放文件。一个职责已有独立入口和一组相关实现时再建子目录，如 `packages/storage/src/sqlite/migrations/`。迁移、模板等本身有序且同质的集合可以保持扁平。目录文件数用于发现问题，拆分依据是职责和调用关系。
+- **包内分组。** 小包直接在 `src/` 下放文件。一个职责已有独立入口和一组相关实现时再建子目录，如 `plugins/storage/sqlite/src/sqlite/migrations/`。迁移、模板等本身有序且同质的集合可以保持扁平。目录文件数用于发现问题，拆分依据是职责和调用关系。
 - **测试位置。** renderer 的单测跟随被测文件；包级测试沿用该包的 `tests/`。跨包用例按行为归组，例如 `tests/scheduler/schedule-delivery-recovery.integration.test.mjs`。保留测试层级后缀；平台测试引用的 Swift、C# 文件及 fixture 路径随迁移一并核对。
 
 ## 目录变更的验收

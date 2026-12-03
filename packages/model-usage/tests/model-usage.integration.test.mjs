@@ -5,9 +5,12 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { openSqliteStorage } from '@hh/storage/sqlite';
+import {
+  openSqliteStorage,
+  attachModelUsageSqlite,
+  attachPromptCaptureSqlite,
+} from '../../../plugins/storage/sqlite/dist/index.js';
 import { createModelUsageService } from '@hh/model-usage';
-import { attachModelUsageSqlite, attachPromptCaptureSqlite } from '@hh/model-usage/sqlite';
 
 const context = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'agent' },

@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { createSourceToolService } from '../../packages/tools/dist/index.js';
 import { createChannelHost } from '../../packages/channel-host/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 
 test('an unknown plugin discovers apps and independently manages connections through the product gateway', async (t) => {

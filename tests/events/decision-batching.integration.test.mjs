@@ -10,7 +10,7 @@ import {
   createEventService,
 } from '../../packages/events/dist/index.js';
 import { createJevDecisionProvider } from '../../packages/jev-client/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 
 const context = {
   scope: { tenantId: 'test', accountId: 'owner', agentId: 'default' },

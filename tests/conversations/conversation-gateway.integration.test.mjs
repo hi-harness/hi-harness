@@ -5,7 +5,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { ApplicationError } from '../../packages/contracts/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createConversationService } from '../../packages/conversations/dist/index.js';
 import { createDebugExecution, debugContext } from '../../packages/conversations/dist/debug.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';

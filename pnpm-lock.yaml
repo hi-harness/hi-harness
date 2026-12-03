@@ -85,6 +85,9 @@ importers:
       '@hh/runtime-service':
         specifier: workspace:*
         version: link:../../apps/runtime-service
+      '@hh/storage-sqlite':
+        specifier: workspace:*
+        version: link:../../plugins/storage/sqlite
     devDependencies:
       '@hh/desktop':
         specifier: workspace:*
@@ -312,9 +315,6 @@ importers:
       "@hh/observability":
         specifier: workspace:*
         version: link:../observability
-      rregex:
-        specifier: 1.12.0
-        version: 1.12.0
     devDependencies:
       "@types/node":
         specifier: 22.20.5
@@ -1285,6 +1285,40 @@ importers:
       '@hh/runtime-service':
         specifier: workspace:*
         version: link:../../apps/runtime-service
+      zod:
+        specifier: 4.1.12
+        version: 4.1.12
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+
+  plugins/storage/sqlite:
+    dependencies:
+      '@hh/contracts':
+        specifier: workspace:*
+        version: link:../../../packages/contracts
+      '@hh/fs':
+        specifier: workspace:*
+        version: link:../../../packages/fs
+      '@hh/memory':
+        specifier: workspace:*
+        version: link:../../../packages/memory
+      '@hh/model-usage':
+        specifier: workspace:*
+        version: link:../../../packages/model-usage
+      '@hh/observability':
+        specifier: workspace:*
+        version: link:../../../packages/observability
+      '@hh/plugin-sdk':
+        specifier: workspace:*
+        version: link:../../../packages/plugin-sdk
+      '@hh/storage':
+        specifier: workspace:*
+        version: link:../../../packages/storage
+      rregex:
+        specifier: 1.12.0
+        version: 1.12.0
       zod:
         specifier: 4.1.12
         version: 4.1.12

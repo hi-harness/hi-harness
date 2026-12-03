@@ -27,6 +27,13 @@ import type {
   ChannelDeliveryReceipt,
 } from '@hh/contracts';
 import type { StorageService, StoredRecord } from '@hh/storage';
+import type { StorageFormatRegistration } from '@hh/storage/backend';
+
+/** Installed storage factories are available before a Runtime opens its first backend. */
+export interface StoragePluginDefinition {
+  manifest: PluginManifest & { kind: 'storage' };
+  create(): readonly StorageFormatRegistration[] | Promise<readonly StorageFormatRegistration[]>;
+}
 
 /** Process-level provider plugin, selected before per-Agent extensions are initialized. */
 export interface AgentDefineProviderPlugin {

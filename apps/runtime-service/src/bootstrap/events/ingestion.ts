@@ -12,7 +12,7 @@ import { writePrivateTextFile } from '@hh/fs';
 import { join, resolve } from 'node:path';
 import { createRuntimeModelSettings } from '@hh/runtime';
 import { createRuntimeSecretStore } from '@hh/credentials';
-import { openSqliteStorage } from '@hh/storage';
+import { openRuntimeStorage } from '../storage.js';
 import { upgradeEventStorage, type EventService } from '@hh/events';
 import {
   createScheduledConversationRouting,
@@ -31,7 +31,8 @@ import { withGoalContext } from '../goals/goal-context.js';
 import { compileConversationContext } from '@hh/context';
 
 export async function startIngestionService(options: IngestionServiceOptions) {
-  const storage = await openSqliteStorage({
+  const installed = options.installedPlugins ?? (await installedPlugins());
+  const storage = await openRuntimeStorage(installed, {
     dataRoot: options.dataDirectory,
     exclusive: Boolean(options.runtimeConfigPath),
   });
@@ -66,6 +67,7 @@ export async function startIngestionService(options: IngestionServiceOptions) {
     if (options.runtimeConfigPath)
       runtime = await assembleRuntime(storage, options.context, options.runtimeConfigPath, {
         storage,
+        dataRoot: options.dataDirectory,
         scheduler: () => processing?.scheduler,
         ...(options.shellEnvironment ? { shellEnvironment: options.shellEnvironment } : {}),
         async onGoalCreated(context, goalId) {
@@ -97,7 +99,7 @@ export async function startIngestionService(options: IngestionServiceOptions) {
       secrets: createRuntimeSecretStore(
         resolve(options.dataDirectory, 'auth/decision-models.json'),
       ),
-      installed: options.installedPlugins ?? (await installedPlugins()),
+      installed,
       ...(options.pluginConfiguration ? { configuration: options.pluginConfiguration } : {}),
       ...(options.decisionDefaults ? { defaults: options.decisionDefaults } : {}),
       ...(options.provider ? { fallback: options.provider } : {}),
@@ -152,7 +154,7 @@ export async function startIngestionService(options: IngestionServiceOptions) {
         storage,
         scheduler: processing.scheduler,
         conversations: queue,
-        goalsRoot: join(storage.databasePath, '..', '..', 'goals'),
+        goalsRoot: join(options.dataDirectory, 'goals'),
       });
       await goalDefaultSchedules.resume(options.context);
     }

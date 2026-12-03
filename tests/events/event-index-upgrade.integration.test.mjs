@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { testDirectory } from '../support/test-directory.mjs';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 
 test('opening a current schema supplies its missing conversation and event indexes', async (t) => {
   const dataRoot = await testDirectory('hh-indexes-');

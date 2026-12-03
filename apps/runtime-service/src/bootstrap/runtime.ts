@@ -143,6 +143,7 @@ export async function assembleRuntime(
   configurationPath: string,
   integration?: {
     storage: import('@hh/storage').StorageService;
+    dataRoot?: string;
     goalTasks?: GoalTaskService;
     deviceEnvironmentFile?: string;
     modelUsage?: import('@hh/model-usage').ModelUsageService;
@@ -186,6 +187,7 @@ export async function assembleRuntime(
     registry?: import('@hh/plugin-sdk').PluginRegistry;
   },
 ) {
+  const dataRoot = integration?.dataRoot ?? join(storage.databasePath, '..', '..');
   let config: z.infer<typeof schema>;
   let migrateProfile:
     | ReturnType<
@@ -330,7 +332,7 @@ export async function assembleRuntime(
         driver: {
           kind: 'pi',
           options: { cwd: profile.cwd, customModels },
-          historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
+          historyDirectory: join(dataRoot, 'native', 'pi'),
         },
       });
     else if (profile.kind === 'opencode') {
@@ -362,7 +364,7 @@ export async function assembleRuntime(
     } else {
       const identityPath =
         profile.deviceIdentityFile ??
-        join(storage.databasePath, '..', '..', 'runtime-device-' + profile.profileId + '.json');
+        join(dataRoot, 'runtime-device-' + profile.profileId + '.json');
       let identity: { deviceId: string; publicKeyPem: string; privateKeyPem: string };
       try {
         identity = JSON.parse(await readTextFile(identityPath));
@@ -426,7 +428,7 @@ export async function assembleRuntime(
     variables: {},
   });
   // Each Goal's directory under dataRoot is also its native Runtime cwd.
-  const goalsRoot = join(storage.databasePath, '..', '..', 'goals');
+  const goalsRoot = join(dataRoot, 'goals');
   const goalTasks = integration?.goalTasks ?? createGoalTaskService(storage);
   const goalWorkspace = createGoalWorkspace(storage, {
     root: goalsRoot,
@@ -885,7 +887,7 @@ export async function assembleRuntime(
     runtimes,
     conversations: bundle.conversations,
     ...(integration?.modelUsage ? { modelUsage: integration.modelUsage } : {}),
-    directory: join(storage.databasePath, '..', '..', 'subagent-results'),
+    directory: join(dataRoot, 'subagent-results'),
     onError: () =>
       console.warn('Native subagent result recovery failed; pending receipts retained'),
   });

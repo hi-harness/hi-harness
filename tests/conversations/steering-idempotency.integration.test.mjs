@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createGoalToolService } from '../../packages/tools/dist/index.js';
 import { createRuntimeHost } from '../../apps/runtime-service/dist/harnesses.js';
 import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
