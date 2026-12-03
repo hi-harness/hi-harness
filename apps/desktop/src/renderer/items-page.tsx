@@ -2,7 +2,7 @@ import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopIdentity } from './account-client.js';
 import { companionContextBridge } from './desktop-bridge.js';
-import { t } from './locale.js';
+import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useMemo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import type { GoalSummary, Task } from '@hh/contracts';
@@ -237,7 +237,8 @@ export function ItemsPage({
       try {
         const result = await client.setTaskState(item.taskId, state, item.revision);
         updated.set(item.taskId, result);
-        if (result.notificationWarnings?.length) notificationPending = true;
+        if (result.notificationUnconfirmed?.length || result.notificationWarnings?.length)
+          notificationPending = true;
       } catch {
         failed += 1;
       }
@@ -590,7 +591,7 @@ export function ItemsPage({
                   <dt>{t(selected.dueAt ? 'desktop.items.due' : 'desktop.items.reminder')}</dt>
                   <dd>
                     <time dateTime={selectedDeadline}>
-                      {new Date(selectedDeadline).toLocaleString('zh-CN', {
+                      {new Date(selectedDeadline).toLocaleString(desktopLanguage(), {
                         month: '2-digit',
                         day: '2-digit',
                         hour: '2-digit',

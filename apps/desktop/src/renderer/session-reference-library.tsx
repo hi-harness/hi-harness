@@ -1,4 +1,5 @@
 import { FeedbackToast } from './result-toast.js';
+import { referenceDisplayTitle } from './message-references.js';
 import { desktopLanguage, t } from './locale.js';
 import { useEffect, useRef, useState } from 'react';
 import { Checkbox } from '@heroui/react/checkbox';
@@ -199,6 +200,7 @@ export function SessionReferenceLibrary({
                 </h3>
               )}
               {section.items.map((item) => {
+                const title = referenceDisplayTitle(item.title);
                 const checked = selected.some(
                   (value) => value.sourceId === item.source.id && value.id === item.id,
                 );
@@ -206,7 +208,7 @@ export function SessionReferenceLibrary({
                   <Checkbox
                     key={JSON.stringify([item.source.id, item.id])}
                     aria-label={t('desktop.referenceLibrary.quoteTitle', {
-                      title: String(item.title),
+                      title,
                     })}
                     isSelected={checked}
                     isDisabled={busy || (!checked && selected.length >= limit)}
@@ -219,8 +221,8 @@ export function SessionReferenceLibrary({
                       {item.source.iconUrl && (
                         <img className="chat-reference-icon" src={item.source.iconUrl} alt="" />
                       )}
-                      <span className="reference-library-row-title" data-ui-tooltip={item.title}>
-                        {item.title}
+                      <span className="reference-library-row-title" data-ui-tooltip={title}>
+                        {title}
                       </span>
                       {item.updatedAt && (
                         <time dateTime={item.updatedAt}>

@@ -20,6 +20,8 @@ enum DesktopLanguage: String {
 
     static var defaultAgentName: String { DesktopLanguage.text("小嗨", "hi bot") }
 
+    static var openPetMessages: String { DesktopLanguage.text("打开伙伴消息面板", "Open pet messages") }
+
     static var startupTitle: String { DesktopLanguage.text("小嗨启动中…", "Starting hi bot…") }
     static var startupPreparingSetup: String { DesktopLanguage.text("正在准备首次设置…", "Preparing initial setup…") }
     static var codexStartupDownloadFailed: String { DesktopLanguage.text("Codex 下载失败，请检查网络后重试。", "Could not download Codex. Check your connection and try again.") }

@@ -1,4 +1,10 @@
-import type { DiagnosticArchive, DiagnosticRange, JsonValue, RequestContext } from '@hh/contracts';
+import type {
+  DiagnosticArchive,
+  DiagnosticRange,
+  DiagnosticWarningCode,
+  JsonValue,
+  RequestContext,
+} from '@hh/contracts';
 import type { StorageService } from '@hh/storage';
 import type { ChannelDiagnostic } from '@hh/contracts';
 
@@ -35,6 +41,7 @@ export interface DiagnosticUploadFile {
   bytes: number;
   contentMd5: string;
   warnings: string[];
+  warningCodes: DiagnosticWarningCode[];
 }
 
 /** 发行在 Runtime 侧注册；同一事故的文件必须按固定对象键幂等写入。 */

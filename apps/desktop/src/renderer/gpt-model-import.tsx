@@ -96,7 +96,7 @@ export function GptModelImport({
         <code dir="ltr">{openAiBaseUrl}/models</code>
       </p>
       <label className="settings-form-field">
-        API Key
+        {t('settings.decisionSettings.apiKey')}
         <Input
           variant="secondary"
           type="password"

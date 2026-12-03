@@ -2,7 +2,7 @@ import { FeedbackToast } from './result-toast.js';
 import { Input } from '@heroui/react/input';
 import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from './desktop-presentation.js';
-import { t } from './locale.js';
+import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useState } from 'react';
 import type {
@@ -228,7 +228,10 @@ export function OnboardingDecisionSettings({
             label={t('settings.decisionSettings.decisionService')}
             value={draft.provider}
             disabled={busy}
-            options={providers.map((p) => ({ value: p.providerId, label: p.label }))}
+            options={providers.map((p) => ({
+              value: p.providerId,
+              label: p.labels?.[desktopLanguage()] ?? p.label,
+            }))}
             onChange={(provider) => {
               const p = providers.find((item) => item.providerId === provider)!;
               update({ provider, endpoint: p.defaultEndpoint ?? '', model: p.defaultModel });
@@ -278,7 +281,7 @@ export function OnboardingDecisionSettings({
               </label>
               {needsKey && (
                 <label>
-                  API Key
+                  {t('settings.decisionSettings.apiKey')}
                   <Input
                     variant="secondary"
                     type="password"

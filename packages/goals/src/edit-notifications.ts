@@ -140,7 +140,8 @@ export async function notifyGoalEdit(
       }
     }
   }
-  const warnings: string[] = [];
+  const notificationWarnings: string[] = [];
+  const notificationUnconfirmed: ('main' | 'goal')[] = [];
   if (changes.length) {
     const text = JSON.stringify(
       {
@@ -156,16 +157,19 @@ export async function notifyGoalEdit(
       .update(JSON.stringify([before.goalId, name, rawInput, output]))
       .digest('hex');
     // Notification failure must never turn an already committed edit into a retryable edit failure.
-    const targets = ['主聊', 'Goal session'] as const;
+    const targets = [
+      { kind: 'main', legacyLabel: '主聊' },
+      { kind: 'goal', legacyLabel: 'Goal session' },
+    ] as const;
     const deliveries = await Promise.all(
       targets.map(async (target) => {
         const delivery = await observeGoalEffect(
           context,
           before.goalId,
-          'notify_' + target,
+          'notify_' + target.legacyLabel,
           async () => {
             const conversationId =
-              target === '主聊'
+              target.kind === 'main'
                 ? before.homeConversationId
                 : (await conversations.goal(context, { goalId: before.goalId, title: after.title }))
                     .conversationId;
@@ -192,11 +196,12 @@ Goal page edit (${offset / 12000 + 1}/${Math.ceil(text.length / 12000)}). Contin
     );
     for (const [index, target] of targets.entries()) {
       if (!deliveries[index]) {
-        warnings.push(
-          `变更已保存，但未能确认${target}收到通知；请在该会话核对，不要重复提交变更。`,
+        notificationUnconfirmed.push(target.kind);
+        notificationWarnings.push(
+          `变更已保存，但未能确认${target.legacyLabel}收到通知；请在该会话核对，不要重复提交变更。`,
         );
       }
     }
   }
-  return warnings;
+  return { notificationWarnings, notificationUnconfirmed };
 }

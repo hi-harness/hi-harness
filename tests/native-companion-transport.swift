@@ -42,7 +42,7 @@ enum CollectorApp {
             model.setPetVisible(false)
             precondition(!model.petVisible && !app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             model.togglePanel()
-            precondition(!model.petVisible && app.keyWindow?.title == DesktopLanguage.text("hi harness 桌面伙伴", "hi harness companion"))
+            precondition(!model.petVisible && app.keyWindow?.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages"))
             precondition(model.petVisibilityMenuTitle == DesktopLanguage.text("展示宠物", "Show pet"))
             model.togglePetVisibility()
             precondition(model.petVisible && app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
@@ -50,6 +50,11 @@ enum CollectorApp {
             model.dismissPanel()
             do {
                 try await until { model.pendingCount == 1 && model.resultCount == 2 }
+                let approval = model.items.first(where: { $0.key == "approval" })!
+                let english = DesktopLanguage.languageTag == "en"
+                precondition(approval.displayTitle == (english ? "Approval required" : "需要你确认"))
+                precondition(approval.displaySource == (english ? "Side chat: 团队 <Ops>" : "旁聊：团队 <Ops>"))
+                precondition(model.items.first(where: { $0.kind == "result" })?.displaySummary == "外部原文 / R&D")
                 precondition(model.connection == "connected" && model.unreadCount == 3)
                 precondition(unreadChanges.last == CompanionUnread(main: true, goalIds: []))
                 precondition(model.activeWork.first?.title == "整理周报" && model.activeWork.first?.goalId == "weekly")
@@ -73,7 +78,7 @@ enum CollectorApp {
                 model.openSpeech()
                 precondition(model.speech == nil && model.resultCount == 2 && model.unreadCount == 2)
                 precondition(opened == "approval")
-                precondition(app.keyWindow?.title == DesktopLanguage.text("hi harness 桌面伙伴", "hi harness companion"))
+                precondition(app.keyWindow?.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages"))
                 model.openNotice("result-a")
                 precondition(opened == "result-a" && model.resultCount == 2)
                 seen.insert("result-a"); model.viewingDidChange()

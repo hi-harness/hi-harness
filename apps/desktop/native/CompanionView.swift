@@ -57,7 +57,7 @@ struct CompanionPetView: View {
                 .padding(.horizontal, 10 * labelScale).padding(.vertical, 5 * labelScale)
                 .background(.thickMaterial, in: Capsule())
                 .overlay(Capsule().stroke(.primary.opacity(0.12), lineWidth: labelScale))
-            }.buttonStyle(.plain).accessibilityLabel(DesktopLanguage.text("打开伙伴消息面板", "Open companion messages"))
+            }.buttonStyle(.plain).accessibilityLabel(DesktopLanguage.openPetMessages)
                 .opacity(model.petLabelAutoHide && !hovered ? 0 : 1)
                 .allowsHitTesting(!model.petLabelAutoHide || hovered)
                 .accessibilityHidden(model.petLabelAutoHide && !hovered)
@@ -137,10 +137,10 @@ private struct CompanionRow: View {
                         .frame(width: 30, height: 30)
                         .background(item.requiresAction ? Color(red: 0.97, green: 0.93, blue: 0.87) : companionBlue.opacity(0.07), in: RoundedRectangle(cornerRadius: 10))
                     VStack(alignment: .leading, spacing: 6) {
-                        Text(item.sourceLabel ?? (item.goalId == nil ? DesktopLanguage.text("主聊", "Main Chat") : "Goal"))
+                        Text(item.displaySource)
                             .font(.system(size: 10, weight: .medium)).foregroundStyle(companionMuted).lineLimit(1)
-                        Text(item.title).font(.system(size: 13, weight: .medium)).foregroundStyle(companionInk).lineLimit(2)
-                        Text(item.summary).font(.system(size: 12)).foregroundStyle(companionMuted).lineSpacing(3).lineLimit(2)
+                        Text(item.displayTitle).font(.system(size: 13, weight: .medium)).foregroundStyle(companionInk).lineLimit(2)
+                        Text(item.displaySummary).font(.system(size: 12)).foregroundStyle(companionMuted).lineSpacing(3).lineLimit(2)
                     }
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
@@ -195,7 +195,9 @@ struct CompanionPanelView: View {
                     Button(DesktopLanguage.text("管理宠物…", "Manage pets…")) { model.managePets() }
                     Button(model.petVisibilityMenuTitle) { model.togglePetVisibility() }
                 } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }
-                .menuStyle(.borderlessButton).fixedSize().help(DesktopLanguage.text("伙伴设置", "Companion settings"))
+                .menuStyle(.borderlessButton).fixedSize()
+                .accessibilityLabel(DesktopLanguage.text("桌宠设置", "Pet settings"))
+                .help(DesktopLanguage.text("桌宠设置", "Pet settings"))
                 Button { model.dismissPanel() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .medium))

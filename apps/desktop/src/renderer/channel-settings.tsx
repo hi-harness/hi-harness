@@ -502,7 +502,7 @@ export function ConnectionSettings({
               )[settings.listener],
             )}
             {settings.listener === 'receiving' && settings.lastReceivedAt && (
-              <time>{new Date(settings.lastReceivedAt).toLocaleTimeString()}</time>
+              <time>{new Date(settings.lastReceivedAt).toLocaleTimeString(desktopLanguage())}</time>
             )}
           </p>
         )}

@@ -1648,6 +1648,23 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           messageId,
           title: description.title,
           sourceLabel: description.title,
+          ...(description.goalId ||
+          description.purpose === 'history' ||
+          description.purpose === 'main'
+            ? {
+                presentation: {
+                  source: description.goalId
+                    ? ('goal' as const)
+                    : description.purpose === 'history'
+                      ? ('side' as const)
+                      : ('main' as const),
+                  ...(description.goalId || description.purpose === 'history'
+                    ? { conversationTitle: description.title }
+                    : {}),
+                  variant: 'result' as const,
+                },
+              }
+            : {}),
           ...(description.goalId ? { goalId: description.goalId } : {}),
           ...(description.purpose === 'history' ? { conversationPurpose: 'history' as const } : {}),
           summary:

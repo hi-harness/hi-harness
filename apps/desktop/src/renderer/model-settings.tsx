@@ -413,7 +413,7 @@ function ModelForm({
         />
         <label className="settings-form-field">
           <span className="settings-key-heading">
-            API Key{' '}
+            {t('settings.decisionSettings.apiKey')}{' '}
             {provider === 'https://api.openai.com/v1' && (
               <a
                 className="settings-key-link"
@@ -546,7 +546,7 @@ function ModelForm({
         />
       </label>
       <label className="settings-form-field">
-        API Key
+        {t('settings.decisionSettings.apiKey')}
         <Input
           variant="secondary"
           aria-label={t('settings.modelSettings.modelApiKey')}
@@ -554,7 +554,7 @@ function ModelForm({
           autoComplete="new-password"
           value={value?.hasApiKey && !editingKey ? '••••••••••••' : key}
           disabled={busy}
-          placeholder="API Key"
+          placeholder={t('settings.decisionSettings.apiKey')}
           onFocus={(e) => {
             if (value?.hasApiKey && !editingKey) e.target.select();
           }}

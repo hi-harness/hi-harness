@@ -1,4 +1,5 @@
 import { FeedbackToast } from './result-toast.js';
+import { referenceDisplayTitle } from './message-references.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -49,7 +50,11 @@ export function ReferencePreview({
     };
   }, [reference.id]);
   return (
-    <Drawer title={reference.title} onClose={onClose} className="reference-preview">
+    <Drawer
+      title={referenceDisplayTitle(reference.title)}
+      onClose={onClose}
+      className="reference-preview"
+    >
       <div className="reference-preview-source">
         {reference.iconUrl && (
           <img className="chat-reference-icon" src={reference.iconUrl} alt="" />

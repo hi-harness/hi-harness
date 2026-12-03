@@ -127,7 +127,11 @@ test('developer setup and enabled project configs are distinguished before openi
   const connection = deployed.bind(context, 'example', 'example-connection');
   await connection.prepareConnection(new AbortController().signal, assert.fail);
   const flow = connection.authorization;
-  assert.equal((await flow.choices(context)).choices[0].id, 'setup');
+  const setupChoice = await flow.choices(context);
+  assert.equal(setupChoice.choices[0].id, 'setup');
+  assert.equal(setupChoice.choices[0].labels.en, 'Open Composio Auth Configs');
+  assert.match(setupChoice.label, /授权方式/);
+  assert.match(setupChoice.labels.en, /authorization method/);
   await flow.select(context, 'setup');
   const setup = await flow.begin(context, new AbortController().signal);
   assert.equal(setup.authorizationUrl, 'https://dashboard.composio.dev/~/project/auth-configs');
@@ -144,12 +148,20 @@ test('developer setup and enabled project configs are distinguished before openi
   items = [config];
   assert.equal((await flow.choices(context)).choices[0].id, 'setup');
   items.push(
-    ...['ac_first', 'ac_second'].map((id) => ({ ...config, id, status: 'ENABLED', name: id })),
+    ...['ac_first', 'ac_second'].map((id) => ({
+      ...config,
+      id,
+      status: 'ENABLED',
+      name: '团队 / ' + id,
+    })),
   );
   assert.deepEqual(
     (await flow.choices(context)).choices.map((c) => c.id),
     ['ac_first', 'ac_second'],
   );
+  const methods = await flow.choices(context);
+  assert.equal(methods.labels.en, 'Choose an authorization method');
+  assert.equal(methods.choices[0].label, '团队 / ac_first');
 });
 
 test('a resolved tool failure is reported to the model as an error', () => {

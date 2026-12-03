@@ -192,10 +192,24 @@ export const channelPlugin: ChannelPluginFactory = {
                     status: 'choose',
                     label:
                       '请先在 Composio 的「Auth Configs」中为此应用添加或启用授权方式，再回来连接账号。',
-                    choices: [{ id: 'setup', label: '前往 Composio 设置授权' }],
+                    labels: {
+                      en: 'Add or enable an authorization method for this app in Composio, then return to connect your account.',
+                    },
+                    choices: [
+                      {
+                        id: 'setup',
+                        label: '前往 Composio 设置授权',
+                        labels: { en: 'Open Composio Auth Configs' },
+                      },
+                    ],
                   };
                 if (choices.length > 1 && !choices.some((c) => c.id === selectedConfig))
-                  return { status: 'choose', label: '选择此项目的授权方式', choices };
+                  return {
+                    status: 'choose',
+                    label: '选择此项目的授权方式',
+                    labels: { en: 'Choose an authorization method' },
+                    choices,
+                  };
                 return;
               }
               const projects = await access.projects();
@@ -203,6 +217,7 @@ export const channelPlugin: ChannelPluginFactory = {
                 return {
                   status: 'choose',
                   label: '选择要使用的 Composio 项目',
+                  labels: { en: 'Choose a Composio project' },
                   choices: projects.map((p) => ({
                     id: p.id,
                     label: projects.some((other) => other.id !== p.id && other.name === p.name)

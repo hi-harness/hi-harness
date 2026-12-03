@@ -217,15 +217,16 @@ function InstalledStatus({
 }
 const fmtTime = (iso: string) => {
   const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString('zh-CN', { hour12: false });
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(desktopLanguage(), { hour12: false });
 };
-const goalTimelineTime = new Intl.DateTimeFormat('zh-CN', {
-  month: 'long',
-  day: 'numeric',
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-});
+const goalTimelineTime = (value: string) =>
+  new Date(value).toLocaleString(desktopLanguage(), {
+    month: 'long',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
 
 function GoalRuntimeDetail({
   versions,
@@ -318,9 +319,7 @@ function GoalRuntimeDetail({
           .sort((a, b) => Date.parse(b.recordedAt) - Date.parse(a.recordedAt))
           .map((item) => (
             <li key={item.progressId}>
-              <time dateTime={item.recordedAt}>
-                {goalTimelineTime.format(new Date(item.recordedAt))}
-              </time>
+              <time dateTime={item.recordedAt}>{goalTimelineTime(item.recordedAt)}</time>
               <button type="button" onClick={() => setSelectedProgressId(item.progressId)}>
                 <strong>{item.summary}</strong>
                 <p>{item.content}</p>
@@ -328,7 +327,7 @@ function GoalRuntimeDetail({
             </li>
           ))}
         <li>
-          <time dateTime={goal.createdAt}>{goalTimelineTime.format(new Date(goal.createdAt))}</time>
+          <time dateTime={goal.createdAt}>{goalTimelineTime(goal.createdAt)}</time>
           <strong>{t('settings.App.goalCreated')}</strong>
           <p>{goal.description}</p>
         </li>

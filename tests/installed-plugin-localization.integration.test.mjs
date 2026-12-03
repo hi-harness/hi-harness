@@ -61,7 +61,7 @@ export const plugin = {
   return { root, entry, catalog };
 }
 
-async function runtime(t, f) {
+async function runtime(t, f, runtimeConfigPath) {
   const defaults = JSON.parse(await readFile(process.env.HH_PLUGIN_CATALOG, 'utf8'));
   for (const entry of defaults.plugins)
     if (entry.manifest.kind !== 'pet')
@@ -83,6 +83,7 @@ async function runtime(t, f) {
       accounts: [{ tenantId: 'test', accountId: 'alice', token }],
       agent: { config: { workspaceRoot: join(f.root, 'pa') } },
       pluginCatalog: f.catalog,
+      runtimeConfigPath,
       pluginDefaults: { [manifest.id]: { enabled: true } },
     },
   );
@@ -129,5 +130,47 @@ test('plugin discovery preserves default texts, localized contributions and the 
     const response = await call('/v1/plugins/fixture-ui/http/status');
     assert.equal(response.status, 200);
     assert.equal((await response.json()).scope.accountId, 'alice');
+  }
+});
+
+test('bundled pets and the Feishu manifest expose English product metadata', async () => {
+  const { plugins } = JSON.parse(await readFile(process.env.HH_PLUGIN_CATALOG, 'utf8'));
+  const petIds = ['hi', 'pet-blue-cat', 'pet-classic', 'pet-fox-homie'];
+  for (const id of petIds) {
+    const { manifest } = plugins.find((entry) => entry.manifest.id === id);
+    const english = localizePluginDisplay(manifest, 'en');
+    assert.ok(english.name?.trim(), id);
+    assert.ok(english.description?.trim(), id);
+    assert.doesNotMatch(english.name + english.description, /\p{Script=Han}/u, id);
+    assert.equal(localizePluginDisplay(manifest, 'zh-CN').description, manifest.description);
+  }
+  const { manifest } = plugins.find((entry) => entry.manifest.id === 'feishu');
+  assert.equal(localizePluginDisplay(manifest, 'en').name, 'Feishu');
+  assert.equal(localizePluginDisplay(manifest, 'zh-CN').name, '飞书');
+});
+
+test('the running desktop catalog localizes the built-in runtime extensions', async (t) => {
+  const f = await fixture(t);
+  const profiles = join(f.root, 'profiles.json');
+  await writeFile(
+    profiles,
+    JSON.stringify({ profiles: [{ kind: 'pi', profileId: 'pi', cwd: f.root }] }),
+  );
+  const call = await runtime(t, f, profiles);
+  const response = await call('/v1/plugins/catalog');
+  assert.equal(response.status, 200);
+  const entries = await response.json();
+  for (const [id, english, chinese] of [
+    ['hh-goals', 'Goal and task management', '目标与任务管理'],
+    ['hh-tools', 'Assistant tool access', 'PA 工具接入'],
+  ]) {
+    const manifest = entries.find((entry) => entry.manifest.id === id)?.manifest;
+    assert.ok(manifest, id);
+    const display = localizePluginDisplay(manifest, 'en');
+    assert.equal(display.name, english);
+    assert.ok(display.description);
+    assert.doesNotMatch(display.description, /\p{Script=Han}/u);
+    assert.equal(localizePluginDisplay(manifest, 'zh-CN').name, chinese);
+    assert.equal(localizePluginDisplay(manifest, 'zh-CN').description, manifest.description);
   }
 });

@@ -5,7 +5,7 @@ import { hasChatGptLogin } from './account-client.js';
 import { SetupModelCard } from './setup-model-card.js';
 import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from './desktop-presentation.js';
-import { t } from './locale.js';
+import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useState } from 'react';
 import type {
@@ -48,7 +48,7 @@ function testFailure(result: { reason?: string; httpStatus?: number }, account: 
 function providerLabel(provider: string, selected?: DesktopDecisionContribution) {
   return provider === 'deployment'
     ? t('settings.decisionSettings.deployment')
-    : (selected?.label ?? provider);
+    : (selected?.labels?.[desktopLanguage()] ?? selected?.label ?? provider);
 }
 
 export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boolean } = {}) {
@@ -111,7 +111,9 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
         <dl className="model-configuration-summary">
           <dt>{t('settings.decisionSettings.decisionService')}</dt>
           <dd>
-            {initialProvider?.label ?? providerLabel(saved.provider, selected)}
+            {initialProvider
+              ? providerLabel(initialProvider.providerId, initialProvider)
+              : providerLabel(saved.provider, selected)}
             <span className="decision-state">
               {t(
                 saved.enabled
@@ -186,7 +188,11 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
       <SetupModelCard
         title={title}
         description={description}
-        provider={initialProvider?.label ?? (saved && providerLabel(saved.provider, selected))}
+        provider={
+          initialProvider
+            ? providerLabel(initialProvider.providerId, initialProvider)
+            : saved && providerLabel(saved.provider, selected)
+        }
         model={initialProvider?.defaultModel || saved?.model}
         ready={Boolean(
           saved?.enabled && (deployment || (selected && (account || saved.hasApiKey))),
