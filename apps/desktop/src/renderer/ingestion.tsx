@@ -630,22 +630,31 @@ export function IngestionPanel({
                 </p>
               </div>
             )}
-            {selected.evaluation?.decisions.map((decision) => (
-              <div className="evidence" key={`${decision.target.type}:${decision.target.id}`}>
-                <strong>{targetName(decision.target.type, decision.target.id)}</strong>
-                <p>
-                  {receiptNeedsReview
-                    ? eventState(selected, decisionReady)
-                    : decision.tag === 'do'
-                      ? selected.delivery?.status === 'accepted' && !desktop?.verification
-                        ? t('settings.ingestion.handedToSession')
-                        : t('settings.ingestion.waitingForHandoff')
-                      : decision.tag === 'wait' && selected.expiredAt
-                        ? t('settings.ingestion.waitExpired')
-                        : decisionLabels[decision.tag]}
-                </p>
-              </div>
-            ))}
+            {selected.evaluation?.decisions.map((decision) => {
+              const state =
+                selected.handoffs?.find(
+                  ({ target }) =>
+                    target.type === decision.target.type && target.id === decision.target.id,
+                )?.state ?? selected.delivery?.status;
+              return (
+                <div className="evidence" key={`${decision.target.type}:${decision.target.id}`}>
+                  <strong>{targetName(decision.target.type, decision.target.id)}</strong>
+                  <p>
+                    {receiptNeedsReview
+                      ? eventState(selected, decisionReady)
+                      : decision.tag === 'do'
+                        ? state === 'accepted' && !desktop?.verification
+                          ? t('settings.ingestion.handedToSession')
+                          : state === 'pending'
+                            ? t('settings.ingestion.handoffUnconfirmed')
+                            : t('settings.ingestion.waitingForHandoff')
+                        : decision.tag === 'wait' && selected.expiredAt
+                          ? t('settings.ingestion.waitExpired')
+                          : decisionLabels[decision.tag]}
+                  </p>
+                </div>
+              );
+            })}
             {processingMode !== 'main' &&
               !selected.expiredAt &&
               selected.evaluation?.status === 'pending' && (

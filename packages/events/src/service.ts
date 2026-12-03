@@ -107,8 +107,29 @@ export function createEventService(deps: EventDependencies): EventService {
     get: (context, eventId) =>
       deps.storage.transaction(context, async (tx) => {
         const record = (await tx.get<EventRecord>('events', eventId))?.value ?? null;
-        if (record) assertCurrentEvent(record);
-        return record;
+        if (!record) return null;
+        assertCurrentEvent(record);
+        const actions = record.evaluation?.decisions.filter((d) => d.tag === 'do') ?? [];
+        if (
+          actions.length < 2 ||
+          !record.delivery ||
+          record.delivery.status === 'accepted' ||
+          (record.delivery.status === 'pending' &&
+            record.delivery.reason === 'legacy_receipt_unconfirmed')
+        )
+          return record;
+        const handoffs = [];
+        for (const { target } of actions) {
+          const inbox = await tx.get('event_inbox', inboxKey(target, eventId));
+          const delivery = inbox
+            ? undefined
+            : (await tx.eventDeliveryPage({ limit: 1, target, eventId })).items[0];
+          handoffs.push({
+            target,
+            state: inbox ? ('queued' as const) : (delivery?.state ?? ('accepted' as const)),
+          });
+        }
+        return { ...record, handoffs };
       }),
     getBatch: (context, batchId) =>
       deps.storage.transaction(

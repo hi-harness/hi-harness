@@ -129,6 +129,7 @@ test('one event batch commits exact target groups including a multi-target event
   let run,
     calls = 0;
   const deliveries = [];
+  let holdRelease = true;
   const open = () =>
     createEventService({
       storage: db.storage,
@@ -140,6 +141,8 @@ test('one event batch commits exact target groups including a multi-target event
         await run(input);
       },
       receiver: {
+        admission: async (_, target) =>
+          holdRelease && target.id === 'release' ? 'deferred' : 'ready',
         accept: async (_, delivery) => {
           deliveries.push(delivery);
           return { status: 'accepted', batch_id: delivery.deliveryId };
@@ -180,6 +183,17 @@ test('one event batch commits exact target groups including a multi-target event
   await tick();
   await tick();
   assert.equal(calls, 2);
+  await service.processDeliveries(context);
+  assert.deepEqual(
+    (await service.get(context, a.eventId)).handoffs
+      .map(({ target, state }) => [target.id, state])
+      .sort(),
+    [
+      ['budget', 'accepted'],
+      ['release', 'queued'],
+    ],
+  );
+  holdRelease = false;
   await service.processDeliveries(context);
   assert.deepEqual(
     deliveries.map((d) => [d.summary, d.batch.events.map((e) => e.event.request_id).sort()]).sort(),
