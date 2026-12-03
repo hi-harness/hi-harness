@@ -61,6 +61,12 @@ test(
       await cp(join(root, 'scripts/dev', name), join(directory, 'scripts/dev', name));
     await write('scripts/build/copy-assets.mjs', 'console.log("fixture assets copied");');
     await write('scripts/build/harness-adapter.mjs', '');
+    await write(
+      'apps/runtime-service/scripts/build-plugins.mjs',
+      `import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+assert.deepEqual(process.argv.slice(2), [resolve('apps/runtime-service/dist/harness-plugins'), '--entries-only']);`,
+    );
     await json('apps/runtime-service/harness.build.json', { drivers: [] });
     await json('package.json', { private: true, type: 'module' });
     await json('hh.json', { version: 1, logLevel: 'info' });
