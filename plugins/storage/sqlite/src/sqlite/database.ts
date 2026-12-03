@@ -179,6 +179,12 @@ export async function openSqliteStorage(
         }),
       replication: {
         state: () => enqueue(async () => replication.state()),
+        deactivate: (expected) =>
+          enqueue(async () => {
+            if (topology) throw new Error('storage_replication_checkpoint_conflict');
+            replication.deactivate(expected);
+            invalidateCaches();
+          }),
         activate: (input) => enqueue(async () => replication.activate(input)),
         read: (point, limits) => enqueue(async () => replication.read(point, limits)),
         projectableDatasets: () => enqueue(async () => replication.projectableDatasets()),

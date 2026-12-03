@@ -218,6 +218,111 @@ test('clean the original implicit database after it hands off the primary role',
   );
 });
 
+for (const makePrimary of [false, true]) {
+  test(
+    makePrimary
+      ? 'clean the original database after controlled creation makes its copy primary'
+      : 'clean the original database after a synchronous online handoff',
+    async (t) => {
+      const dataRoot = await testDirectory('synchronous-storage-cleanup-');
+      const registry = new StorageRegistry();
+      registry.registerFormat(sqliteStoragePlugin.create()[0]);
+      async function open(storageStartupOperationId) {
+        const manager = await StorageManager.open({
+          registry,
+          dataRoot,
+          exclusive: true,
+          supportsStorageStartup: true,
+          storageStartupOperationId,
+          initial: { ...format, config: {} },
+        });
+        t.after(() => manager.close());
+        return manager;
+      }
+      let manager = await open();
+      const original = await manager.getBackend(primary).migration.identify();
+      await manager.storage.transaction(context, (tx) =>
+        tx.put('cleanup-fixture', {
+          id: 'original-record',
+          expectedRevision: null,
+          value: 'saved',
+        }),
+      );
+      const creation = await manager.executeStorageCommand({
+        action: 'create',
+        operationId: 'create-synchronous-copy',
+        expectedRevision: 1,
+        format,
+        config: {},
+        makePrimary,
+      });
+      assert.equal(creation.storageStartupOperationId, 'create-synchronous-copy');
+      await manager.close();
+      manager = await open(creation.storageStartupOperationId);
+      if (!makePrimary) {
+        const { snapshot: before } = await manager.executeStorageCommand({ action: 'list' });
+        const switched = await manager.executeStorageCommand({
+          action: 'requestPrimary',
+          targetId: replica,
+          operationId: 'synchronous-handoff',
+          expectedRevision: before.configRevision,
+          online: true,
+        });
+        assert.equal(switched.restartRequired, undefined);
+      }
+      assert.equal(manager.snapshot().primaryStorageId, replica);
+
+      await manager.storage.transaction(context, (tx) =>
+        tx.put('cleanup-fixture', {
+          id: 'before-retirement',
+          expectedRevision: null,
+          value: 'both',
+        }),
+      );
+      assert.equal(
+        (
+          await manager
+            .getBackend(primary)
+            .storage.transaction(context, (tx) => tx.get('cleanup-fixture', 'before-retirement'))
+        )?.value,
+        'both',
+      );
+      const { snapshot: retired } = await command(
+        manager,
+        'retire',
+        primary,
+        'retire-synchronous-original',
+      );
+      const layout = await manager.layout.read();
+      assert.deepEqual(layout.synchronousStorageIds, [replica]);
+      assert.deepEqual(layout.retiredStorages[0].cleanupProof.identity, original);
+      assert.deepEqual(retired.instances.find(({ id }) => id === primary)?.actions, ['cleanup']);
+      await access(original.location);
+      await manager.storage.transaction(context, (tx) =>
+        tx.put('cleanup-fixture', {
+          id: 'after-retirement',
+          expectedRevision: null,
+          value: 'live',
+        }),
+      );
+      await command(manager, 'cleanup', primary, 'clean-synchronous-original');
+      await assert.rejects(access(original.location), { code: 'ENOENT' });
+      await manager.close();
+      manager = await open();
+      assert.equal(manager.snapshot().primaryStorageId, replica);
+      assert.deepEqual((await manager.layout.read()).synchronousStorageIds, [replica]);
+      assert.equal(
+        (
+          await manager.storage.transaction(context, (tx) =>
+            tx.get('cleanup-fixture', 'after-retirement'),
+          )
+        )?.value,
+        'live',
+      );
+    },
+  );
+}
+
 test('preserve an explicitly configured original database at the default path', async (t) => {
   const { manager, open, primaryFile } = await setup(t, undefined, true);
   await command(manager, 'migrate', replica, 'enroll-new-primary');

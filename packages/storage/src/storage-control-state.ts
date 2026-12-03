@@ -1,6 +1,15 @@
+import type { StorageLayout } from './layout.js';
 import type { StorageMigrationFingerprint, StorageMigrationIdentity } from './migration.js';
 import type { StorageReplicationPoint } from './replication.js';
 import type { StorageSeed } from './replication-coordinator.js';
+
+export function hasLegacyStandardTargets(layout: StorageLayout): boolean {
+  return (
+    layout.replication?.targets.some((target) =>
+      layout.activeStorages.some(({ id, type }) => id === target && type === 'standard'),
+    ) ?? false
+  );
+}
 
 export interface StorageManagedInstance {
   readonly operationId: string;
@@ -71,6 +80,20 @@ function readIdentity(value: unknown): StorageMigrationIdentity {
     location: value.location,
     ...(value.fileKey === undefined ? {} : { fileKey: value.fileKey }),
   };
+}
+
+export function readSynchronousStorageIdentities(
+  value: unknown,
+): Readonly<Record<string, StorageMigrationIdentity & { readonly fileKey: string }>> {
+  if (!record(value)) throw new Error('Invalid synchronous storage identities');
+  return Object.fromEntries(
+    Object.entries(value).map(([id, entry]) => {
+      const identity = readIdentity(entry);
+      if (!isStorageOperationName(id) || !identity.fileKey)
+        throw new Error('Invalid synchronous storage identity');
+      return [id, { ...identity, fileKey: identity.fileKey }];
+    }),
+  );
 }
 
 function readFingerprint(value: unknown): StorageMigrationFingerprint {

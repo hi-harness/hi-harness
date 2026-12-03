@@ -248,8 +248,11 @@ function StorageInstancesForSession({
   function changeFormat(nextFormatId: string) {
     setFormatId(nextFormatId);
     const next = formats.find((format) => storageFormatId(format) === nextFormatId);
-    if (!next?.physicalCopyAvailable)
-      setOptions((current) => ({ ...current, physicalCopy: false }));
+    setOptions((current) => ({
+      ...current,
+      physicalCopy: !!next?.physicalCopyAvailable && current.physicalCopy,
+      makePrimary: next?.makePrimaryAvailable !== false && current.makePrimary,
+    }));
   }
 
   async function submit(form: HTMLFormElement) {
@@ -268,7 +271,7 @@ function StorageInstancesForSession({
                 copyMethod:
                   selected.physicalCopyAvailable && options.physicalCopy ? 'physical' : 'logical',
                 verifyData: options.verifyData,
-                makePrimary: options.makePrimary,
+                makePrimary: selected.makePrimaryAvailable !== false && options.makePrimary,
               }
             : {}),
         };
@@ -465,7 +468,11 @@ function StorageInstancesForSession({
                 <fieldset disabled={busy} className="storage-instance-form">
                   <p>{t('settings.storageInstances.initializeDescription')}</p>
                   {creationOptions
-                    .filter(({ key }) => key !== 'physicalCopy' || selected.physicalCopyAvailable)
+                    .filter(
+                      ({ key }) =>
+                        (key !== 'physicalCopy' || selected.physicalCopyAvailable) &&
+                        (key !== 'makePrimary' || selected.makePrimaryAvailable !== false),
+                    )
                     .map(({ key, label }) => (
                       <Checkbox
                         key={key}

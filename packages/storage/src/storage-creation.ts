@@ -19,7 +19,7 @@ import {
   type StorageMigrationIdentity,
   type StorageMigrationMethod,
 } from './migration.js';
-import { isStorageOperationName } from './storage-control-state.js';
+import { hasLegacyStandardTargets, isStorageOperationName } from './storage-control-state.js';
 
 const log = createLogger('storage-manager');
 const phases = ['copying', 'checking', 'verifying', 'publishing'] as const;
@@ -294,6 +294,7 @@ export async function applyStartupCreation<Service extends StorageService>({
       !source ||
       layout.primaryStorageId !== creation.sourceId ||
       !storageMigrationIdentityMatches(creation.sourceIdentity, await source.identify()) ||
+      hasLegacyStandardTargets(layout) ||
       (creation.makePrimary && layout.replication)
     )
       throw new Error('storage_creation_source_changed');

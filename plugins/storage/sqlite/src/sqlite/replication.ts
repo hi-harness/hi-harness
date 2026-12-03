@@ -484,11 +484,18 @@ export function readSqliteReplicationState(
 
 /** A physical copy is a new instance, with no inherited replication ownership or journal. */
 export function clearCopiedSqliteReplication(db: DatabaseSync): void {
+  const guards = db
+    .prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name GLOB ?")
+    .all(prefix + 'guard_[0-9]*');
+  clearSqliteReplication(
+    db,
+    guards.map(({ name }) => String(name)),
+  );
+}
+
+function clearSqliteReplication(db: DatabaseSync, guards: readonly string[]): void {
   transaction(db, () => {
-    const guards = db
-      .prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name GLOB ?")
-      .all(prefix + 'guard_[0-9]*');
-    for (const { name } of guards) db.exec('DROP TRIGGER main.' + id(String(name)));
+    for (const name of guards) db.exec('DROP TRIGGER main.' + id(name));
     for (const table of [stateTable, frameTable, receiptTable, epochTable])
       db.exec('DROP TABLE IF EXISTS main.' + id(table));
   });
@@ -519,6 +526,21 @@ export class SqliteReplication {
 
   state(): StorageReplicationState | null {
     return readSqliteReplicationState(this.db);
+  }
+
+  deactivate(expected: Pick<StorageReplicationState, 'role' | 'point'>): void {
+    this.#requireExclusive();
+    const state = this.state();
+    if (!state) return;
+    if (state.role !== expected.role || !samePoint(state.point, expected.point))
+      throw new Error('storage_replication_checkpoint_conflict');
+    const schema = inventory(this.db);
+    verifyGuards(this.db, schema);
+    clearSqliteReplication(
+      this.db,
+      sqlGuardDefinitions(schema).map(({ name }) => name),
+    );
+    this.#schema = undefined;
   }
 
   activate(input: StorageReplicationActivation): StorageReplicationState {

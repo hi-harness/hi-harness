@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { copyFile, rename } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
@@ -30,11 +31,12 @@ async function setup(t, wrap = (backend) => backend) {
       return wrap(await registration.provisionManaged(config, options), options.instanceId);
     },
   });
-  const open = async (exclusive = true) => {
+  const open = async (exclusive = true, supportsStorageStartup = false) => {
     const manager = await StorageManager.open({
       registry,
       dataRoot,
       exclusive,
+      supportsStorageStartup,
       initial: { ...format, config: {} },
     });
     t.after(() => manager.close());
@@ -78,6 +80,21 @@ function readRecord(path, id) {
   }
 }
 
+function readLegacyHead(path) {
+  const db = new DatabaseSync(path, { readOnly: true });
+  try {
+    return db.prepare('SELECT role, epoch, position FROM hh_storage_replication_state').get();
+  } finally {
+    db.close();
+  }
+}
+
+async function replaceWithCopy(path) {
+  const original = path + '.original';
+  await rename(path, original);
+  await copyFile(original, path);
+}
+
 async function waitForCatchUp(manager) {
   const deadline = performance.now() + 3000;
   do {
@@ -100,6 +117,204 @@ async function waitForSignal(promise, failure) {
     timer.abort();
   }
 }
+
+async function enrollLegacy(manager, revision) {
+  await manager.executeStorageCommand({
+    action: 'migrate',
+    operationId: 'enroll-legacy-second',
+    targetId: second,
+    expectedRevision: revision,
+  });
+  return waitForCatchUp(manager);
+}
+
+test('upgrade a proven caught-up legacy topology and resume an interrupted conversion', async (t) => {
+  let interrupt = false;
+  const { manager, open, revision } = await setup(t, (backend, id) =>
+    id !== second
+      ? backend
+      : {
+          ...backend,
+          replication: {
+            ...backend.replication,
+            async deactivate(expected) {
+              await backend.replication.deactivate(expected);
+              if (interrupt) throw new Error('Injected interruption after deactivating a member');
+            },
+          },
+        },
+  );
+  await put(manager.storage, 'legacy-record');
+  const caughtUp = await enrollLegacy(manager, revision);
+  const before = await manager.layout.read();
+  const original = await manager.getBackend(first).migration.identify();
+  const peer = await manager.getBackend(second).migration.identify();
+  const { [second]: _, ...remaining } = before.managedInstances;
+  // A first-generation follower may only be bound by its saved baseline seed.
+  assert.deepEqual(before.replication.seeds[second].targetIdentity, peer);
+  await manager.layout.compareAndSwap(caughtUp, async (layout) => ({
+    ...layout,
+    managedInstances: remaining,
+  }));
+  await manager.close();
+  interrupt = true;
+  await assert.rejects(open(true, true), /Injected interruption/);
+  const interrupted = await manager.layout.read();
+  assert.equal(interrupted.replication, undefined);
+  assert.deepEqual(
+    interrupted.legacyUpgrade?.members.map(({ id }) => id),
+    [second, first],
+  );
+
+  interrupt = false;
+  const upgraded = await open(true, true);
+  const layout = await upgraded.layout.read();
+  assert.equal(layout.legacyUpgrade, undefined);
+  assert.deepEqual(new Set(layout.synchronousStorageIds), new Set([first, second]));
+  assert.deepEqual(layout.synchronousStorageIdentities, { [first]: original, [second]: peer });
+  assert.equal(layout.managedInstances?.[second], undefined);
+  for (const id of [first, second]) {
+    assert.equal(await upgraded.getBackend(id).replication.state(), null);
+  }
+  await put(upgraded.storage, 'synchronous-record');
+  for (const id of [first, second]) {
+    const stored = await upgraded
+      .getBackend(id)
+      .storage.transaction(context, async (tx) =>
+        Promise.all([
+          tx.get('retirement-fixture', 'legacy-record'),
+          tx.get('retirement-fixture', 'synchronous-record'),
+        ]),
+      );
+    assert.deepEqual(
+      stored.map(({ value }) => value),
+      ['legacy-record', 'synchronous-record'],
+    );
+  }
+  await upgraded.close();
+  await replaceWithCopy(original.location);
+  await assert.rejects(open(true, true), /Storage instance .*: identity_changed/);
+});
+
+test('reject a byte-identical primary replacement despite its matching legacy head', async (t) => {
+  const { manager, open, revision } = await setup(t);
+  await put(manager.storage, 'before-baseline');
+  await enrollLegacy(manager, revision);
+  const before = await manager.layout.read();
+  const source = await manager.getBackend(first).migration.identify();
+  assert.equal(before.managedInstances?.[first], undefined);
+  assert.deepEqual(before.replication.seeds[second].sourceIdentity, source);
+  const peer = await manager.getBackend(second).migration.identify();
+  await manager.close();
+  const primaryHead = readLegacyHead(source.location);
+  const peerHead = readLegacyHead(peer.location);
+  await replaceWithCopy(source.location);
+  assert.deepEqual(readLegacyHead(source.location), primaryHead);
+  assert.equal(peerHead.epoch, primaryHead.epoch);
+  assert.equal(peerHead.position, primaryHead.position);
+
+  await assert.rejects(open(true, true), /storage_legacy_upgrade_member_changed/);
+  assert.deepEqual(await manager.layout.read(), before);
+  assert.deepEqual(readLegacyHead(source.location), primaryHead);
+  assert.deepEqual(readLegacyHead(peer.location), peerHead);
+});
+
+test('retain synchronous writes through retirement even if closing the retired peer fails', async (t) => {
+  let failClose = false;
+  const { manager, open, revision } = await setup(t, (backend, id) =>
+    id !== second
+      ? backend
+      : {
+          ...backend,
+          async close() {
+            if (failClose) throw new Error('Injected synchronous peer close failure');
+            await backend.close();
+          },
+        },
+  );
+  await enrollLegacy(manager, revision);
+  await manager.close();
+  const upgraded = await open(true, true);
+  const target = upgraded.getBackend(second);
+  const peer = await target.migration.identify();
+  await put(upgraded.storage, 'before-retirement');
+  const current = await upgraded.layout.read();
+
+  failClose = true;
+  const retire = request(current.configRevision);
+  await assert.rejects(upgraded.executeStorageCommand(retire), { code: 'unavailable' });
+  const committed = await upgraded.layout.read();
+  assert.deepEqual(committed.synchronousStorageIds, [first]);
+  assert.equal(committed.synchronousStorageIdentities[second], undefined);
+  assert.equal(upgraded.getBackend(second), undefined);
+  await put(upgraded.storage, 'after-retirement');
+  failClose = false;
+  const repeated = await upgraded.executeStorageCommand(retire);
+  assert.equal(repeated.snapshot.configRevision, committed.configRevision);
+  assert.equal(readRecord(peer.location, 'before-retirement'), JSON.stringify('before-retirement'));
+  assert.equal(readRecord(peer.location, 'after-retirement'), undefined);
+
+  await upgraded.close();
+  const reopened = await open(true, true);
+  assert.deepEqual((await reopened.layout.read()).synchronousStorageIds, [first]);
+  assert.equal(reopened.getBackend(second), undefined);
+  assert.equal(
+    (
+      await reopened.storage.transaction(context, (tx) =>
+        tx.get('retirement-fixture', 'after-retirement'),
+      )
+    )?.value,
+    'after-retirement',
+  );
+});
+
+test('keep a stale standard legacy replica enrolled until it can be safely converted', async (t) => {
+  let paused = false;
+  const { manager, open, revision } = await setup(t, (backend, id) =>
+    id !== second
+      ? backend
+      : {
+          ...backend,
+          replication: {
+            ...backend.replication,
+            async apply(frame) {
+              if (paused) throw new Error('Injected delivery failure');
+              return backend.replication.apply(frame);
+            },
+          },
+        },
+  );
+  await enrollLegacy(manager, revision);
+  paused = true;
+  await put(manager.storage, 'waiting-for-delivery');
+  await manager.close();
+  const legacy = await open(true, true);
+  const layout = await legacy.layout.read();
+  assert.deepEqual(layout.replication.targets, [second]);
+  assert.equal(layout.synchronousStorageIds, undefined);
+  assert.equal(layout.legacyUpgrade, undefined);
+  assert.equal((await legacy.getBackend(second).replication.state()).role, 'follower');
+});
+
+test('finish a pending legacy primary publication before upgrading the old topology', async (t) => {
+  const { manager, open, revision } = await setup(t);
+  const caughtUpRevision = await enrollLegacy(manager, revision);
+  const cutover = await manager.executeStorageCommand({
+    action: 'requestPrimary',
+    targetId: second,
+    operationId: 'legacy-cutover',
+    expectedRevision: caughtUpRevision,
+  });
+  assert.equal(cutover.restartRequired, true);
+  await manager.close();
+
+  const published = await open(true, true);
+  assert.equal(published.snapshot().primaryStorageId, second);
+  assert.equal(published.snapshot().publication.state, 'committed');
+  const layout = await published.layout.read();
+  assert.deepEqual(layout.replication.targets, [first]);
+  assert.equal(layout.synchronousStorageIds, undefined);
+});
 
 test('retire a managed SQLite instance without deleting its file or reusing its ID', async (t) => {
   const { manager, open, revision } = await setup(t);

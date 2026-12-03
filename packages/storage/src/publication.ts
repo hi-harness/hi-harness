@@ -245,6 +245,8 @@ export function expectedStorageIdentity(
   layout: StorageLayout,
   instanceId: string,
 ): StorageMigrationIdentity | undefined {
+  const synchronous = layout.synchronousStorageIdentities?.[instanceId];
+  if (synchronous) return synchronous;
   function boundIdentity(request: PendingStoragePublication) {
     if (request.sourceId === instanceId) return request.sourceIdentity;
     if (request.targetId === instanceId) return request.targetIdentity;
@@ -261,16 +263,23 @@ export function expectedStorageIdentity(
   return layout.pendingPublication && boundIdentity(layout.pendingPublication);
 }
 
-/** A former primary can be cleaned up only after its own committed online handoff. */
+/** Bind the default former primary to the file used by its committed handoff. */
 export function committedFormerPrimaryIdentity(
   layout: StorageLayout,
   instanceId: string,
 ): StorageMigrationIdentity | undefined {
   for (const { request, result } of layout.publications ?? []) {
-    if (request.sourceId === instanceId && request.online && result.state === 'committed')
+    if (
+      request.sourceId === instanceId &&
+      (request.online || request.synchronous) &&
+      result.state === 'committed'
+    )
       return request.sourceIdentity;
   }
-  return undefined;
+  return layout.storageCreations?.find(
+    (creation) =>
+      creation.state === 'completed' && creation.makePrimary && creation.sourceId === instanceId,
+  )?.sourceIdentity;
 }
 
 export function finishStoragePublication(

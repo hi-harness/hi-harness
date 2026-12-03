@@ -21,11 +21,13 @@ async function install(t, configure) {
   for (const registration of await sqliteStoragePlugin.create())
     registry.registerFormat(configure?.sqlite?.(registration) ?? registration);
   if (configure?.auxiliary) registry.registerFormat(configure.auxiliary);
-  async function open() {
+  async function open(supportsStorageStartup = false, storageStartupOperationId) {
     const manager = await StorageManager.open({
       dataRoot,
       registry,
       exclusive: true,
+      supportsStorageStartup,
+      storageStartupOperationId,
       initial: { ...format, config: {} },
     });
     t.after(() => manager.close());
@@ -588,6 +590,81 @@ test('auxiliary selection and retry stay independent of standard replication', a
   );
   assert.deepEqual([...received.keys()], ['selected-baseline', 'selected-live']);
   assert.equal((await instance(manager, auxiliary)).actions.includes('requestPrimary'), false);
+
+  await manager.close();
+  const reopened = await open(true);
+  const layout = await reopened.layout.read();
+  assert.deepEqual(layout.replication.targets, [auxiliary, replica]);
+  assert.equal(layout.synchronousStorageIds, undefined);
+  assert.equal(
+    (await list(reopened)).formats.some(({ type }) => type === 'standard'),
+    false,
+  );
+  await assert.rejects(
+    action(reopened, {
+      action: 'create',
+      operationId: 'create-while-mixed',
+      format,
+      config: {},
+    }),
+    { code: 'invalid_request' },
+  );
+  await put(reopened, 'selected-after-restart', { visible: true });
+  await until(
+    () => instance(reopened, auxiliary),
+    (entry) => entry.progress === 'caught_up' && received.has('selected-after-restart'),
+  );
+  await until(
+    () => instance(reopened, replica),
+    (entry) => entry.progress === 'caught_up',
+  );
+  assert.deepEqual(received.get('selected-after-restart'), { visible: true });
+  assert.ok((await instance(reopened, replica)).actions.includes('requestPrimary'));
+
+  await action(reopened, {
+    action: 'retire',
+    operationId: 'retire-legacy-standard',
+    targetId: replica,
+  });
+  const standard = (await list(reopened)).formats.find(({ type }) => type === 'standard');
+  assert.equal(standard.makePrimaryAvailable, false);
+  await assert.rejects(
+    action(reopened, {
+      action: 'create',
+      operationId: 'create-and-switch-while-auxiliary',
+      format,
+      config: {},
+      makePrimary: true,
+    }),
+    { code: 'invalid_request' },
+  );
+  const { storageStartupOperationId } = await action(reopened, {
+    action: 'create',
+    operationId: 'create-synchronous-with-auxiliary',
+    format,
+    config: {},
+  });
+  assert.equal(storageStartupOperationId, 'create-synchronous-with-auxiliary');
+  await reopened.close();
+  const both = await open(true, storageStartupOperationId);
+  const bothLayout = await both.layout.read();
+  const synchronous = bothLayout.synchronousStorageIds.find((id) => id !== primaryStorageId);
+  assert.equal(bothLayout.primaryStorageId, primaryStorageId);
+  assert.deepEqual(bothLayout.replication.targets, [auxiliary]);
+  assert.equal((await instance(both, synchronous)).actions.includes('requestPrimary'), false);
+  await put(both, 'selected-with-synchronous-peer', { visible: true });
+  await until(
+    () => instance(both, auxiliary),
+    (entry) => entry.progress === 'caught_up' && received.has('selected-with-synchronous-peer'),
+  );
+  assert.deepEqual(
+    (
+      await both
+        .getBackend(synchronous)
+        .storage.transaction(context, (tx) => tx.get(collection, 'selected-with-synchronous-peer'))
+    ).value,
+    { visible: true },
+  );
 });
 
 test('recover a reserved managed instance after its file was created but before its receipt', async (t) => {

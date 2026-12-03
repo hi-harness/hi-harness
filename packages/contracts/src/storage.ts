@@ -53,6 +53,7 @@ export interface StorageInstancesSnapshot {
     readonly formatComment: string;
     readonly configSchema: JsonValue;
     readonly physicalCopyAvailable?: boolean;
+    readonly makePrimaryAvailable?: boolean;
   })[];
   readonly instances: readonly (StorageInstanceFormat & {
     readonly id: string;

@@ -67,6 +67,8 @@ import {
   type StorageSeed,
 } from './replication-coordinator.js';
 import { activatePublishedStorageEpoch } from './storage-epoch.js';
+import { upgradeLegacyStorage } from './storage-legacy-upgrade.js';
+import { hasLegacyStandardTargets } from './storage-control-state.js';
 import {
   persistStorageRetirement,
   storageRetirementReplay,
@@ -395,7 +397,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     ...context
   }: StorageManagerOptions<Service>): Promise<StorageManager<Service>> {
     const dataRoot = await preparePrivateDirectory(context.dataRoot);
-    const { layout, initialize, queue, publish, complete, retire, cleanup, creation } =
+    const { layout, initialize, queue, publish, complete, retire, cleanup, creation, upgrade } =
       createManagedStorageLayout(dataRoot);
     const releaseOwner = context.exclusive
       ? await acquirePrivateProcessOwner(join(dataRoot, 'db', '.runtime-owners')).catch(
@@ -420,7 +422,9 @@ export class StorageManager<Service extends StorageService = StorageService> {
       const identityFailures = new Set<string>();
       for (const { id } of activeStorages) {
         const identity =
-          expectedStorageIdentity(selected, id) ?? selected.managedInstances?.[id]?.identity;
+          selected.legacyUpgrade?.members.find((member) => member.id === id)?.identity ??
+          expectedStorageIdentity(selected, id) ??
+          selected.managedInstances?.[id]?.identity;
         if (identity) identities.set(id, identity);
       }
       const factoryContext: Omit<StorageOpenContext, 'instanceId'> = {
@@ -496,6 +500,17 @@ export class StorageManager<Service extends StorageService = StorageService> {
       } else {
         await initialize(selected);
       }
+      if (
+        context.exclusive &&
+        (published.legacyUpgrade || (supportsStorageStartup && !selected.pendingPublication))
+      )
+        published = await upgradeLegacyStorage(
+          published,
+          backends,
+          upgrade,
+          context.reportStartupMigration,
+          assertStartupMigrationCurrent,
+        );
       let preparedCreation = false;
       published = await applyStartupCreation({
         layout: published,
@@ -716,7 +731,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
       instance.type === 'standard' &&
       Object.keys(instance.config).length === 0 &&
       cleanup?.allowsFormerPrimary === true &&
-      layout.replication?.targets.includes(instance.id);
+      (layout.replication?.targets.includes(instance.id) ||
+        layout.synchronousStorageIds?.includes(instance.id));
     const expected = managed?.ready
       ? managed.identity
       : formerPrimary
@@ -748,12 +764,10 @@ export class StorageManager<Service extends StorageService = StorageService> {
   async #retireManaged(command: StorageTargetCommand): Promise<void> {
     const layout = await this.layout.read();
     if (!layout) throw new Error('storage_layout_missing');
-    if (layout.synchronousStorageIds?.includes(command.targetId))
-      throw new Error('storage_synchronous_retirement_requires_reconfiguration');
     if (!storageRetirementReplay(layout, command)) {
       const primaryId = this.#snapshot.primaryStorageId;
       storageRetirementTarget(layout, primaryId, command);
-      await this.withStorageTargetRetirement(command.targetId, (leaveStaleCopy, caughtUp) =>
+      const persist = (leaveStaleCopy: boolean, caughtUp: boolean) =>
         persistStorageRetirement(
           this.layout,
           this.#retireLayout,
@@ -765,8 +779,10 @@ export class StorageManager<Service extends StorageService = StorageService> {
               ? Promise.resolve(undefined)
               : this.#retirementCleanupProof(current, instance, command.operationId, caughtUp);
           },
-        ),
-      );
+        );
+      if (layout.synchronousStorageIds?.includes(command.targetId))
+        await this.#retireSynchronous(layout, command, () => persist(false, true));
+      else await this.withStorageTargetRetirement(command.targetId, persist);
     }
     const id = command.targetId;
     this.#retired.add(id);
@@ -776,6 +792,46 @@ export class StorageManager<Service extends StorageService = StorageService> {
     if (!backend) return;
     await backend.close();
     this.#backends.delete(id);
+  }
+
+  async #retireSynchronous(
+    layout: StorageLayout,
+    command: StorageTargetCommand,
+    persist: () => Promise<RetiredStorageRecord>,
+  ): Promise<void> {
+    const router = this.#router;
+    if (!router || !layout.synchronousStorageIds)
+      throw new Error('storage_synchronous_member_unavailable');
+    const remaining = layout.synchronousStorageIds.filter((id) => id !== command.targetId);
+    await router.pause(async () => {
+      try {
+        await configureSynchronousStorage(
+          { ...layout, synchronousStorageIds: remaining },
+          this.#backends,
+        );
+        await persist();
+      } catch (failure) {
+        try {
+          // Replacing the layout can succeed before sealing its recovery record fails.
+          // Restore the topology from the persisted write set, under the same route fence.
+          const current = await this.layout.read();
+          if (
+            current?.primaryStorageId !== layout.primaryStorageId ||
+            !current.synchronousStorageIds
+          )
+            throw new Error('storage_primary_route_changed');
+          await configureSynchronousStorage(current, this.#backends);
+          if (storageRetirementReplay(current, command)) return;
+        } catch (restore) {
+          router.stop();
+          throw new AggregateError(
+            [failure, restore],
+            'storage_synchronous_retirement_restore_failed',
+          );
+        }
+        throw failure;
+      }
+    });
   }
 
   async #checkCleanupAccess(layout: StorageLayout, retired: RetiredStorageRecord) {
@@ -874,6 +930,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     const creationInFlight = layout.storageCreations?.some(
       ({ state }) => state === 'pending' || state === 'running',
     );
+    const legacyStandardTargets = hasLegacyStandardTargets(layout);
     return {
       configRevision: layout.configRevision,
       primaryStorageId: layout.primaryStorageId,
@@ -883,10 +940,12 @@ export class StorageManager<Service extends StorageService = StorageService> {
           (format) =>
             !this.supportsStorageStartup ||
             format.type === 'auxiliary' ||
-            this.registry.getFormat(format)?.canCopyManagedFrom?.(primary, 'logical'),
+            (!legacyStandardTargets &&
+              this.registry.getFormat(format)?.canCopyManagedFrom?.(primary, 'logical')),
         )
         .map((format) => ({
           ...format,
+          ...(format.type === 'standard' && layout.replication && { makePrimaryAvailable: false }),
           ...(this.supportsStorageStartup &&
             format.type === 'standard' &&
             storageFormatKey(format) === storageFormatKey(primary) &&
@@ -918,17 +977,20 @@ export class StorageManager<Service extends StorageService = StorageService> {
                 backend &&
                 !enrolled &&
                 !synchronous &&
-                (type === 'standard' ? backend.migration && backend.replication : backend.auxiliary)
+                (type === 'standard'
+                  ? !this.supportsStorageStartup && backend.migration && backend.replication
+                  : backend.auxiliary)
               )
                 actions.push('migrate');
               if ((current === 'caught_up' && type === 'standard') || onlinePrimaryAvailable)
                 actions.push('requestPrimary');
               if (
-                !synchronous &&
-                (!enrolled ||
-                  current === 'caught_up' ||
-                  ((!backend || current === 'failed') &&
-                    this.#retirementMayLeaveStaleCopy(layout, id)))
+                (synchronous && this.#router && backend) ||
+                (!synchronous &&
+                  (!enrolled ||
+                    current === 'caught_up' ||
+                    ((!backend || current === 'failed') &&
+                      this.#retirementMayLeaveStaleCopy(layout, id))))
               )
                 actions.push('retire');
             }
@@ -959,7 +1021,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
                   this.supportsStorageStartup &&
                   !layout.pendingPublication &&
                   layout.primaryStorageId === entry.sourceId &&
-                  (entry.state === 'pending' || (entry.state === 'failed' && !creationInFlight))
+                  (entry.state === 'pending' ||
+                    (entry.state === 'failed' && !creationInFlight && !legacyStandardTargets))
                     ? ['retryCreate']
                     : [],
                 creation: {
@@ -1051,6 +1114,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       if (
         !registration.canCopyManagedFrom?.(source, method) ||
         (method === 'physical' && storageFormatKey(source) !== storageFormatKey(command.format)) ||
+        hasLegacyStandardTargets(layout) ||
         (makePrimary && layout.replication)
       )
         throw new ApplicationError(
@@ -1118,6 +1182,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       const source = this.#backends.get(creation.sourceId)?.migration;
       if (
         layout.primaryStorageId !== creation.sourceId ||
+        hasLegacyStandardTargets(layout) ||
         !source ||
         !storageMigrationIdentityMatches(creation.sourceIdentity, await source.identify())
       )
@@ -1266,6 +1331,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       if (
         !destination ||
         current.synchronousStorageIds?.includes(destination.id) ||
+        (this.supportsStorageStartup && destination.type === 'standard') ||
         !source?.migration ||
         !source.replication ||
         destination.id === current.primaryStorageId ||

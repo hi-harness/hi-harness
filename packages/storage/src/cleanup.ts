@@ -85,6 +85,7 @@ export function storageCleanupTargetAvailable(layout: StorageLayout, id: string)
     !layout.pendingPublication &&
     layout.primaryStorageId !== id &&
     !layout.activeStorages.some((instance) => instance.id === id) &&
+    !layout.synchronousStorageIds?.includes(id) &&
     !Object.hasOwn(layout.managedInstances ?? {}, id) &&
     !layout.replication?.targets.includes(id) &&
     !Object.hasOwn(layout.replication?.seeds ?? {}, id)
@@ -151,6 +152,7 @@ export async function performStorageCleanup(
       ) ||
       layout.storageCommands?.some(({ operationId }) => operationId === request.operationId) ||
       layout.retiredStorages?.some(({ operationId }) => operationId === request.operationId) ||
+      layout.storageCreations?.some(({ operationId }) => operationId === request.operationId) ||
       layout.pendingPublication?.operationId === request.operationId
     )
       throw new Error('storage_control_operation_conflict');

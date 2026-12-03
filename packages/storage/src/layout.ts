@@ -21,16 +21,19 @@ import {
   readManagedStorageInstances,
   readStorageControlCommands,
   readStorageReplicationLayout,
+  readSynchronousStorageIdentities,
   type StorageControlCommandRecord,
   type StorageManagedInstance,
   type StorageReplicationLayout,
 } from './storage-control-state.js';
+import type { StorageMigrationIdentity } from './migration.js';
 import type { VerifiedStorageEpoch } from './storage-epoch.js';
 import {
   readStorageCreation,
   storageCreationOutcomes,
   type StorageCreationRecord,
 } from './storage-creation.js';
+import { readStorageLegacyUpgrade, type StorageLegacyUpgrade } from './storage-legacy-upgrade.js';
 
 export { storageFormatKey } from './backend.js';
 
@@ -55,6 +58,10 @@ export interface StorageLayout {
   readonly cleanupOperations?: readonly StorageCleanupRecord[];
   readonly storageCreations?: readonly StorageCreationRecord[];
   readonly synchronousStorageIds?: readonly string[];
+  readonly synchronousStorageIdentities?: Readonly<
+    Record<string, StorageMigrationIdentity & { readonly fileKey: string }>
+  >;
+  readonly legacyUpgrade?: StorageLegacyUpgrade;
 }
 
 export function nextStorageInstanceId(key: StorageFormatKey, existingIds: Iterable<string>) {
@@ -211,6 +218,15 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
       ))
   )
     throw new Error('Invalid synchronous storage destinations');
+  const synchronousStorageIdentities =
+    value.synchronousStorageIdentities === undefined
+      ? undefined
+      : readSynchronousStorageIdentities(value.synchronousStorageIdentities);
+  if (
+    synchronousStorageIdentities &&
+    Object.keys(synchronousStorageIdentities).some((id) => !synchronousStorageIds?.includes(id))
+  )
+    throw new Error('Invalid synchronous storage identity membership');
   const operationIds = [
     ...(publications?.map(({ request }) => request.operationId) ?? []),
     ...(pendingPublication ? [pendingPublication.operationId] : []),
@@ -227,6 +243,17 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     (pendingPublication && pendingPublication.online?.epoch !== replication?.epoch)
   )
     throw new Error('Invalid storage replication destination');
+  const legacyUpgrade =
+    value.legacyUpgrade === undefined ? undefined : readStorageLegacyUpgrade(value.legacyUpgrade);
+  if (
+    legacyUpgrade &&
+    (replication ||
+      pendingPublication ||
+      storageCreations?.some(({ state }) => state === 'pending' || state === 'running') ||
+      !legacyUpgrade.members.some(({ id }) => id === primary.id) ||
+      legacyUpgrade.members.some(({ id }) => !synchronousStorageIds?.includes(id)))
+  )
+    throw new Error('Invalid legacy storage transition');
   return {
     configRevision: value.configRevision,
     primaryStorageId: value.primaryStorageId,
@@ -240,6 +267,8 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     ...(cleanupOperations ? { cleanupOperations } : {}),
     ...(storageCreations ? { storageCreations } : {}),
     ...(synchronousStorageIds ? { synchronousStorageIds } : {}),
+    ...(synchronousStorageIdentities ? { synchronousStorageIdentities } : {}),
+    ...(legacyUpgrade ? { legacyUpgrade } : {}),
   };
 }
 
@@ -381,7 +410,8 @@ type LayoutMutation =
   | 'complete'
   | 'retire'
   | 'cleanup'
-  | 'creation';
+  | 'creation'
+  | 'legacyUpgrade';
 
 async function transactLayout<Result>(
   paths: StorageLayoutPaths,
@@ -422,9 +452,18 @@ async function transactLayout<Result>(
         current &&
         mutation !== 'creation' &&
         mutation !== 'retire' &&
+        mutation !== 'legacyUpgrade' &&
         !isDeepStrictEqual(current.synchronousStorageIds, next.synchronousStorageIds)
       )
         throw new Error('storage_synchronous_change_requires_creation');
+      if (
+        mutation !== 'retire' &&
+        mutation !== 'legacyUpgrade' &&
+        !isDeepStrictEqual(current?.synchronousStorageIdentities, next.synchronousStorageIdentities)
+      )
+        throw new Error('storage_synchronous_identity_change_requires_upgrade');
+      if (mutation !== 'legacyUpgrade' && (current?.legacyUpgrade || next.legacyUpgrade))
+        throw new Error('storage_legacy_upgrade_pending');
       if (
         current &&
         mutation !== 'retire' &&
@@ -503,6 +542,8 @@ export function createManagedStorageLayout(dataRoot: string) {
   const retire: StorageRetirementMutation = (update) => transactLayout(paths, 'retire', update);
   const cleanup: StorageCleanupMutation = (update) => transactLayout(paths, 'cleanup', update);
   const creation: StorageCreationMutation = (update) => transactLayout(paths, 'creation', update);
+  const upgrade: StoragePublicationQueue = (update) =>
+    transactLayout(paths, 'legacyUpgrade', update);
   const complete: StoragePublicationCompletion = (current, result, epoch) =>
     transactLayout(paths, 'complete', async (latest) => {
       if (JSON.stringify(latest) !== JSON.stringify(current))
@@ -517,6 +558,7 @@ export function createManagedStorageLayout(dataRoot: string) {
     retire,
     cleanup,
     creation,
+    upgrade,
     complete,
     initialize(initial: StorageLayout): Promise<void> {
       return transactLayout(paths, 'initialize', async (current) => {

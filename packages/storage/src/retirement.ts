@@ -131,7 +131,8 @@ export function storageRetirementTarget(
   if (layout.pendingPublication) throw new Error('storage_publication_pending');
   if (
     layout.storageCommands?.some(({ operationId }) => operationId === request.operationId) ||
-    layout.publications?.some(({ request: prior }) => prior.operationId === request.operationId)
+    layout.publications?.some(({ request: prior }) => prior.operationId === request.operationId) ||
+    layout.storageCreations?.some(({ operationId }) => operationId === request.operationId)
   )
     throw new Error('storage_control_operation_conflict');
   const target = layout.activeStorages.find(({ id }) => id === request.targetId);
@@ -166,9 +167,13 @@ export async function persistStorageRetirement(
         ...(cleanupProof ? { cleanupProof } : {}),
       };
       const managed = layout.managedInstances ? { ...layout.managedInstances } : undefined;
+      const identities = layout.synchronousStorageIdentities
+        ? { ...layout.synchronousStorageIdentities }
+        : undefined;
       const replication = layout.replication;
       const seeds = replication?.seeds ? { ...replication.seeds } : undefined;
       if (managed) delete managed[instance.id];
+      if (identities) delete identities[instance.id];
       if (seeds) delete seeds[instance.id];
       return {
         value: retired,
@@ -176,6 +181,10 @@ export async function persistStorageRetirement(
           ...layout,
           configRevision: retiredRevision,
           activeStorages: layout.activeStorages.filter(({ id }) => id !== instance.id),
+          ...(layout.synchronousStorageIds && {
+            synchronousStorageIds: layout.synchronousStorageIds.filter((id) => id !== instance.id),
+          }),
+          ...(identities && { synchronousStorageIdentities: identities }),
           ...(managed ? { managedInstances: managed } : {}),
           ...(replication
             ? {

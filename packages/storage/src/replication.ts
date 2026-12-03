@@ -42,6 +42,8 @@ export interface StorageReplicationActivation {
 /** Runtime owns routing and epoch negotiation. The backend owns durable capture and application. */
 export interface StorageReplicationBackend {
   state(): Promise<StorageReplicationState | null>;
+  /** Remove the legacy stream identified by a persisted, verified storage upgrade. */
+  deactivate?(expected: Pick<StorageReplicationState, 'role' | 'point'>): Promise<void>;
   activate(input: StorageReplicationActivation): Promise<StorageReplicationState>;
   read(
     after: StorageReplicationPoint,
