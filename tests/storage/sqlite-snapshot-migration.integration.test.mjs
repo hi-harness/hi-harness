@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHook } from 'node:async_hooks';
-import { link, readFile, stat, unlink } from 'node:fs/promises';
+import { link, readFile, realpath, stat, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { copyStorage } from '../../packages/storage/dist/migration.js';
+import { copyStorage, verifyStorageMigration } from '../../packages/storage/dist/migration.js';
 import { openSqliteStorage, sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
 import { withRestoreCheckpoint } from '../../plugins/storage/sqlite/dist/sqlite/migration-checkpoint.js';
 import { createSqliteMigration } from '../../plugins/storage/sqlite/dist/sqlite/migration.js';
@@ -49,6 +49,112 @@ async function addProducts(storage) {
     `);
   });
 }
+
+for (const method of ['logical', 'physical']) {
+  test(`direct managed ${method} copy preserves WAL data and reuses the operation-owned target`, async (t) => {
+    const root = await realpath(await testDirectory('storage-direct-copy-'));
+    const { storage, migration } = await openFixture(t, root, 'source');
+    await addProducts(storage);
+    if (method === 'logical') {
+      await storage.runSqlite((database) => {
+        const insert = database.prepare('INSERT INTO output_index_scopes VALUES (?,?,?)');
+        for (let index = 0; index < 520; index++)
+          insert.run('tenant', 'account', `agent\0${index.toString().padStart(4, '0')}`);
+      });
+    }
+    const start = { epoch: 'legacy-copy-source', sequence: 0 };
+    await storage.replication.activate({ role: 'primary', start });
+    const [registration] = await sqliteStoragePlugin.create();
+    assert.equal(registration.canCopyManagedFrom(format, method), true);
+    assert.equal(registration.canCopyManagedFrom({ ...format, formatVersion: 2 }, method), false);
+
+    const context = {
+      dataRoot: root,
+      instanceId: 'standard-sqlite-1-002',
+      mode: 'provision-managed',
+      exclusive: true,
+      managedOperationId: 'direct-copy',
+    };
+    const options = { ...(method === 'physical' && { method }) };
+    const progress = [];
+    const target = await registration.provisionManagedCopy({}, context, migration, {
+      ...options,
+      onProgress: (status) => progress.push(status),
+    });
+    t.after(() => target.close());
+    assert.ok(progress.at(-1).completed > 0);
+    if (method === 'physical') assert.equal(progress.at(-1).completed, progress.at(-1).total);
+    else {
+      const batches = progress.map(
+        ({ completed }, index) => completed - (progress[index - 1]?.completed ?? 0),
+      );
+      assert.equal(batches.filter((size) => size === 256).length, 2);
+    }
+    const source = await migration.inspect();
+    const identity = await target.migration.identify();
+    assert.equal(await target.replication.state(), null);
+    const check = await target.check();
+    assert.equal(check.schemaVersion, source.schemaVersion);
+    assert.equal(
+      check.rowCount,
+      source.datasets.reduce((total, dataset) => total + dataset.rowCount, 0),
+    );
+    assert.equal(check.mainBytes, (await stat(identity.location)).size);
+    await verifyStorageMigration(migration, target.migration);
+    await target.close();
+
+    await assert.rejects(
+      registration.provisionManagedCopy(
+        {},
+        { ...context, managedOperationId: 'other' },
+        migration,
+        options,
+      ),
+      /receipt does not match/,
+    );
+    await storage.runSqlite((database) => addRecord(database, 'retry'));
+    const retried = await registration.provisionManagedCopy({}, context, migration, options);
+    t.after(() => retried.close());
+    assert.deepEqual(await retried.migration.identify(), identity);
+    assert.equal(await retried.replication.state(), null);
+    assert.equal((await storage.replication.state()).role, 'primary');
+    await verifyStorageMigration(migration, retried.migration);
+  });
+}
+
+test('report schema work before repairing an index on an already upgraded database', async (t) => {
+  const root = await testDirectory('storage-repair-index-');
+  const { storage } = await openFixture(t, root, 'existing');
+  const expected = storage.schemaVersion;
+  await storage.runSqlite((database) => database.exec('DROP INDEX records_inbox_event'));
+  await storage.close();
+
+  const progress = [];
+  const options = {
+    dataRoot: root,
+    databasePath: storage.databasePath,
+    exclusive: true,
+    reportStartupMigration: async (stage) => progress.push(stage),
+  };
+  const repaired = await openSqliteStorage(options, 'reopen');
+  t.after(() => repaired.close());
+  assert.equal(repaired.schemaVersion, expected);
+  assert.deepEqual(progress, [
+    { phase: 'schema', completed: 0, total: 1 },
+    { phase: 'schema', completed: 1, total: 1 },
+  ]);
+  await repaired.runSqlite((database) => {
+    assert.ok(
+      database.prepare("SELECT 1 FROM sqlite_schema WHERE name='records_inbox_event'").get(),
+    );
+  });
+  await repaired.close();
+
+  progress.length = 0;
+  const reopened = await openSqliteStorage(options, 'reopen');
+  t.after(() => reopened.close());
+  assert.deepEqual(progress, []);
+});
 
 test('copy committed WAL data through bounded batches and preserve compound keys, BLOBs, FTS and sequences', async (t) => {
   const root = await testDirectory('storage-baseline-');

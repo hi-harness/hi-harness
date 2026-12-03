@@ -2,8 +2,13 @@ import { rename } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 
 /** Windows readers may temporarily deny renaming an otherwise writable file or directory. */
-export async function renameAfterUnlock(source: string, target: string): Promise<void> {
+export async function renameAfterUnlock(
+  source: string,
+  target: string,
+  beforeRename?: () => void,
+): Promise<void> {
   for (let attempt = 0; ; attempt++) {
+    beforeRename?.();
     try {
       await rename(source, target);
       return;

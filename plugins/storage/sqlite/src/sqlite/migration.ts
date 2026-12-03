@@ -24,9 +24,10 @@ import {
   type StorageMigrationSnapshot,
 } from '@hh/storage/migration';
 import type { SqliteStorageAdapterHandle } from './database.js';
+import { registerSqliteMigrationSource } from './direct-migration.js';
 import { withRestoreCheckpoint } from './migration-checkpoint.js';
 import {
-  restoreSqliteMigrationData,
+  copySqliteMigrationData,
   sqliteMigrationDataset,
   sqliteMigrationFingerprintInBatches,
 } from './migration-data.js';
@@ -188,7 +189,7 @@ export async function createSqliteMigration(
                 throw new Error('storage_migration_incompatible_schema');
               if (!expectedTarget && current.datasets.some(({ rowCount }) => rowCount > 0))
                 throw new Error('storage_migration_target_not_empty');
-              await restoreSqliteMigrationData(database);
+              await copySqliteMigrationData(database, 'migration_snapshot', 'main');
               const restored = await sqliteMigrationFingerprintInBatches(database);
               if (!storageMigrationFingerprintMatches(restored, snapshot.fingerprint))
                 throw new Error('storage_migration_target_mismatch');
@@ -207,7 +208,7 @@ export async function createSqliteMigration(
       await removeDirectory(directory);
     }
   }
-  return {
+  const migration: StorageMigrationBackend = {
     identify,
     inspect: () =>
       storage.runSqliteControl(async (database) => {
@@ -234,4 +235,6 @@ export async function createSqliteMigration(
     restore: (snapshot, options) => restore(snapshot, options),
     rebaseline: (snapshot, proof) => restore(snapshot, undefined, proof),
   };
+  registerSqliteMigrationSource(migration, storage, format);
+  return migration;
 }

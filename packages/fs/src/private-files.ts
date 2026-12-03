@@ -4,7 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
 import { readLocalFileChunks } from './private-stream.js';
-import { constants } from 'node:fs';
+import { constants, type BigIntStats } from 'node:fs';
 import { fileRevision, localFileRevision, readLocalConfigText } from './local.js';
 import { renameAfterUnlock } from './rename.js';
 
@@ -32,6 +32,7 @@ async function replacePrivateFile(
   content: string | Uint8Array | Iterable<Uint8Array> | AsyncIterable<Uint8Array>,
   trackRevision: boolean,
   measure: MeasureWrite = directWrite,
+  beforeRename?: () => void,
 ) {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const temporary = `${path}.${randomUUID()}.tmp`;
@@ -40,7 +41,7 @@ async function replacePrivateFile(
     try {
       await measure('full.write', () => file.writeFile(content));
       await measure('full.fsync', () => file.sync());
-      await renameAfterUnlock(temporary, path);
+      await renameAfterUnlock(temporary, path, beforeRename);
       // Windows 的普通目录句柄无法执行 fsync；文件内容已在同目录替换前同步。
       if (process.platform !== 'win32') {
         const directory = await open(dirname(path), 'r');
@@ -177,21 +178,33 @@ export async function updatePrivateBytesFile(
   update: (
     current: Awaited<ReturnType<typeof readPrivateBytesFile>>,
   ) => Promise<Uint8Array | undefined>,
+  beforeRename?: () => void,
 ): Promise<string | undefined> {
-  return withPrivateFileLock(path, async () => {
-    const next = await update(await readPrivateBytesFile(path, maxBytes));
-    if (next === undefined) return undefined;
-    if (next.byteLength > maxBytes) throw new Error('Invalid private binary file size');
-    return replacePrivateFile(path, next, true);
-  });
+  return withPrivateFileLock(
+    path,
+    async () => {
+      const next = await update(await readPrivateBytesFile(path, maxBytes));
+      if (next === undefined) return undefined;
+      if (next.byteLength > maxBytes) throw new Error('Invalid private binary file size');
+      return replacePrivateFile(path, next, true, directWrite, beforeRename);
+    },
+    // A supervised worker can exit while locking binary control state. Allow the same
+    // stale-lock check as a normal update to clear that lock before recovery reads it.
+    130,
+  );
 }
 
-async function withPrivateFileLock<T>(path: string, work: () => Promise<T>): Promise<T> {
+async function withPrivateFileLock<T>(
+  path: string,
+  work: () => Promise<T>,
+  attempts = 30,
+): Promise<T> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await chmod(dirname(path), 0o700);
   const release = await lockfile.lock(path, {
     realpath: false,
-    retries: { retries: 30, minTimeout: 20, maxTimeout: 100 },
+    stale: 10_000,
+    retries: { retries: attempts, minTimeout: 20, maxTimeout: 100 },
   });
   try {
     const existing = await lstat(path).catch((error: NodeJS.ErrnoException) => {
@@ -262,19 +275,44 @@ export async function archivePrivateFiles(
   for (const [source, name] of files) await rename(source, join(destination, name));
 }
 
-async function privateFileStat(path: string) {
+async function privateFileStat(path: string, links = 1n) {
   if (!isAbsolute(path)) throw new Error('Private file path must be absolute');
   const value = await lstat(path, { bigint: true });
   const owner = process.getuid?.();
   if (
     !value.isFile() ||
     value.isSymbolicLink() ||
-    value.nlink !== 1n ||
+    value.nlink !== links ||
     (process.platform !== 'win32' &&
       (owner === undefined || value.uid !== BigInt(owner) || (value.mode & 0o077n) !== 0n))
   )
     throw new Error('Expected an existing private regular file');
   return value;
+}
+
+function privateFileKey(value: BigIntStats): string | undefined {
+  // Linux can expose mutable ctime as birthtime where the filesystem lacks creation times.
+  const birth =
+    (process.platform === 'darwin' || process.platform === 'win32') && value.birthtimeNs > 0n
+      ? `:${value.birthtimeNs}`
+      : '';
+  return value.ino === 0n ? undefined : `${value.dev}:${value.ino}${birth}`;
+}
+
+/** Recovery only: verify the two names of a file interrupted during no-replace publication. */
+export async function identifyPrivatePublicationPair(path: string, reservation: string) {
+  const value = await privateFileStat(path, 2n);
+  const reserved = await privateFileStat(reservation, 2n);
+  const fileKey = privateFileKey(value);
+  if (
+    path === reservation ||
+    (await realpath(path)) !== path ||
+    (await realpath(reservation)) !== reservation ||
+    !fileKey ||
+    privateFileKey(reserved) !== fileKey
+  )
+    throw new Error('Private publication does not match its reservation');
+  return { location: path, fileKey };
 }
 
 /** Existing ownership ledgers must never be implicitly created during recovery. */
@@ -300,14 +338,10 @@ export async function inspectPrivateFile(
       throw new Error('Private file identity changed after opening');
   }
   const location = await realpath(path);
-  // Linux can expose mutable ctime as birthtime where the filesystem lacks creation times.
-  const birth =
-    (process.platform === 'darwin' || process.platform === 'win32') && value.birthtimeNs > 0n
-      ? `:${value.birthtimeNs}`
-      : '';
+  const fileKey = privateFileKey(value);
   return {
     location,
-    ...(value.ino === 0n ? {} : { fileKey: `${value.dev}:${value.ino}${birth}` }),
+    ...(fileKey === undefined ? {} : { fileKey }),
     size: value.size,
     mtimeNs: value.mtimeNs,
     ctimeNs: value.ctimeNs,
@@ -321,6 +355,27 @@ export async function identifyPrivateFile(
 ): Promise<{ location: string; fileKey?: string }> {
   const { location, fileKey } = await inspectPrivateFile(path, opened);
   return { location, ...(fileKey === undefined ? {} : { fileKey }) };
+}
+
+/** Truncate an owned file without replacing its inode. */
+export async function truncateIdentifiedPrivateFile(
+  path: string,
+  expected: { readonly location: string; readonly fileKey?: string },
+): Promise<void> {
+  const file = await open(path, constants.O_RDWR | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const identity = await identifyPrivateFile(path, file);
+    if (
+      !identity.fileKey ||
+      identity.location !== expected.location ||
+      identity.fileKey !== expected.fileKey
+    )
+      throw new Error('Private file identity changed before truncation');
+    await file.truncate(0);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
 }
 
 /** Delete a private file; a missing file is already in the intended state. */

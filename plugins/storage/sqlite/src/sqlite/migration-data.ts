@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
-import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue, SQLOutputValue } from 'node:sqlite';
 import { setImmediate as yieldToRuntime } from 'node:timers/promises';
 import { TextDecoder } from 'node:util';
 import type { StorageMigrationFingerprint, StorageMigrationRow } from '@hh/storage/migration';
 
-type Schema = 'main' | 'migration_snapshot';
+type Schema = 'main' | 'migration_snapshot' | 'migration_target';
 
 interface Column {
   readonly name: string;
@@ -133,13 +133,12 @@ function writableColumns(table: Table): string[] {
   ].map(identifier);
 }
 
-function rowOrder(table: Table): string {
-  if (table.rowId) return identifier(table.rowId);
+function rowKeys(table: Table): string[] {
+  if (table.rowId) return [table.rowId];
   return table.columns
     .filter(({ pk }) => pk > 0)
     .sort((a, b) => a.pk - b.pk)
-    .map(({ name }) => identifier(name))
-    .join(',');
+    .map(({ name }) => name);
 }
 
 function readCell(row: Record<string, SQLOutputValue>, index: number): Cell {
@@ -152,33 +151,38 @@ function readCell(row: Record<string, SQLOutputValue>, index: number): Cell {
   throw new Error('storage_migration_unsupported_value');
 }
 
+function cellProjection(fields: readonly string[]): string {
+  return fields
+    .map((name, index) => {
+      const column = identifier(name);
+      // Node's ordinary TEXT result stops at NUL. SQLite can return the full bytes as a BLOB.
+      const kind = 'typeof(' + column + ')';
+      return (
+        kind +
+        ' AS kind_' +
+        index +
+        ', CASE ' +
+        kind +
+        " WHEN 'text' THEN CAST(" +
+        column +
+        ' AS BLOB) ELSE ' +
+        column +
+        ' END AS value_' +
+        index
+      );
+    })
+    .join(',');
+}
+
 function* rows(database: DatabaseSync, schema: Schema, table: Table): Iterable<readonly Cell[]> {
   const fields = [...(table.rowId ? [table.rowId] : []), ...table.columns.map(({ name }) => name)];
-  const columns = fields.map((name, index) => {
-    const column = identifier(name);
-    // Node's ordinary TEXT result stops at NUL. SQLite can return the full bytes as a BLOB.
-    const kind = 'typeof(' + column + ')';
-    return (
-      kind +
-      ' AS kind_' +
-      index +
-      ', CASE ' +
-      kind +
-      " WHEN 'text' THEN CAST(" +
-      column +
-      ' AS BLOB) ELSE ' +
-      column +
-      ' END AS value_' +
-      index
-    );
-  });
   const statement = database.prepare(
     'SELECT ' +
-      columns.join(',') +
+      cellProjection(fields) +
       ' FROM ' +
       qualified(schema, table.name) +
       ' ORDER BY ' +
-      rowOrder(table),
+      rowKeys(table).map(identifier).join(','),
   );
   statement.setReadBigInts(true);
   for (const row of statement.iterate()) yield fields.map((_, index) => readCell(row, index));
@@ -284,77 +288,98 @@ function restoreOrder(table: Table): number {
   return 0;
 }
 
-async function clearRows(database: DatabaseSync, table: Table): Promise<void> {
-  const target = qualified('main', table.name);
-  if (!table.rowId) {
+async function clearRows(database: DatabaseSync, schema: Schema, table: Table): Promise<void> {
+  const target = qualified(schema, table.name);
+  const keys = rowKeys(table).map(identifier);
+  if (!keys.length) {
     database.exec('DELETE FROM ' + target);
     return;
   }
-  const key = identifier(table.rowId);
+  const columns = keys.join(',');
+  const key = keys.length === 1 ? columns : `(${columns})`;
   const removeBatch = database.prepare(
-    `DELETE FROM ${target} WHERE ${key} IN (SELECT ${key} FROM ${target} ORDER BY ${key} LIMIT ${restoreBatchRows})`,
+    `DELETE FROM ${target} WHERE ${key} IN (SELECT ${columns} FROM ${target} ORDER BY ${columns} LIMIT ${restoreBatchRows})`,
   );
   while (Number(removeBatch.run().changes) === restoreBatchRows) await yieldToRuntime();
 }
 
-async function copyRows(database: DatabaseSync, table: Table): Promise<void> {
+async function copyRows(
+  database: DatabaseSync,
+  from: Schema,
+  to: Schema,
+  table: Table,
+  onRows: (rows: number) => void,
+): Promise<void> {
   const columns = writableColumns(table).join(',');
-  const source = qualified('migration_snapshot', table.name);
-  const insert = `INSERT INTO ${qualified('main', table.name)}(${columns}) SELECT ${columns} FROM ${source}`;
-  if (!table.rowId) {
-    database.exec(insert);
+  const source = qualified(from, table.name);
+  const insert = `INSERT INTO ${qualified(to, table.name)}(${columns}) SELECT ${columns} FROM ${source}`;
+  const fields = rowKeys(table);
+  if (!fields.length) {
+    onRows(Number(database.prepare(insert).run().changes));
     return;
   }
-  // Advance with exact 64-bit rowids and a bounded seek into the immutable source.
-  const key = identifier(table.rowId);
-  const firstBoundary = database.prepare(
-    `SELECT ${key} AS row_id FROM ${source} ORDER BY ${key} LIMIT 1 OFFSET ${restoreBatchRows - 1}`,
-  );
-  const nextBoundary = database.prepare(
-    `SELECT ${key} AS row_id FROM ${source} WHERE ${key} > ? ORDER BY ${key} LIMIT 1 OFFSET ${restoreBatchRows - 1}`,
-  );
-  firstBoundary.setReadBigInts(true);
-  nextBoundary.setReadBigInts(true);
-  let previous: bigint | undefined;
+  // Keyset boundaries work for rowid and composite primary keys without scanning through OFFSETs.
+  const order = fields.map(identifier).join(',');
+  const asKey = (list: string) => (fields.length === 1 ? list : `(${list})`);
+  const key = asKey(order);
+  const parameters = (cells: Cell[]) =>
+    asKey(cells.map(([kind]) => (kind === 'text' ? 'CAST(? AS TEXT)' : '?')).join(','));
+  const values = (cells: Cell[]): SQLInputValue[] => cells.map(([, value]) => value);
+  let previous: Cell[] | undefined;
   for (;;) {
-    const boundary = previous === undefined ? firstBoundary.get() : nextBoundary.get(previous);
-    const next = boundary?.row_id as bigint | undefined;
-    const conditions = [];
-    const bindings: bigint[] = [];
-    if (previous !== undefined) {
-      conditions.push(key + ' > ?');
-      bindings.push(previous);
-    }
-    if (next !== undefined) {
-      conditions.push(key + ' <= ?');
-      bindings.push(next);
-    }
-    const range = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
-    database.prepare(insert + range + ' ORDER BY ' + key).run(...bindings);
+    const after = previous ? ` WHERE ${key} > ${parameters(previous)}` : '';
+    const bindings = previous ? values(previous) : [];
+    const boundary = database.prepare(`SELECT ${cellProjection(fields)} FROM ${source}${after}
+      ORDER BY ${order} LIMIT 1 OFFSET ${restoreBatchRows - 1}`);
+    boundary.setReadBigInts(true);
+    const row = boundary.get(...bindings);
+    const next = row && fields.map((_, index) => readCell(row, index));
+    const through = next ? `${after ? ' AND' : ' WHERE'} ${key} <= ${parameters(next)}` : '';
+    const written = database
+      .prepare(insert + after + through + ' ORDER BY ' + order)
+      .run(...bindings, ...(next ? values(next) : []));
+    onRows(Number(written.changes));
     if (next === undefined) return;
     previous = next;
     await yieldToRuntime();
   }
 }
 
-/** Copy through the open target connection inside the caller's migration transaction. */
-export async function restoreSqliteMigrationData(database: DatabaseSync): Promise<void> {
-  const from = migrationTables(database, 'migration_snapshot');
-  const to = migrationTables(database, 'main');
+/** Copy SQLite rows inside the caller's migration transaction. */
+export async function copySqliteMigrationData(
+  database: DatabaseSync,
+  from: Schema,
+  to: Schema,
+  onRows: (rows: number) => void = () => {},
+): Promise<void> {
+  const source = migrationTables(database, from);
+  const target = migrationTables(database, to);
   if (
-    JSON.stringify(from) !== JSON.stringify(to) ||
-    JSON.stringify(migrationDefinition(database, 'migration_snapshot', from)) !==
-      JSON.stringify(migrationDefinition(database, 'main', to))
+    JSON.stringify(source) !== JSON.stringify(target) ||
+    JSON.stringify(migrationDefinition(database, from, source)) !==
+      JSON.stringify(migrationDefinition(database, to, target))
   )
     throw new Error('storage_migration_schema_mismatch');
   database.exec('PRAGMA defer_foreign_keys=ON');
-  for (const table of to) await clearRows(database, table);
-  for (const table of [...to].sort((a, b) => restoreOrder(a) - restoreOrder(b))) {
+  for (const table of target) await clearRows(database, to, table);
+  for (const table of target.sort((a, b) => restoreOrder(a) - restoreOrder(b))) {
     // These tables are populated by triggers or AUTOINCREMENT during the base-table copy.
     if (table.name === 'output_index' || table.name === 'sqlite_sequence')
-      await clearRows(database, table);
-    await copyRows(database, table);
+      await clearRows(database, to, table);
+    await copyRows(database, from, to, table, onRows);
   }
-  if (database.prepare('PRAGMA main.foreign_key_check').get())
+  if (database.prepare(`PRAGMA ${to}.foreign_key_check`).get())
     throw new Error('storage_migration_foreign_key_mismatch');
+}
+
+export function countSqliteMigrationRows(database: DatabaseSync): number {
+  let rowCount = 0;
+  for (const table of migrationTables(database, 'main')) {
+    const count = database
+      .prepare(`SELECT count(*) AS total FROM ${qualified('main', table.name)}`)
+      .get()?.total;
+    rowCount += Number(count);
+    if (!Number.isSafeInteger(rowCount)) throw new Error('storage_check_invalid_row_count');
+  }
+  return rowCount;
 }

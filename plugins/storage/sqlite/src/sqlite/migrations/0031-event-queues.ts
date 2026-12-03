@@ -23,5 +23,6 @@ const eventQueueIndexes = [
 export const eventQueuesMigration = {
   version: 31,
   name: 'event-queue-projections',
+  indexes: eventQueueIndexes,
   sql: eventQueueIndexes.map((index) => index.sql).join('\n'),
 } as const;

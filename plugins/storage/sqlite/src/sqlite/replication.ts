@@ -11,7 +11,7 @@ import type {
 } from '@hh/storage/replication';
 
 import { changedFtsRowIds } from './replication-fts.js';
-import { queuedTransaction } from './transaction.js';
+import { queuedTransaction, transaction } from './transaction.js';
 
 const prefix = 'hh_storage_replication_';
 const stateTable = prefix + 'state';
@@ -457,6 +457,18 @@ export function readSqliteReplicationState(
   )
     throw new Error('storage_replication_state_invalid');
   return { role: row.role, point, retainedAfter };
+}
+
+/** A physical copy is a new instance, with no inherited replication ownership or journal. */
+export function clearCopiedSqliteReplication(db: DatabaseSync): void {
+  transaction(db, () => {
+    const guards = db
+      .prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND name GLOB ?")
+      .all(prefix + 'guard_[0-9]*');
+    for (const { name } of guards) db.exec('DROP TRIGGER main.' + id(String(name)));
+    for (const table of [stateTable, frameTable, receiptTable, epochTable])
+      db.exec('DROP TABLE IF EXISTS main.' + id(table));
+  });
 }
 
 export class SqliteReplication {

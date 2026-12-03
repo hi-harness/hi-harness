@@ -81,10 +81,13 @@ const migrations = [
 ];
 const latestVersion = migrations.length;
 
-export function migrate(
+export async function migrate(
   database: DatabaseSync,
-  options?: Pick<SqliteStorageOptions, 'legacyScope' | 'legacyWorkspaceId'>,
-): Pick<SqliteStorageHandle, 'schemaVersion' | 'startup'> {
+  options?: Pick<
+    SqliteStorageOptions,
+    'legacyScope' | 'legacyWorkspaceId' | 'reportStartupMigration'
+  >,
+): Promise<Pick<SqliteStorageHandle, 'schemaVersion' | 'startup'>> {
   // Use one write transaction for inspection and migration to prevent concurrent initialization.
   database.exec('PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE;');
   try {
@@ -92,6 +95,27 @@ export function migrate(
     if (version < 0 || version > latestVersion) {
       throw new Error(`Unsupported SQLite schema version: ${version}`);
     }
+    const buildsIndexes = [conversationRowsMigration, eventQueuesMigration];
+    const existingIndex = database.prepare(
+      "SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?",
+    );
+    const requiredRepairs = buildsIndexes.flatMap((migration) =>
+      version >= migration.version
+        ? migration.indexes.filter(({ name }) => !existingIndex.get(name))
+        : [],
+    );
+    const hasSchema =
+      version > 0 || !!database.prepare('SELECT 1 FROM sqlite_schema LIMIT 1').get();
+    const report = hasSchema ? options?.reportStartupMigration : undefined;
+    if (report && version < latestVersion) await report({ phase: 'schema' });
+    const createIndexes = async (indexes: readonly { name: string; sql: string }[]) => {
+      const pending = indexes.filter(({ name }) => !existingIndex.get(name));
+      if (pending.length) await report?.({ phase: 'schema', completed: 0, total: pending.length });
+      for (const [index, definition] of pending.entries()) {
+        database.exec(definition.sql);
+        await report?.({ phase: 'schema', completed: index + 1, total: pending.length });
+      }
+    };
     // The unpublished Memory branch occupied v12–16 before the release migrations landed.
     if (
       version >= progressPublishedMigration.version &&
@@ -162,7 +186,8 @@ export function migrate(
         database.exec(`PRAGMA user_version = ${migration.version}`);
         continue;
       }
-      database.exec(migration.sql);
+      if ('indexes' in migration) await createIndexes(migration.indexes);
+      else database.exec(migration.sql);
       if ('apply' in migration) migration.apply(database, options);
       database
         .prepare('INSERT INTO schema_migrations(version, name, applied_at) VALUES (?, ?, ?)')
@@ -170,8 +195,7 @@ export function migrate(
       database.exec(`PRAGMA user_version = ${migration.version}`);
     }
     // Some installations recorded these schema versions before all indexes existed.
-    if (version >= conversationRowsMigration.version) database.exec(conversationRowsMigration.sql);
-    if (version >= eventQueuesMigration.version) database.exec(eventQueuesMigration.sql);
+    await createIndexes(requiredRepairs);
     database.exec('COMMIT');
     return {
       schemaVersion: latestVersion,

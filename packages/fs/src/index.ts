@@ -25,6 +25,7 @@ export {
   assertExistingPrivateFile,
   identifyPrivateFile,
   inspectPrivateFile,
+  truncateIdentifiedPrivateFile,
   preparePrivateFile,
   replacePrivateDirectory,
   writePrivateTextFile,

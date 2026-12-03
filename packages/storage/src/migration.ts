@@ -6,6 +6,18 @@ export interface StorageMigrationIdentity {
   readonly fileKey?: string;
 }
 
+export type StorageMigrationMethod = 'logical' | 'physical';
+
+export interface StorageMigrationProgress {
+  readonly completed: number;
+  readonly total?: number;
+}
+
+export interface StorageDirectMigrationOptions {
+  readonly method?: StorageMigrationMethod;
+  readonly onProgress?: (progress: StorageMigrationProgress) => void;
+}
+
 export interface StorageMigrationDataset {
   readonly id: string;
   readonly rowCount: number;
@@ -89,6 +101,16 @@ export function storageMigrationFingerprintMatches(
   second: StorageMigrationFingerprint,
 ): boolean {
   return first.schemaVersion === second.schemaVersion && first.sha256 === second.sha256;
+}
+
+/** Compare the contents of two out-of-service instances without creating a snapshot. */
+export async function verifyStorageMigration(
+  source: StorageMigrationBackend,
+  target: StorageMigrationBackend,
+): Promise<void> {
+  const [from, to] = await Promise.all([source.inspect(), target.inspect()]);
+  if (!storageMigrationFingerprintMatches(from, to))
+    throw new Error('storage_migration_target_mismatch');
 }
 
 /** Transfer a baseline while the caller keeps the destination out of service. */

@@ -47,10 +47,14 @@ const indexes = {
   records_chat_runs_conversation: `(tenant,account,agent,json_extract(value,'$'),id) WHERE collection='conversation-run-index'`,
 } as const;
 
+const indexDefinitions = Object.entries(indexes).map(([name, columns]) => ({
+  name,
+  sql: `CREATE INDEX IF NOT EXISTS ${name} ON records ${columns};`,
+}));
+
 export const conversationRowsMigration = {
   version: 27,
   name: 'conversation-rows',
-  sql: Object.entries(indexes)
-    .map(([name, columns]) => `CREATE INDEX IF NOT EXISTS ${name} ON records ${columns};`)
-    .join('\n'),
+  indexes: indexDefinitions,
+  sql: indexDefinitions.map(({ sql }) => sql).join('\n'),
 } as const;

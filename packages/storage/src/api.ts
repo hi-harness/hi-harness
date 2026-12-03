@@ -18,6 +18,7 @@ import type {
   TaskPatch,
   GoalProgress,
 } from '@hh/contracts';
+import type { StorageStartupMigrationProgress } from './backend.js';
 
 export interface SqliteStorageOptions {
   /** 可信启动配置提供的绝对目录，库文件固定为 db/pa.sqlite。 */
@@ -28,6 +29,7 @@ export interface SqliteStorageOptions {
   legacyWorkspaceId?: string;
   /** Runtime queue ownership: only one service process may dispatch from this database. */
   exclusive?: boolean;
+  reportStartupMigration?: (progress: StorageStartupMigrationProgress) => Promise<void>;
 }
 
 /** Goal 与事件共用同一数据库、生命周期和操作队列。 */

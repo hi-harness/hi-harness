@@ -1,6 +1,11 @@
 import type { DataScope, JsonValue } from '@hh/contracts';
 import type { StorageService } from './api.js';
-import type { StorageMigrationBackend, StorageMigrationIdentity } from './migration.js';
+import type {
+  StorageDirectMigrationOptions,
+  StorageMigrationBackend,
+  StorageMigrationIdentity,
+  StorageMigrationMethod,
+} from './migration.js';
 import type { StorageAuxiliaryDelivery } from './replication-coordinator.js';
 import type { StorageReplicationBackend } from './replication.js';
 
@@ -23,6 +28,12 @@ export interface StorageConfigSchema {
 
 export type StorageOpenMode = 'create-or-adopt' | 'reopen' | 'provision-managed';
 
+export interface StorageStartupMigrationProgress {
+  readonly phase: 'schema' | 'copy' | 'check' | 'verify';
+  readonly completed?: number;
+  readonly total?: number;
+}
+
 export interface StorageOpenContext {
   readonly dataRoot: string;
   readonly instanceId: string;
@@ -32,6 +43,7 @@ export interface StorageOpenContext {
   readonly exclusive?: boolean;
   readonly legacyScope?: DataScope;
   readonly legacyWorkspaceId?: string;
+  readonly reportStartupMigration?: (progress: StorageStartupMigrationProgress) => Promise<void>;
 }
 
 export interface StorageManagedProvisionContext extends StorageOpenContext {
@@ -73,11 +85,30 @@ export class MissingStorageDataError extends Error {
   }
 }
 
+export interface StorageCheckResult {
+  readonly schemaVersion: number;
+  readonly rowCount: number;
+  readonly mainBytes: number;
+  readonly walBytes: number;
+}
+
+export class StorageCheckError extends Error {
+  constructor(
+    code: string,
+    readonly metadata: Partial<StorageCheckResult>,
+    options?: ErrorOptions,
+  ) {
+    super(code, options);
+  }
+}
+
 export interface StorageBackend<Service extends StorageService = StorageService> {
   readonly storage: Service;
   readonly migration?: StorageMigrationBackend;
   readonly replication?: StorageReplicationBackend;
   readonly auxiliary?: StorageAuxiliaryDelivery;
+  /** Check an instance and return its local metadata, or throw on failure. */
+  check?(): Promise<StorageCheckResult>;
   close(): Promise<void>;
 }
 
@@ -98,6 +129,14 @@ export interface StorageFormatRegistration<Service extends StorageService = Stor
   provisionManaged?(
     config: StorageConnectionConfig,
     context: StorageManagedProvisionContext,
+  ): Promise<StorageBackend<Service>>;
+  canCopyManagedFrom?(source: StorageFormatKey, method: StorageMigrationMethod): boolean;
+  /** Directly provision the unpublished, operation-owned destination from a quiescent source. */
+  provisionManagedCopy?(
+    config: StorageConnectionConfig,
+    context: StorageManagedProvisionContext,
+    source: StorageMigrationBackend,
+    options?: StorageDirectMigrationOptions,
   ): Promise<StorageBackend<Service>>;
   create(
     config: StorageConnectionConfig,
@@ -137,6 +176,10 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
     (registration.identify !== undefined && typeof registration.identify !== 'function') ||
     (registration.provisionManaged !== undefined &&
       typeof registration.provisionManaged !== 'function') ||
+    (registration.canCopyManagedFrom !== undefined &&
+      typeof registration.canCopyManagedFrom !== 'function') ||
+    (registration.provisionManagedCopy !== undefined &&
+      typeof registration.provisionManagedCopy !== 'function') ||
     (registration.cleanup !== undefined &&
       (typeof registration.cleanup?.inspect !== 'function' ||
         typeof registration.cleanup?.remove !== 'function' ||

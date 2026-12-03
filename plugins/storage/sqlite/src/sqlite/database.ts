@@ -88,7 +88,7 @@ export async function openSqliteStorage(
       }
     }
     replication.assertOpen();
-    const result = migrate(database, typeof options === 'string' ? undefined : options);
+    const result = await migrate(database, typeof options === 'string' ? undefined : options);
     database.exec('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;');
     let closed = false;
     let tail: Promise<unknown> = Promise.resolve();

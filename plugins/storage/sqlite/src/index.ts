@@ -4,18 +4,27 @@ import { z } from 'zod';
 import type { StoragePluginDefinition } from '@hh/plugin-sdk';
 import {
   MissingStorageDataError,
+  storageFormatKey,
   type StorageFormatRegistration,
   type StorageOpenContext,
 } from '@hh/storage/backend';
 import { sqliteFileCleanup } from './cleanup.js';
 import {
   allocateManagedSqliteFile,
+  resetManagedSqliteFile,
   sqliteDatabaseFile,
   sqliteDefaultInstanceId,
 } from './managed.js';
 import { attachMemorySqlite } from './memory/index.js';
 import { attachPromptCaptureSqlite } from './prompts.js';
 import { openSqliteStorage } from './sqlite/database.js';
+import {
+  assertSqliteMigrationDestination,
+  assertSqliteMigrationSource,
+  checkSqliteStorage,
+  copySqliteToManagedFile,
+  sqliteStorageFormat,
+} from './sqlite/direct-migration.js';
 import { createSqliteMigration } from './sqlite/migration.js';
 import { attachModelUsageSqlite } from './usage.js';
 
@@ -24,8 +33,6 @@ export { attachMemorySqlite, attachModelUsageSqlite, attachPromptCaptureSqlite, 
 const connection = z.strictObject({
   databasePath: z.string().min(1).refine(isAbsolute, 'Database path must be absolute').optional(),
 });
-
-const sqliteFormat = { type: 'standard', format: 'sqlite', formatVersion: 1 } as const;
 
 function sqlitePath(
   databasePath: string | undefined,
@@ -40,7 +47,7 @@ function sqlitePath(
 }
 
 const sqlite: StorageFormatRegistration = {
-  ...sqliteFormat,
+  ...sqliteStorageFormat,
   formatComment: 'v1: A single SQLite database per storage instance',
   cleanup: sqliteFileCleanup,
   configSchema: {
@@ -79,6 +86,36 @@ const sqlite: StorageFormatRegistration = {
       throw error;
     }
   },
+  canCopyManagedFrom(source, method) {
+    return (
+      (method === 'logical' || method === 'physical') &&
+      storageFormatKey(source) === storageFormatKey(sqliteStorageFormat)
+    );
+  },
+  async provisionManagedCopy(config, context, source, options = {}) {
+    const method = options.method ?? 'logical';
+    if (method !== 'logical' && method !== 'physical')
+      throw new Error('storage_migration_unsupported_method');
+    assertSqliteMigrationSource(source);
+    const expectedIdentity = await allocateManagedSqliteFile(config, context);
+    await assertSqliteMigrationDestination(source, expectedIdentity);
+    await resetManagedSqliteFile(config, context, expectedIdentity);
+
+    if (method === 'logical') {
+      const schema = await openSqliteStorage(
+        {
+          dataRoot: context.dataRoot,
+          databasePath: expectedIdentity.location,
+          exclusive: true,
+        },
+        'provision-managed',
+        expectedIdentity,
+      );
+      await schema.close();
+    }
+    await copySqliteToManagedFile(source, expectedIdentity, options);
+    return sqlite.create(config, { ...context, mode: 'provision-managed', expectedIdentity });
+  },
   async identify(value, context) {
     const { databasePath } = connection.parse(value);
     const path = await prepareLocalDatabaseFile(sqlitePath(databasePath, context), {
@@ -108,12 +145,13 @@ const sqlite: StorageFormatRegistration = {
         prompts: attachPromptCaptureSqlite(storage),
         memory: await attachMemorySqlite(storage),
       };
-      const migration = await createSqliteMigration(storage, sqliteFormat);
+      const migration = await createSqliteMigration(storage, sqliteStorageFormat);
       const { runSqlite, runSqliteControl, replication, ...service } = storage;
       return {
         storage: { ...service, intelligence },
         migration,
         replication,
+        check: () => checkSqliteStorage(storage, migration),
         close: storage.close,
       };
     } catch (error) {
