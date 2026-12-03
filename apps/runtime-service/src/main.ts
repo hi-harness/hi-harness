@@ -186,7 +186,11 @@ async function main(
       log.warn('runtime.codex_bundle_unavailable'),
     );
     const installations = createHarnessInstallations(directory, resources, launch?.codexLogin);
-    harnesses = createManagedHarnesses(directory, resources, installations);
+    harnesses = createManagedHarnesses(
+      directory,
+      launch?.resources ?? env['HH_DEV_HARNESS_RESOURCES'] ?? resources,
+      installations,
+    );
     monitoring = supervised ? startRuntimeMonitoring() : undefined;
     service = await startRuntimeService(config, {
       ...(file.startup?.backgroundSubagentRecovery && { backgroundSubagentRecovery: true }),

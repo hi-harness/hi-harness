@@ -24,7 +24,10 @@ let initialBuild = true;
 let closeConfigWatch = () => {};
 let closeSourceWatch = () => {};
 const selection = join(root, distribution.directory, 'harness.build.json');
+const buildPlugins = join(root, 'apps/runtime-service/scripts/build-plugins.mjs');
+const resources = join(root, distribution.directory, 'dist');
 const fixedFiles = [
+  buildPlugins,
   selection,
   join(root, 'scripts/build/harness-adapter.mjs'),
   join(desktopConfigRoot, 'desktop-release.json'),
@@ -66,6 +69,14 @@ const loop = createRestartLoop({
     )
       return false;
     if (!(await buildRuntime(distribution.directory))) return false;
+    if (
+      !(await runCommand(process.execPath, [
+        buildPlugins,
+        join(resources, 'harness-plugins'),
+        '--entries-only',
+      ]))
+    )
+      return false;
     initialBuild = false;
     return true;
   },
@@ -75,7 +86,12 @@ const loop = createRestartLoop({
     return startProcess(
       process.execPath,
       ['--enable-source-maps', join(distribution.directory, 'dist/runtime.js')],
-      process.platform === 'win32' ? { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] } : {},
+      {
+        env: { ...process.env, HH_DEV_HARNESS_RESOURCES: resources },
+        ...(process.platform === 'win32'
+          ? { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] }
+          : {}),
+      },
     );
   },
 });
