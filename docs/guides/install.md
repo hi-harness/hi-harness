@@ -23,3 +23,11 @@ In settings, [choose a runtime and model](runtime-model.md). Send a simple quest
 ## Update an installation
 
 Verify the replacement DMG against the checksum supplied for that release. For example, run `shasum -a 256` followed by the path to the DMG. Quit the running app, replace it in Applications, then reopen it. The default public build uses manual updates and retains the user data directory.
+
+## Manage local storage instances
+
+Open **Settings → Storage Space** in the desktop app that runs your local Runtime. Under **Storage instances**, create an instance with an available storage format, then start migration to that instance. The instance row shows its migration and catch-up status.
+
+Once the instance offers **Set as primary**, review the confirmation and choose **Restart and switch**. The Runtime verifies the switch during startup. Check the **Primary** label in **Storage instances** after the Runtime comes back online to see which instance is active.
+
+An offline SQLite follower can take a fresh copy after a primary switch if its file identity and last applied change match the recorded replication history. When the Runtime offers **Retire** for a follower it cannot safely recover, retiring the instance removes it from replication and preserves its files for inspection.

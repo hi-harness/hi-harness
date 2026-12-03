@@ -184,6 +184,28 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                     else error = "identity_changed";
                 } catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or HttpRequestException) { error = "runtime_unavailable"; }
                 break;
+            case "storageInstances":
+                if (runtime?.OwnsLocalRuntime != true || value == null) { error = "storage_not_managed"; break; }
+                try {
+                    using var storageInput = JsonDocument.Parse(value);
+                    var identity = ReadString(storageInput.RootElement, "identity");
+                    await CheckIdentity(identity, Current);
+                    if (!storageInput.RootElement.TryGetProperty("command", out var command) ||
+                        command.ValueKind != JsonValueKind.Object) throw new JsonException();
+                    var storageResult = await runtime.Request("/hh-host-storage/instances", identity, command, default);
+                    await CheckIdentity(identity, Current);
+                    if (storageResult.TryGetProperty("restartRequired", out var restart) &&
+                        restart.ValueKind == JsonValueKind.True)
+                        await runtime.ApplyStoragePrimary();
+                    result = storageResult.GetRawText();
+                }
+                catch (OperationCanceledException) { error = "identity_changed"; }
+                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Conflict) { error = "conflict"; }
+                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.BadRequest) { error = "invalid_request"; }
+                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound) { error = "storage_not_managed"; }
+                catch (JsonException) { error = "invalid_request"; }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or HttpRequestException) { error = "runtime_unavailable"; }
+                break;
             case "windowsFile" when runtime != null && value != null:
                 try { await WindowsChatFiles.Act(runtime, value, () => generation == documentGeneration && owner.IsLoaded); }
                 catch (Exception ex) { Console.Error.WriteLine("windows_file: " + ex.GetType().Name); error = "file_unavailable"; }

@@ -5,6 +5,7 @@ import { LoadingLabel } from '../../../ui/loading.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { SettingsFormDialog } from '../settings-form-dialog.js';
+import { StorageInstancesPanel } from './storage-instances.js';
 import './storage-space.css';
 
 const categories = [
@@ -71,6 +72,7 @@ export function useStorageSpace(active: boolean) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [previewValid, setPreviewValid] = useState(false);
+  const [refreshRevision, setRefreshRevision] = useState(0);
   const running = useRef(false);
 
   const update = useCallback(async (cleanup?: { kind: CleanupKind; id: string }) => {
@@ -111,7 +113,11 @@ export function useStorageSpace(active: boolean) {
   }, [active, snapshot, update]);
 
   return {
-    refresh: () => void update(),
+    refresh: () => {
+      setRefreshRevision((revision) => revision + 1);
+      void update();
+    },
+    refreshRevision,
     clean: (kind: CleanupKind) => {
       if (snapshot && previewValid) void update({ kind, id: snapshot.id });
     },
@@ -213,6 +219,7 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
         )}
         {storage.notice && <FeedbackToast>{storage.notice}</FeedbackToast>}
         {storage.error && <FeedbackToast tone="danger">{storage.error}</FeedbackToast>}
+        <StorageInstancesPanel refreshRevision={storage.refreshRevision} />
       </div>
       {confirm && snapshot?.id === confirm.snapshotId && storage.previewValid && (
         <SettingsFormDialog

@@ -29,6 +29,7 @@ private final class DesktopTitlebarDragView: NSView {
     var ownsManagementTarget: ((CollectorConfig) -> Bool)?
     var onSettings: (() -> Void)?
     var storageDirectory: URL?
+    var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private var storageBusy = false
     private var storagePreview: (id: String, revision: String, logs: [DesktopStorageFile], packages: [DesktopStorageFile])?
     var onCodexAccountChange: ((String, String?, Bool, @escaping () -> Bool) async throws -> Void)?
@@ -1102,6 +1103,18 @@ private final class DesktopTitlebarDragView: NSView {
             return try updates.status()
         case "storageSpace", "cleanStorageSpace":
             return try await storageSpace(method, input)
+        case "storageInstances":
+            guard let onStorageInstances, ownsManagementTarget?(config) == true else {
+                throw BridgeError(code: "storage_not_managed")
+            }
+            let revision = identity.revision
+            guard try identity.current() != nil, input["identity"] as? String == revision else {
+                throw BridgeError(code: "identity_changed")
+            }
+            guard let command = input["command"] as? [String: Any] else {
+                throw BridgeError(code: "invalid_request")
+            }
+            return try await onStorageInstances(command, { [weak self] in self?.identity.revision == revision })
         case "installedStatus":
             var status: [String: Any] = ["warnings": startupWarnings, "settingsAvailable": onSettings != nil]
             status["codexWarning"] = codexWarning?.localizedDescription

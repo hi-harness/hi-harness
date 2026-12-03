@@ -632,6 +632,9 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         window.onDiagnosticSessionChanged = { [runtime] credential in runtime.updateDiagnosticSession(url: config.url, credential: credential) }
         window.onSettings = { [weak self] in Task { await self?.openSettings() } }
         window.storageDirectory = runtime.directory
+        window.onStorageInstances = { [runtime] command, current in
+            try await runtime.storageInstances(command, stillCurrent: current)
+        }
         window.codexIsolation = resolvedSettings.isolatedCodexHome
         window.onApplyEmbeddingSettings = { [weak self] in
             guard let self, !self.switchingIsolation, !self.quitting else { throw BridgeError(code: "conflict") }

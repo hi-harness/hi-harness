@@ -123,6 +123,43 @@
   justify-content: flex-end;
   gap: 8px;
 }
+.storage-instance-section {
+  margin-top: 16px;
+}
+.storage-instance-section h3,
+.storage-instance-section p {
+  margin: 0;
+}
+.storage-instance-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  border-top: var(--hh-divider-width) solid var(--settings-divider);
+  padding-block: 12px;
+}
+.storage-instance-summary {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.storage-instance-row p,
+.storage-instance-row > span {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.storage-instance-form {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+}
+.storage-instance-field {
+  display: grid;
+  gap: 6px;
+}
 @media (max-width: 520px) {
   .storage-usage {
     grid-template-columns: 1fr;

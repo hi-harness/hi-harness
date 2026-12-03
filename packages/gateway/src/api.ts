@@ -51,6 +51,8 @@ export interface GatewayDependencies {
   ): void;
   /** Release feature routes mounted inside this Nest application, using the same identity. */
   services?: Omit<import('./ports.js').GatewayServices, 'token' | 'context' | 'authenticate'>;
+  /** Separate capability supplied by the supervised desktop host. */
+  hostStorage?: import('./host-storage.js').HostStorageControl;
 }
 
 /** Login providers are composed by the application; Gateway does not own provider protocols. */

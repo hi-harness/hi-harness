@@ -2491,6 +2491,14 @@ async function startWithProvider(
       };
     gateway = await startGateway(config.gateway, {
       conversations,
+      ...(dependencies.storageControlToken
+        ? {
+            hostStorage: {
+              token: dependencies.storageControlToken,
+              controller: { execute: (command) => storageManager.executeStorageCommand(command) },
+            },
+          }
+        : {}),
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
       // A registered read hook can change what the companion may display without a conversation change.
       ...(!registrations.some(

@@ -21,6 +21,7 @@ private struct CodexRestoreResponse: Decodable { let codexRestore: CodexRestoreR
 struct RuntimeReady: Decodable {
     let nonce: String; let config: CollectorConfig; let warnings: [String]?
     let canApplyCodex: Bool?; let workerPid: Int?
+    let storageControlToken: String?
 }
 struct RuntimeCodexStatus: Decodable {
     let runningPath: String
@@ -62,6 +63,7 @@ enum InstalledError: LocalizedError {
     private var launchNonce: String?
     private var stopping = false
     private var ready = false
+    private let storageTransport = LocalTransport()
     let usesManagedCodex: Bool
 
     init(resources: URL, directory: URL, usesManagedCodex: Bool = Bundle.main.object(forInfoDictionaryKey: "HHManagedCodex") as? Bool == true) {
@@ -86,6 +88,38 @@ enum InstalledError: LocalizedError {
         guard let current = runningRuntime()?.config, current.url == config.url, current.token == config.token,
               let host = URL(string: current.url)?.host, ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host) else { return false }
         return true
+    }
+    func storageInstances(_ command: [String: Any], stillCurrent: @escaping () -> Bool) async throws -> [String: Any] {
+        guard let running = runningRuntime(), let token = running.storageControlToken,
+              token.range(of: #"^[a-f0-9]{64}$"#, options: .regularExpression) != nil,
+              let base = URL(string: running.config.url), base.host == "127.0.0.1", base.scheme == "http",
+              base.user == nil, base.password == nil, base.port != nil,
+              let url = URL(string: "/_hh/runtime/storage-instances", relativeTo: base)?.absoluteURL else {
+            throw BridgeError(code: "storage_not_managed")
+        }
+        guard stillCurrent() else { throw BridgeError(code: "identity_changed") }
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.httpMethod = "POST"
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONSerialization.data(withJSONObject: command)
+        let (body, response) = try await storageTransport.session.data(for: request)
+        guard stillCurrent() else { throw BridgeError(code: "identity_changed") }
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200:
+            guard let result = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
+                throw BridgeError(code: "invalid_response")
+            }
+            if result["restartRequired"] as? Bool == true {
+                try await writeCommand(Data("{\"kind\":\"apply_storage_primary\"}\n".utf8))
+            }
+            return result
+        case 400: throw BridgeError(code: "invalid_request")
+        case 403: throw BridgeError(code: "forbidden")
+        case 404: throw BridgeError(code: "storage_not_managed")
+        case 409: throw BridgeError(code: "conflict")
+        default: throw BridgeError(code: "runtime_unavailable")
+        }
     }
     private func codexRequest(_ action: String = "", post: Bool = false) async throws -> Data {
         guard let config = runningRuntime()?.config else { throw HarnessSetupError(code: "runtime_unavailable") }

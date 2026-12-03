@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
-export async function waitForReady(data, nonce, child, expectedPid) {
+export async function waitForReady(data, nonce, child, expectedPid, includeStorageControl = false) {
   const deadline = Date.now() + 90_000;
   while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
     const contents = await readFile(join(data, 'desktop-ready.json'), 'utf8').catch((error) => {
@@ -30,7 +30,13 @@ export async function waitForReady(data, nonce, child, expectedPid) {
       });
       await response.body?.cancel();
       if (!response.ok) throw new Error('runtime_authentication_failed');
-      return ready.config;
+      if (!includeStorageControl) return ready.config;
+      return {
+        connection: ready.config,
+        storageControlToken: /^[a-f0-9]{64}$/.test(ready.storageControlToken ?? '')
+          ? ready.storageControlToken
+          : undefined,
+      };
     }
     await delay(150);
   }

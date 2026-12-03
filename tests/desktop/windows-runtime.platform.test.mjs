@@ -12,6 +12,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
+import { accountPipe } from '../../apps/desktop/native-windows/account-pipe.mjs';
 
 test('the native development service keeps its scope when its port changes', () => {
   const service = (port, file, token) =>
@@ -21,6 +22,61 @@ test('the native development service keeps its scope when its port changes', () 
   assert.equal(service(5678, 'workspace', 'first-key'), first);
   assert.notEqual(service(4317, 'other-workspace', 'first-key'), first);
   assert.notEqual(service(4317, 'workspace', 'second-key'), first);
+});
+
+test('the Windows storage pipe requires the owning host and current desktop identity', async (t) => {
+  const hostKey = randomBytes(32).toString('hex');
+  const storageGrant = randomBytes(32).toString('hex');
+  const selected = JSON.stringify({
+    token: randomBytes(32).toString('base64url'),
+    agentId: 'default',
+    local: false,
+  });
+  const headers = {
+    host: 'hh-desktop.invalid',
+    cookie: 'hh_desktop_session=' + Buffer.from(selected).toString('base64url'),
+    'x-hh-host': hostKey,
+    'x-hh-identity': createHash('sha256').update(selected).digest('hex'),
+  };
+  const runtimeCalls = [];
+  const gateway = createServer((request, response) => {
+    runtimeCalls.push(request.url);
+    const allowed =
+      request.headers.authorization === 'Bearer ' + storageGrant && !request.headers.origin;
+    response.writeHead(allowed ? 200 : 404, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ snapshot: { primaryStorageId: 'legacy' } }));
+  }).listen(0, '127.0.0.1');
+  await once(gateway, 'listening');
+  t.after(() => new Promise((resolve) => gateway.close(resolve)));
+  const connection = { url: 'http://127.0.0.1:' + gateway.address().port, token: 'device' };
+  for (const owned of [true, false]) {
+    const pipe = accountPipe(connection, 'workspace', hostKey, {
+      requiresLogin: true,
+      ownsManagementTarget: owned,
+      storageControlToken: storageGrant,
+    });
+    pipe.httpServer.listen(0, '127.0.0.1');
+    await once(pipe.httpServer, 'listening');
+    t.after(() => pipe.close());
+    const url = 'http://127.0.0.1:' + pipe.httpServer.address().port + '/hh-host-storage/instances';
+    const send = (overrides = {}) =>
+      new Promise((resolve, reject) => {
+        const call = request(
+          url,
+          { method: 'POST', headers: { ...headers, ...overrides } },
+          (response) => {
+            response.resume();
+            response.on('end', () => resolve(response.statusCode));
+          },
+        );
+        call.on('error', reject);
+        call.end('{"action":"list"}');
+      });
+    assert.equal(await send({ 'x-hh-host': 'wrong-key' }), 403);
+    assert.equal(await send({ 'x-hh-identity': 'old-identity' }), owned ? 409 : 404);
+    assert.equal(await send(), owned ? 200 : 404);
+  }
+  assert.deepEqual(runtimeCalls, ['/_hh/runtime/storage-instances']);
 });
 
 const gate = resolve('apps/desktop/dev/windows-worker-gate.mjs');
@@ -137,6 +193,7 @@ test(
     commands.on('line', (line) => {
       if (JSON.parse(line).kind === 'apply_codex_account') process.exit(76);
       if (JSON.parse(line).kind === 'apply_embedding_settings') process.exit(77);
+      if (JSON.parse(line).kind === 'apply_storage_primary') process.exit(78);
     });
     commands.once('close', () => server.close());
   `,
@@ -208,6 +265,8 @@ test(
     assert.equal(resumed.body.serviceId, localSession.body.serviceId);
     child.stdin.write('{"kind":"apply_embedding_settings"}\n');
     assert.equal((await lines.next()).value, 'embedding-ready ' + first.slice(6));
+    child.stdin.write('{"kind":"apply_storage_primary"}\n');
+    assert.equal((await lines.next()).value, 'storage-ready ' + first.slice(6));
     child.stdin.end();
     assert.deepEqual(await closed, [0, null]);
   },

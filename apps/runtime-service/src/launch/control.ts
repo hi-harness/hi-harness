@@ -7,6 +7,7 @@ export interface RuntimeLaunchInput {
   resources: string;
   env: Record<string, string>;
   memoryEnvironment: Record<string, string>;
+  storageControlToken?: string;
   codexLogin?: {
     isolatedCodexHome?: boolean | undefined;
     reuseLocalCodexLogin?: boolean | undefined;
@@ -18,10 +19,12 @@ export interface RuntimeReady {
   url: string;
   dataRoot: string;
   canRestart: boolean;
+  storageControlAvailable?: true;
 }
 
 export const databaseBusyExitCode = 75;
 export const configurationRestartExitCode = 76;
 export const embeddingRestartExitCode = 77;
+export const storageRestartExitCode = 78;
 
 export { installedPlugins } from '../installed-plugins.js';

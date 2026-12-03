@@ -16,6 +16,7 @@ import {
   configurationRestartExitCode,
   embeddingRestartExitCode,
   databaseBusyExitCode,
+  storageRestartExitCode,
   type RuntimeLaunchInput,
   type RuntimeReady,
 } from './launch/control.js';
@@ -153,6 +154,10 @@ async function main(
       env,
       { memoryEnvironment },
     );
+    const storageControlToken =
+      !config.gateway.publicUrl && config.gateway.host === '127.0.0.1'
+        ? launch?.storageControlToken
+        : undefined;
     // The installed host hands its per-device credential to this privately launched worker.
     // Standalone deployments require explicit grants on provisioned account tokens.
     const device = config.accounts.length === 1 ? config.accounts[0] : undefined;
@@ -194,6 +199,7 @@ async function main(
       harnessInstallations: installations,
       connectManagedHarness: harnesses.connect,
       ...dependencies,
+      ...(storageControlToken ? { storageControlToken } : {}),
       ...(monitoring ? { monitoring } : {}),
       ...(launch?.diagnostics
         ? { diagnostics: { ...dependencies.diagnostics, ...launch.diagnostics } }
@@ -218,6 +224,7 @@ async function main(
         url: service.url,
         dataRoot: config.storage.dataRoot,
         canRestart: Boolean(service.tryPauseForRestart),
+        ...(storageControlToken ? { storageControlAvailable: true } : {}),
       };
       process.on('message', (message: unknown) => {
         if (stopping || !message || typeof message !== 'object' || !('type' in message)) return;
@@ -225,6 +232,12 @@ async function main(
           void embedding
             ?.startInitialDownload()
             .catch(() => log.warn('runtime.embedding_download_failed'));
+          return;
+        }
+        if (message.type === 'hh.applyStoragePrimary' && storageControlToken) {
+          void restartWhenIdle(storageRestartExitCode).catch(() =>
+            log.warn('runtime.storage_restart_failed'),
+          );
           return;
         }
         if (message.type === 'hh.restart' || message.type === 'hh.applyEmbedding') {

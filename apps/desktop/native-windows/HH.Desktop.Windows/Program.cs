@@ -253,6 +253,7 @@ internal sealed class DesktopWindow : Window
             runtime.ScopeChanged += Codex.Reset;
             runtime.CodexReady += NotifyCodexReady;
             runtime.EmbeddingReady += NotifyEmbeddingReady;
+            runtime.StoragePrimaryReady += NotifyStoragePrimaryReady;
         } else if (runtime == null) {
             devHttp = new(new SocketsHttpHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false });
             if (devTools is [var node, var hostEntry])
@@ -648,6 +649,11 @@ internal sealed class DesktopWindow : Window
         if (!closed) PetCore?.PostWebMessageAsJson("{\"embeddingReady\":true}");
     }
 
+    private void NotifyStoragePrimaryReady()
+    {
+        if (!closed) PetCore?.PostWebMessageAsJson("{\"storagePrimaryReady\":true}");
+    }
+
     private void NotifyCodexReady()
     {
         if (!closed) PetCore?.PostWebMessageAsJson("{\"codexReady\":true}");
@@ -702,7 +708,11 @@ internal sealed class DesktopWindow : Window
         pet?.Close();
         Pets?.Dispose();
         if (runtime != null && Codex != null) runtime.ScopeChanged -= Codex.Reset;
-        if (runtime != null) { runtime.CodexReady -= NotifyCodexReady; runtime.EmbeddingReady -= NotifyEmbeddingReady; }
+        if (runtime != null) {
+            runtime.CodexReady -= NotifyCodexReady;
+            runtime.EmbeddingReady -= NotifyEmbeddingReady;
+            runtime.StoragePrimaryReady -= NotifyStoragePrimaryReady;
+        }
         Codex?.Dispose();
         devHttp?.Dispose();
         DisposeWebView();

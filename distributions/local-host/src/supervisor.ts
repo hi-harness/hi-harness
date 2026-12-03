@@ -11,6 +11,7 @@ import {
   databaseBusyExitCode,
   configurationRestartExitCode,
   embeddingRestartExitCode,
+  storageRestartExitCode,
   type RuntimeReady,
 } from '@hh/runtime-service/launch-control';
 import { breadcrumbBatchSchema } from './breadcrumbs.js';
@@ -128,6 +129,8 @@ export async function superviseRuntime(options: {
         target.send({ type: 'hh.restart' }, () => {});
       } else if (value?.kind === 'apply_embedding_settings' && target?.connected) {
         target.send({ type: 'hh.applyEmbedding' }, () => {});
+      } else if (value?.kind === 'apply_storage_primary' && !setup && target?.connected) {
+        target.send({ type: 'hh.applyStoragePrimary' }, () => {});
       } else if (breadcrumbBatchSchema.safeParse(value).success) {
         report(value);
       } else if (
@@ -259,7 +262,10 @@ export async function superviseRuntime(options: {
         await Promise.race([once(child.stderr, 'end'), delay(100)]);
       if (pendingLine) remember(pendingLine);
       const restarting =
-        !setup && (code === configurationRestartExitCode || code === embeddingRestartExitCode);
+        !setup &&
+        (code === configurationRestartExitCode ||
+          code === embeddingRestartExitCode ||
+          code === storageRestartExitCode);
       report(
         {
           kind: 'runtime_stopped',
@@ -297,7 +303,9 @@ export async function superviseRuntime(options: {
         log.info(
           code === configurationRestartExitCode
             ? 'runtime.restarting_for_codex_update'
-            : 'runtime.restarting_for_local_embedding',
+            : code === embeddingRestartExitCode
+              ? 'runtime.restarting_for_local_embedding'
+              : 'runtime.restarting_for_storage_primary',
         );
         continue;
       }

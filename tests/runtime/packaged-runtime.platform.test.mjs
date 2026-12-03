@@ -85,12 +85,29 @@ async function launchAndClose(t, installed, mode, closeLogPipe = false, architec
     });
     assert.equal(response.status, 200);
     assert.ok((await response.json()).items.length >= 1);
+    const requestStorage = (token) =>
+      fetch(ready.config.url + '/_hh/runtime/storage-instances', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'list' }),
+      });
+    const withoutHostGrant = await requestStorage(ready.config.token);
+    assert.equal(withoutHostGrant.status, 404);
+    await withoutHostGrant.body?.cancel();
     if (mode === 'serve') {
+      assert.match(ready.storageControlToken, /^[a-f0-9]{64}$/);
+      assert.equal(ready.config.storageControlToken, undefined);
+      const storage = await requestStorage(ready.storageControlToken);
+      assert.equal(storage.status, 200);
+      const { snapshot } = await storage.json();
+      assert.ok(snapshot.instances.some(({ id }) => id === snapshot.primaryStorageId));
       const embedding = await fetch(ready.config.url + '/v1/memory-store/embedding/settings', {
         headers: { authorization: 'Bearer ' + ready.config.token },
       });
       assert.equal(embedding.status, 200);
       assert.equal((await embedding.json()).selected, 'disabled');
+    } else {
+      assert.equal(ready.storageControlToken, undefined);
     }
     if (closeLogPipe) child.stderr.destroy();
     child.stdin.end();

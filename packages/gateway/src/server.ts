@@ -29,6 +29,7 @@ import { GATEWAY, type GatewayContext, type GatewayRequest } from './nest-contex
 import { createSyncHandler } from './sync.js';
 import { createApplicationHandler } from './routes.js';
 import type { GatewayServices } from './ports.js';
+import { createHostStorageHandler, hostStoragePath } from './host-storage.js';
 
 export async function startGateway(
   options: GatewayOptions,
@@ -43,6 +44,10 @@ export async function startGateway(
   if (publicServices) delete publicServices.authenticateNative;
   const featureHandler =
     options.publicUrl && publicServices ? createApplicationHandler(publicServices) : nativeHandler;
+  const hostStorage =
+    !options.publicUrl && options.host === '127.0.0.1' && dependencies?.hostStorage
+      ? createHostStorageHandler(dependencies.hostStorage)
+      : undefined;
   validateGatewayAddress(options);
   if (options.publicUrl && !dependencies?.authenticate && !services?.authenticate)
     throw new Error('Public Gateway requires service authentication');
@@ -134,6 +139,20 @@ export async function startGateway(
     response.setHeader('X-Request-Id', request.requestId);
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
+    if (request.url?.split('?', 1)[0] === hostStoragePath) {
+      if (!hostStorage || !localOrigin || !hostAllowed(request) || context.draining) {
+        respond(response, 404, { error: 'not_found' });
+        return;
+      }
+      request.routeTemplate = hostStoragePath;
+      const pending = hostStorage(request, response).catch(() => {
+        if (!response.headersSent && !response.destroyed)
+          respond(response, 503, { error: 'unavailable' });
+      });
+      context.active.add(pending);
+      void pending.finally(() => context.active.delete(pending));
+      return;
+    }
     if (!hostAllowed(request)) {
       respond(response, 400, { error: 'invalid_host' });
       return;

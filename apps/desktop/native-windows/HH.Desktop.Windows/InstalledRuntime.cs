@@ -38,6 +38,7 @@ internal sealed partial class InstalledRuntime : IDisposable
     internal Task Exit => service!.WaitForExitAsync();
     internal event Action? CodexReady;
     internal event Action? EmbeddingReady;
+    internal event Action? StoragePrimaryReady;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
@@ -206,6 +207,7 @@ internal sealed partial class InstalledRuntime : IDisposable
 
     internal Task ApplyCodex() => SendWorkerCommand("{\"kind\":\"apply_codex_account\"}");
     internal Task ApplyEmbedding() => !OwnsLocalRuntime ? Task.FromException(new InvalidOperationException("unavailable")) : SendWorkerCommand("{\"kind\":\"apply_embedding_settings\"}");
+    internal Task ApplyStoragePrimary() => !OwnsLocalRuntime ? Task.FromException(new InvalidOperationException("unavailable")) : SendWorkerCommand("{\"kind\":\"apply_storage_primary\"}");
     private Task SendWorkerCommand(string command)
     {
         lock (inputLock) {
@@ -225,6 +227,7 @@ internal sealed partial class InstalledRuntime : IDisposable
             while (await service!.StandardOutput.ReadLineAsync() is { } line)
             {
                 if (line == "embedding-ready " + serviceId) { EmbeddingReady?.Invoke(); continue; }
+                if (line == "storage-ready " + serviceId) { StoragePrimaryReady?.Invoke(); continue; }
                 if (line != "codex-ready " + serviceId) continue;
                 Log.Event("runtime.codex_ready");
                 CodexReady?.Invoke();
