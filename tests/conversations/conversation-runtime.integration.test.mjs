@@ -3,8 +3,13 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import {
+  attachModelUsageSqlite,
+  openSqliteStorage,
+} from '../../plugins/storage/sqlite/dist/index.js';
 import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
+import { createModelUsageService } from '../../packages/model-usage/dist/index.js';
+import { createChatStore } from '../../packages/storage/dist/chat-storage.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
 import { ChannelError } from '../../packages/contracts/dist/index.js';
@@ -36,6 +41,7 @@ function fakeRuntimes({
   wakeFailure = false,
   shutdown,
   persisted,
+  usage,
 } = {}) {
   const approval = Promise.withResolvers();
   const calls = [];
@@ -102,6 +108,7 @@ function fakeRuntimes({
       yield event({ type: 'tool_completed', callId: 'tool', name: 'goals_list', failed: false });
       yield event({ type: 'text', text: 'checking', mode: 'replace', itemId: 'progress' });
       yield event({ type: 'text', text: 'answer', mode: 'replace', itemId: 'answer' });
+      if (usage) yield event({ type: 'token_usage', usage });
       yield event({
         type: 'terminal',
         state:
@@ -143,6 +150,89 @@ function fakeRuntimes({
   };
   return runtimes;
 }
+
+test('Run usage retries across Runtime restarts and acknowledges only confirmed accounting', async (t) => {
+  const dataRoot = await directory(t);
+  const usage = {
+    inputTokens: 12,
+    outputTokens: 0,
+    cachedInputTokens: 0,
+    reasoningOutputTokens: 0,
+    totalTokens: 12,
+  };
+  let storage;
+  let bundle;
+  let usageService;
+  let mode = 'unavailable';
+  let attempts = 0;
+  async function reopen() {
+    await bundle?.close();
+    await storage?.close();
+    storage = await openSqliteStorage({ dataRoot });
+    const sqlite = attachModelUsageSqlite(storage);
+    usageService = createModelUsageService({
+      store: {
+        ...sqlite,
+        async upsert(context, observation) {
+          attempts++;
+          if (mode === 'unavailable') throw Error('Usage storage unavailable');
+          await sqlite.upsert(context, observation);
+          if (mode === 'lost-acknowledgement') throw Error('Usage write confirmation lost');
+        },
+      },
+      onError() {},
+    });
+    bundle = createRuntimeConversationService({
+      storage,
+      runtimes: fakeRuntimes({ usage }),
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+      modelUsage: usageService,
+    });
+  }
+  t.after(async () => {
+    await bundle?.close();
+    await storage?.close();
+  });
+  await reopen();
+  const main = await bundle.conversations.main(owner);
+  await bundle.conversations.send(owner, {
+    conversationId: main.conversationId,
+    clientMessageId: 'durable-usage',
+    text: 'Record usage',
+  });
+  const detail = await eventually(async () => {
+    const snapshot = await bundle.conversations.snapshot(owner);
+    return snapshot.runtimeRuns?.find(({ run }) => run.status === 'succeeded');
+  });
+  const pending = () =>
+    createChatStore(storage).read(owner, (tx) => tx.pendingRunUsage({ limit: 10 }));
+  assert.equal((await pending()).items[0].id, detail.run.runId);
+  assert.ok(attempts > 0);
+  const date = detail.run.startedAt.slice(0, 10);
+  const report = () =>
+    usageService.report(owner, { startDate: date, endDate: date, utcOffsetMinutes: 0 });
+  assert.equal((await report()).totals.calls, 0);
+
+  mode = 'lost-acknowledgement';
+  await reopen();
+  const attemptsBeforeWrongOwner = attempts;
+  await bundle.conversations.resume({ ...owner, principalId: 'other' });
+  assert.equal(attempts, attemptsBeforeWrongOwner);
+  await bundle.conversations.resume(owner);
+  assert.equal((await report()).totals.totalTokens, 12);
+  assert.equal((await pending()).items.length, 1);
+
+  mode = 'available';
+  await reopen();
+  await bundle.conversations.resume(owner);
+  const totals = (await report()).totals;
+  assert.equal(totals.calls, 1);
+  assert.equal(totals.usageCalls, 1);
+  assert.equal(totals.inputTokens, 12);
+  assert.equal(totals.outputTokens, 0);
+  assert.equal((await pending()).items.length, 0);
+});
 
 test('onboarding selection lists every Agent without acquiring runtime capabilities', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });

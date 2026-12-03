@@ -16,6 +16,7 @@ import type {
   ModelUsageStore,
   PromptCaptureStore,
   UsageAggregate,
+  UsageObservationInput,
 } from './api.js';
 
 const token = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -84,20 +85,26 @@ export function createModelUsageService(options: {
   prompts?: PromptCaptureStore;
   onError(error: unknown): void;
 }): ModelUsageService {
+  function normalize(context: RequestContext, input: UsageObservationInput) {
+    assertDataScope(context.scope);
+    identitySchema.parse(input);
+    return {
+      ...input,
+      source: input.source ?? currentModelUsageSource(context) ?? 'unknown',
+      occurredAt: input.occurredAt ?? new Date().toISOString(),
+    } as const;
+  }
   const service: ModelUsageService = {
     async record(context, input) {
-      assertDataScope(context.scope);
-      identitySchema.parse(input);
-      const value = input;
+      const value = normalize(context, input);
       try {
-        await options.store.upsert(context, {
-          ...value,
-          source: value.source ?? currentModelUsageSource(context) ?? 'unknown',
-          occurredAt: value.occurredAt ?? new Date().toISOString(),
-        });
+        await options.store.upsert(context, value);
       } catch (error) {
         options.onError(error);
       }
+    },
+    async persist(context, input) {
+      await options.store.upsert(context, normalize(context, input));
     },
     async observe(context, identity, operation) {
       const capture: NonNullable<ReturnType<typeof usageCapture.getStore>> = {};

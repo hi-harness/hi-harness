@@ -53,6 +53,7 @@ import {
 import { messageReferenceMetadata } from './message-references.js';
 import { applyEvent, summarize } from './record.js';
 import { initialSidechatPermission } from './runtime-selection.js';
+import { createRunUsageProjector } from './run-usage.js';
 
 /** Last known-sent input within an active Run, not proof that its work has completed. */
 interface PendingContext {
@@ -135,6 +136,12 @@ const messageSource = (ref: string | undefined): Pick<ChatMessage, 'source'> => 
 /** One queue and one execution ledger. Desktop snapshots are projections of that queue. */
 export function createRuntimeConversationService(options: RuntimeConversationOptions) {
   const chats = createChatStore(options.storage);
+  const persistUsage = options.modelUsage?.persist?.bind(options.modelUsage);
+  const usageProjector = persistUsage
+    ? createRunUsageProjector(chats, persistUsage, (context, error) =>
+        reportError(context, '', 'model-usage.persist', error),
+      )
+    : undefined;
   const sourceCompiler: ConversationContextPort = options.context ?? {
     supportsIncrementalHistory: true,
     compile: compileConversationContext,
@@ -737,7 +744,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           value: seq,
         });
         // Also strips the inline body from an old ledger row, atomically with the detail write.
-        await tx.saveNativeRun(runId, ledger, detail, found.revision, usageSequence);
+        await tx.saveNativeRun(
+          runId,
+          ledger,
+          detail,
+          found.revision,
+          usageProjector ? usageSequence : undefined,
+        );
         return { runtime: detail.session.kind, sessionId: detail.session.sessionId, error };
       });
       if (!recorded) return;
@@ -754,7 +767,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       } catch {
         // A monitoring sink cannot change a committed business result.
       }
-      if (options.modelUsage && conversationOwner && usageSequence !== undefined) {
+      if (usageProjector && usageSequence !== undefined) {
+        await usageProjector.flushRun(context, runId);
+      } else if (options.modelUsage && conversationOwner && usageSequence !== undefined) {
         const found = await chats.read(context, (tx) => readRun(tx, context, runId));
         const conversation = await conversations.get(context, conversationOwner.conversationId);
         const detail = found!.detail;
@@ -2081,10 +2096,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     async close() {
       await conversations.close();
       await execution.close();
+      await usageProjector?.close();
     },
   });
   return {
-    conversations,
+    conversations: {
+      ...conversations,
+      async resume(context: RequestContext) {
+        await conversations.resume(context);
+        await usageProjector?.resume(context);
+      },
+    },
     chat,
     execution: port,
     tryPauseForRestart: (isIdle: () => boolean) =>

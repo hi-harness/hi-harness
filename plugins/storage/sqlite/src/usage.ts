@@ -2,6 +2,7 @@ import type { SqliteStorageAdapterHandle } from './sqlite/index.js';
 import { promptCaptureExpiry } from './prompts.js';
 import type { ModelUsageStore, UsageAggregate } from '@hh/model-usage';
 import {
+  ApplicationError,
   modelUsageSources,
   type BackgroundBudgetUsage,
   type ModelUsageSource,
@@ -223,8 +224,9 @@ export function attachModelUsageSqlite(
           nextCleanup = now + 86400000;
         }
         const u = value.usage;
-        db.prepare(
-          `INSERT INTO model_usage (
+        const result = db
+          .prepare(
+            `INSERT INTO model_usage (
         tenant, account, agent, id, occurred_at, sequence, scenario, session_id, title,
         model, provider, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, source
       ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -239,25 +241,37 @@ export function attachModelUsageSqlite(
         reasoning_tokens=COALESCE(excluded.reasoning_tokens, model_usage.reasoning_tokens)
       WHERE excluded.sequence > model_usage.sequence
         AND excluded.scenario = model_usage.scenario AND excluded.session_id = model_usage.session_id`,
-        ).run(
-          context.scope.tenantId,
-          context.scope.accountId,
-          context.scope.agentId,
-          value.id,
-          value.occurredAt,
-          value.sequence,
-          value.scenario,
-          value.sessionId,
-          value.title,
-          value.model ?? null,
-          value.provider ?? null,
-          u?.inputTokens ?? null,
-          u?.outputTokens ?? null,
-          u?.cachedInputTokens ?? null,
-          u?.cacheWriteTokens ?? null,
-          u?.reasoningOutputTokens ?? null,
-          value.source ?? 'unknown',
-        );
+          )
+          .run(
+            context.scope.tenantId,
+            context.scope.accountId,
+            context.scope.agentId,
+            value.id,
+            value.occurredAt,
+            value.sequence,
+            value.scenario,
+            value.sessionId,
+            value.title,
+            value.model ?? null,
+            value.provider ?? null,
+            u?.inputTokens ?? null,
+            u?.outputTokens ?? null,
+            u?.cachedInputTokens ?? null,
+            u?.cacheWriteTokens ?? null,
+            u?.reasoningOutputTokens ?? null,
+            value.source ?? 'unknown',
+          );
+        // A stale sequence confirms an earlier successful write for this identity.
+        // An incompatible identity must leave the source outbox pending.
+        if (result.changes === 0) {
+          const current = db
+            .prepare(
+              'SELECT scenario, session_id FROM model_usage WHERE tenant=? AND account=? AND agent=? AND id=?',
+            )
+            .get(context.scope.tenantId, context.scope.accountId, context.scope.agentId, value.id);
+          if (current?.scenario !== value.scenario || current.session_id !== value.sessionId)
+            throw new ApplicationError('conflict', 'Model usage observation identity changed');
+        }
       }),
     aggregate: (context, start, end, offset, filter) =>
       storage.runSqlite((db) => {

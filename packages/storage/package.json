@@ -27,6 +27,10 @@
     "./ingestion-storage": {
       "types": "./dist/ingestion-storage.d.ts",
       "import": "./dist/ingestion-storage.js"
+    },
+    "./intelligence-storage": {
+      "types": "./dist/intelligence-storage.d.ts",
+      "import": "./dist/intelligence-storage.js"
     }
   },
   "files": [

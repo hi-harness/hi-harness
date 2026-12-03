@@ -104,6 +104,11 @@ test('a failed observation sink never retries or changes a model result or excep
   );
   assert.equal(dispatched, 2);
   assert.equal(errors.length, 2);
+  await assert.rejects(
+    usage.persist(context, { ...identity('durable'), sequence: 1 }),
+    /database-failed/,
+  );
+  assert.equal(errors.length, 2);
 });
 
 test('embedding input is billed without generated output and missing usage stays unknown', () => {

@@ -5,6 +5,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createMemoryService } from '../../packages/memory/dist/generation.js';
+import {
+  createMemoryGenerationStore,
+  createMemoryProcessingStore,
+} from '../../packages/storage/dist/intelligence-storage.js';
 
 const fixture = JSON.parse(
   await readFile(new URL('../fixtures/memory/input.json', import.meta.url), 'utf8'),
@@ -94,4 +98,55 @@ test('partial batch failure preserves committed work and retries only the missin
   assert.equal(result.reused, 1);
   assert.equal(calls, result.batches + 1);
   assert.equal(result.created, 0);
+});
+
+test('generation commits a receipt once and memory progress rejects stale reservations', async (t) => {
+  const storage = await database(t);
+  const generation = createMemoryGenerationStore(storage);
+  await assert.rejects(
+    generation.commitGenerated(context, 'batch', async (tx) => {
+      await tx.put('memory-state', { id: 'current', expectedRevision: null, value: { count: 1 } });
+      throw Error('generation write failed');
+    }),
+    /generation write failed/,
+  );
+  assert.equal(await generation.hasGenerated(context, 'batch'), false);
+  assert.equal(await generation.read(context, (tx) => tx.get('memory-state', 'current')), null);
+  assert.equal(
+    await generation.commitGenerated(context, 'batch', async (tx) => {
+      await tx.put('memory-state', { id: 'current', expectedRevision: null, value: { count: 1 } });
+      return { result: 1, receipt: { source: 'event' } };
+    }),
+    1,
+  );
+  assert.equal(
+    await generation.commitGenerated(context, 'batch', () => assert.fail('reapplied batch')),
+    null,
+  );
+
+  const processing = createMemoryProcessingStore(storage);
+  const event = {
+    eventId: 'event',
+    received: { event: {}, receive_timestamp: new Date().toISOString() },
+  };
+  await processing.transaction(context, async (tx) => {
+    assert.equal(await tx.admit(event), true);
+    assert.equal(await tx.admit(event), false);
+    await tx.saveProgress({ cursor: 'start' }, null);
+  });
+  const pending = () => processing.transaction(context, (tx) => tx.pending({ limit: 10 }));
+  const original = (await pending()).items;
+  const reserved = await processing.transaction(context, (tx) =>
+    tx.reserve(original, { id: 'batch', retryAt: 1 }),
+  );
+  assert.equal(await processing.transaction(context, (tx) => tx.acknowledge(original)), 0);
+  await processing.transaction(context, async (tx) => {
+    const progress = await tx.progress();
+    await tx.saveProgress({ cursor: 'complete' }, progress.revision);
+    assert.equal(await tx.acknowledge(reserved), 1);
+  });
+  assert.deepEqual((await pending()).items, []);
+  assert.deepEqual((await processing.transaction(context, (tx) => tx.progress())).value, {
+    cursor: 'complete',
+  });
 });

@@ -11,7 +11,12 @@ import { createPromptService } from '@hh/prompts';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { z } from 'zod';
-import type { StorageService, StorageTransaction, StoredRecord } from '@hh/storage';
+import type { StorageService, StoredRecord } from '@hh/storage';
+import {
+  createMemoryGenerationStore,
+  type MemoryGenerationReadTransaction,
+  type MemoryGenerationWriteTransaction,
+} from '@hh/storage/intelligence-storage';
 import {
   manualSchema,
   adjudicationResultSchema,
@@ -210,7 +215,7 @@ function withValueOnlyImportance<T extends MemoryDocument>(record: T): T {
   };
 }
 
-async function documents(tx: StorageTransaction) {
+async function documents(tx: MemoryGenerationReadTransaction) {
   const items: MemoryDocument[] = [];
   let cursor: string | undefined;
   do {
@@ -291,6 +296,7 @@ export function createMemoryService(
   } = {},
 ): MemoryService {
   const log = createLogger('memory-service');
+  const memory = createMemoryGenerationStore(storage);
   const projection = options.recallProjection;
   const embedder: MemoryEmbedder | null = projection
     ? null
@@ -362,7 +368,7 @@ export function createMemoryService(
     context: RequestContext,
     ids: readonly string[],
   ): Promise<MemoryRecord[]> {
-    return storage.transaction(context, async (tx) => {
+    return memory.read(context, async (tx) => {
       const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
       const records: MemoryRecord[] = [];
       for (const id of ids) {
@@ -488,7 +494,7 @@ export function createMemoryService(
     };
   }
   async function publish(context: RequestContext) {
-    const record = await storage.transaction(context, (tx) =>
+    const record = await memory.read(context, (tx) =>
       tx.get<MemoryState>('memory-state', 'current'),
     );
     if (!record?.value.pending) return;
@@ -497,7 +503,7 @@ export function createMemoryService(
     let stillPending = true;
     await updatePrivateTextFile(pending.file, async (current) => {
       const text = current ?? '';
-      const live = await storage.transaction(context, (tx) =>
+      const live = await memory.read(context, (tx) =>
         tx.get<MemoryState>('memory-state', 'current'),
       );
       if (fingerprint(live?.value.pending ?? null) !== fingerprint(pending)) {
@@ -519,7 +525,7 @@ export function createMemoryService(
       return rebased;
     });
     if (!stillPending) return;
-    await storage.transaction(context, async (tx) => {
+    await memory.write(context, async (tx) => {
       const latest = await tx.get<MemoryState>('memory-state', 'current');
       if (!latest?.value.pending) return;
       if (fingerprint(latest.value.pending) !== fingerprint(pending))
@@ -532,7 +538,11 @@ export function createMemoryService(
       });
     });
   }
-  async function enqueueWiki(tx: StorageTransaction, id: string, revision: number | null) {
+  async function enqueueWiki(
+    tx: MemoryGenerationWriteTransaction,
+    id: string,
+    revision: number | null,
+  ) {
     if (!options.wikiDir) return;
     const pending = await tx.get(wikiPending, id);
     await tx.put(wikiPending, {
@@ -547,7 +557,7 @@ export function createMemoryService(
     if (!wikiDir) return true;
     try {
       // Every Wiki writer reads the latest record and writes under the same storage lock.
-      await storage.transaction(context, async (tx) => {
+      await memory.write(context, async (tx) => {
         const job = await tx.get<{ revision: number | null }>(wikiPending, id);
         if (!job) return;
         const document = await tx.get<MemoryDocument>('memory-documents', id);
@@ -575,7 +585,7 @@ export function createMemoryService(
     if (!options.wikiDir) return;
     let cursor: string | undefined;
     do {
-      const page = await storage.transaction(context, (tx) =>
+      const page = await memory.read(context, (tx) =>
         tx.list(wikiPending, { limit: 50, ...(cursor ? { cursor } : {}) }),
       );
       for (const { id } of page.items) await syncWikiEntry(context, id);
@@ -584,7 +594,7 @@ export function createMemoryService(
   }
 
   async function snapshot(context: RequestContext, related: readonly string[]) {
-    const saved = await storage.transaction(context, async (tx) => {
+    const saved = await memory.read(context, async (tx) => {
       const record = await tx.get<MemoryState>('memory-state', 'current');
       const state = record?.value ?? emptyState();
       const versions = new Map<string, number>();
@@ -643,7 +653,7 @@ export function createMemoryService(
       }
     },
     async scopedPreferences(context, triggerText) {
-      return storage.transaction(context, async (tx) => {
+      return memory.read(context, async (tx) => {
         const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value;
         if (!state) return [];
         const matching: MemoryDocument[] = [];
@@ -736,9 +746,7 @@ export function createMemoryService(
       let reused = 0;
       let updated = 0;
       for (const batch of batches) {
-        const done = await storage.transaction(context, (tx) =>
-          tx.get('memory-batches', batch.batchId),
-        );
+        const done = await memory.hasGenerated(context, batch.batchId);
         if (done) {
           reused++;
           continue;
@@ -1450,8 +1458,7 @@ export function createMemoryService(
           if ((keys.has(key) || all.has(key)) && all.get(resolve(key))?.type !== 'user')
             throw new Error('memory_invalid_promotion');
         }
-        const count = await storage.transaction(context, async (tx) => {
-          if (await tx.get('memory-batches', batch.batchId)) return null;
+        const count = await memory.commitGenerated(context, batch.batchId, async (tx) => {
           const current = await tx.get<MemoryState>('memory-state', 'current');
           if (
             (current?.revision ?? null) !== (base.record?.revision ?? null) ||
@@ -1523,10 +1530,9 @@ export function createMemoryService(
             expectedRevision: current?.revision ?? null,
             value: next,
           });
-          await tx.put('memory-batches', {
-            id: batch.batchId,
-            expectedRevision: null,
-            value: {
+          return {
+            result: additions.length,
+            receipt: {
               inputTokenUpperBound,
               observedInputTokens: generated.inputTokens ?? null,
               threadId: generated.threadId ?? null,
@@ -1550,8 +1556,7 @@ export function createMemoryService(
                 assessments,
               },
             },
-          });
-          return additions.length;
+          };
         });
         if (count === null) reused++;
         else {
@@ -1593,7 +1598,7 @@ export function createMemoryService(
             )
           : [],
       );
-      const result = await storage.transaction(context, async (tx) => {
+      const result = await memory.read(context, async (tx) => {
         const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
         const typeCounts = { observation: 0, experience: 0, reflection: 0, user: 0 };
         const offset = Number(query.cursor ?? 0);
@@ -1686,7 +1691,7 @@ export function createMemoryService(
       return record;
     },
     async bySource(context, sourceId) {
-      return storage.transaction(context, async (tx) => {
+      return memory.read(context, async (tx) => {
         const index = await tx.get<SourceIndexEntry>('memory-sources', sourceId);
         if (!index) return [];
         const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
@@ -1718,7 +1723,7 @@ export function createMemoryService(
         origin: 'user',
         sources: [],
       };
-      const stored = await storage.transaction(context, async (tx) => {
+      const stored = await memory.write(context, async (tx) => {
         const record = await tx.put('memory-documents', {
           id: document.memoryId,
           expectedRevision: null,
@@ -1746,7 +1751,7 @@ export function createMemoryService(
     async update(context, memoryId, expectedRevision, patch: MemoryPatch) {
       await publish(context);
       const user = options.userFile ? ((await readOptionalTextFile(options.userFile)) ?? '') : '';
-      const updated = await storage.transaction(context, async (tx) => {
+      const updated = await memory.write(context, async (tx) => {
         const record = await tx.get<MemoryDocument>('memory-documents', memoryId);
         const stateRecord = await tx.get<MemoryState>('memory-state', 'current');
         const state = stateRecord?.value ?? emptyState();
@@ -1850,7 +1855,7 @@ export function createMemoryService(
     async remove(context, memoryId, expectedRevision) {
       await publish(context);
       const user = options.userFile ? ((await readOptionalTextFile(options.userFile)) ?? '') : '';
-      await storage.transaction(context, async (tx) => {
+      await memory.write(context, async (tx) => {
         const record = await tx.get<MemoryDocument>('memory-documents', memoryId);
         const stateRecord = await tx.get<MemoryState>('memory-state', 'current');
         const state = stateRecord?.value ?? emptyState();
@@ -1912,7 +1917,7 @@ export function createMemoryService(
         model: embedder.model,
       });
       const state = (
-        await storage.transaction(context, (tx) => tx.get<MemoryState>('memory-state', 'current'))
+        await memory.read(context, (tx) => tx.get<MemoryState>('memory-state', 'current'))
       )?.value;
       const live = state ?? emptyState();
       const result = await searchMemorySimilarity(

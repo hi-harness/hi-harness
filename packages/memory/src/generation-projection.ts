@@ -4,7 +4,8 @@ import {
   type RequestContext,
   type SourceConversation,
 } from '@hh/contracts';
-import type { StorageService, StorageTransaction } from '@hh/storage';
+import type { StorageService } from '@hh/storage';
+import type { MemoryGenerationWriteTransaction } from '@hh/storage/intelligence-storage';
 import type { MemoryService } from './api.js';
 import { isMemoryRecallEligible, type MemoryDocument, type MemoryType } from './generation-api.js';
 
@@ -50,7 +51,11 @@ export function memorySourceTimeInZone(time: string, timezone: string | null): s
 export function createMemoryGenerationProjection(storage: StorageService, store: RecallStore) {
   const syncing = new Map<string, Promise<void>>();
 
-  async function enqueue(tx: StorageTransaction, id: string, value: true | 'historical' = true) {
+  async function enqueue(
+    tx: Pick<MemoryGenerationWriteTransaction, 'get' | 'put'>,
+    id: string,
+    value: true | 'historical' = true,
+  ) {
     const previous = await tx.get(collection, id);
     await tx.put(collection, { id, expectedRevision: previous?.revision ?? null, value });
   }

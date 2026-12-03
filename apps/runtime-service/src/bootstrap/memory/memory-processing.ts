@@ -22,6 +22,11 @@ import {
 import type { MemoryService as RecallStore } from '@hh/memory';
 import type { ConversationService } from '@hh/conversations';
 import type { StorageService, StorageTransaction, StoredRecord } from '@hh/storage';
+import {
+  createMemoryProcessingStore,
+  memoryProcessingTransaction,
+  type PendingMemoryEvent,
+} from '@hh/storage/intelligence-storage';
 import { startLoop, type LoopHandle } from '../events/event-processing.js';
 
 /** 巡检间隔：默认 60s 扫一次会话变更流；不做产品配置项，仅留环境变量便于本地联调。 */
@@ -32,7 +37,6 @@ const DEFAULTS = {
 };
 /** 事件信源每批最大条数。 */
 const EVENT_BATCH_LIMIT = 20;
-const STATE_ID = 'current';
 
 /**
  * 每个会话的记忆生成进度：batchedSeq 是已进批提交的持久水位（0 表示会话历史从未进批），
@@ -56,11 +60,6 @@ interface MemoryProcessingState {
   conversations: Record<string, ConversationPending>;
 }
 
-type PendingMemoryEvent = Pick<EventRecord, 'eventId' | 'received'> & {
-  /** 保持在途批次的成员不变，使生成服务可以复用已提交批次。 */
-  batch?: { id: string; retryAt: number };
-};
-
 function eventAdmittedToMemory(record: EventRecord) {
   return (
     record.evaluation?.status === 'decided' &&
@@ -69,32 +68,29 @@ function eventAdmittedToMemory(record: EventRecord) {
   );
 }
 
-async function listPendingEvents(storage: StorageService, context: RequestContext) {
+async function listPendingEvents(
+  storage: ReturnType<typeof createMemoryProcessingStore<MemoryProcessingState>>,
+  context: RequestContext,
+) {
   const records: StoredRecord<PendingMemoryEvent>[] = [];
   let cursor: string | undefined;
   do {
-    const page = await storage.transaction(context, (tx) =>
-      tx.list<PendingMemoryEvent>('memory-event-queue', {
-        limit: 100,
-        ...(cursor ? { cursor } : {}),
-      }),
-    );
-    // Recheck legacy raw queue entries too, so deployment cannot bypass admission.
-    for (const item of page.items) {
-      const event = await storage.transaction(context, (tx) =>
-        tx.get<EventRecord>('events', item.id),
-      );
-      if (!event) throw new Error('memory_event_source_missing');
-      if (eventAdmittedToMemory(event.value)) records.push(item);
-      else if (
-        event.value.expiredAt ||
-        event.value.evaluation?.status === 'decided' ||
-        event.value.evaluation?.status === 'discarded'
-      )
-        await storage.transaction(context, (tx) => tx.delete('memory-event-queue', item.id));
-    }
-
-    cursor = page.nextCursor;
+    cursor = await storage.transaction(context, async (tx): Promise<string | undefined> => {
+      const page = await tx.pending({ limit: 100, ...(cursor ? { cursor } : {}) });
+      // Recheck legacy queue entries so older deployments cannot bypass admission.
+      for (const item of page.items) {
+        const event = await tx.event(item.id);
+        if (!event) throw new Error('memory_event_source_missing');
+        if (eventAdmittedToMemory(event.value)) records.push(item);
+        else if (
+          event.value.expiredAt ||
+          event.value.evaluation?.status === 'decided' ||
+          event.value.evaluation?.status === 'discarded'
+        )
+          await tx.acknowledge([item]);
+      }
+      return page.nextCursor;
+    });
   } while (cursor);
   return records;
 }
@@ -178,6 +174,7 @@ export function createMemoryProcessing(deps: {
   recallStore?: RecallStore;
 }) {
   const log = createLogger('memory-processing');
+  const processing = createMemoryProcessingStore<MemoryProcessingState>(deps.storage);
   const { model } = deps;
   const projection =
     deps.recallProjection ??
@@ -201,9 +198,7 @@ export function createMemoryProcessing(deps: {
   async function consumeChanges(context: RequestContext): Promise<MemoryProcessingState> {
     // 事务回调内只做同步 KV 读写；conversations 自开存储事务，共用单连接队列，
     // 在事务内调用会互相等待造成死锁，必须全部移到事务外。
-    const saved = await deps.storage.transaction(context, (tx) =>
-      tx.get<MemoryProcessingState>('memory-processing', STATE_ID),
-    );
+    const saved = await processing.transaction(context, (tx) => tx.progress());
     const state: MemoryProcessingState = saved?.value ?? { cursor: '', conversations: {} };
     if (!state.cursor) return rebaseCursor(context);
     let cursor = state.cursor;
@@ -239,13 +234,7 @@ export function createMemoryProcessing(deps: {
       pages += 1;
     }
     state.cursor = cursor;
-    await deps.storage.transaction(context, (tx) =>
-      tx.put('memory-processing', {
-        id: STATE_ID,
-        expectedRevision: saved?.revision ?? null,
-        value: state,
-      }),
-    );
+    await processing.transaction(context, (tx) => tx.saveProgress(state, saved?.revision ?? null));
     return state;
   }
 
@@ -253,8 +242,8 @@ export function createMemoryProcessing(deps: {
     // Read the head first so concurrent arrivals remain visible in the next changes scan.
     const head = await deps.conversations.syncCursor(context);
     const conversations = await deps.conversations.list(context);
-    return deps.storage.transaction(context, async (tx) => {
-      const record = await tx.get<MemoryProcessingState>('memory-processing', STATE_ID);
+    return processing.transaction(context, async (tx) => {
+      const record = await tx.progress();
       const state: MemoryProcessingState = record?.value ?? { cursor: '', conversations: {} };
       state.cursor = head;
       for (const { conversationId } of conversations) {
@@ -262,11 +251,7 @@ export function createMemoryProcessing(deps: {
         pending.historyPending = true;
         state.conversations[conversationId] = pending;
       }
-      await tx.put('memory-processing', {
-        id: STATE_ID,
-        expectedRevision: record?.revision ?? null,
-        value: state,
-      });
+      await tx.saveProgress(state, record?.revision ?? null);
       return state;
     });
   }
@@ -296,7 +281,7 @@ export function createMemoryProcessing(deps: {
       await drainChanges(context);
       return;
     }
-    const queuedEvents = await listPendingEvents(deps.storage, context);
+    const queuedEvents = await listPendingEvents(processing, context);
     const eventRecords = selectEventBatch(queuedEvents, now, eventMs);
     log.info('memory_processing.queue_scan', {
       queuePendingCount: queuedEvents.length,
@@ -308,14 +293,9 @@ export function createMemoryProcessing(deps: {
     const first = eventRecords[0];
     if (first) {
       const batch = { id: first.value.batch?.id ?? first.id, retryAt: Date.now() + eventMs };
-      await deps.storage.transaction(context, async (tx) => {
-        for (const record of eventRecords)
-          await tx.put<PendingMemoryEvent>('memory-event-queue', {
-            id: record.id,
-            expectedRevision: record.revision,
-            value: { ...record.value, batch },
-          });
-      });
+      const reservedEvents = await processing.transaction(context, (tx) =>
+        tx.reserve(eventRecords, batch),
+      );
       const eventStarted = Date.now();
       log.info('memory_processing.generation_started', {
         source: 'event',
@@ -327,7 +307,7 @@ export function createMemoryProcessing(deps: {
         queueState: 'reserved',
       });
       try {
-        await generateForEvents(context, eventRecords, eventStarted);
+        await generateForEvents(context, reservedEvents, eventStarted);
       } catch (error) {
         log.error('memory_processing.generate_failed', {
           code: 'unavailable',
@@ -399,8 +379,8 @@ export function createMemoryProcessing(deps: {
     if (retry && retry.endSeq !== batchEndSeq)
       throw new Error('memory_session_batch_source_missing');
     const token = randomUUID();
-    const reservation = await deps.storage.transaction(context, async (tx) => {
-      const record = await tx.get<MemoryProcessingState>('memory-processing', STATE_ID);
+    const reservation = await processing.transaction(context, async (tx) => {
+      const record = await tx.progress();
       const current = record?.value.conversations[conversationId];
       if (
         !record ||
@@ -410,28 +390,20 @@ export function createMemoryProcessing(deps: {
       )
         return false;
       current.batch = { token, endSeq: batchEndSeq, retryAt: started + sessionMs };
-      await tx.put('memory-processing', {
-        id: STATE_ID,
-        expectedRevision: record.revision,
-        value: record.value,
-      });
+      await tx.saveProgress(record.value, record.revision);
       return true;
     });
     if (!reservation) return;
     const heartbeat = messages.length
       ? setInterval(
           () => {
-            void deps.storage
+            void processing
               .transaction(context, async (tx) => {
-                const record = await tx.get<MemoryProcessingState>('memory-processing', STATE_ID);
+                const record = await tx.progress();
                 const batch = record?.value.conversations[conversationId]?.batch;
                 if (!record || batch?.token !== token) return;
                 batch.retryAt = Date.now() + sessionMs;
-                await tx.put('memory-processing', {
-                  id: STATE_ID,
-                  expectedRevision: record.revision,
-                  value: record.value,
-                });
+                await tx.saveProgress(record.value, record.revision);
               })
               .catch((error) =>
                 log.error('memory_processing.lease_renewal_failed', { conversationId, error }),
@@ -569,14 +541,12 @@ export function createMemoryProcessing(deps: {
       sourceIds: events.map((event) => event.sourceId),
       queueState: 'generated',
     });
-    await deps.storage.transaction(context, async (tx) => {
-      for (const record of records) await tx.delete('memory-event-queue', record.id);
-    });
+    const deletedCount = await processing.transaction(context, (tx) => tx.acknowledge(records));
     log.info('memory_processing.queue_consumed', {
       eventCount: records.length,
       sourceIds: events.map((event) => event.sourceId),
-      deletedCount: records.length,
-      queueState: 'deleted_after_commit',
+      deletedCount,
+      queueState: deletedCount ? 'deleted_after_commit' : 'reservation_changed',
     });
   }
 
@@ -588,8 +558,8 @@ export function createMemoryProcessing(deps: {
     batchEndSeq: number,
     historyPending: boolean,
   ) {
-    await deps.storage.transaction(context, async (tx) => {
-      const record = await tx.get<MemoryProcessingState>('memory-processing', STATE_ID);
+    await processing.transaction(context, async (tx) => {
+      const record = await tx.progress();
       const state = record?.value;
       if (!state) throw new Error('memory_processing_state_missing');
       const current = state.conversations[conversationId];
@@ -607,11 +577,7 @@ export function createMemoryProcessing(deps: {
           current.nextWindowStartedAt ??
           Math.floor(Math.min(Date.now(), current.lastAt) / sessionMs) * sessionMs;
       delete current.nextWindowStartedAt;
-      await tx.put('memory-processing', {
-        id: STATE_ID,
-        expectedRevision: record?.revision ?? null,
-        value: state,
-      });
+      await tx.saveProgress(state, record?.revision ?? null);
     });
   }
 
@@ -632,20 +598,7 @@ export function createMemoryProcessing(deps: {
       // Internal scheduler prompts are control signals, not user event facts.
       if (record.received.event.client.app === 'hh.scheduler') return;
       if (!eventAdmittedToMemory(record)) return;
-      if (await tx.get('memory-event-admissions', record.eventId)) return;
-      await tx.put('memory-event-admissions', {
-        id: record.eventId,
-        expectedRevision: null,
-        value: true,
-      });
-
-      const inserted = !(await tx.get<PendingMemoryEvent>('memory-event-queue', record.eventId));
-      if (inserted)
-        await tx.put<PendingMemoryEvent>('memory-event-queue', {
-          id: record.eventId,
-          expectedRevision: null,
-          value: { eventId: record.eventId, received: record.received },
-        });
+      const inserted = await memoryProcessingTransaction<MemoryProcessingState>(tx).admit(record);
       log.info('memory_processing.queue_enqueued', {
         eventId: record.eventId,
         inserted,

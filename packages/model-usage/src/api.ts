@@ -32,6 +32,7 @@ export interface UsageObservation extends UsageIdentity {
   sequence: number;
   usage?: ModelTokenUsage;
 }
+export type UsageObservationInput = UsageIdentity & { sequence: number; usage?: ModelTokenUsage };
 export interface UsageAggregate {
   stage: ModelUsageStage;
   date: string;
@@ -89,10 +90,9 @@ export interface ModelUsageService extends ModelUsageReader, ModelObservationRea
   isPromptRetentionEnabled(context: RequestContext): Promise<boolean>;
   recordCall(context: RequestContext, observationId: string, call: ModelUsageCall): Promise<void>;
   /** A stable identity plus monotonic sequence replaces cumulative snapshots; never adds them. */
-  record(
-    context: RequestContext,
-    observation: UsageIdentity & { sequence: number; usage?: ModelTokenUsage },
-  ): Promise<void>;
+  record(context: RequestContext, observation: UsageObservationInput): Promise<void>;
+  /** Durable writers must acknowledge their source only after this succeeds. */
+  persist?(context: RequestContext, observation: UsageObservationInput): Promise<void>;
   /** Observe a single model operation without changing its result, exception or execution count. */
   observe<T>(
     context: RequestContext,

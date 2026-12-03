@@ -4,6 +4,7 @@ import {
   type ConversationBinding,
   type ConversationRun,
   type ConversationRunDetail,
+  type ConversationView,
   type MessageView,
   type Page,
   type PageQuery,
@@ -70,6 +71,7 @@ export interface PendingConversationUsage {
   runId: string;
   principalId: string;
   sequence: number;
+  conversation?: Pick<ConversationView, 'conversationId' | 'purpose' | 'title'>;
 }
 
 const usageOutbox = 'conversation-usage-outbox';
@@ -205,12 +207,29 @@ function writeTransaction(tx: StorageTransaction): ChatWriteTransaction {
       if (expectedLedgerRevision === null) await mergeRunDetail(detail);
       if (usageSequence === undefined) return;
       const pending = await tx.get<PendingConversationUsage>(usageOutbox, runId);
-      if (!pending || usageSequence > pending.value.sequence)
+      if (!pending || usageSequence > pending.value.sequence) {
+        const view = await readable.get<ConversationView>(
+          'conversation-views',
+          detail.run.conversationId,
+        );
+        const conversation = view
+          ? {
+              conversationId: view.value.conversationId,
+              title: view.value.title,
+              ...(view.value.purpose === undefined ? {} : { purpose: view.value.purpose }),
+            }
+          : pending?.value.conversation;
         await tx.put(usageOutbox, {
           id: runId,
           expectedRevision: pending?.revision ?? null,
-          value: { runId, principalId: ledger.principalId, sequence: usageSequence },
+          value: {
+            runId,
+            principalId: ledger.principalId,
+            sequence: usageSequence,
+            ...(conversation === undefined ? {} : { conversation }),
+          },
         });
+      }
     },
     async acknowledgeRunUsage(runId, sequence, revision) {
       const pending = await tx.get<PendingConversationUsage>(usageOutbox, runId);
