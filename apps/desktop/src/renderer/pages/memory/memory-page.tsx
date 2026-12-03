@@ -144,7 +144,7 @@ export function MemoryLibraryDialog({
       >
         <header className="memory-page-head">
           <h2 tabIndex={-1}>{title}</h2>
-          <Tabs.ListContainer>
+          <Tabs.ListContainer className="memory-view-tabs">
             <Tabs.List aria-label={t('desktop.memory.view')}>
               <Tabs.Tab id="list" ref={libraryTab}>
                 {t('desktop.memory.library')}

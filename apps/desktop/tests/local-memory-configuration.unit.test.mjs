@@ -47,6 +47,7 @@ test('new and upgraded installations default to local on supported hardware', as
         mode: 'local',
       });
     }
+    config.setActivationHandler(async (configuration) => assert.equal(configuration, undefined));
     const chosen = await config.settings.update(context, { mode: 'keyword' });
     assert.equal(chosen.restartRequired, false);
     await config.close();
@@ -102,6 +103,7 @@ test('an exhausted account embedding quota preserves the requested mode and veri
   );
   const quotaAccount = { ...account, headers: async () => ({}) };
   const config = await runtimeMemoryConfiguration({}, directory, quotaAccount);
+  config.setActivationHandler(async (configuration) => assert.equal(configuration, undefined));
   await config.settings.update(context, { mode: 'keyword' });
   const restarted = await runtimeMemoryConfiguration({}, directory, quotaAccount);
   await config.close();
@@ -143,4 +145,32 @@ test('explicit Memory disable and custom API remain authoritative', async (t) =>
   };
   const chosen = (await runtimeMemoryConfiguration(custom, directory, account)).memory;
   assert.deepEqual(chosen, custom);
+});
+
+test('an activation failure preserves the running mode and saved preference', async (t) => {
+  const directory = await fixture(t);
+  const memory = {
+    enabled: true,
+    embedding: {
+      provider: 'openai-compatible',
+      model: 'previous-model',
+      endpoint: 'https://example.com/v1/embeddings',
+      maxInputTokens: 512,
+      dimensions: 2,
+    },
+  };
+  const settings = await runtimeMemoryConfiguration(memory, directory);
+  settings.setActivationHandler(async () => {
+    throw new Error('index switch failed');
+  });
+  await assert.rejects(
+    settings.settings.update(context, { mode: 'keyword' }),
+    /index switch failed/,
+  );
+  assert.equal((await settings.settings.status(context)).active, 'configured');
+  assert.equal((await settings.settings.status(context)).selected, 'configured');
+  await settings.close();
+  const reloaded = await runtimeMemoryConfiguration(memory, directory);
+  assert.equal((await reloaded.settings.status(context)).active, 'configured');
+  await reloaded.close();
 });

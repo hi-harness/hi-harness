@@ -69,7 +69,14 @@ export interface CreateMemoryServiceOptions {
   onError?: (error: unknown) => void;
 }
 export interface ManagedMemoryService extends MemoryService {
+  replaceEmbedding(selection: MemoryEmbeddingSelection): Promise<void>;
   close(): Promise<void>;
+}
+
+export interface MemoryEmbeddingSelection {
+  configuration: MemoryConfiguration['embedding'];
+  provider: EmbeddingProvider | undefined;
+  unavailableReason?: string | undefined;
 }
 
 const graphModelUnavailable = new Set([
@@ -90,28 +97,25 @@ const graphModelUnavailable = new Set([
 export async function createMemoryService(
   options: CreateMemoryServiceOptions,
 ): Promise<ManagedMemoryService> {
-  const { storage, config, embedding } = options;
+  const { storage, config } = options;
+  const { embedding: initialEmbedding, ...baseConfig } = config;
   const extractor = config.graph.llm ? options.graph : undefined;
   const graphBatchSize = Math.min(
     4,
     Math.floor((config.graph.llm?.maxOutputTokens ?? 0) / graphBatchOutputTokensPerDocument),
   );
-  // Fact vectors belong to the embedding profile: changing either model rebuilds the graph.
-  const graphProfile =
-    extractor &&
-    (embedding ? hash(extractor.profile + '\u0000' + embedding.profile) : extractor.profile);
   /** Entities already in this Agent's graph, after maintenance merges, for reuse by extraction. */
-  async function knownEntities(scope: RequestContext['scope']) {
+  async function knownEntities(scope: RequestContext['scope'], graphProfile: string) {
     let hits;
     try {
-      hits = await storage.graphCandidates(scope, graphProfile!, {}, 5000);
+      hits = await storage.graphCandidates(scope, graphProfile, {}, 5000);
     } catch (error) {
       // A graph beyond the read bound still extracts; it just offers no earlier entities.
       if (error instanceof ApplicationError && error.message === 'graph_capacity_exceeded')
         return [];
       throw error;
     }
-    const linked = applyMemoryLinks(hits, await storage.memoryLinks(scope, graphProfile!));
+    const linked = applyMemoryLinks(hits, await storage.memoryLinks(scope, graphProfile));
     // Each bound identity, and one local entity per written name and type; maintenance later
     // joins the local copies left behind.
     const known = new Map<string, KnownMemoryEntity>();
@@ -130,7 +134,11 @@ export async function createMemoryService(
       }
     return [...known.values()];
   }
-  async function embedGraphFacts(context: RequestContext, facts: readonly StoredMemoryFact[]) {
+  async function embedGraphFacts(
+    embedding: EmbeddingProvider | undefined,
+    context: RequestContext,
+    facts: readonly StoredMemoryFact[],
+  ) {
     if (!embedding || !facts.length) return facts;
     const vectors = await embedding.embedPassages(
       facts.map((fact) => fact.statement),
@@ -138,22 +146,43 @@ export async function createMemoryService(
     );
     return facts.map((fact, index) => ({ ...fact, vector: vectors[index]! }));
   }
-  const graph: GraphExtractor | undefined = extractor && {
-    profile: graphProfile!,
-    request: (context, prompt, signal) => extractor.request(context, prompt, signal),
-    async extract(job) {
-      const facts = await extractor.extract(job, {
-        knownEntities: await knownEntities(job.context.scope),
-      });
-      return embedGraphFacts(job.context, facts);
-    },
-    close: () => extractor.close(),
-  };
+  function memoryIndexes(selection: MemoryEmbeddingSelection) {
+    const embedding = selection.provider;
+    // A graph's fact vectors and document vectors must use the same embedding profile.
+    const profile =
+      extractor &&
+      (embedding ? hash(extractor.profile + '\u0000' + embedding.profile) : extractor.profile);
+    const graph: GraphExtractor | undefined = extractor && {
+      profile: profile!,
+      request: (context, prompt, signal) => extractor.request(context, prompt, signal),
+      async extract(job) {
+        const facts = await extractor.extract(job, {
+          knownEntities: await knownEntities(job.context.scope, profile!),
+        });
+        return embedGraphFacts(embedding, job.context, facts);
+      },
+      close: () => extractor.close(),
+    };
+    return {
+      embedding,
+      graph,
+      config: {
+        ...baseConfig,
+        ...(selection.configuration ? { embedding: selection.configuration } : {}),
+      },
+      vectorReason:
+        selection.unavailableReason ??
+        (selection.configuration ? 'model_not_ready' : 'embedding_not_configured'),
+    };
+  }
+  let indexes = memoryIndexes({
+    configuration: initialEmbedding,
+    provider: options.embedding,
+    unavailableReason: options.embeddingUnavailableReason,
+  });
+  type Indexes = typeof indexes;
   const rerankEnabled = config.rerank?.enabled ?? Boolean(options.reranker);
   const reranker = rerankEnabled ? options.reranker : undefined;
-  const vectorReason =
-    options.embeddingUnavailableReason ??
-    (config.embedding ? 'model_not_ready' : 'embedding_not_configured');
   const graphReason = !config.graph.llm
     ? 'llm_not_configured'
     : (options.graphUnavailableReason ?? 'graph_provider_unavailable');
@@ -164,17 +193,17 @@ export async function createMemoryService(
     : (options.rerankUnavailableReason ?? 'jev_not_available');
   let stopped = false;
   let budgetRetry: ReturnType<typeof setTimeout> | undefined;
-  const workers: Record<
-    MemoryIndexKind,
-    {
-      pendingWake: boolean;
-      work: Promise<void> | undefined;
-      error: unknown;
-    }
-  > = {
-    vector: { pendingWake: false, work: undefined, error: undefined },
-    graph: { pendingWake: false, work: undefined, error: undefined },
+  interface Worker {
+    pendingWake: boolean;
+    work?: Promise<void> | undefined;
+    error?: unknown;
+  }
+  const workers: Record<MemoryIndexKind, Worker> = {
+    vector: { pendingWake: false },
+    graph: { pendingWake: false },
   };
+  let switching: Promise<void> | undefined;
+  const retiring = new Set<Promise<void>>();
   let closePromise: Promise<void> | undefined;
   const maintenance = new Map<
     string,
@@ -184,10 +213,13 @@ export async function createMemoryService(
     JSON.stringify([scope.tenantId, scope.accountId, scope.agentId]);
   const activeRecalls = new Set<ReturnType<typeof recallMemory>>();
 
-  await storage.configureProfiles({
-    vector: embedding?.profile ?? null,
-    graph: graph?.profile ?? null,
-  });
+  function configureProfiles(next: Indexes) {
+    return storage.configureProfiles({
+      vector: next.embedding?.profile ?? null,
+      graph: next.graph?.profile ?? null,
+    });
+  }
+  await configureProfiles(indexes);
   await storage.recoverJobs();
 
   function check(context: RequestContext) {
@@ -222,7 +254,7 @@ export async function createMemoryService(
     });
     return true;
   }
-  async function execute(job: MemoryIndexJob) {
+  async function execute(job: MemoryIndexJob, { embedding, graph }: Indexes) {
     try {
       const unavailable = job.kind === 'graph' && (await options.graphAvailability?.(job.context));
       if (stopped) return;
@@ -245,7 +277,7 @@ export async function createMemoryService(
       await recordJobFailure([job], error);
     }
   }
-  async function executeGraph(anchor: MemoryIndexJob) {
+  async function executeGraph(anchor: MemoryIndexJob, active: Indexes) {
     if (
       !extractor?.extractBatch ||
       !storage.claimGraphBatch ||
@@ -253,7 +285,7 @@ export async function createMemoryService(
       anchor.chunks.length !== 1 ||
       Buffer.byteLength(anchor.chunks[0]!.content, 'utf8') > graphBatchDocumentBytes
     )
-      return execute(anchor);
+      return execute(anchor, active);
 
     const followers = await storage.claimGraphBatch(
       anchor,
@@ -267,13 +299,13 @@ export async function createMemoryService(
       if (await admit(job)) jobs.push(job);
     }
     if (stopped) return;
-    if (jobs.length === 1) return execute(anchor);
+    if (jobs.length === 1) return execute(anchor, active);
     let unavailable: string | undefined;
     let results: ReadonlyMap<string, readonly StoredMemoryFact[] | Error> | undefined;
     try {
       unavailable = await options.graphAvailability?.(anchor.context);
       if (!unavailable && !stopped) {
-        const known = await knownEntities(anchor.context.scope);
+        const known = await knownEntities(anchor.context.scope, anchor.profile);
         if (stopped) return;
         results = await extractor.extractBatch(jobs, { knownEntities: known });
       }
@@ -292,7 +324,7 @@ export async function createMemoryService(
         const result = results?.get(job.jobId);
         if (result instanceof Error) throw result;
         if (!result) throw new ApplicationError('unavailable', 'graph_invalid_batch_response');
-        const facts = await embedGraphFacts(job.context, result);
+        const facts = await embedGraphFacts(active.embedding, job.context, result);
         if (stopped) return;
         await storage.completeJob(job, { graph: facts });
       } catch (error) {
@@ -300,18 +332,12 @@ export async function createMemoryService(
       }
     }
   }
-  async function drain(kind: MemoryIndexKind, provider: EmbeddingProvider | GraphExtractor) {
-    const worker = workers[kind];
+  async function drain(kind: MemoryIndexKind, profile: string, worker: Worker, active: Indexes) {
     const excludedAccounts: { tenantId: string; accountId: string }[] = [];
     do {
       worker.pendingWake = false;
-      while (!stopped) {
-        const job = await storage.claimJob(
-          kind,
-          provider.profile,
-          config.graph.enabled,
-          excludedAccounts,
-        );
+      while (!stopped && workers[kind] === worker) {
+        const job = await storage.claimJob(kind, profile, config.graph.enabled, excludedAccounts);
         if (!job || stopped) break;
         if (options.canStartBackground) {
           let pause: BackgroundPause | undefined;
@@ -349,33 +375,86 @@ export async function createMemoryService(
         if (!(await admit(job))) continue;
         if (stopped) break;
         await withModelUsageSource(job.context, 'background', () =>
-          kind === 'graph' ? executeGraph(job) : execute(job),
+          kind === 'graph' ? executeGraph(job, active) : execute(job, active),
         );
       }
-    } while (worker.pendingWake && !stopped);
+    } while (worker.pendingWake && !stopped && workers[kind] === worker);
   }
-  function wakeWorker(kind: MemoryIndexKind, provider: EmbeddingProvider | GraphExtractor) {
+  function wakeWorker(kind: MemoryIndexKind) {
+    const active = indexes;
+    const provider = kind === 'vector' ? active.embedding : active.graph;
+    if (!provider) return;
     const worker = workers[kind];
     worker.pendingWake = true;
     if (worker.work || stopped || worker.error) return;
-    worker.work = drain(kind, provider)
+    worker.work = drain(kind, provider.profile, worker, active)
       .catch((error: unknown) => {
         worker.error = error;
         options.onError?.(error);
       })
       .finally(() => {
         worker.work = undefined;
-        if (worker.pendingWake && !stopped && !worker.error) wakeWorker(kind, provider);
+        if (worker.pendingWake && workers[kind] === worker) wakeWorker(kind);
       });
   }
   function wake() {
-    if (embedding) wakeWorker('vector', embedding);
-    if (graph) wakeWorker('graph', graph);
+    wakeWorker('vector');
+    wakeWorker('graph');
   }
   wake();
 
+  async function activateEmbedding(selection: MemoryEmbeddingSelection) {
+    const previous = indexes;
+    const next = memoryIndexes(selection);
+    if (previous.embedding === next.embedding && previous.graph?.profile === next.graph?.profile) {
+      indexes = next;
+      return;
+    }
+    if (
+      previous.embedding?.profile !== next.embedding?.profile ||
+      previous.graph?.profile !== next.graph?.profile
+    ) {
+      await configureProfiles(next);
+    }
+
+    const oldWork: (Promise<unknown> | undefined)[] = [
+      workers.vector.work,
+      workers.graph.work,
+      ...activeRecalls,
+    ];
+    if (previous.graph?.profile !== next.graph?.profile) {
+      for (const entry of maintenance.values()) {
+        entry.controller?.abort();
+        oldWork.push(entry.work);
+      }
+      maintenance.clear();
+    }
+    indexes = next;
+    workers.vector = { pendingWake: false };
+    workers.graph = { pendingWake: false };
+
+    // Claims and recalls retain their original model. Storage rejects superseded claims.
+    const retired = Promise.allSettled(oldWork)
+      .then(() => (previous.embedding === next.embedding ? undefined : previous.embedding?.close()))
+      .catch((error: unknown) => options.onError?.(error));
+    retiring.add(retired);
+    void retired.finally(() => retiring.delete(retired));
+    wake();
+  }
+
   return {
+    async replaceEmbedding(selection) {
+      if (stopped) throw new ApplicationError('unavailable', 'memory_store_closed');
+      if (switching) throw new ApplicationError('conflict', 'embedding_settings_busy');
+      switching = activateEmbedding(selection);
+      try {
+        await switching;
+      } finally {
+        switching = undefined;
+      }
+    },
     async conflicts(context, value) {
+      const { graph } = indexes;
       check(context);
       const id = validate(memoryId, value);
       const stored = await storage.get(context.scope, id);
@@ -450,6 +529,7 @@ export async function createMemoryService(
     },
     async graph(context, value) {
       check(context);
+      const { graph } = indexes;
       const input = validate(graphBrowseSchema, value);
       await authorizeGoal(context, input.goalId);
       if (!graph || !(await graphEnabled(context)))
@@ -503,6 +583,9 @@ export async function createMemoryService(
       };
       const chunks = chunkMemory(document, chunking);
       if (chunks.length > 512) throw new ApplicationError('too_large', 'too_many_memory_chunks');
+      while (switching) await switching.catch(() => {});
+      check(context);
+      const { embedding, graph } = indexes;
       const result = await storage.upsert(context, {
         memoryId: input.memoryId,
         operationId: input.operationId,
@@ -529,12 +612,13 @@ export async function createMemoryService(
     },
     async recall(context, input) {
       check(context);
+      const { embedding, graph, vectorReason, config: activeConfig } = indexes;
       const work = graphEnabled(context)
         .then((graphOn) =>
           recallMemory(
             {
               storage,
-              config,
+              config: activeConfig,
               ...(embedding ? { embedding } : {}),
               vectorUnavailableReason: vectorReason,
               ...(graphOn && graph ? { graphProfile: graph.profile } : {}),
@@ -622,6 +706,7 @@ export async function createMemoryService(
     },
     async status(context) {
       check(context);
+      const { embedding, graph, vectorReason, config: activeConfig } = indexes;
       const enabled = await graphEnabled(context);
       const [jobs, vectorJobs, graphJobs, readyDocuments, failures, availability] =
         await Promise.all([
@@ -662,7 +747,7 @@ export async function createMemoryService(
                   ? { reason: 'vector_index_failed' }
                   : {}),
             }
-          : { state: config.embedding ? 'unavailable' : 'disabled', reason: vectorReason },
+          : { state: activeConfig.embedding ? 'unavailable' : 'disabled', reason: vectorReason },
         graph: {
           configuredEnabled: enabled,
           effectiveEnabled: enabled && !!graph && !unavailable,
@@ -704,13 +789,15 @@ export async function createMemoryService(
     },
     async setGraphEnabled(context, value) {
       check(context);
+      const { graph } = indexes;
       const { enabled } = validate(graphSettingsSchema, value);
       await storage.setGraphEnabled(context.scope, enabled);
-      if (enabled && graph) wakeWorker('graph', graph);
+      if (enabled && graph) wakeWorker('graph');
       return { enabled };
     },
     async retryGraph(context) {
       check(context);
+      const { graph } = indexes;
       if (!(await graphEnabled(context))) return { queued: 0, reason: 'configured_off' };
       if (!graph) throw new ApplicationError('unavailable', graphReason);
       if (workers.graph.error)
@@ -722,11 +809,12 @@ export async function createMemoryService(
         graph.profile,
         config.graph.enabled,
       );
-      if (queued) wakeWorker('graph', graph);
+      if (queued) wakeWorker('graph');
       return { queued };
     },
     async maintain(context) {
       check(context);
+      const { graph } = indexes;
       if (!(await graphEnabled(context))) return { state: 'idle' };
       if (!graph) throw new ApplicationError('unavailable', graphReason);
       if (await options.graphAvailability?.(context)) return { state: 'idle' };
@@ -781,10 +869,11 @@ export async function createMemoryService(
     close() {
       closePromise ??= (async () => {
         stopped = true;
+        await switching?.catch(() => {});
         clearTimeout(budgetRetry);
         for (const entry of maintenance.values()) entry.controller?.abort();
         const closing = Promise.allSettled([
-          Promise.resolve().then(() => embedding?.close()),
+          Promise.resolve().then(() => indexes.embedding?.close()),
           Promise.resolve().then(() => options.graph?.close()),
           Promise.resolve().then(() => options.reranker?.close()),
         ]);
@@ -793,6 +882,7 @@ export async function createMemoryService(
           // Each recall reports its own error; shutdown only waits for its final authority reads.
           Promise.allSettled([...activeRecalls]),
           Promise.allSettled([...maintenance.values()].map((entry) => entry.work)),
+          Promise.allSettled(retiring),
         ]);
         const closed = await closing;
         const failed = [...closed, ...drained].find(

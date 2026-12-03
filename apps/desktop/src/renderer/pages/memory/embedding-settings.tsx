@@ -7,8 +7,6 @@ import type {
   DesktopEmbeddingMode,
   DesktopEmbeddingStatus,
 } from '@hh/contracts';
-import { installedWindows, windowsRequest } from '../../host/desktop-bridge.js';
-import { desktopIdentity } from '../../host/account-client.js';
 import { memoryClient } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
 import { SettingsFieldGroup } from '../settings/settings-field-group.js';
@@ -21,9 +19,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
   const [status, setStatus] = useState<DesktopEmbeddingStatus>();
   const [choosing, setChoosing] = useState<'custom' | 'keyword'>();
   const [saving, setSaving] = useState<DesktopEmbeddingChange['mode']>();
-  const [restarting, setRestarting] = useState(false);
-  const busy = Boolean(saving) || restarting;
-  const canRestart = installedWindows() || Boolean(window.webkit?.messageHandlers?.hh);
+  const busy = Boolean(saving);
   const [verified, setVerified] = useState(false);
   const [customValid, setCustomValid] = useState(false);
   const checkCustomForm = useCallback((fields: HTMLFieldSetElement | null) => {
@@ -35,18 +31,18 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
   const [rebuilding, setRebuilding] = useState(false);
   const [error, setError] = useState('');
   const downloading = status?.download?.state === 'downloading';
-  const activatingInBackground = status?.backgroundActivation === true;
-  const polling = downloading || activatingInBackground;
 
   useEffect(() => {
     let mounted = true;
     const refresh = () => {
       void memoryClient.embeddingSettings().then(
         (value) => {
-          if (mounted) setStatus(value);
+          if (!mounted) return;
+          setStatus(value);
+          setError((previous) => (previous === t('settings.embedding.loadError') ? '' : previous));
         },
         () => {
-          if (mounted && !polling) setError(t('settings.embedding.loadError'));
+          if (mounted && !downloading) setError(t('settings.embedding.loadError'));
         },
       );
     };
@@ -56,13 +52,13 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
     };
     host?.addEventListener('message', onReady);
     refresh();
-    const timer = polling ? window.setInterval(refresh, 1000) : undefined;
+    const timer = downloading ? window.setInterval(refresh, 1000) : undefined;
     return () => {
       host?.removeEventListener('message', onReady);
       mounted = false;
       if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [polling]);
+  }, [downloading]);
 
   useEffect(() => {
     let mounted = true;
@@ -80,29 +76,9 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
       mounted = false;
       if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [rebuilding, status?.active]);
+  }, [rebuilding, status]);
 
-  async function apply() {
-    setRestarting(true);
-    setError('');
-    try {
-      if (installedWindows()) {
-        const identity = desktopIdentity();
-        if (!identity) throw new Error('identity_changed');
-        await windowsRequest('applyEmbeddingSettings', identity);
-        return;
-      }
-      const bridge = window.webkit?.messageHandlers?.hh;
-      if (!bridge) throw new Error('unavailable');
-      await bridge.postMessage({ method: 'applyEmbeddingSettings', identity: desktopIdentity() });
-    } catch {
-      setError(t('settings.embedding.restartError'));
-    } finally {
-      setRestarting(false);
-    }
-  }
-
-  async function update(change: DesktopEmbeddingChange, activate = false) {
+  async function update(change: DesktopEmbeddingChange) {
     setSaving(change.mode);
     setError('');
     try {
@@ -112,7 +88,6 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
         setVerified(true);
       } else {
         setChoosing(undefined);
-        if (activate && updated.restartRequired && canRestart) await apply();
       }
     } catch {
       setError(
@@ -140,11 +115,11 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
         setChoosing(option.value);
         break;
       case 'account':
-        void update({ mode: 'account', consent: true }, true);
+        void update({ mode: 'account', consent: true });
         break;
       case 'local':
       case 'configured':
-        void update({ mode: option.value }, option.value === 'configured');
+        void update({ mode: option.value });
         break;
     }
   }
@@ -158,17 +133,14 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
   function saveCustom(form: HTMLFormElement) {
     const data = new FormData(form);
     const apiKey = String(data.get('apiKey') ?? '').trim();
-    return update(
-      {
-        mode: verified ? 'custom' : 'validate-custom',
-        consent: true,
-        endpoint: String(data.get('endpoint')).trim(),
-        model: String(data.get('model')).trim(),
-        dimensions: Number(data.get('dimensions')),
-        ...(apiKey ? { apiKey } : {}),
-      },
-      verified,
-    );
+    return update({
+      mode: verified ? 'custom' : 'validate-custom',
+      consent: true,
+      endpoint: String(data.get('endpoint')).trim(),
+      model: String(data.get('model')).trim(),
+      dimensions: Number(data.get('dimensions')),
+      ...(apiKey ? { apiKey } : {}),
+    });
   }
 
   const enabledModes = status
@@ -224,7 +196,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
               onChange={choose}
             />
           </div>
-          {selection === 'custom' && !status.restartRequired && (
+          {selection === 'custom' && (
             <div className="memory-settings-actions">
               <button
                 type="button"
@@ -268,41 +240,33 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
               </button>
             </div>
           )}
-          {activatingInBackground && (
-            <p className="memory-settings-hint" role="status">
-              {t('settings.embedding.activatingLocal')}
-            </p>
+          {selection === 'local' && !downloading && status.active !== 'local' && (
+            <div className="embedding-download-row">
+              {!status.localAvailable ? (
+                <FeedbackToast blocking>{t('settings.embedding.localUnsupported')}</FeedbackToast>
+              ) : status.download?.state === 'failed' ? (
+                <FeedbackToast blocking>{t('settings.embedding.download.failed')}</FeedbackToast>
+              ) : (
+                <p className="memory-settings-hint" role="status">
+                  {t(
+                    status.download?.state === 'cancelled'
+                      ? 'settings.embedding.download.cancelled'
+                      : 'settings.embedding.localWaiting',
+                  )}
+                </p>
+              )}
+              {status.localAvailable && saving !== 'local' && (
+                <button
+                  type="button"
+                  className="embedding-download-button"
+                  disabled={busy}
+                  onClick={() => void update({ mode: 'local' })}
+                >
+                  {t('settings.embedding.retryLocal')}
+                </button>
+              )}
+            </div>
           )}
-          {selection === 'local' &&
-            !downloading &&
-            !activatingInBackground &&
-            status.active !== 'local' && (
-              <div className="embedding-download-row">
-                {!status.localAvailable ? (
-                  <FeedbackToast blocking>{t('settings.embedding.localUnsupported')}</FeedbackToast>
-                ) : status.download?.state === 'failed' ? (
-                  <FeedbackToast blocking>{t('settings.embedding.download.failed')}</FeedbackToast>
-                ) : (
-                  <p className="memory-settings-hint" role="status">
-                    {t(
-                      status.download?.state === 'cancelled'
-                        ? 'settings.embedding.download.cancelled'
-                        : 'settings.embedding.localWaiting',
-                    )}
-                  </p>
-                )}
-                {status.localAvailable && saving !== 'local' && (
-                  <button
-                    type="button"
-                    className="embedding-download-button"
-                    disabled={busy}
-                    onClick={() => void update({ mode: 'local' })}
-                  >
-                    {t('settings.embedding.retryLocal')}
-                  </button>
-                )}
-              </div>
-            )}
 
           {accountIssue && (
             <div className="embedding-download-row">
@@ -317,7 +281,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
                 type="button"
                 className="embedding-download-button"
                 disabled={busy}
-                onClick={() => void update({ mode: 'account', consent: true }, true)}
+                onClick={() => void update({ mode: 'account', consent: true })}
               >
                 {t('settings.embedding.retryAccount')}
               </button>
@@ -408,43 +372,11 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
               )}
               busy={busy}
               onClose={closeDialog}
-              onSubmit={() => update({ mode: 'keyword' }, true)}
+              onSubmit={() => update({ mode: 'keyword' })}
             >
               <p>{t('settings.embedding.detail.keyword')}</p>
-              <p className="memory-settings-hint">
-                {t(
-                  canRestart
-                    ? 'settings.embedding.confirmRestart'
-                    : 'settings.embedding.confirmManualRestart',
-                )}
-              </p>
               {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             </SettingsFormDialog>
-          )}
-          {status.restartRequired && !choosing && (
-            <div className="embedding-restart-feedback">
-              <FeedbackToast tone={error ? 'danger' : 'default'}>
-                {error ||
-                  t(
-                    restarting
-                      ? 'settings.embedding.restarting'
-                      : 'settings.embedding.savedRestart',
-                    {
-                      mode: t(`settings.embedding.mode.${status.selected}`),
-                    },
-                  )}
-              </FeedbackToast>
-              {canRestart && !restarting && (
-                <button
-                  className="embedding-action"
-                  type="button"
-                  disabled={busy || downloading}
-                  onClick={() => void apply()}
-                >
-                  {t('settings.embedding.apply')}
-                </button>
-              )}
-            </div>
           )}
         </>
       )}
@@ -453,7 +385,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
           {t('settings.embedding.rebuilding')}
         </p>
       )}
-      {saving && !choosing && !restarting && (
+      {saving && !choosing && (
         <p className="memory-settings-hint" role="status">
           {t(
             saving === 'account'
@@ -462,9 +394,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
           )}
         </p>
       )}
-      {error && !choosing && !status?.restartRequired && (
-        <FeedbackToast tone="danger">{error}</FeedbackToast>
-      )}
+      {error && !choosing && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </SettingsFieldGroup>
   );
 }
