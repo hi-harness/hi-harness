@@ -35,6 +35,10 @@ export {
   removePrivateFile,
 } from './private-files.js';
 export { readTextFileSync } from './read-text-sync.js';
+export {
+  inspectPrivateCleanupFiles,
+  removeIdentifiedPrivateFiles,
+} from './private-file-cleanup.js';
 export { publishPrivateEntries } from './private-entries.js';
 export {
   prepareAgentWorkspace,
@@ -58,4 +62,8 @@ export {
 export { projectDirectory } from './local.js';
 
 export { createPrivateFile, readLocalFileChunks } from './private-stream.js';
+export {
+  allocateIdentifiedPrivateFile,
+  privateFileAllocationReceipt,
+} from './private-file-allocation.js';
 export { acquirePrivateProcessOwner, preparePrivateDirectory } from './private-owner.js';

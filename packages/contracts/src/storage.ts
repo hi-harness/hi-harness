@@ -49,6 +49,7 @@ export interface StorageInstancesSnapshot {
     readonly state: 'ready' | 'failed' | 'pending' | 'retired';
     readonly progress?: 'migrating' | 'catching_up' | 'caught_up' | 'failed';
     readonly actions: readonly StorageInstanceAction[];
+    readonly cleanupOperation?: { readonly operationId: string; readonly expectedRevision: number };
   })[];
   readonly publication?: {
     readonly operationId: string;

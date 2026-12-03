@@ -60,7 +60,7 @@ export async function readPackageText(url: { protocol: string; href: string }): 
 /** Trusted service configuration only. Not an API for client-supplied file paths. */
 export async function prepareLocalDatabaseFile(
   filename: string,
-  options: { mustExist?: boolean } = {},
+  options: { mustExist?: boolean; allowEmpty?: boolean } = {},
 ): Promise<string> {
   const absolute = path.resolve(filename);
   if (!options.mustExist) await mkdir(path.dirname(absolute), { recursive: true, mode: 0o700 });
@@ -80,7 +80,8 @@ export async function prepareLocalDatabaseFile(
   if (existing && existing.nlink !== 1)
     throw new Error('Database must not have multiple hard links');
   if (options.mustExist) {
-    if (!existing?.size) throw new Error('database_file_missing');
+    if (!existing || (!existing.size && !options.allowEmpty))
+      throw new Error('database_file_missing');
     return resolved;
   }
   const file = await open(resolved, 'a', 0o600);

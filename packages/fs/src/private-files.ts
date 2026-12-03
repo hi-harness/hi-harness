@@ -1,4 +1,5 @@
 import { realpath, chmod, lstat, mkdir, open, rename, rm, writeFile } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import lockfile from 'proper-lockfile';
@@ -282,11 +283,19 @@ export async function assertExistingPrivateFile(path: string): Promise<void> {
 }
 
 /** Compare private files even when their configured paths differ. */
-export async function identifyPrivateFile(path: string): Promise<{
+export async function identifyPrivateFile(
+  path: string,
+  opened?: FileHandle,
+): Promise<{
   location: string;
   fileKey?: string;
 }> {
   const value = await privateFileStat(path);
+  if (opened) {
+    const expected = await opened.stat({ bigint: true });
+    if (value.dev !== expected.dev || value.ino !== expected.ino)
+      throw new Error('Private file identity changed after opening');
+  }
   const location = await realpath(path);
   // Linux can expose mutable ctime as birthtime where the filesystem lacks creation times.
   const birth =

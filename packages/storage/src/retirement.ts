@@ -1,4 +1,9 @@
-import { storageFormatKey, type StorageConnectionConfig } from './backend.js';
+import {
+  storageFormatKey,
+  type StorageCleanupFile,
+  type StorageConnectionConfig,
+} from './backend.js';
+import { readStorageCleanupFiles } from './cleanup.js';
 import type {
   StorageInstanceConfiguration,
   StorageLayout,
@@ -17,6 +22,8 @@ export interface StorageRetirementRequest {
 export interface StorageCleanupProof {
   readonly config: StorageConnectionConfig;
   readonly identity: StorageMigrationIdentity & { readonly fileKey: string };
+  readonly files?: readonly StorageCleanupFile[];
+  readonly provisionOperationId?: string;
 }
 
 export interface RetiredStorageRecord extends Omit<StorageInstanceConfiguration, 'config'> {
@@ -34,16 +41,23 @@ function readCleanupProof(value: unknown): StorageCleanupProof {
   if (!isRecord(value) || !isRecord(value.config) || !isRecord(value.identity))
     throw new Error('Invalid retired storage cleanup proof');
   const { location, fileKey } = value.identity;
+  const { provisionOperationId } = value;
   if (
     typeof location !== 'string' ||
     !location ||
     location.length > 4096 ||
     typeof fileKey !== 'string' ||
     !fileKey ||
-    fileKey.length > 4096
+    fileKey.length > 4096 ||
+    (provisionOperationId !== undefined && !isStorageOperationName(provisionOperationId))
   )
     throw new Error('Invalid retired storage cleanup identity');
-  return { config: value.config as StorageConnectionConfig, identity: { location, fileKey } };
+  return {
+    config: value.config as StorageConnectionConfig,
+    identity: { location, fileKey },
+    ...(value.files === undefined ? {} : { files: readStorageCleanupFiles(value.files) }),
+    ...(provisionOperationId ? { provisionOperationId } : {}),
+  };
 }
 
 export function readRetiredStorage(value: unknown): RetiredStorageRecord {

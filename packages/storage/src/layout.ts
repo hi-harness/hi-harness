@@ -6,6 +6,7 @@ import {
   type StorageConnectionConfig,
   type StorageFormatKey,
 } from './backend.js';
+import { readStorageCleanupRecord, type StorageCleanupRecord } from './cleanup.js';
 import {
   finishStoragePublication,
   largestRejectedPublication,
@@ -46,6 +47,7 @@ export interface StorageLayout {
   readonly storageCommands?: readonly StorageControlCommandRecord[];
   readonly replication?: StorageReplicationLayout;
   readonly retiredStorages?: readonly RetiredStorageRecord[];
+  readonly cleanupOperations?: readonly StorageCleanupRecord[];
 }
 
 export function nextStorageInstanceId(key: StorageFormatKey, existingIds: Iterable<string>) {
@@ -152,11 +154,28 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
       retiredStorages.some(({ retiredRevision }) => retiredRevision > configRevision))
   )
     throw new Error('Invalid retired storage history');
+  if (value.cleanupOperations !== undefined && !Array.isArray(value.cleanupOperations))
+    throw new Error('Invalid storage cleanup history');
+  const cleanupOperations = value.cleanupOperations?.map(readStorageCleanupRecord);
+  if (
+    cleanupOperations &&
+    (new Set(cleanupOperations.map(({ targetId }) => targetId)).size !== cleanupOperations.length ||
+      cleanupOperations.some(({ targetId, expectedRevision }) => {
+        const retired = retiredStorages?.find(({ id }) => id === targetId);
+        return (
+          !retired?.cleanupProof ||
+          expectedRevision < retired.retiredRevision ||
+          expectedRevision >= configRevision
+        );
+      }))
+  )
+    throw new Error('Invalid storage cleanup history');
   const operationIds = [
     ...(publications?.map(({ request }) => request.operationId) ?? []),
     ...(pendingPublication ? [pendingPublication.operationId] : []),
     ...(storageCommands?.map(({ operationId }) => operationId) ?? []),
     ...(retiredStorages?.map(({ operationId }) => operationId) ?? []),
+    ...(cleanupOperations?.map(({ operationId }) => operationId) ?? []),
   ];
   if (new Set(operationIds).size !== operationIds.length)
     throw new Error('storage_control_operation_conflict');
@@ -176,6 +195,7 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     ...(storageCommands ? { storageCommands } : {}),
     ...(replication ? { replication } : {}),
     ...(retiredStorages ? { retiredStorages } : {}),
+    ...(cleanupOperations ? { cleanupOperations } : {}),
   };
 }
 
@@ -189,6 +209,7 @@ export type StoragePublicationQueue = <Result>(
 ) => Promise<Result>;
 
 export type StorageRetirementMutation = StoragePublicationQueue;
+export type StorageCleanupMutation = StoragePublicationQueue;
 
 export type StoragePublicationCompletion = (
   current: StorageLayout,
@@ -307,7 +328,7 @@ export class StorageLayoutStore {
   }
 }
 
-type LayoutMutation = 'initialize' | 'configuration' | 'queue' | 'complete' | 'retire';
+type LayoutMutation = 'initialize' | 'configuration' | 'queue' | 'complete' | 'retire' | 'cleanup';
 
 async function transactLayout<Result>(
   paths: StorageLayoutPaths,
@@ -347,6 +368,11 @@ async function transactLayout<Result>(
           throw new Error('storage_instance_definition_conflict');
       }
     }
+    if (
+      mutation !== 'cleanup' &&
+      !isDeepStrictEqual(current?.cleanupOperations, next.cleanupOperations)
+    )
+      throw new Error('storage_cleanup_history_conflict');
     if (
       mutation !== 'complete' &&
       JSON.stringify(current?.publications) !== JSON.stringify(next.publications)
@@ -388,6 +414,7 @@ export function createManagedStorageLayout(dataRoot: string) {
   const layout = new StorageLayoutStore(dataRoot);
   const queue: StoragePublicationQueue = (update) => transactLayout(paths, 'queue', update);
   const retire: StorageRetirementMutation = (update) => transactLayout(paths, 'retire', update);
+  const cleanup: StorageCleanupMutation = (update) => transactLayout(paths, 'cleanup', update);
   const complete: StoragePublicationCompletion = (current, result, epoch) =>
     transactLayout(paths, 'complete', async (latest) => {
       if (JSON.stringify(latest) !== JSON.stringify(current))
@@ -399,6 +426,7 @@ export function createManagedStorageLayout(dataRoot: string) {
     layout,
     queue,
     retire,
+    cleanup,
     complete,
     initialize(initial: StorageLayout): Promise<void> {
       return transactLayout(paths, 'initialize', async (current) => {

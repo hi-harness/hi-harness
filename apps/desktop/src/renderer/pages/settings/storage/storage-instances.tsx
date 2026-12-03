@@ -52,9 +52,32 @@ const stateLabels = {
 
 type Intent = { operationId: string; expectedRevision: number } & (
   | { action: 'create' }
-  | { action: 'migrate' | 'requestPrimary'; targetId: string }
+  | { action: 'migrate' | 'requestPrimary' | 'retire' | 'cleanup'; targetId: string }
 );
 type ReadState = 'loading' | 'ready' | 'notManaged' | 'failed';
+
+const instanceActions = {
+  migrate: {
+    label: 'settings.storageInstances.migrate',
+    title: 'settings.storageInstances.migrateTitle',
+    confirmation: 'settings.storageInstances.confirmMigration',
+  },
+  requestPrimary: {
+    label: 'settings.storageInstances.switch',
+    title: 'settings.storageInstances.switchTitle',
+    confirmation: 'settings.storageInstances.confirmSwitch',
+  },
+  retire: {
+    label: 'settings.storageInstances.retire',
+    title: 'settings.storageInstances.retire',
+    confirmation: 'settings.storageInstances.confirmRetirement',
+  },
+  cleanup: {
+    label: 'settings.storageInstances.cleanup',
+    title: 'settings.storageInstances.cleanup',
+    confirmation: 'settings.storageInstances.confirmCleanup',
+  },
+} as const;
 
 function newestSnapshot(
   current: StorageInstancesSnapshot | undefined,
@@ -147,7 +170,11 @@ function StorageInstancesForSession({
   function open(action: Intent['action'], targetId?: string) {
     if (!snapshot) return;
     setFailure(undefined);
-    const expected = {
+    const retry =
+      action === 'cleanup'
+        ? snapshot.instances.find((instance) => instance.id === targetId)?.cleanupOperation
+        : undefined;
+    const expected = retry ?? {
       operationId: crypto.randomUUID(),
       expectedRevision: snapshot.configRevision,
     };
@@ -205,11 +232,9 @@ function StorageInstancesForSession({
   }
 
   const title =
-    intent?.action === 'create'
-      ? t('settings.storageInstances.create')
-      : intent?.action === 'migrate'
-        ? t('settings.storageInstances.migrateTitle')
-        : t('settings.storageInstances.switchTitle');
+    intent && intent.action !== 'create'
+      ? t(instanceActions[intent.action].title)
+      : t('settings.storageInstances.create');
   return (
     <section
       className="storage-instance-section grouped-settings"
@@ -252,7 +277,7 @@ function StorageInstancesForSession({
             {snapshot.primaryStorageId === instance.id && (
               <span>{t('settings.storageInstances.primary')}</span>
             )}
-            {(['migrate', 'requestPrimary'] as const)
+            {(['migrate', 'requestPrimary', 'retire', 'cleanup'] as const)
               .filter((action) => instance.actions.includes(action))
               .map((action) => (
                 <button
@@ -266,9 +291,9 @@ function StorageInstancesForSession({
                   onClick={() => open(action, instance.id)}
                 >
                   {t(
-                    action === 'migrate'
-                      ? 'settings.storageInstances.migrate'
-                      : 'settings.storageInstances.switch',
+                    action === 'cleanup' && instance.cleanupOperation
+                      ? 'settings.storageInstances.retryCleanup'
+                      : instanceActions[action].label,
                   )}
                 </button>
               ))}
@@ -324,14 +349,7 @@ function StorageInstancesForSession({
               </fieldset>
             </>
           ) : (
-            <p>
-              {t(
-                intent.action === 'migrate'
-                  ? 'settings.storageInstances.confirmMigration'
-                  : 'settings.storageInstances.confirmSwitch',
-                { instance: intent.targetId },
-              )}
-            </p>
+            <p>{t(instanceActions[intent.action].confirmation, { instance: intent.targetId })}</p>
           )}
           {failure && <FeedbackToast tone="danger">{failure}</FeedbackToast>}
         </SettingsFormDialog>

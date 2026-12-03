@@ -21,7 +21,7 @@ export interface StorageConfigSchema {
   parse(config: unknown): StorageConnectionConfig;
 }
 
-export type StorageOpenMode = 'create-or-adopt' | 'reopen';
+export type StorageOpenMode = 'create-or-adopt' | 'reopen' | 'provision-managed';
 
 export interface StorageOpenContext {
   readonly dataRoot: string;
@@ -32,6 +32,36 @@ export interface StorageOpenContext {
   readonly exclusive?: boolean;
   readonly legacyScope?: DataScope;
   readonly legacyWorkspaceId?: string;
+}
+
+export interface StorageManagedProvisionContext extends StorageOpenContext {
+  readonly managedOperationId: string;
+}
+
+export interface StorageCleanupFile {
+  readonly name: string;
+  readonly fileKey: string;
+}
+
+export interface StorageCleanupContext {
+  readonly dataRoot: string;
+  readonly instanceId: string;
+  readonly operationId: string;
+  readonly provisionOperationId?: string;
+  readonly expectedIdentity: StorageMigrationIdentity & { readonly fileKey: string };
+  readonly protectedIdentities: readonly StorageMigrationIdentity[];
+}
+
+export interface StorageFileCleanup {
+  inspect(
+    config: StorageConnectionConfig,
+    context: StorageCleanupContext,
+  ): Promise<readonly StorageCleanupFile[]>;
+  remove(
+    config: StorageConnectionConfig,
+    context: StorageCleanupContext,
+    files: readonly StorageCleanupFile[],
+  ): Promise<void>;
 }
 
 export class MissingStorageDataError extends Error {
@@ -54,11 +84,18 @@ export interface StorageFormatRegistration<Service extends StorageService = Stor
   readonly configSchema: StorageConfigSchema;
   /** Optional private-instance provisioning schema exposed to the installed host. */
   readonly managedConfigSchema?: StorageConfigSchema;
+  /** Optional physical cleanup for a closed, retired application-managed instance. */
+  readonly cleanup?: StorageFileCleanup;
   /** Identify existing backend data without opening it for writes or running schema work. */
   identify?(
     config: StorageConnectionConfig,
     context: StorageOpenContext,
   ): Promise<StorageMigrationIdentity>;
+  /** Resume only an allocation proven to belong to the persisted reservation. */
+  provisionManaged?(
+    config: StorageConnectionConfig,
+    context: StorageManagedProvisionContext,
+  ): Promise<StorageBackend<Service>>;
   create(
     config: StorageConnectionConfig,
     context: StorageOpenContext,
@@ -95,6 +132,11 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
       (typeof registration.managedConfigSchema?.parse !== 'function' ||
         registration.managedConfigSchema.definition === undefined)) ||
     (registration.identify !== undefined && typeof registration.identify !== 'function') ||
+    (registration.provisionManaged !== undefined &&
+      typeof registration.provisionManaged !== 'function') ||
+    (registration.cleanup !== undefined &&
+      (typeof registration.cleanup?.inspect !== 'function' ||
+        typeof registration.cleanup?.remove !== 'function')) ||
     typeof registration.create !== 'function'
   )
     throw new Error(`Invalid storage registration: ${key}`);

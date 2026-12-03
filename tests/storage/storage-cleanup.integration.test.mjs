@@ -1,0 +1,251 @@
+import assert from 'node:assert/strict';
+import {
+  access,
+  link,
+  mkdir,
+  readFile,
+  rename,
+  symlink,
+  unlink,
+  writeFile,
+} from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { test } from 'node:test';
+import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
+import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import { testDirectory } from '../support/test-directory.mjs';
+
+const primary = 'standard-sqlite-1-001';
+const replica = 'standard-sqlite-1-002';
+const next = 'standard-sqlite-1-003';
+const format = { type: 'standard', format: 'sqlite', formatVersion: 1 };
+const context = {
+  scope: { tenantId: 'tenant', accountId: 'account', agentId: 'agent' },
+  principalId: 'account',
+  requestId: 'request',
+  traceId: 'trace',
+};
+
+async function setup(t, wrapCleanup = (capability) => capability) {
+  const dataRoot = await testDirectory('storage-file-cleanup-');
+  const registry = new StorageRegistry();
+  const [registration] = sqliteStoragePlugin.create();
+  registry.registerFormat({ ...registration, cleanup: wrapCleanup(registration.cleanup) });
+  async function open() {
+    const manager = await StorageManager.open({
+      registry,
+      dataRoot,
+      exclusive: true,
+      initial: { ...format, config: {} },
+    });
+    t.after(() => manager.close());
+    return manager;
+  }
+  const manager = await open();
+  const { snapshot } = await manager.executeStorageCommand({
+    action: 'create',
+    operationId: 'create-replica',
+    expectedRevision: 1,
+    format,
+    config: {},
+  });
+  const primaryFile = (await manager.getBackend(primary).migration.identify()).location;
+  const replicaFile = (await manager.getBackend(replica).migration.identify()).location;
+  async function retire() {
+    const result = await manager.executeStorageCommand({
+      action: 'retire',
+      targetId: replica,
+      operationId: 'retire-replica',
+      expectedRevision: snapshot.configRevision,
+    });
+    return result.snapshot;
+  }
+  return { manager, open, retire, primaryFile, replicaFile, revision: snapshot.configRevision };
+}
+
+function cleanup(expectedRevision, overrides) {
+  return {
+    action: 'cleanup',
+    targetId: replica,
+    operationId: 'cleanup-replica',
+    expectedRevision,
+    ...overrides,
+  };
+}
+
+function replicaRow(snapshot) {
+  return snapshot.instances.find(({ id }) => id === replica);
+}
+
+test('clean only retired managed SQLite files and preserve the primary across restarts', async (t) => {
+  const { manager, open, retire, primaryFile, replicaFile, revision } = await setup(t);
+  await manager.storage.transaction(context, (tx) =>
+    tx.put('cleanup-fixture', { id: 'primary-record', expectedRevision: null, value: 'saved' }),
+  );
+  await assert.rejects(manager.executeStorageCommand(cleanup(revision)), { code: 'conflict' });
+  await assert.rejects(manager.executeStorageCommand(cleanup(revision, { targetId: primary })), {
+    code: 'conflict',
+  });
+  const unrelated = join(dirname(replicaFile), 'manual-backup.sqlite');
+  await writeFile(unrelated, 'keep', { mode: 0o600 });
+  const retired = await retire();
+  assert.deepEqual(replicaRow(retired).actions, ['cleanup']);
+  await access(replicaFile);
+  await assert.rejects(manager.executeStorageCommand(cleanup(revision)), { code: 'conflict' });
+  const command = cleanup(retired.configRevision);
+  const { snapshot } = await manager.executeStorageCommand(command);
+  assert.deepEqual(replicaRow(snapshot).actions, []);
+  assert.equal(replicaRow(snapshot).state, 'retired');
+  assert.ok(!JSON.stringify(snapshot).includes(replicaFile));
+  await assert.rejects(access(replicaFile), { code: 'ENOENT' });
+  await assert.rejects(access(join(dirname(replicaFile), '.pa.sqlite.ownership')), {
+    code: 'ENOENT',
+  });
+  assert.equal(await readFile(unrelated, 'utf8'), 'keep');
+  await manager.close();
+
+  const reopened = await open();
+  assert.equal(reopened.snapshot().primaryStorageId, primary);
+  await access(primaryFile);
+  const saved = await reopened.storage.transaction(context, (tx) =>
+    tx.get('cleanup-fixture', 'primary-record'),
+  );
+  assert.equal(saved.value, 'saved');
+  const repeated = await reopened.executeStorageCommand(command);
+  assert.equal(repeated.snapshot.configRevision, snapshot.configRevision);
+  const created = await reopened.executeStorageCommand({
+    action: 'create',
+    operationId: 'create-replacement',
+    expectedRevision: snapshot.configRevision,
+    format,
+    config: {},
+  });
+  assert.ok(created.snapshot.instances.some(({ id, state }) => id === next && state === 'ready'));
+});
+
+test('resume the same durable cleanup after an interrupted removal', async (t) => {
+  let interrupted = false;
+  const { manager, open, retire, replicaFile } = await setup(t, (capability) => ({
+    ...capability,
+    async remove(config, options, files) {
+      if (!interrupted) {
+        const directory = dirname(options.expectedIdentity.location);
+        const staging = join(directory, `.cleanup-${options.operationId}`);
+        await mkdir(staging, { mode: 0o700 });
+        await rename(`${replicaFile}-journal`, join(staging, 'pa.sqlite-journal'));
+        await unlink(replicaFile);
+        interrupted = true;
+        throw new Error('Interrupted after deleting the database and moving a sidecar');
+      }
+      await capability.remove(config, options, files);
+    },
+  }));
+  await writeFile(`${replicaFile}-journal`, 'retired sidecar', { mode: 0o600 });
+  const retired = await retire();
+  const command = cleanup(retired.configRevision);
+  await assert.rejects(manager.executeStorageCommand(command), { code: 'unavailable' });
+  assert.equal(interrupted, true);
+  await manager.close();
+
+  const reopened = await open();
+  const { snapshot } = await reopened.executeStorageCommand({ action: 'list' });
+  assert.deepEqual(replicaRow(snapshot).actions, ['cleanup']);
+  assert.deepEqual(replicaRow(snapshot).cleanupOperation, {
+    operationId: command.operationId,
+    expectedRevision: command.expectedRevision,
+  });
+  await assert.rejects(
+    reopened.executeStorageCommand(
+      cleanup(snapshot.configRevision, { operationId: 'another-cleanup' }),
+    ),
+    { code: 'conflict' },
+  );
+  const completed = await reopened.executeStorageCommand(command);
+  assert.deepEqual(replicaRow(completed.snapshot).actions, []);
+  assert.equal(replicaRow(completed.snapshot).cleanupOperation, undefined);
+  await assert.rejects(access(replicaFile), { code: 'ENOENT' });
+  await assert.rejects(access(join(dirname(replicaFile), `.cleanup-${command.operationId}`)), {
+    code: 'ENOENT',
+  });
+});
+
+test('leave replaced files, unsafe aliases, and sidecars that appeared after retirement intact', async (t) => {
+  const { manager, retire, replicaFile } = await setup(t);
+  const retired = await retire();
+  const command = cleanup(retired.configRevision);
+  const backup = `${replicaFile}.backup`;
+  await rename(replicaFile, backup);
+  await writeFile(replicaFile, 'replacement', { mode: 0o600 });
+  await assert.rejects(manager.executeStorageCommand(command), { code: 'unavailable' });
+  assert.equal(await readFile(replicaFile, 'utf8'), 'replacement');
+  await unlink(replicaFile);
+
+  if (process.platform !== 'win32') {
+    await symlink(backup, replicaFile);
+    await assert.rejects(manager.executeStorageCommand(command), { code: 'unavailable' });
+    await access(replicaFile);
+    await unlink(replicaFile);
+  }
+  await link(backup, replicaFile);
+  await assert.rejects(manager.executeStorageCommand(command), { code: 'unavailable' });
+  await access(replicaFile);
+  await unlink(replicaFile);
+  await rename(backup, replicaFile);
+
+  const unexpected = `${replicaFile}-journal`;
+  await writeFile(unexpected, 'new sidecar', { mode: 0o600 });
+  await assert.rejects(manager.executeStorageCommand(command), { code: 'conflict' });
+  const { snapshot } = await manager.executeStorageCommand({ action: 'list' });
+  assert.deepEqual(replicaRow(snapshot).actions, []);
+  assert.equal(snapshot.configRevision, retired.configRevision);
+  assert.equal(await readFile(unexpected, 'utf8'), 'new sidecar');
+  await access(replicaFile);
+});
+
+test('protect a retired database referenced by an active custom configuration', async (t) => {
+  const { manager, retire, replicaFile } = await setup(t);
+  const retired = await retire();
+  await manager.layout.compareAndSwap(retired.configRevision, async (layout) => ({
+    ...layout,
+    activeStorages: [
+      ...layout.activeStorages,
+      {
+        ...format,
+        id: next,
+        formatComment: 'Configured database',
+        config: { databasePath: replicaFile },
+      },
+    ],
+  }));
+  const { snapshot } = await manager.executeStorageCommand({ action: 'list' });
+  assert.deepEqual(replicaRow(snapshot).actions, []);
+  await assert.rejects(manager.executeStorageCommand(cleanup(snapshot.configRevision)), {
+    code: 'conflict',
+  });
+  await access(replicaFile);
+});
+
+test('protect a managed ownership receipt changed after cleanup is queued', async (t) => {
+  let tamper = true;
+  const { manager, retire, replicaFile } = await setup(t, (capability) => ({
+    ...capability,
+    async remove(config, options, files) {
+      if (tamper) {
+        tamper = false;
+        await writeFile(join(dirname(replicaFile), '.pa.sqlite.ownership'), 'foreign receipt');
+      }
+      await capability.remove(config, options, files);
+    },
+  }));
+  const marker = join(dirname(replicaFile), '.pa.sqlite.ownership');
+  const original = await readFile(marker);
+  const retired = await retire();
+  const request = cleanup(retired.configRevision);
+  await assert.rejects(manager.executeStorageCommand(request), { code: 'unavailable' });
+  assert.equal(await readFile(marker, 'utf8'), 'foreign receipt');
+  await access(replicaFile);
+  await writeFile(marker, original);
+  await manager.executeStorageCommand(request);
+  await assert.rejects(access(replicaFile), { code: 'ENOENT' });
+  await assert.rejects(access(marker), { code: 'ENOENT' });
+});

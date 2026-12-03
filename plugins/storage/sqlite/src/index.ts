@@ -7,6 +7,8 @@ import {
   type StorageFormatRegistration,
   type StorageOpenContext,
 } from '@hh/storage/backend';
+import { sqliteFileCleanup } from './cleanup.js';
+import { allocateManagedSqliteFile } from './managed.js';
 import { attachMemorySqlite } from './memory/index.js';
 import { attachPromptCaptureSqlite } from './prompts.js';
 import { openSqliteStorage } from './sqlite/database.js';
@@ -36,6 +38,7 @@ function sqlitePath(
 const sqlite: StorageFormatRegistration = {
   ...sqliteFormat,
   formatComment: 'v1: A single SQLite database per storage instance',
+  cleanup: sqliteFileCleanup,
   configSchema: {
     definition: {
       type: 'object',
@@ -50,6 +53,27 @@ const sqlite: StorageFormatRegistration = {
   managedConfigSchema: {
     definition: { type: 'object', additionalProperties: false, properties: {} },
     parse: z.strictObject({}).parse,
+  },
+  async provisionManaged(config, context) {
+    const { managedOperationId: _operationId, ...openContext } = context;
+    const expectedIdentity = await allocateManagedSqliteFile(config, context);
+    const backend = await sqlite.create(config, {
+      ...openContext,
+      mode: 'provision-managed',
+      expectedIdentity,
+    });
+    try {
+      const actual = await backend.migration?.identify();
+      if (
+        actual?.location !== expectedIdentity.location ||
+        actual.fileKey !== expectedIdentity.fileKey
+      )
+        throw new Error('Managed SQLite allocation identity changed');
+      return backend;
+    } catch (error) {
+      await backend.close();
+      throw error;
+    }
   },
   async identify(value, context) {
     const { databasePath } = connection.parse(value);

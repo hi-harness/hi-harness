@@ -39,12 +39,14 @@ export async function openSqliteStorage(
 ): Promise<SqliteStorageAdapterHandle> {
   if (typeof options !== 'string' && !path.isAbsolute(options.dataRoot))
     throw new Error('dataRoot must be an absolute directory');
-  const mustExist = mode === 'reopen';
+  if (mode === 'provision-managed' && !expectedIdentity?.fileKey)
+    throw new Error('Managed SQLite requires an allocated file identity');
+  const mustExist = mode !== 'create-or-adopt';
   const databasePath = await prepareLocalDatabaseFile(
     typeof options === 'string'
       ? options
       : (options.databasePath ?? path.join(options.dataRoot, 'db', 'pa.sqlite')),
-    { mustExist },
+    { mustExist, allowEmpty: mode === 'provision-managed' },
   ).catch((error: unknown) => {
     if (error instanceof Error && error.message === 'database_file_missing')
       throw new MissingStorageDataError({ cause: error });

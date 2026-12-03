@@ -26,6 +26,9 @@ async function setup(t, wrap = (backend) => backend) {
     async create(config, options) {
       return wrap(await registration.create(config, options), options.instanceId);
     },
+    async provisionManaged(config, options) {
+      return wrap(await registration.provisionManaged(config, options), options.instanceId);
+    },
   });
   const open = async (exclusive = true) => {
     const manager = await StorageManager.open({
@@ -121,7 +124,12 @@ test('retire a managed SQLite instance without deleting its file or reusing its 
   assert.equal(readRecord(identity.location, 'preserved'), JSON.stringify('preserved'));
   const layout = await manager.layout.read();
   assert.equal(layout.managedInstances[second], undefined);
-  assert.deepEqual(layout.retiredStorages[0].cleanupProof, { config: {}, identity });
+  const proof = layout.retiredStorages[0].cleanupProof;
+  assert.deepEqual(proof.config, {});
+  assert.deepEqual(proof.identity, identity);
+  assert.ok(
+    proof.files.some(({ name, fileKey }) => name === 'pa.sqlite' && fileKey === identity.fileKey),
+  );
   await assert.rejects(
     manager.layout.compareAndSwap(snapshot.configRevision, async (layout) => ({
       ...layout,
@@ -194,12 +202,17 @@ test('retry a close failure without exposing the retired handle or republishing 
   assert.equal(closes, 1);
   assert.equal(manager.getBackend(second), undefined);
   assert.equal((await manager.layout.read()).retiredStorages[0].retiredRevision, revision + 1);
+  const cleanup = request(revision + 1, { action: 'cleanup', operationId: 'cleanup-second' });
+  await assert.rejects(manager.executeStorageCommand(cleanup), { code: 'conflict' });
+  const { snapshot } = await manager.executeStorageCommand({ action: 'list' });
+  assert.deepEqual(snapshot.instances.find(({ id }) => id === second).actions, []);
   await assert.rejects(manager.executeStorageCommand(request(revision, { targetId: first })), {
     code: 'conflict',
   });
   const retried = await manager.executeStorageCommand(command);
   assert.equal(closes, 2);
   assert.equal(retried.snapshot.configRevision, revision + 1);
+  assert.deepEqual(retried.snapshot.instances.find(({ id }) => id === second).actions, ['cleanup']);
   assert.equal(readRecord(identity.location, 'retained'), JSON.stringify('retained'));
   await manager.close();
   const nonOwner = await open(false);

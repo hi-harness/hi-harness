@@ -25,9 +25,15 @@ import {
 } from './backend.js';
 import type { StorageReplicationPoint } from './replication.js';
 import {
+  inspectRetiredStorage,
+  performStorageCleanup,
+  storageCleanupTargetAvailable,
+} from './cleanup.js';
+import {
   createManagedStorageLayout,
   nextStorageInstanceId,
   type StorageInstanceConfiguration,
+  type StorageCleanupMutation,
   type StorageLayout,
   type StorageLayoutStore,
   type StoragePublicationQueue,
@@ -57,6 +63,7 @@ import {
   persistStorageRetirement,
   storageRetirementReplay,
   storageRetirementTarget,
+  type RetiredStorageRecord,
 } from './retirement.js';
 
 export { nextStorageInstanceId, StorageLayoutStore } from './layout.js';
@@ -96,8 +103,16 @@ export class StorageRegistry<Service extends StorageService = StorageService> {
 
   listManagedFormats(): readonly StorageFormatDescription[] {
     return [...this.#formats.values()].flatMap(
-      ({ type, format, formatVersion, formatComment, managedConfigSchema }) =>
-        managedConfigSchema
+      ({
+        type,
+        format,
+        formatVersion,
+        formatComment,
+        managedConfigSchema,
+        provisionManaged,
+        identify,
+      }) =>
+        managedConfigSchema && (provisionManaged || (type === 'auxiliary' && !identify))
           ? [
               {
                 type,
@@ -154,6 +169,7 @@ const storageControlConflicts = new Set([
   'storage_retirement_replication_pending',
   'storage_retirement_in_progress',
   'storage_retirement_primary',
+  'storage_cleanup_target_unavailable',
   'storage_managed_instance_path_exists',
 ]);
 
@@ -201,6 +217,7 @@ async function openStorageInstance<Service extends StorageService>(
   instance: StorageInstanceConfiguration,
   context: Omit<StorageOpenContext, 'instanceId'>,
   identities: Map<string, StorageMigrationIdentity>,
+  managedOperationId?: string,
 ): Promise<StorageBackend<Service>> {
   const registration = registry.getFormat(instance);
   if (!registration) throw new StorageOpenError(instance.id, 'format_unavailable');
@@ -229,6 +246,15 @@ async function openStorageInstance<Service extends StorageService>(
         throw new StorageOpenError(instance.id, 'identity_changed');
       identities.set(instance.id, actual);
       factoryContext = { ...factoryContext, expectedIdentity: actual };
+    }
+    if (managedOperationId) {
+      if (registration.provisionManaged)
+        return await registration.provisionManaged(config, {
+          ...factoryContext,
+          managedOperationId,
+        });
+      if (registration.type !== 'auxiliary' || registration.identify)
+        throw new Error('storage_managed_format_unavailable');
     }
     return await registration.create(config, factoryContext);
   } catch (error) {
@@ -276,6 +302,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
   readonly #exclusive: boolean;
   readonly #queuePublication: StoragePublicationQueue;
   readonly #retireLayout: StorageRetirementMutation;
+  readonly #cleanupLayout: StorageCleanupMutation;
   readonly #retired = new Set<string>();
   readonly #identifyForReopen: (
     instance: StorageInstanceConfiguration,
@@ -294,6 +321,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     exclusive: boolean,
     queuePublication: StoragePublicationQueue,
     retireLayout: StorageRetirementMutation,
+    cleanupLayout: StorageCleanupMutation,
     identifyForReopen: (
       instance: StorageInstanceConfiguration,
     ) => Promise<StorageMigrationIdentity | undefined>,
@@ -308,6 +336,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     this.#exclusive = exclusive;
     this.#queuePublication = queuePublication;
     this.#retireLayout = retireLayout;
+    this.#cleanupLayout = cleanupLayout;
     this.#identifyForReopen = identifyForReopen;
   }
 
@@ -317,7 +346,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
     ...context
   }: StorageManagerOptions<Service>): Promise<StorageManager<Service>> {
     const dataRoot = await preparePrivateDirectory(context.dataRoot);
-    const { layout, initialize, queue, complete, retire } = createManagedStorageLayout(dataRoot);
+    const { layout, initialize, queue, complete, retire, cleanup } =
+      createManagedStorageLayout(dataRoot);
     const releaseOwner = context.exclusive
       ? await acquirePrivateProcessOwner(join(dataRoot, 'db', '.runtime-owners')).catch(
           (error: unknown) => {
@@ -416,6 +446,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
         context.exclusive === true,
         queue,
         retire,
+        cleanup,
         async (instance) => {
           const registration = registry.getFormat(instance);
           if (!registration?.identify) return undefined;
@@ -502,8 +533,15 @@ export class StorageManager<Service extends StorageService = StorageService> {
         case 'retire':
           await this.#retireManaged(command);
           break;
-        case 'cleanup':
-          throw new Error('storage_control_action_unavailable');
+        case 'cleanup': {
+          const { operationId, targetId, expectedRevision } = command;
+          await performStorageCleanup(
+            this.#cleanupLayout,
+            { operationId, targetId, expectedRevision },
+            (layout, retired) => this.#checkCleanupAccess(layout, retired),
+          );
+          break;
+        }
       }
       return {
         snapshot: await this.#controlSnapshot(),
@@ -567,9 +605,23 @@ export class StorageManager<Service extends StorageService = StorageService> {
             if (!managed?.ready || !expected?.fileKey) return undefined;
             const actual = await this.#identifyForReopen(instance).catch(() => undefined);
             if (!actual || !storageMigrationIdentityMatches(expected, actual)) return undefined;
+            const identity = { ...expected, fileKey: expected.fileKey };
+            const cleanup = this.registry.getFormat(instance)?.cleanup;
+            const files = await cleanup
+              ?.inspect(instance.config, {
+                dataRoot: this.factoryContext.dataRoot,
+                instanceId: instance.id,
+                operationId: command.operationId,
+                provisionOperationId: managed.operationId,
+                expectedIdentity: identity,
+                protectedIdentities: [],
+              })
+              .catch(() => undefined);
             return {
               config: instance.config,
-              identity: { ...expected, fileKey: expected.fileKey },
+              identity,
+              provisionOperationId: managed.operationId,
+              ...(files ? { files } : {}),
             };
           },
         ),
@@ -583,6 +635,79 @@ export class StorageManager<Service extends StorageService = StorageService> {
     if (!backend) return;
     await backend.close();
     this.#backends.delete(id);
+  }
+
+  async #checkCleanupAccess(layout: StorageLayout, retired: RetiredStorageRecord) {
+    const registration = this.registry.getFormat(retired);
+    const proof = retired.cleanupProof;
+    if (
+      !proof ||
+      !registration?.managedConfigSchema ||
+      !registration.cleanup ||
+      layout.primaryStorageId !== this.#snapshot.primaryStorageId ||
+      this.#backends.has(retired.id)
+    )
+      throw new Error('storage_cleanup_target_unavailable');
+    const protectedIdentities: StorageMigrationIdentity[] = [];
+    for (const instance of layout.activeStorages) {
+      const managed = layout.managedInstances?.[instance.id];
+      const identities = [managed?.identity, expectedStorageIdentity(layout, instance.id)];
+      try {
+        const actual = await this.#identifyForReopen(instance);
+        if (!actual) throw new Error('storage_cleanup_target_unavailable');
+        identities.push(actual);
+      } catch (error) {
+        if (!(error instanceof MissingStorageDataError && managed?.ready === false)) throw error;
+      }
+      for (const identity of identities) {
+        if (!identity) continue;
+        if (storageMigrationAliases(identity, proof.identity))
+          throw new Error('storage_cleanup_target_unavailable');
+        protectedIdentities.push(identity);
+      }
+    }
+    return {
+      capability: registration.cleanup,
+      context: { dataRoot: this.factoryContext.dataRoot, protectedIdentities },
+    };
+  }
+
+  async #retiredControlRow(
+    layout: StorageLayout,
+    retired: RetiredStorageRecord,
+  ): Promise<StorageInstancesSnapshot['instances'][number]> {
+    const { id, type, format, formatVersion, cleanupProof } = retired;
+    const previous = layout.cleanupOperations?.find(({ targetId }) => targetId === id);
+    const row = { id, type, format, formatVersion, state: 'retired' as const, actions: [] };
+    if (previous?.state === 'done' || !cleanupProof || !storageCleanupTargetAvailable(layout, id))
+      return row;
+    try {
+      const { capability, context } = await this.#checkCleanupAccess(layout, retired);
+      if (!previous)
+        await inspectRetiredStorage(retired, capability, {
+          ...context,
+          instanceId: id,
+          operationId: retired.operationId,
+          ...(cleanupProof.provisionOperationId
+            ? { provisionOperationId: cleanupProof.provisionOperationId }
+            : {}),
+          expectedIdentity: cleanupProof.identity,
+        });
+    } catch {
+      return row;
+    }
+    return {
+      ...row,
+      actions: ['cleanup'],
+      ...(previous
+        ? {
+            cleanupOperation: {
+              operationId: previous.operationId,
+              expectedRevision: previous.expectedRevision,
+            },
+          }
+        : {}),
+    };
   }
 
   async #controlSnapshot(): Promise<StorageInstancesSnapshot> {
@@ -633,14 +758,9 @@ export class StorageManager<Service extends StorageService = StorageService> {
             };
           },
         ),
-        ...(layout.retiredStorages ?? []).map(({ id, type, format, formatVersion }) => ({
-          id,
-          type,
-          format,
-          formatVersion,
-          state: 'retired' as const,
-          actions: [],
-        })),
+        ...(await Promise.all(
+          (layout.retiredStorages ?? []).map((retired) => this.#retiredControlRow(layout, retired)),
+        )),
       ],
       ...(lastStoragePublication(layout) ? { publication: lastStoragePublication(layout)! } : {}),
     };
@@ -650,7 +770,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
     if (
       layout.pendingPublication?.operationId === command.operationId ||
       layout.publications?.some(({ request }) => request.operationId === command.operationId) ||
-      layout.retiredStorages?.some(({ operationId }) => operationId === command.operationId)
+      layout.retiredStorages?.some(({ operationId }) => operationId === command.operationId) ||
+      layout.cleanupOperations?.some(({ operationId }) => operationId === command.operationId)
     )
       throw new Error('storage_control_operation_conflict');
     const previous = layout.storageCommands?.find(
@@ -676,7 +797,12 @@ export class StorageManager<Service extends StorageService = StorageService> {
 
   async #createManaged(command: StorageCreateCommand): Promise<void> {
     const registration = this.registry.getFormat(command.format);
-    if (!registration?.managedConfigSchema) throw new Error('storage_managed_format_unavailable');
+    if (
+      !registration?.managedConfigSchema ||
+      (!registration.provisionManaged &&
+        (registration.type !== 'auxiliary' || registration.identify))
+    )
+      throw new Error('storage_managed_format_unavailable');
     let config: StorageConnectionConfig;
     try {
       config = registration.configSchema.parse(
@@ -766,6 +892,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       instance,
       { ...this.factoryContext, mode: managed.ready ? 'reopen' : 'create-or-adopt' },
       identities,
+      managed.ready ? undefined : managed.operationId,
     );
     try {
       const identity = await backend.migration?.identify();

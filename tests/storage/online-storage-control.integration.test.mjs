@@ -74,8 +74,8 @@ test('managed SQLite instances catch up online and switch both ways at exclusive
     sqlite(registration) {
       return {
         ...registration,
-        async create(config, openContext) {
-          const backend = await registration.create(config, openContext);
+        async provisionManaged(config, openContext) {
+          const backend = await registration.provisionManaged(config, openContext);
           if (!openContext.instanceId.endsWith('-002')) return backend;
           return {
             ...backend,
@@ -596,8 +596,8 @@ test('recover a reserved managed instance after its file was created but before 
     sqlite(registration) {
       return {
         ...registration,
-        async create(config, openContext) {
-          const backend = await registration.create(config, openContext);
+        async provisionManaged(config, openContext) {
+          const backend = await registration.provisionManaged(config, openContext);
           if (interrupt && openContext.instanceId.endsWith('-002')) {
             interrupt = false;
             await backend.close();
