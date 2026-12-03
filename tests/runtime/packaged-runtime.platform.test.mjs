@@ -260,6 +260,7 @@ test(
 );
 
 const sqliteFormat = { type: 'standard', format: 'sqlite', formatVersion: 1 };
+const fixtureScope = ['fixture', 'fixture', 'fixture'];
 const fixtureCollection = 'installed-storage-fixture';
 const fixtureRows = 8192;
 const fixtureValue = JSON.stringify({ payload: 'x'.repeat(4096) });
@@ -272,7 +273,7 @@ function seedSnapshotFixture(path) {
       'INSERT INTO records (tenant, account, agent, collection, id, revision, value) VALUES (?, ?, ?, ?, ?, 1, ?)',
     );
     for (let i = 0; i < fixtureRows; i++) {
-      insert.run('fixture', 'fixture', 'fixture', fixtureCollection, String(i), fixtureValue);
+      insert.run(...fixtureScope, fixtureCollection, String(i), fixtureValue);
     }
     database.exec('COMMIT');
     return database.prepare('PRAGMA user_version').get().user_version;
@@ -293,9 +294,9 @@ function assertStoredTasks(path, goalId, expectedTasks, schemaVersion) {
   usingDatabase(pathToFileURL(path).href + '?mode=ro&immutable=1', true, (database) => {
     assert.equal(database.prepare('PRAGMA user_version').get().user_version, schemaVersion);
     const fixture = database.prepare(
-      'SELECT count(*) AS rows FROM records WHERE collection = ? AND value = ?',
+      'SELECT count(*) AS rows FROM records WHERE tenant = ? AND account = ? AND agent = ? AND collection = ? AND value = ?',
     );
-    assert.equal(fixture.get(fixtureCollection, fixtureValue).rows, fixtureRows);
+    assert.equal(fixture.get(...fixtureScope, fixtureCollection, fixtureValue).rows, fixtureRows);
     const tasks = database.prepare(
       'SELECT task_id AS taskId, title, revision FROM tasks WHERE goal_id = ?',
     );
