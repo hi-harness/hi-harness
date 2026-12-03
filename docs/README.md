@@ -22,6 +22,7 @@
 - [Follow a request](developers/request.md)
 - [Build your first plugin](developers/plugin.md)
 - [Use the Harness Adapter](developers/adapter.md)
+- [Project file layout](developers/file-layout.md)
 - [Contribute a change](developers/contribute.md)
 
 ## Reference

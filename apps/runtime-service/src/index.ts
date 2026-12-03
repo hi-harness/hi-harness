@@ -4,9 +4,12 @@ export { readConfig, loadConfig } from './bootstrap/config.js';
 export type * from './api.js';
 export type { RuntimeServiceConfig } from './bootstrap/config.js';
 export { loadEnvironment } from './bootstrap/environment.js';
-export { createConfiguredDecisionProvider, loadDecisionProvider } from './bootstrap/decision.js';
-export { startIngestionService } from './bootstrap/ingestion.js';
-export { startConfiguredIngestionService } from './bootstrap/local-ingestion.js';
+export {
+  createConfiguredDecisionProvider,
+  loadDecisionProvider,
+} from './bootstrap/decisions/decision.js';
+export { startIngestionService } from './bootstrap/events/ingestion.js';
+export { startConfiguredIngestionService } from './bootstrap/events/local-ingestion.js';
 export { readRuntimeState } from './bootstrap/runtime-state.js';
 
-export { createDecisionModelSettings } from './bootstrap/decision-settings.js';
+export { createDecisionModelSettings } from './bootstrap/decisions/decision-settings.js';

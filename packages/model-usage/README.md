@@ -24,7 +24,7 @@
 
 ## 验收
 
-从仓库根运行 `node --test --test-concurrency=2 packages/model-usage/tests/*.test.mjs`。单元测试检查供应商 Token 归一化、观测时间与来源、失败不重试。SQLite 集成验证累计快照的幂等覆盖、重启、作用域隔离、账本迁移与 Prompt 留存边界。[Gateway 所有权集成](../../tests/model-usage-ownership.integration.test.mjs) 使用真实认证路由核对账号读取、非法日期和拒绝写入。
+从仓库根运行 `node --test --test-concurrency=2 packages/model-usage/tests/*.test.mjs`。单元测试检查供应商 Token 归一化、观测时间与来源、失败不重试。SQLite 集成验证累计快照的幂等覆盖、重启、作用域隔离、账本迁移与 Prompt 留存边界。[Gateway 所有权集成](../../tests/models/model-usage-ownership.integration.test.mjs) 使用真实认证路由核对账号读取、非法日期和拒绝写入。
 
 未返回输出时保持用量缺失，模型归属沿用明确的选择或回执。
 覆盖核对：事件判断与记忆生成（含手工元数据、裁定）、图谱抽取与整理均经既有切面；Memory 召回判断由装配层注入切面，远程 Embedding 每个 HTTP 批次单独记录并传递调用主体，召回和远程 Embedding 归记忆场景，通过独立环节区分用途。Embedding 只有输入，输出为 0；本地 ONNX/哈希计算不虚构远端用量。独立使用 Memory 提供者时需注入 usage 并在调用传递 RequestContext。

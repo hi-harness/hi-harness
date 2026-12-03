@@ -23,7 +23,7 @@ Goal / Task / Progress 类型归 contracts，事务与持久化归 storage，模
 
 Goal 会话调用 advanceGoal 时，在查询目标和交付消息前返回 forbidden，并提示用 goals_notify 将目标及指令交给主聊协调；本次请求未投递，不应在原 Goal 会话重试。
 
-验收：只返回 active Goal、最近进展和未完成 Task，分页完整；委派来源/归属/状态检查，重复调用不重复入队。相关回归见[goal-management.e2e.test.mjs](../../tests/goal-management.e2e.test.mjs)。
+验收：只返回 active Goal、最近进展和未完成 Task，分页完整；委派来源/归属/状态检查，重复调用不重复入队。相关回归见[goal-management.e2e.test.mjs](../../tests/goals/goal-management.e2e.test.mjs)。
 
 新确认从 ready 转入 confirming 时，若宿主装配 `onGoalCreated`，持久记录本次新 Goal 默认计划登记资格；实际 create 后调用该回调，激活重试沿同一 Goal/计划身份恢复。旧 confirming/confirmed 不补装。登记失败仍返回已确认结果及 `trigger_registration_failed`，不把已保存 Goal 报告为创建失败；业务保存与宿主首次登记之间没有跨模块原子提交，须如实保留此崩溃窗口。
 
@@ -41,7 +41,7 @@ Goal 会话调用 advanceGoal 时，在查询目标和交付消息前返回 forb
 
 点子跟进的方案确认可来自后续人工聊天，或方案保存后提出的原生问题回答；后者允许续接原轮。只接受同一会话和 Run、原问题之后且已接纳的非跳过回答；旧问题、方案更新前的回答、自动消息及交付未知不能用于创建。选项是否表达同意仍由 Agent 根据完整上下文判断，不能把普通补充当作确认。
 
-createTaskConfirmationService 将用户答复交回原 Task 的所属会话，wake=now，使用确认 ID 的稳定交付身份。已保存但未交付的答复在启动和 Goal 状态变更时恢复，交付异常通过可选 onPending(context, confirmationId, retry) 接入宿主共享 Scheduler clock 定向重试，不空闲轮询；确认 ID 和既有冻结回执仍是重启恢复依据，retry 闭包不持久化。可选 afterChange 在答复保存后更新原 Task 的时间索引，失败由该索引的定向重试恢复，不要求用户重复答复；活动/空闲会话及未知交付沿现有 Conversations 语义处理。暂停 Goal 保存答复，恢复后再投递；不自动恢复 Goal，也不生成 human Task。相关回归见[task-decision-delivery.integration.test.mjs](../../tests/task-decision-delivery.integration.test.mjs)。
+createTaskConfirmationService 将用户答复交回原 Task 的所属会话，wake=now，使用确认 ID 的稳定交付身份。已保存但未交付的答复在启动和 Goal 状态变更时恢复，交付异常通过可选 onPending(context, confirmationId, retry) 接入宿主共享 Scheduler clock 定向重试，不空闲轮询；确认 ID 和既有冻结回执仍是重启恢复依据，retry 闭包不持久化。可选 afterChange 在答复保存后更新原 Task 的时间索引，失败由该索引的定向重试恢复，不要求用户重复答复；活动/空闲会话及未知交付沿现有 Conversations 语义处理。暂停 Goal 保存答复，恢复后再投递；不自动恢复 Goal，也不生成 human Task。相关回归见[task-decision-delivery.integration.test.mjs](../../tests/goals/task-decision-delivery.integration.test.mjs)。
 
 活动目标与工作空间的未结束任务包含待办、进行中、待确认；已关闭不算完成，也不进入主动推进上下文。用户确认/反馈自动接续原 Task 为 in_progress。
 

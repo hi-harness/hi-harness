@@ -2,14 +2,14 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { hhColors } from '@hh/design-tokens';
-import { UiSelect } from '../src/renderer/ui-select';
-import { ChatMessages } from '../src/renderer/chat-messages';
-import { SessionColumn } from '../src/renderer/session-column';
-import { initializeLanguage } from '../src/renderer/locale';
-import { ArtifactMenu } from '../src/renderer/artifact-menu';
-import '../src/renderer/styles.css';
-import '../src/renderer/settings-navigation.css';
-import '../src/renderer/artifacts.css';
+import { UiSelect } from '../src/renderer/ui/ui-select';
+import { ChatMessages } from '../src/renderer/pages/chat/chat-messages';
+import { SessionColumn } from '../src/renderer/app/session-column';
+import { initializeLanguage } from '../src/renderer/i18n/locale';
+import { ArtifactMenu } from '../src/renderer/pages/chat/cards/artifact-menu';
+import '../src/renderer/app/styles.css';
+import '../src/renderer/pages/settings/settings-navigation.css';
+import '../src/renderer/pages/chat/cards/artifacts.css';
 
 const h = React.createElement;
 const language = new URLSearchParams(location.search).get('language');

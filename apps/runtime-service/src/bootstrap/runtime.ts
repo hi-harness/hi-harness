@@ -1,12 +1,12 @@
 import { withModelUsageSource } from '@hh/model-usage';
 import { dataScopeKey, modelUsageSourceForTrigger } from '@hh/contracts';
 import { createGoalTaskService, type GoalTaskService } from '@hh/goals';
-import { createDesktopGoals } from './desktop-goals.js';
+import { createDesktopGoals } from './goals/desktop-goals.js';
 import { selectedHarnesses } from '@hh/harness-adapter';
 import { createHarnessRuntime, runHarnessInference } from '@hh/execution';
 import { renderDeviceEnvironment } from './device-environment.js';
 import { observePreparation } from '@hh/observability';
-import { createSubagentResults } from './subagent-results.js';
+import { createSubagentResults } from './conversations/subagent-results.js';
 import { previewArtifactFile } from './artifacts.js';
 import { createComputerUseAccess } from '@hh/policy';
 import { prepareLocalCodexLogin } from '@hh/credentials';
@@ -38,10 +38,10 @@ import type {
   ToolOrigin,
 } from '@hh/contracts';
 import { ApplicationError, allowsFreshBackgroundTool } from '@hh/contracts';
-import { createUnifiedOutput } from './unified-output.js';
-import { bindGoalTools } from './goal-tool-binding.js';
-import { withGoalContext } from './goal-context.js';
-import { withGoalWorkspace } from './goal-workspace.js';
+import { createUnifiedOutput } from './conversations/unified-output.js';
+import { bindGoalTools } from './goals/goal-tool-binding.js';
+import { withGoalContext } from './goals/goal-context.js';
+import { withGoalWorkspace } from './goals/goal-workspace.js';
 import { compileConversationContext, readCommunicationLanguage } from '@hh/context';
 import { resolveConfigPath, resolveCommand } from '../config-paths.js';
 
@@ -175,10 +175,10 @@ export async function assembleRuntime(
     messageExtension?: import('@hh/conversations').RuntimeConversationOptions['messageExtension'];
     createFollowups?: (
       ports: Omit<
-        Parameters<typeof import('./followups.js').createRuntimeFollowups>[0],
+        Parameters<typeof import('./conversations/followups.js').createRuntimeFollowups>[0],
         'scheduler' | 'extensionEnabled' | 'legacy'
       >,
-    ) => ReturnType<typeof import('./followups.js').createRuntimeFollowups>;
+    ) => ReturnType<typeof import('./conversations/followups.js').createRuntimeFollowups>;
     readOutputReplies?: import('@hh/channel-host').ChannelHost['readOutputReplies'];
     outputChannels?: import('@hh/plugin-sdk').PluginHost['outputs'];
     scheduler?(): import('@hh/scheduler').SchedulerService | undefined;

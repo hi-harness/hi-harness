@@ -20,4 +20,4 @@
 
 ## 验证
 
-[飞书渠道集成](../../../tests/feishu-watched-document.integration.test.mjs)使用本地 CLI 替身，验证授权后受关注文档的变更进入采集结果。真实账号还需单独验证企业授权范围和应用事件发布状态。
+[飞书渠道集成](../../../tests/channels/feishu-watched-document.integration.test.mjs)使用本地 CLI 替身，验证授权后受关注文档的变更进入采集结果。真实账号还需单独验证企业授权范围和应用事件发布状态。

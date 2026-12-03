@@ -4,7 +4,7 @@ Prepare a focused change and show how you verified it.
 
 ## Choose the right module
 
-Find the package that owns the behavior and read its README, exported interface, implementation and tests. Look in the public distribution for packaging choices.
+Find the package that owns the behavior and read its README, exported interface, implementation and tests. Look in the public distribution for packaging choices. Use the [project file layout](file-layout.md) to place new files and plan directory moves.
 
 ## Verify the change
 

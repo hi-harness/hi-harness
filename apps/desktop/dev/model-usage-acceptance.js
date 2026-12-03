@@ -1,11 +1,11 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import { hhColors } from '@hh/design-tokens';
-import { BackgroundBudgetNotice } from '../src/renderer/background-budget';
-import { ModelUsagePanel } from '../src/renderer/model-usage';
-import { SettingsDetailContext } from '../src/renderer/components';
-import { SettingsDialog } from '../src/renderer/settings';
-import '../src/renderer/styles.css';
+import { BackgroundBudgetNotice } from '../src/renderer/pages/models/background-budget';
+import { ModelUsagePanel } from '../src/renderer/pages/models/model-usage';
+import { SettingsDetailContext } from '../src/renderer/ui/components';
+import { SettingsDialog } from '../src/renderer/pages/settings/settings';
+import '../src/renderer/app/styles.css';
 
 for (const [name, value] of Object.entries(hhColors))
   document.documentElement.style.setProperty('--' + name, value);

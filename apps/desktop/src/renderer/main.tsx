@@ -1,38 +1,38 @@
 /// <reference types="vite/client" />
 import './vendor/heroui-3.2.8.min.css';
-import { reportRendererError } from './monitoring.js';
-import { initializeDesktopColorMode, isWorkbenchPagePreview } from './desktop-color-mode.js';
+import { reportRendererError } from './host/monitoring.js';
+import { initializeDesktopColorMode, isWorkbenchPagePreview } from './app/desktop-color-mode.js';
 import { applyWorkbenchMode, readWorkbenchMode } from '../workbench/style-workbench-mode.js';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App.js';
-import { DeveloperToolsWindow } from './developer-tools.js';
-import { InstalledSetupView } from './installed-setup.js';
-import { desktopLanguage } from './locale.js';
-import { PetProvider } from './pet-avatar.js';
-import { DesktopToastLayer } from './result-toast.js';
-import { UiTooltipLayer } from './ui-tooltip-layer.js';
-import './styles.css';
-import './pets.css';
-import './ui-refinement.css';
-import './native-controls.css';
-import './overlay-motion.css';
-import './date-controls.css';
-import './field-variants.css';
-import './responsive-controls.css';
-import './dialog-layout.css';
-import './ui-switch.css';
-import './card-tabs.css';
-import './ideas.css';
-import './composer-refinement.css';
-import './app-canvas.css';
-import './assistant-presentation.css';
-import './hover-states.css';
-import './settings-surfaces.css';
-import './selection-typography.css';
-import './menu-spacing.css';
-import './native-titlebar.js';
-import './nonchat-layout.css';
+import { App } from './app/App.js';
+import { DeveloperToolsWindow } from './pages/diagnostics/developer-tools.js';
+import { InstalledSetupView } from './pages/onboarding/installed-setup.js';
+import { desktopLanguage } from './i18n/locale.js';
+import { PetProvider } from './pages/pets/pet-avatar.js';
+import { DesktopToastLayer } from './ui/result-toast.js';
+import { UiTooltipLayer } from './ui/ui-tooltip-layer.js';
+import './app/styles.css';
+import './pages/pets/pets.css';
+import './app/ui-refinement.css';
+import './ui/native-controls.css';
+import './ui/overlay-motion.css';
+import './ui/date-controls.css';
+import './ui/field-variants.css';
+import './ui/responsive-controls.css';
+import './ui/dialog-layout.css';
+import './ui/ui-switch.css';
+import './pages/chat/cards/card-tabs.css';
+import './pages/ideas/ideas.css';
+import './pages/chat/composer-refinement.css';
+import './app/app-canvas.css';
+import './app/assistant-presentation.css';
+import './ui/hover-states.css';
+import './pages/settings/settings-surfaces.css';
+import './ui/selection-typography.css';
+import './ui/menu-spacing.css';
+import './host/native-titlebar.js';
+import './app/nonchat-layout.css';
 
 if (import.meta.env.DEV && (location.hash === '#ui-workbench' || isWorkbenchPagePreview())) {
   applyWorkbenchMode(readWorkbenchMode());
@@ -63,7 +63,7 @@ if (import.meta.env.DEV && location.hash === '#ui-workbench') {
     </StrictMode>,
   );
 } else if (import.meta.env.DEV && import.meta.env.VITE_HH_QUESTION_PREVIEW === '1') {
-  void import('./user-question-preview.js').then(({ UserQuestionPreview }) => {
+  void import('./pages/chat/user-question-preview.js').then(({ UserQuestionPreview }) => {
     desktopRoot.render(
       <StrictMode>
         <UserQuestionPreview />

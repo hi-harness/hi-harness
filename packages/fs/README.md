@@ -28,7 +28,7 @@ readLocalConfigText 检查普通文件、UTF-8 和读取上限（默认 1 MiB）
 
 updatePrivateTextFile 用于私密文件的同步变换：跨进程加锁后读取最新内容，再使用既有私密原子写替换文件；仅获取锁时等待，写入结果未知时不重放变换。更新目录设为 0700，文件为 0600，拒绝对符号链接更新；进程崩溃遗留的锁按 proper-lockfile 的过期机制恢复。该方法不实现草案 FileStore 的全部能力。
 
-公开入口见 api.ts/index.ts。相关回归见[file-credentials.integration.test.mjs](../../tests/file-credentials.integration.test.mjs)。
+公开入口见 api.ts/index.ts。相关回归见[file-credentials.integration.test.mjs](../../tests/accounts/file-credentials.integration.test.mjs)。
 
 readPackageAsset 接收可信包根目录和已经匹配 manifest 白名单的相对路径，检查普通文件、真实路径 containment 和 8 MiB 单文件上限，返回二进制。SHA-256 校验由 plugin-sdk 负责；不允许用它实现任意 HTTP 文件读取。
 

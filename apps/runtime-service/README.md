@@ -41,7 +41,7 @@ Pi 旁聊的原生历史根由装配层设置为 `dataRoot/native/pi`，Runtime 
 
 每个 scope/principal 启动仅分页扫描一次登记集合（每页 100），首次补装按页扫描活跃及暂停 Goal，之后仅恢复登记；变更按 Goal ID 定向处理，失败复用 Scheduler clock 定向重试。重启不重写用户 instruction，也不复活手动 paused、cancelled 或删除的计划。Goal paused 时使用 Scheduler 的 deferred/parked 目标挂起，计划可仍显示 active，但不会启动执行；恢复仅唤醒既有目标。终态取消已登记的默认计划，不中止已开始的 Run，未知副作用保留原发生身份。
 
-业务 Goal 提交与首次 default-schedules 安装意图写入是两个提交；两者之间进程崩溃可能留下没有默认计划的新 Goal，不能以扫描回填存量掩盖此窗口。首次意图已持久化后，模板/会话准备、创建回执或终态取消失败均可定向恢复；注册失败沿工具/确认回执给 trigger_registration_failed，不诱导用户重建 Goal。`tests/goal-schedule-recovery.integration.test.mjs` 验证用户删除计划、改写指令后，普通编辑和重启均保留其选择。
+业务 Goal 提交与首次 default-schedules 安装意图写入是两个提交；两者之间进程崩溃可能留下没有默认计划的新 Goal，不能以扫描回填存量掩盖此窗口。首次意图已持久化后，模板/会话准备、创建回执或终态取消失败均可定向恢复；注册失败沿工具/确认回执给 trigger_registration_failed，不诱导用户重建 Goal。`tests/goals/goal-schedule-recovery.integration.test.mjs` 验证用户删除计划、改写指令后，普通编辑和重启均保留其选择。
 
 `@hh/runtime-service/config-paths` 是纯 JavaScript 路径入口，仅使用 node:path，由 TypeScript 检查并生成类型。它作为唯一源码导出供首次构建前的开发启动器使用；产品文件 IO 仍经 @hh/fs。相对文件路径基于声明它的 JSON，storage.dataRoot 统一供服务和集成采集使用，旧 dataDirectory 冲突会在副作用前拒绝。readRuntimeState(dataRoot) 优先读取生成的 runtime-state.json，仅在缺失时兼容旧 runtime.json；人工 Profile 文件推荐命名 runtime-profiles.json。规则与迁移步骤统一见配置文档。
 
@@ -130,15 +130,15 @@ Pet 目录合并发行内置资源与 dataRoot 下账号隔离的导入资源；
 
 目标页面的规则、任务增删改及状态变更由 goal-edits 装配沿原业务工具保存。成功后把字段增量以 platform 来源交付固定主聊和对应 Goal session，正文用 system-reminder 包裹，明确继续原工作、仅补充已生效状态、不重复修改；空闲持久暂存，活动执行走已有追加链。无变化与失败不通知。通知失败单独返回 notificationWarnings，不把已保存的修改报告成可重试失败；不承诺跨业务保存与两会话投递的原子事务。
 
-用户输出统一由 `request_output` 经 `bootstrap/unified-output` 装配，替代 `speak` 与独立卡片、产物入口。宿主核验来源后直接交付或进行独立无工具审核，注册渠道执行并将持久回执交回原会话；后台 Goal 仍通过 `goals_notify` 交给 Main。规则、渠道和本版边界见 [统一输出](../../docs/architecture/runtime/output.md)。
+用户输出统一由 `request_output` 经 `bootstrap/conversations/unified-output` 装配，替代 `speak` 与独立卡片、产物入口。宿主核验来源后直接交付或进行独立无工具审核，注册渠道执行并将持久回执交回原会话；后台 Goal 仍通过 `goals_notify` 交给 Main。规则、渠道和本版边界见 [统一输出](../../docs/architecture/runtime/output.md)。
 
-页面判断设置由 bootstrap/decision-settings 管理，按 tenant/account/Agent/principal 保存到 Storage，凭据存入 dataRoot/auth/decision-models.json。尚未保存时沿用部署配置，首次保存后使用 PA 配置；下一次判断读取新值。禁用保留未判断事件与同服务凭据，切换服务或端点要求重新提供凭据。完整服务和独立采集服务提供相同设置接口。
+页面判断设置由 bootstrap/decisions/decision-settings 管理，按 tenant/account/Agent/principal 保存到 Storage，凭据存入 dataRoot/auth/decision-models.json。尚未保存时沿用部署配置，首次保存后使用 PA 配置；下一次判断读取新值。禁用保留未判断事件与同服务凭据，切换服务或端点要求重新提供凭据。完整服务和独立采集服务提供相同设置接口。
 
 发行可通过 onQuery 接收会话 query 通知。宿主解析事件批次中 tag=do 的实际触发事件：全部来自 hh.scheduler 为 schedule，全部普通事件为 event，两者混合为 mixed；暂存材料不改变触发来源。query 正文取这些触发事件的原始任务指令或 body，按顺序连接后截取前 500 个 Unicode 码点，不使用事件计数摘要。回调由会话层隔离，不阻塞消息处理。
 
 本机材料工具 workspace_read 由应用层注入：当前 PA 工作空间由 AgentDefineProvider 解析，Goal 路径必须属于当前 scope 且 ownerPrincipalId 匹配，再由 @hh/fs 做路径、符号链接与文件大小检查。通用 Runtime 装配提供 conversations_history，复用 Conversations 的持久消息分页，不把 hi harness 会话 ID 映射成某一次云端 Session；原生 Session 替换不影响产品历史。工具参数与错误语义见 @hh/tools README。
 
-原生子 Agent 回投由 `bootstrap/subagent-results.ts` 接入会话队列。当前仅 Codex 提供原生活动与结果读取：观察到子任务后按账号/Agent、父子线程保存归属，最终回答先写入 `dataRoot/subagent-results/` 的系统维护目录，再用稳定消息键投递所属会话；空闲唤醒、运行中追加与未知投递沿既有队列语义。已确认投递不代表用户已读。
+原生子 Agent 回投由 `bootstrap/conversations/subagent-results.ts` 接入会话队列。当前仅 Codex 提供原生活动与结果读取：观察到子任务后按账号/Agent、父子线程保存归属，最终回答先写入 `dataRoot/subagent-results/` 的系统维护目录，再用稳定消息键投递所属会话；空闲唤醒、运行中追加与未知投递沿既有队列语义。已确认投递不代表用户已读。
 
 已观察且持久化的待处理记录在该 Agent 恢复时补收，并每 5 秒只读核对；不重新执行调查。重复完成回执不重复投递，暂停 Goal 保留结果等待恢复，终态 Goal 或原始父 Run 已取消时保留结果但不自动唤醒。进程退出不保证原生子任务继续执行；没有终态的任务保留待核实，不推断完成。系统维护的结果文件不要求模型创建索引。临时子线程的 Skill/cwd 和 hi harness 工具继承未因此得到保证，需分别验收。其他 Runtime 不自动启用此能力。
 

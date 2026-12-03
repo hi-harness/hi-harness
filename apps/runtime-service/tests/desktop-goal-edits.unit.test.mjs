@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createDesktopGoals } from '../dist/bootstrap/desktop-goals.js';
+import { createDesktopGoals } from '../dist/bootstrap/goals/desktop-goals.js';
 
 test('a failed notification reports saved state, still attempts the other session, and never repeats the mutation', async (t) => {
   // Delivery to the second session must start without waiting for a timeout.

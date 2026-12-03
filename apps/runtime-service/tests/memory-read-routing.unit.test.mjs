@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { withMemoryRead } from '../dist/bootstrap/memory-read.js';
+import { withMemoryRead } from '../dist/bootstrap/memory/memory-read.js';
 const ctx = {
   scope: { tenantId: 't', accountId: 'a', agentId: 'g' },
   principalId: 'a',

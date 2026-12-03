@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 import type { HhTheme } from '@hh/design-tokens';
-import { desktopLanguage } from '../renderer/locale.js';
+import { desktopLanguage } from '../renderer/i18n/locale.js';
 import type { WorkbenchMode } from './style-workbench-mode.js';
 import './style-workbench-colors.css';
 

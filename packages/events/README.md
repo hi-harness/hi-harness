@@ -36,7 +36,7 @@ Call `upgradeEventStorage(storage, context)` before starting ingestion for a sco
 
 Legacy decided batches preserve their original ID/result with `EventBatch.input: null` when no original snapshot was saved. Previously confirmed handoffs are not replayed. Events with remaining waits report queued while those targets wait in their inboxes; historical receipts remain in the archived records. Legacy actions with unconfirmed receipts remain isolated as `delivery.reason: legacy_receipt_unconfirmed`; neither processing nor explicit retries replays them.
 
-Event acceptance and frozen delivery are exercised in [event-acceptance.integration.test.mjs](../../tests/event-acceptance.integration.test.mjs)、[uncertain-delivery.integration.test.mjs](../../tests/uncertain-delivery.integration.test.mjs).
+Event acceptance and frozen delivery are exercised in [event-acceptance.integration.test.mjs](../../tests/events/event-acceptance.integration.test.mjs)、[uncertain-delivery.integration.test.mjs](../../tests/execution/uncertain-delivery.integration.test.mjs).
 
 Use public exports and see [Event and Decision](../../docs/api/event-decision.md).
 
@@ -47,7 +47,7 @@ Use public exports and see [Event and Decision](../../docs/api/event-decision.md
 The host can use `onPersist(tx, record)` to write queue entries for each new event in the same transaction. A failed queue write rolls back the whole batch, so the source can retry it without losing the event or its queue entry.
 宿主可注入 decisionEnabled(context)。关闭时保留未判断队列，每条新判断前检查开关；启用后沿既有队列处理。decisionConfigured(context) 返回当前作用域的生效状态。
 
-Decision evaluates candidate targets in sequential groups of at most three, counting Main as one target. Each group receives the shared event facts and its own rules; explicitly targeted events go only to their target group. Results are aggregated in original event/target order after every group succeeds. A failed group leaves the whole attempt pending without partial delivery. See [decision-batching.integration.test.mjs](../../tests/decision-batching.integration.test.mjs).
+Decision evaluates candidate targets in sequential groups of at most three, counting Main as one target. Each group receives the shared event facts and its own rules; explicitly targeted events go only to their target group. Results are aggregated in original event/target order after every group succeeds. A failed group leaves the whole attempt pending without partial delivery. See [decision-batching.integration.test.mjs](../../tests/events/decision-batching.integration.test.mjs).
 
 后续目标批次在上下文末尾以“本条事件此前的目标判断结果”逐条列出目标标题和判断值。多事件接口按事件序号分别列出；来源事件标识与目标 ID 继续用于内部关联和交付。
 
@@ -65,4 +65,4 @@ Inboxes and frozen queues remain in SQLite. Each tick reads at most 100 target m
 
 Target cursors rotate, and entries within a target follow oldest-first ordering. Existing `do/wait` judgments remain unchanged; there is no new urgency classifier or feedback-learning model. The Conversation receiver admits an idle target or a steerable background Run; queued work, user Runs, preparing Runs and non-steerable Runs defer the handoff, preventing acknowledgements from accumulating unlimited queued Runs. Two handoffs per tenant/account may run concurrently across Agents; this limit and bounded batching also apply to unlimited budgets. This counts receipt delivery, not all active model Runs.
 
-For the durable handoff see [event-acceptance.integration.test.mjs](../../tests/event-acceptance.integration.test.mjs).
+For the durable handoff see [event-acceptance.integration.test.mjs](../../tests/events/event-acceptance.integration.test.mjs).

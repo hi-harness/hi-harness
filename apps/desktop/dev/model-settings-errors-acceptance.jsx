@@ -1,11 +1,11 @@
-import { DesktopToastLayer, FeedbackToast } from '../src/renderer/result-toast.js';
+import { DesktopToastLayer, FeedbackToast } from '../src/renderer/ui/result-toast.js';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChatView } from '../src/renderer/chat';
-import { client } from '../src/renderer/chat-client';
-import { SettingsDetailContext } from '../src/renderer/components';
-import { initializeLanguage, t } from '../src/renderer/locale';
-import { SettingsDialog } from '../src/renderer/settings';
+import { ChatView } from '../src/renderer/pages/chat/chat';
+import { client } from '../src/renderer/host/chat-client';
+import { SettingsDetailContext } from '../src/renderer/ui/components';
+import { initializeLanguage, t } from '../src/renderer/i18n/locale';
+import { SettingsDialog } from '../src/renderer/pages/settings/settings';
 
 const chat = {
   conversationId: 'fixture',
