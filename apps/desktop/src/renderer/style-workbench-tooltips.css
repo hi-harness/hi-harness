@@ -1,5 +1,29 @@
-.wb-tooltip-samples { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px; }
-.wb-tooltip-samples > div { display: grid; justify-items: start; min-width: 0; max-width: 100%; gap: 12px; }
-.wb-tooltip-samples > div > span:first-child { color: var(--muted); font-size: var(--hh-font-size-sm); }
-.wb-tooltip-samples .wb-tooltip-sample { position: static; display: block; padding: 8px 12px; visibility: visible; font-size: 12px; line-height: 18px; }
-.wb-tooltip-samples .wb-tooltip-sample-wrap { width: 220px; max-width: 100%; }
+.wb-tooltip-samples {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 24px;
+}
+.wb-tooltip-samples > div {
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+  max-width: 100%;
+  gap: 12px;
+}
+.wb-tooltip-samples > div > span:first-child {
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+}
+.wb-tooltip-samples .wb-tooltip-sample {
+  position: static;
+  display: block;
+  padding: 8px 12px;
+  visibility: visible;
+  font-size: 12px;
+  line-height: 18px;
+}
+.wb-tooltip-samples .wb-tooltip-sample-wrap {
+  width: 220px;
+  max-width: 100%;
+}

@@ -16,8 +16,16 @@ export function UiTooltipLayer() {
 
   useLayoutEffect(() => {
     if (!target || !text) return;
-    if ([target.getAttribute('aria-label'), target.getAttribute('aria-description'), target.textContent?.trim()].includes(text)) return;
-    const descriptions = () => target.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean) ?? [];
+    if (
+      [
+        target.getAttribute('aria-label'),
+        target.getAttribute('aria-description'),
+        target.textContent?.trim(),
+      ].includes(text)
+    )
+      return;
+    const descriptions = () =>
+      target.getAttribute('aria-describedby')?.split(/\s+/).filter(Boolean) ?? [];
     target.setAttribute('aria-describedby', [...descriptions(), id].join(' '));
     return () => {
       const remaining = descriptions().filter((description) => description !== id);
@@ -55,7 +63,11 @@ export function UiTooltipLayer() {
 
     function pointerOut(event: PointerEvent) {
       if (event.pointerType !== 'mouse' || !currentTarget) return;
-      if (event.target instanceof Node && currentTarget.contains(event.target) && tooltipAnchor(event.relatedTarget) !== currentTarget) {
+      if (
+        event.target instanceof Node &&
+        currentTarget.contains(event.target) &&
+        tooltipAnchor(event.relatedTarget) !== currentTarget
+      ) {
         dismiss();
       }
     }
@@ -88,7 +100,8 @@ export function UiTooltipLayer() {
 
   if (!hint || !hint.target.isConnected) return null;
   const dialog = hint.target.closest('dialog[open]');
-  let placement: 'top' | 'bottom' | 'top left' | 'top right' | 'bottom left' | 'bottom right' = 'top';
+  let placement: 'top' | 'bottom' | 'top left' | 'top right' | 'bottom left' | 'bottom right' =
+    'top';
   if (dialog) {
     const bounds = dialog.getBoundingClientRect();
     const trigger = hint.target.getBoundingClientRect();
@@ -100,7 +113,12 @@ export function UiTooltipLayer() {
     else placement = side;
   }
   return (
-    <Tooltip isOpen onOpenChange={(open) => { if (!open) setHint(null); }}>
+    <Tooltip
+      isOpen
+      onOpenChange={(open) => {
+        if (!open) setHint(null);
+      }}
+    >
       <Tooltip.Content
         className="hh-anchored-tooltip"
         triggerRef={anchor}
@@ -109,7 +127,9 @@ export function UiTooltipLayer() {
         containerPadding={8}
         offset={5}
       >
-        <UiTooltip as="div" id={id} wrap>{hint.text}</UiTooltip>
+        <UiTooltip as="div" id={id} wrap>
+          {hint.text}
+        </UiTooltip>
       </Tooltip.Content>
     </Tooltip>
   );

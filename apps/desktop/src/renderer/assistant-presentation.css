@@ -53,23 +53,34 @@
 .wb-avatar-persona-entry {
   --hh-chat-persona-frame-size: 86.4px;
 }
-:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry) > .persona-avatar {
+:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry)
+  > .persona-avatar {
   --persona-frame-size: var(--hh-chat-persona-frame-size, 72px);
   width: calc(var(--persona-frame-size) + 8px);
   height: calc(var(--persona-frame-size) + 8px);
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
-:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry) > .persona-avatar > .pet-portrait > .avatar.pet-avatar {
+:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry)
+  > .persona-avatar
+  > .pet-portrait
+  > .avatar.pet-avatar {
   width: var(--persona-frame-size);
   height: var(--persona-frame-size);
 }
 /* 仅过滤已裁出的帧输出；文字、状态点和任何外壳都不参与 alpha 柔光。 */
-:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry) .pet-sprite {
-  filter: drop-shadow(0 0 4px var(--hh-assistant-ground)) drop-shadow(0 0 10px var(--hh-assistant-ground)) drop-shadow(0 2px 4px var(--shadow-soft));
+:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry)
+  .pet-sprite {
+  filter: drop-shadow(0 0 4px var(--hh-assistant-ground))
+    drop-shadow(0 0 10px var(--hh-assistant-ground)) drop-shadow(0 2px 4px var(--shadow-soft));
   transition: filter 240ms var(--ease-out);
 }
-:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry):not(:disabled) .persona-avatar:hover .pet-sprite {
-  filter: drop-shadow(0 0 4px var(--hh-assistant-ground)) drop-shadow(0 0 10px var(--hh-assistant-ground)) drop-shadow(0 4px 6px var(--shadow-deep));
+:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry):not(
+    :disabled
+  )
+  .persona-avatar:hover
+  .pet-sprite {
+  filter: drop-shadow(0 0 4px var(--hh-assistant-ground))
+    drop-shadow(0 0 10px var(--hh-assistant-ground)) drop-shadow(0 4px 6px var(--shadow-deep));
 }
 /* 消息区为浮动帧、名称和原有间距留出空间。 */
 .app-main:not(:has(.installed-status)) > .chat-view:has(> .runs-panel-closed > .chat-persona) {
@@ -89,7 +100,8 @@
   border-color: var(--hh-assistant-ground);
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry) .pet-sprite {
+  :is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry)
+    .pet-sprite {
     transition: none;
   }
 }

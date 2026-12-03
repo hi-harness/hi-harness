@@ -13,6 +13,7 @@ CLAUDE.md
 
 # Preserve vendored upstream sources.
 scripts/native-observability/vendor/
+apps/desktop/src/renderer/vendor/heroui-3.2.8.min.css
 .zcode/
 
 scripts/build/dmg-layout/.build/

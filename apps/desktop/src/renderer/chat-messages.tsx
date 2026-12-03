@@ -372,7 +372,9 @@ export function ChatMessages({
             ))}
           </nav>
           {preview && previewTurn && (
-            <UiTooltip as="div" wrap
+            <UiTooltip
+              as="div"
+              wrap
               className="chat-turn-preview"
               style={{ top: preview.top }}
               onKeyDown={(event) => {

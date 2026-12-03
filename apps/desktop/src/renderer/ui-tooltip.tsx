@@ -7,7 +7,13 @@ export type UiTooltipProps = HTMLAttributes<HTMLElement> & {
 };
 
 /** 共用提示外观；沿用调用处的定位、显示和可访问性。 */
-export function UiTooltip({ as: Element = 'span', wrap = false, className = '', children, ...props }: UiTooltipProps) {
+export function UiTooltip({
+  as: Element = 'span',
+  wrap = false,
+  className = '',
+  children,
+  ...props
+}: UiTooltipProps) {
   const element = useRef<HTMLElement | null>(null);
   const [multiline, setMultiline] = useState(false);
 
@@ -27,9 +33,14 @@ export function UiTooltip({ as: Element = 'span', wrap = false, className = '', 
           for (const rect of range.getClientRects()) {
             if (!rect.width || !rect.height) continue;
             // 同行的不同字号/粗细文本矩形会重叠；不能把每个 span 都算作新行。
-            const sameLine = lines.some((line) => Math.min(line.bottom, rect.bottom) > Math.max(line.top, rect.top));
+            const sameLine = lines.some(
+              (line) => Math.min(line.bottom, rect.bottom) > Math.max(line.top, rect.top),
+            );
             if (!sameLine) lines.push({ top: rect.top, bottom: rect.bottom });
-            if (lines.length > 1) { multiple = true; break; }
+            if (lines.length > 1) {
+              multiple = true;
+              break;
+            }
           }
         }
         text = walker.nextNode();
@@ -42,7 +53,17 @@ export function UiTooltip({ as: Element = 'span', wrap = false, className = '', 
     return () => observer.disconnect();
   }, [children, wrap]);
 
-  return <Element {...props} ref={(node: HTMLDivElement | HTMLSpanElement | null) => { element.current = node; }}
-    className={`hh-tooltip ${className}`.trim()} data-wrap={wrap || undefined}
-    data-multiline={wrap && multiline ? 'true' : undefined}>{children}</Element>;
+  return (
+    <Element
+      {...props}
+      ref={(node: HTMLDivElement | HTMLSpanElement | null) => {
+        element.current = node;
+      }}
+      className={`hh-tooltip ${className}`.trim()}
+      data-wrap={wrap || undefined}
+      data-multiline={wrap && multiline ? 'true' : undefined}
+    >
+      {children}
+    </Element>
+  );
 }

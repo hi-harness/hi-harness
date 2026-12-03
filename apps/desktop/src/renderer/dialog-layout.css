@@ -10,14 +10,14 @@ dialog.drawer[open],
 
 dialog[open]:not(.drawer):not(.developer-tools),
 dialog.drawer[open]:is(
-  .prd-dialog,
-  .pet-confirm-dialog,
-  .storage-confirm,
-  .profile-popup,
-  .reference-preview,
-  .reference-library,
-  .event-attention-drawer
-) {
+    .prd-dialog,
+    .pet-confirm-dialog,
+    .storage-confirm,
+    .profile-popup,
+    .reference-preview,
+    .reference-library,
+    .event-attention-drawer
+  ) {
   --hh-dialog-gutter: clamp(12px, 2.5vmin, 32px);
   --hh-dialog-available-width: calc(100vw - var(--hh-dialog-gutter) * 2);
   --hh-dialog-available-height: calc(100dvh - var(--hh-dialog-gutter) * 2);
@@ -52,11 +52,12 @@ dialog.goal-detail-dialog[open] {
 }
 
 :is(
-  .settings-form-actions,
-  .prd-dialog :is(.detail-actions, .idea-detail-actions, .goal-create-form footer),
-  .memory-dialog-footer,
-  .memory-detail-actions
-) > .pill {
+    .settings-form-actions,
+    .prd-dialog :is(.detail-actions, .idea-detail-actions, .goal-create-form footer),
+    .memory-dialog-footer,
+    .memory-detail-actions
+  )
+  > .pill {
   max-width: 100%;
   height: auto;
   min-height: var(--hh-button-height);
@@ -68,33 +69,33 @@ dialog.goal-detail-dialog[open] {
 
 /* 大型设置、文档与详情弹窗以自身投影和轻雾化背景分层。 */
 dialog[open]:is(
-  .settings-dialog,
-  .settings-form-dialog,
-  .memory-dialog,
-  .run-modal,
-  .skill-modal,
-  .prd-dialog,
-  .profile-popup,
-  .reference-preview,
-  .reference-library,
-  .event-attention-drawer
-) {
+    .settings-dialog,
+    .settings-form-dialog,
+    .memory-dialog,
+    .run-modal,
+    .skill-modal,
+    .prd-dialog,
+    .profile-popup,
+    .reference-preview,
+    .reference-library,
+    .event-attention-drawer
+  ) {
   border-radius: var(--hh-overlay-radius);
   box-shadow: var(--hh-dialog-shadow);
 }
 
 dialog[open]:is(
-  .settings-dialog,
-  .settings-form-dialog,
-  .memory-dialog,
-  .run-modal,
-  .skill-modal,
-  .prd-dialog,
-  .profile-popup,
-  .reference-preview,
-  .reference-library,
-  .event-attention-drawer
-)::backdrop,
+    .settings-dialog,
+    .settings-form-dialog,
+    .memory-dialog,
+    .run-modal,
+    .skill-modal,
+    .prd-dialog,
+    .profile-popup,
+    .reference-preview,
+    .reference-library,
+    .event-attention-drawer
+  )::backdrop,
 .run-modal-layer > .run-scrim,
 .run-modal-layer > .run-scrim:hover {
   background: rgb(255 255 255 / 30%);
@@ -103,18 +104,19 @@ dialog[open]:is(
 }
 
 /* ::backdrop 不继承 dialog 的自定义属性，按文档主题直接设置对应底色。 */
-:root:is(.dark, [data-theme='dark']) dialog[open]:is(
-  .settings-dialog,
-  .settings-form-dialog,
-  .memory-dialog,
-  .run-modal,
-  .skill-modal,
-  .prd-dialog,
-  .profile-popup,
-  .reference-preview,
-  .reference-library,
-  .event-attention-drawer
-)::backdrop,
+:root:is(.dark, [data-theme='dark'])
+  dialog[open]:is(
+    .settings-dialog,
+    .settings-form-dialog,
+    .memory-dialog,
+    .run-modal,
+    .skill-modal,
+    .prd-dialog,
+    .profile-popup,
+    .reference-preview,
+    .reference-library,
+    .event-attention-drawer
+  )::backdrop,
 :root:is(.dark, [data-theme='dark']) .run-modal-layer > .run-scrim,
 :root:is(.dark, [data-theme='dark']) .run-modal-layer > .run-scrim:hover {
   background: rgb(24 24 27 / 30%);

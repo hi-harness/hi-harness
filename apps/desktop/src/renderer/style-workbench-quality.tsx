@@ -8,7 +8,10 @@ import { t } from './locale.js';
 import './style-workbench-quality.css';
 
 export function EmptyStateSamples() {
-  const samples: ({ kind: Exclude<SidechatEmptyKind, 'runtime'>; icon: IconName } | { kind: 'runtime' })[] = [
+  const samples: (
+    | { kind: Exclude<SidechatEmptyKind, 'runtime'>; icon: IconName }
+    | { kind: 'runtime' }
+  )[] = [
     { kind: 'chats', icon: 'list' },
     { kind: 'search', icon: 'search' },
     { kind: 'runtime' },
@@ -18,8 +21,14 @@ export function EmptyStateSamples() {
     <div className="wb-empty-state-grid">
       {samples.map((sample) => (
         <div className="wb-empty-state-sample" key={sample.kind}>
-          {sample.kind === 'runtime' ? <SidechatRuntimePlaceholder /> : (
-            <UiEmptyState size="sm" {...sidechatEmptyCopy(sample.kind)} media={<Icon name={sample.icon} />} />
+          {sample.kind === 'runtime' ? (
+            <SidechatRuntimePlaceholder />
+          ) : (
+            <UiEmptyState
+              size="sm"
+              {...sidechatEmptyCopy(sample.kind)}
+              media={<Icon name={sample.icon} />}
+            />
           )}
         </div>
       ))}
@@ -35,26 +44,60 @@ export function ResponsiveControlSamples() {
     t('desktop.chat.scheduledTasks'),
     t('desktop.chat.partnerArchive'),
   ];
-  return <div className="wb-responsive-samples">
-    <div className="wb-inline" aria-label={wbText('sampleWidth')}>{[220, 320, 480].map((value) =>
-      <button type="button" className="pill" key={value} aria-pressed={value === width}
-        onClick={() => setWidth(value)}>{value}px</button>)}</div>
-    <div className="wb-responsive-frame" style={{ width }}>
-      <div className="runs-tabs" role="group" aria-label={wbText('responsiveControls')}
-        style={{ '--tab-count': tabs.length, '--tab-index': active } as CSSProperties}>
-        {tabs.map((label, index) => <button key={label} type="button" data-ui-tooltip={label}
-          aria-label={label} aria-pressed={index === active} className={index === active ? 'active' : ''}
-          onClick={() => setActive(index)}><span className="runs-tab-label">{label}</span></button>)}
+  return (
+    <div className="wb-responsive-samples">
+      <div className="wb-inline" aria-label={wbText('sampleWidth')}>
+        {[220, 320, 480].map((value) => (
+          <button
+            type="button"
+            className="pill"
+            key={value}
+            aria-pressed={value === width}
+            onClick={() => setWidth(value)}
+          >
+            {value}px
+          </button>
+        ))}
       </div>
+      <div className="wb-responsive-frame" style={{ width }}>
+        <div
+          className="runs-tabs"
+          role="group"
+          aria-label={wbText('responsiveControls')}
+          style={{ '--tab-count': tabs.length, '--tab-index': active } as CSSProperties}
+        >
+          {tabs.map((label, index) => (
+            <button
+              key={label}
+              type="button"
+              data-ui-tooltip={label}
+              aria-label={label}
+              aria-pressed={index === active}
+              className={index === active ? 'active' : ''}
+              onClick={() => setActive(index)}
+            >
+              <span className="runs-tab-label">{label}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      <p className="wb-quality-note">{wbText('responsiveHint')}</p>
     </div>
-    <p className="wb-quality-note">{wbText('responsiveHint')}</p>
-  </div>;
+  );
 }
 
 export function DividerSamples() {
-  return <div className="wb-divider-samples">
-    <div><span>{wbText('horizontalDivider')}</span><hr /></div>
-    <div className="wb-divider-columns"><span>{wbText('navigationSurface')}</span><span>{wbText('contentSurface')}</span></div>
-    <code>var(--hh-divider-width)</code>
-  </div>;
+  return (
+    <div className="wb-divider-samples">
+      <div>
+        <span>{wbText('horizontalDivider')}</span>
+        <hr />
+      </div>
+      <div className="wb-divider-columns">
+        <span>{wbText('navigationSurface')}</span>
+        <span>{wbText('contentSurface')}</span>
+      </div>
+      <code>var(--hh-divider-width)</code>
+    </div>
+  );
 }

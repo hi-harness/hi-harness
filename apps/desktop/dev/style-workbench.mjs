@@ -53,45 +53,129 @@ function validColorLiteral(value) {
   if (!parts.every((part) => /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)%?$/.test(part))) return false;
   const values = parts.map((part) => Number.parseFloat(part));
   if (!values.every(Number.isFinite)) return false;
-  if (parts[3] && (values[3] < 0 || values[3] > (parts[3].endsWith('%') ? 100 : 1)))
-    return false;
+  if (parts[3] && (values[3] < 0 || values[3] > (parts[3].endsWith('%') ? 100 : 1))) return false;
   if (kind === 'rgb' || kind === 'rgba') {
-    if (commaSeparated && parts.slice(0, 3).some((part) => part.endsWith('%') !== parts[0].endsWith('%')))
+    if (
+      commaSeparated &&
+      parts.slice(0, 3).some((part) => part.endsWith('%') !== parts[0].endsWith('%'))
+    )
       return false;
-    return parts.slice(0, 3).every((part, index) =>
-      values[index] >= 0 && values[index] <= (part.endsWith('%') ? 100 : 255),
-    );
+    return parts
+      .slice(0, 3)
+      .every(
+        (part, index) => values[index] >= 0 && values[index] <= (part.endsWith('%') ? 100 : 255),
+      );
   }
   if (kind === 'hsl' || kind === 'hsla')
-    return !parts[0].endsWith('%') && parts[1].endsWith('%') && parts[2].endsWith('%') &&
-      values[1] >= 0 && values[1] <= 100 && values[2] >= 0 && values[2] <= 100;
-  return !parts[2].endsWith('%') &&
-    values[0] >= 0 && values[0] <= (parts[0].endsWith('%') ? 100 : 1) &&
-    values[1] >= 0 && values[1] <= (parts[1].endsWith('%') ? 100 : 1);
+    return (
+      !parts[0].endsWith('%') &&
+      parts[1].endsWith('%') &&
+      parts[2].endsWith('%') &&
+      values[1] >= 0 &&
+      values[1] <= 100 &&
+      values[2] >= 0 &&
+      values[2] <= 100
+    );
+  return (
+    !parts[2].endsWith('%') &&
+    values[0] >= 0 &&
+    values[0] <= (parts[0].endsWith('%') ? 100 : 1) &&
+    values[1] >= 0 &&
+    values[1] <= (parts[1].endsWith('%') ? 100 : 1)
+  );
 }
 
 const officialVariables = {
   color: new Set([
-    'white', 'black', 'snow', 'eclipse', 'background', 'foreground', 'surface',
-    'surface-foreground', 'surface-hover', 'surface-secondary', 'surface-secondary-foreground',
-    'surface-tertiary', 'surface-tertiary-foreground', 'overlay', 'overlay-foreground', 'muted',
-    'default', 'default-foreground', 'default-hover', 'default-soft', 'default-soft-foreground',
-    'default-soft-hover', 'accent', 'accent-foreground', 'accent-hover', 'accent-soft',
-    'accent-soft-foreground', 'accent-soft-hover', 'success', 'success-foreground',
-    'success-hover', 'success-soft', 'success-soft-foreground', 'success-soft-hover',
-    'warning', 'warning-foreground', 'warning-hover', 'warning-soft', 'warning-soft-foreground',
-    'warning-soft-hover', 'danger', 'danger-foreground', 'danger-hover', 'danger-soft',
-    'danger-soft-foreground', 'danger-soft-hover', 'field-background', 'field-foreground',
-    'field-placeholder', 'field-hover', 'field-focus', 'field-border', 'field-border-hover',
-    'field-border-focus', 'segment', 'segment-foreground', 'border', 'border-secondary',
-    'border-tertiary', 'separator', 'separator-secondary', 'separator-tertiary', 'focus',
-    'link', 'backdrop', 'background-secondary', 'background-tertiary', 'background-inverse',
+    'white',
+    'black',
+    'snow',
+    'eclipse',
+    'background',
+    'foreground',
+    'surface',
+    'surface-foreground',
+    'surface-hover',
+    'surface-secondary',
+    'surface-secondary-foreground',
+    'surface-tertiary',
+    'surface-tertiary-foreground',
+    'overlay',
+    'overlay-foreground',
+    'muted',
+    'default',
+    'default-foreground',
+    'default-hover',
+    'default-soft',
+    'default-soft-foreground',
+    'default-soft-hover',
+    'accent',
+    'accent-foreground',
+    'accent-hover',
+    'accent-soft',
+    'accent-soft-foreground',
+    'accent-soft-hover',
+    'success',
+    'success-foreground',
+    'success-hover',
+    'success-soft',
+    'success-soft-foreground',
+    'success-soft-hover',
+    'warning',
+    'warning-foreground',
+    'warning-hover',
+    'warning-soft',
+    'warning-soft-foreground',
+    'warning-soft-hover',
+    'danger',
+    'danger-foreground',
+    'danger-hover',
+    'danger-soft',
+    'danger-soft-foreground',
+    'danger-soft-hover',
+    'field-background',
+    'field-foreground',
+    'field-placeholder',
+    'field-hover',
+    'field-focus',
+    'field-border',
+    'field-border-hover',
+    'field-border-focus',
+    'segment',
+    'segment-foreground',
+    'border',
+    'border-secondary',
+    'border-tertiary',
+    'separator',
+    'separator-secondary',
+    'separator-tertiary',
+    'focus',
+    'link',
+    'backdrop',
+    'background-secondary',
+    'background-tertiary',
+    'background-inverse',
     'hh-backdrop',
   ]),
   length: new Set([
-    'spacing', 'radius', 'field-radius', 'border-width', 'field-border-width',
-    'ring-offset-width', 'radius-xs', 'radius-sm', 'radius-md', 'radius-lg', 'radius-xl',
-    'radius-2xl', 'radius-3xl', 'radius-4xl', 'text-xs', 'text-sm', 'text-base', 'text-lg',
+    'spacing',
+    'radius',
+    'field-radius',
+    'border-width',
+    'field-border-width',
+    'ring-offset-width',
+    'radius-xs',
+    'radius-sm',
+    'radius-md',
+    'radius-lg',
+    'radius-xl',
+    'radius-2xl',
+    'radius-3xl',
+    'radius-4xl',
+    'text-xs',
+    'text-sm',
+    'text-base',
+    'text-lg',
   ]),
   shadow: new Set(['surface-shadow', 'overlay-shadow', 'field-shadow']),
   number: new Set(['disabled-opacity']),
@@ -99,7 +183,12 @@ const officialVariables = {
 
 function metricKind(name) {
   if (name.endsWith('-shadow') || name.endsWith('-ring')) return 'shadow';
-  if (name === 'hh-icon-stroke' || name === 'hh-disabled-opacity' || name === 'hh-message-line-height') return 'number';
+  if (
+    name === 'hh-icon-stroke' ||
+    name === 'hh-disabled-opacity' ||
+    name === 'hh-message-line-height'
+  )
+    return 'number';
   return 'length';
 }
 
@@ -143,10 +232,11 @@ function validVariable(value, kind, theme, depth) {
   const expression = call(value);
   if (expression?.name !== 'var') return false;
   const parts = splitValues(expression.body);
-  if (parts.length < 1 || parts.length > 2 || !/^--[a-z][a-z0-9-]*$/.test(parts[0]))
-    return false;
-  return variableKind(parts[0].slice(2), theme) === kind &&
-    (parts.length === 1 || validValue(parts[1], kind, theme, depth + 1));
+  if (parts.length < 1 || parts.length > 2 || !/^--[a-z][a-z0-9-]*$/.test(parts[0])) return false;
+  return (
+    variableKind(parts[0].slice(2), theme) === kind &&
+    (parts.length === 1 || validValue(parts[1], kind, theme, depth + 1))
+  );
 }
 
 function mathDimension(value, theme, depth) {
@@ -176,7 +266,9 @@ function mathDimension(value, theme, depth) {
 function parseMath(value, theme, depth) {
   if (depth > 8) return null;
   let index = 0;
-  const space = () => { while (/\s/.test(value[index] ?? '') && index < value.length) index++; };
+  const space = () => {
+    while (/\s/.test(value[index] ?? '') && index < value.length) index++;
+  };
   const primary = () => {
     space();
     if (value[index] === '(') {
@@ -247,27 +339,38 @@ function validColor(value, theme, depth) {
     return false;
   const colors = parts.slice(1).map((part) => {
     const weighted = part.match(/^(.*\S)\s+(\d+(?:\.\d+)?%)$/);
-    return { value: weighted ? weighted[1] : part, weight: weighted ? Number.parseFloat(weighted[2]) : null };
+    return {
+      value: weighted ? weighted[1] : part,
+      weight: weighted ? Number.parseFloat(weighted[2]) : null,
+    };
   });
-  return !colors.every((color) => color.weight === 0) && colors.every((color) =>
-    (color.weight === null || color.weight <= 100) &&
-    validValue(color.value, 'color', theme, depth + 1),
+  return (
+    !colors.every((color) => color.weight === 0) &&
+    colors.every(
+      (color) =>
+        (color.weight === null || color.weight <= 100) &&
+        validValue(color.value, 'color', theme, depth + 1),
+    )
   );
 }
 
 function validShadow(value, theme, depth) {
   if (value === 'none') return true;
   const shadows = splitValues(value);
-  return shadows.length <= 4 && shadows.every((shadow) => {
-    let parts = splitValues(shadow, true);
-    if (parts[0] === 'inset') parts = parts.slice(1);
-    if (parts.at(-1) === 'inset') parts = parts.slice(0, -1);
-    if (parts.length < 3 || parts.length > 5) return false;
-    const color = parts.pop();
-    return validValue(color, 'color', theme, depth + 1) && parts.every((length) =>
-      length === '0' || validValue(length, 'length', theme, depth + 1),
-    );
-  });
+  return (
+    shadows.length <= 4 &&
+    shadows.every((shadow) => {
+      let parts = splitValues(shadow, true);
+      if (parts[0] === 'inset') parts = parts.slice(1);
+      if (parts.at(-1) === 'inset') parts = parts.slice(0, -1);
+      if (parts.length < 3 || parts.length > 5) return false;
+      const color = parts.pop();
+      return (
+        validValue(color, 'color', theme, depth + 1) &&
+        parts.every((length) => length === '0' || validValue(length, 'length', theme, depth + 1))
+      );
+    })
+  );
 }
 
 function validValue(value, kind, theme, depth = 0) {
@@ -288,7 +391,8 @@ function validMetric(name, value, theme) {
   if (name === 'hh-icon-stroke') return amount >= 0.5 && amount <= 3;
   if (name === 'hh-disabled-opacity') return amount >= 0 && amount <= 1;
   if (name === 'hh-message-line-height') return amount >= 1.2 && amount <= 2;
-  if (name === 'hh-chat-content-width') return value.endsWith('px') && amount >= 320 && amount <= 1200;
+  if (name === 'hh-chat-content-width')
+    return value.endsWith('px') && amount >= 320 && amount <= 1200;
   if (name === 'hh-dialog-width') return value.endsWith('px') && amount >= 480 && amount <= 1200;
   if (!value.endsWith('px')) return amount >= 0 && amount <= 64;
   if (name.startsWith('hh-font-size-')) return amount >= 8 && amount <= 36;
@@ -307,8 +411,12 @@ function checkedTheme(value, current) {
     for (const name of names) {
       const token = value[group][name];
       if (
-        typeof token !== 'string' || token.length > 320 || token !== token.trim() ||
-        !(group === 'colors' ? validValue(token, 'color', current) : validMetric(name, token, current))
+        typeof token !== 'string' ||
+        token.length > 320 ||
+        token !== token.trim() ||
+        !(group === 'colors'
+          ? validValue(token, 'color', current)
+          : validMetric(name, token, current))
       )
         throw error(`变量 ${name} 的值不受支持。`);
       theme[group][name] = token;
@@ -318,7 +426,7 @@ function checkedTheme(value, current) {
 }
 
 async function gitSource(root, file) {
-  if (await realpath(file) !== file) return false;
+  if ((await realpath(file)) !== file) return false;
   try {
     const metadata = join(root, '.git');
     const info = await stat(metadata);
@@ -363,11 +471,13 @@ function localRequest(request, server) {
   } catch {
     return false;
   }
-  return ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) &&
+  return (
+    ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) &&
     Number(url.port) === address.port &&
     ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(request.socket.remoteAddress) &&
     (!request.headers.origin || request.headers.origin === url.origin) &&
-    request.headers['sec-fetch-site'] !== 'cross-site';
+    request.headers['sec-fetch-site'] !== 'cross-site'
+  );
 }
 
 /** 仅由本机开发服务器读写固定主题文件，不进入产品服务。 */
@@ -377,13 +487,15 @@ export function styleWorkbench() {
     name: 'hh-style-workbench',
     apply: 'serve',
     transformIndexHtml() {
-      return [{
-        tag: 'script',
-        injectTo: 'head-prepend',
-        children: `if (window.parent !== window && new URLSearchParams(location.search).get('ui-workbench-preview') === '1') {
+      return [
+        {
+          tag: 'script',
+          injectTo: 'head-prepend',
+          children: `if (window.parent !== window && new URLSearchParams(location.search).get('ui-workbench-preview') === '1') {
           Object.defineProperty(window, 'webkit', { value: undefined, configurable: true });
         }`,
-      }];
+        },
+      ];
     },
     async configureServer(server) {
       const root = await realpath(
@@ -396,7 +508,10 @@ export function styleWorkbench() {
         return { ...parsed, source, revision: hash(source), canSave: await gitSource(root, file) };
       };
       const result = ({ theme, revision, canSave }) => ({
-        theme, revision, canSave, source: sourceName,
+        theme,
+        revision,
+        canSave,
+        source: sourceName,
       });
       server.middlewares.use(async (request, response, next) => {
         if (new URL(request.url, 'http://localhost').pathname !== route) return next();
@@ -429,7 +544,9 @@ export function styleWorkbench() {
           if (body.revision !== current.revision)
             throw error('源码已被修改，请重新载入后再保存。', 409);
           const theme = checkedTheme(body.theme, current.theme);
-          const content = current.source.slice(0, current.from) + JSON.stringify(theme, null, 2) +
+          const content =
+            current.source.slice(0, current.from) +
+            JSON.stringify(theme, null, 2) +
             current.source.slice(current.to);
           const temporary = join(dirname(file), `.theme-${randomUUID()}.tmp`);
           try {

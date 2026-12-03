@@ -110,7 +110,8 @@
   ) {
   background: var(--list-row-hover);
 }
-.sidechat-row > :is(.sidechat-open, .sidechat-folder-toggle, .sidechat-row-actions):hover:not(:disabled) {
+.sidechat-row
+  > :is(.sidechat-open, .sidechat-folder-toggle, .sidechat-row-actions):hover:not(:disabled) {
   background: transparent;
 }
 .sidechat-row[data-drop-active],

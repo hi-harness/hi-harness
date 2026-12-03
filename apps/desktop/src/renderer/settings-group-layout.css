@@ -51,7 +51,9 @@
   margin: 0 0 12px;
 }
 
-.settings-field-group-card[data-heading-inside] > .settings-field-group-heading > .settings-field-group-heading-copy {
+.settings-field-group-card[data-heading-inside]
+  > .settings-field-group-heading
+  > .settings-field-group-heading-copy {
   flex: 1 1 12rem;
   min-width: 0;
 }
@@ -62,11 +64,12 @@
   padding: 0;
 }
 
-.settings-body .settings-general > :is(.settings-field-group, .settings-preferences, .general-local-list, .main-chat-appearance) {
+.settings-body
+  .settings-general
+  > :is(.settings-field-group, .settings-preferences, .general-local-list, .main-chat-appearance) {
   margin-block-start: 24px;
 }
 
 .settings-body .grouped-settings:has(.settings-field-group) {
   row-gap: 24px;
 }
-

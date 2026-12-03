@@ -1,9 +1,5 @@
 /* Shared rhythm for settings and inspection surfaces. */
-:is(
-  dialog.settings-dialog[open],
-  dialog.memory-dialog[open],
-  dialog.prd-dialog[open]
-) {
+:is(dialog.settings-dialog[open], dialog.memory-dialog[open], dialog.prd-dialog[open]) {
   border-radius: var(--hh-overlay-radius);
   box-shadow: var(--hh-overlay-shadow);
 }

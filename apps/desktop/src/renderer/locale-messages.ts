@@ -1782,7 +1782,8 @@ export const zhCN = {
   'desktop.goal.empty': '还没有目标',
   'desktop.goal.browseIdeas': '看看点子',
   'desktop.goal.create': '创建目标',
-  'desktop.goal.createDescription': '把需要持续推进的事交给小嗨。它会整理进展、跟进待办，并在需要你确认时提醒你。',
+  'desktop.goal.createDescription':
+    '把需要持续推进的事交给小嗨。它会整理进展、跟进待办，并在需要你确认时提醒你。',
   'desktop.goal.reviewInMainChat': '去主聊确认',
   'desktop.goal.outcome': '你想达成什么？',
   'desktop.goal.assistance': '希望 hi harness 怎样帮你',
@@ -4073,8 +4074,7 @@ export const en = {
   'settings.skills.syncing': 'Syncing…',
   'settings.skills.loadingSkills': 'Loading skills…',
   'settings.skills.noMatchingSkills': 'No matching skills',
-  'settings.skills.noPersonalSkillsYetDrop':
-    'No personal skills yet. Drop a folder to install one',
+  'settings.skills.noPersonalSkillsYetDrop': 'No personal skills yet. Drop a folder to install one',
   'settings.skills.noOfficialSkillsYet': 'No official skills yet',
   'settings.skills.viewSkill': 'View skill: {title} ({value})',
   'settings.skills.overridden': 'Overridden',
@@ -4654,7 +4654,8 @@ export const en = {
   'desktop.goal.empty': 'No goals yet',
   'desktop.goal.browseIdeas': 'Browse ideas',
   'desktop.goal.create': 'Create goal',
-  'desktop.goal.createDescription': 'Give hi bot something to keep moving forward. It will summarize progress, follow up on to-dos, and let you know when it needs your input.',
+  'desktop.goal.createDescription':
+    'Give hi bot something to keep moving forward. It will summarize progress, follow up on to-dos, and let you know when it needs your input.',
   'desktop.goal.reviewInMainChat': 'Review in Main Chat',
   'desktop.goal.outcome': 'What would you like to achieve?',
   'desktop.goal.assistance': 'How would you like hi harness to help?',
@@ -5455,7 +5456,8 @@ export const en = {
   'desktop.sessionReferences.addFilesOrChatReferences': 'Add files or chat references',
   'desktop.sessionReferences.addContext': 'Add context',
   'desktop.sessionReferences.enterKeywords': 'Type keywords after @',
-  'desktop.sessionReferences.enterKeywordsOrPasteLink': 'Type keywords after @ or paste a share link',
+  'desktop.sessionReferences.enterKeywordsOrPasteLink':
+    'Type keywords after @ or paste a share link',
   'desktop.sessionReferences.clear': 'Clear',
   'desktop.sessionReferences.clearSearch': 'Clear search keywords',
   'desktop.sessionReferences.upload': 'Upload file',

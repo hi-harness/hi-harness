@@ -442,7 +442,9 @@ function GeneralSettingsAccount(
         <button type="button" className="settings-profile-link" onClick={() => setOpen(true)}>
           <AccountAvatar account={props.session.account} />
           <span>
-            <SettingsFormLabel>{accountDisplayName(props.session.account.displayName)}</SettingsFormLabel>
+            <SettingsFormLabel>
+              {accountDisplayName(props.session.account.displayName)}
+            </SettingsFormLabel>
             <small>{t('settings.general.account')}</small>
           </span>
           <Icon name="chevron" />

@@ -10,7 +10,13 @@ const taskStatusTones = {
   closed: 'default',
 } satisfies Record<Task['state'], 'accent' | 'default' | 'success' | 'warning'>;
 
-export function TaskStatusChip({ state, waiting = false }: { state: Task['state']; waiting?: boolean }) {
+export function TaskStatusChip({
+  state,
+  waiting = false,
+}: {
+  state: Task['state'];
+  waiting?: boolean;
+}) {
   const tone = waiting ? 'warning' : taskStatusTones[state];
   const label = waiting ? t('desktop.goal.waitingDependencies') : taskStatusLabels[state];
   return (

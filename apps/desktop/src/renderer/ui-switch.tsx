@@ -1,4 +1,9 @@
-import { useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode } from 'react';
+import {
+  useState,
+  type ButtonHTMLAttributes,
+  type InputHTMLAttributes,
+  type ReactNode,
+} from 'react';
 
 type CommonProps = {
   checked: boolean;
@@ -8,7 +13,10 @@ type CommonProps = {
 type ButtonSwitchProps = CommonProps &
   Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & { as?: 'button' };
 type InputSwitchProps = CommonProps &
-  Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'size' | 'checked' | 'defaultChecked' | 'children'> & {
+  Omit<
+    InputHTMLAttributes<HTMLInputElement>,
+    'type' | 'size' | 'checked' | 'defaultChecked' | 'children'
+  > & {
     as: 'input';
   };
 export type UiSwitchProps = ButtonSwitchProps | InputSwitchProps;
@@ -17,8 +25,11 @@ export type UiSwitchProps = ButtonSwitchProps | InputSwitchProps;
 export function UiSwitch(props: UiSwitchProps) {
   const [focusVisible, setFocusVisible] = useState(false);
   const size = props.size ?? 'md';
-  const unavailable = props.disabled || props['aria-disabled'] === true || props['aria-disabled'] === 'true';
-  const className = ['switch', `switch--${size}`, 'hh-ui-switch', props.className].filter(Boolean).join(' ');
+  const unavailable =
+    props.disabled || props['aria-disabled'] === true || props['aria-disabled'] === 'true';
+  const className = ['switch', `switch--${size}`, 'hh-ui-switch', props.className]
+    .filter(Boolean)
+    .join(' ');
   const content = (
     <>
       <span className="switch__control" data-slot="switch-control" aria-hidden="true">
@@ -29,10 +40,27 @@ export function UiSwitch(props: UiSwitchProps) {
   );
 
   if (props.as === 'input') {
-    const { as: _as, checked, size: _size, className: _className, children: _children, onFocus, onBlur, ...inputProps } = props;
+    const {
+      as: _as,
+      checked,
+      size: _size,
+      className: _className,
+      children: _children,
+      onFocus,
+      onBlur,
+      ...inputProps
+    } = props;
     return (
-      <span className={className} data-selected={checked || undefined} data-disabled={unavailable || undefined}>
-        <span className="switch__content" data-slot="switch-content" data-focus-visible={focusVisible || undefined}>
+      <span
+        className={className}
+        data-selected={checked || undefined}
+        data-disabled={unavailable || undefined}
+      >
+        <span
+          className="switch__content"
+          data-slot="switch-content"
+          data-focus-visible={focusVisible || undefined}
+        >
           <input
             {...inputProps}
             className="hh-ui-switch__input"
@@ -55,7 +83,16 @@ export function UiSwitch(props: UiSwitchProps) {
     );
   }
 
-  const { as: _as, checked, size: _size, className: _className, children: _children, onFocus, onBlur, ...buttonProps } = props;
+  const {
+    as: _as,
+    checked,
+    size: _size,
+    className: _className,
+    children: _children,
+    onFocus,
+    onBlur,
+    ...buttonProps
+  } = props;
   return (
     <button
       {...buttonProps}
@@ -74,7 +111,11 @@ export function UiSwitch(props: UiSwitchProps) {
         onBlur?.(event);
       }}
     >
-      <span className="switch__content" data-slot="switch-content" data-focus-visible={focusVisible || undefined}>
+      <span
+        className="switch__content"
+        data-slot="switch-content"
+        data-focus-visible={focusVisible || undefined}
+      >
         {content}
       </span>
     </button>

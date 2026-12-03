@@ -207,11 +207,16 @@ import { FilledIconOutline, useIconViewport } from './icon-geometry.js';
 import './control-icons.css';
 
 const filledPaths = {
-  search: 'M11.5 7a4.5 4.5 0 1 1-9 0a4.5 4.5 0 0 1 9 0m-.82 4.74a6 6 0 1 1 1.06-1.06l2.79 2.79a.75.75 0 1 1-1.06 1.06z',
-  close: 'M3.47 3.47a.75.75 0 0 1 1.06 0L8 6.94l3.47-3.47a.75.75 0 1 1 1.06 1.06L9.06 8l3.47 3.47a.75.75 0 1 1-1.06 1.06L8 9.06l-3.47 3.47a.75.75 0 0 1-1.06-1.06L6.94 8 3.47 4.53a.75.75 0 0 1 0-1.06Z',
-  'chevron-down': 'M2.97 5.47a.75.75 0 0 1 1.06 0L8 9.44l3.97-3.97a.75.75 0 1 1 1.06 1.06l-4.5 4.5a.75.75 0 0 1-1.06 0l-4.5-4.5a.75.75 0 0 1 0-1.06',
-  'chevron-right': 'M5.47 2.97a.75.75 0 0 1 1.06 0l4.5 4.5a.75.75 0 0 1 0 1.06l-4.5 4.5a.75.75 0 1 1-1.06-1.06L9.44 8 5.47 4.03a.75.75 0 0 1 0-1.06Z',
-  'chevron-left': 'M10.53 2.97a.75.75 0 0 1 0 1.06L6.56 8l3.97 3.97a.75.75 0 1 1-1.06 1.06l-4.5-4.5a.75.75 0 0 1 0-1.06l4.5-4.5a.75.75 0 0 1 1.06 0',
+  search:
+    'M11.5 7a4.5 4.5 0 1 1-9 0a4.5 4.5 0 0 1 9 0m-.82 4.74a6 6 0 1 1 1.06-1.06l2.79 2.79a.75.75 0 1 1-1.06 1.06z',
+  close:
+    'M3.47 3.47a.75.75 0 0 1 1.06 0L8 6.94l3.47-3.47a.75.75 0 1 1 1.06 1.06L9.06 8l3.47 3.47a.75.75 0 1 1-1.06 1.06L8 9.06l-3.47 3.47a.75.75 0 0 1-1.06-1.06L6.94 8 3.47 4.53a.75.75 0 0 1 0-1.06Z',
+  'chevron-down':
+    'M2.97 5.47a.75.75 0 0 1 1.06 0L8 9.44l3.97-3.97a.75.75 0 1 1 1.06 1.06l-4.5 4.5a.75.75 0 0 1-1.06 0l-4.5-4.5a.75.75 0 0 1 0-1.06',
+  'chevron-right':
+    'M5.47 2.97a.75.75 0 0 1 1.06 0l4.5 4.5a.75.75 0 0 1 0 1.06l-4.5 4.5a.75.75 0 1 1-1.06-1.06L9.44 8 5.47 4.03a.75.75 0 0 1 0-1.06Z',
+  'chevron-left':
+    'M10.53 2.97a.75.75 0 0 1 0 1.06L6.56 8l3.97 3.97a.75.75 0 1 1-1.06 1.06l-4.5-4.5a.75.75 0 0 1 0-1.06l4.5-4.5a.75.75 0 0 1 1.06 0',
 } as const;
 
 export type HeroUIControlIconName = keyof typeof filledPaths | 'check' | 'minus';
@@ -234,8 +239,7 @@ export function HeroUIControlIcon({
   slot?: string;
 }) {
   const instanceId = useId();
-  const viewBox =
-    name === 'check' ? '0 0 17 18' : name === 'minus' ? '0 0 24 24' : '0 0 16 16';
+  const viewBox = name === 'check' ? '0 0 17 18' : name === 'minus' ? '0 0 24 24' : '0 0 16 16';
   const ref = useIconViewport(viewBox);
   const filledOutline = name !== 'check' && name !== 'minus';
   return (
@@ -254,17 +258,18 @@ export function HeroUIControlIcon({
       focusable="false"
     >
       {name === 'check' ? (
-        <polyline points="1 9 7 14 15 4" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" />
+        <polyline
+          points="1 9 7 14 15 4"
+          fill="none"
+          stroke="currentColor"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
       ) : name === 'minus' ? (
         <line x1="21" x2="3" y1="12" y2="12" stroke="currentColor" />
       ) : (
         <FilledIconOutline id={instanceId}>
-          <path
-            d={filledPaths[name]}
-            fill="currentColor"
-            fillRule="evenodd"
-            clipRule="evenodd"
-          />
+          <path d={filledPaths[name]} fill="currentColor" fillRule="evenodd" clipRule="evenodd" />
         </FilledIconOutline>
       )}
     </svg>

@@ -83,7 +83,7 @@ function useNativeDesktopUpdate() {
     const onStatus = (event: Event) => {
       awaitingSnapshot = false;
       setUpdate((event as CustomEvent<DesktopUpdateStatus>).detail);
-      setFailed((previous) => previous === 'desktopSetAutoDownload' ? previous : undefined);
+      setFailed((previous) => (previous === 'desktopSetAutoDownload' ? previous : undefined));
     };
     window.addEventListener('hh-update-status', onStatus);
     void native.postMessage({ method: 'desktopUpdateStatus', identity: desktopIdentity() }).then(
@@ -105,7 +105,8 @@ function useNativeDesktopUpdate() {
 
   async function act(method: UpdateAction, enabled?: boolean) {
     if (!native || pendingAction.current) return;
-    if (method === 'desktopSetAutoDownload' && typeof update?.autoDownloadEnabled !== 'boolean') return;
+    if (method === 'desktopSetAutoDownload' && typeof update?.autoDownloadEnabled !== 'boolean')
+      return;
     if (method !== 'desktopSetAutoDownload' && (update?.busy || update?.checking)) return;
     pendingAction.current = method;
     setPending(method);

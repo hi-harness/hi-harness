@@ -8,7 +8,9 @@
 .settings-form-group > :where(:not([hidden], .overlay-presence)) {
   position: relative;
 }
-.settings-form-group > :where(:not([hidden], .overlay-presence)) ~ :where(:not([hidden], .overlay-presence))::before {
+.settings-form-group
+  > :where(:not([hidden], .overlay-presence))
+  ~ :where(:not([hidden], .overlay-presence))::before {
   position: absolute;
   inset: 0 14px auto;
   block-size: var(--hh-divider-width);

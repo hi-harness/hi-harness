@@ -254,6 +254,16 @@
     flex-wrap: wrap;
   }
 }
-.wb-pages-viewport.is-actual { scrollbar-width: thin; scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track); }
-.wb-pages-viewport.is-actual::-webkit-scrollbar { display: block; width: 8px; height: 8px; }
-.wb-pages-viewport.is-actual::-webkit-scrollbar-thumb { background: var(--scrollbar-thumb); border-radius: var(--radius); }
+.wb-pages-viewport.is-actual {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}
+.wb-pages-viewport.is-actual::-webkit-scrollbar {
+  display: block;
+  width: 8px;
+  height: 8px;
+}
+.wb-pages-viewport.is-actual::-webkit-scrollbar-thumb {
+  background: var(--scrollbar-thumb);
+  border-radius: var(--radius);
+}

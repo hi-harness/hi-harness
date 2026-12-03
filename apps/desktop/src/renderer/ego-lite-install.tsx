@@ -51,7 +51,11 @@ const statuses = {
   ready: t('settings.egoLiteInstall.ready'),
 };
 
-export function WindowsEgoLiteNotice({ inGeneralSettings = false }: { inGeneralSettings?: boolean }) {
+export function WindowsEgoLiteNotice({
+  inGeneralSettings = false,
+}: {
+  inGeneralSettings?: boolean;
+}) {
   return (
     <div className="setup-channel-row">
       {!inGeneralSettings && <img src="./ego-lite.png" alt="" />}
