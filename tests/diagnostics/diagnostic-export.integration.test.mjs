@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
+import { once } from 'node:events';
 import test from 'node:test';
 import {
   openSqliteStorage,
@@ -11,6 +12,9 @@ import {
   attachPromptCaptureSqlite,
 } from '../../plugins/storage/sqlite/dist/index.js';
 import { createDiagnosticService } from '../../packages/diagnostics/dist/index.js';
+import { createDiagnosticQueries } from '../../packages/storage/dist/extension-storage.js';
+import { createPluginHost } from '../../packages/plugin-sdk/dist/index.js';
+import { startGateway } from '../../packages/gateway/dist/index.js';
 
 import { ApplicationError } from '../../packages/contracts/dist/index.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -145,6 +149,13 @@ test('ZIP retains per-target judgment, exact handoff, failed execution and only 
   const orphan = detail('unrelated-run', at, at, null);
   orphan.run.conversationId = 'orphaned-conversation';
   await put('conversation-run-details', orphan.run.runId, orphan);
+  const runOnly = detail('run-only', at, at, null);
+  runOnly.run.conversationId = 'run-only-view';
+  await put('conversation-run-details', runOnly.run.runId, runOnly);
+  await put('conversation-views', 'run-only-view', {
+    conversationId: 'run-only-view',
+    title: 'Execution-only conversation',
+  });
   await put('conversation-executions', 'run', {
     run: { state: 'failed', error: { code: 'runtime_failed' } },
     credential: 'ledger-credential',
@@ -222,6 +233,11 @@ test('ZIP retains per-target judgment, exact handoff, failed execution and only 
     'failed',
   );
   assert.equal(result.executions.find((r) => r.collection === 'conversation-views').id, 'main');
+  assert.ok(
+    result.executions.some(
+      (r) => r.collection === 'conversation-views' && r.id === 'run-only-view',
+    ),
+  );
   assert.equal(result.manifest.range.from, '2026-11-05T03:14:00.000Z');
   assert.equal(result.manifest.warnings.length, 1);
   assert.equal(result.files['runtime.log'], errorLog);
@@ -245,6 +261,164 @@ test('ZIP retains per-target judgment, exact handoff, failed execution and only 
     'export is read-only',
   );
 });
+
+test('a scoped diagnostic scan keeps a single snapshot and releases it on error or cancellation', async (t) => {
+  const { storage, put } = await setup(t);
+  const event = { eventId: 'first-event', received: source('first-event') };
+  await put('events', 'first-event', event);
+  const diagnostics = createDiagnosticQueries(storage);
+  const controller = new AbortController();
+  const rows = [];
+  let queued;
+  const counts = await diagnostics.scan(context, range, async (row) => {
+    rows.push(row.id);
+    queued ??= put('events', 'second-event', { ...event, eventId: 'second-event' });
+  });
+  await queued;
+  assert.deepEqual(rows, ['first-event']);
+  assert.deepEqual(counts, { decisions: 1, executions: 0 });
+
+  const failure = new Error('consumer failed');
+  await assert.rejects(
+    diagnostics.scan(context, range, async () => {
+      throw failure;
+    }),
+    (error) => error === failure,
+  );
+  let emitted = 0;
+  await assert.rejects(
+    diagnostics.scan(
+      context,
+      range,
+      async () => {
+        emitted++;
+        controller.abort();
+      },
+      controller.signal,
+    ),
+    { name: 'AbortError' },
+  );
+  assert.equal(emitted, 1);
+  await put('events', 'after-cancel', { ...event, eventId: 'after-cancel' });
+  assert.deepEqual(await diagnostics.scan(context, range, async () => {}), {
+    decisions: 3,
+    executions: 0,
+  });
+});
+
+test('diagnostic archive respects active Storage read hooks', async (t) => {
+  const { storage, put } = await setup(t);
+  await put('events', 'visible', { eventId: 'visible', received: source('visible') });
+  await put('events', 'hidden', { eventId: 'hidden', received: source('hidden') });
+  const host = createPluginHost({ storage, pushMessage: async () => {} });
+  t.after(() => host.close());
+  host.register({
+    definition: {
+      manifest: {
+        id: 'diagnostic-visibility',
+        kind: 'extension',
+        version: '1.0.0',
+        contractVersion: 1,
+        implementation: 'implemented',
+        capabilities: ['storage:intercept'],
+      },
+      async create(plugin) {
+        plugin.storage.intercept({
+          collections: ['events'],
+          async afterRead({ record }) {
+            return record?.id === 'hidden' ? null : (record?.value ?? null);
+          },
+        });
+      },
+    },
+    grants: ['storage:intercept'],
+    storageCollections: ['events'],
+  });
+  await host.enable(context, 'diagnostic-visibility');
+  const { decisions, manifest } = decode(
+    await createDiagnosticService({ storage: host.wrapStorage(storage) }).export(context, range),
+  );
+  assert.deepEqual(
+    decisions.map(({ id }) => id),
+    ['visible'],
+  );
+  assert.equal(manifest.counts.decisionRecords, 1);
+});
+
+test(
+  'a disconnected export cancels the running scan and frees the diagnostic slot',
+  { timeout: 10_000 },
+  async (t) => {
+    const { storage, put } = await setup(t);
+    await put('events', 'exported', { eventId: 'exported', received: source('exported') });
+    const scanning = Promise.withResolvers();
+    const stopped = Promise.withResolvers();
+    let waitForDisconnect = true;
+    const diagnostics = createDiagnosticService({
+      storage: {
+        ...storage,
+        transaction: (context, operation) =>
+          storage.transaction(context, (tx) =>
+            operation({
+              ...tx,
+              async *diagnosticRows(collection, range, signal) {
+                for await (const row of tx.diagnosticRows(collection, range, signal)) {
+                  if (waitForDisconnect) {
+                    waitForDisconnect = false;
+                    scanning.resolve();
+                    if (signal && !signal.aborted) await once(signal, 'abort');
+                    signal?.throwIfAborted();
+                  }
+                  yield row;
+                }
+              },
+            }),
+          ),
+      },
+    });
+    const token = 'diagnostics-test-token-'.padEnd(40, 'x');
+    const gateway = await startGateway(
+      { host: '127.0.0.1', port: 0 },
+      {
+        token,
+        context,
+        diagnostics: {
+          ...diagnostics,
+          async export(...args) {
+            try {
+              return await diagnostics.export(...args);
+            } finally {
+              stopped.resolve();
+            }
+          },
+        },
+      },
+    );
+    const abort = new AbortController();
+    t.after(async () => {
+      abort.abort();
+      await gateway.close();
+    });
+    const response = fetch(gateway.url + '/v1/diagnostics/export', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify(range),
+      signal: abort.signal,
+    });
+    const rejected = assert.rejects(response, { name: 'AbortError' });
+    try {
+      await Promise.race([
+        scanning.promise,
+        response.then(() => assert.fail('The response finished before the scan started')),
+      ]);
+    } finally {
+      abort.abort();
+    }
+    await rejected;
+    await stopped.promise;
+    assert.equal(decode(await diagnostics.export(context, range)).decisions.length, 1);
+  },
+);
 
 async function waitUpload(service, ctx = context) {
   for (let i = 0; i < 1000; i++) {
@@ -290,7 +464,8 @@ test('feedback uploads the diagnostic archive with local Prompt capture enabled'
   const received = source('feedback-event');
   await put('events', eventId, { eventId, received });
   const run = detail('feedback-run', at, at, eventId);
-  await put('conversation-views', 'main', { conversationId: 'main', title: '主聊' });
+  const view = { conversationId: 'main', title: 'Main chat' };
+  await put('conversation-views', 'main', view);
   await put('conversation-run-details', 'feedback-run', run);
   const logPath = join(dir, 'runtime.log');
   const log = `[${at}][ERROR][test][synthetic feedback log]\n`;
@@ -331,7 +506,10 @@ test('feedback uploads the diagnostic archive with local Prompt capture enabled'
   assert.equal(files['runtime.log'], log);
   assert.deepEqual(JSON.parse(files['channels.json']), channels);
   assert.deepEqual(JSON.parse(files['decisions.jsonl']).value.received, received);
-  assert.deepEqual(JSON.parse(files['executions.jsonl']).value, run);
+  assert.deepEqual(files['executions.jsonl'].trimEnd().split('\n').map(JSON.parse), [
+    { collection: 'conversation-run-details', id: 'feedback-run', value: run },
+    { collection: 'conversation-views', id: 'main', value: view },
+  ]);
   for (const content of Object.values(files)) {
     assert.ok(!content.includes(prompt.instruction));
     assert.doesNotMatch(content, /local-model-observation/);

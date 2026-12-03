@@ -11,7 +11,7 @@ import type { ChannelDiagnostic } from '@hh/contracts';
 export interface DiagnosticService {
   status(context: RequestContext): import('@hh/contracts').DiagnosticUploadStatus;
   startUpload(context: RequestContext, input: unknown): import('@hh/contracts').DiagnosticUpload;
-  export(context: RequestContext, input: unknown): Promise<DiagnosticArchive>;
+  export(context: RequestContext, input: unknown, signal?: AbortSignal): Promise<DiagnosticArchive>;
 }
 
 export interface DiagnosticOptions {

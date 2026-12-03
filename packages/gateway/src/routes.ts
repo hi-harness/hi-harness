@@ -224,7 +224,19 @@ export function createApplicationHandler(services: GatewayServices) {
           send(404, { error: 'not_found' });
           return;
         }
-        send(200, await services.diagnostics.export(context, await body(request)));
+        const controller = new AbortController();
+        const disconnect = () => controller.abort();
+        response.once('close', disconnect);
+        try {
+          if (response.destroyed) return;
+          const input = await body(request);
+          const result = await services.diagnostics.export(context, input, controller.signal);
+          if (!controller.signal.aborted) send(200, result);
+        } catch (error) {
+          if (!controller.signal.aborted) throw error;
+        } finally {
+          response.off('close', disconnect);
+        }
         return;
       }
       if (

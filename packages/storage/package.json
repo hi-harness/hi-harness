@@ -31,6 +31,10 @@
     "./intelligence-storage": {
       "types": "./dist/intelligence-storage.d.ts",
       "import": "./dist/intelligence-storage.js"
+    },
+    "./extension-storage": {
+      "types": "./dist/extension-storage.d.ts",
+      "import": "./dist/extension-storage.js"
     }
   },
   "files": [

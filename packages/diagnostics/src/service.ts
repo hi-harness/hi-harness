@@ -10,7 +10,8 @@ import {
   type RequestContext,
 } from '@hh/contracts';
 import { createPrivateFile, readLocalFileChunks, withPrivateTempDirectory } from '@hh/fs';
-import { collectRecords } from './records.js';
+import { createDiagnosticQueries } from '@hh/storage/extension-storage';
+import { createRecordWriter } from './records.js';
 import { createArchive, runtimeLog } from './archive.js';
 import type { DiagnosticOptions, DiagnosticService, DiagnosticUploadFile } from './api.js';
 
@@ -32,6 +33,7 @@ function range(input: unknown): DiagnosticRange {
 }
 
 export function createDiagnosticService(options: DiagnosticOptions): DiagnosticService {
+  const diagnostics = createDiagnosticQueries(options.storage);
   let active = false;
   const uploads = new Map<string, DiagnosticUpload>();
   const owner = (context: RequestContext) =>
@@ -50,7 +52,9 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
     input: DiagnosticRange,
     selected: DiagnosticRange,
     use: (file: DiagnosticUploadFile) => Promise<T>,
+    signal?: AbortSignal,
   ): Promise<T> {
+    signal?.throwIfAborted();
     const username = (await options.accountUsername?.(context)) ?? context.scope.accountId;
     const userId = username
       .split('@')[0]!
@@ -58,17 +62,25 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
       .slice(0, 64);
     const stamp = (value: string) => value.slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
     const filename = `HH-diagnostics-${userId}-${stamp(input.from)}_${stamp(input.to)}.zip`;
+    async function* untilCancelled(input: AsyncIterable<Uint8Array>) {
+      signal?.throwIfAborted();
+      for await (const chunk of input) {
+        signal?.throwIfAborted();
+        yield chunk;
+      }
+    }
     return withPrivateTempDirectory(async (directory) => {
       const decisions = await createPrivateFile(join(directory, 'decisions.jsonl'));
       let counts;
       try {
         const executions = await createPrivateFile(join(directory, 'executions.jsonl'));
         try {
-          counts = await options.storage.transaction(context, (tx) =>
-            collectRecords(tx, selected, (chunk, kind) =>
-              (kind === 'decisions' ? decisions : executions).writeFile(chunk),
-            ),
+          const records = createRecordWriter((chunk, kind) =>
+            (kind === 'decisions' ? decisions : executions).writeFile(chunk),
           );
+          counts = await diagnostics.scan(context, selected, records.emit, signal);
+          signal?.throwIfAborted();
+          await records.finish();
         } finally {
           await executions.close();
         }
@@ -81,22 +93,26 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
         runtime_logs_missing_timestamps: '部分日志缺少可定位的时间戳，未包含在所选时段内。',
       };
       const channels = await options.channels?.(context);
+      signal?.throwIfAborted();
       const path = join(directory, 'diagnostics.zip');
       const archive = await createArchive(path);
       let result;
       async function* json(value: () => unknown) {
         yield Buffer.from(JSON.stringify(value(), null, 2) + '\n');
       }
+      function add(name: string, input: AsyncIterable<Uint8Array>) {
+        archive.add(name, untilCancelled(input));
+      }
       try {
-        archive.add('runtime.log', runtimeLog(options.logPath, selected, warningCodes));
+        add('runtime.log', runtimeLog(options.logPath, selected, warningCodes));
         for (const name of ['decisions.jsonl', 'executions.jsonl'])
-          await archive.add(name, readLocalFileChunks(join(directory, name)));
+          add(name, readLocalFileChunks(join(directory, name)));
         if (channels)
-          await archive.add(
+          add(
             'channels.json',
             json(() => channels),
           );
-        await archive.add(
+        add(
           'manifest.json',
           json(() => ({
             formatVersion: 1,
@@ -120,6 +136,7 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
       } finally {
         await archive.close();
       }
+      signal?.throwIfAborted();
       return use({
         path,
         filename,
@@ -182,21 +199,31 @@ export function createDiagnosticService(options: DiagnosticOptions): DiagnosticS
       })();
       return structuredClone(job);
     },
-    async export(context, input): Promise<DiagnosticArchive> {
+    async export(context, input, signal): Promise<DiagnosticArchive> {
       const selected = range(input);
       claim();
       try {
-        return await prepare(context, input as DiagnosticRange, selected, async (file) => {
-          const chunks: Uint8Array[] = [];
-          for await (const chunk of readLocalFileChunks(file.path)) chunks.push(chunk);
-          return {
-            filename: file.filename,
-            bytes: file.bytes,
-            warnings: file.warnings,
-            warningCodes: file.warningCodes,
-            archiveBase64: Buffer.concat(chunks).toString('base64'),
-          };
-        });
+        return await prepare(
+          context,
+          input as DiagnosticRange,
+          selected,
+          async (file) => {
+            const chunks: Uint8Array[] = [];
+            for await (const chunk of readLocalFileChunks(file.path)) {
+              signal?.throwIfAborted();
+              chunks.push(chunk);
+            }
+            signal?.throwIfAborted();
+            return {
+              filename: file.filename,
+              bytes: file.bytes,
+              warnings: file.warnings,
+              warningCodes: file.warningCodes,
+              archiveBase64: Buffer.concat(chunks).toString('base64'),
+            };
+          },
+          signal,
+        );
       } finally {
         active = false;
       }

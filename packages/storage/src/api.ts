@@ -206,6 +206,7 @@ export interface StorageTransaction {
   diagnosticRows<T>(
     collection: DiagnosticCollection,
     range: DiagnosticRange,
+    signal?: AbortSignal,
   ): AsyncIterable<StoredRecord<T>>;
   outputReservations(principal: string, since: string, except: string): Promise<string[]>;
   outputIds(principal: string, query: OutputIndexQuery): Promise<string[]>;

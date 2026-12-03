@@ -2378,7 +2378,7 @@ async function startWithProvider(
         dependencies.diagnosticReporter,
       );
     const diagnostics = createDiagnosticService({
-      storage,
+      storage: hookedStorage,
       ...(ingestion ? { channels: ingestion.channels.diagnostics } : {}),
       ...dependencies.diagnostics,
       accountUsername: async (context) => (await resolveAccount(context))?.username,

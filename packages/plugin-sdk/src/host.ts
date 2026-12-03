@@ -30,6 +30,11 @@ import type {
   StorageTransaction,
   StoredScheduleQuery,
 } from '@hh/storage';
+import {
+  createPluginStateStore,
+  pluginSettingsCollection,
+  type PluginSettings,
+} from '@hh/storage/extension-storage';
 import type {
   PluginHost,
   PluginHostContext,
@@ -63,13 +68,12 @@ const promptTransformResult = z.strictObject({
     .optional(),
 });
 
-type Settings = { version: string; enabled: boolean; config: Record<string, JsonValue> };
 type Route = Parameters<PluginHostContext['http']['register']>[0];
 interface Instance {
   activationId: string;
   registration: PluginRegistration;
   context: RequestContext;
-  settings: Settings;
+  settings: PluginSettings;
   state: PluginView['state'];
   error?: string;
   abort: AbortController;
@@ -101,7 +105,6 @@ const capabilities: readonly PluginCapability[] = [
   'storage:intercept',
   'secrets:manage',
 ];
-const registry = 'plugin_registry_v1';
 const key = (context: RequestContext) => dataScopeKey(context.scope);
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 function json(value: unknown): JsonValue {
@@ -127,6 +130,10 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
   const mutations = new Map<string, Promise<unknown>>();
   const inStorageHook = new AsyncLocalStorage<boolean>();
   const invocationContext = new AsyncLocalStorage<RequestContext>();
+  const pluginState = createPluginStateStore(deps.storage, {
+    transaction: (context, operation) =>
+      host.wrapStorage(deps.storage).transaction(context, operation),
+  });
   let closing = false;
   let closePromise: Promise<void> | undefined;
 
@@ -172,17 +179,12 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         'Plugin is managed by hh.json; edit the file and restart',
       );
   }
-  async function save(entry: Instance, settings: Settings) {
-    await deps.storage.transaction(entry.context, async (tx) => {
-      const previous = await tx.get(registry, 'settings');
-      const values = { ...((previous?.value ?? {}) as Record<string, JsonValue>) };
-      values[entry.registration.definition.manifest.id] = json(settings);
-      await tx.put(registry, {
-        id: 'settings',
-        expectedRevision: previous?.revision ?? null,
-        value: values,
-      });
-    });
+  async function save(entry: Instance, settings: PluginSettings) {
+    await pluginState.saveSettings(
+      entry.context,
+      entry.registration.definition.manifest.id,
+      json(settings) as PluginSettings,
+    );
     entry.settings = structuredClone(settings);
   }
   function permit(entry: Instance, capability: PluginCapability, registration = false) {
@@ -386,40 +388,22 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         list(query) {
           granted('storage:read');
           return tracked(entry, () =>
-            host.wrapStorage(deps.storage).transaction(caller(entry), async (tx) => {
-              const page = await tx.list<JsonValue>('plugin:' + manifest.id, query);
-              return {
-                ...page,
-                items: page.items.map(({ value, revision }) => ({ value, revision })),
-              };
-            }),
+            pluginState.forPlugin(caller(entry), manifest.id).list(query),
           );
         },
         get(id) {
           granted('storage:read');
           if (!id || id.length > 256)
             throw new ApplicationError('invalid_request', 'Invalid plugin record id');
-          return tracked(entry, () =>
-            host.wrapStorage(deps.storage).transaction(caller(entry), async (tx) => {
-              const result = await tx.get<JsonValue>('plugin:' + manifest.id, digest(id));
-              return result ? { ...result, id } : null;
-            }),
-          );
+          return tracked(entry, () => pluginState.forPlugin(caller(entry), manifest.id).get(id));
         },
         put(input) {
           granted('storage:write');
           if (!input.id || input.id.length > 256)
             throw new ApplicationError('invalid_request', 'Invalid plugin record id');
-          const value = json(input.value);
+          const record = { ...input, value: json(input.value) };
           return tracked(entry, () =>
-            host.wrapStorage(deps.storage).transaction(caller(entry), async (tx) => {
-              const result = await tx.put('plugin:' + manifest.id, {
-                ...input,
-                id: digest(input.id),
-                value,
-              });
-              return { ...result, id: input.id };
-            }),
+            pluginState.forPlugin(caller(entry), manifest.id).put(record),
           );
         },
         intercept(interceptor) {
@@ -428,7 +412,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             !interceptor.collections.length ||
             interceptor.collections.some(
               (collection) =>
-                collection === registry ||
+                collection === pluginSettingsCollection ||
                 !(entry.registration.storageCollections ?? []).includes(collection),
             )
           )
@@ -467,11 +451,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     let pending = initializing.get(scopeKey);
     if (!pending) {
       pending = (async () => {
-        const settings = await deps.storage.transaction(
-          context,
-          async (tx) =>
-            (await tx.get(registry, 'settings'))?.value as Record<string, Settings> | undefined,
-        );
+        const settings = await pluginState.readSettings(context);
         const entries = new Map<string, Instance>();
         scopes.set(scopeKey, entries);
         for (const [id, registration] of registrations) {
@@ -485,7 +465,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                     enabled: registration.staticConfiguration.enabled,
                     config: registration.staticConfiguration.config ?? {},
                   }
-                : settings && Object.hasOwn(settings, id)
+                : Object.hasOwn(settings, id)
                   ? settings[id]!
                   : {
                       version: registration.definition.manifest.version,
@@ -940,7 +920,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
           return invoke(context, () =>
             leased(entries, () =>
               storage.transaction(context, async (tx) => {
-                const protectedCollection = (name: string) => name === registry;
+                const protectedCollection = (name: string) => name === pluginSettingsCollection;
                 const hasReadHook = (collection: string) =>
                   !protectedCollection(collection) &&
                   entries.some((entry) =>
@@ -1002,10 +982,13 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                   async *diagnosticRows<T>(
                     collection: DiagnosticCollection,
                     range: DiagnosticRange,
+                    signal?: AbortSignal,
                   ) {
                     const transform = hasReadHook(collection);
-                    for await (const row of tx.diagnosticRows<T>(collection, range)) {
+                    for await (const row of tx.diagnosticRows<T>(collection, range, signal)) {
+                      signal?.throwIfAborted();
                       const visible = transform ? await afterRead(collection, row.id, row) : row;
+                      signal?.throwIfAborted();
                       if (visible) yield visible;
                     }
                   },

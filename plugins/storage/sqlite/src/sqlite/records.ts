@@ -282,13 +282,19 @@ export async function recordTransaction<T>(
         .get(...scope, conversationId);
       return Number(row?.['seq'] ?? 0);
     },
-    async *diagnosticRows<T>(collection: DiagnosticCollection, range: DiagnosticRange) {
+    async *diagnosticRows<T>(
+      collection: DiagnosticCollection,
+      range: DiagnosticRange,
+      signal?: AbortSignal,
+    ) {
       check();
+      signal?.throwIfAborted();
       const rows = db.prepare(
         `SELECT id,revision,value FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND ${diagnosticPredicates[collection]}`,
       );
       for (const row of rows.iterate(...scope, collection, range.from, range.to)) {
         check();
+        signal?.throwIfAborted();
         yield decode<T>(row);
       }
     },
