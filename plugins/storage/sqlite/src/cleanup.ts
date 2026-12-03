@@ -13,23 +13,36 @@ import type {
 } from '@hh/storage/backend';
 import {
   sqliteDatabaseFile as database,
+  sqliteDefaultInstanceId,
   sqliteManagedDirectory,
   sqliteOwnershipFile as ownership,
   sqliteSidecarFiles,
 } from './managed.js';
 
-const names = [...sqliteSidecarFiles, database, ownership];
+const databaseFiles = [...sqliteSidecarFiles, database];
+const managedFiles = [...databaseFiles, ownership];
 
-function managedDirectory(config: StorageConnectionConfig, context: StorageCleanupContext) {
+function cleanupTarget(config: StorageConnectionConfig, context: StorageCleanupContext) {
+  if (context.formerPrimary) {
+    if (
+      context.instanceId !== sqliteDefaultInstanceId ||
+      Object.keys(config).length !== 0 ||
+      context.provisionOperationId !== undefined ||
+      context.expectedIdentity.location !== join(context.dataRoot, 'db', database)
+    )
+      throw new Error('SQLite cleanup requires the original default database');
+    return { segments: ['db'], names: databaseFiles };
+  }
   const segments = sqliteManagedDirectory(config, context.instanceId);
   if (context.expectedIdentity.location !== join(context.dataRoot, ...segments, database))
     throw new Error('SQLite cleanup location changed');
-  return segments;
+  return { segments, names: managedFiles };
 }
 
 function assertOwnedFiles(
   context: StorageCleanupContext,
   segments: readonly string[],
+  names: readonly string[],
   files: readonly StorageCleanupFile[],
 ) {
   const main = files.find(({ name }) => name === database);
@@ -55,10 +68,11 @@ function ownershipContents(context: StorageCleanupContext): string {
 }
 
 export const sqliteFileCleanup: StorageFileCleanup = {
+  allowsFormerPrimary: true,
   async inspect(config, context) {
-    const segments = managedDirectory(config, context);
+    const { segments, names } = cleanupTarget(config, context);
     const files = await inspectPrivateCleanupFiles(context.dataRoot, segments, names);
-    assertOwnedFiles(context, segments, files);
+    assertOwnedFiles(context, segments, names, files);
     if (files.some(({ name }) => name === ownership)) {
       const marker = await readPrivateBytesFile(
         join(context.dataRoot, ...segments, ownership),
@@ -70,8 +84,8 @@ export const sqliteFileCleanup: StorageFileCleanup = {
     return files;
   },
   async remove(config, context, files) {
-    const segments = managedDirectory(config, context);
-    assertOwnedFiles(context, segments, files);
+    const { segments, names } = cleanupTarget(config, context);
+    assertOwnedFiles(context, segments, names, files);
     const contents = files.some(({ name }) => name === ownership)
       ? { [ownership]: ownershipContents(context) }
       : undefined;

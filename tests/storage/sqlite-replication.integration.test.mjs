@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createSqliteMigration } from '../../plugins/storage/sqlite/dist/sqlite/migration.js';
+import { SqliteReplication } from '../../plugins/storage/sqlite/dist/sqlite/replication.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const format = { type: 'standard', format: 'sqlite', formatVersion: 1 };
@@ -49,6 +50,52 @@ function record(storage, id, value) {
     transaction.put('replication-fixture', { id, expectedRevision: null, value }),
   );
 }
+
+test('replicate an update and deletion of a large existing record', async (t) => {
+  const bytes = 50_673_772;
+  function open(role, size) {
+    const db = new DatabaseSync(':memory:');
+    t.after(() => db.close());
+    db.exec('CREATE TABLE records(value TEXT)');
+    db.prepare("INSERT INTO records VALUES (replace(hex(zeroblob(?)), '0', 'a'))").run(size / 2);
+    const replication = new SqliteReplication(db, true);
+    replication.activate({ role, start: initial });
+    return { db, replication };
+  }
+  const primary = open('primary', bytes);
+  const follower = open('follower', bytes);
+  const divergent = open('follower', 2);
+
+  await primary.replication.capture(() =>
+    primary.db
+      .prepare("UPDATE records SET value=replace(hex(zeroblob(?)), '0', 'b')")
+      .run(bytes / 2),
+  );
+  assert.throws(
+    () => primary.replication.read(initial, { maxBytes: 64 * 1024 * 1024 + 1 }),
+    /storage_replication_invalid_page/,
+  );
+  const updated = { ...initial, sequence: 1 };
+  {
+    const [frame] = primary.replication.read(initial).frames;
+    assert.deepEqual(frame.point, updated);
+    assert.ok(frame.data.length > 128 * 1024 * 1024);
+    assert.throws(() => divergent.replication.apply(frame), /storage_replication_row_diverged/);
+    assert.deepEqual(divergent.replication.state().point, initial);
+    assert.deepEqual(follower.replication.apply(frame), updated);
+    assert.deepEqual(follower.replication.apply(frame), updated);
+    const row = follower.db
+      .prepare('SELECT length(value) AS bytes, substr(value, -1) AS last FROM records')
+      .get();
+    assert.deepEqual({ ...row }, { bytes, last: 'b' });
+  }
+  primary.replication.prune(updated);
+
+  await primary.replication.capture(() => primary.db.exec('DELETE FROM records'));
+  const [deletion] = primary.replication.read(updated).frames;
+  assert.deepEqual(follower.replication.apply(deletion), { ...initial, sequence: 2 });
+  assert.equal(follower.db.prepare('SELECT count(*) AS count FROM records').get().count, 0);
+});
 
 test('capture complete transactions, including derived search rows, exact BLOBs and 64-bit values', async (t) => {
   const { source, target } = await pair(t);

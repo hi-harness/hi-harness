@@ -48,11 +48,14 @@ export interface StorageCleanupContext {
   readonly instanceId: string;
   readonly operationId: string;
   readonly provisionOperationId?: string;
+  readonly formerPrimary?: true;
   readonly expectedIdentity: StorageMigrationIdentity & { readonly fileKey: string };
   readonly protectedIdentities: readonly StorageMigrationIdentity[];
 }
 
 export interface StorageFileCleanup {
+  /** Accept the original implicit database after a verified online primary switch. */
+  readonly allowsFormerPrimary?: true;
   inspect(
     config: StorageConnectionConfig,
     context: StorageCleanupContext,
@@ -136,7 +139,9 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
       typeof registration.provisionManaged !== 'function') ||
     (registration.cleanup !== undefined &&
       (typeof registration.cleanup?.inspect !== 'function' ||
-        typeof registration.cleanup?.remove !== 'function')) ||
+        typeof registration.cleanup?.remove !== 'function' ||
+        (registration.cleanup.allowsFormerPrimary !== undefined &&
+          registration.cleanup.allowsFormerPrimary !== true))) ||
     typeof registration.create !== 'function'
   )
     throw new Error(`Invalid storage registration: ${key}`);

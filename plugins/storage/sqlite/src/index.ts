@@ -8,7 +8,11 @@ import {
   type StorageOpenContext,
 } from '@hh/storage/backend';
 import { sqliteFileCleanup } from './cleanup.js';
-import { allocateManagedSqliteFile } from './managed.js';
+import {
+  allocateManagedSqliteFile,
+  sqliteDatabaseFile,
+  sqliteDefaultInstanceId,
+} from './managed.js';
 import { attachMemorySqlite } from './memory/index.js';
 import { attachPromptCaptureSqlite } from './prompts.js';
 import { openSqliteStorage } from './sqlite/database.js';
@@ -29,9 +33,9 @@ function sqlitePath(
 ) {
   return (
     databasePath ??
-    (instanceId === 'standard-sqlite-1-001'
-      ? join(dataRoot, 'db', 'pa.sqlite')
-      : join(dataRoot, 'db', 'instances', instanceId, 'pa.sqlite'))
+    (instanceId === sqliteDefaultInstanceId
+      ? join(dataRoot, 'db', sqliteDatabaseFile)
+      : join(dataRoot, 'db', 'instances', instanceId, sqliteDatabaseFile))
   );
 }
 

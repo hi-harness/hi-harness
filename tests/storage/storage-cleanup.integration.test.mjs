@@ -26,8 +26,11 @@ const context = {
   traceId: 'trace',
 };
 
-async function setup(t, wrapCleanup = (capability) => capability) {
+async function setup(t, wrapCleanup = (capability) => capability, explicitlyConfigured = false) {
   const dataRoot = await testDirectory('storage-file-cleanup-');
+  const initialConfig = explicitlyConfigured
+    ? { databasePath: join(dataRoot, 'db', 'pa.sqlite') }
+    : {};
   const registry = new StorageRegistry();
   const [registration] = sqliteStoragePlugin.create();
   registry.registerFormat({ ...registration, cleanup: wrapCleanup(registration.cleanup) });
@@ -36,7 +39,7 @@ async function setup(t, wrapCleanup = (capability) => capability) {
       registry,
       dataRoot,
       exclusive: true,
-      initial: { ...format, config: {} },
+      initial: { ...format, config: initialConfig },
     });
     t.after(() => manager.close());
     return manager;
@@ -75,6 +78,39 @@ function cleanup(expectedRevision, overrides) {
 
 function replicaRow(snapshot) {
   return snapshot.instances.find(({ id }) => id === replica);
+}
+
+async function command(manager, action, targetId, operationId) {
+  const { snapshot } = await manager.executeStorageCommand({ action: 'list' });
+  return manager.executeStorageCommand({
+    action,
+    targetId,
+    operationId,
+    expectedRevision: snapshot.configRevision,
+  });
+}
+
+async function waitForCatchUp(t, manager, targetId) {
+  await t.waitFor(
+    async () => {
+      const { snapshot } = await manager.executeStorageCommand({ action: 'list' });
+      assert.equal(snapshot.instances.find(({ id }) => id === targetId)?.progress, 'caught_up');
+    },
+    { timeout: 6000, interval: 25 },
+  );
+}
+
+async function switchPrimary(t, manager, open, targetId, operationId) {
+  await waitForCatchUp(t, manager, targetId);
+  assert.equal(
+    (await command(manager, 'requestPrimary', targetId, operationId)).restartRequired,
+    true,
+  );
+  await manager.close();
+  const reopened = await open();
+  assert.equal(reopened.snapshot().primaryStorageId, targetId);
+  assert.equal(reopened.snapshot().publication.state, 'committed');
+  return reopened;
 }
 
 test('clean only retired managed SQLite files and preserve the primary across restarts', async (t) => {
@@ -121,6 +157,80 @@ test('clean only retired managed SQLite files and preserve the primary across re
     config: {},
   });
   assert.ok(created.snapshot.instances.some(({ id, state }) => id === next && state === 'ready'));
+});
+
+test('clean the original implicit database after it hands off the primary role', async (t) => {
+  const { manager, open, primaryFile, replicaFile } = await setup(t);
+  const original = await manager.getBackend(primary).migration.identify();
+  await manager.storage.transaction(context, (tx) =>
+    tx.put('cleanup-fixture', { id: 'original-record', expectedRevision: null, value: 'saved' }),
+  );
+  await command(manager, 'migrate', replica, 'enroll-new-primary');
+  let running = await switchPrimary(t, manager, open, replica, 'promote-replica');
+  running = await switchPrimary(t, running, open, primary, 'switch-back');
+  running = await switchPrimary(t, running, open, replica, 'promote-replica-again');
+  await waitForCatchUp(t, running, primary);
+
+  const neighbor = join(dirname(primaryFile), 'manual-backup.sqlite');
+  await writeFile(neighbor, 'preserved', { mode: 0o600 });
+  const { snapshot: retired } = await command(running, 'retire', primary, 'retire-original');
+  assert.deepEqual(retired.instances.find(({ id }) => id === primary)?.actions, ['cleanup']);
+  const proof = (await running.layout.read()).retiredStorages.find(
+    ({ id }) => id === primary,
+  )?.cleanupProof;
+  assert.equal(proof?.formerPrimary, true);
+  assert.deepEqual(proof.identity, original);
+  await access(primaryFile);
+
+  const request = cleanup(retired.configRevision, {
+    targetId: primary,
+    operationId: 'cleanup-original',
+  });
+  const moved = `${primaryFile}.retired`;
+  await rename(primaryFile, moved);
+  await writeFile(primaryFile, 'replacement', { mode: 0o600 });
+  await assert.rejects(running.executeStorageCommand(request), { code: 'unavailable' });
+  assert.equal(await readFile(primaryFile, 'utf8'), 'replacement');
+  await unlink(primaryFile);
+  await rename(moved, primaryFile);
+
+  const { snapshot: cleaned } = await running.executeStorageCommand(request);
+  assert.deepEqual(cleaned.instances.find(({ id }) => id === primary)?.actions, []);
+  await assert.rejects(access(primaryFile), { code: 'ENOENT' });
+  assert.equal(await readFile(neighbor, 'utf8'), 'preserved');
+  await running.close();
+
+  const reopened = await open();
+  assert.equal(reopened.snapshot().primaryStorageId, replica);
+  await access(replicaFile);
+  await assert.rejects(access(primaryFile), { code: 'ENOENT' });
+  assert.equal(
+    (
+      await reopened.storage.transaction(context, (tx) =>
+        tx.get('cleanup-fixture', 'original-record'),
+      )
+    )?.value,
+    'saved',
+  );
+  assert.equal(
+    (await reopened.executeStorageCommand(request)).snapshot.configRevision,
+    cleaned.configRevision,
+  );
+});
+
+test('preserve an explicitly configured original database at the default path', async (t) => {
+  const { manager, open, primaryFile } = await setup(t, undefined, true);
+  await command(manager, 'migrate', replica, 'enroll-new-primary');
+  const running = await switchPrimary(t, manager, open, replica, 'promote-replica');
+  await waitForCatchUp(t, running, primary);
+  const { snapshot } = await command(running, 'retire', primary, 'retire-explicit-database');
+  assert.deepEqual(snapshot.instances.find(({ id }) => id === primary)?.actions, []);
+  assert.equal((await running.layout.read()).retiredStorages[0].cleanupProof, undefined);
+  await assert.rejects(
+    running.executeStorageCommand(cleanup(snapshot.configRevision, { targetId: primary })),
+    { code: 'conflict' },
+  );
+  await access(primaryFile);
 });
 
 test('resume the same durable cleanup after an interrupted removal', async (t) => {

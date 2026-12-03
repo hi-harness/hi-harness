@@ -29,3 +29,19 @@ export function transaction<T>(database: DatabaseSync, operation: () => T): T {
     throw error;
   }
 }
+
+/** Allow local yields while the caller holds the exclusive operation queue. */
+export async function queuedTransaction<T>(
+  database: DatabaseSync,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const scope = beginTransaction(database);
+  try {
+    const result = await operation();
+    scope.commit();
+    return result;
+  } catch (error) {
+    scope.rollback();
+    throw error;
+  }
+}

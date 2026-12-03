@@ -2,6 +2,7 @@ import { allocateIdentifiedPrivateFile } from '@hh/fs';
 import type { StorageConnectionConfig, StorageManagedProvisionContext } from '@hh/storage/backend';
 
 export const sqliteDatabaseFile = 'pa.sqlite';
+export const sqliteDefaultInstanceId = 'standard-sqlite-1-001';
 export const sqliteSidecarFiles = ['pa.sqlite-wal', 'pa.sqlite-shm', 'pa.sqlite-journal'];
 export const sqliteOwnershipFile = '.pa.sqlite.ownership';
 

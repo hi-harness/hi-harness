@@ -76,9 +76,11 @@ export async function openSqliteStorage(
     if (mustExist) await verifyExistingIdentity();
     if (exclusive) {
       try {
-        database.exec(
-          'PRAGMA busy_timeout=1000; PRAGMA journal_mode=WAL; PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;',
-        );
+        database.exec('PRAGMA busy_timeout=1000; PRAGMA journal_mode=WAL;');
+        // Initialize the shared WAL index before taking exclusive ownership. SQLite otherwise
+        // refuses to return to normal locking when a large restore hands off its checkpoint.
+        database.prepare('SELECT count(*) FROM sqlite_schema').get();
+        database.exec('PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT;');
       } catch (error) {
         if (error instanceof Error && 'errcode' in error && [5, 6].includes(Number(error.errcode)))
           throw new Error('storage_in_use', { cause: error });
@@ -94,8 +96,10 @@ export async function openSqliteStorage(
     const recordCache = createRecordCache();
     // Async event transactions and Goal operations must never overlap on this connection.
     function enqueue<T>(operation: () => Promise<T>): Promise<T> {
-      if (closed) return Promise.reject(new Error('storage_closed'));
-      const work = observeSqliteQueue(tail, operation);
+      if (closed || !database.isOpen) return Promise.reject(new Error('storage_closed'));
+      const work = observeSqliteQueue(tail, () =>
+        database.isOpen ? operation() : Promise.reject(new Error('storage_closed')),
+      );
       tail = work.catch(() => {});
       return work;
     }
@@ -231,7 +235,7 @@ export async function openSqliteStorage(
         closing ??= tail
           .then(() => {
             recordCache.clear();
-            database.close();
+            if (database.isOpen) database.close();
           })
           .catch((error: unknown) => {
             closing = undefined;

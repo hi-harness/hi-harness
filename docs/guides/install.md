@@ -31,3 +31,5 @@ Open **Settings → Storage Space** in the desktop app that runs your local Runt
 Once the instance offers **Set as primary**, review the confirmation and choose **Restart and switch**. The Runtime verifies the switch during startup. Check the **Primary** label in **Storage instances** after the Runtime comes back online to see which instance is active.
 
 An offline SQLite follower can take a fresh copy after a primary switch if its file identity and last applied change match the recorded replication history. When the Runtime offers **Retire** for a follower it cannot safely recover, retiring the instance removes it from replication and preserves its files for inspection.
+
+After a verified primary switch, you can retire the caught-up original default SQLite instance and then use **Clean up** when it is available. The Runtime checks the recorded file identity before deleting it. Retiring an original instance with an explicitly configured path preserves its database file.

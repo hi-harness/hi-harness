@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { createHook } from 'node:async_hooks';
 import { link, readFile, stat, unlink } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { copyStorage } from '../../packages/storage/dist/migration.js';
 import { openSqliteStorage, sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import { withRestoreCheckpoint } from '../../plugins/storage/sqlite/dist/sqlite/migration-checkpoint.js';
 import { createSqliteMigration } from '../../plugins/storage/sqlite/dist/sqlite/migration.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
@@ -106,6 +108,188 @@ test('copy committed WAL data through bounded batches and preserve compound keys
       )
       .run();
     assert.equal(inserted.lastInsertRowid, 501);
+  });
+});
+
+test('inspect the frozen backup on a worker while the source can accept a write', async (t) => {
+  const root = await testDirectory('storage-background-snapshot-');
+  const { storage, migration } = await openFixture(t, root, 'source');
+  await addProducts(storage);
+
+  let writeDuringInspection;
+  const watch = createHook({
+    init(_id, type) {
+      if (type === 'WORKER')
+        writeDuringInspection = Promise.resolve().then(() =>
+          storage.runSqlite((db) => addRecord(db, 'during-inspection')),
+        );
+    },
+  }).enable();
+  let snapshot;
+  try {
+    snapshot = await migration.snapshot();
+  } finally {
+    watch.disable();
+  }
+  t.after(() => snapshot.close());
+  assert.ok(writeDuringInspection, 'snapshot inspection runs on a worker');
+  await writeDuringInspection;
+  const count = (fingerprint) => fingerprint.datasets.find(({ id }) => id === 'records').rowCount;
+  assert.equal(count(snapshot.fingerprint), 1);
+  assert.equal(count(await migration.inspect()), 2);
+});
+
+test('yield to writes on the source between atomic copy batches on the destination', async (t) => {
+  const root = await testDirectory('storage-background-restore-');
+  const { storage: sourceStorage, migration: source } = await openFixture(t, root, 'source');
+  const { storage: targetStorage, migration: target } = await openFixture(t, root, 'target');
+  const extremeRowId = 9_007_199_254_741_009n;
+  await sourceStorage.runSqlite((db) => {
+    for (let index = 0; index < 700; index++) addRecord(db, String(index));
+    const insert = db.prepare(
+      "INSERT INTO records(rowid,tenant,account,agent,collection,id,revision,value) VALUES(?,'t','a','g','migration-fixture',?,1,'{}')",
+    );
+    insert.run(-10n, 'negative');
+    insert.run(extremeRowId, 'large');
+  });
+  const snapshot = await source.snapshot();
+  t.after(() => snapshot.close());
+
+  const copying = Promise.withResolvers();
+  let targetInTransaction;
+  await targetStorage.runSqlite((database) => {
+    targetInTransaction = () => database.isTransaction;
+    database.function('test_copy_started', () => copying.resolve());
+    database.exec(`
+      CREATE TEMP TRIGGER migration_test_progress AFTER INSERT ON main.records
+      BEGIN SELECT test_copy_started(); END;
+    `);
+  });
+  const restore = target.restore(snapshot);
+  try {
+    await Promise.race([copying.promise, restore]);
+    await sourceStorage.runSqlite((db) => addRecord(db, 'during-target-copy'));
+    assert.equal(targetInTransaction(), true, 'copy is still in the destination transaction');
+  } finally {
+    await restore;
+  }
+  assert.deepEqual(await target.inspect(), snapshot.fingerprint);
+  await targetStorage.runSqlite((db) => {
+    const lookup = db.prepare(
+      "SELECT rowid FROM records WHERE id IN ('negative','large') ORDER BY rowid",
+    );
+    lookup.setReadBigInts(true);
+    assert.deepEqual(
+      lookup.all().map(({ rowid }) => rowid),
+      [-10n, extremeRowId],
+    );
+    assert.equal(
+      db.prepare("SELECT 1 FROM records WHERE id='during-target-copy'").get(),
+      undefined,
+    );
+  });
+});
+
+test('checkpoint a large restore off-thread while holding the target write lock', async (t) => {
+  const root = await testDirectory('storage-background-checkpoint-');
+  const { storage: source, migration: exportSource } = await openFixture(t, root, 'source');
+  const { storage: target, migration: importTarget } = await openFixture(t, root, 'target');
+  await source.runSqlite((database) => {
+    const put = database.prepare(`
+      INSERT INTO prompt_captures VALUES ('t', 'a', 'g', ?, ?, 'observation',
+        '2026-01-01', 'manual', '[]', zeroblob(5 * 1024 * 1024))
+    `);
+    for (let index = 0; index < 14; index++) put.run(`p-${index}`, `capture-${index}`);
+  });
+  const snapshot = await exportSource.snapshot();
+  t.after(() => snapshot.close());
+
+  let workers = 0;
+  let whileCheckpointing;
+  const watch = createHook({
+    init(_id, type) {
+      if (type !== 'WORKER' || ++workers !== 2) return;
+      whileCheckpointing = Promise.resolve().then(async () => {
+        await source.runSqlite((db) => addRecord(db, 'during-checkpoint'));
+        const second = new DatabaseSync(target.databasePath);
+        try {
+          assert.equal(second.prepare('SELECT count(*) AS n FROM prompt_captures').get().n, 14);
+          assert.throws(() => addRecord(second, 'competing-writer'), /database is locked/);
+        } finally {
+          second.close();
+        }
+      });
+    },
+  }).enable();
+  try {
+    assert.deepEqual(await importTarget.restore(snapshot), snapshot.fingerprint);
+  } finally {
+    watch.disable();
+  }
+  assert.ok(whileCheckpointing, 'a separate worker checkpointed the restored target');
+  await whileCheckpointing;
+  assert.equal((await stat(target.databasePath + '-wal')).size, 0);
+  assert.deepEqual(await importTarget.inspect(), snapshot.fingerprint);
+  const second = new DatabaseSync(target.databasePath);
+  try {
+    assert.throws(
+      () => second.prepare('SELECT count(*) FROM prompt_captures').get(),
+      /database is locked/,
+    );
+  } finally {
+    second.close();
+  }
+});
+
+test('invalidate the target if a competing reader prevents regaining its exclusive lock', async (t) => {
+  const root = await testDirectory('storage-checkpoint-ownership-');
+  const { storage: target, migration } = await openFixture(t, root, 'target');
+  const identity = await migration.identify();
+  await target.runSqlite((database) => database.exec('PRAGMA busy_timeout=10'));
+
+  let reader;
+  let queued;
+  const watch = createHook({
+    init(_id, type) {
+      if (type !== 'WORKER') return;
+      queued = Promise.resolve().then(async () => {
+        reader = new DatabaseSync(target.databasePath);
+        reader.exec('BEGIN');
+        assert.ok(reader.prepare("SELECT 1 FROM records WHERE id='committed'").get());
+        await assert.rejects(
+          target.runSqlite((db) => addRecord(db, 'queued')),
+          /storage_closed/,
+        );
+      });
+    },
+  }).enable();
+  try {
+    await assert.rejects(
+      target.runSqliteControl((database) =>
+        withRestoreCheckpoint(database, identity, 64 * 1024 * 1024, async () => {
+          addRecord(database, 'committed');
+        }),
+      ),
+      /storage_migration_checkpoint_owner_lost/,
+    );
+    assert.ok(queued);
+    await queued;
+    await assert.rejects(
+      target.runSqlite((db) => addRecord(db, 'after')),
+      /storage_closed/,
+    );
+    await target.close();
+  } finally {
+    watch.disable();
+    reader?.close();
+  }
+  const { storage: reopened } = await openFixture(t, root, 'target', 'reopen');
+  await reopened.runSqlite((database) => {
+    const rows = database.prepare('SELECT id FROM records ORDER BY id').all();
+    assert.deepEqual(
+      rows.map(({ id }) => id),
+      ['committed'],
+    );
   });
 });
 

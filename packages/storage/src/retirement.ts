@@ -24,6 +24,7 @@ export interface StorageCleanupProof {
   readonly identity: StorageMigrationIdentity & { readonly fileKey: string };
   readonly files?: readonly StorageCleanupFile[];
   readonly provisionOperationId?: string;
+  readonly formerPrimary?: true;
 }
 
 export interface RetiredStorageRecord extends Omit<StorageInstanceConfiguration, 'config'> {
@@ -41,7 +42,7 @@ function readCleanupProof(value: unknown): StorageCleanupProof {
   if (!isRecord(value) || !isRecord(value.config) || !isRecord(value.identity))
     throw new Error('Invalid retired storage cleanup proof');
   const { location, fileKey } = value.identity;
-  const { provisionOperationId } = value;
+  const { formerPrimary, provisionOperationId } = value;
   if (
     typeof location !== 'string' ||
     !location ||
@@ -49,6 +50,10 @@ function readCleanupProof(value: unknown): StorageCleanupProof {
     typeof fileKey !== 'string' ||
     !fileKey ||
     fileKey.length > 4096 ||
+    (formerPrimary !== undefined &&
+      (formerPrimary !== true ||
+        provisionOperationId !== undefined ||
+        value.files === undefined)) ||
     (provisionOperationId !== undefined && !isStorageOperationName(provisionOperationId))
   )
     throw new Error('Invalid retired storage cleanup identity');
@@ -57,6 +62,7 @@ function readCleanupProof(value: unknown): StorageCleanupProof {
     identity: { location, fileKey },
     ...(value.files === undefined ? {} : { files: readStorageCleanupFiles(value.files) }),
     ...(provisionOperationId ? { provisionOperationId } : {}),
+    ...(formerPrimary ? { formerPrimary } : {}),
   };
 }
 

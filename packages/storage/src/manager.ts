@@ -45,6 +45,7 @@ import {
   type StorageMigrationIdentity,
 } from './migration.js';
 import {
+  committedFormerPrimaryIdentity,
   expectedStorageIdentity,
   lastStoragePublication,
   publishPendingStorage,
@@ -64,6 +65,7 @@ import {
   storageRetirementReplay,
   storageRetirementTarget,
   type RetiredStorageRecord,
+  type StorageCleanupProof,
 } from './retirement.js';
 
 export { nextStorageInstanceId, StorageLayoutStore } from './layout.js';
@@ -327,6 +329,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     ) => Promise<StorageMigrationIdentity | undefined>,
     private readonly registry: StorageRegistry<Service>,
     private readonly factoryContext: Omit<StorageOpenContext, 'instanceId'>,
+    private readonly usesImplicitStoragePath: boolean,
   ) {
     this.#snapshot = snapshot;
     this.layout = layout;
@@ -459,6 +462,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
         },
         registry,
         factoryContext,
+        Object.keys(initial.config).length === 0,
       );
       await manager.#resumeReplication(published);
       if (context.exclusive && !published.pendingPublication) {
@@ -560,7 +564,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
   /** Fence the selected replica until the manager's retirement layout change completes. */
   withStorageTargetRetirement<Result>(
     id: string,
-    work: (leaveStaleCopy: boolean) => Promise<Result>,
+    work: (leaveStaleCopy: boolean, caughtUp: boolean) => Promise<Result>,
   ): Promise<Result> {
     if (this.#stopping || !this.#exclusive)
       return Promise.reject(new Error('storage_control_requires_owner'));
@@ -573,7 +577,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
           return layout?.activeStorages.some((instance) => instance.id === id) ?? false;
         },
         async () => this.#retirementMayLeaveStaleCopy(await this.layout.read(), id),
-      ) ?? work(false)
+      ) ?? work(false, false)
     );
   }
 
@@ -585,44 +589,67 @@ export class StorageManager<Service extends StorageService = StorageService> {
     );
   }
 
+  async #retirementCleanupProof(
+    layout: StorageLayout,
+    instance: StorageInstanceConfiguration,
+    operationId: string,
+    caughtUp: boolean,
+  ): Promise<StorageCleanupProof | undefined> {
+    const cleanup = this.registry.getFormat(instance)?.cleanup;
+    const managed = layout.managedInstances?.[instance.id];
+    const formerPrimary =
+      !managed &&
+      caughtUp &&
+      this.usesImplicitStoragePath &&
+      instance.type === 'standard' &&
+      Object.keys(instance.config).length === 0 &&
+      cleanup?.allowsFormerPrimary === true &&
+      layout.replication?.targets.includes(instance.id);
+    const expected = managed?.ready
+      ? managed.identity
+      : formerPrimary
+        ? committedFormerPrimaryIdentity(layout, instance.id)
+        : undefined;
+    if (!expected?.fileKey) return undefined;
+    const actual = await this.#identifyForReopen(instance).catch(() => undefined);
+    if (!actual || !storageMigrationIdentityMatches(expected, actual)) return undefined;
+
+    const identity = { ...expected, fileKey: expected.fileKey };
+    const provenance = formerPrimary
+      ? { formerPrimary: true as const }
+      : { provisionOperationId: managed!.operationId };
+    const files = await cleanup
+      ?.inspect(instance.config, {
+        dataRoot: this.factoryContext.dataRoot,
+        instanceId: instance.id,
+        operationId,
+        ...provenance,
+        expectedIdentity: identity,
+        protectedIdentities: [],
+      })
+      .catch(() => undefined);
+    if (formerPrimary && !files?.some(({ fileKey }) => fileKey === identity.fileKey))
+      return undefined;
+    return { config: instance.config, identity, ...provenance, ...(files ? { files } : {}) };
+  }
+
   async #retireManaged(command: StorageTargetCommand): Promise<void> {
     const layout = await this.layout.read();
     if (!layout) throw new Error('storage_layout_missing');
     if (!storageRetirementReplay(layout, command)) {
       const primaryId = this.#snapshot.primaryStorageId;
       storageRetirementTarget(layout, primaryId, command);
-      await this.withStorageTargetRetirement(command.targetId, (leaveStaleCopy) =>
+      await this.withStorageTargetRetirement(command.targetId, (leaveStaleCopy, caughtUp) =>
         persistStorageRetirement(
           this.layout,
           this.#retireLayout,
           primaryId,
           command,
-          async (current, instance) => {
+          (current, instance) => {
             // An explicitly abandoned replica cannot authorize destructive cleanup.
-            if (leaveStaleCopy) return undefined;
-            const managed = current.managedInstances?.[instance.id];
-            const expected = managed?.identity;
-            if (!managed?.ready || !expected?.fileKey) return undefined;
-            const actual = await this.#identifyForReopen(instance).catch(() => undefined);
-            if (!actual || !storageMigrationIdentityMatches(expected, actual)) return undefined;
-            const identity = { ...expected, fileKey: expected.fileKey };
-            const cleanup = this.registry.getFormat(instance)?.cleanup;
-            const files = await cleanup
-              ?.inspect(instance.config, {
-                dataRoot: this.factoryContext.dataRoot,
-                instanceId: instance.id,
-                operationId: command.operationId,
-                provisionOperationId: managed.operationId,
-                expectedIdentity: identity,
-                protectedIdentities: [],
-              })
-              .catch(() => undefined);
-            return {
-              config: instance.config,
-              identity,
-              provisionOperationId: managed.operationId,
-              ...(files ? { files } : {}),
-            };
+            return leaveStaleCopy
+              ? Promise.resolve(undefined)
+              : this.#retirementCleanupProof(current, instance, command.operationId, caughtUp);
           },
         ),
       );
@@ -648,6 +675,16 @@ export class StorageManager<Service extends StorageService = StorageService> {
       this.#backends.has(retired.id)
     )
       throw new Error('storage_cleanup_target_unavailable');
+    if (proof.formerPrimary) {
+      const committed = committedFormerPrimaryIdentity(layout, retired.id);
+      if (
+        !this.usesImplicitStoragePath ||
+        registration.cleanup.allowsFormerPrimary !== true ||
+        !committed ||
+        !storageMigrationIdentityMatches(committed, proof.identity)
+      )
+        throw new Error('storage_cleanup_target_unavailable');
+    }
     const protectedIdentities: StorageMigrationIdentity[] = [];
     for (const instance of layout.activeStorages) {
       const managed = layout.managedInstances?.[instance.id];
@@ -668,7 +705,11 @@ export class StorageManager<Service extends StorageService = StorageService> {
     }
     return {
       capability: registration.cleanup,
-      context: { dataRoot: this.factoryContext.dataRoot, protectedIdentities },
+      context: {
+        dataRoot: this.factoryContext.dataRoot,
+        protectedIdentities,
+        ...(proof.formerPrimary ? { formerPrimary: proof.formerPrimary } : {}),
+      },
     };
   }
 

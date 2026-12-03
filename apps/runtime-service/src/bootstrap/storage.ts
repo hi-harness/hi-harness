@@ -77,7 +77,7 @@ export async function loadRuntimeStorageFormats(
 /** Existing data roots start with the bundled SQLite format until a route is configured. */
 export async function openRuntimeStorage(
   plugins: InstalledPlugins,
-  options: SqliteStorageOptions,
+  options: SqliteStorageOptions & { readonly databasePathExplicit?: boolean },
   pluginRegistry = createPluginRegistry(),
 ) {
   plugins.register(pluginRegistry);
@@ -96,10 +96,11 @@ export async function openRuntimeStorage(
     });
   }
 
-  const { databasePath, ...context } = options;
+  const { databasePath, databasePathExplicit, ...context } = options;
   const fallback = join(context.dataRoot, 'db', 'pa.sqlite');
   const configuredPath = resolve(databasePath ?? fallback);
-  const config = configuredPath === fallback ? {} : { databasePath: configuredPath };
+  const config =
+    !databasePathExplicit && configuredPath === fallback ? {} : { databasePath: configuredPath };
   const manager = await StorageManager.open({
     ...context,
     registry,

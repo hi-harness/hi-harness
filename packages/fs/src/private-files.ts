@@ -282,13 +282,16 @@ export async function assertExistingPrivateFile(path: string): Promise<void> {
   await privateFileStat(path);
 }
 
-/** Compare private files even when their configured paths differ. */
-export async function identifyPrivateFile(
+/** Inspect an existing private file using one snapshot of its filesystem metadata. */
+export async function inspectPrivateFile(
   path: string,
   opened?: FileHandle,
 ): Promise<{
   location: string;
   fileKey?: string;
+  size: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
 }> {
   const value = await privateFileStat(path);
   if (opened) {
@@ -305,7 +308,19 @@ export async function identifyPrivateFile(
   return {
     location,
     ...(value.ino === 0n ? {} : { fileKey: `${value.dev}:${value.ino}${birth}` }),
+    size: value.size,
+    mtimeNs: value.mtimeNs,
+    ctimeNs: value.ctimeNs,
   };
+}
+
+/** Compare private files even when their configured paths differ. */
+export async function identifyPrivateFile(
+  path: string,
+  opened?: FileHandle,
+): Promise<{ location: string; fileKey?: string }> {
+  const { location, fileKey } = await inspectPrivateFile(path, opened);
+  return { location, ...(fileKey === undefined ? {} : { fileKey }) };
 }
 
 /** Delete a private file; a missing file is already in the intended state. */

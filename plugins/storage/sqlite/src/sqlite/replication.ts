@@ -11,6 +11,7 @@ import type {
 } from '@hh/storage/replication';
 
 import { changedFtsRowIds } from './replication-fts.js';
+import { queuedTransaction } from './transaction.js';
 
 const prefix = 'hh_storage_replication_';
 const stateTable = prefix + 'state';
@@ -25,7 +26,9 @@ const encodeFn = prefix + 'encode';
 const guardFn = prefix + 'writable';
 const captureFn = prefix + 'capturing';
 const logicalRowId = '__hh_storage_rowid__';
-const maxFrameBytes = 64 * 1024 * 1024;
+const maxPageBytes = 64 * 1024 * 1024;
+// One update carries both images. Account for base64 expansion of existing large records.
+const maxFrameBytes = 160 * 1024 * 1024;
 const searchIndexes: Readonly<Record<string, string>> = {
   memory_chunks: 'memory_fts',
   memory_recent_messages: 'memory_recent_fts',
@@ -246,12 +249,14 @@ function collect(
   let rowBytes = 0;
   for (const row of db.prepare('SELECT * FROM temp.' + scratch + ' ORDER BY rowid').iterate()) {
     const dataset = String(row.dataset);
-    const before =
-      row.before_image === null ? null : (JSON.parse(String(row.before_image)) as Image);
-    const after = row.after_image === null ? null : (JSON.parse(String(row.after_image)) as Image);
+    const beforeImage = row.before_image === null ? null : String(row.before_image);
+    const afterImage = row.after_image === null ? null : String(row.after_image);
     rowBytes +=
-      Buffer.byteLength(String(row.before_image)) + Buffer.byteLength(String(row.after_image));
+      (beforeImage === null ? 0 : Buffer.byteLength(beforeImage)) +
+      (afterImage === null ? 0 : Buffer.byteLength(afterImage));
     if (rowBytes > maxFrameBytes) throw new Error('storage_replication_frame_too_large');
+    const before = beforeImage === null ? null : (JSON.parse(beforeImage) as Image);
+    const after = afterImage === null ? null : (JSON.parse(afterImage) as Image);
     rows.push({ dataset, before, after });
   }
   const fts: IndexChange[] = [];
@@ -526,19 +531,19 @@ export class SqliteReplication {
   replaceFollower<T>(
     previous: StorageReplicationPoint,
     start: StorageReplicationPoint,
-    restore: () => T,
-  ): T {
+    restore: () => Promise<T>,
+  ): Promise<T> {
     this.#requireExclusive();
     requirePoint(previous);
     requirePoint(start);
-    return this.#transaction(() => {
+    return queuedTransaction(this.db, async () => {
       if (!samePoint(this.#state('follower', previous).point, previous))
         throw new Error('storage_replication_checkpoint_conflict');
       verifyGuards(this.db, inventory(this.db));
       this.#enterEpoch('follower', start);
       this.#writable = true;
       try {
-        return restore();
+        return await restore();
       } finally {
         this.#writable = false;
       }
@@ -637,7 +642,7 @@ export class SqliteReplication {
       maxFrames > 128 ||
       !Number.isSafeInteger(maxBytes) ||
       maxBytes < 1 ||
-      maxBytes > maxFrameBytes
+      maxBytes > maxPageBytes
     )
       throw new Error('storage_replication_invalid_page');
     const frames: StorageReplicationFrame[] = [];

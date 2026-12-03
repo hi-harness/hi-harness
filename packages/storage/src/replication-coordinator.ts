@@ -236,12 +236,12 @@ export class StorageReplicationCoordinator {
 
   async withTargetRetirement<Result>(
     id: string,
-    work: (leaveStaleCopy: boolean) => Promise<Result>,
+    work: (leaveStaleCopy: boolean, caughtUp: boolean) => Promise<Result>,
     remainsActive: () => Promise<boolean>,
     mayAbandon: () => Promise<boolean>,
   ): Promise<Result> {
     const worker = this.#workers.get(id);
-    if (!worker) return work(false);
+    if (!worker) return work(false, false);
     if (worker.suspended) throw new Error('storage_retirement_in_progress');
     worker.suspended = true;
     clearTimeout(worker.timer);
@@ -262,7 +262,7 @@ export class StorageReplicationCoordinator {
       const leaveStaleCopy = receipt?.epoch !== through.epoch && (await mayAbandon());
       if (!leaveStaleCopy && (!receipt || !pointsEqual(receipt, through)))
         throw new Error('storage_retirement_replication_pending');
-      const result = await work(leaveStaleCopy);
+      const result = await work(leaveStaleCopy, !leaveStaleCopy);
       this.forgetRetiredTarget(id);
       return result;
     } catch (error) {

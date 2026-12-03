@@ -231,6 +231,18 @@ export function expectedStorageIdentity(
   return layout.pendingPublication && boundIdentity(layout.pendingPublication);
 }
 
+/** A former primary can be cleaned up only after its own committed online handoff. */
+export function committedFormerPrimaryIdentity(
+  layout: StorageLayout,
+  instanceId: string,
+): StorageMigrationIdentity | undefined {
+  for (const { request, result } of layout.publications ?? []) {
+    if (request.sourceId === instanceId && request.online && result.state === 'committed')
+      return request.sourceIdentity;
+  }
+  return undefined;
+}
+
 export function finishStoragePublication(
   layout: StorageLayout,
   result: PublicationResult,

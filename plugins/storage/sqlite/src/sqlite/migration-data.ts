@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
+import { setImmediate as yieldToRuntime } from 'node:timers/promises';
 import { TextDecoder } from 'node:util';
 import type { StorageMigrationFingerprint, StorageMigrationRow } from '@hh/storage/migration';
 
@@ -28,6 +29,8 @@ type Cell =
   | readonly [storageClass: 'text' | 'blob', value: Uint8Array];
 
 const rowIdField = '__hh_storage_rowid__';
+const restoreBatchRows = 256;
+const fingerprintBatchRows = 64;
 const deferredDiagnosticIndexes = new Set([
   'records_diagnostic_decision_time',
   'records_diagnostic_run_time',
@@ -198,10 +201,10 @@ function logicalValue(cell: Cell, decoder: TextDecoder): StorageMigrationRow[str
   }
 }
 
-export function sqliteMigrationFingerprint(
+function* fingerprintBatches(
   database: DatabaseSync,
-  schema: Schema = 'main',
-): StorageMigrationFingerprint {
+  schema: Schema,
+): Generator<undefined, StorageMigrationFingerprint> {
   const schemaVersion = Number(
     database.prepare('PRAGMA ' + schema + '.user_version').get()?.user_version,
   );
@@ -209,19 +212,46 @@ export function sqliteMigrationFingerprint(
     throw new Error('storage_migration_invalid_schema_version');
   const tables = migrationTables(database, schema);
   const definition = migrationDefinition(database, schema, tables);
-  const datasets = tables.map((table) => {
+  const datasets = [];
+  for (const table of tables) {
     const hash = createHash('sha256').update(JSON.stringify(table) + '\n');
     let rowCount = 0;
     for (const row of rows(database, schema, table)) {
       hash.update(JSON.stringify(row.map(encodedCell)) + '\n');
       rowCount += 1;
+      if (rowCount % fingerprintBatchRows === 0) yield;
     }
-    return { id: table.name, rowCount, sha256: hash.digest('hex') };
-  });
+    datasets.push({ id: table.name, rowCount, sha256: hash.digest('hex') });
+  }
   const sha256 = createHash('sha256')
     .update(JSON.stringify({ schemaVersion, definition, datasets }))
     .digest('hex');
   return { schemaVersion, datasets, sha256 };
+}
+
+export function sqliteMigrationFingerprint(
+  database: DatabaseSync,
+  schema: Schema = 'main',
+): StorageMigrationFingerprint {
+  const batches = fingerprintBatches(database, schema);
+  for (let result = batches.next(); ; result = batches.next()) {
+    if (result.done) return result.value;
+  }
+}
+
+/** Yield the event loop while the caller continues to own the database queue. */
+export async function sqliteMigrationFingerprintInBatches(
+  database: DatabaseSync,
+): Promise<StorageMigrationFingerprint> {
+  const batches = fingerprintBatches(database, 'main');
+  let scheduledYield = performance.now() + 8;
+  for (let result = batches.next(); ; result = batches.next()) {
+    if (result.done) return result.value;
+    if (performance.now() >= scheduledYield) {
+      await yieldToRuntime();
+      scheduledYield = performance.now() + 8;
+    }
+  }
 }
 
 /** Yield logical rows separately from the opaque full-format snapshot. */
@@ -254,8 +284,61 @@ function restoreOrder(table: Table): number {
   return 0;
 }
 
+async function clearRows(database: DatabaseSync, table: Table): Promise<void> {
+  const target = qualified('main', table.name);
+  if (!table.rowId) {
+    database.exec('DELETE FROM ' + target);
+    return;
+  }
+  const key = identifier(table.rowId);
+  const removeBatch = database.prepare(
+    `DELETE FROM ${target} WHERE ${key} IN (SELECT ${key} FROM ${target} ORDER BY ${key} LIMIT ${restoreBatchRows})`,
+  );
+  while (Number(removeBatch.run().changes) === restoreBatchRows) await yieldToRuntime();
+}
+
+async function copyRows(database: DatabaseSync, table: Table): Promise<void> {
+  const columns = writableColumns(table).join(',');
+  const source = qualified('migration_snapshot', table.name);
+  const insert = `INSERT INTO ${qualified('main', table.name)}(${columns}) SELECT ${columns} FROM ${source}`;
+  if (!table.rowId) {
+    database.exec(insert);
+    return;
+  }
+  // Advance with exact 64-bit rowids and a bounded seek into the immutable source.
+  const key = identifier(table.rowId);
+  const firstBoundary = database.prepare(
+    `SELECT ${key} AS row_id FROM ${source} ORDER BY ${key} LIMIT 1 OFFSET ${restoreBatchRows - 1}`,
+  );
+  const nextBoundary = database.prepare(
+    `SELECT ${key} AS row_id FROM ${source} WHERE ${key} > ? ORDER BY ${key} LIMIT 1 OFFSET ${restoreBatchRows - 1}`,
+  );
+  firstBoundary.setReadBigInts(true);
+  nextBoundary.setReadBigInts(true);
+  let previous: bigint | undefined;
+  for (;;) {
+    const boundary = previous === undefined ? firstBoundary.get() : nextBoundary.get(previous);
+    const next = boundary?.row_id as bigint | undefined;
+    const conditions = [];
+    const bindings: bigint[] = [];
+    if (previous !== undefined) {
+      conditions.push(key + ' > ?');
+      bindings.push(previous);
+    }
+    if (next !== undefined) {
+      conditions.push(key + ' <= ?');
+      bindings.push(next);
+    }
+    const range = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
+    database.prepare(insert + range + ' ORDER BY ' + key).run(...bindings);
+    if (next === undefined) return;
+    previous = next;
+    await yieldToRuntime();
+  }
+}
+
 /** Copy through the open target connection inside the caller's migration transaction. */
-export function restoreSqliteMigrationData(database: DatabaseSync): void {
+export async function restoreSqliteMigrationData(database: DatabaseSync): Promise<void> {
   const from = migrationTables(database, 'migration_snapshot');
   const to = migrationTables(database, 'main');
   if (
@@ -265,23 +348,12 @@ export function restoreSqliteMigrationData(database: DatabaseSync): void {
   )
     throw new Error('storage_migration_schema_mismatch');
   database.exec('PRAGMA defer_foreign_keys=ON');
-  for (const table of to) database.exec('DELETE FROM ' + qualified('main', table.name));
+  for (const table of to) await clearRows(database, table);
   for (const table of [...to].sort((a, b) => restoreOrder(a) - restoreOrder(b))) {
-    const target = qualified('main', table.name);
     // These tables are populated by triggers or AUTOINCREMENT during the base-table copy.
     if (table.name === 'output_index' || table.name === 'sqlite_sequence')
-      database.exec('DELETE FROM ' + target);
-    const columns = writableColumns(table).join(',');
-    database.exec(
-      'INSERT INTO ' +
-        target +
-        '(' +
-        columns +
-        ') SELECT ' +
-        columns +
-        ' FROM ' +
-        qualified('migration_snapshot', table.name),
-    );
+      await clearRows(database, table);
+    await copyRows(database, table);
   }
   if (database.prepare('PRAGMA main.foreign_key_check').get())
     throw new Error('storage_migration_foreign_key_mismatch');
