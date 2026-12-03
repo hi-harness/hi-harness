@@ -1351,6 +1351,12 @@ export const zhCN = {
   'settings.storageInstances.confirmSwitch':
     '当前工作排空后，Runtime 将重启并验证 {instance}，通过后才切换主存储。',
   'settings.storageInstances.restartAndSwitch': '重启并切换',
+  'settings.storageInstances.onlineSwitch': '在线切换',
+  'settings.storageInstances.switchNow': '立即切换',
+  'settings.storageInstances.confirmOnlineSwitch':
+    'Runtime 将短暂停写并排空在途操作，然后切换主存储到 {instance}。',
+  'settings.storageInstances.onlineSwitchPagination':
+    '切换前的分页游标可能导致记录重复或遗漏。切换后可刷新结果，或从第一页重新查询。',
   'settings.storageInstances.retire': '注销实例',
   'settings.storageInstances.confirmRetirement': '停止使用 {instance}。存储文件会保留。',
   'settings.storageInstances.cleanup': '删除存储文件',
@@ -4266,6 +4272,12 @@ export const en = {
   'settings.storageInstances.confirmSwitch':
     'After current work drains, Runtime will restart and verify {instance} before making it primary.',
   'settings.storageInstances.restartAndSwitch': 'Restart and switch',
+  'settings.storageInstances.onlineSwitch': 'Switch online',
+  'settings.storageInstances.switchNow': 'Switch now',
+  'settings.storageInstances.confirmOnlineSwitch':
+    'Runtime will briefly pause writes and drain active operations before switching to {instance}.',
+  'settings.storageInstances.onlineSwitchPagination':
+    'Pagination cursors from before the switch can show duplicate or missing records. Refresh the results or start again from the first page.',
   'settings.storageInstances.retire': 'Retire instance',
   'settings.storageInstances.confirmRetirement':
     'Stop using {instance} and retain its storage files.',

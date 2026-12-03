@@ -179,6 +179,7 @@ interface StorageStartupCreation<Service extends StorageService> {
   ) => StorageFormatRegistration<Service> | undefined;
   readonly context: Omit<StorageOpenContext, 'instanceId'>;
   readonly assertCurrent?: () => void;
+  readonly preparePublication: (next: StorageLayout) => Promise<void>;
 }
 
 class StorageCreationExpired extends Error {}
@@ -208,6 +209,7 @@ export async function applyStartupCreation<Service extends StorageService>({
   format,
   context,
   assertCurrent,
+  preparePublication,
 }: StorageStartupCreation<Service>): Promise<StorageLayout> {
   const creation = layout.storageCreations?.find(
     ({ state }) => state === 'pending' || state === 'running',
@@ -360,6 +362,9 @@ export async function applyStartupCreation<Service extends StorageService>({
       !storageMigrationIdentityMatches(targetIdentity, await target.migration.identify())
     )
       throw new Error('storage_migration_identity_changed');
+    phase = 'publishing';
+    failure = 'storage_creation_check_failed';
+    await preparePublication(publishCreation(layout, creation, targetIdentity));
   } catch (error) {
     return fail(error);
   }

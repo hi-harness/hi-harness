@@ -45,6 +45,7 @@ import {
   replaceCreation,
   type StorageCreationRecord,
 } from './storage-creation.js';
+import { StorageRouter } from './storage-routing.js';
 import {
   storageMigrationAliases,
   storageMigrationIdentityMatches,
@@ -171,6 +172,7 @@ export interface StorageManagerOptions<Service extends StorageService>
 
 type StorageCreateCommand = Extract<StorageInstancesCommand, { action: 'create' }>;
 type StorageTargetCommand = Extract<StorageInstancesCommand, { targetId: string }>;
+type StoragePrimaryCommand = Extract<StorageInstancesCommand, { action: 'requestPrimary' }>;
 
 const storageLog = createLogger('storage-manager');
 
@@ -180,6 +182,7 @@ const storageControlConflicts = new Set([
   'storage_publication_operation_conflict',
   'storage_primary_route_changed',
   'storage_publication_pending',
+  'storage_synchronous_retirement_requires_reconfiguration',
   'storage_replication_target_not_caught_up',
   'storage_retirement_replication_pending',
   'storage_retirement_in_progress',
@@ -311,10 +314,29 @@ function createStorageShutdown<Service extends StorageService>(
   };
 }
 
+async function configureSynchronousStorage(
+  layout: StorageLayout,
+  backends: ReadonlyMap<string, StorageBackend>,
+  primaryId = layout.primaryStorageId,
+): Promise<void> {
+  const members = layout.synchronousStorageIds;
+  if (!members) return;
+  const primary = backends.get(primaryId)?.synchronousWrites;
+  const peers = members
+    .filter((id) => id !== primaryId)
+    .map((id) => backends.get(id)?.synchronousWrites);
+  if (!members.includes(primaryId) || !primary || peers.some((peer) => !peer))
+    throw new Error('storage_synchronous_member_unavailable');
+  const targets = peers.filter((peer) => peer !== undefined);
+  for (const target of targets) await target.configure({ role: 'peer' });
+  await primary.configure({ role: 'primary', targets });
+}
+
 export class StorageManager<Service extends StorageService = StorageService> {
   readonly storage: Service;
   readonly layout: StorageLayoutStore;
-  readonly #snapshot: StorageManagerSnapshot;
+  #snapshot: StorageManagerSnapshot;
+  readonly #router: StorageRouter<Service> | undefined;
   readonly #backends: Map<string, StorageBackend<Service>>;
   readonly #shutdown: () => Promise<void>;
   readonly #exclusive: boolean;
@@ -338,6 +360,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     shutdown: () => Promise<void>,
     exclusive: boolean,
     queuePublication: StoragePublicationQueue,
+    private readonly publishStorage: StoragePublicationQueue,
     retireLayout: StorageRetirementMutation,
     cleanupLayout: StorageCleanupMutation,
     identifyForReopen: (
@@ -348,11 +371,13 @@ export class StorageManager<Service extends StorageService = StorageService> {
     private readonly usesImplicitStoragePath: boolean,
     private readonly supportsStorageStartup: boolean,
     private readonly mutateCreation: StorageCreationMutation,
+    synchronousStorageIds?: readonly string[],
   ) {
     this.#snapshot = snapshot;
     this.layout = layout;
     this.#backends = backends;
-    this.storage = primary.storage;
+    this.#router = synchronousStorageIds ? new StorageRouter(primary.storage) : undefined;
+    this.storage = this.#router?.service ?? primary.storage;
     this.#shutdown = shutdown;
     this.#exclusive = exclusive;
     this.#queuePublication = queuePublication;
@@ -370,7 +395,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
     ...context
   }: StorageManagerOptions<Service>): Promise<StorageManager<Service>> {
     const dataRoot = await preparePrivateDirectory(context.dataRoot);
-    const { layout, initialize, queue, complete, retire, cleanup, creation } =
+    const { layout, initialize, queue, publish, complete, retire, cleanup, creation } =
       createManagedStorageLayout(dataRoot);
     const releaseOwner = context.exclusive
       ? await acquirePrivateProcessOwner(join(dataRoot, 'db', '.runtime-owners')).catch(
@@ -388,7 +413,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       if (!current && (await layout.hasPublishedLayout()))
         throw new Error('storage_layout_missing');
       const selected = current ?? initialLayout(registry, initial);
-      if (selected.replication && !context.exclusive)
+      if ((selected.replication || selected.synchronousStorageIds) && !context.exclusive)
         throw new Error('storage_replication_requires_owner');
       const { primaryStorageId, activeStorages } = selected;
       const identities = new Map<string, StorageMigrationIdentity>();
@@ -442,7 +467,25 @@ export class StorageManager<Service extends StorageService = StorageService> {
       }
       let published = selected;
       if (context.exclusive && current?.pendingPublication) {
-        published = await publishPendingStorage(complete, current, backends, identityFailures);
+        published = await publishPendingStorage(
+          async (layout, result, epoch) => {
+            if (layout.pendingPublication?.synchronous && result.state === 'committed') {
+              try {
+                await configureSynchronousStorage(
+                  layout,
+                  backends,
+                  layout.pendingPublication.targetId,
+                );
+              } catch {
+                return complete(layout, { state: 'rejected', reason: 'verification_failed' });
+              }
+            }
+            return complete(layout, result, epoch);
+          },
+          current,
+          backends,
+          identityFailures,
+        );
       } else if (current) {
         // Keep SQLite startup work outside the short config lock.
         await layout.transact(async (latest) => {
@@ -453,6 +496,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       } else {
         await initialize(selected);
       }
+      let preparedCreation = false;
       published = await applyStartupCreation({
         layout: published,
         ...(storageStartupOperationId ? { selectedOperation: storageStartupOperationId } : {}),
@@ -461,7 +505,14 @@ export class StorageManager<Service extends StorageService = StorageService> {
         format: (target) => registry.getFormat(target),
         context: factoryContext,
         ...(assertStartupMigrationCurrent ? { assertCurrent: assertStartupMigrationCurrent } : {}),
+        async preparePublication(next) {
+          preparedCreation = true;
+          await configureSynchronousStorage(next, backends);
+        },
       });
+      if (preparedCreation && !published.synchronousStorageIds)
+        await backends.get(published.primaryStorageId)?.synchronousWrites?.configure(null);
+      await configureSynchronousStorage(published, backends);
       for (const { config, ...description } of published.activeStorages) {
         if (backends.has(description.id) && !instances.some(({ id }) => id === description.id))
           instances.push({ ...description, state: 'ready' });
@@ -482,6 +533,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
         shutdown,
         context.exclusive === true,
         queue,
+        publish,
         retire,
         cleanup,
         async (instance) => {
@@ -499,6 +551,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
         Object.keys(initial.config).length === 0,
         supportsStorageStartup,
         creation,
+        published.synchronousStorageIds,
       );
       await manager.#resumeReplication(published);
       if (context.exclusive && !published.pendingPublication) {
@@ -537,6 +590,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
   requestPrimaryPublication(request: StoragePublicationRequest): Promise<StoragePublicationStatus> {
     if (this.#stopping) return Promise.reject(new Error('storage_closed'));
     if (!this.#exclusive) return Promise.reject(new Error('storage_publication_requires_owner'));
+    if (this.#router) return Promise.reject(new Error('storage_publication_invalid_target'));
     return queueStoragePublication(
       this.#queuePublication,
       this.#snapshot.primaryStorageId,
@@ -589,8 +643,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
           await this.#startReplication(command);
           break;
         case 'requestPrimary':
-          if ((await this.#requestOnlinePrimary(command)).state === 'pending')
-            restartRequired = true;
+          if ((await this.#requestPrimary(command)).state === 'pending') restartRequired = true;
           break;
         case 'retire':
           await this.#retireManaged(command);
@@ -695,6 +748,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
   async #retireManaged(command: StorageTargetCommand): Promise<void> {
     const layout = await this.layout.read();
     if (!layout) throw new Error('storage_layout_missing');
+    if (layout.synchronousStorageIds?.includes(command.targetId))
+      throw new Error('storage_synchronous_retirement_requires_reconfiguration');
     if (!storageRetirementReplay(layout, command)) {
       const primaryId = this.#snapshot.primaryStorageId;
       storageRetirementTarget(layout, primaryId, command);
@@ -850,20 +905,30 @@ export class StorageManager<Service extends StorageService = StorageService> {
                 ? 'pending'
                 : 'failed';
             const enrolled = layout.replication?.targets.includes(id);
+            const synchronous = layout.synchronousStorageIds?.includes(id);
+            const onlinePrimaryAvailable =
+              id !== layout.primaryStorageId &&
+              !!this.#router &&
+              !!synchronous &&
+              !!backend?.synchronousWrites &&
+              !layout.replication;
             const actions: StorageInstanceAction[] = [];
             if (!layout.pendingPublication && !creationInFlight && id !== layout.primaryStorageId) {
               if (
                 backend &&
                 !enrolled &&
+                !synchronous &&
                 (type === 'standard' ? backend.migration && backend.replication : backend.auxiliary)
               )
                 actions.push('migrate');
-              if (current === 'caught_up' && type === 'standard') actions.push('requestPrimary');
+              if ((current === 'caught_up' && type === 'standard') || onlinePrimaryAvailable)
+                actions.push('requestPrimary');
               if (
-                !enrolled ||
-                current === 'caught_up' ||
-                ((!backend || current === 'failed') &&
-                  this.#retirementMayLeaveStaleCopy(layout, id))
+                !synchronous &&
+                (!enrolled ||
+                  current === 'caught_up' ||
+                  ((!backend || current === 'failed') &&
+                    this.#retirementMayLeaveStaleCopy(layout, id)))
               )
                 actions.push('retire');
             }
@@ -874,6 +939,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
               formatVersion,
               state,
               actions,
+              ...(onlinePrimaryAvailable && { onlinePrimaryAvailable: true }),
               ...(current ? { progress: current } : {}),
             };
           },
@@ -1199,6 +1265,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
       const source = this.#backends.get(current.primaryStorageId);
       if (
         !destination ||
+        current.synchronousStorageIds?.includes(destination.id) ||
         !source?.migration ||
         !source.replication ||
         destination.id === current.primaryStorageId ||
@@ -1317,6 +1384,116 @@ export class StorageManager<Service extends StorageService = StorageService> {
     });
   }
 
+  async #requestPrimary(command: StoragePrimaryCommand): Promise<StoragePublicationStatus> {
+    const layout = await this.layout.read();
+    if (!layout) throw new Error('storage_layout_missing');
+    if (layout.synchronousStorageIds) return this.#requestSynchronousPrimary(layout, command);
+    if (command.online) throw new Error('storage_publication_invalid_target');
+    return this.#requestOnlinePrimary(command);
+  }
+
+  async #requestSynchronousPrimary(
+    layout: StorageLayout,
+    command: StoragePrimaryCommand,
+  ): Promise<StoragePublicationStatus> {
+    const synchronous = command.online ? 'online' : 'restart';
+    const previous = layout.publications?.find(
+      ({ request }) => request.operationId === command.operationId,
+    );
+    const pending =
+      layout.pendingPublication?.operationId === command.operationId
+        ? layout.pendingPublication
+        : undefined;
+    const replay = previous?.request ?? pending;
+    if (replay) {
+      if (
+        replay.synchronous !== synchronous ||
+        replay.targetId !== command.targetId ||
+        replay.expectedRevision !== command.expectedRevision
+      )
+        throw new Error('storage_publication_operation_conflict');
+      return {
+        operationId: replay.operationId,
+        sourceId: replay.sourceId,
+        targetId: replay.targetId,
+        expectedRevision: replay.expectedRevision,
+        ...(previous?.result ?? { state: 'pending' }),
+      };
+    }
+    this.#assertControlRevision(layout, command.expectedRevision);
+    const router = this.#router;
+    const source = this.#backends.get(layout.primaryStorageId);
+    const target = this.#backends.get(command.targetId);
+    if (
+      !router ||
+      layout.replication ||
+      command.targetId === layout.primaryStorageId ||
+      !layout.synchronousStorageIds?.includes(command.targetId) ||
+      !source?.migration ||
+      !target?.migration ||
+      !target.synchronousWrites
+    )
+      throw new Error('storage_publication_invalid_target');
+    const [sourceIdentity, targetIdentity] = await Promise.all([
+      source.migration.identify(),
+      target.migration.identify(),
+    ]);
+    const publish = () =>
+      queueStoragePublication(
+        synchronous === 'online' ? this.publishStorage : this.#queuePublication,
+        layout.primaryStorageId,
+        this.#backends,
+        this.#identifyForReopen,
+        {
+          synchronous,
+          operationId: command.operationId,
+          expectedRevision: command.expectedRevision,
+          sourceId: layout.primaryStorageId,
+          targetId: command.targetId,
+          sourceIdentity,
+          targetIdentity,
+        },
+      );
+    if (synchronous === 'restart') return publish();
+    return router.pause(async () => {
+      let failure: unknown;
+      try {
+        await configureSynchronousStorage(layout, this.#backends, command.targetId);
+        await publish();
+      } catch (error) {
+        failure = error;
+      }
+
+      // Publication may throw while sealing the recovery receipt, after db.json was replaced.
+      // Reconcile against the durable route before allowing another operation to begin.
+      try {
+        const current = await this.layout.read();
+        const publication = current && lastStoragePublication(current);
+        if (
+          current?.primaryStorageId === command.targetId &&
+          publication?.operationId === command.operationId &&
+          publication.state === 'committed'
+        ) {
+          router.select(target.storage);
+          this.#snapshot = {
+            ...this.#snapshot,
+            primaryStorageId: current.primaryStorageId,
+            configRevision: current.configRevision,
+            publication,
+          };
+          return publication;
+        }
+        if (current?.primaryStorageId !== layout.primaryStorageId)
+          throw new Error('storage_primary_route_changed');
+        await configureSynchronousStorage(current, this.#backends);
+      } catch (error) {
+        router.stop();
+        throw error;
+      }
+      throw failure ?? new Error('storage_publication_not_committed');
+    });
+  }
+
   async #requestOnlinePrimary(command: StorageTargetCommand): Promise<StoragePublicationStatus> {
     const layout = await this.layout.read();
     if (!layout) throw new Error('storage_layout_missing');
@@ -1389,8 +1566,10 @@ export class StorageManager<Service extends StorageService = StorageService> {
 
   close(): Promise<void> {
     this.#stopping = true;
+    const routed = this.#router?.stop();
     return (this.#closing ??= this.#commandTail
       .then(async () => {
+        await routed;
         await this.#replication?.close();
         await this.#shutdown();
       })

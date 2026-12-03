@@ -39,11 +39,26 @@ type OnlineStoragePublication = StoragePublicationOperation &
     readonly online: StorageReplicationPoint;
   };
 
+type SynchronousStoragePublication = StoragePublicationOperation &
+  StoragePublicationIdentities & {
+    readonly synchronous: 'restart' | 'online';
+    readonly online?: undefined;
+    readonly schemaVersion?: undefined;
+    readonly digest?: undefined;
+  };
+
 export type PendingStoragePublication = StoragePublicationOperation &
   StoragePublicationIdentities &
   (
-    | { readonly online?: undefined; readonly schemaVersion: number; readonly digest: string }
+    | SynchronousStoragePublication
     | {
+        readonly synchronous?: undefined;
+        readonly online?: undefined;
+        readonly schemaVersion: number;
+        readonly digest: string;
+      }
+    | {
+        readonly synchronous?: undefined;
         readonly online: StorageReplicationPoint;
         readonly schemaVersion?: number;
         readonly digest?: string;
@@ -123,6 +138,17 @@ export function readPendingStoragePublication(value: unknown): PendingStoragePub
     sourceIdentity,
     targetIdentity,
   };
+  if (value.synchronous !== undefined) {
+    if (
+      (value.synchronous !== 'restart' && value.synchronous !== 'online') ||
+      value.online !== undefined ||
+      value.schemaVersion !== undefined ||
+      value.digest !== undefined
+    ) {
+      throw new Error('Invalid synchronous storage publication');
+    }
+    return { ...intent, synchronous: value.synchronous };
+  }
   const online = value.online === undefined ? undefined : readReplicationPoint(value.online);
   if (online && value.schemaVersion === undefined && value.digest === undefined)
     return { ...intent, online };
@@ -228,6 +254,10 @@ export function expectedStorageIdentity(
     const identity = boundIdentity(request);
     if (identity) return identity;
   }
+  const creation = layout.storageCreations?.find(
+    (entry) => entry.state === 'completed' && entry.sourceId === instanceId,
+  );
+  if (creation) return creation.sourceIdentity;
   return layout.pendingPublication && boundIdentity(layout.pendingPublication);
 }
 
@@ -291,7 +321,7 @@ export async function queueStoragePublication(
   identifyForReopen: (
     instance: StorageInstanceConfiguration,
   ) => Promise<StorageMigrationIdentity | undefined>,
-  input: StoragePublicationRequest | OnlineStoragePublication,
+  input: StoragePublicationRequest | OnlineStoragePublication | SynchronousStoragePublication,
 ): Promise<StoragePublicationStatus> {
   const request = readPendingStoragePublication(
     'evidence' in input
@@ -321,7 +351,9 @@ export async function queueStoragePublication(
       return { value: status(request, previous?.result ?? { state: 'pending' }) };
     }
     if (pending) throw new Error('storage_publication_pending');
-    if (current.replication?.epoch !== request.online?.epoch)
+    if (request.synchronous && !isSynchronousPublication(current, request))
+      throw new Error('storage_publication_invalid_target');
+    if (!request.synchronous && current.replication?.epoch !== request.online?.epoch)
       throw new Error('storage_replication_publication_requires_current_epoch');
     if (current.storageCommands?.some(({ operationId }) => operationId === request.operationId))
       throw new Error('storage_publication_operation_conflict');
@@ -342,8 +374,10 @@ export async function queueStoragePublication(
     )
       throw new Error('storage_publication_identity_changed');
     const source = backends.get(request.sourceId)?.migration;
-    const target = backends.get(request.targetId)?.migration;
-    if (!source || !target) throw new Error('storage_publication_backend_unavailable');
+    const targetBackend = backends.get(request.targetId);
+    const target = targetBackend?.migration;
+    if (!source || !target || !targetBackend)
+      throw new Error('storage_publication_backend_unavailable');
     const [actualSource, actualTarget, configuredSource, configuredTarget] = await Promise.all([
       source.identify(),
       target.identify(),
@@ -361,6 +395,16 @@ export async function queueStoragePublication(
       throw new Error('storage_publication_identity_changed');
     if (storageMigrationAliases(actualSource, actualTarget))
       throw new Error('storage_migration_alias');
+    if (request.synchronous === 'online') {
+      await checkSynchronousTarget(targetBackend);
+      if (!storageMigrationIdentityMatches(actualTarget, await target.identify()))
+        throw new Error('storage_publication_identity_changed');
+      const result = { state: 'committed' } as const;
+      return {
+        value: status(request, result),
+        next: finishStoragePublication({ ...current, pendingPublication: request }, result),
+      };
+    }
     return {
       value: status(request, { state: 'pending' }),
       next: {
@@ -372,6 +416,23 @@ export async function queueStoragePublication(
   });
 }
 
+async function checkSynchronousTarget(target: StorageBackend): Promise<void> {
+  if (target.synchronousWrites?.checkHealth) return target.synchronousWrites.checkHealth();
+  if (!target.check) throw new Error('storage_publication_health_unavailable');
+  await target.check();
+}
+
+function isSynchronousPublication(
+  layout: StorageLayout,
+  { sourceId, targetId }: StoragePublicationOperation,
+): boolean {
+  return (
+    !layout.replication &&
+    layout.synchronousStorageIds?.includes(sourceId) === true &&
+    layout.synchronousStorageIds.includes(targetId)
+  );
+}
+
 async function verifyPublication(
   current: StorageLayout,
   request: PendingStoragePublication,
@@ -381,14 +442,19 @@ async function verifyPublication(
   if (
     current.configRevision !== request.expectedRevision + 1 ||
     current.primaryStorageId !== request.sourceId ||
-    !current.activeStorages.some(({ id, type }) => id === request.targetId && type === 'standard')
+    !current.activeStorages.some(
+      ({ id, type }) => id === request.targetId && type === 'standard',
+    ) ||
+    (request.synchronous && !isSynchronousPublication(current, request))
   )
     return { result: { state: 'rejected', reason: 'configuration_changed' } };
   if (identityFailures.has(request.targetId))
     return { result: { state: 'rejected', reason: 'target_changed' } };
   const source = backends.get(request.sourceId)?.migration;
-  const target = backends.get(request.targetId)?.migration;
-  if (!source || !target) return { result: { state: 'rejected', reason: 'backend_unavailable' } };
+  const targetBackend = backends.get(request.targetId);
+  const target = targetBackend?.migration;
+  if (!source || !target || !targetBackend)
+    return { result: { state: 'rejected', reason: 'backend_unavailable' } };
   try {
     const [sourceIdentity, targetIdentity] = await Promise.all([
       source.identify(),
@@ -405,6 +471,8 @@ async function verifyPublication(
     if (request.online) {
       epoch = await verifyStorageEpoch(current, request.targetId, request.online, backends);
       if (!epoch) return { result: { state: 'rejected', reason: 'verification_failed' } };
+    } else if (request.synchronous) {
+      await checkSynchronousTarget(targetBackend);
     } else {
       const [sourceFingerprint, targetFingerprint] = await Promise.all([
         source.inspect(),

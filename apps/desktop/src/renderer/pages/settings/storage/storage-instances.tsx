@@ -145,6 +145,7 @@ function StorageInstancesForSession({
   const [intent, setIntent] = useState<Intent>();
   const [formatId, setFormatId] = useState('');
   const [options, setOptions] = useState(defaultCreationOptions);
+  const [switchOnline, setSwitchOnline] = useState(false);
   const submitting = useRef(false);
   const lastRequest = useRef(0);
   const read = useCallback(
@@ -210,10 +211,14 @@ function StorageInstancesForSession({
   );
   const actionsDisabled =
     busy || readState !== 'ready' || snapshot?.publication?.state === 'pending';
+  const onlinePrimaryAvailable =
+    intent?.action === 'requestPrimary' &&
+    snapshot?.instances.find(({ id }) => id === intent.targetId)?.onlinePrimaryAvailable;
 
   function open(action: Intent['action'], targetId?: string) {
     if (!snapshot || submitting.current) return;
     setFailure(undefined);
+    setSwitchOnline(false);
     const instance = snapshot.instances.find(({ id }) => id === targetId);
     const retry =
       action === 'cleanup'
@@ -271,7 +276,17 @@ function StorageInstancesForSession({
         setFailure(t('settings.storageInstances.invalidConfiguration'));
         return;
       }
-    } else command = intent;
+    } else if (intent.action === 'requestPrimary') {
+      if (switchOnline && !onlinePrimaryAvailable) {
+        setFailure(t('settings.storageInstances.conflict'));
+        return;
+      }
+      command = {
+        ...intent,
+        action: 'requestPrimary',
+        ...(switchOnline && { online: true }),
+      };
+    } else command = { ...intent, action: intent.action };
     submitting.current = true;
     setBusy(true);
     setFailure(undefined);
@@ -420,7 +435,11 @@ function StorageInstancesForSession({
             (intent.action === 'create' && standard) || intent.action === 'retryCreate'
               ? t('settings.storageInstances.restartAndInitialize')
               : intent.action === 'requestPrimary'
-                ? t('settings.storageInstances.restartAndSwitch')
+                ? t(
+                    switchOnline
+                      ? 'settings.storageInstances.switchNow'
+                      : 'settings.storageInstances.restartAndSwitch',
+                  )
                 : title
           }
         >
@@ -466,6 +485,26 @@ function StorageInstancesForSession({
                     ))}
                 </fieldset>
               )}
+            </>
+          ) : intent.action === 'requestPrimary' && (onlinePrimaryAvailable || switchOnline) ? (
+            <>
+              <p>
+                {t(
+                  switchOnline
+                    ? 'settings.storageInstances.confirmOnlineSwitch'
+                    : 'settings.storageInstances.confirmSwitch',
+                  { instance: intent.targetId },
+                )}
+              </p>
+              <Checkbox isSelected={switchOnline} isDisabled={busy} onChange={setSwitchOnline}>
+                <Checkbox.Content>
+                  <Checkbox.Control>
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                  <Label>{t('settings.storageInstances.onlineSwitch')}</Label>
+                </Checkbox.Content>
+              </Checkbox>
+              {switchOnline && <p>{t('settings.storageInstances.onlineSwitchPagination')}</p>}
             </>
           ) : (
             <p>{t(instanceActions[intent.action].confirmation, { instance: intent.targetId })}</p>

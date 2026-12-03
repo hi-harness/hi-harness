@@ -28,7 +28,13 @@ export const storageInstancesCommandSchema = z.union([
   }),
   z.strictObject({
     ...expected,
-    action: z.enum(['migrate', 'requestPrimary', 'retire', 'cleanup', 'retryCreate']),
+    action: z.literal('requestPrimary'),
+    targetId: identifier,
+    online: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...expected,
+    action: z.enum(['migrate', 'retire', 'cleanup', 'retryCreate']),
     targetId: identifier,
   }),
 ]);
@@ -53,6 +59,7 @@ export interface StorageInstancesSnapshot {
     readonly state: 'ready' | 'failed' | 'pending' | 'retired';
     readonly progress?: 'migrating' | 'catching_up' | 'caught_up' | 'failed';
     readonly actions: readonly StorageInstanceAction[];
+    readonly onlinePrimaryAvailable?: boolean;
     readonly creation?: {
       readonly operationId: string;
       readonly state: 'pending' | 'running' | 'failed';

@@ -31,15 +31,40 @@ async function controlledCreation(t, { failFirstCheck = false } = {}) {
   const registry = new StorageRegistry();
   const copies = [];
   const filePaths = new Set();
+  const fileKeys = new Map();
+  const unavailable = new Set();
+  const rejectedPrimaries = new Set();
+  const unhealthy = new Set();
+  const topology = new Map();
   let checked = 0;
   let inspected = 0;
+  const identity = (path) => ({
+    location: path,
+    ...(fileKeys.has(path) ? { fileKey: fileKeys.get(path) } : {}),
+  });
   const openBackend = ({ path }, { instanceId }) => {
+    if (unavailable.has(instanceId)) throw new Error('Unavailable test instance');
     filePaths.add(path);
     return {
-      storage: { transaction: async (_context, operation) => operation(instanceId) },
+      storage: {
+        transaction: async (_context, operation) => operation(instanceId),
+        accounts: { get: async () => instanceId },
+        goals: { versions: () => instanceId },
+        intelligence: { memory: { recentMemory: { count: async () => instanceId } } },
+      },
+      synchronousWrites: {
+        async checkHealth() {
+          if (unhealthy.has(instanceId)) throw new Error('Unhealthy test instance');
+        },
+        async configure(config) {
+          if (config?.role === 'primary' && rejectedPrimaries.has(instanceId))
+            throw new Error('Rejected primary');
+          topology.set(instanceId, config?.role);
+        },
+      },
       migration: {
         async identify() {
-          return { location: path };
+          return identity(path);
         },
         async inspect() {
           inspected++;
@@ -60,7 +85,7 @@ async function controlledCreation(t, { failFirstCheck = false } = {}) {
     canCopyManagedFrom: (source) => source.format === format.format,
     async identify({ path }) {
       if (!filePaths.has(path)) throw new MissingStorageDataError();
-      return { location: path };
+      return identity(path);
     },
     async provisionManagedCopy(config, context, source, options) {
       copies.push([
@@ -91,7 +116,18 @@ async function controlledCreation(t, { failFirstCheck = false } = {}) {
     t.after(() => manager.close());
     return manager;
   }
-  return { open, copies, seen, checked: () => checked, inspected: () => inspected };
+  return {
+    open,
+    copies,
+    seen,
+    unavailable,
+    rejectedPrimaries,
+    unhealthy,
+    topology,
+    fileKeys,
+    checked: () => checked,
+    inspected: () => inspected,
+  };
 }
 
 const createStorage = {
@@ -101,6 +137,206 @@ const createStorage = {
   format: { type: format.type, format: format.format, formatVersion: format.formatVersion },
   config: { path: 'target' },
 };
+
+test('publish a synchronous target online after active operations drain, preserving cached nested stores', async (t) => {
+  const { open, rejectedPrimaries, topology } = await controlledCreation(t);
+  const beforeCreation = await open();
+  await beforeCreation.executeStorageCommand(createStorage);
+  await beforeCreation.close();
+  const manager = await open(createStorage.operationId);
+  const {
+    accounts,
+    goals,
+    intelligence: {
+      memory: { recentMemory },
+    },
+  } = manager.storage;
+  const layout = await manager.layout.read();
+  const online = {
+    action: 'requestPrimary',
+    operationId: 'switch-online',
+    expectedRevision: layout.configRevision,
+    targetId: second,
+    online: true,
+  };
+  assert.deepEqual(
+    [...topology],
+    [
+      [second, 'peer'],
+      [first, 'primary'],
+    ],
+  );
+  assert.equal(await accounts.get(), first);
+  assert.equal(goals.versions(), first);
+  assert.equal(await recentMemory.count(), first);
+  rejectedPrimaries.add(second);
+  await assert.rejects(manager.executeStorageCommand(online), { code: 'unavailable' });
+  assert.equal((await manager.layout.read()).primaryStorageId, first);
+  assert.equal(topology.get(first), 'primary');
+  assert.equal(topology.get(second), 'peer');
+  rejectedPrimaries.delete(second);
+
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const active = manager.storage.transaction({}, async (id) => {
+    entered.resolve();
+    await release.promise;
+    return id;
+  });
+  await entered.promise;
+  const identified = Promise.withResolvers();
+  const migration = manager.getBackend(second).migration;
+  const identify = migration.identify.bind(migration);
+  migration.identify = async () => {
+    const identity = await identify();
+    identified.resolve();
+    return identity;
+  };
+  const switchResult = manager.executeStorageCommand(online);
+  let readCompleted = false;
+  let queuedRead;
+  try {
+    await identified.promise;
+    await new Promise((done) => setImmediate(done));
+    queuedRead = accounts.get().then((id) => {
+      readCompleted = true;
+      return id;
+    });
+    await new Promise((done) => setImmediate(done));
+    assert.equal(manager.snapshot().primaryStorageId, first);
+    assert.equal(readCompleted, false);
+  } finally {
+    release.resolve();
+  }
+  assert.equal(await active, first);
+  const result = await switchResult;
+  assert.equal(result.restartRequired, undefined);
+  assert.equal(result.snapshot.primaryStorageId, second);
+  assert.equal(result.snapshot.publication.state, 'committed');
+  assert.equal(await queuedRead, second);
+  assert.equal(await accounts.get(), second);
+  assert.equal(goals.versions(), second);
+  assert.equal(await recentMemory.count(), second);
+  assert.equal(topology.get(first), 'peer');
+  assert.equal(topology.get(second), 'primary');
+  assert.deepEqual(
+    (await manager.layout.read()).synchronousStorageIds,
+    layout.synchronousStorageIds,
+  );
+  assert.deepEqual(await manager.executeStorageCommand(online), result);
+  const reversed = await manager.executeStorageCommand({
+    ...online,
+    operationId: 'switch-online-back',
+    expectedRevision: result.snapshot.configRevision,
+    targetId: first,
+  });
+  assert.equal(reversed.restartRequired, undefined);
+  assert.equal(reversed.snapshot.primaryStorageId, first);
+  assert.equal(await accounts.get(), first);
+});
+
+test('persist a synchronous primary request until restart and fail closed when an enabled peer is missing', async (t) => {
+  const { open, topology, unavailable } = await controlledCreation(t);
+  const beforeCreation = await open();
+  await beforeCreation.executeStorageCommand(createStorage);
+  await beforeCreation.close();
+  const manager = await open(createStorage.operationId);
+  const beforeSwitch = await manager.layout.read();
+  const command = {
+    action: 'requestPrimary',
+    operationId: 'switch-after-restart',
+    expectedRevision: beforeSwitch.configRevision,
+    targetId: second,
+  };
+  const queued = await manager.executeStorageCommand(command);
+  assert.equal(queued.restartRequired, true);
+  assert.equal(queued.snapshot.primaryStorageId, first);
+  assert.equal(queued.snapshot.publication.state, 'pending');
+  assert.equal(topology.get(first), 'primary');
+  await manager.close();
+  const restarted = await open();
+  assert.equal(restarted.snapshot().primaryStorageId, second);
+  assert.equal(restarted.snapshot().publication.state, 'committed');
+  assert.equal(topology.get(second), 'primary');
+  assert.deepEqual(
+    (await restarted.layout.read()).synchronousStorageIds,
+    beforeSwitch.synchronousStorageIds,
+  );
+  await restarted.close();
+  unavailable.add(first);
+  await assert.rejects(open(), /storage_synchronous_member_unavailable/);
+});
+
+test('close waits for admitted storage operations before closing synchronous peers', async (t) => {
+  const { open } = await controlledCreation(t);
+  const beforeCreation = await open();
+  await beforeCreation.executeStorageCommand(createStorage);
+  await beforeCreation.close();
+  const manager = await open(createStorage.operationId);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const active = manager.storage.transaction({}, async (id) => {
+    entered.resolve();
+    await release.promise;
+    assert.equal(await manager.storage.accounts.get(), first);
+    return id;
+  });
+  await entered.promise;
+  let closed = false;
+  const closing = manager.close().then(() => {
+    closed = true;
+  });
+  try {
+    await assert.rejects(manager.storage.accounts.get(), /storage_route_unavailable/);
+    await new Promise((done) => setImmediate(done));
+    assert.equal(closed, false);
+  } finally {
+    release.resolve();
+  }
+  assert.equal(await active, first);
+  await closing;
+});
+
+test('reject replacement of the original primary after its first synchronous copy', async (t) => {
+  const { open, fileKeys } = await controlledCreation(t);
+  fileKeys.set('source', 'source-inode');
+  const beforeCreation = await open();
+  await beforeCreation.executeStorageCommand(createStorage);
+  await beforeCreation.close();
+  const created = await open(createStorage.operationId);
+  assert.equal(created.snapshot().primaryStorageId, first);
+  await created.close();
+  fileKeys.set('source', 'replacement-inode');
+  await assert.rejects(open(), /identity_changed/);
+});
+
+test('reject online and restart cutover to a reachable target that fails its health check', async (t) => {
+  const { open, topology, unhealthy } = await controlledCreation(t);
+  const beforeCreation = await open();
+  await beforeCreation.executeStorageCommand(createStorage);
+  await beforeCreation.close();
+  const manager = await open(createStorage.operationId);
+  const layout = await manager.layout.read();
+  unhealthy.add(second);
+  const request = {
+    action: 'requestPrimary',
+    operationId: 'unhealthy-online',
+    expectedRevision: layout.configRevision,
+    targetId: second,
+  };
+  await assert.rejects(manager.executeStorageCommand({ ...request, online: true }));
+  assert.equal((await manager.layout.read()).primaryStorageId, first);
+  assert.equal(topology.get(first), 'primary');
+  const queued = await manager.executeStorageCommand({
+    ...request,
+    operationId: 'unhealthy-restart',
+  });
+  assert.equal(queued.restartRequired, true);
+  await manager.close();
+  const restarted = await open();
+  assert.equal(restarted.snapshot().primaryStorageId, first);
+  assert.equal(restarted.snapshot().publication.state, 'rejected');
+});
 
 test('reserve a standard instance and publish it only after its selected cold migration', async (t) => {
   const { open, copies, checked, inspected, seen } = await controlledCreation(t);

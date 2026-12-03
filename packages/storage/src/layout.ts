@@ -137,7 +137,8 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
       : readPendingStoragePublication(value.pendingPublication);
   if (
     pendingPublication &&
-    (pendingPublication.expectedRevision >= value.configRevision ||
+    (pendingPublication.synchronous === 'online' ||
+      pendingPublication.expectedRevision >= value.configRevision ||
       publications?.some(({ request }) => request.operationId === pendingPublication.operationId))
   )
     throw new Error('Invalid pending storage publication');
@@ -419,6 +420,13 @@ async function transactLayout<Result>(
         throw new Error('storage_creation_pending');
       if (
         current &&
+        mutation !== 'creation' &&
+        mutation !== 'retire' &&
+        !isDeepStrictEqual(current.synchronousStorageIds, next.synchronousStorageIds)
+      )
+        throw new Error('storage_synchronous_change_requires_creation');
+      if (
+        current &&
         mutation !== 'retire' &&
         (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) ||
           current.activeStorages.some(
@@ -491,6 +499,7 @@ export function createManagedStorageLayout(dataRoot: string) {
   const paths = layoutPaths(dataRoot);
   const layout = new StorageLayoutStore(dataRoot);
   const queue: StoragePublicationQueue = (update) => transactLayout(paths, 'queue', update);
+  const publish: StoragePublicationQueue = (update) => transactLayout(paths, 'complete', update);
   const retire: StorageRetirementMutation = (update) => transactLayout(paths, 'retire', update);
   const cleanup: StorageCleanupMutation = (update) => transactLayout(paths, 'cleanup', update);
   const creation: StorageCreationMutation = (update) => transactLayout(paths, 'creation', update);
@@ -504,6 +513,7 @@ export function createManagedStorageLayout(dataRoot: string) {
   return {
     layout,
     queue,
+    publish,
     retire,
     cleanup,
     creation,
