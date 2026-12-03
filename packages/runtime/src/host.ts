@@ -3,7 +3,10 @@ import { createLogger } from '@hh/observability';
 import { listReferencePage, listReferenceProjects } from './reference-projects.js';
 import {
   EventDispatchSchema,
+  eventDispatchTools,
   eventDispatchTool,
+  eventMaterialReadTool,
+  EventMaterialReadSchema,
   ApplicationError,
   assertDataScope,
   dataScopeKey,
@@ -225,13 +228,10 @@ export function createRuntimeHost(
         .then((extension) =>
           ExtensionBridge.listen([
             ...(extension.tools ?? []),
-            {
-              ...eventDispatchTool,
-              inputSchema: eventDispatchTool.inputSchema as Record<
-                string,
-                import('@hh/harness-adapter').Json
-              >,
-            },
+            ...eventDispatchTools.map((tool) => ({
+              ...tool,
+              inputSchema: tool.inputSchema as Record<string, import('@hh/harness-adapter').Json>,
+            })),
           ]),
         )
         .catch((error) => {
@@ -764,10 +764,14 @@ export function createRuntimeHost(
         {
           version: '1',
           systemPrompt: '',
-          tools: [eventDispatchTool],
+          tools: eventDispatchTools,
         },
         async (call) => {
           input.signal.throwIfAborted();
+          if (call.name === eventMaterialReadTool.name) {
+            const output = await input.readMaterial(EventMaterialReadSchema.parse(call.input));
+            return { callId: call.callId, isError: false, output };
+          }
           if (call.name !== eventDispatchTool.name)
             throw new ApplicationError('forbidden', 'Unexpected dispatch tool');
           await input.submit(EventDispatchSchema.parse(call.input));
@@ -785,7 +789,7 @@ export function createRuntimeHost(
       try {
         input.signal.throwIfAborted();
         const session = await resource.harness.createConversation({
-          toolNames: [eventDispatchTool.name],
+          toolNames: eventDispatchTools.map((tool) => tool.name),
           ...(model
             ? { model: { id: model.id, ...(model.provider ? { provider: model.provider } : {}) } }
             : {}),
@@ -795,7 +799,8 @@ export function createRuntimeHost(
           await resource.harness.run(session.id, input.instruction, {
             signal: input.signal,
             userInputDeniedReason: 'Background event routing is unattended',
-            authorizeTool: async ({ name }) => (name === eventDispatchTool.name ? 'allow' : 'deny'),
+            authorizeTool: async ({ name }) =>
+              eventDispatchTools.some((tool) => tool.name === name) ? 'allow' : 'deny',
           });
         } finally {
           await resource.harness.closeSession(session.id);

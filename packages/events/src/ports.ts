@@ -12,6 +12,7 @@ export interface EventDependencies {
     context: RequestContext,
     input: {
       attemptId: string;
+      readMaterial: import('@hh/contracts').EventMaterialReader;
       instruction: string;
       signal: AbortSignal;
       submit(result: import('@hh/contracts').EventDispatch): Promise<void>;

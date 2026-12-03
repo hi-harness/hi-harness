@@ -31,13 +31,14 @@ export function createOpenClawBridgePlugin({
         inputSchema,
       }),
     );
-    // The host appends this managed-only tool for isolated event dispatch sessions.
-    const managed =
-      tools.length === declarations.length + 1 &&
-      tools.at(-1)?.name === 'events_submit_routes' &&
-      !declarations.some((tool) => tool.name === 'events_submit_routes')
-        ? tools.slice(0, -1)
-        : tools;
+    // Only the host's reserved event tools can follow the native catalog. Accept the
+    // submit-only tail from older hosts during an upgrade.
+    const extras = tools.slice(declarations.length).map((tool) => tool.name);
+    const dispatchOnly =
+      extras[0] === 'events_submit_routes' &&
+      (extras.length === 1 || (extras.length === 2 && extras[1] === 'events_read_material')) &&
+      !declarations.some((tool) => extras.includes(tool.name));
+    const managed = dispatchOnly ? tools.slice(0, declarations.length) : tools;
     if (canonical(declarations) !== canonical(managed))
       throw new Error('Native and managed tool catalogs differ');
   }

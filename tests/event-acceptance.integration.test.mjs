@@ -171,7 +171,7 @@ test('one event batch commits exact target groups including a multi-target event
     { target: 'budget', eventIds: [a.eventId], summary: 'Budget evidence' },
   ];
   run = async ({ submit, instruction }) => {
-    assert.ok(instruction.includes(a.eventId));
+    assert.ok(!instruction.includes(a.eventId));
     await assert.rejects(submit({ routes, noAction: [] }), /Missing event/);
     await assert.rejects(submit({ routes, noAction: [a.eventId, c.eventId] }), /Invalid event/);
     const payload = { routes, noAction: [c.eventId] };
@@ -233,22 +233,48 @@ test('a superseded batch cannot submit after mode changes and its queue stays co
   assert.equal((await service.get(context, receipt.eventId)).evaluation.status, 'decided');
 });
 
-test('bounded dispatch leaves overflow queued and reopens a failed handoff on new work', async (t) => {
+test('one window reads all 300 originals from a temporary file and reopens a failed handoff', async (t) => {
   const { storage } = await database(t);
   const policy = { mode: 'main', intervalMinutes: 5, revision: 1 };
-  const counts = [];
+  const submitted = [];
   const sent = [];
-  const ids = [];
+  let materialPath;
   const service = createEventService({
     storage,
     processing: async () => policy,
     snapshot: async () => snapshot,
-    dispatchEvents: async (_, { instruction, submit }) => {
-      const batch = ids.filter((id) => instruction.includes(id));
-      counts.push(batch.length);
+    dispatchEvents: async (_, { instruction, readMaterial, submit }) => {
+      materialPath = /(?:^|\n)path: (.+)/.exec(instruction)[1];
+      assert.ok(!instruction.includes('window-payload'));
+      await assert.rejects(
+        readMaterial({ path: materialPath + '.other' }),
+        /Outside this event window/,
+      );
+      const raw = await readFile(materialPath, 'utf8');
+      let content = '',
+        next = {};
+      do {
+        const page = await readMaterial({ path: materialPath, ...next });
+        content += page.content;
+        next = page.next;
+      } while (next);
+      assert.equal(content, raw);
+      const rows = content
+        .trimEnd()
+        .split('\n')
+        .map((line) => JSON.parse(line));
+      const ids = rows.map((row) => row.eventId);
+      if (!submitted.length) {
+        const huge = rows.find((row) => row.event.request_id === 'window-299');
+        assert.equal(huge.event.body, 'window-payload-299-' + '界'.repeat(90000));
+        assert.deepEqual(huge.event.client, untargeted.client);
+        const match = await readMaterial({ path: materialPath, search: 'window-payload-42"' });
+        assert.equal(JSON.parse(match.content).event.request_id, 'window-42');
+      }
+      submitted.push(ids.length);
       await submit({
-        routes: [{ target: 'release', eventIds: batch, summary: String(counts.length) }],
-        noAction: [],
+        routes: [{ target: 'release', eventIds: ids.slice(0, 2), summary: 'Window update' }],
+        noAction: ids.slice(2),
       });
     },
     receiver: {
@@ -260,46 +286,26 @@ test('bounded dispatch leaves overflow queued and reopens a failed handoff on ne
     },
   });
   const tick = () => service.processBatch(context, policy, new AbortController().signal);
-  async function enqueue(bodies) {
-    const receipts = await service.ingestBatch(
-      context,
-      bodies.map((body, i) => ({
-        ...untargeted,
-        request_id: 'bounded-' + (ids.length + i),
-        timestamp: new Date().toISOString(),
-        body,
-      })),
-    );
-    ids.push(...receipts.map(({ eventId }) => eventId));
-  }
-  await enqueue(Array(129).fill('update'));
-  await tick();
-  assert.equal(
-    (await storage.transaction(context, (tx) => tx.list('event_queue', { limit: 10 }))).items
-      .length,
-    1,
+  const original = (i) => ({
+    ...untargeted,
+    request_id: 'window-' + i,
+    timestamp: new Date().toISOString(),
+    body: 'window-payload-' + i + (i === 299 ? '-' + '界'.repeat(90000) : ''),
+  });
+  await service.ingestBatch(
+    context,
+    Array.from({ length: 300 }, (_, i) => original(i)),
   );
+  await tick();
+  await assert.rejects(readFile(materialPath), { code: 'ENOENT' });
+  await tick();
+  assert.deepEqual(submitted, [300]);
   await service.processDeliveries(context);
+  await service.ingest(context, original(300));
   await tick();
   await service.processDeliveries(context);
   await service.processDeliveries(context);
-  assert.deepEqual(counts, [128, 1]);
   assert.deepEqual(sent[0], sent[1]);
-  assert.equal(
-    new Set(sent.slice(1).flatMap((d) => d.batch.events.map((e) => e.event.request_id))).size,
-    129,
-  );
-
-  await enqueue(['界'.repeat(49000), '界'.repeat(49000), '界'.repeat(90000)]);
-  for (let i = 0; i < 3; i++) {
-    await tick();
-    await service.processDeliveries(context);
-  }
-  assert.deepEqual(counts.slice(2), [1, 1, 1]);
-  assert.equal(sent.length, 6);
-  for (const d of sent.slice(1)) {
-    assert.ok(
-      d.batch.events.length === 1 || Buffer.byteLength(JSON.stringify(d.batch)) <= 256 * 1024,
-    );
-  }
+  assert.deepEqual(submitted, [300, 1]);
+  assert.equal(sent.length, 3);
 });

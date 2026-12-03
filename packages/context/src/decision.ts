@@ -119,14 +119,7 @@ function eventMaterial({ event, ...received }: DecisionInput['events'][number], 
   ];
 }
 
-export async function compileEventDispatch(
-  input: DecisionInput,
-  dispositions: {
-    eventId: string;
-    targets: string[];
-    last_advancement?: DecisionInput['last_advancement'];
-  }[],
-) {
+export async function compileEventDispatch(input: DecisionInput, path: string, count: number) {
   const prompt = await createPromptService().render({
     id: 'decision.dispatch',
     version: '1.0.0',
@@ -135,10 +128,7 @@ export async function compileEventDispatch(
         section('user_profile', input.user_profile),
         section('subscriptions', input.subscriptions),
         section('routing_rules', input.routing_rules),
-        ...input.events.flatMap((event, index) => [
-          section(`events[${index}].routing`, dispositions[index]),
-          ...eventMaterial(event, index),
-        ]),
+        section('material_file', { path, events: count }),
       ].join('\n\n'),
     },
   });

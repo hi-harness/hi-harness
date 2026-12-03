@@ -5,7 +5,7 @@ import { createServer, type AddressInfo } from 'node:net';
 import { delimiter, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { eventDispatchTool, dataScopeKey, type DataScope } from '@hh/contracts';
+import { eventDispatchTools, dataScopeKey, type DataScope } from '@hh/contracts';
 import {
   openPrivateAppendFile,
   prepareAgentWorkspace,
@@ -213,7 +213,7 @@ export function createManagedHarnesses(
       await writeDirectorySnapshot(plugins, [['openclaw', plugin]]);
       const manifestFile = join(localPlugin, 'openclaw.plugin.json');
       const manifest = JSON.parse((await readLocalConfigText(manifestFile))!);
-      manifest.contracts.tools = [...tools, eventDispatchTool.name];
+      manifest.contracts.tools = [...tools, ...eventDispatchTools.map((tool) => tool.name)];
       await writeJson(manifestFile, manifest);
       await writeJson(configFile, {
         gateway: {

@@ -151,6 +151,7 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
       conversationId: string;
       model?: import('@hh/contracts').RuntimeModelSelection;
       attemptId: string;
+      readMaterial: import('@hh/contracts').EventMaterialReader;
       instruction: string;
       signal: AbortSignal;
       submit(value: import('@hh/contracts').EventDispatch): Promise<void>;

@@ -47,6 +47,12 @@ test('OpenClaw permits only the appended event dispatcher in the managed catalog
   const dispatch = { ...probe, name: 'events_submit_routes' };
   const plugin = (tools) => createOpenClawBridgePlugin({ connection: {}, tools, native });
   assert.doesNotThrow(() => plugin([probe, dispatch]));
+  const read = { ...probe, name: 'events_read_material' };
+  assert.doesNotThrow(() => plugin([probe, dispatch, read]));
+  assert.throws(
+    () => plugin([probe, dispatch, read, { ...probe, name: 'extra' }]),
+    /catalogs differ/,
+  );
   for (const tools of [
     [probe, { ...probe, name: 'unexpected' }],
     [dispatch],

@@ -5,8 +5,8 @@ import type { EventBatch, EventDelivery } from './api.js';
 import type { EventDependencies } from './ports.js';
 import { inboxKey, targetKey, type DeliveryEntry } from './records.js';
 
-export const MAX_EVENTS = 128;
-export const MAX_BYTES = 256 * 1024;
+const MAX_EVENTS = 128;
+const MAX_BYTES = 256 * 1024;
 
 /** One bounded target page per tick; a rotating cursor prevents a blocked target starving peers. */
 export async function flushInboxes(
@@ -73,8 +73,7 @@ export async function flushInboxes(
           (await tx.get<EventBatch>('event_batches', group.batchId))?.value.dispatch?.routes[
             group.index
           ];
-        // Dispatch bounds the whole claim using the largest possible target entry.
-        // Keep a committed summary and its exact set of originals together.
+        // A committed dispatch group carries one summary for exactly these originals.
         if (group) {
           if (!route || route.target !== candidate.target.id)
             throw new Error('dispatch_route_missing');
