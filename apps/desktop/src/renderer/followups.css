@@ -227,7 +227,9 @@
   color: #d4c5f4;
   box-shadow: none;
 }
-:root:is(.dark, [data-theme='dark']) .composer-inspiration > .inspiration-trigger:is(:hover, [aria-expanded='true']) {
+:root:is(.dark, [data-theme='dark'])
+  .composer-inspiration
+  > .inspiration-trigger:is(:hover, [aria-expanded='true']) {
   background: #423758;
 }
 .inspiration-trigger svg {

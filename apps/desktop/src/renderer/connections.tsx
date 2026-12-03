@@ -1002,9 +1002,15 @@ export function ConnectionsPanel({
                             {t('settings.windowsNotifications.sources')}
                           </button>
                           {device?.state === 'permission' ? (
-                            <FeedbackToast blocking>{t('settings.windowsNotifications.permission')}</FeedbackToast>
+                            <FeedbackToast blocking>
+                              {t('settings.windowsNotifications.permission')}
+                            </FeedbackToast>
                           ) : (
-                            <p role="status">{t('settings.windowsNotifications.selected', { count: device?.selectedApplications ?? 0 })}</p>
+                            <p role="status">
+                              {t('settings.windowsNotifications.selected', {
+                                count: device?.selectedApplications ?? 0,
+                              })}
+                            </p>
                           )}
                         </section>
                       )}

@@ -157,11 +157,15 @@ function CacheChart({ report }: { report: ModelUsageReport }) {
             key={s}
             isSelected={selected.includes(s)}
             onChange={(checked) =>
-              setSelected((previous) => checked ? [...previous, s] : previous.filter((v) => v !== s))
+              setSelected((previous) =>
+                checked ? [...previous, s] : previous.filter((v) => v !== s),
+              )
             }
           >
             <Checkbox.Content>
-              <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+              <Checkbox.Control>
+                <Checkbox.Indicator />
+              </Checkbox.Control>
               <i aria-hidden="true" style={{ background: colors[s] }} />
               {labels[s]}
             </Checkbox.Content>
@@ -206,7 +210,14 @@ function CacheChart({ report }: { report: ModelUsageReport }) {
               {points.map(
                 (p) =>
                   p && (
-                    <circle key={p.date} cx={p.x} cy={p.y} r="2.7" fill="var(--surface)" stroke={colors[s]}>
+                    <circle
+                      key={p.date}
+                      cx={p.x}
+                      cy={p.y}
+                      r="2.7"
+                      fill="var(--surface)"
+                      stroke={colors[s]}
+                    >
                       <title>
                         {p.date} · {labels[s]}: {percent(p.rate)}
                       </title>

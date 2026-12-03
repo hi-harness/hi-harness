@@ -141,7 +141,8 @@
 .budget-setting-row {
   padding-inline: 0;
   border-block-start: var(--hh-divider-width) solid transparent;
-  background: var(--settings-divider-pattern) top / 100% var(--hh-divider-width) no-repeat border-box;
+  background: var(--settings-divider-pattern) top / 100% var(--hh-divider-width) no-repeat
+    border-box;
 }
 .background-budget-card .budget-setting-row .settings-form-label {
   font-size: var(--hh-font-size-base);
@@ -380,12 +381,12 @@
   margin-top: 12px;
 }
 /* Match the five theme-relative shades in HeroUI Pro's chart examples. */
-@supports (color: oklch(from red calc(l - .24) c h)) {
+@supports (color: oklch(from red calc(l - 0.24) c h)) {
   .usage-chart {
-    --usage-chart-1: oklch(from var(--accent) calc(l - .24) c h);
-    --usage-chart-2: oklch(from var(--accent) calc(l - .12) c h);
-    --usage-chart-4: oklch(from var(--accent) calc(l + .12) c h);
-    --usage-chart-5: oklch(from var(--accent) calc(l + .24) c h);
+    --usage-chart-1: oklch(from var(--accent) calc(l - 0.24) c h);
+    --usage-chart-2: oklch(from var(--accent) calc(l - 0.12) c h);
+    --usage-chart-4: oklch(from var(--accent) calc(l + 0.12) c h);
+    --usage-chart-5: oklch(from var(--accent) calc(l + 0.24) c h);
   }
 }
 .usage-chart h3,

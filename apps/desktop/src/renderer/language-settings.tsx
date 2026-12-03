@@ -34,16 +34,12 @@ export function LanguageSettings({ login = false, disabled = false } = {}) {
         label={label}
         accessibleLabel={
           login
-            ? label +
-              ' · ' +
-              (options.find(({ value }) => value === preferred)?.label ?? preferred)
+            ? label + ' · ' + (options.find(({ value }) => value === preferred)?.label ?? preferred)
             : label
         }
         appearance="compact"
         triggerIcon={
-          <span aria-hidden="true">
-            {options.find((item) => item.value === preferred)?.prefix}
-          </span>
+          <span aria-hidden="true">{options.find((item) => item.value === preferred)?.prefix}</span>
         }
         value={preferred}
         options={options}

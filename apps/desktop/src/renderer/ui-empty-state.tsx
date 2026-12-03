@@ -21,9 +21,17 @@ export function UiEmptyState({
   ...props
 }: UiEmptyStateProps) {
   return (
-    <div {...props} className={['ui-empty-state', className].filter(Boolean).join(' ')} data-size={size}>
+    <div
+      {...props}
+      className={['ui-empty-state', className].filter(Boolean).join(' ')}
+      data-size={size}
+    >
       <div className="ui-empty-state__header">
-        {media && <div className="ui-empty-state__media" data-variant={mediaVariant}>{media}</div>}
+        {media && (
+          <div className="ui-empty-state__media" data-variant={mediaVariant}>
+            {media}
+          </div>
+        )}
         <h3 className="ui-empty-state__title">{title}</h3>
         {description && <p className="ui-empty-state__description">{description}</p>}
       </div>

@@ -335,7 +335,11 @@ export function ItemsPage({
                       <span className="item-card-description">
                         <span className="item-assignee" id={`item-assignee-${item.taskId}`}>
                           <Icon name="person" />
-                          {t(item.worker === 'agent' ? 'desktop.task.assistant' : 'desktop.task.mine')}
+                          {t(
+                            item.worker === 'agent'
+                              ? 'desktop.task.assistant'
+                              : 'desktop.task.mine',
+                          )}
                         </span>
                         {item.description.trim() && (
                           <>

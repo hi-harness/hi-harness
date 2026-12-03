@@ -1,13 +1,6 @@
 import { OverlayClosingContext } from './overlay-presence.js';
 import { t } from './locale.js';
-import {
-  createContext,
-  useContext,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { ComponentPropsWithRef, ReactNode } from 'react';
 import { iconDefinitions, type IconName } from './icons.js';
@@ -28,13 +21,19 @@ const controlIcons: Partial<Record<IconName, HeroUIControlIconName>> = {
   check: 'check',
 };
 
-export function Icon({ name, variant = 'outline' }: {
+export function Icon({
+  name,
+  variant = 'outline',
+}: {
   name: IconName;
   variant?: 'outline' | 'solid';
 }) {
   const instanceId = useId();
   const controlIcon = controlIcons[name];
-  const definition = variant === 'solid' ? navigationSolidIcons[name] ?? iconDefinitions[name] : iconDefinitions[name];
+  const definition =
+    variant === 'solid'
+      ? (navigationSolidIcons[name] ?? iconDefinitions[name])
+      : iconDefinitions[name];
   // 实心选中态、StopFill 和标点圆点直接按填充几何渲染。
   const outline = !controlIcon && variant === 'outline' && name !== 'stop' && name !== 'more';
   const ref = useIconViewport(outline ? definition.viewBox : undefined);
@@ -53,9 +52,7 @@ export function Icon({ name, variant = 'outline' }: {
       focusable="false"
       style={{ fill: 'none', stroke: 'none' }}
     >
-      {outline ? (
-        <FilledIconOutline id={instanceId}>{geometry}</FilledIconOutline>
-      ) : geometry}
+      {outline ? <FilledIconOutline id={instanceId}>{geometry}</FilledIconOutline> : geometry}
     </svg>
   );
 }
@@ -77,7 +74,9 @@ export function IconButton({
       type={type}
       className={className ? `icon-button ${className}` : 'icon-button'}
       aria-label={label}
-      aria-description={buttonProps['aria-description'] ?? (title === label ? undefined : title || undefined)}
+      aria-description={
+        buttonProps['aria-description'] ?? (title === label ? undefined : title || undefined)
+      }
       data-ui-tooltip={title}
     >
       <Icon name={icon} />

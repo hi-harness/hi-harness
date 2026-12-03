@@ -66,14 +66,16 @@
 
 /* 单行操作菜单共用 14px 图标，菜单项仍按原行高承接点击。 */
 :is(
-  .account-dropdown-options,
-  .sidechat-create-menu,
-  .session-pin-menu,
-  .goal-action-list,
-  .artifact-menu,
-  .message-context-menu,
-  .settings-hover-popover[role='menu']
-) > :is(button, a) > svg {
+    .account-dropdown-options,
+    .sidechat-create-menu,
+    .session-pin-menu,
+    .goal-action-list,
+    .artifact-menu,
+    .message-context-menu,
+    .settings-hover-popover[role='menu']
+  )
+  > :is(button, a)
+  > svg {
   flex: none;
   width: 14px;
   height: 14px;

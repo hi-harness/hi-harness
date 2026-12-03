@@ -46,7 +46,12 @@ export function IdeaChoice({
   const inspiration = placement === 'inspiration';
   const topic = idea.pluginId === 'hh-ideas' && isTopicIconKind(idea.id) ? idea.id : undefined;
   return (
-    <button type="button" className={inspiration ? 'idea-row' : 'idea-row tab-card'} aria-haspopup="dialog" onClick={onChoose}>
+    <button
+      type="button"
+      className={inspiration ? 'idea-row' : 'idea-row tab-card'}
+      aria-haspopup="dialog"
+      onClick={onChoose}
+    >
       {topic ? (
         <TopicIcon kind={topic} size={inspiration ? 'menu' : 'card'} />
       ) : (

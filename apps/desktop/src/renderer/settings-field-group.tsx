@@ -23,7 +23,9 @@ export function SettingsFieldGroup({
     <header className="settings-field-group-heading">
       <div className="settings-field-group-heading-copy">
         {headingInside ? (
-          <SettingsFormLabel as="h3" id={titleId}>{title}</SettingsFormLabel>
+          <SettingsFormLabel as="h3" id={titleId}>
+            {title}
+          </SettingsFormLabel>
         ) : (
           <h3 id={titleId}>{title}</h3>
         )}

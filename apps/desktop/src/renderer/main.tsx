@@ -2,7 +2,7 @@
 import './vendor/heroui-3.2.8.min.css';
 import { reportRendererError } from './monitoring.js';
 import { initializeDesktopColorMode, isWorkbenchPagePreview } from './desktop-color-mode.js';
-import { applyWorkbenchMode, readWorkbenchMode } from './style-workbench-mode.js';
+import { applyWorkbenchMode, readWorkbenchMode } from '../workbench/style-workbench-mode.js';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App.js';
@@ -45,7 +45,7 @@ if (!root) throw new Error('Desktop root element is missing');
 desktopLanguage();
 const desktopRoot = createRoot(root, { onUncaughtError: (error) => reportRendererError(error) });
 if (import.meta.env.DEV && location.hash === '#ui-workbench') {
-  void import('./style-workbench.js').then(({ StyleWorkbench }) => {
+  void import('../workbench/style-workbench.js').then(({ StyleWorkbench }) => {
     desktopRoot.render(
       <StrictMode>
         <StyleWorkbench />

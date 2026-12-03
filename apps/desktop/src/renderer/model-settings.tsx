@@ -304,7 +304,12 @@ export function ModelSettingsPanel({
       {content}
     </section>
   ) : (
-    <SettingsFieldGroup title={title} cardClassName="model-settings" headingInside actions={actions}>
+    <SettingsFieldGroup
+      title={title}
+      cardClassName="model-settings"
+      headingInside
+      actions={actions}
+    >
       {content}
     </SettingsFieldGroup>
   );

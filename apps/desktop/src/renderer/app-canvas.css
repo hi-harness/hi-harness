@@ -3,7 +3,10 @@
   --canvas-gutter: var(--hh-space-2);
   --sidebar-content-top: var(--hh-space-4);
   --assistant-panel-width: 320px;
-  --assistant-archive-panel-width: min(var(--assistant-panel-width), calc(100vw - var(--desktop-rail-width)));
+  --assistant-archive-panel-width: min(
+    var(--assistant-panel-width),
+    calc(100vw - var(--desktop-rail-width))
+  );
   background: var(--navigation);
 }
 .desktop-app > .rail,
@@ -15,7 +18,8 @@
   padding-top: 0;
 }
 /* 会话列表和目标侧栏共用导航分隔线，起点避开窗口按钮区。 */
-.desktop-app:has(> .session-column.is-open:not([hidden]), > .app-main > .goal-page:not([hidden])) > .rail::after {
+.desktop-app:has(> .session-column.is-open:not([hidden]), > .app-main > .goal-page:not([hidden]))
+  > .rail::after {
   content: '';
   position: absolute;
   top: var(--sidebar-content-top);

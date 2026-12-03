@@ -2,13 +2,25 @@ import type { HhTheme } from '@hh/design-tokens';
 
 // 将可编辑的兼容键同步到官方基础变量；场景专用的 bubble/user/request 等仍独立。
 const officialBindings = {
-  app: 'background', ink: 'foreground', faint: 'field-placeholder', line: 'border',
-  blue: 'accent', subtle: 'surface-secondary',
-  green: 'success', 'green-soft': 'success-soft', 'blue-soft': 'accent-soft',
-  'blue-hover': 'accent-hover', 'blue-line': 'separator', field: 'field-background', overlay: 'backdrop',
-  'hh-control-radius': 'field-radius', 'hh-control-shadow': 'field-shadow',
-  'hh-control-border-width': 'field-border-width', 'hh-disabled-opacity': 'disabled-opacity',
-  'hh-font-size-base': 'text-sm', 'hh-font-size-sm': 'text-xs',
+  app: 'background',
+  ink: 'foreground',
+  faint: 'field-placeholder',
+  line: 'border',
+  blue: 'accent',
+  subtle: 'surface-secondary',
+  green: 'success',
+  'green-soft': 'success-soft',
+  'blue-soft': 'accent-soft',
+  'blue-hover': 'accent-hover',
+  'blue-line': 'separator',
+  field: 'field-background',
+  overlay: 'backdrop',
+  'hh-control-radius': 'field-radius',
+  'hh-control-shadow': 'field-shadow',
+  'hh-control-border-width': 'field-border-width',
+  'hh-disabled-opacity': 'disabled-opacity',
+  'hh-font-size-base': 'text-sm',
+  'hh-font-size-sm': 'text-xs',
 } as const;
 
 export function themeProperty(name: string) {
@@ -24,8 +36,10 @@ export function applyDesktopTheme(theme: HhTheme, target: Document = document) {
   root.classList.toggle('light', !dark);
   // 历史版本的 overlay 是遮罩；HeroUI 的同名变量是浮层表面。
   root.style.removeProperty('--overlay');
-  for (const property of ['field-shadow', 'surface-shadow', 'overlay-shadow']) root.style.removeProperty(`--${property}`);
-  for (const property of Object.values(officialBindings)) root.style.removeProperty(`--${property}`);
+  for (const property of ['field-shadow', 'surface-shadow', 'overlay-shadow'])
+    root.style.removeProperty(`--${property}`);
+  for (const property of Object.values(officialBindings))
+    root.style.removeProperty(`--${property}`);
   for (const group of [theme.colors, theme.metrics]) {
     for (const [name, value] of Object.entries(group)) {
       const property = themeProperty(name);
@@ -39,7 +53,10 @@ export function applyDesktopTheme(theme: HhTheme, target: Document = document) {
     // 默认引用及高级表达式留在兼容层；只镜像编辑器产出的具体值，避免官方派生变量成环。
     if (value && !/\bvar\s*\(/i.test(value)) {
       // 官方字段将 shadow 与焦点环/自动填充层组合，不能把 none 放进 shadow 列表。
-      root.style.setProperty(`--${property}`, property === 'field-shadow' && value === 'none' ? '0 0 #0000' : value);
+      root.style.setProperty(
+        `--${property}`,
+        property === 'field-shadow' && value === 'none' ? '0 0 #0000' : value,
+      );
     }
   }
   // 深色模式切换产品底座与文字；反白 white 和状态语义色不随主体反转。
@@ -67,7 +84,10 @@ function syncWindowTheme(target: Document, dark: boolean) {
   const owner = target.defaultView;
   if (target !== document || !target.body || !owner || owner.top !== owner) return;
   try {
-    const value = owner.getComputedStyle(target.documentElement).getPropertyValue('--navigation').trim();
+    const value = owner
+      .getComputedStyle(target.documentElement)
+      .getPropertyValue('--navigation')
+      .trim();
     const background = resolvedColor(value);
     if (!/^#[\da-f]{6}$/i.test(background)) return;
     target.querySelector('meta[name="theme-color"]')?.setAttribute('content', background);
@@ -88,9 +108,13 @@ function syncWindowTheme(target: Document, dark: boolean) {
 export function resolvedMetric(value: string, unitless = false) {
   if (/^\d+(?:\.\d+)?(?:px)?$/.test(value)) return Number.parseFloat(value);
   const probe = document.createElement('span');
-  probe.style.cssText = 'position:fixed;visibility:hidden;pointer-events:none;inset:0 auto auto 0;padding:0;border:0';
+  probe.style.cssText =
+    'position:fixed;visibility:hidden;pointer-events:none;inset:0 auto auto 0;padding:0;border:0';
   if (unitless) probe.style.flexGrow = value;
-  else { probe.style.width = value; probe.style.display = 'block'; }
+  else {
+    probe.style.width = value;
+    probe.style.display = 'block';
+  }
   document.body.append(probe);
   const computed = getComputedStyle(probe);
   const number = Number.parseFloat(unitless ? computed.flexGrow : computed.width);
@@ -115,6 +139,11 @@ export function resolvedColor(value: string) {
   context.fillStyle = color;
   context.fillRect(0, 0, 1, 1);
   const rgba = context.getImageData(0, 0, 1, 1).data;
-  return '#' + Array.from(rgba).slice(0, rgba[3] === 255 ? 3 : 4)
-    .map((channel) => channel.toString(16).padStart(2, '0')).join('');
+  return (
+    '#' +
+    Array.from(rgba)
+      .slice(0, rgba[3] === 255 ? 3 : 4)
+      .map((channel) => channel.toString(16).padStart(2, '0'))
+      .join('')
+  );
 }

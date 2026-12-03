@@ -8,8 +8,13 @@
   line-height: 16px;
   white-space: nowrap;
 }
-.hh-tooltip[data-multiline='true'] { border-radius: 12px; }
-.hh-tooltip[data-wrap='true'] { white-space: pre-wrap; overflow-wrap: anywhere; }
+.hh-tooltip[data-multiline='true'] {
+  border-radius: 12px;
+}
+.hh-tooltip[data-wrap='true'] {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .hh-anchored-tooltip {
   z-index: 100;
   width: max-content;

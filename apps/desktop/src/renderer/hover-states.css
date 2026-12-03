@@ -1,8 +1,15 @@
 /* 交互底层只叠透明前景色；原填充、文字、焦点环和禁用状态各自保留。 */
-button:where(:not([data-slot^='toast-'])) { border-radius: var(--hh-button-radius); }
-summary { border-radius: var(--hh-control-radius); }
-:where(button, summary, .artifact-menu > a) { --hh-hover-base: transparent; }
-:is(.schedule-history, .settings-fold, .ui-disclosure, .cap-optional, .notification-info) > summary {
+button:where(:not([data-slot^='toast-'])) {
+  border-radius: var(--hh-button-radius);
+}
+summary {
+  border-radius: var(--hh-control-radius);
+}
+:where(button, summary, .artifact-menu > a) {
+  --hh-hover-base: transparent;
+}
+:is(.schedule-history, .settings-fold, .ui-disclosure, .cap-optional, .notification-info)
+  > summary {
   --hh-hover-overlay: transparent;
   cursor: var(--cursor-interactive);
 }
@@ -10,129 +17,327 @@ summary { border-radius: var(--hh-control-radius); }
 /* 未封装的普通按钮也有反馈，但不改它们自己的 background-color。 */
 @media (hover: hover) {
   /* 当前项使用自身的选中底色，键盘焦点和按压另行处理。 */
-  :where(:not(
-    [aria-current]:not([aria-current='false']), [aria-selected='true'], [aria-pressed='true'],
-    [data-selected='true'], button.selected, .nav-button.active, .runs-tabs button.active,
-    :is([role='radio'], [role='menuitemradio'], [role='checkbox'], [role='menuitemcheckbox'])[aria-checked='true']
-  )) {
-    &:is(button):where(:not(.persona, .composer, .wb-composer, .hh-ui-switch, .run-scrim, .session-resize-handle,
-      .artifact-image-open, .wb-cf-swatch, .wb-cf-state, .tab-card, .tab-card-hit)):not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):hover {
-      background-image: linear-gradient(var(--hh-hover-overlay, var(--hover)), var(--hh-hover-overlay, var(--hover)));
+  :where(
+    :not(
+      [aria-current]:not([aria-current='false']),
+      [aria-selected='true'],
+      [aria-pressed='true'],
+      [data-selected='true'],
+      button.selected,
+      .nav-button.active,
+      .runs-tabs button.active,
+      :is(
+        [role='radio'],
+        [role='menuitemradio'],
+        [role='checkbox'],
+        [role='menuitemcheckbox']
+      )[aria-checked='true']
+    )
+  ) {
+    &:is(button):where(
+        :not(
+          .persona,
+          .composer,
+          .wb-composer,
+          .hh-ui-switch,
+          .run-scrim,
+          .session-resize-handle,
+          .artifact-image-open,
+          .wb-cf-swatch,
+          .wb-cf-state,
+          .tab-card,
+          .tab-card-hit
+        )
+      ):not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):hover {
+      background-image: linear-gradient(
+        var(--hh-hover-overlay, var(--hover)),
+        var(--hh-hover-overlay, var(--hover))
+      );
     }
     &:is(summary):not(:where(.tab-card-hit)):hover {
-      background-image: linear-gradient(var(--hh-hover-overlay, var(--hover)), var(--hh-hover-overlay, var(--hover)));
+      background-image: linear-gradient(
+        var(--hh-hover-overlay, var(--hover)),
+        var(--hh-hover-overlay, var(--hover))
+      );
     }
   }
 }
-button:where(:not(.persona, .composer, .wb-composer, .hh-ui-switch, .run-scrim, .session-resize-handle, .artifact-image-open, .wb-cf-swatch, .wb-cf-state, .tab-card, .tab-card-hit)):not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):active {
-  background-image: linear-gradient(var(--hh-pressed-overlay, var(--hover-pressed)), var(--hh-pressed-overlay, var(--hover-pressed)));
+button:where(
+    :not(
+      .persona,
+      .composer,
+      .wb-composer,
+      .hh-ui-switch,
+      .run-scrim,
+      .session-resize-handle,
+      .artifact-image-open,
+      .wb-cf-swatch,
+      .wb-cf-state,
+      .tab-card,
+      .tab-card-hit
+    )
+  ):not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):active {
+  background-image: linear-gradient(
+    var(--hh-pressed-overlay, var(--hover-pressed)),
+    var(--hh-pressed-overlay, var(--hover-pressed))
+  );
 }
-summary:not(:where(.tab-card-hit)):active { background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed)); }
+summary:not(:where(.tab-card-hit)):active {
+  background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
+}
 
 /* 已有独立 hover 填充的控件：明确恢复自己的静态底色，再叠一层状态。 */
 :is(
-  .pill, .icon-button, .nav-button, .account-switch, .account-dropdown-options button,
-  .rail-update-button, .permission-trigger, .permission-list button, .composer .send,
-  .message-source, .message-markdown .markdown-file-link, .message-markdown .markdown-file-download,
-  .chat-drawer > button, .goal-session-rows > button,
+  .pill,
+  .icon-button,
+  .nav-button,
+  .account-switch,
+  .account-dropdown-options button,
+  .rail-update-button,
+  .permission-trigger,
+  .permission-list button,
+  .composer .send,
+  .message-source,
+  .message-markdown .markdown-file-link,
+  .message-markdown .markdown-file-download,
+  .chat-drawer > button,
+  .goal-session-rows > button,
   .sidechat-create-menu > button,
-  .runs-tabs button, .items-switch button, .auth-tabs button,
-  .model-picker-sources button, .model-picker-more, .model-picker-level, .model-picker-footer button,
-  .goal-more, .goal-action-list button, .progress-card,
-  .task-filter-options button, .settings-sidebar button, .settings-fold > summary,
-  .plugin-item-heading, .event-summary, .event-open,
-  .timeline-select, .run-item, .run-history-related > summary, .request-link, .request-copy,
-  .memory-card, .memory-category-filter button, .memory-entry,
-  .auth-method-switch, .channel-detail-footer button, .dingtalk-account button,
-  .channel-disconnect, .output-save, .session-pin-menu button, .embedding-download-row button,
+  .runs-tabs button,
+  .items-switch button,
+  .auth-tabs button,
+  .model-picker-sources button,
+  .model-picker-more,
+  .model-picker-level,
+  .model-picker-footer button,
+  .goal-more,
+  .goal-action-list button,
+  .progress-card,
+  .task-filter-options button,
+  .settings-sidebar button,
+  .settings-fold > summary,
+  .plugin-item-heading,
+  .event-summary,
+  .event-open,
+  .timeline-select,
+  .run-item,
+  .run-history-related > summary,
+  .request-link,
+  .request-copy,
+  .memory-card,
+  .memory-category-filter button,
+  .memory-entry,
+  .auth-method-switch,
+  .channel-detail-footer button,
+  .dingtalk-account button,
+  .channel-disconnect,
+  .output-save,
+  .session-pin-menu button,
+  .embedding-download-row button,
   .idea-list .idea-row:not(:where(.tab-card)),
-  .composer-inspiration > button.inspiration-trigger, .update-result,
-  .artifact-menu > :is(button, a), .artifact-menu-trigger,
-  .message-actions .quote-icon-button, .message-quote .quote-icon-button, .message-quote-expand,
-  .quote-selection-action, .draft-quote-jump, .chat-jump-bottom, .chat-turn-preview button,
-  .chat-run-hint, .chat-run-related, .event-reference,
-  .chat-reference-menu header > button, .chat-reference-options > [role='option'],
-  button.chat-reference-chip, .composer-reference button, .reference-library-tabs button,
-  .reference-library-footer .pill, .reference-library-more,
-  .pet-action-buttons button, .pet-icon-button, .pet-gallery-link, .pet-card-delete,
-  .pet-confirm-actions .pet-danger-button, .cr-button, .cr-link, .developer-tools button,
-  .archive-document-actions button, .archive-correction,
-  .user-question-heading .icon-button, .user-question-skip, .user-question-send,
-  .questionnaire-card button:not(.hh-date-input-trigger):not(.card-date-trigger), .card-date-actions button,
-  .wb-reset, .wb-save, .wb-navigation > button, .wb-icon-grid > button,
-  .wb-pages-tabs > button, .wb-pages-modes > button,
+  .composer-inspiration > button.inspiration-trigger,
+  .update-result,
+  .artifact-menu > :is(button, a),
+  .artifact-menu-trigger,
+  .message-actions .quote-icon-button,
+  .message-quote .quote-icon-button,
+  .message-quote-expand,
+  .quote-selection-action,
+  .draft-quote-jump,
+  .chat-jump-bottom,
+  .chat-turn-preview button,
+  .chat-run-hint,
+  .chat-run-related,
+  .event-reference,
+  .chat-reference-menu header > button,
+  .chat-reference-options > [role='option'],
+  button.chat-reference-chip,
+  .composer-reference button,
+  .reference-library-tabs button,
+  .reference-library-footer .pill,
+  .reference-library-more,
+  .pet-action-buttons button,
+  .pet-icon-button,
+  .pet-gallery-link,
+  .pet-card-delete,
+  .pet-confirm-actions .pet-danger-button,
+  .cr-button,
+  .cr-link,
+  .developer-tools button,
+  .archive-document-actions button,
+  .archive-correction,
+  .user-question-heading .icon-button,
+  .user-question-skip,
+  .user-question-send,
+  .questionnaire-card button:not(.hh-date-input-trigger):not(.card-date-trigger),
+  .card-date-actions button,
+  .wb-reset,
+  .wb-save,
+  .wb-navigation > button,
+  .wb-icon-grid > button,
+  .wb-pages-tabs > button,
+  .wb-pages-modes > button,
   .wb-pages :is(.wb-pages-reload, .wb-pages-placeholder button, .wb-pages-account button)
 ) {
   @media (hover: hover) {
-    &:not(:where(
-      [aria-current]:not([aria-current='false']), [aria-selected='true'], [aria-pressed='true'],
-      [data-selected='true'], button.selected, .nav-button.active, .runs-tabs button.active,
-      :is([role='radio'], [role='menuitemradio'], [role='checkbox'], [role='menuitemcheckbox'])[aria-checked='true']
-    )):not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):hover {
+    &:not(
+        :where(
+          [aria-current]:not([aria-current='false']),
+          [aria-selected='true'],
+          [aria-pressed='true'],
+          [data-selected='true'],
+          button.selected,
+          .nav-button.active,
+          .runs-tabs button.active,
+          :is(
+            [role='radio'],
+            [role='menuitemradio'],
+            [role='checkbox'],
+            [role='menuitemcheckbox']
+          )[aria-checked='true']
+        )
+      ):not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):hover {
       background-color: var(--hh-hover-base);
-      background-image: linear-gradient(var(--hh-hover-overlay, var(--hover)), var(--hh-hover-overlay, var(--hover)));
+      background-image: linear-gradient(
+        var(--hh-hover-overlay, var(--hover)),
+        var(--hh-hover-overlay, var(--hover))
+      );
     }
   }
   &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):active {
     background-color: var(--hh-hover-base);
-    background-image: linear-gradient(var(--hh-pressed-overlay, var(--hover-pressed)), var(--hh-pressed-overlay, var(--hover-pressed)));
+    background-image: linear-gradient(
+      var(--hh-pressed-overlay, var(--hover-pressed)),
+      var(--hh-pressed-overlay, var(--hover-pressed))
+    );
   }
 }
 
 :is(
   .pill,
-  .dingtalk-account button, .embedding-download-row button, .pet-action-buttons button,
-  .pet-gallery-link, .user-question-heading .icon-button, .questionnaire-card button,
-  .card-date-actions button, .chat-reference-menu header > button, button.chat-reference-chip,
-  .composer-reference button, .reference-library-tabs button, .wb-reset,
+  .dingtalk-account button,
+  .embedding-download-row button,
+  .pet-action-buttons button,
+  .pet-gallery-link,
+  .user-question-heading .icon-button,
+  .questionnaire-card button,
+  .card-date-actions button,
+  .chat-reference-menu header > button,
+  button.chat-reference-chip,
+  .composer-reference button,
+  .reference-library-tabs button,
+  .wb-reset,
   .wb-pages :is(.wb-pages-reload, .wb-pages-placeholder button, .wb-pages-account button)
-) { --hh-hover-base: var(--default); }
+) {
+  --hh-hover-base: var(--default);
+}
 :is(
-  .pill.primary, .rail .rail-update-button,
-  .composer .send, .channel-detail-footer button, .output-save, .user-question-send,
-  .questionnaire-card button[type='submit'], .wb-save
-) { --hh-hover-base: var(--accent); }
-:is(.composer .send.stop-execution, .questionnaire-card .card-rank-handle) { --hh-hover-base: transparent; }
+  .pill.primary,
+  .rail .rail-update-button,
+  .composer .send,
+  .channel-detail-footer button,
+  .output-save,
+  .user-question-send,
+  .questionnaire-card button[type='submit'],
+  .wb-save
+) {
+  --hh-hover-base: var(--accent);
+}
+:is(.composer .send.stop-execution, .questionnaire-card .card-rank-handle) {
+  --hh-hover-base: transparent;
+}
 .composer button.send:not(.stop-execution):not(:disabled) {
   --hh-hover-base: var(--hh-primary-background);
   --hh-hover-overlay: color-mix(in srgb, var(--hh-primary-foreground) 4%, transparent);
   --hh-pressed-overlay: color-mix(in srgb, var(--hh-primary-foreground) 8%, transparent);
 }
-:is(.nav-button.active, .settings-sidebar button[aria-current],
-  .task-filter-options button[aria-pressed='true'], .memory-category-filter button[data-selected='true']) { --hh-hover-base: var(--default); }
+:is(
+  .nav-button.active,
+  .settings-sidebar button[aria-current],
+  .task-filter-options button[aria-pressed='true'],
+  .memory-category-filter button[data-selected='true']
+) {
+  --hh-hover-base: var(--default);
+}
 /* 执行记录时间线：选中和 hover 共用一层4%反馈，不能叠 default 选中底。 */
 .run-timeline .timeline-select {
   --hh-hover-base: transparent;
   --hh-hover-overlay: var(--hover);
 }
-:is(.runs-tabs button.active, .items-switch button[aria-pressed='true'], .auth-tabs button[data-selected='true'],
-  .model-picker-sources button[aria-pressed='true']) { --hh-hover-base: var(--segment); }
-:is(.pet-action-buttons button[aria-pressed='true'], .reference-library-tabs button[aria-pressed='true'],
-  .card-date-actions button[aria-pressed='true'], .wb-navigation > button[aria-current],
-  .wb-icon-grid > button[aria-pressed='true'], .wb-pages-tabs > button[aria-selected='true'],
-  .wb-responsive-samples .pill[aria-pressed='true'], .run-item[aria-current='true']) { --hh-hover-base: var(--hover-pressed); }
-.chat-drawer > button.selected { --hh-hover-base: var(--hover); }
-.account-switch[aria-expanded='true'] { --hh-hover-base: var(--hover); }
-.chat-drawer > button.main-chat-card { --hh-hover-base: transparent; }
+:is(
+  .runs-tabs button.active,
+  .items-switch button[aria-pressed='true'],
+  .auth-tabs button[data-selected='true'],
+  .model-picker-sources button[aria-pressed='true']
+) {
+  --hh-hover-base: var(--segment);
+}
+:is(
+  .pet-action-buttons button[aria-pressed='true'],
+  .reference-library-tabs button[aria-pressed='true'],
+  .card-date-actions button[aria-pressed='true'],
+  .wb-navigation > button[aria-current],
+  .wb-icon-grid > button[aria-pressed='true'],
+  .wb-pages-tabs > button[aria-selected='true'],
+  .wb-responsive-samples .pill[aria-pressed='true'],
+  .run-item[aria-current='true']
+) {
+  --hh-hover-base: var(--hover-pressed);
+}
+.chat-drawer > button.selected {
+  --hh-hover-base: var(--hover);
+}
+.account-switch[aria-expanded='true'] {
+  --hh-hover-base: var(--hover);
+}
+.chat-drawer > button.main-chat-card {
+  --hh-hover-base: transparent;
+}
 .chat-drawer > button.main-chat-card.selected {
   --hh-hover-base: var(--main-chat-color);
   --hh-hover-overlay: color-mix(in srgb, var(--main-chat-ink) 4%, transparent);
   --hh-pressed-overlay: color-mix(in srgb, var(--main-chat-ink) 8%, transparent);
 }
-.memory-entry[aria-expanded='true'] { --hh-hover-base: var(--hover); }
-.desktop-update-actions .pill:not(.primary):not(:disabled) { --hh-hover-base: var(--blue-subtle); }
-.event-reference { --hh-hover-base: var(--request-surface); }
-.chat-jump-bottom { --hh-hover-base: var(--overlay); }
-.quote-selection-action { --hh-hover-base: var(--overlay); }
-.message-markdown .markdown-file-link { --hh-hover-base: color-mix(in srgb, var(--blue) 7%, transparent); }
-.progress-card.evidence { --hh-hover-base: var(--surface); }
-.wb-icon-grid > button { --hh-hover-base: var(--surface-secondary); }
-.wb-pages-modes > button[aria-pressed='true'] { --hh-hover-base: var(--surface); }
-.composer-inspiration > button.inspiration-trigger { --hh-hover-base: var(--surface); }
+.memory-entry[aria-expanded='true'] {
+  --hh-hover-base: var(--hover);
+}
+.desktop-update-actions .pill:not(.primary):not(:disabled) {
+  --hh-hover-base: var(--blue-subtle);
+}
+.event-reference {
+  --hh-hover-base: var(--request-surface);
+}
+.chat-jump-bottom {
+  --hh-hover-base: var(--overlay);
+}
+.quote-selection-action {
+  --hh-hover-base: var(--overlay);
+}
+.message-markdown .markdown-file-link {
+  --hh-hover-base: color-mix(in srgb, var(--blue) 7%, transparent);
+}
+.progress-card.evidence {
+  --hh-hover-base: var(--surface);
+}
+.wb-icon-grid > button {
+  --hh-hover-base: var(--surface-secondary);
+}
+.wb-pages-modes > button[aria-pressed='true'] {
+  --hh-hover-base: var(--surface);
+}
+.composer-inspiration > button.inspiration-trigger {
+  --hh-hover-base: var(--surface);
+}
 /* 保留这些业务卡原本的底色，交互层不再另选更深的一块色。 */
-.cr-button { --hh-hover-base: var(--default); }
-.cr-button.emph { --hh-hover-base: #25262b; }
-.pet-confirm-actions .pet-danger-button { --hh-hover-base: var(--danger); }
+.cr-button {
+  --hh-hover-base: var(--default);
+}
+.cr-button.emph {
+  --hh-hover-base: #25262b;
+}
+.pet-confirm-actions .pet-danger-button {
+  --hh-hover-base: var(--danger);
+}
 
 /* 真正的主行动统一黑底白字；选中项、危险动作和品牌素材保留各自语义。 */
 :is(
@@ -150,12 +355,23 @@ summary:not(:where(.tab-card-hit)):active { background-image: linear-gradient(va
   button.wb-save,
   button.hh-first-start,
   button.cr-button.emph
-):not(:where(
-  .danger, .button--danger, .button--danger-soft, .pet-danger-button,
-  .memory-dialog-danger, .channel-disconnect, .model-delete-dialog button,
-  [role='tab'], [role='option'], [role='switch'], [role='menuitemradio'],
-  [aria-pressed], [aria-selected]
-)) {
+):not(
+  :where(
+    .danger,
+    .button--danger,
+    .button--danger-soft,
+    .pet-danger-button,
+    .memory-dialog-danger,
+    .channel-disconnect,
+    .model-delete-dialog button,
+    [role='tab'],
+    [role='option'],
+    [role='switch'],
+    [role='menuitemradio'],
+    [aria-pressed],
+    [aria-selected]
+  )
+) {
   --hh-hover-base: var(--hh-primary-background);
   --hh-hover-overlay: color-mix(in srgb, var(--hh-primary-foreground) 4%, transparent);
   --hh-pressed-overlay: color-mix(in srgb, var(--hh-primary-foreground) 8%, transparent);
@@ -178,7 +394,9 @@ summary:not(:where(.tab-card-hit)):active { background-image: linear-gradient(va
   }
   &:focus-visible {
     outline: none;
-    box-shadow: inset 0 0 0 1px var(--hh-primary-border), var(--hh-focus-ring);
+    box-shadow:
+      inset 0 0 0 1px var(--hh-primary-border),
+      var(--hh-focus-ring);
   }
   &:is(:disabled, [aria-disabled='true'], [data-disabled='true']) {
     background-color: var(--default);
@@ -191,43 +409,121 @@ summary:not(:where(.tab-card-hit)):active { background-image: linear-gradient(va
 }
 
 /* 只修复原先随 hover 变色/变淡的文字，不覆盖 primary 的白字或状态语义色。 */
-.message-source:hover { color: var(--faint); }
-:is(.event-open .event-heading, .event-summary .event-heading,
-  .memory-card strong, .idea-row:not(:where(.tab-card)) strong):hover { color: var(--ink); }
+.message-source:hover {
+  color: var(--faint);
+}
+:is(
+  .event-open .event-heading,
+  .event-summary .event-heading,
+  .memory-card strong,
+  .idea-row:not(:where(.tab-card)) strong
+):hover {
+  color: var(--ink);
+}
 :is(.event-open, .event-summary):hover .event-heading,
-.memory-card:hover strong, .idea-row:not(:where(.tab-card)):hover strong { color: var(--ink); }
-.run-history-related > summary:hover { color: var(--muted); }
-.request-link:hover { color: var(--ink); }
-.event-reference:hover { color: var(--request-text); }
-.artifact-menu-trigger:hover:not(:disabled) { color: var(--muted); }
-.artifact-menu-trigger[aria-expanded='true']:hover:not(:disabled) { color: var(--ink); }
-:is(.chat-run-hint, .channel-disconnect, .archive-document-actions button, .archive-correction):hover { color: var(--muted); }
-.todo-group-label button:hover { color: var(--ink); }
-.auth-method-switch:hover { color: var(--auth-muted); }
-.draft-quote-jump:hover { color: inherit; }
-.pet-card-delete:hover:not(:disabled) { color: var(--default-foreground); }
-.composer .send.stop-execution:hover { color: var(--muted); }
-.composer-inspiration > button.inspiration-trigger:is(:hover, :active) { border-color: var(--border); color: var(--foreground); }
-:is(.cr-button, .cr-link):enabled:hover { filter: none; }
-:is(.runs-tabs button, .items-switch button, .auth-tabs button,
-  .model-picker-sources button):not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):hover { opacity: 1; }
+.memory-card:hover strong,
+.idea-row:not(:where(.tab-card)):hover strong {
+  color: var(--ink);
+}
+.run-history-related > summary:hover {
+  color: var(--muted);
+}
+.request-link:hover {
+  color: var(--ink);
+}
+.event-reference:hover {
+  color: var(--request-text);
+}
+.artifact-menu-trigger:hover:not(:disabled) {
+  color: var(--muted);
+}
+.artifact-menu-trigger[aria-expanded='true']:hover:not(:disabled) {
+  color: var(--ink);
+}
+:is(
+  .chat-run-hint,
+  .channel-disconnect,
+  .archive-document-actions button,
+  .archive-correction
+):hover {
+  color: var(--muted);
+}
+.todo-group-label button:hover {
+  color: var(--ink);
+}
+.auth-method-switch:hover {
+  color: var(--auth-muted);
+}
+.draft-quote-jump:hover {
+  color: inherit;
+}
+.pet-card-delete:hover:not(:disabled) {
+  color: var(--default-foreground);
+}
+.composer .send.stop-execution:hover {
+  color: var(--muted);
+}
+.composer-inspiration > button.inspiration-trigger:is(:hover, :active) {
+  border-color: var(--border);
+  color: var(--foreground);
+}
+:is(.cr-button, .cr-link):enabled:hover {
+  filter: none;
+}
+:is(.runs-tabs button, .items-switch button, .auth-tabs button, .model-picker-sources button):not(
+    :disabled
+  ):not([aria-disabled='true']):not([data-disabled='true']):hover {
+  opacity: 1;
+}
 .wb-pages-tabs > button:not([aria-selected='true']):hover,
-.wb-pages-modes > button:not([aria-pressed='true']):hover { color: var(--muted); }
+.wb-pages-modes > button:not([aria-pressed='true']):hover {
+  color: var(--muted);
+}
 
 /* 原来没有圆角的平面操作/行补齐；已有卡片、圆头像、按钮各自的圆角不动。 */
-:is(.settings-list-entry, .settings-fold > summary, .plugin-item-heading, .event-summary,
-  .event-open, .memory-card, .run-item, .run-history-related > summary, .memory-entry,
-  .chat-run-hint, .chat-run-related, .runtime-trace-table tr) { border-radius: var(--hh-control-radius); }
-:is(.model-picker-row, .reference-library-row, .ui-select-option,
-  .chat-reference-options > [role='option']) { border-radius: var(--hh-menu-item-radius); }
+:is(
+  .settings-list-entry,
+  .settings-fold > summary,
+  .plugin-item-heading,
+  .event-summary,
+  .event-open,
+  .memory-card,
+  .run-item,
+  .run-history-related > summary,
+  .memory-entry,
+  .chat-run-hint,
+  .chat-run-related,
+  .runtime-trace-table tr
+) {
+  border-radius: var(--hh-control-radius);
+}
+:is(
+  .model-picker-row,
+  .reference-library-row,
+  .ui-select-option,
+  .chat-reference-options > [role='option']
+) {
+  border-radius: var(--hh-menu-item-radius);
+}
 
 /* 复合列表由外层承担一层反馈；内部按钮只保留点击、焦点与原来的文字。 */
-:is(.sidechat-row, .settings-list-entry, .model-picker-row, .artifact-card,
-  .reference-library-row, .user-question-option, .card-choices label, .memory-library-item,
-  .archive-row, .runtime-trace-table tr) {
+:is(
+  .sidechat-row,
+  .settings-list-entry,
+  .model-picker-row,
+  .artifact-card,
+  .reference-library-row,
+  .user-question-option,
+  .card-choices label,
+  .memory-library-item,
+  .archive-row,
+  .runtime-trace-table tr
+) {
   --hh-row-base: transparent;
   @media (hover: hover) {
-    &:not(:where([data-selected='true'], :has(> [aria-current='page']), :has(input:checked))):not([aria-disabled='true']):not([data-disabled='true']):not(:has(input:disabled)):hover {
+    &:not(:where([data-selected='true'], :has(> [aria-current='page']), :has(input:checked))):not(
+        [aria-disabled='true']
+      ):not([data-disabled='true']):not(:has(input:disabled)):hover {
       background-color: var(--hh-row-base);
       background-image: linear-gradient(var(--hover), var(--hover));
     }
@@ -237,28 +533,74 @@ summary:not(:where(.tab-card-hit)):active { background-image: linear-gradient(va
     background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
   }
 }
-.sidechat-row:is(:has(> [aria-current='page']), [data-drop-active]) { --hh-row-base: var(--selected); }
-.artifact-card { --hh-row-base: var(--surface); }
-.memory-library-item { --hh-row-base: var(--surface); }
-.artifact-card:has(.artifact-menu-trigger[aria-expanded='true']) { --hh-row-base: var(--surface-secondary); }
-.reference-library-row[data-selected] { --hh-row-base: var(--default); }
-.card-choices label { --hh-row-base: var(--default); }
-:is(.user-question-option, .card-choices label):has(input:checked) { --hh-row-base: var(--hover-pressed); }
-:is(.sidechat-row > button, .settings-list-entry > .settings-list-row,
-  .settings-list-entry > .channel-connect:not(:where(.settings-dialog *)),
-  .model-picker-row > button, .artifact-card > button):not(:disabled):not([disabled]):not([aria-disabled='true']):not([data-disabled='true']):is(:hover, :active) {
+.sidechat-row:is(:has(> [aria-current='page']), [data-drop-active]) {
+  --hh-row-base: var(--selected);
+}
+.artifact-card {
+  --hh-row-base: var(--surface);
+}
+.memory-library-item {
+  --hh-row-base: var(--surface);
+}
+.artifact-card:has(.artifact-menu-trigger[aria-expanded='true']) {
+  --hh-row-base: var(--surface-secondary);
+}
+.reference-library-row[data-selected] {
+  --hh-row-base: var(--default);
+}
+.card-choices label {
+  --hh-row-base: var(--default);
+}
+:is(.user-question-option, .card-choices label):has(input:checked) {
+  --hh-row-base: var(--hover-pressed);
+}
+:is(
+    .sidechat-row > button,
+    .settings-list-entry > .settings-list-row,
+    .settings-list-entry > .channel-connect:not(:where(.settings-dialog *)),
+    .model-picker-row > button,
+    .artifact-card > button
+  ):not(:disabled):not([disabled]):not([aria-disabled='true']):not([data-disabled='true']):is(
+    :hover,
+    :active
+  ) {
   background-color: transparent;
   background-image: none;
 }
 
 /* Input / Select / Search / Date：字段只在自身的白色/暗色字段底上叠色。 */
 :is(
-  input:where(:not([type]), [type='text'], [type='search'], [type='password'], [type='email'], [type='url'], [type='tel'], [type='number']),
-  textarea, select, .ui-select, .hh-date-input, button.card-date-trigger, .questionnaire-card button.card-date-trigger
-):not(:where(.composer, .wb-composer, .hh-date-input-value, [data-hh-date-proxy], .flatpickr-calendar input,
-  .flatpickr-calendar select, :is(.composer, .wb-composer) textarea,
-  .search-field__input, .input-group__input, .date-input-group__input,
-  :is(.composer, .wb-composer) :is(.composer-settings, .wb-composer-footer) .ui-select)) {
+  input:where(
+    :not([type]),
+    [type='text'],
+    [type='search'],
+    [type='password'],
+    [type='email'],
+    [type='url'],
+    [type='tel'],
+    [type='number']
+  ),
+  textarea,
+  select,
+  .ui-select,
+  .hh-date-input,
+  button.card-date-trigger,
+  .questionnaire-card button.card-date-trigger
+):not(
+  :where(
+    .composer,
+    .wb-composer,
+    .hh-date-input-value,
+    [data-hh-date-proxy],
+    .flatpickr-calendar input,
+    .flatpickr-calendar select,
+    :is(.composer, .wb-composer) textarea,
+    .search-field__input,
+    .input-group__input,
+    .date-input-group__input,
+    :is(.composer, .wb-composer) :is(.composer-settings, .wb-composer-footer) .ui-select
+  )
+) {
   --hh-field-hover-base: var(--field-background);
   --hh-field-hover-border: var(--field-border);
 
@@ -268,35 +610,53 @@ summary:not(:where(.tab-card-hit)):active { background-image: linear-gradient(va
   }
 
   @media (hover: hover) {
-    &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):not(:has(input:disabled)):hover {
+    &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):not(
+        :has(input:disabled)
+      ):hover {
       background-color: var(--hh-field-hover-base);
       background-image: linear-gradient(var(--hover), var(--hover));
       border-color: var(--hh-field-hover-border);
     }
   }
-  &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):not(:has(input:disabled)):active {
+  &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):not(
+      :has(input:disabled)
+    ):active {
     background-color: var(--hh-field-hover-base);
     background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
     border-color: var(--hh-field-hover-border);
   }
 }
 /* AI 输入框外壳是独立例外：悬浮、按压及聚焦均不叠底色，内部工具按钮保持反馈。 */
-:is(.composer, .wb-composer):is(:hover, :active, :focus-within) { background-image: none; }
+:is(.composer, .wb-composer):is(:hover, :active, :focus-within) {
+  background-image: none;
+}
 /* 打开的 Select 也保留字段本色；键盘焦点环仍由原规则提供。 */
-.ui-select[data-field-variant='secondary'][data-state='open']:not(:disabled):not(:hover):not(:active) {
+.ui-select[data-field-variant='secondary'][data-state='open']:not(:disabled):not(:hover):not(
+    :active
+  ) {
   background: var(--field-focus);
 }
-:is(.composer, .wb-composer) :is(.composer-settings, .wb-composer-footer) .ui-select:not(:disabled):not([aria-disabled='true']):is(:hover, :active, [data-state='open']) {
+:is(.composer, .wb-composer)
+  :is(.composer-settings, .wb-composer-footer)
+  .ui-select:not(:disabled):not([aria-disabled='true']):is(:hover, :active, [data-state='open']) {
   background-color: transparent;
 }
-:is(.hh-date-input > .hh-date-input-value, .hh-date-input > .hh-date-input-trigger,
-  :is(.composer, .wb-composer) textarea):not(:disabled):not([disabled]):not([aria-disabled='true']):not([data-disabled='true']):is(:hover, :active) {
+:is(
+    .hh-date-input > .hh-date-input-value,
+    .hh-date-input > .hh-date-input-trigger,
+    :is(.composer, .wb-composer) textarea
+  ):not(:disabled):not([disabled]):not([aria-disabled='true']):not([data-disabled='true']):is(
+    :hover,
+    :active
+  ) {
   background-color: transparent;
   background-image: none;
 }
 
 /* Radix 键盘高亮仍可见，使用同一透明层，不把整行改为实体灰。 */
-.ui-select-option:not([data-disabled]) { --hh-option-base: transparent; }
+.ui-select-option:not([data-disabled]) {
+  --hh-option-base: transparent;
+}
 .ui-select-option:not([data-disabled], [data-state='checked']):is(:hover, [data-highlighted]) {
   background-color: var(--hh-option-base);
   background-image: linear-gradient(var(--hover), var(--hover));
@@ -311,9 +671,13 @@ summary:not(:where(.tab-card-hit)):active { background-image: linear-gradient(va
 }
 
 /* 原生 checkbox/radio 按压时沿用选中底色。 */
-input:is([type='checkbox'], [type='radio']):not([role='switch']):not(.visually-hidden):not(.usage-toggles input) {
+input:is([type='checkbox'], [type='radio']):not([role='switch']):not(.visually-hidden):not(
+    .usage-toggles input
+  ) {
   --hh-check-base: var(--field-background);
-  &:is(:checked, :indeterminate) { --hh-check-base: var(--hh-primary-background); }
+  &:is(:checked, :indeterminate) {
+    --hh-check-base: var(--hh-primary-background);
+  }
   @media (hover: hover) {
     &:hover:not(:disabled, :checked, :indeterminate) {
       background-color: var(--hh-check-base);
@@ -334,28 +698,61 @@ input:is([type='checkbox'], [type='radio']):not([role='switch']):not(.visually-h
 }
 .hh-ui-switch.switch:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']) {
   @media (hover: hover) {
-    &:hover .switch__control { background-image: linear-gradient(var(--hover), var(--hover)); }
+    &:hover .switch__control {
+      background-image: linear-gradient(var(--hover), var(--hover));
+    }
   }
-  &:active .switch__control { background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed)); }
+  &:active .switch__control {
+    background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
+  }
 }
 
 /* 日历保留 today、selected、range 的业务底层，悬浮层只覆盖当前日期圆角格。 */
-:is(.card-date-editor .flatpickr-calendar, .flatpickr-calendar.hh-date-calendar, .flatpickr-calendar.hh-time-calendar) {
-  :is(.flatpickr-months .flatpickr-prev-month, .flatpickr-months .flatpickr-next-month,
-    .flatpickr-current-month span.cur-month, .flatpickr-current-month .flatpickr-monthDropdown-months,
-    .numInputWrapper > .arrowUp, .numInputWrapper > .arrowDown) {
+:is(
+  .card-date-editor .flatpickr-calendar,
+  .flatpickr-calendar.hh-date-calendar,
+  .flatpickr-calendar.hh-time-calendar
+) {
+  :is(
+    .flatpickr-months .flatpickr-prev-month,
+    .flatpickr-months .flatpickr-next-month,
+    .flatpickr-current-month span.cur-month,
+    .flatpickr-current-month .flatpickr-monthDropdown-months,
+    .numInputWrapper > .arrowUp,
+    .numInputWrapper > .arrowDown
+  ) {
     @media (hover: hover) {
-      &:not(:disabled):not(.flatpickr-disabled):hover { background-color: transparent; background-image: linear-gradient(var(--hover), var(--hover)); }
+      &:not(:disabled):not(.flatpickr-disabled):hover {
+        background-color: transparent;
+        background-image: linear-gradient(var(--hover), var(--hover));
+      }
     }
-    &:not(:disabled):not(.flatpickr-disabled):active { background-color: transparent; background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed)); }
+    &:not(:disabled):not(.flatpickr-disabled):active {
+      background-color: transparent;
+      background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
+    }
   }
   .flatpickr-day {
     --hh-day-base: transparent;
-    &.today { --hh-day-base: var(--hover); }
-    &:is(.selected, .startRange, .endRange) { --hh-day-base: var(--ink-selected); }
-    &:is(.prevMonthDay, .nextMonthDay).selected { --hh-day-base: var(--default); }
+    &.today {
+      --hh-day-base: var(--hover);
+    }
+    &:is(.selected, .startRange, .endRange) {
+      --hh-day-base: var(--ink-selected);
+    }
+    &:is(.prevMonthDay, .nextMonthDay).selected {
+      --hh-day-base: var(--default);
+    }
     @media (hover: hover) {
-      &:not(.flatpickr-disabled, .notAllowed, [aria-disabled='true'], .selected, .startRange, .endRange, .inRange):hover {
+      &:not(
+          .flatpickr-disabled,
+          .notAllowed,
+          [aria-disabled='true'],
+          .selected,
+          .startRange,
+          .endRange,
+          .inRange
+        ):hover {
         background-color: var(--hh-day-base);
         background-image: linear-gradient(var(--hover), var(--hover));
       }
@@ -369,17 +766,38 @@ input:is([type='checkbox'], [type='radio']):not([role='switch']):not(.visually-h
   &.rangeMode .flatpickr-day {
     --hh-range-band: transparent;
     --hh-day-base: transparent;
-    &.today { --hh-day-base: var(--hover); }
-    &:is(.selected, .startRange, .endRange, .inRange):not(.prevMonthDay, .nextMonthDay) { --hh-range-band: var(--hover-pressed); }
-    &:is(.startRange, .endRange):not(.prevMonthDay, .nextMonthDay) { --hh-day-base: var(--ink-selected); }
-    &:is(.prevMonthDay, .nextMonthDay).selected { --hh-day-base: transparent; }
-    &:is(.prevMonthDay, .nextMonthDay).inRange:not(.startRange, .endRange) { --hh-range-band: color-mix(in oklab, var(--default) 20%, transparent); }
-    &:not(.flatpickr-disabled):not(.notAllowed):not([aria-disabled='true']):is(:active, :hover:not(:where(.selected, .startRange, .endRange, .inRange))) {
+    &.today {
+      --hh-day-base: var(--hover);
+    }
+    &:is(.selected, .startRange, .endRange, .inRange):not(.prevMonthDay, .nextMonthDay) {
+      --hh-range-band: var(--hover-pressed);
+    }
+    &:is(.startRange, .endRange):not(.prevMonthDay, .nextMonthDay) {
+      --hh-day-base: var(--ink-selected);
+    }
+    &:is(.prevMonthDay, .nextMonthDay).selected {
+      --hh-day-base: transparent;
+    }
+    &:is(.prevMonthDay, .nextMonthDay).inRange:not(.startRange, .endRange) {
+      --hh-range-band: color-mix(in oklab, var(--default) 20%, transparent);
+    }
+    &:not(.flatpickr-disabled):not(.notAllowed):not([aria-disabled='true']):is(
+        :active,
+        :hover:not(:where(.selected, .startRange, .endRange, .inRange))
+      ) {
       background-color: var(--hh-range-band);
       background-image: none;
     }
     @media (hover: hover) {
-      &:not(.flatpickr-disabled, .notAllowed, [aria-disabled='true'], .selected, .startRange, .endRange, .inRange):hover::before {
+      &:not(
+          .flatpickr-disabled,
+          .notAllowed,
+          [aria-disabled='true'],
+          .selected,
+          .startRange,
+          .endRange,
+          .inRange
+        ):hover::before {
         background-color: var(--hh-day-base);
         background-image: linear-gradient(var(--hover), var(--hover));
       }
@@ -391,12 +809,22 @@ input:is([type='checkbox'], [type='radio']):not([role='switch']):not(.visually-h
   }
   .flatpickr-time {
     --hh-time-hover-base: var(--field-background);
-    &:focus-within { --hh-time-hover-base: var(--field-focus); }
-    @media (hover: hover) {
-      &:hover { background-color: var(--hh-time-hover-base); background-image: linear-gradient(var(--hover), var(--hover)); }
+    &:focus-within {
+      --hh-time-hover-base: var(--field-focus);
     }
-    &:active { background-color: var(--hh-time-hover-base); background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed)); }
-    :is(input, .flatpickr-am-pm):is(:hover, :active):not(:focus) { background-image: none; }
+    @media (hover: hover) {
+      &:hover {
+        background-color: var(--hh-time-hover-base);
+        background-image: linear-gradient(var(--hover), var(--hover));
+      }
+    }
+    &:active {
+      background-color: var(--hh-time-hover-base);
+      background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
+    }
+    :is(input, .flatpickr-am-pm):is(:hover, :active):not(:focus) {
+      background-image: none;
+    }
   }
 }
 
@@ -416,18 +844,34 @@ input:is([type='checkbox'], [type='radio']):not([role='switch']):not(.visually-h
       opacity: 1;
     }
     &:focus-visible {
-      box-shadow: inset 0 0 0 1px var(--hh-primary-border), var(--hh-focus-ring);
+      box-shadow:
+        inset 0 0 0 1px var(--hh-primary-border),
+        var(--hh-focus-ring);
     }
   }
   .button {
     --button-bg-hover: var(--button-bg);
     --button-bg-pressed: var(--button-bg);
     @media (hover: hover) {
-      &:not(:disabled, [aria-disabled='true'], [aria-pressed='true'], [aria-selected='true'], [data-selected='true']):is(:hover, [data-hovered='true']) {
-        background-image: linear-gradient(var(--hh-hover-overlay, var(--hover)), var(--hh-hover-overlay, var(--hover)));
+      &:not(
+          :disabled,
+          [aria-disabled='true'],
+          [aria-pressed='true'],
+          [aria-selected='true'],
+          [data-selected='true']
+        ):is(:hover, [data-hovered='true']) {
+        background-image: linear-gradient(
+          var(--hh-hover-overlay, var(--hover)),
+          var(--hh-hover-overlay, var(--hover))
+        );
       }
     }
-    &:not(:disabled):not([aria-disabled='true']):is(:active, [data-pressed='true']) { background-image: linear-gradient(var(--hh-pressed-overlay, var(--hover-pressed)), var(--hh-pressed-overlay, var(--hover-pressed))); }
+    &:not(:disabled):not([aria-disabled='true']):is(:active, [data-pressed='true']) {
+      background-image: linear-gradient(
+        var(--hh-pressed-overlay, var(--hover-pressed)),
+        var(--hh-pressed-overlay, var(--hover-pressed))
+      );
+    }
   }
   :is(.input, .textarea, .search-field__group, .input-group, .select__trigger, .date-input-group) {
     --input-bg-hover: var(--field-background);
@@ -435,13 +879,17 @@ input:is([type='checkbox'], [type='radio']):not([role='switch']):not(.visually-h
     --input-group-bg-hover: var(--field-background);
     --search-field-group-bg-hover: var(--field-background);
     @media (hover: hover) {
-      &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):not(:has(input:disabled)):is(:hover, [data-hovered='true']) {
+      &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):not(
+          :has(input:disabled)
+        ):is(:hover, [data-hovered='true']) {
         background-color: var(--field-background);
         background-image: linear-gradient(var(--hover), var(--hover));
         border-color: var(--field-border);
       }
     }
-    &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):not(:has(input:disabled)):is(:active, [data-pressed='true']) {
+    &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):not(
+        :has(input:disabled)
+      ):is(:active, [data-pressed='true']) {
       background-color: var(--field-background);
       background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
     }
@@ -451,26 +899,51 @@ input:is([type='checkbox'], [type='radio']):not([role='switch']):not(.visually-h
     --switch-control-bg-pressed: var(--switch-control-bg);
     --switch-control-bg-checked-hover: var(--switch-control-bg-checked);
     @media (hover: hover) {
-      &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):is(:hover, [data-hovered='true']) .switch__control { background-image: linear-gradient(var(--hover), var(--hover)); }
+      &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):is(
+          :hover,
+          [data-hovered='true']
+        )
+        .switch__control {
+        background-image: linear-gradient(var(--hover), var(--hover));
+      }
     }
-    &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):is(:active, [data-pressed='true']) .switch__control { background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed)); }
+    &:not(:disabled):not([aria-disabled='true']):not([data-disabled='true']):is(
+        :active,
+        [data-pressed='true']
+      )
+      .switch__control {
+      background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
+    }
   }
-  .search-field__clear-button:is(:hover, :active) { background-color: transparent; background-image: none; }
+  .search-field__clear-button:is(:hover, :active) {
+    background-color: transparent;
+    background-image: none;
+  }
   .checkbox:not([data-disabled='true']) {
     @media (hover: hover) {
       &:is([aria-checked='true'], [data-selected='true'], [data-indeterminate='true']) {
         --accent-hover: var(--accent);
         --field-border-hover: transparent;
       }
-      &:not([aria-checked='true'], [data-selected='true'], [data-indeterminate='true']):is(:hover, [data-hovered='true']) .checkbox__control {
+      &:not([aria-checked='true'], [data-selected='true'], [data-indeterminate='true']):is(
+          :hover,
+          [data-hovered='true']
+        )
+        .checkbox__control {
         background-image: linear-gradient(var(--hover), var(--hover));
       }
-      &:not([aria-checked='true'], [data-selected='true'], [data-indeterminate='true']):is(:hover, [data-hovered='true']) .checkbox__control::before {
+      &:not([aria-checked='true'], [data-selected='true'], [data-indeterminate='true']):is(
+          :hover,
+          [data-hovered='true']
+        )
+        .checkbox__control::before {
         background-color: var(--accent);
         background-image: linear-gradient(var(--hover), var(--hover));
       }
     }
-    &:is(:active, [data-pressed='true']) .checkbox__control { background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed)); }
+    &:is(:active, [data-pressed='true']) .checkbox__control {
+      background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
+    }
     &:is(:active, [data-pressed='true']) .checkbox__control::before {
       background-color: var(--accent);
       background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
@@ -478,11 +951,21 @@ input:is([type='checkbox'], [type='radio']):not([role='switch']):not(.visually-h
   }
   :is(.list-box-item, .menu-item):not([data-disabled='true']) {
     @media (hover: hover) {
-      &:is(:hover, [data-hovered='true'], [data-focused='true']) { background-color: transparent; background-image: linear-gradient(var(--hover), var(--hover)); }
-      &:is([aria-checked='true'], [aria-selected='true'], [data-selected='true']):is(:hover, [data-hovered='true'], [data-focused='true']) {
+      &:is(:hover, [data-hovered='true'], [data-focused='true']) {
+        background-color: transparent;
+        background-image: linear-gradient(var(--hover), var(--hover));
+      }
+      &:is([aria-checked='true'], [aria-selected='true'], [data-selected='true']):is(
+          :hover,
+          [data-hovered='true'],
+          [data-focused='true']
+        ) {
         background-image: none;
       }
     }
-    &:is(:active, [data-pressed='true']) { background-color: transparent; background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed)); }
+    &:is(:active, [data-pressed='true']) {
+      background-color: transparent;
+      background-image: linear-gradient(var(--hover-pressed), var(--hover-pressed));
+    }
   }
 }

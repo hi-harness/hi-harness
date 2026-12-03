@@ -1,4 +1,11 @@
-import { useEffect, useEffectEvent, useId, useRef, useState, type InputHTMLAttributes } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type InputHTMLAttributes,
+} from 'react';
 import flatpickr from 'flatpickr';
 import type { Instance } from 'flatpickr/dist/types/instance.js';
 import { Mandarin } from 'flatpickr/dist/l10n/zh.js';
@@ -7,7 +14,10 @@ import { desktopLanguage, t } from './locale.js';
 
 type Mode = 'date' | 'time';
 
-export type DateInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'type' | 'value' | 'onChange'> & {
+export type DateInputProps = Omit<
+  InputHTMLAttributes<HTMLInputElement>,
+  'type' | 'value' | 'onChange'
+> & {
   value: string;
   onValueChange(value: string): void;
 };
@@ -31,20 +41,17 @@ function parseValue(value: string, mode: Mode): Date | undefined {
     return date;
 }
 
-function validationMessage(value: string, mode: Mode, min: string, max: string, language: string) {
+function validationMessage(value: string, mode: Mode, min: string, max: string) {
   if (!value) return '';
   if (!parseValue(value, mode))
-    return language === 'zh-CN'
-      ? mode === 'date' ? '请输入有效日期（YYYY-MM-DD）。' : '请输入有效时间（HH:mm）。'
-      : mode === 'date' ? 'Enter a valid date (YYYY-MM-DD).' : 'Enter a valid time (HH:mm).';
+    return t(mode === 'date' ? 'desktop.dateInput.invalidDate' : 'desktop.dateInput.invalidTime');
   const lower = parseValue(min, mode) ? min : '';
   const upper = parseValue(max, mode) ? max : '';
-  const outside = mode === 'time' && lower && upper && lower > upper
-    ? value > upper && value < lower
-    : (lower && value < lower) || (upper && value > upper);
-  return outside
-    ? language === 'zh-CN' ? '请选择允许范围内的日期或时间。' : 'Choose a date or time within the allowed range.'
-    : '';
+  const outside =
+    mode === 'time' && lower && upper && lower > upper
+      ? value > upper && value < lower
+      : (lower && value < lower) || (upper && value > upper);
+  return outside ? t('desktop.dateInput.outsideRange') : '';
 }
 
 function positionCalendar(picker: Instance, input: HTMLInputElement) {
@@ -58,13 +65,18 @@ function positionCalendar(picker: Instance, input: HTMLInputElement) {
   calendar.style.maxHeight = `${Math.max(0, edgeBottom - edgeTop)}px`;
   const width = calendar.offsetWidth;
   const height = calendar.offsetHeight;
-  const preferredTop = edgeBottom - bounds.bottom < height + 6 && bounds.top - edgeTop > height + 6
-    ? bounds.top - height - 6
-    : bounds.bottom + 6;
+  const preferredTop =
+    edgeBottom - bounds.bottom < height + 6 && bounds.top - edgeTop > height + 6
+      ? bounds.top - height - 6
+      : bounds.bottom + 6;
   const top = Math.max(edgeTop, Math.min(preferredTop, edgeBottom - height));
   const left = Math.max(edgeLeft, Math.min(bounds.left, edgeRight - width));
   const parent = calendar.offsetParent;
-  if (parent instanceof HTMLElement && parent !== document.body && parent !== document.documentElement) {
+  if (
+    parent instanceof HTMLElement &&
+    parent !== document.body &&
+    parent !== document.documentElement
+  ) {
     const origin = parent.getBoundingClientRect();
     calendar.style.top = `${top - origin.top + parent.scrollTop - parent.clientTop}px`;
     calendar.style.left = `${left - origin.left + parent.scrollLeft - parent.clientLeft}px`;
@@ -100,15 +112,15 @@ function PickerInput({
   const language = desktopLanguage();
   const minimum = min === undefined ? '' : String(min);
   const maximum = max === undefined ? '' : String(max);
-  const message = validationMessage(draft, mode, minimum, maximum, language);
-  const pickerLabel = language === 'zh-CN'
-    ? mode === 'date' ? '选择日期' : '选择时间'
-    : mode === 'date' ? 'Choose date' : 'Choose time';
+  const message = validationMessage(draft, mode, minimum, maximum);
+  const pickerLabel = t(
+    mode === 'date' ? 'desktop.dateInput.chooseDate' : 'desktop.dateInput.chooseTime',
+  );
   const initialValue = useEffectEvent(() => value);
   const receiveValue = useEffectEvent((next: string) => {
     if (disabled || readOnly) return;
     setDraft(next);
-    input.current?.setCustomValidity(validationMessage(next, mode, minimum, maximum, language));
+    input.current?.setCustomValidity(validationMessage(next, mode, minimum, maximum));
     if (next !== value) onValueChange(next);
   });
 
@@ -132,15 +144,16 @@ function PickerInput({
       positionElement: visible,
       position: (self) => positionCalendar(self, visible),
       ignoredFocusElements: wrapper.current ? [wrapper.current] : [],
-      locale: language === 'zh-CN'
-        ? {
-            ...Mandarin,
-            yearAriaLabel: t('desktop.cards.year'),
-            monthAriaLabel: t('desktop.cards.month'),
-            hourAriaLabel: t('desktop.cards.hour'),
-            minuteAriaLabel: t('desktop.cards.minute'),
-          }
-        : 'en',
+      locale:
+        language === 'zh-CN'
+          ? {
+              ...Mandarin,
+              yearAriaLabel: t('desktop.cards.year'),
+              monthAriaLabel: t('desktop.cards.month'),
+              hourAriaLabel: t('desktop.cards.hour'),
+              minuteAriaLabel: t('desktop.cards.minute'),
+            }
+          : 'en',
       onChange: (_dates, next, self) => {
         // Flatpickr 的时分 blur 会创建默认值；只聚焦或关闭空字段不算编辑。
         if (mode === 'time' && !timeEdited.current && !initialValue()) {
@@ -156,7 +169,8 @@ function PickerInput({
       onClose: (_dates, _next, self) => {
         setOpen(false);
         if (mode === 'time' && !timeEdited.current && !initialValue()) self.clear(false);
-        if (self.calendarContainer.contains(document.activeElement)) visible.focus({ preventScroll: true });
+        if (self.calendarContainer.contains(document.activeElement))
+          visible.focus({ preventScroll: true });
       },
     });
     instance.calendarContainer.classList.add('hh-date-calendar');
@@ -166,17 +180,29 @@ function PickerInput({
     instance.calendarContainer.setAttribute('aria-label', pickerLabel);
     picker.current = instance;
     const markTimeEdit = (event: Event) => {
-      if (mode === 'time' && event.target instanceof Node && instance.timeContainer?.contains(event.target))
+      if (
+        mode === 'time' &&
+        event.target instanceof Node &&
+        instance.timeContainer?.contains(event.target)
+      )
         timeEdited.current = true;
     };
     const handleCalendarKey = (event: KeyboardEvent) => {
       const inTime = event.target instanceof Node && instance.timeContainer?.contains(event.target);
       if (inTime && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) markTimeEdit(event);
       if (event.key !== 'Tab') return;
-      const timeFields = [instance.hourElement, instance.minuteElement, instance.secondElement, instance.amPM]
-        .filter((element): element is HTMLInputElement | HTMLSpanElement => Boolean(element));
-      const timeBoundary = inTime && event.target === timeFields[event.shiftKey ? 0 : timeFields.length - 1];
-      const dayBoundary = event.shiftKey && event.target instanceof Node && instance.daysContainer?.contains(event.target);
+      const timeFields = [
+        instance.hourElement,
+        instance.minuteElement,
+        instance.secondElement,
+        instance.amPM,
+      ].filter((element): element is HTMLInputElement | HTMLSpanElement => Boolean(element));
+      const timeBoundary =
+        inTime && event.target === timeFields[event.shiftKey ? 0 : timeFields.length - 1];
+      const dayBoundary =
+        event.shiftKey &&
+        event.target instanceof Node &&
+        instance.daysContainer?.contains(event.target);
       if (!timeBoundary && !dayBoundary) return;
       // 实例原本会返回 self._input；代理不可聚焦，改为返回实际可见的字段。
       event.preventDefault();
@@ -262,7 +288,7 @@ function PickerInput({
         aria-invalid={props['aria-invalid'] ?? (message ? true : undefined)}
         onChange={(event) => {
           const next = event.currentTarget.value;
-          const error = validationMessage(next, mode, minimum, maximum, language);
+          const error = validationMessage(next, mode, minimum, maximum);
           setDraft(next);
           event.currentTarget.setCustomValidity(error);
           if (!error) {
@@ -283,9 +309,13 @@ function PickerInput({
             event.preventDefault();
             showPicker();
             const instance = picker.current;
-            (instance?.selectedDateElem ?? instance?.todayDateElem ?? instance?.calendarContainer.querySelector<HTMLElement>(
-              mode === 'time' ? '.flatpickr-hour' : '.flatpickr-day:not(.flatpickr-disabled)',
-            ))?.focus();
+            (
+              instance?.selectedDateElem ??
+              instance?.todayDateElem ??
+              instance?.calendarContainer.querySelector<HTMLElement>(
+                mode === 'time' ? '.flatpickr-hour' : '.flatpickr-day:not(.flatpickr-disabled)',
+              )
+            )?.focus();
           } else if (event.key === 'Escape' && open) {
             event.preventDefault();
             event.stopPropagation();
@@ -311,7 +341,14 @@ function PickerInput({
         <Icon name={mode === 'date' ? 'calendar' : 'clock'} />
       </button>
       {/* Flatpickr 只操作代理字段，避免其宽松解析覆盖手输草稿；代理不参与表单提交。 */}
-      <input ref={proxy} data-hh-date-proxy="" hidden tabIndex={-1} aria-hidden="true" style={{ display: 'none' }} />
+      <input
+        ref={proxy}
+        data-hh-date-proxy=""
+        hidden
+        tabIndex={-1}
+        aria-hidden="true"
+        style={{ display: 'none' }}
+      />
     </span>
   );
 }

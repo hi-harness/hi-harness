@@ -17,7 +17,10 @@ svg.hh-control-icon {
 }
 
 svg.hh-control-icon[data-control-icon='check'] > polyline {
-  stroke-width: max(var(--hh-icon-min-stroke-units), calc(1px * var(--hh-control-check-stroke, var(--hh-icon-stroke, 2))));
+  stroke-width: max(
+    var(--hh-icon-min-stroke-units),
+    calc(1px * var(--hh-control-check-stroke, var(--hh-icon-stroke, 2)))
+  );
 }
 
 svg.hh-control-icon[data-control-icon='minus'] > line {

@@ -150,7 +150,11 @@
   content: '';
   position: absolute;
   inset: 65% calc(var(--spacing) * 3) calc(var(--spacing) * 3);
-  background: repeating-linear-gradient(to bottom, color-mix(in srgb, currentColor 12%, transparent) 0 1px, transparent 1px calc(var(--spacing) * 3));
+  background: repeating-linear-gradient(
+    to bottom,
+    color-mix(in srgb, currentColor 12%, transparent) 0 1px,
+    transparent 1px calc(var(--spacing) * 3)
+  );
   pointer-events: none;
 }
 .wb-assistant-ground-stage.is-dark {

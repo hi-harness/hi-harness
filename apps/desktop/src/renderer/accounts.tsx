@@ -735,7 +735,13 @@ export function AccountPanel({
   );
 }
 
-export function AccountMenu({ account, onConfigure }: { account: AccountView; onConfigure(): void }) {
+export function AccountMenu({
+  account,
+  onConfigure,
+}: {
+  account: AccountView;
+  onConfigure(): void;
+}) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');

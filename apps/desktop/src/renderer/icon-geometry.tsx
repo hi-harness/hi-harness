@@ -4,11 +4,19 @@ import './icons.css';
 
 export function renderIconNodes(nodes: readonly IconNode[], instanceId: string): ReactNode[] {
   return nodes.map((node, index) => {
-    const attributes = Object.fromEntries(Object.entries(node.attributes).map(([key, value]) => [
-      key,
-      key === 'id' ? `${instanceId}-${value}` : value.replace(/url\(#([^)]*)\)/g, `url(#${instanceId}-$1)`),
-    ]));
-    return createElement(node.tag, { ...attributes, key: index }, node.children && renderIconNodes(node.children, instanceId));
+    const attributes = Object.fromEntries(
+      Object.entries(node.attributes).map(([key, value]) => [
+        key,
+        key === 'id'
+          ? `${instanceId}-${value}`
+          : value.replace(/url\(#([^)]*)\)/g, `url(#${instanceId}-$1)`),
+      ]),
+    );
+    return createElement(
+      node.tag,
+      { ...attributes, key: index },
+      node.children && renderIconNodes(node.children, instanceId),
+    );
   });
 }
 
@@ -25,7 +33,10 @@ export function useIconViewport(viewBox: string | undefined) {
         if (contentRect.width <= 0 || contentRect.height <= 0) continue;
         const icon = target as SVGSVGElement;
         const box = icon.viewBox.baseVal;
-        const unitsPerPixel = Math.max(box.width / contentRect.width, box.height / contentRect.height);
+        const unitsPerPixel = Math.max(
+          box.width / contentRect.width,
+          box.height / contentRect.height,
+        );
         icon.style.setProperty('--hh-icon-units-per-pixel', String(unitsPerPixel));
       }
     });
@@ -37,13 +48,7 @@ export function useIconViewport(viewBox: string | undefined) {
 }
 
 /** 原图用填充轮廓画线。正值沿边外扩，负值用亮度遮罩沿边扣除。 */
-export function FilledIconOutline({
-  id,
-  children,
-}: {
-  id: string;
-  children: ReactNode;
-}) {
+export function FilledIconOutline({ id, children }: { id: string; children: ReactNode }) {
   const geometryId = `${id}-geometry`;
   const maskId = `${id}-outline-mask`;
 

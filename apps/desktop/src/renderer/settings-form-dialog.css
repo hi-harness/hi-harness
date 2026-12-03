@@ -61,8 +61,15 @@ dialog.settings-form-dialog {
 .settings-form-body
   :is(
     input:not(
-      [type='checkbox'], [type='radio'], [type='hidden'], [hidden],
-      .input, .search-field__input, .input-group__input, .hh-date-input-value, [data-hh-date-proxy]
+      [type='checkbox'],
+      [type='radio'],
+      [type='hidden'],
+      [hidden],
+      .input,
+      .search-field__input,
+      .input-group__input,
+      .hh-date-input-value,
+      [data-hh-date-proxy]
     ),
     textarea:not(.textarea),
     select,
@@ -82,8 +89,15 @@ dialog.settings-form-dialog {
 .settings-form-body
   :is(
     input:not(
-      [type='checkbox'], [type='radio'], [type='hidden'], [hidden],
-      .input, .search-field__input, .input-group__input, .hh-date-input-value, [data-hh-date-proxy]
+      [type='checkbox'],
+      [type='radio'],
+      [type='hidden'],
+      [hidden],
+      .input,
+      .search-field__input,
+      .input-group__input,
+      .hh-date-input-value,
+      [data-hh-date-proxy]
     ),
     textarea:not(.textarea),
     select,
@@ -94,7 +108,12 @@ dialog.settings-form-dialog {
 }
 .settings-form-body
   :is(
-    button:not(.ui-select-field-trigger, .checkbox__content, .search-field__clear-button, .select__trigger),
+    button:not(
+      .ui-select-field-trigger,
+      .checkbox__content,
+      .search-field__clear-button,
+      .select__trigger
+    ),
     input[type='checkbox'],
     input[type='radio']
   ):focus-visible {

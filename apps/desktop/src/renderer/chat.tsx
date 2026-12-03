@@ -577,7 +577,9 @@ export function RunModal({
         <RunStatusChip tone={st.tone} label={st.text} />
         <div className="run-modal-actions">
           <small>{duration(run.startedAt, run.endedAt)}</small>
-          {!settings && <IconButton label={t('desktop.chat.close')} icon="close" onClick={onClose} />}
+          {!settings && (
+            <IconButton label={t('desktop.chat.close')} icon="close" onClick={onClose} />
+          )}
         </div>
       </header>
       {run.tokenUsage && (
@@ -2957,7 +2959,8 @@ export function ChatView({
           ))}
         {chatError && (
           <FeedbackToast
-            tone="danger" blocking={!error && Boolean(runtimeError)}
+            tone="danger"
+            blocking={!error && Boolean(runtimeError)}
             action={
               !chat
                 ? {

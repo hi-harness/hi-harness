@@ -8,8 +8,11 @@ const colorModeKey = 'hh.desktop.color-mode';
 const colorModeChange = 'hh-desktop-color-mode-change';
 
 export function isWorkbenchPagePreview() {
-  return import.meta.env.DEV && window.top !== window &&
-    new URLSearchParams(window.location.search).get('ui-workbench-preview') === '1';
+  return (
+    import.meta.env.DEV &&
+    window.top !== window &&
+    new URLSearchParams(window.location.search).get('ui-workbench-preview') === '1'
+  );
 }
 
 export function readAppliedDesktopColorMode(target: Document = document): DesktopColorMode {
@@ -56,7 +59,9 @@ export function setDesktopColorMode(mode: DesktopColorMode) {
   }
   try {
     window.localStorage.setItem(colorModeKey, mode);
-  } catch { /* 存储不可用时，本次打开仍可切换。 */ }
+  } catch {
+    /* 存储不可用时，本次打开仍可切换。 */
+  }
   applyDesktopColorMode(mode);
 }
 
