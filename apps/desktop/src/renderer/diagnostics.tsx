@@ -130,10 +130,15 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           method: 'exportDiagnostics',
           identity: desktopIdentity(),
           ...input,
-        })) as { cancelled: boolean; filename?: string; warnings?: string[] };
+        })) as {
+          cancelled: boolean;
+          filename?: string;
+          warnings?: string[];
+          warningCodes?: string[];
+        };
         if (!result.cancelled) {
           setSaved(result.filename ?? 'HH-diagnostics.zip');
-          setWarnings(result.warnings ?? []);
+          setWarnings(diagnosticWarnings(result));
         }
       } else if (installedWindows()) {
         const response = await windowsRequest(
@@ -145,10 +150,11 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           cancelled: boolean;
           filename?: string;
           warnings?: string[];
+          warningCodes?: string[];
         };
         if (!saved.cancelled) {
           setSaved(saved.filename ?? 'HH-diagnostics.zip');
-          setWarnings(saved.warnings ?? []);
+          setWarnings(diagnosticWarnings(saved));
         }
       } else {
         const result = await client.exportDiagnostics(input);
@@ -162,7 +168,7 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
         link.remove();
         setTimeout(() => URL.revokeObjectURL(url), 60_000);
         setSaved(result.filename);
-        setWarnings(result.warnings);
+        setWarnings(diagnosticWarnings(result));
       }
     } catch (failure) {
       const code = failure instanceof Error ? failure.message : String(failure);
@@ -320,7 +326,10 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
             {saved}
           </p>
         )}
-        {(upload?.warnings.length ? upload.warnings : warnings).map((warning) => (
+        {(upload?.warnings.length || upload?.warningCodes?.length
+          ? diagnosticWarnings(upload)
+          : warnings
+        ).map((warning) => (
           <p role="status" key={warning}>
             {warning}
           </p>
@@ -328,6 +337,22 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
       </form>
     </Drawer>
   );
+}
+
+function diagnosticWarnings(result: { warnings?: string[]; warningCodes?: string[] }) {
+  if (!result.warningCodes) {
+    return result.warnings?.length ? [t('settings.diagnostics.warningLegacy')] : [];
+  }
+  return result.warningCodes.map((code) => {
+    switch (code) {
+      case 'runtime_logs_unavailable':
+        return t('settings.diagnostics.warningLogsUnavailable');
+      case 'runtime_logs_missing_timestamps':
+        return t('settings.diagnostics.warningLogsMissingTimestamps');
+      default:
+        return t('settings.diagnostics.warningLegacy');
+    }
+  });
 }
 
 function diagnosticError(code: string) {

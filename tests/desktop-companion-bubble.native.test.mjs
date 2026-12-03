@@ -21,12 +21,16 @@ test(
     const { WebSocketServer } = require('ws');
     const requests = [];
     let phase = 0;
+    const locale = process.env.HH_NATIVE_COMPANION_LOCALE === 'en' ? 'en' : 'zh-CN';
     const item = (key, action = false, conversationId = 'first-chat') => ({
       key,
       kind: action ? 'approval' : 'result',
       conversationId,
       title: 'fixture',
-      summary: 'fixture',
+      summary: '外部原文 / R&D',
+      ...(key === 'approval'
+        ? { presentation: { source: 'side', conversationTitle: '团队 <Ops>', variant: 'approval' } }
+        : {}),
       createdAt: '2026-11-04T10:00:00Z',
       requiresAction: action,
       systemNotification: key !== 'history',
@@ -195,9 +199,13 @@ test(
       { signal: t.signal },
     );
     await exec('codesign', ['--force', '--sign', '-', app]);
-    const result = await exec(binary, ['http://127.0.0.1:' + server.address().port, directory], {
-      signal: t.signal,
-    });
+    const result = await exec(
+      binary,
+      ['http://127.0.0.1:' + server.address().port, directory, locale],
+      {
+        signal: t.signal,
+      },
+    );
     assert.match(result.stdout, /native companion transport passed/);
     assert.equal(
       requests.filter((r) => r.path === '/v1/outputs/quick-output/claim' && r.agent === 'second')

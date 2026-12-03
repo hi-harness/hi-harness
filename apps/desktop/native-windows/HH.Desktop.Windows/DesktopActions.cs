@@ -94,7 +94,8 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
         }
         finally { if (created) File.Delete(temp); }
         return JsonSerializer.Serialize(new { cancelled = false, filename = Path.GetFileName(save.FileName),
-            warnings = archive.TryGetProperty("warnings", out var warnings) ? warnings.Deserialize<string[]>() : null });
+            warnings = archive.TryGetProperty("warnings", out var warnings) ? warnings.Deserialize<string[]>() : null,
+            warningCodes = archive.TryGetProperty("warningCodes", out var codes) ? codes.Deserialize<string[]>() : null });
     }
 
     public void OnNavigation()

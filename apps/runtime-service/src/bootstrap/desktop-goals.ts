@@ -119,7 +119,7 @@ export function createDesktopGoals(
       const warnings = await changeWarnings(hooks.onGoalChanged, context, input.goalId);
       void workspace.refresh(context.scope, input.goalId);
       const output = { ...result.goal, ...(warnings.length ? { warnings } : {}) };
-      const notificationWarnings = await notifyGoalEdit(
+      const notification = await notifyGoalEdit(
         conversations,
         context,
         result.before,
@@ -127,7 +127,7 @@ export function createDesktopGoals(
         { ...input, patch } as JsonValue,
         output as unknown as JsonValue,
       );
-      return ok({ ...output, notificationWarnings });
+      return ok({ ...output, ...notification });
     }),
     async editTask(
       action: 'create' | 'update' | 'delete',
@@ -149,7 +149,7 @@ export function createDesktopGoals(
           : output;
         if (!goal) return ok(receipt);
         void workspace.refresh(context.scope, goal.goalId);
-        const notificationWarnings = await notifyGoalEdit(
+        const notification = await notifyGoalEdit(
           conversations,
           context,
           goal,
@@ -159,7 +159,7 @@ export function createDesktopGoals(
           before,
           dependents,
         );
-        return ok({ ...receipt, notificationWarnings });
+        return ok({ ...receipt, ...notification });
       }
       if (action === 'delete')
         return checked(goalToolInputs.tasks_delete, async (data) => {

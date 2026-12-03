@@ -156,7 +156,7 @@ private final class CompanionSpeechPanel: NSPanel {
         let menu = NSMenu()
         menu.addItem(withTitle: DesktopLanguage.text("打开 hi harness", "Open hi harness"), action: #selector(openHH), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: DesktopLanguage.text("打开伙伴面板", "Open companion panel"), action: #selector(togglePanel), keyEquivalent: "")
+        menu.addItem(withTitle: DesktopLanguage.openPetMessages, action: #selector(togglePanel), keyEquivalent: "")
         menu.addItem(withTitle: DesktopLanguage.text("管理宠物…", "Manage pets…"), action: #selector(managePets), keyEquivalent: "")
         menu.addItem(withTitle: petVisibilityMenuTitle, action: #selector(togglePetVisibility), keyEquivalent: "")
         menu.addItem(.separator())
@@ -434,7 +434,7 @@ private final class CompanionSpeechPanel: NSPanel {
         if candidates.count > 1 {
             return (item.requiresAction ? DesktopLanguage.text("有 \(candidates.count) 件事需要你处理", "\(candidates.count) items need your attention") : DesktopLanguage.text("有 \(candidates.count) 项回复已准备好", "\(candidates.count) replies are ready"), DesktopLanguage.text("打开 hi harness 查看全部事项。", "Open hi harness to view all tasks."))
         }
-        if showNotificationPreviews { return (item.title, String(item.summary.prefix(160))) }
+        if showNotificationPreviews { return (item.displayTitle, String(item.displaySummary.prefix(160))) }
         let titles = ["approval": DesktopLanguage.text("有一项请求等待你确认", "A request needs your confirmation"), "unknown": DesktopLanguage.text("有一项执行结果需要核对", "A run result needs review"), "failed": DesktopLanguage.text("有一项请求未能完成", "A request did not complete"), "result": DesktopLanguage.text("你等待的回复已准备好", "The reply you’re waiting for is ready")]
         return (titles[item.kind]!, DesktopLanguage.text("打开 hi harness 查看详情。", "Open hi harness for details."))
     }
@@ -548,7 +548,7 @@ private final class CompanionSpeechPanel: NSPanel {
             await reportOutputs(sent, state: "accepted", generation: current)
         } catch {
             await reportOutputs(sent, state: "unknown_outcome", generation: current)
-            if generation == current { notificationError = DesktopLanguage.text("无法确认系统通知已送达，事项仍保留在伙伴面板。", "Delivery is unconfirmed. The task remains in the companion panel.") } }
+            if generation == current { notificationError = DesktopLanguage.text("无法确认系统通知已送达，事项仍保留在伙伴面板。", "Delivery is unconfirmed. The task remains in Pet messages.") } }
     }
     func mute() {
         mutedUntil = isMuted ? nil : Date().addingTimeInterval(3600)
@@ -630,7 +630,7 @@ private final class CompanionSpeechPanel: NSPanel {
         if panel?.isVisible == true { dismissPanel(); return }
         if panel == nil {
             let panel = CompanionPanel(contentRect: NSRect(x: 0, y: 0, width: 352, height: 380), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            panel.title = DesktopLanguage.text("hi harness 桌面伙伴", "hi harness companion")
+            panel.title = DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages")
             panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
             panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.hidesOnDeactivate = false; panel.isMovableByWindowBackground = true

@@ -1,5 +1,11 @@
 import Foundation
 
+struct CompanionPresentation: Codable, Equatable {
+    let source: String
+    let conversationTitle: String?
+    let variant: String
+}
+
 struct CompanionItem: Codable, Identifiable, Equatable {
     let key: String
     let kind: String
@@ -17,6 +23,35 @@ struct CompanionItem: Codable, Identifiable, Equatable {
     var conversationPurpose: String? = nil
     var outputRequestId: String? = nil
     var outputChannels: [String]? = nil
+    var presentation: CompanionPresentation? = nil
+    var displaySource: String {
+        guard let presentation else { return sourceLabel ?? (goalId == nil ? DesktopLanguage.text("主聊", "Main Chat") : "Goal") }
+        let name = presentation.conversationTitle ?? ""
+        switch presentation.source {
+        case "main": return DesktopLanguage.text("主聊", "Main Chat")
+        case "side": return name.isEmpty ? DesktopLanguage.text("旁聊", "Side chat") : DesktopLanguage.text("旁聊：\(name)", "Side chat: \(name)")
+        case "goal": return name.isEmpty ? DesktopLanguage.text("目标", "Goal") : DesktopLanguage.text("目标：\(name)", "Goal: \(name)")
+        default: return sourceLabel ?? ""
+        }
+    }
+    var displayTitle: String {
+        switch presentation?.variant {
+        case "approval": return DesktopLanguage.text("需要你确认", "Approval required")
+        case "failed": return DesktopLanguage.text("这次处理没有完成", "Run failed")
+        case "reply": return DesktopLanguage.text("回复已准备好", "Reply ready")
+        case "result": return DesktopLanguage.text("结果已准备好", "Result ready")
+        case "goal-update": return DesktopLanguage.text("目标有新进展", "Goal updated")
+        case "message": return DesktopLanguage.text("有新消息", "New message")
+        default: return title
+        }
+    }
+    var displaySummary: String {
+        switch presentation?.variant {
+        case "approval": return DesktopLanguage.text("查看审批请求，然后决定是否允许。", "Review the request and decide whether to approve it.")
+        case "failed": return DesktopLanguage.text("打开会话查看失败原因。", "Open the conversation for details.")
+        default: return summary
+        }
+    }
     var id: String { key }
     var systemKey: String { "system:" + key }
     var canDismiss: Bool { kind == "failed" || kind == "unknown" }
@@ -67,7 +102,7 @@ struct CompanionSpeech: Equatable {
     func body(previews: Bool) -> String? {
         if items.count > 1 { return nil }
         let item = items[0]
-        if previews { return String(item.summary.prefix(120)) }
+        if previews { return String(item.displaySummary.prefix(120)) }
         switch item.kind {
         case "approval": return DesktopLanguage.text("请求正在等你确认。你来决定，我再接着做。", "This request needs your approval. I’ll continue once you decide.")
         case "unknown": return DesktopLanguage.text("结果还没有确认，核对前我不会重复执行。", "The outcome is unconfirmed. I’ll wait for verification before trying again.")

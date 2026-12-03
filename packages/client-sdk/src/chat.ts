@@ -42,7 +42,10 @@ import type {
 } from '@hh/contracts';
 import type { SyncConnection, SyncOptions } from './sync.js';
 import { watchChat, type ChatWatchOptions, type ChatSubscription } from './chat-sync.js';
-export type GoalEditResult<T> = T & { notificationWarnings?: string[] };
+export type GoalEditResult<T> = T & {
+  notificationWarnings?: string[];
+  notificationUnconfirmed?: ('main' | 'goal')[];
+};
 /** 任务的编辑入参：时间字段用宿主可展开的 date/time/timezone，而不是已入库的绝对时刻。 */
 export type TaskPatchInput = Omit<TaskPatch, 'checkAt' | 'dueAt'> & {
   checkAt?: TaskTimeInput | null;
