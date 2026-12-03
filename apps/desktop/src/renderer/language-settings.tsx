@@ -1,6 +1,8 @@
+import { FeedbackToast } from './result-toast.js';
 import { transitionLanguage } from './setup-transition.js';
 import { useState } from 'react';
 import { useDesktopLanguage, isDesktopLanguage, saveDesktopLanguage, t } from './locale.js';
+import { SettingsFormRow } from './settings-form-row.js';
 import { UiSelect } from './ui-select.js';
 
 const options = [
@@ -26,35 +28,42 @@ export function LanguageSettings({ login = false, disabled = false } = {}) {
     }
   }
 
-  return (
-    <section
-      className={'language-settings' + (login ? ' login-language-settings' : '')}
-      aria-label={label}
-    >
-      {!login && <h3>{label}</h3>}
-      <div className="language-settings-actions">
-        <UiSelect
-          label={label}
-          accessibleLabel={
-            login
-              ? label +
-                ' · ' +
-                (options.find(({ value }) => value === preferred)?.label ?? preferred)
-              : label
-          }
-          appearance="compact"
-          triggerIcon={
-            <span aria-hidden="true">
-              {options.find((item) => item.value === preferred)?.prefix}
-            </span>
-          }
-          value={preferred}
-          options={options}
-          disabled={disabled || busy}
-          onChange={(value) => void change(value)}
-        />
-      </div>
-      {failed && <p role="alert">{t('settings.language.saveFailed')}</p>}
+  const action = (
+    <div className="language-settings-actions">
+      <UiSelect
+        label={label}
+        accessibleLabel={
+          login
+            ? label +
+              ' · ' +
+              (options.find(({ value }) => value === preferred)?.label ?? preferred)
+            : label
+        }
+        appearance="compact"
+        triggerIcon={
+          <span aria-hidden="true">
+            {options.find((item) => item.value === preferred)?.prefix}
+          </span>
+        }
+        value={preferred}
+        options={options}
+        disabled={disabled || busy}
+        onChange={(value) => void change(value)}
+      />
+    </div>
+  );
+  const notices = failed && (
+    <FeedbackToast tone="danger">{t('settings.language.saveFailed')}</FeedbackToast>
+  );
+
+  return login ? (
+    <section className="language-settings login-language-settings" aria-label={label}>
+      {action}
+      {notices}
     </section>
+  ) : (
+    <SettingsFormRow className="language-settings" label={label} action={action}>
+      {notices}
+    </SettingsFormRow>
   );
 }

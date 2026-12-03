@@ -1,9 +1,15 @@
+import { FeedbackToast } from './result-toast.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useState } from 'react';
 import type { Task, TaskTimeInput } from '@hh/contracts';
 import type { GoalEditResult, TaskPatchInput } from '@hh/client-sdk';
+import { Checkbox } from '@heroui/react/checkbox';
+import { Input } from '@heroui/react/input';
+import { TextArea } from '@heroui/react/textarea';
+import { Label } from '@heroui/react/label';
 import { UiSelect } from './ui-select.js';
+import { DateInput, TimeInput } from './date-input.js';
 
 export type TaskSaveResult = GoalEditResult<Task> | GoalEditResult<{ status: 'deleted' }>;
 export interface TaskActions {
@@ -129,7 +135,14 @@ export function TaskEditor({
       <h4>{task ? t('desktop.task.edit') : t('desktop.task.add')}</h4>
       <label>
         {t('desktop.task.name')}
-        <input autoFocus value={title} disabled={busy} onChange={(e) => setTitle(e.target.value)} />
+        <Input
+          variant="secondary"
+          fullWidth
+          autoFocus
+          value={title}
+          disabled={busy}
+          onChange={(event) => setTitle(event.target.value)}
+        />
       </label>
       <UiSelect
         label={t('desktop.task.assignee')}
@@ -145,7 +158,9 @@ export function TaskEditor({
       />
       <label>
         {t('desktop.task.description')}
-        <textarea
+        <TextArea
+          variant="secondary"
+          fullWidth
           rows={3}
           value={description}
           disabled={busy}
@@ -155,41 +170,39 @@ export function TaskEditor({
       <label>
         {t('desktop.task.reminderOptional')}
         <span className="goal-task-time">
-          <input
-            type="date"
+          <DateInput
             value={checkAt.date}
             disabled={busy}
-            onChange={(e) => setCheckAt({ ...checkAt, date: e.target.value })}
+            onValueChange={(date) => setCheckAt({ ...checkAt, date })}
           />
-          <input
-            type="time"
+          <TimeInput
             value={checkAt.time}
             disabled={busy}
-            onChange={(e) => setCheckAt({ ...checkAt, time: e.target.value })}
+            onValueChange={(time) => setCheckAt({ ...checkAt, time })}
           />
         </span>
       </label>
       <label>
         {t('desktop.task.dueOptional')}
         <span className="goal-task-time">
-          <input
-            type="date"
+          <DateInput
             value={dueAt.date}
             disabled={busy}
-            onChange={(e) => setDueAt({ ...dueAt, date: e.target.value })}
+            onValueChange={(date) => setDueAt({ ...dueAt, date })}
           />
-          <input
-            type="time"
+          <TimeInput
             value={dueAt.time}
             disabled={busy}
-            onChange={(e) => setDueAt({ ...dueAt, time: e.target.value })}
+            onValueChange={(time) => setDueAt({ ...dueAt, time })}
           />
         </span>
       </label>
       {!task && (
         <label>
           {t('desktop.task.criteriaOptional')}
-          <textarea
+          <TextArea
+            variant="secondary"
+            fullWidth
             rows={3}
             value={criteria}
             disabled={busy}
@@ -198,64 +211,68 @@ export function TaskEditor({
         </label>
       )}
       {task && (
-        <label>
-          {t('desktop.task.status')}
-          <select
-            value={state}
-            disabled={busy || task.state === 'awaiting_confirmation'}
-            onChange={(e) => setState(e.target.value as Task['state'])}
-          >
-            {task.state === 'awaiting_confirmation' && (
-              <option value="awaiting_confirmation">{t('desktop.task.confirmUsingPanel')}</option>
-            )}
-            {task.state === 'in_progress' ? (
-              <option value="in_progress">{t('desktop.task.todo')}</option>
-            ) : (
-              <option value="open">{t('desktop.task.todo')}</option>
-            )}
-            <option value="done">{t('desktop.task.completed')}</option>
-            <option value="closed">{t('desktop.task.closed')}</option>
-          </select>
-        </label>
+        <UiSelect
+          label={t('desktop.task.status')}
+          value={state}
+          disabled={busy || task.state === 'awaiting_confirmation'}
+          options={[
+            ...(task.state === 'awaiting_confirmation'
+              ? [{ value: 'awaiting_confirmation', label: t('desktop.task.confirmUsingPanel') }]
+              : []),
+            {
+              value: task.state === 'in_progress' ? 'in_progress' : 'open',
+              label: t('desktop.task.todo'),
+            },
+            { value: 'done', label: t('desktop.task.completed') },
+            { value: 'closed', label: t('desktop.task.closed') },
+          ]}
+          onChange={(value) => setState(value as Task['state'])}
+        />
       )}
       <fieldset disabled={busy}>
         <legend>{t('desktop.task.dependencies')}</legend>
         {dependsOn
           .filter((id) => !tasks.some((candidate) => candidate.taskId === id))
           .map((id) => (
-            <label className="goal-task-dependency-choice" key={id}>
-              <input
-                type="checkbox"
-                checked
-                onChange={() => setDependsOn((current) => current.filter((value) => value !== id))}
-              />
-              {id}
-            </label>
+            <Checkbox
+              key={id}
+              isSelected
+              isDisabled={busy}
+              onChange={() => setDependsOn((current) => current.filter((value) => value !== id))}
+            >
+              <Checkbox.Content className="goal-task-dependency-choice">
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                <Label>{id}</Label>
+              </Checkbox.Content>
+            </Checkbox>
           ))}
         {tasks
           .filter((t) => t.taskId !== task?.taskId)
-          .map((t) => (
-            <label className="goal-task-dependency-choice" key={t.taskId}>
-              <input
-                type="checkbox"
-                checked={dependsOn.includes(t.taskId)}
-                onChange={(e) =>
-                  setDependsOn(
-                    e.target.checked
-                      ? [...dependsOn, t.taskId]
-                      : dependsOn.filter((id) => id !== t.taskId),
-                  )
-                }
-              />
-              {t.title}
-            </label>
+          .map((candidate) => (
+            <Checkbox
+              key={candidate.taskId}
+              isSelected={dependsOn.includes(candidate.taskId)}
+              isDisabled={busy}
+              onChange={(selected) =>
+                setDependsOn((current) =>
+                  selected
+                    ? [...current, candidate.taskId]
+                    : current.filter((id) => id !== candidate.taskId),
+                )
+              }
+            >
+              <Checkbox.Content className="goal-task-dependency-choice">
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                <Label>{candidate.title}</Label>
+              </Checkbox.Content>
+            </Checkbox>
           ))}
       </fieldset>
-      {error && (
-        <p role="alert" className="goal-rule-error">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {deleting && <p className="goal-rule-error">{t('desktop.task.deletionEffect')}</p>}
       <div className="goal-rule-actions">
         {task && (
@@ -366,7 +383,9 @@ export function TaskConditions({
         >
           <label>
             {t('desktop.task.criteria')}
-            <textarea
+            <TextArea
+              variant="secondary"
+              fullWidth
               autoFocus
               rows={2}
               value={edit.text}
@@ -374,11 +393,7 @@ export function TaskConditions({
               onChange={(e) => setEdit({ ...edit, text: e.target.value })}
             />
           </label>
-          {error && (
-            <p role="alert" className="goal-rule-error">
-              {error}
-            </p>
-          )}
+          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
           <div className="goal-rule-actions">
             {!!edit.number && (
               <button

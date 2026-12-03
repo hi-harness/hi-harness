@@ -1,0 +1,82 @@
+/* 原生全宽拖动带覆盖背景，桌面控件从真实标题栏下方开始。 */
+:root[data-native-titlebar='true'] .desktop-app {
+  /* 12pt 系统按钮按 18pt 中心距排列，左右各留 8pt，窄窗口也不压缩。 */
+  --desktop-rail-width: 64px;
+  --sidebar-content-top: var(--hh-space-2);
+  padding-top: var(--hh-native-titlebar-inset);
+}
+:root[data-native-titlebar='true'] .desktop-app > .app-main {
+  /* 透明顶边向上延伸画板背景，内侧定位原点和可交互内容仍从拖动带下方开始。 */
+  margin-top: calc(0px - var(--hh-native-titlebar-inset));
+  border-top: var(--hh-native-titlebar-inset) solid transparent;
+}
+/* 从画板裁剪区外补齐助手栏的左边线，原生拖动带内只绘制边线。 */
+:root[data-native-titlebar='true'] .desktop-app:has(> .app-main > .chat-view:not([hidden]) > .runs-panel)::after {
+  content: '';
+  position: fixed;
+  z-index: 1;
+  top: 0;
+  left: calc(100% - var(--assistant-divider-offset, var(--assistant-panel-width)));
+  height: var(--hh-native-titlebar-inset);
+  border-left: var(--hh-divider-width) solid var(--line);
+  pointer-events: none;
+}
+:root[data-native-titlebar='true'] .desktop-app:has(> .app-main > .chat-view:not([hidden]) > .runs-panel.archive-capable)::after {
+  --assistant-divider-offset: var(--assistant-archive-panel-width);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-native-titlebar='true'] .desktop-app:has(> .app-main > .chat-view:not([hidden]) > .runs-panel)::after {
+    animation: runs-enter 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+:root[data-native-titlebar='true'] .desktop-app > .rail {
+  padding-bottom: var(--hh-space-2);
+}
+:root[data-native-titlebar='true'] .desktop-app > .rail :is(nav, .rail-actions) {
+  gap: var(--hh-space-2);
+}
+/* 原生窗口内打开开发工作台时，其顶栏同样避让系统控件。 */
+:root[data-native-titlebar='true'] .ui-workbench > .wb-header {
+  height: calc(86px + var(--hh-native-titlebar-inset));
+  padding-top: var(--hh-native-titlebar-inset);
+}
+:root[data-native-titlebar='true'] .ui-workbench .wb-component-index {
+  top: calc(94px + var(--hh-native-titlebar-inset));
+}
+:root[data-native-titlebar='true'] .ui-workbench .wb-navigation {
+  top: calc(116px + var(--hh-native-titlebar-inset));
+}
+:root[data-native-titlebar='true'] .ui-workbench .wb-inspector {
+  top: calc(110px + var(--hh-native-titlebar-inset));
+  height: calc(100dvh - var(--hh-native-titlebar-inset) - 135px);
+}
+
+/* modal 的 top layer 与固定 Drawer 不受主布局 padding 影响，单独限制到安全区域。 */
+:root[data-native-titlebar='true'] dialog[open]:not(.developer-tools) {
+  --hh-dialog-available-height: calc(100dvh - var(--hh-native-titlebar-inset) - var(--hh-dialog-gutter, 16px) * 2);
+  top: var(--hh-native-titlebar-inset);
+  max-height: calc(100dvh - var(--hh-native-titlebar-inset) - 16px);
+}
+:root[data-native-titlebar='true'] dialog.drawer[open]:not(
+  .prd-dialog,
+  .pet-confirm-dialog,
+  .storage-confirm,
+  .profile-popup,
+  .reference-preview,
+  .reference-library,
+  .event-attention-drawer,
+  .settings-dialog,
+  .memory-dialog,
+  .run-modal,
+  .skill-modal
+) {
+  height: calc(100dvh - var(--hh-native-titlebar-inset));
+  max-height: calc(100dvh - var(--hh-native-titlebar-inset));
+}
+:root[data-native-titlebar='true'] .settings-form-dialog > form {
+  max-height: calc(100dvh - var(--hh-native-titlebar-inset) - 40px);
+}
+:root[data-native-titlebar='true'] .run-modal-layer {
+  --hh-dialog-available-height: calc(100dvh - var(--hh-native-titlebar-inset) - var(--hh-dialog-gutter, 16px) * 2);
+  top: var(--hh-native-titlebar-inset);
+}

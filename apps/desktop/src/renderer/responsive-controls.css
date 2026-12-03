@@ -1,0 +1,228 @@
+/* 仅约束已知紧凑控件；说明文字保留换行，焦点环和菜单不裁切。 */
+.runs-tabs {
+  container-type: inline-size;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  gap: 0;
+}
+.runs-tabs > button {
+  min-width: 0;
+  height: auto;
+  min-height: calc(var(--hh-button-height-sm) - var(--spacing));
+  padding: 2px calc(var(--spacing) * 1.5);
+  font-size: clamp(12px, 4.5cqi, 13px);
+  line-height: 1.35;
+  white-space: nowrap;
+}
+.runs-tab-label,
+.items-switch-label {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.items-switch {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+}
+.items-switch > button {
+  min-width: 0;
+  padding-inline: calc(var(--spacing) * 2.5);
+  line-height: 1.4;
+}
+.items-switch .items-unread {
+  flex: none;
+}
+
+/* 这些分段允许增加行高，避免翻译或用户字号增大后溢出固定按钮。 */
+.auth-tabs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.auth-tabs > button,
+.items-selection .pill {
+  min-width: 0;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--hh-button-height-sm);
+  padding: var(--spacing) calc(var(--spacing) * 3);
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* 工作台工具栏的标签与选值分别占一行，箭头保留独立空间。 */
+.ui-select-toolbar-trigger {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: calc(var(--spacing) * 2);
+  row-gap: 0;
+  height: auto;
+  min-height: var(--hh-control-height);
+}
+.ui-select-toolbar-trigger > .ui-select-label,
+.ui-select-toolbar-trigger > .ui-select-value {
+  grid-column: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-select-toolbar-trigger > .ui-select-label {
+  font-size: max(12px, var(--hh-font-size-sm));
+  line-height: 1.4;
+}
+.ui-select-toolbar-trigger > svg:last-child {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.ui-select-option-text {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Pet 左栏保持素材构图，标题和工具组分行，工具不再撑出列表。 */
+.pet-list-heading {
+  min-width: 0;
+  flex-direction: column;
+  align-items: stretch;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.pet-list-heading .pet-toolbar,
+.pet-toolbar {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.pet-list-heading .pet-toolbar {
+  justify-content: flex-start;
+}
+.pet-toolbar > .pet-gallery-link {
+  min-width: 0;
+  max-width: 100%;
+  padding-block: var(--spacing);
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 诊断日期独占一行；时分不再依赖 72px 固定列宽。 */
+.diagnostics-time-controls {
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+.diagnostics-time-controls > .hh-date-input {
+  grid-column: 1 / -1;
+}
+.diagnostics-time-controls .ui-select-field {
+  min-width: 0;
+}
+.diagnostics-time-controls .ui-select-field > span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* 状态、说明和提供方名称均保留全文，窄条目把状态移至名称下方。 */
+.settings-list-entry {
+  container-name: hh-settings-row;
+  container-type: inline-size;
+  min-width: 0;
+}
+.settings-list-row .settings-list-status,
+.runtime-switch-pending {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.settings-list-row .settings-list-status {
+  max-width: 12ch;
+  line-height: 1.5;
+}
+.settings-list-entry > :is(.channel-connect, .runtime-switch-pending) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
+  height: auto;
+  min-height: var(--hh-button-height-sm);
+  padding-block: var(--spacing);
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.runtime-switch-pending .hh-loading {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@container hh-settings-row (max-width: 430px) {
+  .settings-list-row:not(:has(> .channel-logo)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-list-row:not(:has(> .channel-logo)) > :is(.settings-list-copy, .settings-list-status) {
+    grid-column: 1;
+  }
+}
+@container hh-settings-row (max-width: 420px) {
+  .settings-list-row {
+    grid-template-columns: 36px minmax(0, 1fr);
+    row-gap: var(--spacing);
+  }
+  .settings-list-row > .channel-logo {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .settings-list-row > .settings-list-copy {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .settings-list-row > .settings-list-status {
+    grid-column: 2;
+    grid-row: 2;
+    max-width: 100%;
+  }
+}
+
+.page-top,
+.model-settings-header,
+.settings-heading-actions {
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
+}
+.settings-heading {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.settings-heading > h2,
+.settings-list-count,
+.runtime-heading-note {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.settings-heading > h2 {
+  flex: 1;
+}
+.settings-heading-actions {
+  margin-inline-start: auto;
+}
+.items-pane-header {
+  min-width: 0;
+  flex-wrap: wrap;
+  padding-block: calc(var(--spacing) * 2);
+}
+.items-pane-header > h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}

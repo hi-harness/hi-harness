@@ -1,7 +1,8 @@
+import { useResultToast } from './result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { t } from './locale.js';
 import Markdown, { defaultUrlTransform, type Components, type Options } from 'react-markdown';
-import { createContext, memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
+import { createContext, memo, useContext, useId, useMemo, type ReactNode } from 'react';
 import remarkGfm from 'remark-gfm';
 import type { Nodes, Root } from 'mdast';
 import { ChatImage } from './attachments.js';
@@ -85,20 +86,21 @@ function FileReference({
   conversationId?: string | undefined;
 }) {
   const native = typeof window !== 'undefined' && Boolean(desktopBridge());
-  const [status, setStatus] = useState('');
+  const { showToast, toast } = useResultToast();
   async function activate() {
     try {
       const { activateFileReference } = await import('./native-channels.js');
       const result = await activateFileReference(path, conversationId);
-      setStatus(result === 'copied' ? t('desktop.markdown.pathCopied') : '');
+      if (result === 'copied') showToast(t('desktop.markdown.pathCopied'));
     } catch (error) {
       const code = error instanceof Error ? error.message : String(error);
-      setStatus(
+      showToast(
         code === 'not_found'
           ? t('desktop.markdown.fileMissing')
           : native || installedWindows()
             ? t('desktop.markdown.revealFailed')
             : t('desktop.markdown.copyPathFailed'),
+        'danger',
       );
     }
   }
@@ -107,14 +109,13 @@ function FileReference({
     : native
       ? t('desktop.markdown.revealInFinder')
       : t('desktop.markdown.copyPath');
-  const [downloadStatus, setDownloadStatus] = useState('');
   return (
     <span>
       <button
         type="button"
         className="markdown-file-link"
         data-file-path={path}
-        title={`${action}：${path}`}
+        data-ui-tooltip={`${action}：${path}`}
         aria-label={`${action}：${path}`}
         onClick={() => void activate()}
       >
@@ -127,7 +128,7 @@ function FileReference({
           <code>{path}</code>
         </>
       )}
-      {status && <span role="status"> {status}</span>}
+      {toast}
       {native && conversationId && (
         <button
           type="button"
@@ -135,9 +136,8 @@ function FileReference({
           aria-label={t('desktop.markdown.downloadTitle', { name: String(path) })}
           onClick={() =>
             void import('./native-channels.js').then(({ downloadAuthorizedFile }) =>
-              downloadAuthorizedFile(conversationId, path).then(
-                () => setDownloadStatus(''),
-                () => setDownloadStatus(t('desktop.markdown.downloadFailed')),
+              downloadAuthorizedFile(conversationId, path).catch(() =>
+                showToast(t('desktop.markdown.downloadFailed'), 'danger'),
               ),
             )
           }
@@ -145,7 +145,6 @@ function FileReference({
           {t('desktop.markdown.download')}
         </button>
       )}
-      {downloadStatus && <span role="status"> {downloadStatus}</span>}
     </span>
   );
 }
@@ -237,7 +236,7 @@ function componentsFor(
         return <>{children}</>;
       }
       return url.protocol === 'http:' || url.protocol === 'https:' ? (
-        <a href={url.href} title={title} rel="noreferrer">
+        <a href={url.href} data-ui-tooltip={title} rel="noreferrer">
           {label}
         </a>
       ) : (

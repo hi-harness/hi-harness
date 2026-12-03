@@ -1,9 +1,11 @@
-import { useResultToast } from './result-toast.js';
+import { FeedbackToast, useResultToast } from './result-toast.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useRef, useState } from 'react';
 import { desktopIdentity } from './account-client.js';
+import { UiSwitch } from './ui-switch.js';
+import { SettingsFormLabel } from './settings-form-row.js';
 
 function call<T>(method: string, fields?: { enabled: boolean }): Promise<T> {
   const bridge = desktopBridge();
@@ -84,22 +86,21 @@ export function CodexIsolationSettings({
     >
       <div className="codex-isolation-heading">
         <div>
-          <strong>{t('settings.codexIsolation.codexDirectoryIsolation')}</strong>
+          <SettingsFormLabel as="strong">
+            {t('settings.codexIsolation.codexDirectoryIsolation')}
+          </SettingsFormLabel>
           <p>
             <small>{t('settings.codexIsolation.newHhSessionsUseA')}</small>
           </p>
         </div>
-        <label className="toggle">
-          <input
-            type="checkbox"
-            role="switch"
-            aria-label={t('settings.codexIsolation.codexDirectoryIsolation')}
-            checked={isolated}
-            disabled={Boolean(busy)}
-            onChange={(event) => void toggle(event.target.checked)}
-          />
-          <span />
-        </label>
+        <UiSwitch
+          as="input"
+          role="switch"
+          aria-label={t('settings.codexIsolation.codexDirectoryIsolation')}
+          checked={isolated}
+          disabled={Boolean(busy)}
+          onChange={(event) => void toggle(event.target.checked)}
+        />
       </div>
       {isolated && archiveAvailable && (
         <div className="codex-isolation-archive">
@@ -153,8 +154,8 @@ export function CodexIsolationSettings({
         <p role="status">{t('settings.codexIsolation.switchingSessionDirectory')}</p>
       )}
       {toast}
-      {note && <p role="status">{note}</p>}
-      {error && <p role="alert">{error}</p>}
+      {note && <FeedbackToast tone="danger">{note}</FeedbackToast>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </section>
   );
 }

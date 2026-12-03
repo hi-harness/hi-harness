@@ -168,7 +168,7 @@ export function ReferenceComposer({
       const open = document.createElement('button');
       open.type = 'button';
       open.setAttribute('aria-label', t('desktop.referenceComposer.viewReference') + part.title);
-      open.title = part.sourceLabel + ' · ' + part.title;
+      open.dataset.uiTooltip = part.sourceLabel + ' · ' + part.title;
       if (part.iconUrl) {
         const icon = document.createElement('img');
         icon.src = part.iconUrl;

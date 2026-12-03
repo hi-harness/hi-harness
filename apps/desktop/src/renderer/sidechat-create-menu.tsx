@@ -1,65 +1,110 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import * as Popover from '@radix-ui/react-popover';
 import { Icon } from './components.js';
 import { t } from './locale.js';
 
 export function SidechatCreateMenu({
   disabled,
+  chatDisabled,
   onCreateChat,
   onCreateFolder,
 }: {
   disabled: boolean;
+  chatDisabled: boolean;
   onCreateChat(anchor: HTMLButtonElement): void;
   onCreateFolder(anchor: HTMLButtonElement): void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'hover' | 'manual'>();
+  const open = mode !== undefined;
+  const menuId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
-  const folder = useRef<HTMLButtonElement>(null);
-  const keyboard = useRef(false);
+  const content = useRef<HTMLDivElement>(null);
+  const focusOnOpen = useRef<'first' | 'last'>(undefined);
   const closing = useRef<ReturnType<typeof setTimeout>>(undefined);
   const cancelClose = () => clearTimeout(closing.current);
-  const close = () => {
+
+  function close() {
     cancelClose();
-    setOpen(false);
-  };
-  const leave = () => {
+    focusOnOpen.current = undefined;
+    setMode(undefined);
+  }
+  function leave(event: PointerEvent<HTMLElement>) {
+    if (event.pointerType !== 'mouse' || mode !== 'hover') return;
     cancelClose();
-    if (document.activeElement === folder.current) return;
-    closing.current = setTimeout(() => setOpen(false), 160);
-  };
+    if (content.current?.contains(document.activeElement)) return;
+    closing.current = setTimeout(() => {
+      setMode((current) => (current === 'hover' ? undefined : current));
+    }, 200);
+  }
+  function items() {
+    return Array.from(
+      content.current?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]:enabled') ?? [],
+    );
+  }
+  function openManually(focus?: 'first' | 'last') {
+    cancelClose();
+    if (focus) {
+      if (content.current) items().at(focus === 'first' ? 0 : -1)?.focus();
+      else focusOnOpen.current = focus;
+    }
+    setMode('manual');
+  }
+  function onMenuKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Tab') {
+      trigger.current?.focus({ preventScroll: true });
+      close();
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+    const options = items();
+    if (!options.length) return;
+    event.preventDefault();
+    const index = options.findIndex((item) => item === document.activeElement);
+    const next =
+      event.key === 'Home'
+        ? 0
+        : event.key === 'End'
+          ? options.length - 1
+          : (index + (event.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+    options[next]?.focus();
+  }
+  function choose(action: (anchor: HTMLButtonElement) => void) {
+    const anchor = trigger.current;
+    if (!anchor) return;
+    close();
+    anchor.focus({ preventScroll: true });
+    action(anchor);
+  }
+
   useEffect(() => () => clearTimeout(closing.current), []);
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) close();
+      }}
+    >
       <Popover.Anchor asChild>
         <button
           ref={trigger}
           type="button"
           className="icon-button sidechat-create-trigger"
-          aria-label={t('desktop.sidechats.newChat')}
+          aria-label={t('desktop.sidechats.create')}
           aria-haspopup="menu"
           aria-expanded={open}
+          aria-controls={open ? menuId : undefined}
           disabled={disabled}
           onPointerEnter={(event) => {
             if (event.pointerType !== 'mouse' || disabled) return;
             cancelClose();
-            keyboard.current = false;
-            setOpen(true);
+            setMode((current) => current ?? 'hover');
           }}
           onPointerLeave={leave}
-          onBlur={(event) => {
-            if (event.relatedTarget !== folder.current) close();
-          }}
-          onClick={(event) => {
-            close();
-            onCreateChat(event.currentTarget);
-          }}
+          onClick={(event) => openManually(event.detail === 0 ? 'first' : undefined)}
           onKeyDown={(event) => {
             if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
             event.preventDefault();
-            cancelClose();
-            keyboard.current = true;
-            setOpen(true);
-            folder.current?.focus();
+            openManually(event.key === 'ArrowDown' ? 'first' : 'last');
           }}
         >
           <Icon name="plus" />
@@ -67,6 +112,8 @@ export function SidechatCreateMenu({
       </Popover.Anchor>
       <Popover.Portal>
         <Popover.Content
+          id={menuId}
+          ref={content}
           className="sidechat-create-menu"
           role="menu"
           aria-label={t('settings.App.sideChats')}
@@ -78,30 +125,34 @@ export function SidechatCreateMenu({
           onPointerLeave={leave}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            if (keyboard.current) folder.current?.focus();
+            const focus = focusOnOpen.current;
+            focusOnOpen.current = undefined;
+            if (focus) items().at(focus === 'first' ? 0 : -1)?.focus();
           }}
           onCloseAutoFocus={(event) => event.preventDefault()}
+          onInteractOutside={(event) => {
+            if (event.target instanceof Node && trigger.current?.contains(event.target)) {
+              event.preventDefault();
+            }
+          }}
           onEscapeKeyDown={(event) => {
             event.preventDefault();
             close();
-            trigger.current?.focus();
+            trigger.current?.focus({ preventScroll: true });
           }}
-          onKeyDown={(event) => {
-            if (event.key === 'Tab') {
-              close();
-              trigger.current?.focus();
-            }
-          }}
+          onKeyDown={onMenuKeyDown}
         >
+          {!chatDisabled && (
+            <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onCreateChat)}>
+              <Icon name="chat" />
+              {t('desktop.sidechats.newChat')}
+            </button>
+          )}
           <button
-            ref={folder}
             type="button"
             role="menuitem"
-            onClick={() => {
-              close();
-              trigger.current?.focus();
-              onCreateFolder(trigger.current!);
-            }}
+            tabIndex={-1}
+            onClick={() => choose(onCreateFolder)}
           >
             <Icon name="folder" />
             {t('desktop.sidechats.newFolder')}

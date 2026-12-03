@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { ConnectionDialog as Drawer } from './connection-dialog.js';
 export { useChannelAuthorization } from './channel-authorization.js';
 import { connectionFailure as failure, useChannelAuthorization } from './channel-authorization.js';
@@ -11,7 +12,7 @@ import { connectionAccountLabel, desktopLanguage, t } from './locale.js';
 import { SettingsListCount } from './settings.js';
 import { SettingsListRow } from './settings-list-row.js';
 import { installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   AccountSessionView,
   ChannelApplication,
@@ -33,6 +34,7 @@ import {
 } from './native-channels.js';
 
 import type { CliState } from '../setup-api.js';
+import './connections-home.css';
 
 export function useConnectorCliStatus(connectionScope: string | undefined) {
   const [status, setStatus] = useState<CliState['status']>();
@@ -169,6 +171,8 @@ export function ConnectionsPanel({
   const [subscriptionRevision, setSubscriptionRevision] = useState(0);
   const [createdNotice, setCreatedNotice] = useState(false);
   const [marketOpen, setMarketOpen] = useState(false);
+  const marketTrigger = useRef<HTMLButtonElement>(null);
+  const marketOrigin = useRef<HTMLButtonElement>(null);
   const [marketApp, setMarketApp] = useState<ChannelApplication>();
   const [error, setError] = useState('');
   const [catalogError, setCatalogError] = useState('');
@@ -670,6 +674,37 @@ export function ConnectionsPanel({
     ...detailTabs.items.filter((item) => item.plugin && item.id !== 'core.connection'),
   ];
   const currentPanel = contributions.find((item) => item.id === pluginPage);
+  const emptyAccounts = Boolean(items && !catalogError && !accountRows?.length);
+  const emptyHome = !onboarding && emptyAccounts;
+  const connectedCount = visibleItems?.filter(connected).length ?? 0;
+  const addConnection = (
+    <button
+      ref={marketTrigger}
+      type="button"
+      className="pill primary market-add"
+      onClick={({ currentTarget }) => {
+        currentTarget.focus({ preventScroll: true });
+        marketOrigin.current = currentTarget;
+        setMarketOpen(true);
+      }}
+    >
+      {t('market.browse')}
+    </button>
+  );
+  function closeMarket() {
+    setMarketOpen(false);
+    const trigger = marketOrigin.current;
+    marketOrigin.current = null;
+    if (trigger) {
+      requestAnimationFrame(() => {
+        // 市场中完成授权后，操作可能从居中空态移到页头。
+        const nextTrigger = marketTrigger.current;
+        if (!trigger.isConnected && nextTrigger?.offsetWidth) {
+          nextTrigger.focus({ preventScroll: true });
+        }
+      });
+    }
+  }
   function entry(title: string, open: () => void, icon: IconName = 'apps', description?: string) {
     return (
       <button key={title} className="cap-entry" onClick={open}>
@@ -685,36 +720,28 @@ export function ConnectionsPanel({
     );
   }
   return (
-    <section className="page channel-page grouped-settings">
-      <header className={onboarding ? 'setup-connections-heading' : undefined}>
-        {onboarding && <h2>{t('settings.nav.connections')}</h2>}
-        <SettingsListCount>
-          <span className="channel-home-heading">
-            {items && (
-              <span>
-                {t('settings.connections.connectedCount', {
-                  count: visibleItems?.filter(connected).length ?? 0,
-                })}
-              </span>
-            )}
-            {!onboarding && (
-              <button
-                type="button"
-                className="pill primary market-add"
-                onClick={() => setMarketOpen(true)}
-              >
-                <Icon name="plus" />
-                {t('market.browse')}
-              </button>
-            )}
-          </span>
-        </SettingsListCount>
-      </header>
+    <section
+      className="page channel-page grouped-settings"
+      data-empty-accounts={emptyHome || undefined}
+    >
+      {!emptyHome && (
+        <header className={onboarding ? 'setup-connections-heading' : undefined}>
+          {onboarding && <h2>{t('settings.nav.connections')}</h2>}
+          <SettingsListCount>
+            <span className="channel-home-heading">
+              {items && (onboarding || connectedCount > 0) && (
+                <span>{t('settings.connections.connectedCount', { count: connectedCount })}</span>
+              )}
+              {!onboarding && addConnection}
+            </span>
+          </SettingsListCount>
+        </header>
+      )}
       <OverlayPresence>
         {marketOpen && (
           <ApplicationPicker
             composioOnly={onboarding}
-            onClose={() => setMarketOpen(false)}
+            onClose={closeMarket}
             add={addAccount}
             resume={
               authorization.busyId
@@ -768,13 +795,15 @@ export function ConnectionsPanel({
           title={t('settings.connections.loadingConnectionStatus')}
         />
       ) : (
-        !accountRows?.length && (
+        emptyAccounts && (
           <ConnectionState
             compact
             icon="link"
             title={t('market.noAccounts')}
             description={t('connection.homeEmptyHelp')}
-          />
+          >
+            {emptyHome && addConnection}
+          </ConnectionState>
         )
       )}
       <div className={onboarding ? 'channel-account-list' : 'settings-group connection-list'}>
@@ -905,9 +934,9 @@ export function ConnectionsPanel({
                         presentation &&
                         selected.pluginId === presentation.channelId &&
                         selected.state !== 'connected' ? (
-                          <p role="status">
+                          <FeedbackToast blocking>
                             {presentation.connectionFailure(selected, false, setupHost())}
-                          </p>
+                          </FeedbackToast>
                         ) : undefined
                       }
                     >
@@ -972,26 +1001,15 @@ export function ConnectionsPanel({
                           >
                             {t('settings.windowsNotifications.sources')}
                           </button>
-                          <p role="status">
-                            {device?.state === 'permission'
-                              ? t('settings.windowsNotifications.permission')
-                              : t('settings.windowsNotifications.selected', {
-                                  count: device?.selectedApplications ?? 0,
-                                })}
-                          </p>
+                          {device?.state === 'permission' ? (
+                            <FeedbackToast blocking>{t('settings.windowsNotifications.permission')}</FeedbackToast>
+                          ) : (
+                            <p role="status">{t('settings.windowsNotifications.selected', { count: device?.selectedApplications ?? 0 })}</p>
+                          )}
                         </section>
                       )}
                       {macNotifications && (
                         <>
-                          <NotificationApplicationList
-                            onSaved={(count) => {
-                              if (cache.device) {
-                                cache.device = { ...cache.device, selectedApplications: count };
-                                setDevice(cache.device);
-                              }
-                              setRevision((value) => value + 1);
-                            }}
-                          />
                           <section className="notification-permission">
                             <div className="notification-permission-row">
                               <Icon name="shield" />
@@ -1013,12 +1031,23 @@ export function ConnectionsPanel({
                                 </button>
                               )}
                             </div>
-                            {needsPermission(selected) && (
-                              <p role="status">
-                                {t('settings.connections.couldNotReadSystemNotifications')}
-                              </p>
-                            )}
                           </section>
+                          <NotificationApplicationList
+                            diskAccess={
+                              deviceState === 'ready' || deviceState === 'offline'
+                                ? 'granted'
+                                : needsPermission(selected)
+                                  ? 'required'
+                                  : 'unavailable'
+                            }
+                            onSaved={(count) => {
+                              if (cache.device) {
+                                cache.device = { ...cache.device, selectedApplications: count };
+                                setDevice(cache.device);
+                              }
+                              setRevision((value) => value + 1);
+                            }}
+                          />
                         </>
                       )}
                       {!connectedApp && management && (
@@ -1072,7 +1101,10 @@ export function ConnectionsPanel({
                                         <dt>{t('settings.connections.lastFetch')}</dt>
                                         <dd>
                                           {lastSuccessAt ? (
-                                            <time dateTime={lastSuccessAt} title={lastSuccessAt}>
+                                            <time
+                                              dateTime={lastSuccessAt}
+                                              data-ui-tooltip={lastSuccessAt}
+                                            >
                                               {sourceTime(lastSuccessAt)}
                                             </time>
                                           ) : (
@@ -1086,7 +1118,10 @@ export function ConnectionsPanel({
                                         <dt>{t('settings.connections.latestEvent')}</dt>
                                         <dd>
                                           {lastEventAt ? (
-                                            <time dateTime={lastEventAt} title={lastEventAt}>
+                                            <time
+                                              dateTime={lastEventAt}
+                                              data-ui-tooltip={lastEventAt}
+                                            >
                                               {sourceTime(lastEventAt)}
                                             </time>
                                           ) : (
@@ -1109,11 +1144,7 @@ export function ConnectionsPanel({
                             ))}
                         </details>
                       )}
-                      {createdNotice && (
-                        <p role="status" className="cap-notice">
-                          {t('cap.created')}
-                        </p>
-                      )}
+                      {createdNotice && <FeedbackToast>{t('cap.created')}</FeedbackToast>}
                       {connectedApp && (selected.toolsSupported || contributions.length > 0) && (
                         <section className="cap-abilities">
                           <h3>{t('cap.abilities')}</h3>
@@ -1160,17 +1191,19 @@ export function ConnectionsPanel({
                           <p>{t('settings.connections.manageLocalNotificationPermissionsIn')}</p>
                         )}
                       {localDevice(selected) && deviceState === 'unsupported' && (
-                        <p role="status">{t('settings.connections.thisSystemUsesAnUnsupported')}</p>
+                        <FeedbackToast blocking>
+                          {t('settings.connections.thisSystemUsesAnUnsupported')}
+                        </FeedbackToast>
                       )}
                       {localDevice(selected) &&
                         deviceState === 'offline' &&
                         selected.state === 'connected' && (
-                          <p role="status">
+                          <FeedbackToast blocking>
                             {t('settings.connections.notificationCollectionIsInactiveReopen')}
-                          </p>
+                          </FeedbackToast>
                         )}
                       {selected.lastError && (
-                        <p role="status">
+                        <FeedbackToast blocking>
                           {selected.lastError === 'insufficient_scope'
                             ? t('settings.connections.missingPermissionSources', {
                                 sources: selected.presentation.sources
@@ -1185,13 +1218,9 @@ export function ConnectionsPanel({
                             : selected.state === 'reauthorization_required'
                               ? t('connection.authorizationRejected')
                               : t('settings.connections.theLatestSyncDidNot')}
-                        </p>
+                        </FeedbackToast>
                       )}
-                      {error && (
-                        <p role="alert" className="connection-inline-error">
-                          {error}
-                        </p>
-                      )}
+                      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
                     </PluginTabs>
                   </div>
                   <footer className="channel-detail-footer">

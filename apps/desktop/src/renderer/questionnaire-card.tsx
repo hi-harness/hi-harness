@@ -1,8 +1,13 @@
+import { FeedbackToast } from './result-toast.js';
 import { RankingChoices } from './ranking-choices.js';
+import { CardChoice } from './card-choice.js';
 import { advanceCardTextField } from './card-keyboard.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useRef, useState } from 'react';
+import { Button } from '@heroui/react/button';
+import { Input } from '@heroui/react/input';
+import { RadioGroup } from '@heroui/react/radio-group';
 import { z } from 'zod';
 import type { CardResponse, ChatCard, JsonValue } from '@hh/contracts';
 
@@ -282,50 +287,63 @@ function QuestionnaireForm({
               </>
             ) : (
               <>
-                <div className="card-choices">
-                  {q.options.map((option, index) => (
-                    <label key={index}>
-                      <input
-                        type={q.type === 'single_choice' ? 'radio' : 'checkbox'}
+                {q.type === 'single_choice' ? (
+                  <RadioGroup
+                    className="card-choices"
+                    name={`${card.payload.cardId}-${i}`}
+                    aria-label={q.title}
+                    isDisabled={busy || d.skipped}
+                    value={d.other !== undefined ? 'other' : String(d.selected[0] ?? -1)}
+                    onChange={(selected) =>
+                      update(
+                        i,
+                        selected === 'other'
+                          ? { selected: [], other: '' }
+                          : { selected: [Number(selected)], other: undefined },
+                      )
+                    }
+                  >
+                    {q.options.map((option, index) => (
+                      <CardChoice key={index} label={option} value={String(index)} />
+                    ))}
+                    {q.allowOther && (
+                      <CardChoice label={t('desktop.questionnaire.other')} value="other" />
+                    )}
+                  </RadioGroup>
+                ) : (
+                  <div className="card-choices">
+                    {q.options.map((option, index) => (
+                      <CardChoice
+                        key={index}
                         name={`${card.payload.cardId}-${i}`}
-                        disabled={d.skipped}
-                        checked={d.selected.includes(index)}
-                        onChange={() =>
+                        label={option}
+                        selected={d.selected.includes(index)}
+                        disabled={busy || d.skipped}
+                        onChange={(checked) =>
                           update(i, {
-                            selected:
-                              q.type === 'single_choice'
-                                ? [index]
-                                : d.selected.includes(index)
-                                  ? d.selected.filter((n) => n !== index)
-                                  : [...d.selected, index],
-                            ...(q.type === 'single_choice' ? { other: undefined } : {}),
+                            selected: checked
+                              ? [...d.selected, index]
+                              : d.selected.filter((selected) => selected !== index),
                           })
                         }
                       />
-                      <span>{option}</span>
-                    </label>
-                  ))}
-                  {q.allowOther && (
-                    <label>
-                      <input
-                        type={q.type === 'single_choice' ? 'radio' : 'checkbox'}
+                    ))}
+                    {q.allowOther && (
+                      <CardChoice
                         name={`${card.payload.cardId}-${i}`}
-                        checked={d.other !== undefined}
-                        disabled={d.skipped}
-                        onChange={(event) =>
-                          update(i, {
-                            other: event.target.checked ? '' : undefined,
-                            ...(q.type === 'single_choice' ? { selected: [] } : {}),
-                          })
-                        }
+                        label={t('desktop.questionnaire.other')}
+                        selected={d.other !== undefined}
+                        disabled={busy || d.skipped}
+                        onChange={(checked) => update(i, { other: checked ? '' : undefined })}
                       />
-                      <span>{t('desktop.questionnaire.other')}</span>
-                    </label>
-                  )}
-                </div>
+                    )}
+                  </div>
+                )}
                 {q.allowOther && d.other !== undefined && (
-                  <input
+                  <Input
                     className="card-other-answer"
+                    variant="secondary"
+                    fullWidth
                     type="text"
                     aria-label={t('desktop.questionnaire.otherAnswer', { question: q.title })}
                     placeholder={q.otherPlaceholder || t('desktop.questionnaire.otherIdea')}
@@ -337,33 +355,42 @@ function QuestionnaireForm({
               </>
             )}
             {q.type !== 'ranking' && q.skippable && (
-              <label>
-                <input
-                  type="checkbox"
-                  checked={d.skipped}
-                  onChange={(e) => update(i, { skipped: e.target.checked })}
-                />
-                {t('desktop.questionnaire.skipQuestion')}
-              </label>
+              <CardChoice
+                label={t('desktop.questionnaire.skipQuestion')}
+                selected={d.skipped}
+                disabled={busy}
+                onChange={(skipped) => update(i, { skipped })}
+              />
             )}
           </fieldset>
         );
       })}
       <footer>
         {!card.payload.interactionLock?.disallowSkip && (
-          <button type="button" disabled={busy} onClick={() => void send('skip')}>
+          <Button
+            type="button"
+            variant="secondary"
+            className="pill"
+            isDisabled={busy}
+            onPress={() => void send('skip')}
+          >
             {t('desktop.questionnaire.decideLater')}
-          </button>
+          </Button>
         )}
-        <button type="submit" disabled={busy || !questionnaireReady(value, drafts)}>
+        <Button
+          type="submit"
+          variant="primary"
+          className="pill primary"
+          isDisabled={busy || !questionnaireReady(value, drafts)}
+        >
           {busy ? (
             <LoadingLabel>{t('desktop.questionnaire.submitting')}</LoadingLabel>
           ) : (
             t('desktop.questionnaire.confirmSelection')
           )}
-        </button>
+        </Button>
       </footer>
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </form>
   );
 }

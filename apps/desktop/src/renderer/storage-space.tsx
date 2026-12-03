@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -202,8 +203,8 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
             </section>
           </>
         )}
-        {storage.notice && <p role="status">{storage.notice}</p>}
-        {storage.error && <p role="alert">{storage.error}</p>}
+        {storage.notice && <FeedbackToast>{storage.notice}</FeedbackToast>}
+        {storage.error && <FeedbackToast tone="danger">{storage.error}</FeedbackToast>}
       </div>
       {confirm && snapshot?.id === confirm.snapshotId && storage.previewValid && (
         <SettingsFormDialog

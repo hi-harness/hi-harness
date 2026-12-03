@@ -1,3 +1,5 @@
+import { FeedbackToast } from './result-toast.js';
+import { TextArea } from '@heroui/react/textarea';
 import { localizePluginDisplay } from '@hh/plugin-sdk/browser';
 import { desktopLanguage, t } from './locale.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
@@ -97,11 +99,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
   }
   return (
     <section className="page plugin-manager grouped-settings">
-      {error && !editing && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && !editing && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {!catalog && !error && (
         <p role="status">
           <LoadingLabel>{t('plugins.loading')}</LoadingLabel>
@@ -222,7 +220,8 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                     >
                       <label className="settings-form-field">
                         {t('plugins.configLabel')}
-                        <textarea
+                        <TextArea
+                          variant="secondary"
                           className="plugin-config-input"
                           value={draft}
                           onChange={(event) => {
@@ -235,11 +234,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                         />
                       </label>
                       <p className="plugin-note">{t('plugins.credentialsHelp')}</p>
-                      {error && (
-                        <p className="runtime-error" role="alert">
-                          {error}
-                        </p>
-                      )}
+                      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
                     </SettingsFormDialog>
                   )}
                 </li>

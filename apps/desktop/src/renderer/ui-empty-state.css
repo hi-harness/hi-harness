@@ -1,0 +1,98 @@
+/* 只参考公开的 media/title/description/content 层级；尺寸由现有主题推导。 */
+.ui-empty-state {
+  --ui-empty-padding: calc(var(--spacing) * 6);
+  --ui-empty-gap: calc(var(--spacing) * 4);
+  --ui-empty-media-size: calc(var(--spacing) * 10);
+  --ui-empty-icon-size: calc(var(--spacing) * 5);
+  --ui-empty-title-size: var(--hh-font-size-base);
+  --ui-empty-description-size: var(--hh-font-size-base);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
+  gap: var(--ui-empty-gap);
+  padding: var(--ui-empty-padding);
+  text-align: center;
+}
+.ui-empty-state[data-size='sm'] {
+  --ui-empty-padding: calc(var(--spacing) * 4);
+  --ui-empty-gap: calc(var(--spacing) * 3);
+  --ui-empty-media-size: calc(var(--spacing) * 8);
+  --ui-empty-icon-size: calc(var(--spacing) * 4);
+  --ui-empty-description-size: var(--hh-font-size-sm);
+}
+.ui-empty-state[data-size='lg'] {
+  --ui-empty-padding: calc(var(--spacing) * 8);
+  --ui-empty-gap: calc(var(--spacing) * 5);
+  --ui-empty-media-size: calc(var(--spacing) * 12);
+  --ui-empty-icon-size: calc(var(--spacing) * 6);
+  --ui-empty-title-size: calc(var(--spacing) * 4);
+}
+.ui-empty-state .ui-empty-state__header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  min-width: 0;
+  max-width: 36ch;
+}
+.ui-empty-state .ui-empty-state__media {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.ui-empty-state .ui-empty-state__media[data-variant='icon'] {
+  width: var(--ui-empty-media-size);
+  height: var(--ui-empty-media-size);
+  margin-bottom: var(--spacing);
+  border-radius: 50%;
+  background: var(--default-soft);
+}
+.ui-empty-state .ui-empty-state__media > svg {
+  width: var(--ui-empty-icon-size);
+  height: var(--ui-empty-icon-size);
+}
+.ui-empty-state .ui-empty-state__title {
+  margin: 0;
+  color: var(--foreground);
+  font-size: var(--ui-empty-title-size);
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ui-empty-state .ui-empty-state__description {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--ui-empty-description-size);
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.ui-empty-state .ui-empty-state__content {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: calc(var(--spacing) * 2);
+  max-width: 100%;
+}
+.ui-empty-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--hh-button-height-sm);
+  max-width: 100%;
+  padding: 0 var(--hh-field-padding-x);
+  border: var(--hh-card-border-width) solid var(--border);
+  border-radius: var(--hh-button-radius);
+  background: var(--default);
+  color: var(--default-foreground);
+  box-shadow: none;
+  font-size: var(--hh-font-size-sm);
+  font-weight: 500;
+  line-height: 1.5;
+}

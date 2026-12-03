@@ -52,7 +52,7 @@
   padding: 12px var(--row-inset);
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--white);
+  background: var(--surface);
   text-align: left;
   font-size: 14px;
 }
@@ -125,8 +125,8 @@
 .harness-pick-row[aria-checked='true'],
 [data-selected='true'] > .harness-pick-row,
 .harness-pick-expanded[data-selected='true'] {
-  border-color: var(--blue);
-  box-shadow: 0 0 0 1px var(--blue);
+  border-color: var(--ink-selected);
+  box-shadow: 0 0 0 1px var(--ink-selected);
 }
 .harness-pick-radio {
   width: 16px;
@@ -137,7 +137,7 @@
 }
 [role='radio'][aria-checked='true'] .harness-pick-radio,
 [data-selected='true'] > .harness-pick-row .harness-pick-radio {
-  border: 5px solid var(--blue);
+  border: 5px solid var(--ink-selected);
 }
 .harness-pick-note {
   margin: 0;
@@ -212,7 +212,7 @@
   background: var(--list-row-hover);
 }
 .welcome-choices button:focus-visible {
-  outline: 2px solid var(--blue);
+  outline: 2px solid var(--focus);
   outline-offset: -2px;
 }
 .welcome-action-icon {
@@ -221,7 +221,7 @@
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  background: var(--white);
+  background: var(--surface);
   color: var(--muted);
 }
 .welcome-action-icon svg {
@@ -250,13 +250,13 @@
   transform: rotate(-90deg);
 }
 .welcome-action-indicator[data-done='true'] {
-  color: var(--green);
+  color: var(--hh-success-ink);
 }
 
 .harness-pick-expanded {
   border: 1px solid var(--line);
   border-radius: 14px;
-  background: var(--white);
+  background: var(--surface);
 }
 .harness-pick-expanded > .harness-pick-row {
   box-shadow: none;

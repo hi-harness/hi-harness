@@ -4,6 +4,7 @@ import { Fragment } from 'react';
 import type { ChatMessage, MessageReference, SessionReferenceSource } from '@hh/contracts';
 import { messageReferences, referenceDisplayTitle } from './message-references.js';
 import { referenceSegments } from './reference-draft.js';
+import { UserMessageText } from './user-message-text.js';
 
 function ReferenceChip({
   reference,
@@ -19,7 +20,7 @@ function ReferenceChip({
     <button
       type="button"
       className={'chat-reference-chip' + (inline ? ' message-inline-reference' : '')}
-      title={`${reference.sourceLabel} · ${title}`}
+      data-ui-tooltip={`${reference.sourceLabel} · ${title}`}
       aria-label={t('desktop.referenceChips.viewReference', { title })}
       data-reference-copy={reference.sourceUrl ?? `@${reference.sourceLabel} · ${title}`}
       onClick={() => onPreview(reference)}
@@ -58,7 +59,7 @@ export function UserMessage({
       }}
     >
       {text && (
-        <div>
+        <UserMessageText text={text}>
           {segments.map((part, index) => (
             <Fragment key={index}>
               {typeof part === 'string' ? (
@@ -68,7 +69,7 @@ export function UserMessage({
               )}
             </Fragment>
           ))}
-        </div>
+        </UserMessageText>
       )}
       {!inline && references.length > 0 && (
         <div

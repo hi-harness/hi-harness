@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopBridge, installedWindows, windowsHost, windowsRequest } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { Drawer } from './components.js';
@@ -234,7 +235,7 @@ export function ChatImage({
           <img className="artifact-image" src={source} alt={name} />
         </Drawer>
       )}
-      {error && <span role="status">{error}</span>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </span>
   );
 }

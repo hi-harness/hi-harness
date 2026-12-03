@@ -1,5 +1,7 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
+import { UiSwitch } from './ui-switch.js';
 import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
 import type {
   MemoryDocument,
@@ -24,7 +26,9 @@ import {
 import { createGraphDragMotion } from './memory-graph-motion.js';
 import { memoryTypeFilterOptions, type MemoryTypeFilter } from './memory-type-options.js';
 import { MessageMarkdown } from './message-markdown.js';
+import { UiSearchField } from './ui-search-field.js';
 import { UiSelect } from './ui-select.js';
+import { UiTooltip } from './ui-tooltip.js';
 import './memory-panel.css';
 
 const types = {
@@ -202,7 +206,7 @@ function GraphTaskLog({
     </>
   );
   return hasBuiltGraph ? (
-    <details className="memory-graph-log memory-graph-log-compact">
+    <details className="memory-graph-log memory-graph-log-compact ui-disclosure">
       <summary>{t('desktop.graph.viewBuildLog')}</summary>
       <div>{contents}</div>
     </details>
@@ -510,7 +514,7 @@ function GraphCanvas({
         {hasFactNodes && (
           <button
             aria-pressed={showFacts}
-            title={t('desktop.graph.toggleFacts')}
+            data-ui-tooltip={t('desktop.graph.toggleFacts')}
             onClick={() => setShowFacts((value) => !value)}
           >
             {t('desktop.memory.fact')}
@@ -677,7 +681,7 @@ function GraphCanvas({
         </g>
       </svg>
       {hoveredNode && !drag.current && (
-        <div
+        <UiTooltip as="div" wrap
           className={`memory-graph-card ${hoveredNode.type.toLowerCase()}${hoveredOnRight ? ' left' : ''}`}
           role="status"
         >
@@ -690,12 +694,12 @@ function GraphCanvas({
           {hoveredFacts.map((fact) => (
             <p key={fact.factId}>{short(fact.statement, 46)}</p>
           ))}
-        </div>
+        </UiTooltip>
       )}
       {selectedNode && (
         <button
           className="memory-graph-inspect"
-          title={selectedNode.name}
+          data-ui-tooltip={selectedNode.name}
           onClick={() => onInspect(selectedNode.id)}
         >
           <span>{selectedNode.name}</span>
@@ -766,6 +770,7 @@ export function MemoryPanel({
   const [graphSetting, setGraphSetting] = useState<'ready' | 'saving' | 'checking'>('ready');
   const [statusError, setStatusError] = useState('');
   const [graphSettingNotice, setGraphSettingNotice] = useState('');
+  const [graphSaveFailed, setGraphSaveFailed] = useState(false);
   const generation = useRef(0);
   const detailGeneration = useRef(0);
   useEffect(() => {
@@ -884,6 +889,7 @@ export function MemoryPanel({
     if (!status || !data || loading || graphSetting !== 'ready' || retryState === 'submitting')
       return;
     setGraphSetting('saving');
+    setGraphSaveFailed(false);
     setGraphSettingNotice(t('desktop.graph.saving'));
     setRetryNotice('');
     try {
@@ -895,6 +901,7 @@ export function MemoryPanel({
       );
       window.dispatchEvent(new Event(graphSettingsChanged));
     } catch {
+      setGraphSaveFailed(true);
       setGraphSettingNotice(t('desktop.graph.saveUnconfirmed'));
     }
     setGraphSetting('checking');
@@ -984,17 +991,14 @@ export function MemoryPanel({
         className="memory-panel memory-graph-load-state"
         aria-label={t('desktop.graph.localMemory')}
       >
-        <div className="memory-empty" role={moduleUnavailable ? 'status' : 'alert'}>
+        <div className="memory-empty">
+          {!moduleUnavailable && (
+            <FeedbackToast blocking>{t('desktop.graph.graphReadFailedHint')}</FeedbackToast>
+          )}
           <strong>
             {t(moduleUnavailable ? 'desktop.graph.moduleOff' : 'desktop.graph.graphReadFailed')}
           </strong>
-          <p>
-            {t(
-              moduleUnavailable
-                ? 'desktop.graph.moduleOffHint'
-                : 'desktop.graph.graphReadFailedHint',
-            )}
-          </p>
+          {moduleUnavailable && <p>{t('desktop.graph.moduleOffHint')}</p>}
           <div className="memory-graph-load-actions">
             {onBackToLibrary && (
               <button type="button" className="pill" onClick={onBackToLibrary}>
@@ -1017,17 +1021,14 @@ export function MemoryPanel({
   return (
     <section className="memory-panel" aria-label={t('desktop.graph.localMemory')}>
       <div className="memory-toolbar">
-        <div className="memory-search-field memory-graph-search">
-          <Icon name="search" />
-          <input
-            aria-label={t('desktop.graph.search')}
-            type="search"
-            placeholder={t('desktop.graph.search')}
-            maxLength={200}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </div>
+        <UiSearchField
+          className="memory-graph-search"
+          ariaLabel={t('desktop.graph.search')}
+          placeholder={t('desktop.graph.search')}
+          maxLength={200}
+          value={query}
+          onChange={setQuery}
+        />
         <div className="memory-toolbar-actions">
           <UiSelect
             label={t('desktop.memory.filter')}
@@ -1045,12 +1046,11 @@ export function MemoryPanel({
           {graphVisible && data && status && (
             <span className="memory-graph-toggle">
               {t('desktop.graph.toggle')}
-              <button
+              <UiSwitch
                 type="button"
-                className="memory-switch"
                 role="switch"
                 aria-label={t('desktop.graph.toggle')}
-                aria-checked={status.graph.configuredEnabled}
+                checked={status.graph.configuredEnabled}
                 aria-disabled={loading || graphSetting !== 'ready' || retryState === 'submitting'}
                 onClick={() => void toggleGraph()}
               />
@@ -1069,25 +1069,19 @@ export function MemoryPanel({
           {!graphOnly && <span className="memory-agent">Agent · {agentName}</span>}
         </div>
       </div>
-      {error && (
-        <div role="alert" className="memory-error">
-          {error}
-        </div>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {data && statusError && statusError !== 'not_found' && (
-        <p role="status" className="memory-graph-retry-notice">
-          {t('desktop.graph.statusReadFailed')}
-        </p>
+        <FeedbackToast tone="danger">{t('desktop.graph.statusReadFailed')}</FeedbackToast>
       )}
       {graphVisible && graphSettingNotice && (
-        <p role="status" className="memory-graph-retry-notice">
+        <FeedbackToast tone={graphSaveFailed ? 'danger' : 'default'}>
           {graphSettingNotice}
-        </p>
+        </FeedbackToast>
       )}
       {graphVisible && retryNotice && (
-        <p role="status" className="memory-graph-retry-notice">
+        <FeedbackToast tone={retryState === 'unconfirmed' ? 'danger' : 'default'}>
           {retryNotice}
-        </p>
+        </FeedbackToast>
       )}
       {loading || waitingForStatus ? (
         <div role="status" className="memory-empty">
@@ -1152,7 +1146,7 @@ export function MemoryPanel({
                           t('desktop.graph.checkModel'))}{' '}
                       {t('desktop.graph.searchStillAvailable')}
                     </p>
-                    <details>
+                    <details className="ui-disclosure">
                       <summary>{t('desktop.graph.modelSource')}</summary>
                       <p>{t('desktop.graph.supportedModels')}</p>
                     </details>

@@ -8,6 +8,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -16,17 +17,17 @@ import { Icon, IconButton, SettingsDetailContext, type IconName } from './compon
 import { PluginIcon, type PluginUiItem } from './plugin-ui.js';
 
 export const settingsNavigation = [
-  ['about', 'settings.nav.general', 'person'],
-  ['output-rules', 'settings.output.title', 'moon'],
-  ['connections', 'settings.nav.connections', 'apps'],
+  ['about', 'settings.nav.general', 'gear'],
+  ['output-rules', 'settings.output.title', 'file-check'],
+  ['connections', 'settings.nav.connections', 'plug-connection'],
   ['runtime', 'settings.nav.runtime', 'terminal'],
-  ['models', 'settings.nav.models', 'computer'],
+  ['models', 'settings.nav.models', 'chip'],
   ['model-usage', 'settings.nav.usage', 'chart'],
   ['memory-store', 'settings.nav.memory', 'memory'],
-  ['skills', 'settings.nav.skills', 'list'],
-  ['pets', 'settings.nav.pets', 'person'],
+  ['skills', 'settings.nav.skills', 'wrench'],
+  ['pets', 'settings.nav.pets', 'robot-companion'],
   ['plugins', 'settings.nav.plugins', 'puzzle'],
-  ['activity', 'settings.nav.activity', 'clock'],
+  ['activity', 'settings.nav.activity', 'history'],
   ['storage-space', 'settings.nav.storage', 'storage'],
 ] as const satisfies readonly (readonly [string, MessageKey, IconName])[];
 
@@ -67,14 +68,17 @@ export function SettingsDialog({
   runtimeCountRef(slot: HTMLSpanElement | null): void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const [headingSlot, setHeadingSlot] = useState<HTMLSpanElement | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = document.activeElement;
     const element = dialog.current!;
     element.showModal();
+    title.current?.focus({ preventScroll: true });
     return () => {
       element.close();
-      if (previous instanceof HTMLElement) previous.focus();
+      if (previous instanceof HTMLElement && previous.isConnected)
+        previous.focus({ preventScroll: true });
     };
   }, []);
   const navigation = useContext(SettingsDetailContext)!;
@@ -123,7 +127,9 @@ export function SettingsDialog({
     >
       <div className="settings-layout">
         <aside className="settings-sidebar">
-          <h1 id="settings-title">{t('settings.title')}</h1>
+          <h1 id="settings-title" ref={title} tabIndex={-1}>
+            {t('settings.title')}
+          </h1>
           <nav aria-label={t('settings.categories')}>
             {settingsNavigation
               .filter(([id]) => id !== 'storage-space' || storageSpaceAvailable)

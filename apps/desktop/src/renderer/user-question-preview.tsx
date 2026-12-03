@@ -1,5 +1,6 @@
 import { t } from './locale.js';
 import { useRef, useState } from 'react';
+import { TextArea } from '@heroui/react/textarea';
 import { Icon } from './components.js';
 import { UserQuestionCard, type UserAnswer, type UserQuestion } from './user-question.js';
 import './user-question-preview.css';
@@ -136,7 +137,8 @@ function PreviewConversation({
             setDraft('');
           }}
         >
-          <textarea
+          <TextArea
+            variant="secondary"
             ref={composer}
             aria-label={t('desktop.questionPreview.composer')}
             placeholder={t('desktop.questionPreview.composer')}

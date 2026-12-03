@@ -1,0 +1,24 @@
+/* Gravity 使用官方填充路径；局部容器可覆盖尺寸和 currentColor。 */
+svg.hh-icon {
+  display: block;
+  width: var(--hh-icon-size, 18px);
+  height: var(--hh-icon-size, 18px);
+  flex-shrink: 0;
+  fill: none;
+  stroke: none;
+}
+
+:where(svg.hh-icon, svg.hh-control-icon) {
+  --hh-icon-min-stroke-px: 1.2px;
+  --hh-icon-min-stroke-units: calc(var(--hh-icon-min-stroke-px) * var(--hh-icon-units-per-pixel, 1));
+}
+svg[data-icon-outline] {
+  /* 以 16×16 图形的标准笔画为基准，优先保持 1.2px 的可见下限。 */
+  --hh-icon-source-stroke: 1.5px;
+  --hh-icon-outline-adjustment: calc(max(var(--hh-icon-min-stroke-px), var(--hh-icon-min-stroke-units)) - var(--hh-icon-source-stroke));
+  overflow: visible;
+}
+/* 这三个裁切仅用来限制旧的 16×16 画板，避免截断小尺寸的补偿描边。 */
+svg[data-icon-outline]:is([data-icon='chart'], [data-icon='apps'], [data-icon='binoculars']) > defs > g > g {
+  clip-path: none;
+}

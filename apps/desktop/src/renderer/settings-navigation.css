@@ -25,19 +25,12 @@
   font-weight: 600;
   overflow-wrap: anywhere;
 }
-.settings-subpage-nav .icon-button {
-  width: 32px;
-  height: 32px;
-  flex: none;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-}
-.settings-subpage-nav .icon-button:hover {
-  background: var(--hover);
-}
 .settings-subpage-nav .settings-back {
-  background: var(--subtle);
+  width: var(--hh-button-height);
+  height: var(--hh-button-height);
+}
+.settings-subpage-nav .settings-back:hover {
+  background: var(--default);
 }
 .settings-subpage > .settings-subpage-body {
   flex: 1;

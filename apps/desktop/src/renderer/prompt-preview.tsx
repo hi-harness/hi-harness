@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { TextArea } from '@heroui/react/textarea';
 import type { PromptCapture } from '@hh/contracts';
 import { desktopLanguage, t } from './locale.js';
 import type {
@@ -323,7 +324,7 @@ export function PromptPreview({
         <p
           className="developer-note developer-token-scope"
           role="status"
-          title={t('desktop.developerTools.promptTokenMethod')}
+          data-ui-tooltip={t('desktop.developerTools.promptTokenMethod')}
         >
           {estimate
             ? t('desktop.developerTools.promptTokenEstimate', { total: estimateLabel(total) })
@@ -354,7 +355,8 @@ export function PromptPreview({
         </div>
       )}
       {view === 'raw' && (
-        <textarea
+        <TextArea
+          variant="secondary"
           className="developer-raw-json"
           aria-label={t('desktop.developerTools.requestContext')}
           readOnly

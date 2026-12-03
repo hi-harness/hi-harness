@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { ContentFade } from './content-fade.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { ConnectionDialog as Drawer } from './connection-dialog.js';
@@ -17,6 +18,7 @@ import { ConnectionState } from './connection-progress.js';
 import { LoadingLabel } from './loading.js';
 import { Icon } from './components.js';
 import { desktopLanguage, t } from './locale.js';
+import { UiSearchField } from './ui-search-field.js';
 
 function Brand({
   presentation,
@@ -183,16 +185,13 @@ export function ApplicationPicker({
           ) : (
             <h2>{t('market.title')}</h2>
           )}
-          <label className="market-search">
-            <Icon name="search" />
-            <input
-              type="search"
-              aria-label={t('settings.connections.searchApplications')}
-              placeholder={t('settings.connections.searchApplications')}
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </label>
+          <UiSearchField
+            className="market-search"
+            ariaLabel={t('settings.connections.searchApplications')}
+            placeholder={t('settings.connections.searchApplications')}
+            value={search}
+            onChange={setSearch}
+          />
         </header>
         <ContentFade changeKey={JSON.stringify([Boolean(page), error, offset, apps.map(key)])}>
           {showFeatured && (
@@ -273,14 +272,13 @@ export function ApplicationPicker({
                         setCategoriesOpen(false);
                       }}
                     >
-                      <input
-                        type="search"
-                        aria-label={t('market.findCategory')}
+                      <UiSearchField
+                        ariaLabel={t('market.findCategory')}
                         placeholder={t('market.findCategory')}
                         value={categoryQuery}
-                        onChange={(e) => setCategoryQuery(e.target.value)}
+                        onChange={setCategoryQuery}
                       />
-                      <div>
+                      <div className="market-category-list">
                         {filteredCategories.map((c) => (
                           <button
                             key={c}
@@ -488,7 +486,6 @@ export function ConnectionSettings({
         </h3>
         {onAdd && (
           <button className="pill primary cap-add" onClick={onAdd}>
-            <Icon name="plus" />
             {t('cap.add')}
           </button>
         )}
@@ -572,11 +569,7 @@ export function ConnectionSettings({
           )}
         </div>
       )}
-      {actionError && (
-        <p className="connection-inline-error" role="alert">
-          {actionError}
-        </p>
-      )}
+      {actionError && <FeedbackToast tone="danger">{actionError}</FeedbackToast>}
     </section>
   );
 }

@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { useState, useRef, useEffect } from 'react';
 import { desktopIdentity } from './account-client.js';
 import { t } from './locale.js';
@@ -211,7 +212,7 @@ export function CodexAccount({
           onBrowser={() => void change('browser')}
         />
       )}
-      {error && <p role="alert">{t('settings.codexAccount.failed')}</p>}
+      {error && <FeedbackToast tone="danger">{t('settings.codexAccount.failed')}</FeedbackToast>}
     </section>
   );
 }

@@ -1,6 +1,11 @@
+import { FeedbackToast } from './result-toast.js';
+import { Checkbox } from '@heroui/react/checkbox';
+import { Input } from '@heroui/react/input';
+import { Label } from '@heroui/react/label';
+import { ToggleButton } from '@heroui/react/toggle-button';
+import { ToggleButtonGroup } from '@heroui/react/toggle-button-group';
 import { transitionSetup as transitionSetupContent } from './setup-transition.js';
 
-const transitionSetup = (update: () => void) => transitionSetupContent(update, false, true);
 import type { AccountLoginProviderView, AccountView } from '@hh/contracts';
 import { desktopAgentName, desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -18,7 +23,10 @@ export interface AccountSubmission {
 }
 export type AccountLoginProvider = AccountLoginProviderView;
 
+const transitionSetup = (update: () => void) => transitionSetupContent(update, false, true);
+
 const lastUsernameKey = 'hh.desktop.lastUsername';
+const accountModes = ['register', 'login'] as const;
 
 export function rememberLoginAccount(account: AccountView | undefined) {
   if (account?.kind === 'registered') localStorage.setItem(lastUsernameKey, account.username);
@@ -172,31 +180,34 @@ export function AccountForm({
       )}
       {showEmail && (
         <>
-          <div className="auth-tabs" aria-label={t('settings.accountForm.accountActions')}>
-            {(['register', 'login'] as const).map((value) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={mode === value}
-                className={mode === value ? 'selected' : ''}
-                disabled={busy}
-                onClick={() => {
-                  if (value === mode) return;
-                  transitionSetup(() => {
-                    setMode(value);
-                    setTransfer(false);
-                    setVisible(false);
-                    setError('');
-                    setPassword('');
-                  });
-                }}
-              >
+          <ToggleButtonGroup
+            className="auth-tabs"
+            aria-label={t('settings.accountForm.accountActions')}
+            isDetached
+            isDisabled={busy}
+            selectionMode="single"
+            disallowEmptySelection
+            selectedKeys={[mode]}
+            onSelectionChange={(keys) => {
+              const next = accountModes.find((value) => keys.has(value));
+              if (!next || next === mode) return;
+              transitionSetup(() => {
+                setMode(next);
+                setTransfer(false);
+                setVisible(false);
+                setError('');
+                setPassword('');
+              });
+            }}
+          >
+            {accountModes.map((value) => (
+              <ToggleButton id={value} key={value}>
                 {value === 'register'
                   ? t('settings.accountForm.createAccount')
                   : t('settings.accountForm.signIn')}
-              </button>
+              </ToggleButton>
             ))}
-          </div>
+          </ToggleButtonGroup>
           <div className="auth-title">
             <h2>
               {register
@@ -211,7 +222,9 @@ export function AccountForm({
           </div>
           <label>
             {t(register ? 'settings.accountForm.email' : 'settings.accountForm.emailOrUsername')}
-            <input
+            <Input
+              variant="secondary"
+              fullWidth
               name="username"
               type={register ? 'email' : 'text'}
               inputMode={register ? 'email' : 'text'}
@@ -223,7 +236,7 @@ export function AccountForm({
               required
               maxLength={254}
               disabled={busy}
-              placeholder={register ? 'you@example.com' : undefined}
+              placeholder={register ? 'you@example.com' : ''}
               onChange={(event) => {
                 setTransfer(false);
                 if (register) setRegistrationEmail(event.target.value);
@@ -234,7 +247,9 @@ export function AccountForm({
           {register && (
             <label>
               {t('settings.accountForm.yourNickname')}
-              <input
+              <Input
+                variant="secondary"
+                fullWidth
                 name="displayName"
                 autoComplete="nickname"
                 value={displayName}
@@ -249,7 +264,9 @@ export function AccountForm({
           <label>
             {t('settings.accountForm.password')}
             <div className="password-field">
-              <input
+              <Input
+                variant="secondary"
+                fullWidth
                 name="password"
                 type={visible ? 'text' : 'password'}
                 autoComplete={register ? 'new-password' : 'current-password'}
@@ -282,7 +299,9 @@ export function AccountForm({
           {register && (
             <label>
               {t('settings.accountForm.agentName')}
-              <input
+              <Input
+                variant="secondary"
+                fullWidth
                 name="agentName"
                 value={agentName}
                 maxLength={120}
@@ -293,18 +312,17 @@ export function AccountForm({
             </label>
           )}
           {transferGuest && (
-            <label className="transfer-guest">
-              <input
-                type="checkbox"
-                checked={transfer}
-                disabled={busy}
-                onChange={(event) => setTransfer(event.target.checked)}
-              />
-              <span>
-                {t('settings.accountForm.transferGuest')}
-                <small>{t('settings.accountForm.transferHelp')}</small>
-              </span>
-            </label>
+            <Checkbox isSelected={transfer} isDisabled={busy} onChange={setTransfer}>
+              <Checkbox.Content className="transfer-guest">
+                <Checkbox.Control>
+                  <Checkbox.Indicator />
+                </Checkbox.Control>
+                <Label>
+                  {t('settings.accountForm.transferGuest')}
+                  <small>{t('settings.accountForm.transferHelp')}</small>
+                </Label>
+              </Checkbox.Content>
+            </Checkbox>
           )}
           <button className="pill primary auth-submit" type="submit" disabled={busy}>
             {busy ? (
@@ -316,16 +334,11 @@ export function AccountForm({
             ) : (
               t('settings.accountForm.signInToHh')
             )}
-            <span aria-hidden="true">↗</span>
           </button>
         </>
       )}
       {children}
-      {error && (
-        <p className="runtime-error" role="alert">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </form>
   );
 }
@@ -392,7 +405,9 @@ export function LocalNameForm({
       </div>
       <label>
         {t('settings.accountForm.yourNickname')}
-        <input
+        <Input
+          variant="secondary"
+          fullWidth
           name="displayName"
           autoComplete="nickname"
           required
@@ -402,7 +417,7 @@ export function LocalNameForm({
           onChange={(e) => setName(e.target.value)}
         />
       </label>
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       <button
         className="pill primary auth-submit"
         aria-busy={busy}

@@ -1,0 +1,10 @@
+{
+  "package": "@heroui/styles",
+  "version": "3.2.8",
+  "source": "https://registry.npmjs.org/@heroui/styles/-/styles-3.2.8.tgz",
+  "integrity": "sha512-66+qgy4Hj1llJHYQw4d7wM5+/lkZrAl0LFUcQZTo68VYOy2eVXzHc0IYKLDMz6sSlDfQfI/uDnuEFbcA0BAwCQ==",
+  "file": "dist/heroui.min.css",
+  "sha256": "ad7e9b37617012129f722a578003bcb11ed69765e3e10a715dd53f520f4da038",
+  "license": "Apache-2.0; bundled Tailwind CSS carries its MIT notice",
+  "note": "Official precompiled distribution, unchanged. Do not hand-edit this file."
+}

@@ -16,6 +16,12 @@ export function mount(element, context) {
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   element.replaceChildren(form, status);
+  function notify(message, tone) {
+    if (context.showFeedback) {
+      status.textContent = '';
+      context.showFeedback(status, message, tone);
+    } else status.textContent = message;
+  }
   let active = true;
   let selectedAccount;
   function show(data, restoreFocus = false) {
@@ -146,7 +152,7 @@ export function mount(element, context) {
               .forEach((v, i) => {
                 inputs[i].checked = v.enabled;
               });
-            status.textContent = local('已保存', 'Saved');
+            notify(local('已保存', 'Saved'), 'default');
           } catch {
             if (active)
               await load(
@@ -169,7 +175,7 @@ export function mount(element, context) {
       const data = await context.client.request('GET', '/' + section);
       if (!active) return;
       show(data);
-      if (message && data.connected !== false) status.textContent = message;
+      if (message && data.connected !== false) notify(message, 'danger');
     } catch {
       if (!active) return;
       const retry = document.createElement('button');
@@ -177,7 +183,7 @@ export function mount(element, context) {
       retry.textContent = local('重试', 'Retry');
       retry.onclick = () => void load();
       form.replaceChildren(retry);
-      status.textContent = local('暂时无法读取钉钉设置。', 'Could not load DingTalk settings.');
+      notify(local('暂时无法读取钉钉设置。', 'Could not load DingTalk settings.'), 'danger');
     }
   }
   void load();

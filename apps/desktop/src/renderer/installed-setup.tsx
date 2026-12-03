@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { transitionSetup } from './setup-transition.js';
 import { useDesktopLanguage } from './locale.js';
 import { BrandMark, SetupProgress } from './setup-frame.js';
@@ -354,11 +355,7 @@ export function InstalledSetupView() {
             onExternalLogin={(providerId) => signIn('externalLogin', { providerId })}
             onSubmit={({ action, input }) => signIn(action, input)}
           />
-          {error && (
-            <p role="alert" className="runtime-error">
-              {error}
-            </p>
-          )}
+          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
         </FirstLogin>
       );
     return (
@@ -372,7 +369,7 @@ export function InstalledSetupView() {
         </h1>
         {error ? (
           <>
-            <p role="alert">{error}</p>
+            <FeedbackToast tone="danger">{error}</FeedbackToast>
             <button
               className="hh-first-start"
               disabled={detecting || Boolean(busy) || !account}
@@ -510,11 +507,7 @@ export function InstalledSetupView() {
                 )}
               </div>
             )}
-            {error && (
-              <p className="runtime-error" role="alert">
-                {error}
-              </p>
-            )}
+            {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             <button
               className="pill primary auth-submit"
               disabled={!error || detecting || Boolean(busy)}
@@ -626,7 +619,7 @@ export function InstalledSetupView() {
               </div>
             )}
             {settings?.codexPath && (
-              <details className="codex-path">
+              <details className="codex-path ui-disclosure">
                 <summary>{t('settings.installedSetup.showCodexPath')}</summary>
                 <code>{settings.codexPath}</code>
               </details>
@@ -640,11 +633,7 @@ export function InstalledSetupView() {
                 <small>{t('settings.installedSetup.openConnectionsInHhTo')}</small>
               </p>
             </div>
-            {error && (
-              <p className="runtime-error" role="alert">
-                {error}
-              </p>
-            )}
+            {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             <button
               className="pill primary auth-submit"
               type="submit"
@@ -655,7 +644,6 @@ export function InstalledSetupView() {
               ) : (
                 t('settings.installedSetup.saveSettings')
               )}
-              <span aria-hidden="true">↗</span>
             </button>
             <div className="setup-footer">
               <button
@@ -669,11 +657,7 @@ export function InstalledSetupView() {
             </div>
           </form>
         )}
-        {step === 'account' && error && (
-          <p className="runtime-error" role="alert">
-            {error}
-          </p>
-        )}
+        {step === 'account' && error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </section>
     </main>
   );

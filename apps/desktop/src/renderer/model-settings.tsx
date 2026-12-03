@@ -1,8 +1,10 @@
+import { Input } from '@heroui/react/input';
 import { OverlayPresence } from './overlay-presence.js';
 import { SetupModelCheck } from './setup-model-card.js';
-import { useResultToast } from './result-toast.js';
+import { FeedbackToast, useResultToast } from './result-toast.js';
 import { t } from './locale.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
+import { SettingsFieldGroup } from './settings-field-group.js';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './components.js';
 import { HoverPopover, useRowPopover } from './hover-popover.js';
@@ -55,21 +57,26 @@ export function RuntimeConversationModels({
   const selected = options.find((option) => option.value === value);
   const customTitle = t('settings.modelSettings.customModels');
   return (
-    <section className="setup-suite setup-main-picker" aria-label={title}>
-      <header>
-        <strong>{title}</strong>
-        {(kind === 'codex' || kind === 'pi') && (
-          <button
-            type="button"
-            className="account-link"
-            aria-haspopup="dialog"
-            onClick={() => setEditing(true)}
-          >
-            {customTitle}
-          </button>
-        )}
-        <SetupModelCheck ready={Boolean(selected && !selected.disabled && !error)} />
-      </header>
+    <SettingsFieldGroup
+      title={title}
+      cardClassName="runtime-conversation-models setup-main-picker"
+      headingInside
+      actions={
+        <div className="setup-card-actions">
+          {(kind === 'codex' || kind === 'pi') && (
+            <button
+              type="button"
+              className="pill"
+              aria-haspopup="dialog"
+              onClick={() => setEditing(true)}
+            >
+              {customTitle}
+            </button>
+          )}
+          <SetupModelCheck ready={Boolean(selected && !selected.disabled && !error)} />
+        </div>
+      }
+    >
       <UiSelect
         label={label}
         appearance="compact"
@@ -81,7 +88,7 @@ export function RuntimeConversationModels({
           if (await onSave(key)) showToast(t('settings.modelSettings.modelSaved'));
         }}
       />
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {nextRunNote && <p className="run-muted">{nextRunNote}</p>}
       <OverlayPresence>
         {editing && (
@@ -94,7 +101,7 @@ export function RuntimeConversationModels({
         )}
       </OverlayPresence>
       {toast}
-    </section>
+    </SettingsFieldGroup>
   );
 }
 
@@ -147,42 +154,34 @@ export function ModelSettingsPanel({
   const title = t(
     actionsOnly ? 'settings.runtimeModels.configured' : 'settings.modelSettings.customModels',
   );
-  return (
-    <section
-      className={actionsOnly ? 'model-settings embedded' : 'model-settings settings-group'}
-      aria-label={title}
-    >
-      <header className="model-settings-header">
-        {actionsOnly ? <h3>{title}</h3> : <h2>{title}</h2>}
-        <div className="model-settings-actions">
-          <button
-            className="pill"
-            disabled={busy}
-            onClick={() => {
-              setError('');
-              setImporting(true);
-            }}
-          >
-            {t('settings.modelSettings.importGpt')}
-          </button>
-          <button
-            ref={addButton}
-            className="pill"
-            disabled={busy}
-            onClick={() => {
-              setEditing(null);
-              setError('');
-            }}
-          >
-            {t('settings.modelSettings.addModel')}
-          </button>
-        </div>
-      </header>
-      {error && (
-        <p role="alert" className="runtime-error">
-          {error}
-        </p>
-      )}
+  const actions = (
+    <div className="model-settings-actions">
+      <button
+        className="pill"
+        disabled={busy}
+        onClick={() => {
+          setError('');
+          setImporting(true);
+        }}
+      >
+        {t('settings.modelSettings.importGpt')}
+      </button>
+      <button
+        ref={addButton}
+        className={actionsOnly ? 'pill' : 'pill primary'}
+        disabled={busy}
+        onClick={() => {
+          setEditing(null);
+          setError('');
+        }}
+      >
+        {t('settings.modelSettings.addModel')}
+      </button>
+    </div>
+  );
+  const content = (
+    <>
+      {error && <FeedbackToast blocking>{error}</FeedbackToast>}
       {toast}
       {importing && (
         <GptModelImport
@@ -294,7 +293,20 @@ export function ModelSettingsPanel({
           <p>{t('settings.modelSettings.deleteNamedModel', { name: pendingDelete.name })}</p>
         </SettingsFormDialog>
       )}
+    </>
+  );
+  return actionsOnly ? (
+    <section className="model-settings embedded" aria-label={title}>
+      <header className="model-settings-header">
+        <h3>{title}</h3>
+        {actions}
+      </header>
+      {content}
     </section>
+  ) : (
+    <SettingsFieldGroup title={title} cardClassName="model-settings" headingInside actions={actions}>
+      {content}
+    </SettingsFieldGroup>
   );
 }
 function ModelForm({
@@ -401,7 +413,7 @@ function ModelForm({
         />
         <label className="settings-form-field">
           <span className="settings-key-heading">
-            API Key{' '}
+            {t('settings.decisionSettings.apiKey')}{' '}
             {provider === 'https://api.openai.com/v1' && (
               <a
                 className="settings-key-link"
@@ -413,7 +425,8 @@ function ModelForm({
               </a>
             )}
           </span>
-          <input
+          <Input
+            variant="secondary"
             type="password"
             autoComplete="new-password"
             required
@@ -433,7 +446,8 @@ function ModelForm({
           <>
             <label className="settings-form-field">
               {t('settings.modelSettings.serviceUrl')}
-              <input
+              <Input
+                variant="secondary"
                 type="url"
                 required
                 disabled={busy}
@@ -468,7 +482,7 @@ function ModelForm({
             }}
           />
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </SettingsFormDialog>
     );
   return (
@@ -482,7 +496,8 @@ function ModelForm({
     >
       <label className="settings-form-field">
         {t('settings.modelSettings.displayName')}
-        <input
+        <Input
+          variant="secondary"
           aria-label={t('settings.modelSettings.modelDisplayName')}
           value={name}
           required
@@ -506,7 +521,8 @@ function ModelForm({
       )}
       <label className="settings-form-field">
         {t('settings.modelSettings.serviceUrl')}
-        <input
+        <Input
+          variant="secondary"
           aria-label={t('settings.modelSettings.modelServiceUrl')}
           value={baseUrl}
           type="url"
@@ -518,7 +534,8 @@ function ModelForm({
       </label>
       <label className="settings-form-field">
         {t('settings.modelSettings.modelId')}
-        <input
+        <Input
+          variant="secondary"
           aria-label={t('settings.modelSettings.modelId')}
           value={model}
           required
@@ -530,7 +547,8 @@ function ModelForm({
       </label>
       <label className="settings-form-field">
         {t('settings.decisionSettings.apiKey')}
-        <input
+        <Input
+          variant="secondary"
           aria-label={t('settings.modelSettings.modelApiKey')}
           type="password"
           autoComplete="new-password"
@@ -546,7 +564,7 @@ function ModelForm({
           }}
         />
       </label>
-      {error && <p role="alert">{error}</p>}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </SettingsFormDialog>
   );
 }

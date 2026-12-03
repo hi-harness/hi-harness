@@ -1,0 +1,142 @@
+.updates-page.card-tab .card-tab-surface {
+  --card-tab-content-gutter: var(--card-tab-title-gutter);
+}
+
+.updates-feed > .pill {
+  margin-block-start: calc(var(--spacing) * 4);
+}
+
+.card-tab .update-list.card-tab-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.update-list > .update-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--spacing) calc(var(--spacing) * 3);
+  padding: calc(var(--spacing) * 3) calc(var(--spacing) * 4);
+  border-radius: var(--hh-control-radius);
+}
+
+.update-card-open {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: start;
+  min-width: 0;
+  padding: 0;
+  color: var(--foreground);
+  text-align: start;
+}
+
+/* 主按钮覆盖卡面，正文下方的两个按钮独立承接点击。 */
+.update-card-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+
+.update-card-body {
+  display: contents;
+}
+
+.update-card-copy {
+  display: grid;
+  gap: var(--spacing);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.update-card-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--spacing) calc(var(--spacing) * 3);
+  min-width: 0;
+}
+
+.update-card-heading > strong {
+  flex: 1 1 10ch;
+  min-width: 0;
+  font-size: var(--hh-font-size-base);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.update-card-heading > time {
+  max-width: 100%;
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.5;
+  text-align: end;
+}
+
+.update-card-preview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+  line-height: 1.5;
+}
+
+.update-card-actions {
+  display: flex;
+  grid-column: 2;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hh-space-2);
+}
+
+.update-card-actions > .pill {
+  position: relative;
+  z-index: 1;
+  justify-content: flex-start;
+  width: fit-content;
+  max-width: 100%;
+  height: auto;
+  min-height: var(--hh-button-height-sm);
+  margin: 0;
+  padding: var(--spacing) calc(var(--hh-button-padding-x) - var(--hh-space-1));
+  font-size: var(--hh-font-size-sm);
+  color: var(--default-foreground);
+  text-align: start;
+}
+
+.update-card-metrics {
+  flex-wrap: wrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.update-card-metrics > small {
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+}
+
+.update-card-metric {
+  display: flex;
+  align-items: baseline;
+  gap: var(--spacing);
+  min-width: 0;
+}
+
+.update-card-metric > * {
+  min-width: 0;
+}
+
+.update-card-actions > .update-goal {
+  max-width: min(100%, 200px);
+}
+.update-card-actions > .update-goal > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.update-detail-dialog > .detail-panel > .message-markdown > ul {
+  padding-inline: 0;
+}

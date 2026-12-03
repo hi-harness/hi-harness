@@ -100,7 +100,7 @@ form {
   margin-top: 8px;
 }
 .nested input {
-  accent-color: var(--blue);
+  accent-color: var(--hh-primary-background);
 }
 .actions {
   justify-content: flex-end;

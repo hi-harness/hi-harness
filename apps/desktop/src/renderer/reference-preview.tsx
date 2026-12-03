@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { referenceDisplayTitle } from './message-references.js';
 import { desktopBridge } from './desktop-bridge.js';
 import { t } from './locale.js';
@@ -67,13 +68,13 @@ export function ReferencePreview({
       </div>
       <div className="reference-preview-body">
         {reference.sourceUrl && (
-          <details className="reference-preview-link">
+          <details className="reference-preview-link ui-disclosure">
             <summary>{t('desktop.referencePreview.originalLink')}</summary>
             <div>{reference.sourceUrl}</div>
           </details>
         )}
         {failed ? (
-          <p role="alert">{t('desktop.referencePreview.unavailable')}</p>
+          <FeedbackToast tone="danger">{t('desktop.referencePreview.unavailable')}</FeedbackToast>
         ) : content === undefined ? (
           <p role="status">
             <LoadingLabel>{t('desktop.referencePreview.loading')}</LoadingLabel>

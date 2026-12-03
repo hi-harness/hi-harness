@@ -1,0 +1,146 @@
+.page.card-tab {
+  width: 100%;
+  min-width: 0;
+}
+
+.page.card-tab[hidden] {
+  display: none;
+}
+
+/* 标题铺满滚动区，内容保留左右留白供投影和焦点环展开。 */
+.card-tab .card-tab-surface {
+  --card-tab-side-space: max(clamp(16px, 3vw, 48px), calc((100% - 1120px) / 2));
+  --card-tab-title-gutter: clamp(8px, 1.3vw, 14px);
+  min-width: 0;
+  padding-block-end: calc(var(--spacing) * 8);
+}
+
+.card-tab .card-tab-surface > :not(.card-tab-header) {
+  margin-inline: calc(var(--card-tab-side-space) + var(--card-tab-content-gutter, 0px));
+}
+
+.card-tab .card-tab-header {
+  position: sticky;
+  z-index: 3;
+  inset-block-start: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: calc(var(--spacing) * 2);
+  margin-block-end: 10px;
+  padding: var(--hh-space-3) clamp(8px, 1.3vw, 14px);
+  background: var(--app);
+}
+
+.card-tab .card-tab-surface > .card-tab-header {
+  padding-block-start: calc(var(--nonchat-page-top, 0px) + var(--hh-space-1) + var(--hh-space-3));
+  padding-inline: calc(var(--card-tab-side-space) + var(--card-tab-title-gutter));
+}
+
+.card-tab .card-tab-header h1 {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.card-tab .card-tab-header p {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.card-tab .card-tab-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr));
+  align-items: stretch;
+  gap: calc(var(--spacing) * 4);
+  min-width: 0;
+}
+
+.tab-card {
+  --tab-card-padding: clamp(20px, 2vw, 24px);
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  padding: var(--tab-card-padding);
+  border: 0;
+  border-radius: var(--hh-card-radius);
+  background: transparent;
+  color: var(--foreground);
+  overflow: visible;
+  text-align: start;
+}
+
+/* 卡片投影独立于点击区，主题图标卡片由图标单独提供动效。 */
+.tab-card::before,
+.tab-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.tab-card::before {
+  z-index: -1;
+  border: var(--hh-card-border-width) solid var(--border);
+  background: var(--tab-card-surface, var(--surface));
+}
+
+.tab-card::after {
+  z-index: -2;
+  box-shadow: 0 3px 8px var(--shadow-soft), 0 9px 22px -6px var(--shadow-deep);
+  opacity: 0;
+}
+
+@media (hover: hover) {
+  .tab-card:not(:disabled, [aria-disabled='true'], [data-disabled='true'], :has(> details[open])):hover::after {
+    opacity: 1;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .tab-card:where(:not(:has(.topic-icon, .idea-icon))) {
+      &:not(:disabled, [aria-disabled='true'], [data-disabled='true'], :has(> details[open])):hover {
+        --tab-card-lift: -2px;
+      }
+
+      &::before,
+      & > :not(.tab-card-hit, .hh-ui-switch),
+      & > .hh-ui-switch > .switch__content,
+      & .tab-card-hit > .tab-card-body {
+        translate: 0 var(--tab-card-lift, 0px);
+        transition: translate 180ms var(--ease-out);
+      }
+
+      &::after {
+        translate: 0 var(--tab-card-lift, 0px);
+        transition: translate 180ms var(--ease-out), opacity 180ms var(--ease-out);
+      }
+    }
+
+    .tab-card:where(:has(.topic-icon, .idea-icon))::after {
+      transition: opacity 180ms var(--ease-out);
+    }
+  }
+}
+
+.tab-card:where(:not(.skill-row)):not(:disabled, [aria-disabled='true'], [data-disabled='true'], :has(> details[open])):active::after {
+  opacity: 0.55;
+}
+
+.tab-card:focus-within {
+  z-index: 1;
+}
+
+.tab-card:is(:focus-visible, :has(.tab-card-hit:focus-visible))::before {
+  box-shadow: var(--hh-focus-ring);
+}
+
+.tab-card:focus-visible,
+.tab-card .tab-card-hit:focus-visible {
+  outline: none;
+}

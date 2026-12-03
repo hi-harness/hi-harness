@@ -1,0 +1,70 @@
+.settings-body {
+  --settings-select-width: 150px;
+}
+
+.settings-form-group {
+  min-width: 0;
+}
+.settings-form-group > :where(:not([hidden], .overlay-presence)) {
+  position: relative;
+}
+.settings-form-group > :where(:not([hidden], .overlay-presence)) ~ :where(:not([hidden], .overlay-presence))::before {
+  position: absolute;
+  inset: 0 14px auto;
+  block-size: var(--hh-divider-width);
+  background: var(--settings-divider-pattern);
+  pointer-events: none;
+  content: '';
+}
+
+.settings-form-label {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--hh-font-size-base);
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.settings-form-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+.settings-form-description {
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+  font-weight: 400;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.settings-form-row {
+  display: grid;
+  align-content: center;
+  min-width: 0;
+  min-height: 52px;
+  padding: 8px 14px;
+}
+.settings-form-row:has(.settings-form-description) {
+  padding-block: 14px;
+}
+.settings-form-row-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.settings-form-row-heading > .settings-form-copy {
+  flex: 1 1 min(100%, 12rem);
+}
+.settings-form-row-action {
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
+}
+.settings-form-row-content {
+  margin-block-start: 4px;
+}
+.settings-form-row-content:empty {
+  display: none;
+}

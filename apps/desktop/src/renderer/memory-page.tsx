@@ -1,11 +1,21 @@
+import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel } from './loading.js';
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type Key, type ReactNode } from 'react';
+import { Button } from '@heroui/react/button';
+import { Input } from '@heroui/react/input';
+import { ListBox } from '@heroui/react/list-box';
+import { Select } from '@heroui/react/select';
+import { Tabs } from '@heroui/react/tabs';
+import { TextArea } from '@heroui/react/textarea';
+import { ToggleButton } from '@heroui/react/toggle-button';
+import { ToggleButtonGroup } from '@heroui/react/toggle-button-group';
 import type { MemoryEntry, MemoryEntryCard, MemoryEntryInput } from '@hh/client-sdk';
 import { client } from './chat-client.js';
-import { Icon, IconButton } from './components.js';
+import { HeroUIControlIcon, Icon, IconButton } from './components.js';
 import { MemoryPanel } from './memory-panel.js';
+import { UiEmptyState } from './ui-empty-state.js';
 import {
   memoryTypeFilterOptions,
   memoryTypeLabels,
@@ -13,6 +23,7 @@ import {
   type MemoryTypeFilter,
 } from './memory-type-options.js';
 import { UiSelect } from './ui-select.js';
+import { UiSearchField } from './ui-search-field.js';
 
 const certaintyLabels = {
   reported: t('desktop.memory.reported'),
@@ -63,6 +74,21 @@ function MemoryDialog({
     const element = dialog.current!;
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      // 优先让 HeroUI 关闭下拉或清除搜索，再处理弹窗的 Escape。
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest('.memory-search-mode-popover, .memory-search-mode [aria-expanded="true"]')
+      ) {
+        return;
+      }
+      if (
+        target instanceof HTMLInputElement &&
+        target.value &&
+        target.matches('.search-field__input')
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) onClose();
@@ -100,7 +126,7 @@ export function MemoryLibraryDialog({
 }) {
   const title = t('desktop.memory.title');
   const [view, setView] = useState<'list' | 'graph'>('list');
-  const libraryTab = useRef<HTMLButtonElement>(null);
+  const libraryTab = useRef<HTMLDivElement>(null);
 
   return (
     <MemoryDialog
@@ -109,43 +135,48 @@ export function MemoryLibraryDialog({
       trigger={trigger}
       onClose={onClose}
     >
-      <section className="memory-page">
+      <Tabs
+        className="memory-page"
+        selectedKey={view}
+        onSelectionChange={(key) => {
+          if (key === 'list' || key === 'graph') setView(key);
+        }}
+      >
         <header className="memory-page-head">
           <h2 tabIndex={-1}>{title}</h2>
-          <div className="memory-view-switch" role="group" aria-label={t('desktop.memory.view')}>
-            <button
-              type="button"
-              ref={libraryTab}
-              aria-pressed={view === 'list'}
-              onClick={() => setView('list')}
-            >
-              {t('desktop.memory.library')}
-            </button>
-            <button type="button" aria-pressed={view === 'graph'} onClick={() => setView('graph')}>
-              {t('desktop.memory.graph')}
-            </button>
-          </div>
+          <Tabs.ListContainer>
+            <Tabs.List aria-label={t('desktop.memory.view')}>
+              <Tabs.Tab id="list" ref={libraryTab}>
+                {t('desktop.memory.library')}
+                <Tabs.Indicator />
+              </Tabs.Tab>
+              <Tabs.Tab id="graph">
+                {t('desktop.memory.graph')}
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            </Tabs.List>
+          </Tabs.ListContainer>
           <IconButton icon="close" label={t('desktop.memory.close')} onClick={onClose} />
         </header>
-        <MemoryEntries hidden={view !== 'list'} />
-        {view === 'graph' && (
-          <div className="memory-graph-scroll">
-            <MemoryPanel
-              agentName={agentName}
-              graphOnly
-              onBackToLibrary={() => {
-                setView('list');
-                libraryTab.current?.focus();
-              }}
-            />
-          </div>
-        )}
-      </section>
+        <Tabs.Panel id="list" className="memory-view-panel" shouldForceMount>
+          <MemoryEntries />
+        </Tabs.Panel>
+        <Tabs.Panel id="graph" className="memory-graph-scroll">
+          <MemoryPanel
+            agentName={agentName}
+            graphOnly
+            onBackToLibrary={() => {
+              setView('list');
+              libraryTab.current?.focus();
+            }}
+          />
+        </Tabs.Panel>
+      </Tabs>
     </MemoryDialog>
   );
 }
 
-function MemoryEntries({ hidden }: { hidden: boolean }) {
+function MemoryEntries() {
   const [entries, setEntries] = useState<MemoryEntryCard[]>([]);
   const [page, setPage] = useState(0);
   const [typeCounts, setTypeCounts] = useState<Record<MemoryEntry['type'], number>>();
@@ -164,6 +195,8 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
   const openingDetail = useRef(0);
   const list = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
+  const searchModeTrigger = useRef<HTMLButtonElement>(null);
+  const [searchModePortal, setSearchModePortal] = useState<HTMLDialogElement>();
   const [selection, setSelection] = useState<{
     entry: MemoryEntryCard;
     trigger: HTMLButtonElement;
@@ -244,7 +277,7 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
 
   const search = (event: FormEvent) => {
     event.preventDefault();
-    load(0);
+    if (!busy) load(0);
   };
 
   const switchType = (next: MemoryTypeFilter) => {
@@ -264,57 +297,104 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
   const showTypeCounts = !showingSimilar && !!allTypeCount;
   const emptyReason = listedSearch.text
     ? 'search'
-    : typeFilter !== 'all' && allTypeCount !== 0
+    : typeFilter !== 'all'
       ? 'filter'
       : 'library';
   const navigate = (nextPage: number) =>
     load(nextPage, typeFilter, listedSearch.text, listedSearch.mode);
 
   return (
-    <div className="memory-library" hidden={hidden}>
+    <div className="memory-library">
       <div className="memory-toolbar">
         <form className="memory-entry-search" role="search" onSubmit={search}>
-          <div className="memory-search-field">
-            <Icon name="search" />
-            <input
-              ref={searchInput}
-              type="search"
-              value={query}
-              aria-label={t('desktop.memory.search')}
-              placeholder={t('desktop.memory.searchPlaceholder')}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <button type="submit" className="memory-search-submit" disabled={busy}>
-              {t('desktop.memory.submitSearch')}
-            </button>
-          </div>
+          <UiSearchField
+            ariaLabel={t('desktop.memory.search')}
+            placeholder={t('desktop.memory.searchPlaceholder')}
+            ref={searchInput}
+            value={query}
+            onChange={setQuery}
+            onClear={() => load(0, typeFilter, '')}
+          />
+          <Button
+            type="submit"
+            variant="secondary"
+            className="memory-search-submit"
+            isDisabled={busy}
+          >
+            {t('desktop.memory.submitSearch')}
+          </Button>
         </form>
-        <UiSelect
-          label={t('desktop.memory.searchMethod')}
-          appearance="compact"
+        <Select
+          aria-label={t('desktop.memory.searchMethod')}
+          className="memory-search-mode"
+          variant="secondary"
           value={mode}
-          options={searchModes}
-          disabled={busy}
-          onChange={(value) => switchMode(value as SearchMode)}
-        />
+          isDisabled={busy}
+          onOpenChange={(open: boolean) => {
+            if (open)
+              setSearchModePortal(searchModeTrigger.current?.closest('dialog') ?? undefined);
+          }}
+          onChange={(value: Key | null) => {
+            if (value === 'text' || value === 'similar') switchMode(value);
+          }}
+        >
+          <Select.Trigger ref={searchModeTrigger}>
+            <Select.Value />
+            <Select.Indicator>
+              <span aria-hidden="true">
+                <HeroUIControlIcon name="chevron-down" />
+              </span>
+            </Select.Indicator>
+          </Select.Trigger>
+          <Select.Popover
+            className="memory-search-mode-popover"
+            placement="bottom start"
+            isNonModal
+            {...(searchModePortal && {
+              boundaryElement: searchModePortal,
+              UNSTABLE_portalContainer: searchModePortal,
+            })}
+          >
+            <ListBox>
+              {searchModes.map(({ value, label }) => (
+                <ListBox.Item key={value} id={value}>
+                  {label}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              ))}
+            </ListBox>
+          </Select.Popover>
+        </Select>
         <button
           type="button"
           className="pill primary memory-create-action"
           aria-haspopup="dialog"
           onClick={(event) => setCreateTrigger(event.currentTarget)}
         >
-          <Icon name="plus" />
           {t('desktop.memory.new')}
         </button>
       </div>
-      <div className="memory-category-filter" role="group" aria-label={t('desktop.memory.filter')}>
+      <ToggleButtonGroup
+        className="memory-category-filter"
+        aria-label={t('desktop.memory.filter')}
+        size="sm"
+        isDetached
+        isDisabled={busy}
+        selectionMode="single"
+        disallowEmptySelection
+        selectedKeys={[typeFilter]}
+        onSelectionChange={(keys) => {
+          const next = memoryTypeFilterOptions.find(({ value }) => keys.has(value));
+          if (next && next.value !== typeFilter) switchType(next.value as MemoryTypeFilter);
+        }}
+      >
         {memoryTypeFilterOptions.map(({ value, label }) => (
-          <button
+          <ToggleButton
+            id={value}
             key={value}
-            type="button"
-            aria-pressed={typeFilter === value}
-            disabled={busy}
-            onClick={() => switchType(value as MemoryTypeFilter)}
+            onPress={() => {
+              if (value === typeFilter) switchType(typeFilter);
+            }}
           >
             {label}
             {showTypeCounts && typeCounts && (
@@ -323,9 +403,9 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
                 {value === 'all' ? allTypeCount : typeCounts[value as MemoryEntry['type']]}
               </span>
             )}
-          </button>
+          </ToggleButton>
         ))}
-      </div>
+      </ToggleButtonGroup>
       <div
         className="memory-entries"
         ref={list}
@@ -334,34 +414,29 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
         aria-busy={busy}
         tabIndex={0}
       >
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
         {(!loaded || (busy && !entries.length)) && !error && (
           <p role="status">
             <LoadingLabel>{t('desktop.memory.loading')}</LoadingLabel>
           </p>
         )}
         {loaded && !busy && !entries.length && !error && (
-          <div className="memory-result-empty">
-            <Icon name={emptyReason === 'search' ? 'search' : 'file'} />
-            <strong>
-              {t(
-                emptyReason === 'search'
-                  ? 'desktop.memory.noSearchResults'
-                  : emptyReason === 'filter'
-                    ? 'desktop.memory.noTypeResults'
-                    : 'desktop.memory.empty',
-              )}
-            </strong>
-            {emptyReason === 'library' ? (
-              <p>{t('desktop.memory.emptyHint')}</p>
-            ) : (
+          <UiEmptyState
+            className="memory-result-empty"
+            media={<Icon name={emptyReason === 'search' ? 'search' : 'file'} />}
+            title={t(
+              emptyReason === 'search'
+                ? 'desktop.memory.noSearchResults'
+                : emptyReason === 'filter'
+                  ? 'desktop.memory.noTypeResults'
+                  : 'desktop.memory.empty',
+            )}
+            description={emptyReason === 'library' ? t('desktop.memory.emptyHint') : undefined}
+          >
+            {emptyReason !== 'library' && (
               <button
                 type="button"
-                className="memory-toolbar-button"
+                className="button button--sm button--secondary ui-empty-action"
                 onClick={() => {
                   if (emptyReason === 'search') {
                     setQuery('');
@@ -381,7 +456,7 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
                 )}
               </button>
             )}
-          </div>
+          </UiEmptyState>
         )}
         {entries.map((entry) => (
           <article key={entry.memoryId} className="memory-entry-card">
@@ -485,7 +560,7 @@ function MemoryEntries({ hidden }: { hidden: boolean }) {
               </header>
               <div className="memory-dialog-body">
                 {detailError ? (
-                  <p role="alert">{detailError}</p>
+                  <FeedbackToast tone="danger">{detailError}</FeedbackToast>
                 ) : (
                   <LoadingLabel>{t('desktop.memory.loading')}</LoadingLabel>
                 )}
@@ -625,7 +700,7 @@ function MemoryDetail({
                 <p className="memory-detail-note">{entry.profileReason}</p>
               )}
               {!!entry.changes?.length && (
-                <details className="memory-sources">
+                <details className="memory-sources ui-disclosure">
                   <summary>{t('desktop.memory.editHistory')}</summary>
                   <ul>
                     {entry.changes.map((change) => (
@@ -641,7 +716,7 @@ function MemoryDetail({
                 </details>
               )}
               {entry.sources?.length ? (
-                <details className="memory-sources">
+                <details className="memory-sources ui-disclosure">
                   <summary>
                     {t('desktop.memory.sourceCount', { count: entry.sources.length })}
                   </summary>
@@ -702,11 +777,7 @@ function MemoryDetail({
             </div>
           </div>
           <footer className="memory-dialog-footer">
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
-              </p>
-            )}
+            {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             {confirmDelete ? (
               <>
                 <span className="memory-detail-score">{t('desktop.memory.deleteQuestion')}</span>
@@ -715,12 +786,18 @@ function MemoryDetail({
                   role="group"
                   aria-label={t('desktop.memory.confirmDelete')}
                 >
-                  <button type="button" autoFocus disabled={deleting} onClick={cancelDelete}>
+                  <button
+                    type="button"
+                    className="pill"
+                    autoFocus
+                    disabled={deleting}
+                    onClick={cancelDelete}
+                  >
                     {t('desktop.memory.cancel')}
                   </button>
                   <button
                     type="button"
-                    className="memory-dialog-danger"
+                    className="pill memory-dialog-danger"
                     disabled={deleting}
                     onClick={() => void remove()}
                   >
@@ -734,12 +811,12 @@ function MemoryDetail({
               </>
             ) : (
               <>
-                <button type="button" onClick={() => setConfirmDelete(true)}>
+                <button type="button" className="pill" onClick={() => setConfirmDelete(true)}>
                   {t('desktop.memory.delete')}
                 </button>
                 <button
                   type="button"
-                  className="memory-dialog-primary"
+                  className="pill primary"
                   ref={editButton}
                   onClick={() => setEditing(true)}
                 >
@@ -811,7 +888,9 @@ function MemoryEdit({
       <div className="memory-dialog-body memory-edit-fields" data-type-editable={typeEditable}>
         <label>
           {t('desktop.memory.name')}
-          <input
+          <Input
+            variant="secondary"
+            fullWidth
             value={form.title}
             maxLength={300}
             aria-label={t('desktop.memory.titlePlaceholder')}
@@ -835,7 +914,9 @@ function MemoryEdit({
         )}
         <label className="memory-edit-content">
           {t('desktop.memory.content')}
-          <textarea
+          <TextArea
+            variant="secondary"
+            fullWidth
             ref={content}
             value={form.content}
             maxLength={12000}
@@ -844,19 +925,15 @@ function MemoryEdit({
             onChange={(event) => setForm({ ...form, content: event.target.value })}
           />
         </label>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </div>
       <footer className="memory-dialog-footer">
-        <button type="button" onClick={onClose}>
+        <button type="button" className="pill" onClick={onClose}>
           {t('desktop.memory.cancel')}
         </button>
         <button
           type="submit"
-          className="memory-dialog-primary"
+          className="pill primary"
           disabled={busy || (!typeEditable && !changed)}
         >
           {busy ? (

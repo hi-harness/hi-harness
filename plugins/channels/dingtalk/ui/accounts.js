@@ -130,6 +130,7 @@ export function accountsPanel(element, context) {
             '暂时无法完成账号操作，请重试。',
             'The account action could not be completed. Try again.',
           );
+      context.showFeedback?.(element, problem, 'danger');
       retry = () => run('status');
       if (action !== 'status') {
         try {
@@ -187,18 +188,21 @@ export function accountsPanel(element, context) {
                 '未能取消连接，请重试。',
                 'Could not cancel the connection. Try again.',
               );
+              context.showFeedback?.(element, problem, 'danger');
               render();
             }),
           ),
         );
-      if (problem) panel.append(paragraph(problem));
+      if (problem && !context.showFeedback) panel.append(paragraph(problem));
       element.append(panel);
       return;
     }
     if (problem) {
-      const p = paragraph(problem);
-      p.setAttribute('role', 'alert');
-      element.append(p);
+      if (!context.showFeedback) {
+        const p = paragraph(problem);
+        p.setAttribute('role', 'alert');
+        element.append(p);
+      }
       if (retry && !busy) element.append(button(text('重试', 'Retry'), retry));
       if (!status?.accounts?.length) return;
     }

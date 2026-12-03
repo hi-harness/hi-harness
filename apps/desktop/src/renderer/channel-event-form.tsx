@@ -1,3 +1,5 @@
+import { FeedbackToast } from './result-toast.js';
+import { Input } from '@heroui/react/input';
 import { useId, useState } from 'react';
 import { Validator, type Schema } from '@cfworker/json-schema';
 import type { ChannelCapability, ChannelChange } from '@hh/contracts';
@@ -5,6 +7,7 @@ import { client } from './chat-client.js';
 import { Icon } from './components.js';
 import { LoadingLabel } from './loading.js';
 import { t } from './locale.js';
+import { UiSelect } from './ui-select.js';
 
 export function readableName(id: string, name?: string, app?: string) {
   if (name?.trim() && (name !== id || !/[_-]/.test(name))) return name.trim();
@@ -132,47 +135,55 @@ function Field({
   const type = Array.isArray(s.type) ? s.type.find((x) => x !== 'null') : s.type;
   const name = readableName(label, s.title);
   const attrs = { id, 'aria-describedby': s.description ? id + '-hint' : undefined };
+  const clearOption = { value: 'unset', label: t('cap.choose') };
   let control;
   const options = s.enum ?? (s.const !== undefined ? [s.const] : undefined);
   if (
     options &&
     options.every((x) => x === null || ['string', 'number', 'boolean'].includes(typeof x))
   ) {
+    const selected = value === undefined ? -1 : options.indexOf(value);
     control = (
-      <select
-        {...attrs}
+      <UiSelect
+        id={id}
+        describedBy={attrs['aria-describedby']}
+        appearance="compact"
+        label={name}
+        placeholder={clearOption.label}
         required={required}
-        value={value === undefined ? '' : String(options.indexOf(value))}
-        onChange={(e) =>
-          change(e.target.value === '' ? undefined : options[Number(e.target.value)])
-        }
-      >
-        <option value="">{t('cap.choose')}</option>
-        {options.map((v, i) => (
-          <option key={i} value={i}>
-            {String(v)}
-          </option>
-        ))}
-      </select>
+        value={selected === -1 ? '' : String(selected)}
+        options={[
+          ...(required ? [] : [clearOption]),
+          ...options.map((option, index) => ({ value: String(index), label: String(option) })),
+        ]}
+        onChange={(next) => change(next === clearOption.value ? undefined : options[Number(next)])}
+      />
     );
   } else if (type === 'boolean') {
     control = (
-      <select
-        {...attrs}
+      <UiSelect
+        id={id}
+        describedBy={attrs['aria-describedby']}
+        appearance="compact"
+        label={name}
+        placeholder={clearOption.label}
         required={required}
         value={value === undefined ? '' : String(value)}
-        onChange={(e) => change(e.target.value === '' ? undefined : e.target.value === 'true')}
-      >
-        <option value="">{t('cap.choose')}</option>
-        <option value="true">{t('cap.yes')}</option>
-        <option value="false">{t('cap.no')}</option>
-      </select>
+        options={[
+          ...(required ? [] : [clearOption]),
+          { value: 'true', label: t('cap.yes') },
+          { value: 'false', label: t('cap.no') },
+        ]}
+        onChange={(next) => change(next === clearOption.value ? undefined : next === 'true')}
+      />
     );
   } else if (type === 'string' || type === 'number' || type === 'integer') {
     const numeric = type !== 'string';
     control = (
-      <input
+      <Input
         {...attrs}
+        variant="secondary"
+        fullWidth
         required={required}
         type={numeric ? 'number' : 'text'}
         step={numeric ? (s.multipleOf ?? (type === 'integer' ? 1 : 'any')) : undefined}
@@ -180,7 +191,7 @@ function Field({
         max={s.maximum}
         minLength={s.minLength}
         maxLength={s.maxLength}
-        placeholder={s.default != null ? String(s.default) : undefined}
+        placeholder={s.default != null ? String(s.default) : ''}
         value={typeof value === 'string' || typeof value === 'number' ? value : ''}
         onChange={(e) =>
           change(
@@ -335,11 +346,7 @@ export function EventForm({
           <Fields schema={schema} root={schema} values={values} change={setValues} />
           {!visibleFields(schema).length && <p className="cap-hint">{t('cap.noFields')}</p>}
         </fieldset>
-        {error && (
-          <p role="alert" className="connection-inline-error">
-            {error}
-          </p>
-        )}
+        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </div>
       <footer className="cap-actions">
         <button type="button" className="pill" disabled={busy} onClick={back}>

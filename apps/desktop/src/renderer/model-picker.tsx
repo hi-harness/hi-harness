@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import type { RuntimeKind, RuntimeModel } from '@hh/contracts';
 import { Icon } from './components.js';
 import { harnessLabels, runtimeIcons } from './harness-settings.js';
@@ -82,7 +82,7 @@ function ModelRow({ group, selected, kind, choose }: RowProps & { group: PickerG
         className="model-picker-choice"
         aria-pressed={!!current}
         disabled={model.available === false}
-        title={[model.name, model.unavailableReason, model.budgetLabel].filter(Boolean).join(' · ')}
+        data-ui-tooltip={[model.name, model.unavailableReason, model.budgetLabel].filter(Boolean).join(' · ')}
         onClick={() => choose(model)}
       >
         <ModelIcon model={model} kind={kind} />
@@ -94,7 +94,7 @@ function ModelRow({ group, selected, kind, choose }: RowProps & { group: PickerG
           <Popover.Trigger
             className="model-picker-adjust"
             aria-label={t('desktop.modelPicker.adjust', { name: label })}
-            title={t('desktop.modelPicker.levels')}
+            data-ui-tooltip={t('desktop.modelPicker.levels')}
           >
             <Icon name="sliders" />
           </Popover.Trigger>
@@ -116,7 +116,7 @@ function ModelRow({ group, selected, kind, choose }: RowProps & { group: PickerG
                   key={modelKey(m)}
                   aria-pressed={modelKey(m) === selected}
                   disabled={m.available === false}
-                  title={m.unavailableReason ?? m.name}
+                  data-ui-tooltip={m.unavailableReason ?? m.name}
                   onClick={() => choose(m)}
                 >
                   {m.levelLabel || m.levelKey || m.name}
@@ -217,6 +217,14 @@ export function ModelPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [sourceId, setSourceId] = useState('');
+  const panel = useRef<HTMLDivElement>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const openedByHover = useRef(false);
+  useEffect(() => {
+    if (disabled) setOpen(false);
+    return () => clearTimeout(hoverTimer.current);
+  }, [disabled]);
+
   const sources = useMemo(
     () =>
       pickerSources(
@@ -226,13 +234,38 @@ export function ModelPicker({
     [models, kind],
   );
   const selectedModel = models.find((m) => modelKey(m) === selected);
+  const modelName = selectedModel?.name || unlisted || placeholder;
   const selectedSourceId = selectedModel && pickerSourceId(selectedModel);
   const source = sources.find((s) => s.id === (sourceId || selectedSourceId)) ?? sources[0];
   const groups = [...(source?.groups.values() ?? [])];
+
+  function cancelHoverTimer() {
+    clearTimeout(hoverTimer.current);
+  }
+
+  function openPicker(byHover: boolean) {
+    openedByHover.current = byHover;
+    setSourceId(selectedSourceId ?? '');
+    setOpen(true);
+  }
+
+  function leaveHover(event: PointerEvent<HTMLElement>) {
+    if (event.pointerType !== 'mouse') return;
+    cancelHoverTimer();
+    if (open && openedByHover.current) hoverTimer.current = setTimeout(() => setOpen(false), 320);
+  }
+
+  // 主动操作后交回 Radix 的点击、外点关闭和键盘流程。
+  function engagePicker() {
+    cancelHoverTimer();
+    openedByHover.current = false;
+  }
+
   const rows = {
     kind,
     selected,
     choose(model: RuntimeModel) {
+      cancelHoverTimer();
       setOpen(false);
       onSelect(modelKey(model));
     },
@@ -241,28 +274,51 @@ export function ModelPicker({
     <Popover.Root
       open={open && !disabled}
       onOpenChange={(next) => {
-        setOpen(next);
-        if (next) setSourceId(selectedSourceId ?? '');
+        cancelHoverTimer();
+        if (next) openPicker(false);
+        else setOpen(false);
       }}
     >
       <Popover.Trigger
         className="ui-select model-picker-trigger"
         disabled={disabled}
         aria-label={label}
-        title={selectedModel?.name || unlisted || placeholder}
+        aria-description={modelName}
+        onPointerEnter={(event) => {
+          if (event.pointerType !== 'mouse' || disabled) return;
+          cancelHoverTimer();
+          if (!open) openPicker(true);
+        }}
+        onPointerLeave={leaveHover}
+        onClick={(event) => {
+          if (!open || !openedByHover.current) return;
+          event.preventDefault();
+          engagePicker();
+          if (event.detail === 0) panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+        }}
       >
         <ModelIcon model={selectedModel} kind={kind} />
-        <span className="ui-select-value">{selectedModel?.name || unlisted || placeholder}</span>
-        <Icon name="chevron" />
+        <span className="ui-select-value">{modelName}</span>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
+          ref={panel}
           className="model-picker-panel"
           aria-label={label}
           side="top"
           align="end"
           sideOffset={6}
           collisionPadding={8}
+          onOpenAutoFocus={(event) => {
+            if (openedByHover.current) event.preventDefault();
+          }}
+          onCloseAutoFocus={(event) => {
+            if (openedByHover.current) event.preventDefault();
+          }}
+          onPointerEnter={cancelHoverTimer}
+          onPointerLeave={leaveHover}
+          onPointerDown={engagePicker}
+          onFocusCapture={engagePicker}
           onKeyDown={moveFocus}
         >
           {source && sources.length > 1 && (

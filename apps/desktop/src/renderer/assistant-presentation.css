@@ -1,0 +1,95 @@
+/* 助手使用完整透明角色；用户 account-avatar 不在此规则范围内。 */
+:root {
+  --hh-assistant-ground: var(--white);
+  --hh-assistant-foreground: var(--foreground);
+}
+:root:is(.dark, [data-theme='dark'], [data-mode='dark']) {
+  --hh-assistant-ground: var(--black);
+  --hh-assistant-foreground: var(--white);
+}
+
+.pet-portrait {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  isolation: isolate;
+  vertical-align: bottom;
+  overflow: visible;
+  border-radius: 0;
+  background: transparent;
+}
+.avatar.pet-avatar {
+  position: relative;
+  z-index: 1;
+  overflow: visible;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.persona-avatar:has(.pet-portrait),
+.persona-avatar .avatar.pet-avatar {
+  overflow: visible;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.pet-avatar .pet-sprite {
+  overflow: visible;
+}
+/* .pet-frame 的矩形 overflow:hidden 用于选取 atlas 单帧，必须保留。 */
+.pet-avatar .pet-frame {
+  max-width: 100%;
+  max-height: 100%;
+}
+.pet-avatar .pet-placeholder {
+  border-radius: 0;
+  background: transparent;
+}
+.persona:hover:not(:disabled) .persona-avatar:has(.pet-portrait) {
+  box-shadow: none;
+}
+/* 主聊浮动角色与工作台使用同一帧尺寸。 */
+.chat-view,
+.wb-avatar-persona-entry {
+  --hh-chat-persona-frame-size: 86.4px;
+}
+:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry) > .persona-avatar {
+  --persona-frame-size: var(--hh-chat-persona-frame-size, 72px);
+  width: calc(var(--persona-frame-size) + 8px);
+  height: calc(var(--persona-frame-size) + 8px);
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry) > .persona-avatar > .pet-portrait > .avatar.pet-avatar {
+  width: var(--persona-frame-size);
+  height: var(--persona-frame-size);
+}
+/* 仅过滤已裁出的帧输出；文字、状态点和任何外壳都不参与 alpha 柔光。 */
+:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry) .pet-sprite {
+  filter: drop-shadow(0 0 4px var(--hh-assistant-ground)) drop-shadow(0 0 10px var(--hh-assistant-ground)) drop-shadow(0 2px 4px var(--shadow-soft));
+  transition: filter 240ms var(--ease-out);
+}
+:is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry):not(:disabled) .persona-avatar:hover .pet-sprite {
+  filter: drop-shadow(0 0 4px var(--hh-assistant-ground)) drop-shadow(0 0 10px var(--hh-assistant-ground)) drop-shadow(0 4px 6px var(--shadow-deep));
+}
+/* 消息区为浮动帧、名称和原有间距留出空间。 */
+.app-main:not(:has(.installed-status)) > .chat-view:has(> .runs-panel-closed > .chat-persona) {
+  --chat-header-space: calc(var(--hh-chat-persona-frame-size) + 64px);
+}
+.persona > strong,
+.chat-persona .persona-name > strong {
+  background: var(--hh-assistant-ground);
+  color: var(--hh-assistant-foreground);
+}
+.persona:not(:disabled) > strong:hover,
+.chat-persona .persona:not(:disabled) .persona-name:hover > strong {
+  background: color-mix(in srgb, var(--hh-assistant-ground) 89%, var(--hh-assistant-foreground));
+}
+.persona-status {
+  z-index: 3;
+  border-color: var(--hh-assistant-ground);
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.app-header > .persona, .chat-persona:not(.in-panel) > .persona, .wb-avatar-persona-entry) .pet-sprite {
+    transition: none;
+  }
+}

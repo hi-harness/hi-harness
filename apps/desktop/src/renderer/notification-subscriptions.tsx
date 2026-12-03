@@ -2,6 +2,8 @@ import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './components.js';
+import { FeedbackToast } from './result-toast.js';
+import { UiSwitch } from './ui-switch.js';
 import {
   notificationSubscriptions,
   setNotificationSubscription,
@@ -11,7 +13,14 @@ import {
 } from './native-channels.js';
 
 /** The installed device capability supplies the app picker and owns its preferences. */
-export function NotificationApplicationList({ onSaved }: { onSaved(count: number): void }) {
+export function NotificationApplicationList({
+  diskAccess,
+  onSaved,
+}: {
+  diskAccess: 'granted' | 'required' | 'unavailable';
+  onSaved(count: number): void;
+}) {
+  const [showPermissionNotice, setShowPermissionNotice] = useState(false);
   const [subscriptions, setSubscriptions] = useState<NotificationSubscriptions>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -63,14 +72,27 @@ export function NotificationApplicationList({ onSaved }: { onSaved(count: number
         <button
           className="notification-add"
           type="button"
-          disabled={!subscriptions || busy}
-          onClick={() => void save(addNotificationApplication)}
+          disabled={
+            busy || diskAccess === 'unavailable' || (diskAccess === 'granted' && !subscriptions)
+          }
+          aria-disabled={diskAccess === 'required' || undefined}
+          onClick={() => {
+            if (diskAccess === 'required') {
+              setShowPermissionNotice(true);
+              return;
+            }
+            void save(addNotificationApplication);
+          }}
         >
-          <Icon name="plus" />
           {t('settings.notificationSubscriptions.addApp')}
         </button>
       </div>
-      {error && <p role="alert">{error}</p>}
+      {diskAccess === 'required' && showPermissionNotice && (
+        <FeedbackToast blocking onDismiss={() => setShowPermissionNotice(false)}>
+          {t('settings.notificationSubscriptions.grantDiskAccessFirst')}
+        </FeedbackToast>
+      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {!subscriptions && !error && (
         <p role="status">
           <LoadingLabel>{t('settings.notificationSubscriptions.loadingApps')}</LoadingLabel>
@@ -83,24 +105,25 @@ export function NotificationApplicationList({ onSaved }: { onSaved(count: number
               <span className="notification-app-icon">
                 {app.icon ? <img src={app.icon} alt="" /> : <Icon name="computer" />}
               </span>
-              <span className="notification-app-name" title={app.name}>
+              <span className="notification-app-name" data-ui-tooltip={app.name}>
                 {app.name}
               </span>
               <button
                 type="button"
                 className="notification-app-remove"
                 aria-label={t('settings.notificationSubscriptions.removeApp', { name: app.name })}
-                title={t('settings.notificationSubscriptions.removeApp', { name: app.name })}
+                data-ui-tooltip={t('settings.notificationSubscriptions.removeApp', {
+                  name: app.name,
+                })}
                 disabled={busy}
                 onClick={() => void save(() => removeNotificationApplication(app.appId))}
               >
                 <Icon name="trash" />
               </button>
-              <button
+              <UiSwitch
                 type="button"
-                className="notification-app-switch"
                 role="switch"
-                aria-checked={app.enabled}
+                checked={app.enabled}
                 aria-label={t('settings.notificationSubscriptions.subscribeToNotificationsFrom', {
                   name: app.name,
                 })}
@@ -108,9 +131,7 @@ export function NotificationApplicationList({ onSaved }: { onSaved(count: number
                 onClick={() =>
                   void save(() => setNotificationSubscription(app.appId, !app.enabled))
                 }
-              >
-                <span />
-              </button>
+              />
             </div>
           ))}
           {subscriptions.applications.length === 0 && (

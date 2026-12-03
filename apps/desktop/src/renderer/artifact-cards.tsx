@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { desktopBridge, windowsHost } from './desktop-bridge.js';
 import { t } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -70,11 +71,7 @@ export function ArtifactCards({
           </button>
         </ArtifactMenu>
       ))}
-      {error && (
-        <p className="artifact-card-error" role="status">
-          {error}
-        </p>
-      )}
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </div>
   );
 }
@@ -220,9 +217,9 @@ export function ArtifactPreviewPanel({
             <ArtifactPreviewContent preview={preview} title={artifact.title} />
           </Drawer>
         )}
-        {openError && <p role="alert">{openError}</p>}
+        {openError && <FeedbackToast tone="danger">{openError}</FeedbackToast>}
         {error ? (
-          <p role="alert">{error}</p>
+          <FeedbackToast tone="danger">{error}</FeedbackToast>
         ) : preview ? (
           <ArtifactPreviewContent
             preview={preview}

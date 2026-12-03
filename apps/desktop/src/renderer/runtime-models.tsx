@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { useEffect, useState } from 'react';
 import type { RuntimeModel, RuntimeModelSelection } from '@hh/contracts';
 import { client } from './chat-client.js';
@@ -76,13 +77,13 @@ export function RuntimeModelList({
           <LoadingLabel>{t('settings.harnessSettings.loading')}</LoadingLabel>
         </div>
       ) : result?.catalogUnavailable ? (
-        <p role="alert">
+        <FeedbackToast blocking>
           {t(
             models.length
               ? 'settings.runtimeModels.showingSavedConfigurations'
               : 'desktop.chat.modelListUnavailable',
           )}
-        </p>
+        </FeedbackToast>
       ) : models.length === 0 ? (
         <p>{t('settings.runtimeModels.empty')}</p>
       ) : null}
@@ -95,7 +96,7 @@ export function RuntimeModelList({
             return (
               <li className="runtime-model-item" key={modelKey(model)}>
                 <div>
-                  <span className="runtime-model-name" title={model.id}>
+                  <span className="runtime-model-name" data-ui-tooltip={model.id}>
                     {model.name}
                   </span>
                   <small className="runtime-model-source">{modelSourceLabel(model)}</small>

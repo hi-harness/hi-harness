@@ -2,33 +2,37 @@
   position: absolute;
   z-index: 30;
   padding: 6px;
-  border: 1px solid var(--line);
-  background: var(--surface, Canvas);
-  color: var(--text, CanvasText);
-  border-radius: 12px;
-  box-shadow: 0 6px 24px #0002;
+  border: 0;
+  background: var(--overlay);
+  color: var(--overlay-foreground);
+  border-radius: var(--hh-menu-radius);
+  box-shadow: var(--overlay-shadow);
   min-width: 150px;
 }
 .message-context-menu button {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--hh-space-3);
   width: 100%;
+  min-height: var(--hh-control-height);
   border: 0;
   background: transparent;
   color: inherit;
   text-align: left;
-  padding: 9px 12px;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.message-context-menu button svg {
-  width: 16px;
-  height: 16px;
-  color: var(--muted);
+  padding: 6px 8px;
+  border-radius: var(--hh-menu-item-radius);
+  cursor: var(--cursor-interactive);
 }
 .message-context-menu button:is(:hover, :focus-visible) {
-  background: #8882;
+  background: var(--default);
+}
+.message-context-menu button:focus-visible {
+  outline: none;
+  box-shadow: var(--hh-focus-ring);
+}
+.message-context-menu button:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: var(--cursor-disabled);
 }
 .attachment-drafts {
   display: flex;
@@ -42,14 +46,21 @@
   gap: 6px;
   max-width: 220px;
   padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
+  border: 0;
+  border-radius: var(--hh-menu-item-radius);
+  background: var(--default);
+  color: var(--default-foreground);
 }
 .attachment-draft > span {
   overflow-wrap: anywhere;
 }
 .attachment-draft button {
   color: inherit;
+  border-radius: var(--hh-control-radius);
+}
+.attachment-draft button:focus-visible {
+  outline: none;
+  box-shadow: var(--hh-focus-ring);
 }
 .chat-image {
   display: inline-flex;
@@ -63,6 +74,11 @@
   color: inherit;
   cursor: zoom-in;
   text-align: left;
+  border-radius: var(--field-radius);
+}
+.chat-image > button:focus-visible {
+  outline: none;
+  box-shadow: var(--hh-focus-ring);
 }
 .chat-image img {
   display: block;
@@ -70,7 +86,7 @@
   max-height: 320px;
   width: auto;
   object-fit: contain;
-  border-radius: 10px;
+  border-radius: var(--field-radius);
 }
 .attachment-draft .chat-image img {
   max-height: 80px;
@@ -83,35 +99,38 @@
   width: 140px;
   height: 80px;
   max-width: 100%;
-  border-radius: 10px;
-  background: #8882;
+  border-radius: var(--field-radius);
+  background: var(--default);
 }
 .message-context-menu {
   position: fixed;
 }
 
 .composer-add {
-  width: 30px;
-  height: 30px;
+  width: var(--hh-button-height-sm);
+  height: var(--hh-button-height-sm);
   border: 0;
   background: transparent;
-  border-radius: 8px;
-  color: var(--muted);
+  border-radius: var(--hh-button-radius);
+  color: var(--default-foreground);
   display: grid;
   place-items: center;
   padding: 0;
-  cursor: pointer;
+  cursor: var(--cursor-interactive);
 }
 .composer-add > svg {
-  width: 17px;
-  height: 17px;
+  width: var(--hh-icon-size);
+  height: var(--hh-icon-size);
 }
 .composer-add:hover:not(:disabled),
 .composer-add[aria-expanded='true'] {
-  background: #8881;
-  color: inherit;
+  background: var(--default);
 }
 .composer-add:disabled {
-  opacity: 0.4;
-  cursor: default;
+  opacity: var(--disabled-opacity);
+  cursor: var(--cursor-disabled);
+}
+.composer-add:focus-visible {
+  outline: none;
+  box-shadow: var(--hh-focus-ring);
 }

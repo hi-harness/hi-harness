@@ -1,3 +1,4 @@
+import { FeedbackToast } from './result-toast.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { t, desktopLanguage } from './locale.js';
 import { LoadingLabel } from './loading.js';
@@ -5,8 +6,16 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { IdeaView, JsonValue } from '@hh/contracts';
 import { CreateGoalDialog } from './goal-page.js';
 import { client } from './chat-client.js';
-import { Drawer, Icon } from './components.js';
+import { Drawer, Icon, IconButton, type IconName } from './components.js';
+import { TopicIcon, isTopicIconKind } from './topic-icon.js';
 import './followups.css';
+
+// 优化既有点子图标的展示语义，沿用已发布的插件图标字段。
+const ideaIcons: Readonly<Partial<Record<string, IconName>>> = {
+  'approvals:shield': 'file-check',
+  'todos:check': 'checklist',
+  'inspection:clock': 'binoculars',
+};
 
 function localizedIdea(idea: IdeaView) {
   const locale = desktopLanguage();
@@ -25,28 +34,37 @@ function localizedIdea(idea: IdeaView) {
 }
 export function IdeaChoice({
   idea,
-  starter,
+  placement,
   onChoose,
 }: {
   idea: IdeaView;
-  starter: boolean;
+  placement: 'ideas' | 'inspiration' | 'starters';
   onChoose(): void;
 }) {
   const copy = localizedIdea(idea);
+  const starter = placement === 'starters';
+  const inspiration = placement === 'inspiration';
+  const topic = idea.pluginId === 'hh-ideas' && isTopicIconKind(idea.id) ? idea.id : undefined;
   return (
-    <button type="button" className="idea-row" aria-haspopup="dialog" onClick={onChoose}>
-      <span className={'idea-icon idea-icon-' + idea.id}>
-        <Icon name={idea.icon} />
-      </span>
-      {starter ? (
-        <strong>{copy.starterTitle ?? copy.title}</strong>
+    <button type="button" className={inspiration ? 'idea-row' : 'idea-row tab-card'} aria-haspopup="dialog" onClick={onChoose}>
+      {topic ? (
+        <TopicIcon kind={topic} size={inspiration ? 'menu' : 'card'} />
       ) : (
-        <span className="idea-copy">
-          <strong>{copy.title}</strong>
-          <span>{copy.description}</span>
+        <span className="idea-icon" aria-hidden="true">
+          <span className="topic-icon-visual">
+            <Icon name={ideaIcons[`${idea.id}:${idea.icon}`] ?? idea.icon} />
+          </span>
         </span>
       )}
-      <Icon name="chevron" />
+      <span className="idea-copy">
+        <strong>{starter ? (copy.starterTitle ?? copy.title) : copy.title}</strong>
+        <span>{copy.description}</span>
+      </span>
+      {placement === 'ideas' && (
+        <span className="idea-choice-action" aria-hidden="true">
+          <Icon name="plus" />
+        </span>
+      )}
     </button>
   );
 }
@@ -96,7 +114,12 @@ export function IdeaDialog({
       />
     );
   return (
-    <Drawer title={title} className="prd-dialog idea-detail-dialog" onClose={onClose}>
+    <Drawer
+      title={title}
+      className="prd-dialog idea-detail-dialog"
+      onClose={onClose}
+      focusTitleOnOpen
+    >
       <p className="idea-detail-intro">{description}</p>
       {includes.length > 0 && <h3>{t('desktop.ideas.includes')}</h3>}
       <ul className="idea-detail-includes">
@@ -114,39 +137,34 @@ export function IdeaDialog({
       </ul>
       {how && <h3>{t('desktop.ideas.how')}</h3>}
       <p className="idea-detail-how">{how}</p>
-      {error && (
-        <p role="alert" className="followup-error">
-          {error}
-        </p>
-      )}
-      <button
-        type="button"
-        className="idea-detail-start"
-        disabled={preparing}
-        onClick={() => void start()}
-      >
-        {preparing ? (
-          <LoadingLabel>{t('desktop.ideas.preparingDraft')}</LoadingLabel>
-        ) : (
-          <>
-            <Icon name="wand" />
-            {t('desktop.goal.reviewInMainChat')}
-          </>
-        )}
-      </button>
+      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      <footer className="idea-detail-actions">
+        <button
+          type="button"
+          className="pill primary"
+          disabled={preparing}
+          onClick={() => void start()}
+        >
+          {preparing ? (
+            <LoadingLabel>{t('desktop.ideas.preparingDraft')}</LoadingLabel>
+          ) : (
+            t('desktop.goal.reviewInMainChat')
+          )}
+        </button>
+      </footer>
     </Drawer>
   );
 }
 
 export function IdeasPanel({ children }: { children: ReactNode }) {
   return (
-    <section className="page ideas-page">
-      <div className="ideas-surface">
-        <header className="ideas-heading">
+    <section className="page card-tab">
+      <div className="card-tab-surface">
+        <header className="card-tab-header">
           <h1>{t('desktop.ideas.title')}</h1>
           <p>{t('desktop.ideas.guidance')}</p>
         </header>
-        <div className="idea-list">{children}</div>
+        <div className="card-tab-grid idea-card-grid">{children}</div>
       </div>
     </section>
   );
@@ -182,19 +200,15 @@ export function InspirationMenu({ choices }: { choices: (close: () => void) => R
         trigger.current?.focus();
       }}
     >
-      <button
+      <IconButton
         ref={trigger}
-        type="button"
-        className="inspiration-trigger icon-button"
-        aria-label={t('desktop.ideas.inspiration')}
-        title={t('desktop.ideas.inspiration')}
+        className="inspiration-trigger"
+        icon="plus"
+        label={t('desktop.ideas.inspiration')}
         aria-expanded={open}
         aria-controls="main-chat-inspiration"
         onClick={() => setOpen(!open)}
-      >
-        <Icon name="ideas" />
-        {t('desktop.ideas.inspiration')}
-      </button>
+      />
       <OverlayPresence>
         {open && (
           <div className="inspiration-popover" id="main-chat-inspiration" data-overlay-surface>

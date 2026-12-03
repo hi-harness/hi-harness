@@ -13,10 +13,12 @@ import { ScrollLoader } from './scroll-loader.js';
 import { OverlayPresence } from './overlay-presence.js';
 import { BackgroundBudgetNotice } from './background-budget.js';
 import { PluginSurface, composePluginUi } from './plugin-ui.js';
-import type { PluginUiView, ChatExtensionLabel } from '@hh/contracts';
-import type { ComponentProps, CSSProperties } from 'react';
+import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hh/contracts';
+import type { ComponentProps } from 'react';
 import { desktopLanguage, t } from './locale.js';
 import { LoadingLabel, LoadingSpinner } from './loading.js';
+import { GoalStatusChip } from './goal-status-chip.js';
+import { Chip } from '@heroui/react/chip';
 import './attachments.css';
 import { skillName, toolFailure, runToolNotice } from './tool-diagnostics.js';
 import {
@@ -34,6 +36,7 @@ import './chat-layout.css';
 import { ReferenceComposer, type ReferenceComposerHandle } from './reference-composer.js';
 import { referenceDraftText } from './reference-draft.js';
 import { UserMessage } from './message-reference-chips.js';
+import { UserMessageText } from './user-message-text.js';
 import { useSessionReferences } from './session-references.js';
 import { QuoteBlock, QuotableMessage } from './message-quote.js';
 import type { MessageQuoteInput, MessageQuote } from '@hh/contracts';
@@ -54,6 +57,7 @@ import {
   useLayoutEffect,
   useSyncExternalStore,
   useMemo,
+  useCallback,
   useRef,
   useState,
   type ReactNode,
@@ -90,10 +94,13 @@ import { createPortal } from 'react-dom';
 import { ModelPicker } from './model-picker.js';
 import type { RuntimeSelection } from './harness-settings.js';
 import { RuntimeConversationModels } from './model-settings.js';
-import { SettingsDetailContext, Drawer, Icon, PanelEmptyState } from './components.js';
+import { FeedbackToast } from './result-toast.js';
+import { SettingsDetailContext, Drawer, Icon, IconButton } from './components.js';
 import { PetAvatar as Avatar, chatPetAction } from './pet-avatar.js';
+import { UiEmptyState } from './ui-empty-state.js';
 import { MessageMarkdown } from './message-markdown.js';
 import { SchedulesPanel } from './schedules.js';
+import { Tabs } from '@heroui/react/tabs';
 import { UserQuestionFlow } from './user-question-flow.js';
 import { steeringStatus } from './steering.js';
 import { ResourceApprovalDetails } from './resource-approval.js';
@@ -225,6 +232,29 @@ const runStatus: Record<ConversationRunStatus, { text: string; tone: string }> =
   cancelled: { text: t('desktop.chat.canceled'), tone: 'grey' },
   unknown_outcome: { text: t('desktop.chat.unconfirmed'), tone: 'grey' },
 };
+
+const runChipColors: Readonly<Record<string, 'accent' | 'success' | 'warning' | 'danger'>> = {
+  blue: 'accent',
+  active: 'accent',
+  green: 'success',
+  success: 'success',
+  warning: 'warning',
+  red: 'danger',
+  danger: 'danger',
+};
+
+function RunStatusChip({ tone, label }: { tone: string; label: string }) {
+  return (
+    <Chip
+      className="run-status-chip"
+      size="sm"
+      variant="soft"
+      color={runChipColors[tone] ?? 'default'}
+    >
+      <Chip.Label>{label}</Chip.Label>
+    </Chip>
+  );
+}
 
 const toolLabels = new Map<string, string>([
   ['request_output', t('desktop.timeline.reply')],
@@ -498,16 +528,17 @@ export function RunModal({
               ? 'active'
               : 'warning'
           : 'neutral',
-    state: step.failed
-      ? t('desktop.chat.failed')
-      : step.kind === 'end'
+    state:
+      step.kind === 'end'
         ? st.text
         : step.kind === 'tool'
-          ? step.result
-            ? t('desktop.chat.completed')
-            : active
-              ? t('desktop.chat.inProgress')
-              : t('desktop.chat.needsVerification')
+          ? step.failed
+            ? t('desktop.chat.failed')
+            : step.result
+              ? t('desktop.chat.completed')
+              : active
+                ? t('desktop.chat.inProgress')
+                : t('desktop.chat.needsVerification')
           : '',
   }));
   const initialStep =
@@ -542,18 +573,12 @@ export function RunModal({
   const content = (
     <>
       <header className="run-modal-head">
-        <span className={'run-chip ' + st.tone}>{st.text}</span>
-        {!settings && <h2 title={title}>{title}</h2>}
-        <small>{duration(run.startedAt, run.endedAt)}</small>
-        {!settings && (
-          <button
-            className="run-modal-close icon-button"
-            aria-label={t('desktop.chat.close')}
-            onClick={onClose}
-          >
-            <Icon name="close" />
-          </button>
-        )}
+        {!settings && <h2 data-ui-tooltip={title}>{title}</h2>}
+        <RunStatusChip tone={st.tone} label={st.text} />
+        <div className="run-modal-actions">
+          <small>{duration(run.startedAt, run.endedAt)}</small>
+          {!settings && <IconButton label={t('desktop.chat.close')} icon="close" onClick={onClose} />}
+        </div>
       </header>
       {run.tokenUsage && (
         <div className="run-usage">
@@ -586,7 +611,7 @@ export function RunModal({
         <nav className="run-timeline-scroll" aria-label={t('desktop.timeline.steps')}>
           <ol className="run-timeline">
             {steps.slice(0, visibleSteps).map((item, index) => (
-              <li key={item.key} className={'timeline-step ' + item.tone}>
+              <li key={item.key} className="timeline-step">
                 <button
                   type="button"
                   className="timeline-select"
@@ -649,7 +674,7 @@ export function RunModal({
               <h3 id="run-step-title">{step.label}</h3>
               {step.call && <code>{step.call.name}</code>}
             </div>
-            {step.state && <span className={'run-chip ' + step.tone}>{step.state}</span>}
+            {step.state && <RunStatusChip tone={step.tone} label={step.state} />}
           </header>
           {step.kind === 'start' && (
             <div className="run-step-prose">
@@ -780,7 +805,40 @@ export type MainDraftRequest = DraftPrefill & {
   conversationId?: string | undefined;
 };
 
+const missingAssistant = Symbol('missingAssistant');
+
+function NoAssistantToast({
+  storageKey,
+  openSettings,
+}: {
+  storageKey: string;
+  openSettings(): void;
+}) {
+  const [dismissed, setDismissed] = useState(() => localStorage.getItem(storageKey) === '1');
+  const dismiss = useCallback(() => {
+    localStorage.setItem(storageKey, '1');
+    setDismissed(true);
+  }, [storageKey]);
+  if (dismissed) return null;
+  return (
+    <div className="chat-runtime-toast">
+      <FeedbackToast
+        description={t('desktop.chat.noAssistantHint')}
+        action={{
+          children: t('desktop.chat.runtimeSettingsAction'),
+          onPress: openSettings,
+        }}
+        blocking
+        onDismiss={dismiss}
+      >
+        {t('desktop.chat.noAssistantTitle')}
+      </FeedbackToast>
+    </div>
+  );
+}
+
 export function ChatView({
+  scopeKey,
   agentName,
   archiveRequest,
   renderArchive,
@@ -793,7 +851,7 @@ export function ChatView({
   onDraftChange,
   goal,
   onOpenGoal,
-  goalStatusLabel,
+  goalState,
   initialChat,
   openingMessage,
   preferCodex = false,
@@ -816,6 +874,7 @@ export function ChatView({
   desktopMain = false,
   defaultConnectionRevision = 0,
 }: {
+  scopeKey: string;
   agentName: string;
   archiveRequest?: { id: number; manage: boolean } | undefined;
   renderArchive?(
@@ -827,7 +886,7 @@ export function ChatView({
   harnessRevision: number;
   goal?: { goalId: string; title: string };
   onOpenGoal?(): void;
-  goalStatusLabel?: string;
+  goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
   composerDrafts?: ConversationDrafts;
   initialDraft?: MainDraftRequest | undefined;
@@ -870,7 +929,7 @@ export function ChatView({
     [chat, setChat] = useState<ChatSnapshot | undefined>(initialChat),
     [quote, setQuote] = useState<{ input: MessageQuoteInput; preview: MessageQuote }>(),
     [error, setError] = useState(''),
-    [runtimeError, setRuntimeError] = useState(''),
+    [runtimeFailure, setRuntimeError] = useState<string | typeof missingAssistant>(''),
     [showRuntimeErrorInChat, setShowRuntimeErrorInChat] = useState(true),
     [switching, setSwitching] = useState(false),
     [pendingRuntime, setPendingRuntime] = useState<ChatProfile | null>(null),
@@ -886,7 +945,6 @@ export function ChatView({
     [runsOpen, setRunsOpen] = useState(false),
     [stopping, setStopping] = useState(false),
     [panelTab, setPanelTab] = useState<'runs' | 'schedules' | 'archive'>('runs'),
-    [keyboardTabHint, setKeyboardTabHint] = useState(false),
     [selectedArtifact, setSelectedArtifact] = useState<ConversationArtifact>(),
     [allRuns, setAllRuns] = useState(false),
     [visibleRunCount, setVisibleRunCount] = useState(30),
@@ -900,7 +958,11 @@ export function ChatView({
     // A probe can finish after Settings closes. Its warning stays with Settings.
     if (editingRuntime) setShowRuntimeErrorInChat(false);
   }, [editingRuntime]);
-  const chatError = error || (showRuntimeErrorInChat ? runtimeError : '');
+  const unavailableKey = 'hh.missingAssistant.dismissed:' + scopeKey;
+  const runtimeError =
+    runtimeFailure === missingAssistant ? t('desktop.chat.noAssistant') : runtimeFailure;
+  const chatError =
+    error || (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1008,6 +1070,7 @@ export function ChatView({
   }
   const subscription = useRef<ChatSubscription | undefined>(undefined);
   const writerStatusId = useId();
+  const goalStatusId = useId();
   const pendingInput = useRef<
     | {
         conversationId: string;
@@ -1094,6 +1157,7 @@ export function ChatView({
       chatRef.current = next;
       setProfileId(next.profileId);
       setChat(next);
+      localStorage.removeItem(unavailableKey);
       setRuntimeError('');
       if (desktopMain && runtimeSwitch)
         setProfiles([{ ...runtimeSwitch.target, availability: 'ready' }]);
@@ -1180,7 +1244,7 @@ export function ChatView({
     setRefreshing(true);
     if (!chatRef.current) setSyncState('connecting');
     setShowRuntimeErrorInChat(!editingRuntime);
-    setRuntimeError('');
+    setRuntimeError((previous) => (previous === missingAssistant ? previous : ''));
     try {
       let restored = false;
       if (chatRef.current?.purpose === 'history') {
@@ -1238,6 +1302,8 @@ export function ChatView({
       const target = selectedId
         ? savedProfile
         : (defaultCodex ?? items.find((profile) => profile.availability === 'ready'));
+      if (target?.availability === 'ready') localStorage.removeItem(unavailableKey);
+      if (selectedId || target) setRuntimeError('');
       if (selectedId && !profileId) setProfileId(selectedId);
       if (
         target?.desktopDefaultConnection &&
@@ -1280,7 +1346,7 @@ export function ChatView({
         return;
       }
       const selected = target?.availability === 'ready' ? target : undefined;
-      if (!selectedId && !selected) setRuntimeError(t('desktop.chat.noAssistant'));
+      if (!selectedId && !selected) setRuntimeError(missingAssistant);
       if (
         selected &&
         (chatRef.current?.profileId !== selected.profileId || !chatRef.current.model)
@@ -2391,15 +2457,6 @@ export function ChatView({
         persona.current?.focus();
     });
   }
-  function returnToChat(button: HTMLButtonElement) {
-    const dialog = button.closest('dialog');
-    const focusComposer = () => composerInput.current?.focus();
-    if (dialog) dialog.addEventListener('close', focusComposer, { once: true });
-    else requestAnimationFrame(focusComposer);
-    setRunsOpen(false);
-    setQueryTarget(undefined);
-    setSelectedArtifact(undefined);
-  }
   function discussArchive(text: string) {
     applyIncoming();
     const next = appendText(text);
@@ -2422,12 +2479,7 @@ export function ChatView({
     return () => observer.disconnect();
   }, [agentName, historyKind, profileSidebar]);
   const personaControl = (
-    <div
-      className={'chat-persona' + (profileSidebar ? ' in-panel' : '')}
-      onKeyDown={(event) => {
-        if (event.key === 'Escape' && runsOpen) closeRuns();
-      }}
-    >
+    <div className={'chat-persona' + (profileSidebar ? ' in-panel' : '')}>
       <button
         ref={persona}
         type="button"
@@ -2447,7 +2499,8 @@ export function ChatView({
             if (event.detail === 0)
               requestAnimationFrame(() =>
                 document
-                  .getElementById(`${controlPrefix}assistant-tab-${panelTab}`)
+                  .getElementById(controlPrefix + 'execution-history')
+                  ?.querySelector<HTMLElement>('.runs-tabs [aria-selected="true"]')
                   ?.focus({ preventScroll: true }),
               );
           }
@@ -2496,68 +2549,35 @@ export function ChatView({
     if (tab === 'archive') setSelectedArtifact(undefined);
     setPanelTab(tab);
   };
+  const panelTabLabel = (tab: (typeof panelTabs)[number]) =>
+    tab === 'runs'
+      ? t('desktop.chat.runHistory')
+      : tab === 'schedules'
+        ? t('desktop.chat.scheduledTasks')
+        : t('desktop.chat.partnerArchive');
+  const runScope = allRuns ? 'all' : 'mine';
   const composerDisabled = !chat?.canSend || sessionRefs.preparing || cardInputLocked;
   const profileContent = (
-    <>
-      <div
-        className="runs-tabs"
-        role="tablist"
-        aria-label={t('desktop.chat.assistantInfo')}
-        data-keyboard-hint={keyboardTabHint || undefined}
-        onFocus={(event) => setKeyboardTabHint(event.target.matches(':focus-visible'))}
-        onBlur={() => setKeyboardTabHint(false)}
-        onPointerMove={keyboardTabHint ? () => setKeyboardTabHint(false) : undefined}
-        style={
-          {
-            '--tab-count': panelTabs.length,
-            '--tab-index': panelTabs.findIndex((tab) => tab === panelTab),
-          } as CSSProperties
-        }
-      >
-        {panelTabs.map((tab, index) => (
-          <button
-            key={tab}
-            id={`${controlPrefix}assistant-tab-${tab}`}
-            role="tab"
-            aria-label={t(
-              tab === 'runs'
-                ? 'desktop.chat.runHistory'
-                : tab === 'schedules'
-                  ? 'desktop.chat.scheduledTasks'
-                  : 'desktop.chat.partnerArchive',
-            )}
-            aria-selected={panelTab === tab}
-            aria-controls={`${controlPrefix}assistant-panel-${tab}`}
-            tabIndex={panelTab === tab ? 0 : -1}
-            onClick={() => selectPanelTab(tab)}
-            onKeyDown={(event) => {
-              if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-              event.preventDefault();
-              setKeyboardTabHint(true);
-              const last = panelTabs.length - 1;
-              const next =
-                panelTabs[
-                  event.key === 'Home'
-                    ? 0
-                    : event.key === 'End'
-                      ? last
-                      : (index + (event.key === 'ArrowLeft' ? last : 1)) % panelTabs.length
-                ]!;
-              selectPanelTab(next);
-              document.getElementById(`${controlPrefix}assistant-tab-${next}`)?.focus();
-            }}
-          >
-            <Icon name={tab === 'runs' ? 'list' : tab === 'schedules' ? 'clock' : 'person'} />
-          </button>
-        ))}
-      </div>
-      <div
-        key={panelTab}
-        className="assistant-panel-content"
-        id={`${controlPrefix}assistant-panel-${panelTab}`}
-        role="tabpanel"
-        aria-labelledby={`${controlPrefix}assistant-tab-${panelTab}`}
-      >
+    <Tabs
+      className="assistant-panel-tabs"
+      variant="primary"
+      selectedKey={panelTab}
+      onSelectionChange={(key) => {
+        const tab = panelTabs.find((item) => item === key);
+        if (tab) selectPanelTab(tab);
+      }}
+    >
+      <Tabs.ListContainer className="runs-tabs-container">
+        <Tabs.List className="runs-tabs" aria-label={t('desktop.chat.assistantInfo')}>
+          {panelTabs.map((tab) => (
+            <Tabs.Tab key={tab} id={tab}>
+              <span className="runs-tab-label">{panelTabLabel(tab)}</span>
+              <Tabs.Indicator />
+            </Tabs.Tab>
+          ))}
+        </Tabs.List>
+      </Tabs.ListContainer>
+      <Tabs.Panel key={panelTab} id={panelTab} className="assistant-panel-content">
         {panelTab === 'archive' ? (
           <div className="partner-archive-panel" key={archiveRequest?.id}>
             {renderArchive?.(archiveRequest?.manage ?? false, discussArchive, closeRuns)}
@@ -2569,34 +2589,32 @@ export function ChatView({
             conversationId={chat?.conversationId}
           />
         ) : (
-          <>
-            <div
-              className="panel-scope-tabs"
-              role="group"
-              aria-label={t('desktop.chat.traceScope')}
-            >
-              <button type="button" aria-pressed={!allRuns} onClick={() => setAllRuns(false)}>
-                {t('desktop.chat.humanOnly')}
-              </button>
-              <button type="button" aria-pressed={allRuns} onClick={() => setAllRuns(true)}>
-                {t('desktop.chat.all')}
-              </button>
-            </div>
-            <div className="runs-list" ref={runHistoryList}>
+          <Tabs
+            className="hh-underline-tabs runs-scope-tabs"
+            variant="secondary"
+            selectedKey={runScope}
+            onSelectionChange={(key: string | number) => setAllRuns(key === 'all')}
+          >
+            <Tabs.ListContainer>
+              <Tabs.List aria-label={t('desktop.chat.traceScope')}>
+                <Tabs.Tab id="mine">
+                  {t('desktop.chat.humanOnly')}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+                <Tabs.Tab id="all">
+                  {t('desktop.chat.all')}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              </Tabs.List>
+            </Tabs.ListContainer>
+            <Tabs.Panel className="runs-list" id={runScope} ref={runHistoryList}>
               {!panelRuns.length && (
-                <PanelEmptyState
-                  icon="checklist"
+                <UiEmptyState
+                  size="sm"
+                  media={<Icon name="checklist" />}
                   title={t('desktop.chat.emptyHistory')}
                   description={t('desktop.chat.emptyHistoryDescription')}
-                >
-                  <button
-                    type="button"
-                    disabled={composerDisabled}
-                    onClick={(event) => returnToChat(event.currentTarget)}
-                  >
-                    {t('desktop.chat.goToChat')}
-                  </button>
-                </PanelEmptyState>
+                />
               )}
               {panelRuns.slice(0, displayedRunCount).map((item, i) => {
                 const day = dayLabel(item.at);
@@ -2635,7 +2653,7 @@ export function ChatView({
                         aria-current={selected ? 'true' : undefined}
                         aria-haspopup="dialog"
                         className="run-item"
-                        title={item.detail ?? item.title}
+                        data-ui-tooltip={item.detail ?? item.title}
                         onClick={() =>
                           'batchId' in item && typeof item.batchId === 'string'
                             ? setHeldBatch(item.batchId)
@@ -2677,9 +2695,6 @@ export function ChatView({
                             )}
                           </span>
                         </span>
-                        <span className="run-item-chevron" aria-hidden="true">
-                          <Icon name="chevron" />
-                        </span>
                       </button>
                       {attachments?.map(({ record, pluginId }) => (
                         <details
@@ -2718,11 +2733,11 @@ export function ChatView({
               {displayedRunCount < panelRuns.length && (
                 <ScrollLoader onLoad={() => setVisibleRunCount(displayedRunCount + 30)} />
               )}
-            </div>
-          </>
+            </Tabs.Panel>
+          </Tabs>
         )}
-      </div>
-    </>
+      </Tabs.Panel>
+    </Tabs>
   );
   const executionDetails = (
     <>
@@ -2753,13 +2768,13 @@ export function ChatView({
             >
               <header className="run-modal-head">
                 <h2>{t('desktop.chat.messageDoesNotNeedAttention')}</h2>
-                <button
-                  className="run-modal-close icon-button"
-                  aria-label={t('desktop.chat.close')}
-                  onClick={() => setHeldBatch('')}
-                >
-                  <Icon name="close" />
-                </button>
+                <div className="run-modal-actions">
+                  <IconButton
+                    label={t('desktop.chat.close')}
+                    icon="close"
+                    onClick={() => setHeldBatch('')}
+                  />
+                </div>
               </header>
               <div className="run-detail held-detail">
                 <TriggerEvents batchId={heldBatch} />
@@ -2836,7 +2851,37 @@ export function ChatView({
             : t('desktop.chat.mainChat')
       }
     >
-      {(!historyKind || profileSidebar) && personaControl}
+      <div
+        className={
+          profileSidebar
+            ? `runs-panel${renderArchive ? ' archive-capable' : ''}`
+            : 'runs-panel-closed'
+        }
+        id={profileSidebar ? controlPrefix + 'execution-history' : undefined}
+        role={profileSidebar ? 'complementary' : undefined}
+        aria-label={profileSidebar ? t('desktop.chat.assistantPanel') : undefined}
+        onKeyDown={(event) => {
+          if (runsOpen && event.key === 'Escape' && !event.defaultPrevented) {
+            event.preventDefault();
+            closeRuns();
+          }
+        }}
+      >
+        {(!historyKind || profileSidebar) && personaControl}
+        {profileSidebar && (
+          <>
+            <button
+              type="button"
+              className="runs-close icon-button"
+              aria-label={t('desktop.chat.collapseAssistantPanel')}
+              onClick={closeRuns}
+            >
+              <Icon name="close" />
+            </button>
+            {profileContent}
+          </>
+        )}
+      </div>
       {runtimeSettingsContainer &&
         createPortal(
           <>
@@ -2853,9 +2898,7 @@ export function ChatView({
                 }),
             })}
             {runtimeError && !selectedProfile?.recovering && (
-              <p className="runtime-error" role="alert">
-                {runtimeError}
-              </p>
+              <FeedbackToast blocking>{runtimeError}</FeedbackToast>
             )}
           </>,
           runtimeSettingsContainer,
@@ -2900,10 +2943,11 @@ export function ChatView({
               type="button"
               className="goal-chat-link"
               aria-label={t('desktop.chat.viewNamedGoal', { title: String(goal.title) })}
+              aria-describedby={goalState ? goalStatusId : undefined}
               onClick={onOpenGoal}
             >
-              <span>{goal.title}</span>
-              {goalStatusLabel && <small>{goalStatusLabel}</small>}
+              <span className="goal-chat-title">{goal.title}</span>
+              {goalState && <GoalStatusChip state={goalState} id={goalStatusId} />}
               <Icon name="chevron" />
             </button>
           ) : (
@@ -2912,17 +2956,19 @@ export function ChatView({
             </p>
           ))}
         {chatError && (
-          <p className="runtime-error" role="alert">
+          <FeedbackToast
+            tone="danger" blocking={!error && Boolean(runtimeError)}
+            action={
+              !chat
+                ? {
+                    children: t('desktop.chat.openRuntimeSettings'),
+                    onPress: () => onOpenSettings('runtime'),
+                  }
+                : undefined
+            }
+          >
             {chatError}
-            {!chat && (
-              <>
-                {' '}
-                <button type="button" className="pill" onClick={() => onOpenSettings('runtime')}>
-                  {t('desktop.chat.openRuntimeSettings')}
-                </button>
-              </>
-            )}
-          </p>
+          </FeedbackToast>
         )}
       </div>
       <ChatMessages
@@ -3039,11 +3085,13 @@ export function ChatView({
                         assistantMessage
                       />
                     ) : message.cardResponse ? (
-                      message.cardResponse.action === 'skip' ? (
-                        t('desktop.chat.cardSkipped')
-                      ) : (
-                        t('desktop.chat.cardSubmitted')
-                      )
+                      <UserMessageText
+                        text={t(
+                          message.cardResponse.action === 'skip'
+                            ? 'desktop.chat.cardSkipped'
+                            : 'desktop.chat.cardSubmitted',
+                        )}
+                      />
                     ) : (
                       <UserMessage
                         message={message}
@@ -3174,7 +3222,7 @@ export function ChatView({
         )}
         <div hidden={runsOpen}>{recommendations}</div>
       </ChatMessages>
-      <div className="composer-area" ref={chatFooter}>
+      <div className="composer-area composer-dock" ref={chatFooter}>
         {pendingApprovals.map((pending) => {
           const computerUseDetails =
             pending.kind === 'tool' ? computerUseApprovalDetails(pending.details) : undefined;
@@ -3267,6 +3315,13 @@ export function ChatView({
         )}
         {composerAccessory}
         <div className="chat-composer-actions" ref={setComposerActions} />
+        {runtimeFailure === missingAssistant && !editingRuntime && !error && !hidden && (
+          <NoAssistantToast
+            key={unavailableKey}
+            storageKey={unavailableKey}
+            openSettings={() => onOpenSettings('runtime')}
+          />
+        )}
         <div className="composer-row">
           {sessionRefs.panel}
           <form
@@ -3390,16 +3445,6 @@ export function ChatView({
               >
                 <Icon name="plus" />
               </button>
-              {!goal && (
-                <div
-                  className="composer-execution"
-                  role="group"
-                  aria-label={t('desktop.chat.model')}
-                >
-                  {composerModel}
-                </div>
-              )}
-              {goal && composerModel}
               {chat && (chat.kind === 'codex' || chat.kind === 'pi') && (
                 <PermissionMenu
                   label={t('desktop.chat.permission', {
@@ -3453,54 +3498,70 @@ export function ChatView({
                   }
                 </PermissionMenu>
               )}
-              {!active(chat) ||
-              draft.trim() ||
-              attachments.length ||
-              sessionRefs.references.length ? (
-                <button
-                  type="submit"
-                  className={active(chat) ? 'pill' : 'send icon-button'}
-                  aria-label={
-                    active(chat) ? t('desktop.chat.addInstructions') : t('desktop.chat.send')
-                  }
-                  title={
-                    canUseModel
-                      ? active(chat)
-                        ? t('desktop.chat.addInstructionsEnter')
-                        : t('desktop.chat.sendEnter')
-                      : t('desktop.chat.selectModelFirst')
-                  }
-                  disabled={
-                    !chat ||
-                    stopping ||
-                    !canUseModel ||
-                    cardInputLocked ||
-                    sendPending ||
-                    switching ||
-                    chat.status === 'starting' ||
-                    !chat.canSend ||
-                    sessionRefs.preparing ||
-                    attachmentBusy ||
-                    (!draft.trim() &&
-                      !attachments.length &&
-                      (Boolean(quote) || !sessionRefs.references.length))
-                  }
-                >
-                  {active(chat) ? t('desktop.chat.addInstructions') : <Icon name="arrow" />}
-                </button>
-              ) : null}
-              {active(chat) && (
-                <button
-                  type="button"
-                  className="stop-execution icon-button"
-                  aria-label={stopping ? t('desktop.chat.runStopping') : t('desktop.chat.stopRun')}
-                  title={stopping ? t('desktop.chat.stopping') : t('desktop.chat.stopRun')}
-                  disabled={stopping}
-                  onClick={() => void stopExecution()}
-                >
-                  <Icon name="stop" />
-                </button>
-              )}
+              <div className="composer-primary-actions">
+                {!goal && (
+                  <div
+                    className="composer-execution"
+                    role="group"
+                    aria-label={t('desktop.chat.model')}
+                  >
+                    {composerModel}
+                  </div>
+                )}
+                {goal && composerModel}
+                {!active(chat) ||
+                draft.trim() ||
+                attachments.length ||
+                sessionRefs.references.length ? (
+                  <button
+                    type="submit"
+                    className={active(chat) ? 'pill' : 'send icon-button'}
+                    aria-label={
+                      active(chat) ? t('desktop.chat.addInstructions') : t('desktop.chat.send')
+                    }
+                    data-ui-tooltip={
+                      canUseModel
+                        ? active(chat)
+                          ? t('desktop.chat.addInstructionsEnter')
+                          : t('desktop.chat.sendEnter')
+                        : t('desktop.chat.selectModelFirst')
+                    }
+                    disabled={
+                      !chat ||
+                      stopping ||
+                      !canUseModel ||
+                      cardInputLocked ||
+                      sendPending ||
+                      switching ||
+                      chat.status === 'starting' ||
+                      !chat.canSend ||
+                      sessionRefs.preparing ||
+                      attachmentBusy ||
+                      (!draft.trim() &&
+                        !attachments.length &&
+                        (Boolean(quote) || !sessionRefs.references.length))
+                    }
+                  >
+                    {active(chat) ? t('desktop.chat.addInstructions') : <Icon name="arrow" />}
+                  </button>
+                ) : null}
+                {active(chat) && (
+                  <button
+                    type="button"
+                    className="stop-execution icon-button"
+                    aria-label={
+                      stopping ? t('desktop.chat.runStopping') : t('desktop.chat.stopRun')
+                    }
+                    data-ui-tooltip={
+                      stopping ? t('desktop.chat.stopping') : t('desktop.chat.stopRun')
+                    }
+                    disabled={stopping}
+                    onClick={() => void stopExecution()}
+                  >
+                    <Icon name="stop" />
+                  </button>
+                )}
+              </div>
             </div>
           </form>
         </div>
@@ -3518,7 +3579,7 @@ export function ChatView({
         >
           <header className="chat-artifact-header">
             <Icon name="file" />
-            <strong title={selectedArtifact.title}>{selectedArtifact.title}</strong>
+            <strong data-ui-tooltip={selectedArtifact.title}>{selectedArtifact.title}</strong>
             <button
               ref={artifactClose}
               type="button"
@@ -3534,29 +3595,6 @@ export function ChatView({
             conversationId={chat.conversationId}
             artifact={selectedArtifact}
           />
-        </aside>
-      )}
-      {profileSidebar && (
-        <aside
-          className={renderArchive ? 'runs-panel archive-capable' : 'runs-panel'}
-          id={controlPrefix + 'execution-history'}
-          aria-label={t('desktop.chat.assistantPanel')}
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && !event.defaultPrevented) {
-              event.preventDefault();
-              closeRuns();
-            }
-          }}
-        >
-          <button
-            className="runs-close icon-button"
-            aria-label={t('desktop.chat.collapseAssistantPanel')}
-            onClick={closeRuns}
-          >
-            <Icon name="close" />
-          </button>
-          <div className="runs-persona-space" aria-hidden="true" />
-          {profileContent}
         </aside>
       )}
       <OverlayPresence>
