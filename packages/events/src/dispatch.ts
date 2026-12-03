@@ -16,9 +16,15 @@ import { compileEventDispatch } from '@hh/context';
 import type { StorageTransaction } from '@hh/storage';
 import type { EventBatch } from './api.js';
 import type { EventDependencies } from './ports.js';
+import { requeuePendingDeliveries } from './delivery.js';
+import { MAX_BYTES, MAX_EVENTS } from './inbox.js';
 import { lastAdvancement, listRecords, targetKey, type IngressEntry } from './records.js';
 
 const leaseMs = 10 * 60_000;
+const arrival = (record: EventRecord) => ({
+  receivedAt: record.received.receive_timestamp,
+  occurredAt: record.received.event.timestamp,
+});
 const invalid = (message: string) => new ApplicationError('invalid_request', message);
 
 export async function processDispatch(
@@ -49,71 +55,92 @@ export async function processDispatch(
     const policy = await deps.processing!(tx, context);
     return policy.mode === 'main' && policy.revision === settings.revision;
   };
+  const hasLiveClaim = ({ value: { claim } }: { value: IngressEntry }) =>
+    claim && claim.expiresAt > Date.now() && claim.revision === settings.revision;
   const signal = AbortSignal.any([shutdown, AbortSignal.timeout(leaseMs)]);
+  const waiting = await deps.storage.transaction(context, async (tx) => {
+    if (!(await current(tx))) return;
+    const queue = await listRecords<IngressEntry>(tx, 'event_queue');
+    if (queue.some(hasLiveClaim)) return;
+    const cutoff = Date.now() - (settings.intervalMinutes + 10) * 60_000;
+    const pending = [];
+    for (const row of queue) {
+      const timing = await tx.getItem('events', row.id, arrival, 'dispatch-arrival');
+      if (!timing) throw new Error('event_not_found');
+      if (Date.parse(timing.value.occurredAt) < cutoff) {
+        const event = (await tx.get<EventRecord>('events', row.id))!;
+        await tx.put('events', {
+          id: row.id,
+          expectedRevision: event.revision,
+          value: { ...event.value, expiredAt: new Date().toISOString() },
+        });
+        await tx.delete('event_queue', row.id);
+      } else if (!row.value.memoryOnly) {
+        pending.push({ id: row.id, receivedAt: timing.value.receivedAt });
+      }
+    }
+    pending.sort((a, b) => a.receivedAt.localeCompare(b.receivedAt) || a.id.localeCompare(b.id));
+    if (!pending.length) return;
+    const first = await tx.get<EventRecord>('events', pending[0]!.id);
+    return { pending, first: first!.value.received };
+  });
+  if (!waiting) return;
+  const snapshot = await deps.snapshot(context, waiting.first);
+  // Each route is a subset of this claim. Budget the serialized Delivery.batch, including
+  // the largest candidate target, so a summary never needs to be split from its originals.
+  if (!snapshot.routing_rules.length) return;
+  const decisionBytes = Math.max(
+    ...snapshot.routing_rules.map(({ target }) =>
+      Buffer.byteLength(`,"decision_result":${JSON.stringify({ target, tag: 'do' })}`),
+    ),
+  );
   const claimed = await deps.storage.transaction(context, async (tx) => {
     if (!(await current(tx))) return [];
     const queue = await listRecords<IngressEntry>(tx, 'event_queue');
     const now = Date.now();
-    if (
-      queue.some(
-        ({ value: { claim } }) =>
-          claim && claim.expiresAt > now && claim.revision === settings.revision,
-      )
-    )
-      return [];
+    if (queue.some(hasLiveClaim)) return [];
+    const byId = new Map(queue.map((row) => [row.id, row]));
     const records = [];
-    for (const row of queue) {
-      const event = await tx.get<EventRecord>('events', row.id);
+    let bytes = Buffer.byteLength(JSON.stringify({ batch_id: attemptId, events: [] }));
+    for (const { id } of waiting.pending) {
+      const row = byId.get(id);
+      if (!row || row.value.memoryOnly) continue;
+      const event = await tx.get<EventRecord>('events', id);
       if (!event) throw new Error('event_not_found');
-      if (
-        Date.parse(event.value.received.event.timestamp) <
-        now - (settings.intervalMinutes + 10) * 60_000
-      ) {
-        await tx.put('events', {
-          id: row.id,
-          expectedRevision: event.revision,
-          value: { ...event.value, expiredAt: new Date(now).toISOString() },
-        });
-        await tx.delete('event_queue', row.id);
-        continue;
-      }
-      if (row.value.memoryOnly) continue;
+      const record = event.value;
+      const pinned = record.received.event.target;
+      const allowed = row.value.targets ?? (pinned ? [pinned] : undefined);
+      const available = snapshot.routing_rules.filter(
+        ({ target }) => !allowed || allowed.some((t) => targetKey(t) === targetKey(target)),
+      );
+      if (!available.length) continue;
+      bytes +=
+        Buffer.byteLength(JSON.stringify(record.received)) +
+        decisionBytes +
+        (records.length ? 1 : 0);
+      if (records.length && bytes > MAX_BYTES) break;
       await tx.put('event_queue', {
-        id: row.id,
+        id,
         expectedRevision: row.revision,
         value: {
           ...row.value,
           claim: { id: attemptId, revision: settings.revision, expiresAt: now + leaseMs },
         },
       });
-      records.push({
-        record: event.value,
-        outstanding: row.value.targets,
-        last: await lastAdvancement(tx, event.value),
-      });
+      records.push({ record, available, last: await lastAdvancement(tx, record) });
+      if (records.length === MAX_EVENTS || bytes >= MAX_BYTES) break;
     }
-    return records.sort(
-      (a, b) =>
-        a.record.received.receive_timestamp.localeCompare(b.record.received.receive_timestamp) ||
-        a.record.eventId.localeCompare(b.record.eventId),
-    );
+    if (records.length) await requeuePendingDeliveries(tx);
+    return records;
   });
   if (!claimed.length) return;
   let committed = false;
   let evidence: EventBatch | undefined;
   try {
-    const snapshot = await deps.snapshot(context, claimed[0]!.record.received);
     const materials = [];
     const candidates = new Map<string, EventTarget[]>();
     const rules = new Map<string, DecisionInput['routing_rules'][number]>();
-
-    for (const { record, outstanding, last } of claimed) {
-      const pinned = record.received.event.target;
-      const allowed = outstanding ?? (pinned ? [pinned] : undefined);
-      const available = snapshot.routing_rules.filter(
-        ({ target }) => !allowed || allowed.some((t) => targetKey(t) === targetKey(target)),
-      );
-      if (!available.length) continue;
+    for (const { record, available, last } of claimed) {
       for (const rule of available) rules.set(targetKey(rule.target), rule);
       candidates.set(
         record.eventId,
@@ -125,14 +152,11 @@ export async function processDispatch(
         ...(last ? { last_advancement: last } : {}),
       });
     }
-    if (!materials.length) return;
     const input: DecisionInput = {
       subscriptions: snapshot.subscriptions,
       user_profile: snapshot.user_profile,
       batch_id: attemptId,
-      events: claimed
-        .filter(({ record }) => candidates.has(record.eventId))
-        .map(({ record }) => record.received),
+      events: claimed.map(({ record }) => record.received),
       routing_rules: [...rules.values()],
     };
     const instruction = await compileEventDispatch(input, materials);

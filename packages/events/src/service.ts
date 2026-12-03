@@ -18,9 +18,8 @@ import type { StorageTransaction } from '@hh/storage';
 import { processDispatch } from './dispatch.js';
 import type { EventBatch, EventDelivery, EventService } from './api.js';
 import type { EventDependencies } from './ports.js';
-import { createEventDelivery } from './delivery.js';
+import { createEventDelivery, requeuePendingDeliveries } from './delivery.js';
 import {
-  assertCurrentDelivery,
   assertCurrentEvent,
   inboxKey,
   listRecords,
@@ -28,7 +27,6 @@ import {
   scopeKey,
   sourceConversationKey,
   targetKey,
-  type DeliveryEntry,
   type InboxEntry,
   type IngressEntry,
   type SourceAdvancement,
@@ -260,28 +258,7 @@ export function createEventService(deps: EventDependencies): EventService {
           !candidates.some(({ row }) => row.value.state === 'new')
         )
           return [];
-        if (candidates.length) {
-          let cursor: string | undefined;
-          do {
-            const page = await tx.eventDeliveryPage({
-              limit: 10,
-              state: 'pending',
-              ...(cursor ? { cursor } : {}),
-            });
-            for (const metadata of page.items) {
-              const row = await tx.get<DeliveryEntry>('event_delivery_queue', metadata.id);
-              if (!row) continue;
-              assertCurrentDelivery(row.value);
-              if (row.value.state === 'pending')
-                await tx.put<DeliveryEntry>('event_delivery_queue', {
-                  id: row.id,
-                  expectedRevision: row.revision,
-                  value: { ...row.value, state: 'queued' },
-                });
-            }
-            cursor = page.nextCursor;
-          } while (cursor);
-        }
+        if (candidates.length) await requeuePendingDeliveries(tx);
         return candidates.sort(
           (a, b) =>
             a.record.received.receive_timestamp.localeCompare(

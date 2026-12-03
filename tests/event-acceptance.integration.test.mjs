@@ -232,3 +232,74 @@ test('a superseded batch cannot submit after mode changes and its queue stays co
   await service.processPending(context);
   assert.equal((await service.get(context, receipt.eventId)).evaluation.status, 'decided');
 });
+
+test('bounded dispatch leaves overflow queued and reopens a failed handoff on new work', async (t) => {
+  const { storage } = await database(t);
+  const policy = { mode: 'main', intervalMinutes: 5, revision: 1 };
+  const counts = [];
+  const sent = [];
+  const ids = [];
+  const service = createEventService({
+    storage,
+    processing: async () => policy,
+    snapshot: async () => snapshot,
+    dispatchEvents: async (_, { instruction, submit }) => {
+      const batch = ids.filter((id) => instruction.includes(id));
+      counts.push(batch.length);
+      await submit({
+        routes: [{ target: 'release', eventIds: batch, summary: String(counts.length) }],
+        noAction: [],
+      });
+    },
+    receiver: {
+      async accept(_, delivery) {
+        sent.push(delivery);
+        if (sent.length === 1) throw Error('receipt unavailable');
+        return { status: 'accepted', batch_id: delivery.deliveryId };
+      },
+    },
+  });
+  const tick = () => service.processBatch(context, policy, new AbortController().signal);
+  async function enqueue(bodies) {
+    const receipts = await service.ingestBatch(
+      context,
+      bodies.map((body, i) => ({
+        ...untargeted,
+        request_id: 'bounded-' + (ids.length + i),
+        timestamp: new Date().toISOString(),
+        body,
+      })),
+    );
+    ids.push(...receipts.map(({ eventId }) => eventId));
+  }
+  await enqueue(Array(129).fill('update'));
+  await tick();
+  assert.equal(
+    (await storage.transaction(context, (tx) => tx.list('event_queue', { limit: 10 }))).items
+      .length,
+    1,
+  );
+  await service.processDeliveries(context);
+  await tick();
+  await service.processDeliveries(context);
+  await service.processDeliveries(context);
+  assert.deepEqual(counts, [128, 1]);
+  assert.deepEqual(sent[0], sent[1]);
+  assert.equal(
+    new Set(sent.slice(1).flatMap((d) => d.batch.events.map((e) => e.event.request_id))).size,
+    129,
+  );
+
+  await enqueue(['界'.repeat(49000), '界'.repeat(49000), '界'.repeat(90000)]);
+  for (let i = 0; i < 3; i++) {
+    await tick();
+    await service.processDeliveries(context);
+  }
+  assert.deepEqual(counts.slice(2), [1, 1, 1]);
+  assert.equal(sent.length, 6);
+  for (const d of sent.slice(1)) {
+    assert.ok(
+      d.batch.events.length === 1 || Buffer.byteLength(JSON.stringify(d.batch)) <= 256 * 1024,
+    );
+  }
+});
