@@ -131,6 +131,50 @@ test('configured public and unsupervised Gateways do not mount the storage comma
   }
 });
 
+test('the host forwards storage initialization options and retries using the original operation', async (t) => {
+  const operationId = 'initialize-sqlite';
+  const create = {
+    action: 'create',
+    operationId,
+    expectedRevision: 1,
+    format: { type: 'standard', format: 'sqlite', formatVersion: 1 },
+    config: {},
+    copyMethod: 'physical',
+    verifyData: true,
+    makePrimary: false,
+  };
+  const retry = {
+    action: 'retryCreate',
+    operationId,
+    expectedRevision: 2,
+    targetId: 'standard-sqlite-1-002',
+  };
+  const commands = [];
+  const result = {
+    snapshot: snapshot('legacy', 2),
+    restartRequired: true,
+    storageStartupOperationId: operationId,
+  };
+  const { gateway } = await fixture(t, async (command) => {
+    commands.push(command);
+    return result;
+  });
+
+  for (const command of [
+    { ...create, copyMethod: 'binary' },
+    { ...create, verifyData: 'true' },
+    { ...create, makePrimary: 1 },
+    { ...retry, copyMethod: 'logical' },
+  ])
+    assert.deepEqual(await post(gateway, command, originalGrant), {
+      status: 400,
+      body: { error: 'invalid_request' },
+    });
+  for (const command of [create, retry])
+    assert.deepEqual(await post(gateway, command, originalGrant), { status: 200, body: result });
+  assert.deepEqual(commands, [create, retry]);
+});
+
 test('the host reads the authoritative primary again after an accepted restart', async (t) => {
   let pending;
   const before = await fixture(t, async (command) => {

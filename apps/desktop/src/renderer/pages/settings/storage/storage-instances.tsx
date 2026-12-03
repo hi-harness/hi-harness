@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Checkbox } from '@heroui/react/checkbox';
+import { Label } from '@heroui/react/label';
 import type {
+  StorageInstanceAction,
   StorageInstancesCommand,
   StorageInstancesResult,
   StorageInstancesSnapshot,
@@ -12,6 +15,7 @@ import {
   windowsRequest,
 } from '../../../host/desktop-bridge.js';
 import { t } from '../../../i18n/locale.js';
+import type { MessageKey } from '../../../i18n/locale-messages.js';
 import { FeedbackToast } from '../../../ui/result-toast.js';
 import { LoadingLabel } from '../../../ui/loading.js';
 import { UiSelect } from '../../../ui/ui-select.js';
@@ -50,9 +54,31 @@ const stateLabels = {
   caught_up: 'settings.storageInstances.caughtUp',
 } as const;
 
+const creationStateLabels = {
+  pending: 'settings.storageInstances.initializationPending',
+  running: 'settings.storageInstances.initializing',
+  failed: 'settings.storageInstances.initializationFailed',
+} as const;
+
+const creationPhaseLabels = new Map<string, MessageKey>([
+  ['preparing', 'settings.storageInstances.preparingInitialization'],
+  ['copying', 'settings.storageInstances.copyingData'],
+  ['checking', 'settings.storageInstances.checkingTarget'],
+  ['verifying', 'settings.storageInstances.verifyingData'],
+  ['publishing', 'settings.storageInstances.publishingInstance'],
+]);
+
+const creationOptions = [
+  { key: 'physicalCopy', label: 'settings.storageInstances.physicalCopy' },
+  { key: 'verifyData', label: 'settings.storageInstances.verifyData' },
+  { key: 'makePrimary', label: 'settings.storageInstances.makePrimary' },
+] as const;
+
+const defaultCreationOptions = { physicalCopy: false, verifyData: false, makePrimary: false };
+
 type Intent = { operationId: string; expectedRevision: number } & (
   | { action: 'create' }
-  | { action: 'migrate' | 'requestPrimary' | 'retire' | 'cleanup'; targetId: string }
+  | { action: StorageInstanceAction; targetId: string }
 );
 type ReadState = 'loading' | 'ready' | 'notManaged' | 'failed';
 
@@ -77,7 +103,14 @@ const instanceActions = {
     title: 'settings.storageInstances.cleanup',
     confirmation: 'settings.storageInstances.confirmCleanup',
   },
+  retryCreate: {
+    label: 'settings.storageInstances.retryCreate',
+    title: 'settings.storageInstances.retryCreate',
+    confirmation: 'settings.storageInstances.confirmRetryCreate',
+  },
 } as const;
+
+const actionOrder = ['retryCreate', 'migrate', 'requestPrimary', 'retire', 'cleanup'] as const;
 
 function newestSnapshot(
   current: StorageInstancesSnapshot | undefined,
@@ -111,6 +144,8 @@ function StorageInstancesForSession({
   const [busy, setBusy] = useState(false);
   const [intent, setIntent] = useState<Intent>();
   const [formatId, setFormatId] = useState('');
+  const [options, setOptions] = useState(defaultCreationOptions);
+  const submitting = useRef(false);
   const lastRequest = useRef(0);
   const read = useCallback(
     async (quiet = false) => {
@@ -147,7 +182,10 @@ function StorageInstancesForSession({
 
   const trackProgress =
     snapshot?.publication?.state === 'pending' ||
-    snapshot?.instances.some((instance) => instance.state === 'pending' || instance.progress);
+    snapshot?.instances.some(
+      (instance) =>
+        instance.creation?.state === 'running' || instance.state === 'pending' || instance.progress,
+    );
   useEffect(() => {
     if (!trackProgress || busy || intent) return;
     let cancelled = false;
@@ -166,14 +204,27 @@ function StorageInstancesForSession({
   const formats = (snapshot?.formats ?? []).filter((format) => storageFields(format.configSchema));
   const selected = formats.find((format) => storageFormatId(format) === formatId);
   const fields = selected && storageFields(selected.configSchema);
+  const standard = selected?.type === 'standard';
+  const initializationPending = snapshot?.instances.some(
+    ({ creation }) => creation?.state === 'pending' || creation?.state === 'running',
+  );
+  const actionsDisabled =
+    busy || readState !== 'ready' || snapshot?.publication?.state === 'pending';
 
   function open(action: Intent['action'], targetId?: string) {
-    if (!snapshot) return;
+    if (!snapshot || submitting.current) return;
     setFailure(undefined);
+    const instance = snapshot.instances.find(({ id }) => id === targetId);
     const retry =
       action === 'cleanup'
-        ? snapshot.instances.find((instance) => instance.id === targetId)?.cleanupOperation
-        : undefined;
+        ? instance?.cleanupOperation
+        : action === 'retryCreate' && instance?.creation
+          ? {
+              operationId: instance.creation.operationId,
+              expectedRevision: snapshot.configRevision,
+            }
+          : undefined;
+    if (action === 'retryCreate' && !retry) return;
     const expected = retry ?? {
       operationId: crypto.randomUUID(),
       expectedRevision: snapshot.configRevision,
@@ -182,14 +233,22 @@ function StorageInstancesForSession({
       const first = formats[0];
       if (!first) return;
       setFormatId(storageFormatId(first));
+      setOptions(defaultCreationOptions);
       setIntent({ action, ...expected });
     } else if (targetId) {
       setIntent({ action, targetId, ...expected });
     }
   }
 
+  function changeFormat(nextFormatId: string) {
+    setFormatId(nextFormatId);
+    const next = formats.find((format) => storageFormatId(format) === nextFormatId);
+    if (!next?.physicalCopyAvailable)
+      setOptions((current) => ({ ...current, physicalCopy: false }));
+  }
+
   async function submit(form: HTMLFormElement) {
-    if (!intent || busy) return;
+    if (!intent || submitting.current) return;
     let command: StorageInstancesCommand;
     if (intent.action === 'create') {
       if (!selected || !fields) return;
@@ -199,12 +258,21 @@ function StorageInstancesForSession({
           ...intent,
           format: { type, format, formatVersion },
           config: storageConfig(fields, new FormData(form)),
+          ...(standard
+            ? {
+                copyMethod:
+                  selected.physicalCopyAvailable && options.physicalCopy ? 'physical' : 'logical',
+                verifyData: options.verifyData,
+                makePrimary: options.makePrimary,
+              }
+            : {}),
         };
       } catch {
         setFailure(t('settings.storageInstances.invalidConfiguration'));
         return;
       }
     } else command = intent;
+    submitting.current = true;
     setBusy(true);
     setFailure(undefined);
     lastRequest.current++;
@@ -227,12 +295,17 @@ function StorageInstancesForSession({
         void read(true);
       }
     } finally {
+      submitting.current = false;
       setBusy(false);
     }
   }
 
-  const title =
-    intent && intent.action !== 'create'
+  const continuing =
+    intent?.action === 'retryCreate' &&
+    snapshot?.instances.find(({ id }) => id === intent.targetId)?.creation?.state === 'pending';
+  const title = continuing
+    ? t('settings.storageInstances.continueCreate')
+    : intent && intent.action !== 'create'
       ? t(instanceActions[intent.action].title)
       : t('settings.storageInstances.create');
   return (
@@ -248,9 +321,7 @@ function StorageInstancesForSession({
               className="storage-cleanup-action"
               type="button"
               aria-haspopup="dialog"
-              disabled={
-                busy || readState !== 'ready' || Boolean(snapshot.publication?.state === 'pending')
-              }
+              disabled={Boolean(actionsDisabled || initializationPending)}
               onClick={() => open('create')}
             >
               {t('settings.storageInstances.create')}
@@ -265,40 +336,62 @@ function StorageInstancesForSession({
         {readState === 'failed' && (
           <FeedbackToast tone="danger">{t('settings.storageInstances.loadFailed')}</FeedbackToast>
         )}
-        {snapshot?.instances.map((instance) => (
-          <div className="storage-instance-row" key={instance.id}>
-            <div className="storage-instance-summary">
-              <strong>{instance.id}</strong>
-              <p>
-                {instance.format} v{instance.formatVersion} ·{' '}
-                {t(stateLabels[instance.progress ?? instance.state])}
-              </p>
-            </div>
-            {snapshot.primaryStorageId === instance.id && (
-              <span>{t('settings.storageInstances.primary')}</span>
-            )}
-            {(['migrate', 'requestPrimary', 'retire', 'cleanup'] as const)
-              .filter((action) => instance.actions.includes(action))
-              .map((action) => (
-                <button
-                  key={action}
-                  className="storage-cleanup-action"
-                  type="button"
-                  aria-haspopup="dialog"
-                  disabled={
-                    busy || readState !== 'ready' || snapshot.publication?.state === 'pending'
-                  }
-                  onClick={() => open(action, instance.id)}
-                >
-                  {t(
+        {snapshot?.instances.map((instance) => {
+          const { creation } = instance;
+          const stateLabel = creation
+            ? creationStateLabels[creation.state]
+            : stateLabels[instance.progress ?? instance.state];
+          const phaseLabel = creation?.phase && creationPhaseLabels.get(creation.phase);
+          const errorCode = creation?.error;
+          return (
+            <div className="storage-instance-row" key={instance.id}>
+              <div className="storage-instance-summary">
+                <strong>{instance.id}</strong>
+                <p>
+                  {instance.format} v{instance.formatVersion} · {t(stateLabel)}
+                </p>
+                {phaseLabel && <p>{t(phaseLabel)}</p>}
+                {creation?.state === 'failed' && (
+                  <p>
+                    {errorCode && /^[a-z][a-z0-9_]{1,95}$/.test(errorCode)
+                      ? t('settings.storageInstances.initializationError', { error: errorCode })
+                      : t('settings.storageInstances.initializationErrorGeneric')}
+                  </p>
+                )}
+              </div>
+              {snapshot.primaryStorageId === instance.id && (
+                <span>{t('settings.storageInstances.primary')}</span>
+              )}
+              {actionOrder
+                .filter((action) => instance.actions.includes(action))
+                .map((action) => {
+                  const label =
                     action === 'cleanup' && instance.cleanupOperation
                       ? 'settings.storageInstances.retryCleanup'
-                      : instanceActions[action].label,
-                  )}
-                </button>
-              ))}
-          </div>
-        ))}
+                      : action === 'retryCreate' && creation?.state === 'pending'
+                        ? 'settings.storageInstances.continueCreate'
+                        : instanceActions[action].label;
+                  return (
+                    <button
+                      key={action}
+                      className="storage-cleanup-action"
+                      type="button"
+                      aria-haspopup="dialog"
+                      disabled={Boolean(
+                        actionsDisabled ||
+                          (action === 'retryCreate'
+                            ? !creation || creation.state === 'running'
+                            : initializationPending),
+                      )}
+                      onClick={() => open(action, instance.id)}
+                    >
+                      {t(label)}
+                    </button>
+                  );
+                })}
+            </div>
+          );
+        })}
         {snapshot?.publication?.state === 'pending' && (
           <p role="status">
             {t('settings.storageInstances.waitingForRestart', {
@@ -324,9 +417,11 @@ function StorageInstancesForSession({
           busy={busy}
           submitDisabled={intent.action === 'create' && !fields}
           submitLabel={
-            intent.action === 'requestPrimary'
-              ? t('settings.storageInstances.restartAndSwitch')
-              : title
+            (intent.action === 'create' && standard) || intent.action === 'retryCreate'
+              ? t('settings.storageInstances.restartAndInitialize')
+              : intent.action === 'requestPrimary'
+                ? t('settings.storageInstances.restartAndSwitch')
+                : title
           }
         >
           {intent.action === 'create' ? (
@@ -334,7 +429,7 @@ function StorageInstancesForSession({
               <UiSelect
                 label={t('settings.storageInstances.format')}
                 value={formatId}
-                onChange={setFormatId}
+                onChange={changeFormat}
                 disabled={busy}
                 options={formats.map((format) => ({
                   value: storageFormatId(format),
@@ -347,6 +442,30 @@ function StorageInstancesForSession({
                   <StorageConfigField key={field.key} field={field} />
                 ))}
               </fieldset>
+              {standard && (
+                <fieldset disabled={busy} className="storage-instance-form">
+                  <p>{t('settings.storageInstances.initializeDescription')}</p>
+                  {creationOptions
+                    .filter(({ key }) => key !== 'physicalCopy' || selected.physicalCopyAvailable)
+                    .map(({ key, label }) => (
+                      <Checkbox
+                        key={key}
+                        isSelected={options[key]}
+                        isDisabled={busy}
+                        onChange={(checked) =>
+                          setOptions((current) => ({ ...current, [key]: checked }))
+                        }
+                      >
+                        <Checkbox.Content>
+                          <Checkbox.Control>
+                            <Checkbox.Indicator />
+                          </Checkbox.Control>
+                          <Label>{t(label)}</Label>
+                        </Checkbox.Content>
+                      </Checkbox>
+                    ))}
+                </fieldset>
+              )}
             </>
           ) : (
             <p>{t(instanceActions[intent.action].confirmation, { instance: intent.targetId })}</p>

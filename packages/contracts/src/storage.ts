@@ -22,10 +22,13 @@ export const storageInstancesCommandSchema = z.union([
     action: z.literal('create'),
     format,
     config: z.record(z.string(), z.json()),
+    copyMethod: z.enum(['logical', 'physical']).optional(),
+    verifyData: z.boolean().optional(),
+    makePrimary: z.boolean().optional(),
   }),
   z.strictObject({
     ...expected,
-    action: z.enum(['migrate', 'requestPrimary', 'retire', 'cleanup']),
+    action: z.enum(['migrate', 'requestPrimary', 'retire', 'cleanup', 'retryCreate']),
     targetId: identifier,
   }),
 ]);
@@ -43,12 +46,19 @@ export interface StorageInstancesSnapshot {
   readonly formats: readonly (StorageInstanceFormat & {
     readonly formatComment: string;
     readonly configSchema: JsonValue;
+    readonly physicalCopyAvailable?: boolean;
   })[];
   readonly instances: readonly (StorageInstanceFormat & {
     readonly id: string;
     readonly state: 'ready' | 'failed' | 'pending' | 'retired';
     readonly progress?: 'migrating' | 'catching_up' | 'caught_up' | 'failed';
     readonly actions: readonly StorageInstanceAction[];
+    readonly creation?: {
+      readonly operationId: string;
+      readonly state: 'pending' | 'running' | 'failed';
+      readonly phase?: string;
+      readonly error?: string;
+    };
     readonly cleanupOperation?: { readonly operationId: string; readonly expectedRevision: number };
   })[];
   readonly publication?: {
@@ -61,6 +71,7 @@ export interface StorageInstancesSnapshot {
 export interface StorageInstancesResult {
   readonly snapshot: StorageInstancesSnapshot;
   readonly restartRequired?: true;
+  readonly storageStartupOperationId?: string;
 }
 
 export interface StorageInstancesController {
