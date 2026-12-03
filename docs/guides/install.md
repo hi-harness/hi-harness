@@ -26,10 +26,14 @@ Verify the replacement DMG against the checksum supplied for that release. For e
 
 ## Manage local storage instances
 
-Open **Settings → Storage Space** in the desktop app that runs your local Runtime. Under **Storage instances**, create an instance with an available storage format, then start migration to that instance. The instance row shows its migration and catch-up status.
+Open **Settings → Storage Space → Storage instances** in the desktop app that runs your local Runtime. Create an instance and choose **Restart and initialize**. The Runtime pauses writes, restarts and copies data from the current primary into the new instance. It uses a logical copy by default. The **Use a physical copy** option appears when the two storage backends support it.
 
-Once the instance offers **Set as primary**, review the confirmation and choose **Restart and switch**. The Runtime verifies the switch during startup. Check the **Primary** label in **Storage instances** after the Runtime comes back online to see which instance is active.
+The Runtime checks the new SQLite database before activating it. **Verify data against the source** also compares dataset row counts and content fingerprints and is off by default. **Make the new instance primary** is a separate option. Once the desktop receives migration status from its worker, it waits up to 600 seconds from the start of that worker's launch. If initialization fails before activation, the published primary returns to service. Use **Retry initialization** on the instance row to retry with the same options.
 
-An offline SQLite follower can take a fresh copy after a primary switch if its file identity and last applied change match the recorded replication history. When the Runtime offers **Retire** for a follower it cannot safely recover, retiring the instance removes it from replication and preserves its files for inspection.
+Reads use the primary. The Runtime acknowledges writes after they commit on all enabled instances. An interruption between database commits can leave the instances with different data.
 
-After a verified primary switch, you can retire the caught-up original default SQLite instance and then use **Clean up** when it is available. The Runtime checks the recorded file identity before deleting it. Retiring an original instance with an explicitly configured path preserves its database file.
+To change the read route, choose **Set as primary**, then **Restart and switch**. On supported instances, select **Switch online** to switch after a brief write pause without restarting the Runtime. Refresh any paginated results after an online switch. Check the **Primary** label to confirm the active read route.
+
+Choose **Retire instance** to remove a non-primary instance from the write set and preserve its files. When **Delete storage files** is available, the Runtime verifies file ownership before deleting them. An original instance with an explicitly configured file path retains its database file.
+
+On startup, a managed Runtime can convert a legacy standard-only replication layout once all enrolled instances have caught up and their file identities are verified. Busy, incomplete or mixed layouts with legacy standard replicas keep their catch-up workflow and restart-only primary switching. Creating new standard instances is unavailable until those replicas are converted or retired. If only auxiliary streams remain, you can initialize another standard instance alongside the current primary. Retire the auxiliary streams and restart the Runtime to enable primary switching for that synchronous group.

@@ -40,6 +40,16 @@ The desktop development script checks whether its local runtime is already avail
 
 To check desktop appearance, select Blue below **Dark mode** in **Settings → General**, switch modes, and reopen the app. Check that the blue swatch and primary buttons keep their color. On the Goals page, check the space above the heading and below the last starter card in English and Chinese. In a short window, scroll to the last card. Open the assistant panel and check the icon tabs and the text-width underline in both activity and schedule filters. For a pet with gaze frames, move out and back within 250 ms to check that the current pose holds. Check transitions between gaze and idle for stray pixels from adjacent frames. In **Output rules**, change the start and end times and restore the default hours. In **Models**, check the conversation, event handling, and image generation groups, including their pickers and configuration dialogs. Open **Create goal** and verify that focus starts on the heading and that Tab reaches the close button and the form.
 
+### Verify packaged storage migration
+
+After building the workspace on macOS, run the packaged Runtime test from the repository root. It checks controlled startup migration, primary switches, synchronous writes and file cleanup. The default input is synthetic.
+
+```sh
+node --test --test-name-pattern='the packaged host copies SQLite' tests/runtime/packaged-runtime.platform.test.mjs
+```
+
+Set `HH_TEST_DESKTOP_APP` to an extracted `.app` to test that candidate's bundled Runtime and Node. For a large-data acceptance run, set `HH_TEST_REAL_STORAGE_SOURCE` to a closed, checkpointed SQLite database larger than 5 GB. The harness copies the source to a private temporary profile, checks that the two files have different identities, and performs all writes and cleanup inside that profile. Large-data runs verify both logical and physical copies against their source and report migration timings, SQLite metadata and sampled disk use without printing record contents.
+
 ## Build the standalone desktop client
 
 Run `pnpm build:desktop` on the target platform. On macOS, the result is `.runtime/products/hi harness Desktop.app`. The standalone client runs without a system Node.js installation. On Windows x64, install the .NET 10 SDK for the WPF build. The command writes a portable desktop client to `.runtime/products/windows-desktop/`, including Node.js for the WebView transport and desktop companion. Launch `HH.Desktop.Windows.exe` and select a connection file, or pass `--connection <file>`. See [Configuration and data](../reference/config.md) for the connection fields.

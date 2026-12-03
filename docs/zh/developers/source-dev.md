@@ -40,6 +40,16 @@ pnpm runtime:dev
 
 验证桌面外观时，在「设置 → 通用 → 暗黑模式」下方选择蓝色，切换明暗模式并重新打开应用，确认色块和主按钮均显示蓝色。在中英文目标页检查标题上方与最后一张示例卡片下方的留白，缩短窗口后滚动到最后一张卡片。进入伙伴面板，检查图标页签，以及执行记录和定时任务筛选项与文字等宽的选中线。选择支持视线动作的宠物，移出后在 250 毫秒内移回，检查悬停姿态是否连贯。切换注视和待机动作时，检查宠物周围是否露出相邻帧。在「输出规则」修改起止时间并恢复默认时段，在「模型设置」检查对话、事件处理、图像生成各组的选择器和配置入口。打开「创建目标」，确认初始焦点位于标题，按 Tab 可进入关闭按钮和表单。
 
+### 验证打包版存储迁移
+
+在 macOS 构建工作区后，从仓库根目录运行以下打包版 Runtime 测试。它覆盖受控启动迁移、切换主存储、同步写入和文件清理，默认使用合成数据。
+
+```sh
+node --test --test-name-pattern='the packaged host copies SQLite' tests/runtime/packaged-runtime.platform.test.mjs
+```
+
+将 `HH_TEST_DESKTOP_APP` 设为已解出的 `.app`，可验证候选包内的 Runtime 和 Node。大库验收时，将 `HH_TEST_REAL_STORAGE_SOURCE` 设为已关闭并完成检查点的 SQLite 数据库，大小须超过 5 GB。测试会将源库复制到独立的临时数据目录，检查两份文件身份不同，随后仅在临时目录中写入和清理。大库验收会分别校验逻辑复制和物理复制的源库与目标库一致性，并输出迁移耗时、SQLite 元信息和抽样磁盘用量，不输出记录正文。
+
 ## 构建独立桌面端
 
 在目标平台运行 `pnpm build:desktop`。macOS 产物是 `.runtime/products/hi harness Desktop.app`，独立客户端无需安装系统 Node.js。Windows x64 需要 .NET 10 SDK 构建 WPF 客户端，产物位于 `.runtime/products/windows-desktop/`，内含供 WebView 通信和桌宠使用的 Node.js。启动 `HH.Desktop.Windows.exe` 后选择连接文件，也可以用 `--connection <file>` 指定。文件字段见[配置与数据](../reference/config.md)。
