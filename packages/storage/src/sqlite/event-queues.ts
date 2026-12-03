@@ -45,7 +45,7 @@ export function eventQueueQueries(
       const rows = db
         .prepare(
           `SELECT id,revision,json_extract(value,'$.eventId') AS eventId,
-          json_extract(value,'$.tag') AS tag,json_extract(value,'$.enqueuedAt') AS enqueuedAt
+          json_extract(value,'$.tag') AS tag,json_extract(value,'$.group') AS dispatchGroup,json_extract(value,'$.enqueuedAt') AS enqueuedAt
         FROM records WHERE ${scoped} AND collection='event_inbox' AND ${targetKey}=?
           AND (json_extract(value,'$.enqueuedAt'),id)>(?,?)
           ${query.through ? "AND json_extract(value,'$.enqueuedAt')<=?" : ''}
@@ -59,6 +59,14 @@ export function eventQueueQueries(
         value: {
           eventId: String(row['eventId']),
           target: query.target,
+          ...(row['dispatchGroup']
+            ? {
+                group: JSON.parse(String(row['dispatchGroup'])) as {
+                  batchId: string;
+                  index: number;
+                },
+              }
+            : {}),
           tag: row['tag'] as 'do' | 'wait',
           enqueuedAt: String(row['enqueuedAt']),
         },

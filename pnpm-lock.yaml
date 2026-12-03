@@ -800,6 +800,9 @@ importers:
       "@hh/contracts":
         specifier: workspace:*
         version: link:../contracts
+      "@hh/fs":
+        specifier: workspace:*
+        version: link:../fs
       "@hh/storage":
         specifier: workspace:*
         version: link:../storage

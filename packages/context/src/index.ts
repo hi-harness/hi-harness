@@ -1,6 +1,10 @@
 export type * from './api.js';
 export type * from './ports.js';
-export { compileDecisionContext, compileMemoryDecisionContext } from './decision.js';
+export {
+  compileEventDispatch,
+  compileDecisionContext,
+  compileMemoryDecisionContext,
+} from './decision.js';
 export { compileConversationContext, goalEventMaterial } from './conversation.js';
 export {
   enterpriseContextFile,

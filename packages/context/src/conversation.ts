@@ -39,13 +39,12 @@ import {
   type RunTrigger,
 } from '@hh/contracts';
 
-export function goalEventMaterial(batch: DecidedEventsBatch): string {
-  return JSON.stringify(
-    batch.events.map(({ event }) => ({
-      eventId: eventIdFromRequestId(event.request_id),
-      body: event.body,
-    })),
-  );
+export function goalEventMaterial(batch: DecidedEventsBatch & { summary?: string }): string {
+  const events = batch.events.map(({ event }) => ({
+    eventId: eventIdFromRequestId(event.request_id),
+    body: event.body,
+  }));
+  return JSON.stringify(batch.summary ? { summary: batch.summary, events } : events);
 }
 
 /** Compiles product history only. No native private reasoning is reused on handoff. */

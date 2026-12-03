@@ -82,6 +82,21 @@ test('Decision settings preserve existing configuration, isolate PA credentials,
   };
   let settings = createDecisionModelSettings(options);
   assert.equal(await settings.enabled(context), false);
+  assert.equal((await settings.api.get(context)).processing.mode, 'main');
+  const oldUser = { ...context, scope: { ...context.scope, agentId: 'old-user' } };
+  await storage.transaction(oldUser, (tx) =>
+    tx.put('decision-model-settings', {
+      id: oldUser.principalId,
+      expectedRevision: null,
+      value: {
+        enabled: false,
+        provider: 'openai-decisions',
+        model: 'gpt-6-luna',
+        endpoint: m.endpoint,
+      },
+    }),
+  );
+  assert.equal((await settings.api.get(oldUser)).processing.mode, 'collect');
   const draft = {
     expectedRevision: null,
     enabled: true,

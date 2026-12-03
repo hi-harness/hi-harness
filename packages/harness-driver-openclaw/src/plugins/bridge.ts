@@ -23,17 +23,25 @@ export function createOpenClawBridgePlugin({
   // Gateway and agent registries can register this exported plugin more than once.
   // null retains a released managed identity; it must never fall back to native defaults.
   const sessions = new Map<string, Snapshot | null>();
-  if (
-    native &&
-    canonical(
-      (native.extension.tools ?? []).map(({ name, description, inputSchema }) => ({
+  if (native) {
+    const declarations = (native.extension.tools ?? []).map(
+      ({ name, description, inputSchema }) => ({
         name,
         description,
         inputSchema,
-      })),
-    ) !== canonical(tools)
-  )
-    throw new Error('Native and managed tool catalogs differ');
+      }),
+    );
+    // Only the host's reserved event tools can follow the native catalog. Accept the
+    // submit-only tail from older hosts during an upgrade.
+    const extras = tools.slice(declarations.length).map((tool) => tool.name);
+    const dispatchOnly =
+      extras[0] === 'events_submit_routes' &&
+      (extras.length === 1 || (extras.length === 2 && extras[1] === 'events_read_material')) &&
+      !declarations.some((tool) => extras.includes(tool.name));
+    const managed = dispatchOnly ? tools.slice(0, declarations.length) : tools;
+    if (canonical(declarations) !== canonical(managed))
+      throw new Error('Native and managed tool catalogs differ');
+  }
   const nativePlugin = native
     ? createOpenClawPlugin({
         extension: native.extension,

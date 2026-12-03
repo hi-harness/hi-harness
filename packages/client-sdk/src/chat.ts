@@ -247,6 +247,12 @@ export function createChatClient(transport: ChatTransport) {
       request<import('@hh/contracts').DesktopDecisionContribution[]>(
         '/v1/decision-settings/providers',
       ),
+    saveEventProcessing: (input: import('@hh/contracts').SaveEventProcessingSettings) =>
+      request<import('@hh/contracts').DecisionModelConfiguration>(
+        '/v1/decision-settings',
+        'POST',
+        input,
+      ),
     saveDecisionSettings: (input: import('@hh/contracts').SaveDecisionModelConfiguration) =>
       request<import('@hh/contracts').DecisionModelConfiguration>(
         '/v1/decision-settings',

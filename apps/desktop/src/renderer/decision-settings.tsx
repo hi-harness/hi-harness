@@ -2,7 +2,7 @@ import { Input } from '@heroui/react/input';
 import { OverlayPresence } from './overlay-presence.js';
 import { windowsHost } from './desktop-bridge.js';
 import { hasChatGptLogin } from './account-client.js';
-import { SetupModelCard } from './setup-model-card.js';
+import { SetupModelCheck } from './setup-model-card.js';
 import { OllamaDecisionFields } from './ollama-decision-fields.js';
 import { hasSetup } from './desktop-presentation.js';
 import { desktopLanguage, t } from './locale.js';
@@ -10,6 +10,8 @@ import { LoadingLabel } from './loading.js';
 import { useEffect, useState } from 'react';
 import type {
   DecisionModelConfiguration,
+  EventProcessingSettings,
+  SaveEventProcessingSettings,
   DesktopDecisionContribution,
   SaveDecisionModelConfiguration,
 } from '@hh/contracts';
@@ -51,7 +53,11 @@ function providerLabel(provider: string, selected?: DesktopDecisionContribution)
     : (selected?.labels?.[desktopLanguage()] ?? selected?.label ?? provider);
 }
 
-export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boolean } = {}) {
+export function DecisionSettingsPanel({
+  onDraft,
+}: { onDraft?(input: SaveEventProcessingSettings | undefined): void } = {}) {
+  const onboarding = Boolean(onDraft);
+  const [draftMode, setDraftMode] = useState<EventProcessingSettings['mode']>();
   const [saved, setSaved] = useState<DecisionModelConfiguration>();
   const [providers, setProviders] = useState<readonly DesktopDecisionContribution[]>([]);
   const [chatGpt, setChatGpt] = useState(false);
@@ -86,18 +92,97 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
   }, []);
 
   const selected = providers.find((p) => p.providerId === saved?.provider);
-  const deployment = saved?.provider === 'deployment';
-  const account = selected?.authentication === 'account';
-  const empty = t('settings.decisionSettings.unconfigured');
-  const inherited = t('settings.decisionSettings.deployment');
-  const title = t('settings.decisionSettings.eventDecisionModel');
+  const title = t('events.processing');
+  const prefs = saved?.processing;
+  const mode = draftMode ?? prefs?.mode;
   const recommended =
     providers.find((p) => p.providerId === (chatGpt ? 'openai-decisions' : 'jev')) ??
     providers.find((p) => p.providerId === (chatGpt ? 'jev' : 'openai-decisions'));
-  const initialProvider = saved?.inherited && !saved.enabled ? recommended : undefined;
-  const description = t('settings.decisionSettings.decideWhetherNewMessagesNeed');
+  const initialProvider = saved?.inherited && !saved.dedicatedConfigured ? recommended : undefined;
+  async function change(
+    mode: EventProcessingSettings['mode'],
+    intervalMinutes = prefs?.intervalMinutes,
+  ) {
+    if (!prefs || !intervalMinutes) return;
+    if (mode === 'dedicated' && !saved?.dedicatedConfigured) {
+      setEditing(true);
+      return;
+    }
+    const input = { mode, intervalMinutes, expectedRevision: prefs.revision };
+    setError('');
+    if (onDraft) {
+      setDraftMode(mode);
+      onDraft(mode === prefs.mode ? undefined : input);
+      return;
+    }
+    setLoading(true);
+    try {
+      setSaved(await client.saveEventProcessing(input));
+    } catch (cause) {
+      if (mode === 'dedicated' && cause instanceof Error && cause.message === 'invalid_request')
+        setEditing(true);
+      else setError(failure(cause));
+    } finally {
+      setLoading(false);
+    }
+  }
+  const configure = saved && (mode === 'dedicated' || !prefs) && (
+    <button
+      type="button"
+      className={onboarding ? 'account-link' : 'pill primary'}
+      aria-haspopup="dialog"
+      disabled={loading}
+      onClick={() => setEditing(true)}
+    >
+      {t('settings.decisionSettings.configure')}
+    </button>
+  );
   const content = (
     <>
+      {prefs && mode && (
+        <>
+          <UiSelect
+            label={title}
+            appearance="compact"
+            value={mode}
+            disabled={loading}
+            options={(['main', 'dedicated', 'collect'] as const).map((value) => ({
+              value,
+              label: t(`events.mode.${value}`),
+            }))}
+            onChange={(value) => void change(value as EventProcessingSettings['mode'])}
+          />
+          {mode === 'main' && !onboarding && (
+            <UiSelect
+              label={t('events.interval')}
+              value={String(prefs.intervalMinutes)}
+              disabled={loading}
+              options={[5, 15, 30, 60].map((minutes) => ({
+                value: String(minutes),
+                label: t('events.minutes', { minutes }),
+              }))}
+              onChange={(value) =>
+                void change(mode, Number(value) as EventProcessingSettings['intervalMinutes'])
+              }
+            />
+          )}
+          <p className="setup-model-description">
+            {mode === 'main'
+              ? saved?.mainUnavailable
+                ? t(
+                    saved.mainUnavailable === 'model_unselected'
+                      ? 'events.modelRequired'
+                      : 'events.unavailable',
+                  )
+                : t('events.mainHint', { minutes: prefs.intervalMinutes })
+              : mode === 'collect'
+                ? t('events.collectHint')
+                : [saved && providerLabel(saved.provider, selected), saved?.model]
+                    .filter(Boolean)
+                    .join(' · ')}
+          </p>
+        </>
+      )}
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       {!saved &&
         (loading ? (
@@ -107,61 +192,6 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
             {t('settings.decisionSettings.reload')}
           </button>
         ))}
-      {!onboarding && saved && (
-        <dl className="model-configuration-summary">
-          <dt>{t('settings.decisionSettings.decisionService')}</dt>
-          <dd>
-            {initialProvider
-              ? providerLabel(initialProvider.providerId, initialProvider)
-              : providerLabel(saved.provider, selected)}
-            <span className="decision-state">
-              {t(
-                saved.enabled
-                  ? 'settings.decisionSettings.enabled'
-                  : saved.revision === null
-                    ? 'settings.decisionSettings.unconfigured'
-                    : 'settings.decisionSettings.disabled',
-              )}
-            </span>
-          </dd>
-          <dt>{t('settings.decisionSettings.decisionModel')}</dt>
-          <dd>
-            {initialProvider?.defaultModel ||
-              saved.model ||
-              (deployment
-                ? inherited
-                : selected?.modelOptional || account
-                  ? t('settings.decisionSettings.serviceDefault')
-                  : empty)}
-          </dd>
-          <dt>{t('settings.decisionSettings.endpoint')}</dt>
-          <dd>
-            {(initialProvider ? initialProvider.defaultEndpoint : saved.endpoint) ||
-              (deployment
-                ? inherited
-                : account
-                  ? t('settings.decisionSettings.managedEndpoint')
-                  : empty)}
-          </dd>
-          {selected?.authentication !== 'none' && (
-            <>
-              {' '}
-              <dt>{t('settings.decisionSettings.apiKey')}</dt>
-              <dd>
-                {deployment
-                  ? inherited
-                  : account
-                    ? t('settings.decisionSettings.accountAuth')
-                    : t(
-                        saved.hasApiKey
-                          ? 'settings.decisionSettings.configured'
-                          : 'settings.decisionSettings.unconfigured',
-                      )}
-              </dd>
-            </>
-          )}
-        </dl>
-      )}
       <OverlayPresence>
         {editing && saved && (
           <DecisionSettingsEditor
@@ -174,6 +204,8 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
             }}
             onSaved={(value) => {
               setSaved(value);
+              setDraftMode(undefined);
+              onDraft?.(undefined);
               setEditing(false);
               if (!onboarding) showToast(t('settings.decisionSettings.savedTheNextEventWill'));
             }}
@@ -184,49 +216,20 @@ export function DecisionSettingsPanel({ onboarding = false }: { onboarding?: boo
     </>
   );
   return onboarding ? (
-    <section className="setup-decision-model" aria-label={title}>
-      <SetupModelCard
-        title={title}
-        description={description}
-        provider={
-          initialProvider
-            ? providerLabel(initialProvider.providerId, initialProvider)
-            : saved && providerLabel(saved.provider, selected)
-        }
-        model={initialProvider?.defaultModel || saved?.model}
-        ready={Boolean(
-          saved?.enabled && (deployment || (selected && (account || saved.hasApiKey))),
-        )}
-        onClick={() => {
-          if (saved) setEditing(true);
-          else void refresh();
-        }}
-      />
+    <section className="setup-suite setup-main-picker" aria-label={title}>
+      <header>
+        <strong>{title}</strong>
+        {configure}
+        <SetupModelCheck ready={Boolean(saved && (mode !== 'main' || !saved.mainUnavailable))} />
+      </header>
       {content}
     </section>
   ) : (
     <SettingsFieldGroup
       title={title}
-      description={description}
       cardClassName="decision-model-settings"
       headingInside
-      actions={
-        saved && (
-          <button
-            type="button"
-            className="pill primary"
-            aria-haspopup="dialog"
-            disabled={loading}
-            onClick={() => setEditing(true)}
-          >
-            {t(
-              saved.enabled || saved.revision !== null
-                ? 'settings.modelSettings.edit'
-                : 'settings.decisionSettings.configure',
-            )}
-          </button>
-        )
-      }
+      actions={configure}
     >
       {content}
     </SettingsFieldGroup>

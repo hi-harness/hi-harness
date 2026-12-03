@@ -47,10 +47,6 @@ export async function compileDecisionContext(
       });
     }
   }
-  const events = input.events.map(({ event, ...received }) => {
-    const { decision_preview, ...original } = event;
-    return { ...received, event: { ...original, ...decision_preview } };
-  });
   const previous = input.events.flatMap(({ event }, index) => {
     const decisions = previousDecisions
       .filter(({ request_id }) => request_id === event.request_id)
@@ -67,15 +63,7 @@ export async function compileDecisionContext(
       : [];
   });
   const sections = [
-    ...events.flatMap(({ event, ...received }, index) => {
-      const { body, context, ...metadata } = event;
-      const path = `events[${index}].event`;
-      return [
-        section(path, { ...received, ...metadata }),
-        section(`${path}.body`, body),
-        ...(context === undefined ? [] : [section(`${path}.context`, context)]),
-      ];
-    }),
+    ...input.events.flatMap(eventMaterial),
     ...(input.last_advancement ? [section('last_advancement', input.last_advancement)] : []),
     section('subscriptions', input.subscriptions),
     section('user_profile', input.user_profile),
@@ -118,6 +106,33 @@ export async function compileDecisionContext(
     });
   }
   return { state: sections.join('\n\n'), questions, memoryQuestions };
+}
+
+function eventMaterial({ event, ...received }: DecisionInput['events'][number], index: number) {
+  const { decision_preview, ...original } = event;
+  const { body, context, ...metadata } = { ...original, ...decision_preview };
+  const path = `events[${index}].event`;
+  return [
+    section(path, { ...received, ...metadata }),
+    section(path + '.body', body),
+    ...(context === undefined ? [] : [section(path + '.context', context)]),
+  ];
+}
+
+export async function compileEventDispatch(input: DecisionInput, path: string, count: number) {
+  const prompt = await createPromptService().render({
+    id: 'decision.dispatch',
+    version: '1.0.0',
+    variables: {
+      materials: [
+        section('user_profile', input.user_profile),
+        section('subscriptions', input.subscriptions),
+        section('routing_rules', input.routing_rules),
+        section('material_file', { path, events: count }),
+      ].join('\n\n'),
+    },
+  });
+  return prompt.text;
 }
 
 // These contract fields can contain either caller-supplied prose or serialized host data.

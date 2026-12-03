@@ -3,6 +3,7 @@ import type { StorageTransaction, StoredRecord } from '@hh/storage';
 import type { EventDelivery } from './api.js';
 
 export interface IngressEntry {
+  claim?: { id: string; expiresAt: number; revision: number | null };
   /** Routing is frozen in the previous event batch; retry only the memory question. */
   memoryOnly?: boolean;
   eventId: string;
@@ -12,6 +13,7 @@ export interface IngressEntry {
 }
 
 export interface InboxEntry {
+  group?: { batchId: string; index: number };
   eventId: string;
   target: EventTarget;
   tag: 'do' | 'wait';
@@ -62,4 +64,25 @@ export async function listRecords<T>(tx: StorageTransaction, collection: string)
     cursor = page.nextCursor;
   } while (cursor);
   return records;
+}
+
+export async function lastAdvancement(
+  tx: StorageTransaction,
+  record: EventRecord,
+): Promise<import('@hh/contracts').DecisionInput['last_advancement']> {
+  const sourceKey = sourceConversationKey(record.received.event);
+  if (!sourceKey) return undefined;
+  const previous = (await tx.get<SourceAdvancement>('event_source_progress', sourceKey))?.value;
+  if (!previous || previous.eventId === record.eventId) return undefined;
+  const source = await tx.get<EventRecord>('events', previous.eventId);
+  if (!source) throw new Error('event_not_found');
+  const { request_id, timestamp, body } = source.value.received.event;
+  return {
+    eventId: previous.eventId,
+    request_id,
+    timestamp,
+    body,
+    targets: previous.targets,
+    decided_at: previous.decidedAt,
+  };
 }
