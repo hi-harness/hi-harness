@@ -26,7 +26,7 @@ import type {
   ChannelDelivery,
   ChannelDeliveryReceipt,
 } from '@hh/contracts';
-import type { StorageService, StoredRecord } from '@hh/storage';
+import type { StorageRecordDomain, StorageService, StoredRecord } from '@hh/storage';
 import type { StorageFormatRegistration } from '@hh/storage/backend';
 
 /** Installed storage factories are available before a Runtime opens its first backend. */
@@ -55,12 +55,14 @@ export interface CreateAgentDefineProviderInput extends AgentDefineProviderFacto
 export interface PluginStorageRead {
   context: RequestContext;
   collection: string;
+  domain?: StorageRecordDomain;
   id: string;
   record: StoredRecord<JsonValue> | null;
 }
 export interface PluginStorageWrite {
   context: RequestContext;
   collection: string;
+  domain?: StorageRecordDomain;
   id: string;
   expectedRevision: number | null;
   value: JsonValue;

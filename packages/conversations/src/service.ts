@@ -355,8 +355,13 @@ export function createConversationService(deps: ConversationDependencies): Conve
     const scope = key(context);
     // Reads may initialize control or repair a recovered queue on first access.
     const committed = await chats.write(context, async (tx) => {
-      const control =
-        (await tx.get<Control>('conversation-control', 'main')) ?? (await createControl(tx));
+      // Native events and receipt reconciliation can commit to the conversation file together.
+      // Take the writer before reading state on paths that can initialize, repair, or mutate it.
+      const previous =
+        writable || !pending.has(scope)
+          ? await tx.getForUpdate<Control>('conversation-control', 'main')
+          : await tx.get<Control>('conversation-control', 'main');
+      const control = previous ?? (await createControl(tx));
       let initialQueue: Work[] | undefined;
       if (!pending.has(scope)) {
         const state = new ConversationRows(tx, control, true);

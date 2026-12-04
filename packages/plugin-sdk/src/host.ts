@@ -25,6 +25,7 @@ import { observePreparation } from '@hh/observability';
 import type {
   ConversationRowQuery,
   DiagnosticCollection,
+  StorageRecordDomain,
   StoredRecord,
   StorageService,
   StorageTransaction,
@@ -934,6 +935,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                   collection: string,
                   id: string,
                   stored: StoredRecord<T> | null,
+                  domain?: StorageRecordDomain,
                 ) {
                   if (protectedCollection(collection)) return stored;
                   let record = stored as StoredRecord<JsonValue> | null;
@@ -944,7 +946,17 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                       const read = interceptor.afterRead;
                       const value = await hook(entry, () =>
                         inStorageHook.run(true, () =>
-                          read(freeze(structuredClone({ context, collection, id, record }))),
+                          read(
+                            freeze(
+                              structuredClone({
+                                context,
+                                collection,
+                                id,
+                                record,
+                                ...(domain !== undefined && { domain }),
+                              }),
+                            ),
+                          ),
                         ),
                       );
                       if (value !== null && !record)
@@ -956,15 +968,23 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                     }
                   return record as StoredRecord<T> | null;
                 }
-                async function hookedRows<T>(collection: string, rows: readonly StoredRecord<T>[]) {
+                async function hookedRows<T>(
+                  collection: string,
+                  rows: readonly StoredRecord<T>[],
+                  domain?: StorageRecordDomain,
+                ) {
                   const visible = await Promise.all(
-                    rows.map((row) => afterRead(collection, row.id, row)),
+                    rows.map((row) => afterRead(collection, row.id, row, domain)),
                   );
                   return visible.filter((row): row is StoredRecord<T> => row !== null);
                 }
-                async function hookedPage<T>(collection: string, page: Page<StoredRecord<T>>) {
+                async function hookedPage<T>(
+                  collection: string,
+                  page: Page<StoredRecord<T>>,
+                  domain?: StorageRecordDomain,
+                ) {
                   if (!hasReadHook(collection)) return page;
-                  return { ...page, items: await hookedRows(collection, page.items) };
+                  return { ...page, items: await hookedRows(collection, page.items, domain) };
                 }
                 const wrapped: StorageTransaction = {
                   // Host queue projections select bounded candidates; event/delivery bodies
@@ -1008,7 +1028,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                       ideaId?: string;
                       state: string;
                       goalId?: string;
-                    }>('goal-followups', ids);
+                    }>('goal-followups', ids, 'core');
                     return rows
                       .filter(
                         ({ value }) =>
@@ -1033,16 +1053,24 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                   async getConversationRuns(ids) {
                     const collection = 'conversation-run-details';
                     if (!hasReadHook(collection)) return tx.getConversationRuns(ids);
-                    const rows = await wrapped.getMany<ConversationRunDetail>(collection, ids);
+                    const rows = await wrapped.getMany<ConversationRunDetail>(
+                      collection,
+                      ids,
+                      'conversations',
+                    );
                     return rows.map(({ id, revision, value }) => ({
                       id,
                       revision,
                       value: value.run,
                     }));
                   },
-                  async getMany<T>(collection: string, ids: readonly string[]) {
-                    const rows = await tx.getMany<T>(collection, ids);
-                    return hasReadHook(collection) ? hookedRows(collection, rows) : rows;
+                  async getMany<T>(
+                    collection: string,
+                    ids: readonly string[],
+                    domain?: StorageRecordDomain,
+                  ) {
+                    const rows = await tx.getMany<T>(collection, ids, domain);
+                    return hasReadHook(collection) ? hookedRows(collection, rows, domain) : rows;
                   },
                   ...(tx.wikiPage &&
                   !entries.some((entry) =>
@@ -1054,7 +1082,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                   async listSchedules<T>(query: StoredScheduleQuery) {
                     return hookedPage('schedules', await tx.listSchedules<T>(query));
                   },
-                  async canReuse(collection, id, revision) {
+                  async canReuse(collection, id, revision, domain) {
                     // Read transforms can change without a DB revision, including enable/disable.
                     // Keep the original read path for every collection eligible for interception.
                     if (
@@ -1066,14 +1094,14 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                       )
                     )
                       return false;
-                    return tx.canReuse(collection, id, revision);
+                    return tx.canReuse(collection, id, revision, domain);
                   },
                   async searchEvents(query) {
                     return hookedPage('events', await tx.searchEvents(query));
                   },
-                  async delete(collection, id) {
+                  async delete(collection, id, domain) {
                     if (!protectedCollection(collection)) {
-                      const record = await tx.get<JsonValue>(collection, id);
+                      const record = await tx.get<JsonValue>(collection, id, domain);
                       for (const entry of entries)
                         for (const interceptor of entry.storage) {
                           if (
@@ -1084,27 +1112,66 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                           const remove = interceptor.beforeDelete;
                           await hook(entry, () =>
                             inStorageHook.run(true, () =>
-                              remove(freeze(structuredClone({ context, collection, id, record }))),
+                              remove(
+                                freeze(
+                                  structuredClone({
+                                    context,
+                                    collection,
+                                    id,
+                                    record,
+                                    ...(domain !== undefined && { domain }),
+                                  }),
+                                ),
+                              ),
                             ),
                           );
                         }
                     }
-                    await tx.delete(collection, id);
+                    await tx.delete(collection, id, domain);
                   },
-                  async list<T>(collection: string, query: import('@hh/contracts').PageQuery) {
-                    return hookedPage(collection, await tx.list<T>(collection, query));
+                  async list<T>(
+                    collection: string,
+                    query: import('@hh/contracts').PageQuery,
+                    domain?: StorageRecordDomain,
+                  ) {
+                    return hookedPage(
+                      collection,
+                      await tx.list<T>(collection, query, domain),
+                      domain,
+                    );
                   },
-                  async get<T>(collection: string, id: string) {
-                    return afterRead(collection, id, await tx.get<T>(collection, id));
+                  async get<T>(collection: string, id: string, domain?: StorageRecordDomain) {
+                    return afterRead(
+                      collection,
+                      id,
+                      await tx.get<T>(collection, id, domain),
+                      domain,
+                    );
                   },
+                  ...(tx.getForUpdate && {
+                    async getForUpdate<T>(
+                      collection: string,
+                      id: string,
+                      domain?: StorageRecordDomain,
+                    ) {
+                      return afterRead(
+                        collection,
+                        id,
+                        await tx.getForUpdate!<T>(collection, id, domain),
+                        domain,
+                      );
+                    },
+                  }),
                   async getItem<T, R>(
                     collection: string,
                     id: string,
                     selector: (value: T, key: string) => R,
                     key: string,
+                    domain?: StorageRecordDomain,
                   ) {
-                    if (!hasReadHook(collection)) return tx.getItem(collection, id, selector, key);
-                    const record = await wrapped.get<T>(collection, id);
+                    if (!hasReadHook(collection))
+                      return tx.getItem(collection, id, selector, key, domain);
+                    const record = await wrapped.get<T>(collection, id, domain);
                     if (!record) return null;
                     const json = JSON.stringify(selector(record.value, key));
                     if (json === undefined)
@@ -1114,6 +1181,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                   async put<T>(
                     collection: string,
                     input: { id: string; expectedRevision: number | null; value: T },
+                    domain?: StorageRecordDomain,
                   ) {
                     let value = input.value as JsonValue;
                     if (!protectedCollection(collection))
@@ -1129,13 +1197,21 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                             await hook(entry, () =>
                               inStorageHook.run(true, () =>
                                 write(
-                                  freeze(structuredClone({ context, collection, ...input, value })),
+                                  freeze(
+                                    structuredClone({
+                                      context,
+                                      collection,
+                                      ...input,
+                                      value,
+                                      ...(domain !== undefined && { domain }),
+                                    }),
+                                  ),
                                 ),
                               ),
                             ),
                           );
                         }
-                    return (await tx.put(collection, { ...input, value })) as {
+                    return (await tx.put(collection, { ...input, value }, domain)) as {
                       id: string;
                       revision: number;
                       value: T;

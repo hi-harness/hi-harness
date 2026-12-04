@@ -30,6 +30,12 @@ When the host supplies `loadCheckpointVersion`, pass the returned revision and t
 
 The Composio channel installs its CLI on first connection. It supports Windows x64, macOS arm64 and x64, and Linux arm64 and x64.
 
+## Route scoped records
+
+Distribution integrations using `StorageService` can supply a record domain as the last argument of the transaction methods, for example `tx.get('example.preferences', id, 'core')`. Within that domain, a collection name is an opaque string. Use `shared` with an account transaction and the other domains with an assistant transaction.
+
+An explicit domain travels through the existing storage hooks. Collection grants and transaction scope still apply. Extension code using `context.storage` retains its private collection and host-chosen domain. The SQLite v2 agent directory uses a normal read and a revision-checked write so agent files can be provisioned before locking shared storage.
+
 | Reference module                            | What to inspect                                                 |
 | ------------------------------------------- | --------------------------------------------------------------- |
 | `packages/contracts/src/plugin.ts`          | Manifest kinds and capability names.                            |

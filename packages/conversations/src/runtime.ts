@@ -88,8 +88,13 @@ interface LiveSession {
 const records = 'conversation-runs';
 const budgetFeedback = 'conversation-budget-feedback';
 
-async function readRun(tx: ChatReadTransaction, context: RequestContext, runId: string) {
-  const stored = await tx.get<NativeRecord>(records, runId);
+async function readRun(
+  tx: ChatReadTransaction,
+  context: RequestContext,
+  runId: string,
+  get: ChatReadTransaction['get'] = tx.get,
+) {
+  const stored = await get<NativeRecord>(records, runId);
   if (!stored || stored.value.principalId !== context.principalId) return null;
   const detail = await tx.runDetail(runId);
   // Ledger and body are created in one transaction; a gap means storage was edited.
@@ -463,7 +468,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         else delete view.model;
         try {
           await chats.write(context, async (tx) => {
-            const stored = await tx.get<ConversationSession[]>(sessionsCollection, id);
+            const stored = await tx.getForUpdate<ConversationSession[]>(sessionsCollection, id);
             if (!stored) throw new Error('conversation_session_missing');
             await tx.put(sessionsCollection, {
               id,
@@ -574,7 +579,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       try {
         if (!freshRunId)
           await chats.write(context, async (tx) => {
-            const previous = await tx.get<ConversationSession[]>(sessionsCollection, id);
+            const previous = await tx.getForUpdate<ConversationSession[]>(sessionsCollection, id);
             const history = previous?.value ?? [];
             const last = history.at(-1);
             if (last && !last.endedAt) last.endedAt = view.createdAt;
@@ -631,7 +636,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ? event.sequence
           : undefined;
       const recorded = await chats.write(context, async (tx) => {
-        const found = await readRun(tx, context, runId);
+        const found = await readRun(tx, context, runId, tx.getForUpdate);
         if (!found) throw new Error('run_record_missing');
         const { ledger, detail } = found;
         // Real sequences are monotonic. Synthetic reconciliation events use sequence 0.
@@ -1028,7 +1033,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       };
       await chats
         .write(context, async (tx) => {
-          const counter = await tx.get<number>(
+          const counter = await tx.getForUpdate<number>(
             'conversation-record-sequence',
             record.run.conversationId,
           );
@@ -1213,7 +1218,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ) {
         const conversationId = pack.owner.conversationId;
         await chats.write(context, async (tx) => {
-          const previous = await tx.get(budgetFeedback, conversationId);
+          const previous = await tx.getForUpdate(budgetFeedback, conversationId);
           await tx.put(budgetFeedback, {
             id: conversationId,
             expectedRevision: previous?.revision ?? null,

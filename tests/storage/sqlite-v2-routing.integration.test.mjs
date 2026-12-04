@@ -27,6 +27,14 @@ test('routes PA records and prepares files before publishing the shared PA direc
   const { layout, storage } = await setup(t);
   const account = { scope: { ...scope, agentId: '' }, principalId: 'one' };
   await storage.accountTransaction(account, async (tx) => {
+    await assert.rejects(
+      tx.getForUpdate('agent_directory_v1', 'directory', 'shared'),
+      /storage_v2_agent_directory_locked_read_unsupported/,
+    );
+    await assert.rejects(
+      tx.getForUpdate('agent_directory_v1', 'directory'),
+      /storage_v2_agent_directory_locked_read_unsupported/,
+    );
     const previous = await tx.get('agent_directory_v1', 'directory');
     assert.equal(previous, null);
     await tx.put('agent_directory_v1', {
@@ -90,6 +98,124 @@ test('routes PA records and prepares files before publishing the shared PA direc
   );
   assert.equal(await get(storage, 'events', 'rollback'), null);
   assert.equal(await get(storage, 'conversation-views', 'unsafe'), null);
+});
+
+test('routes opaque labels by explicit domain through plugin storage hooks', async (t) => {
+  const { storage } = await setup(t);
+  const host = createPluginHost({ storage, pushMessage: async () => {} });
+  t.after(() => host.close());
+  const collection = 'example-plugin/preferences.v3';
+  const seen = [];
+  host.register({
+    definition: {
+      manifest: {
+        id: 'custom-record-observer',
+        kind: 'extension',
+        version: '1.0.0',
+        contractVersion: 1,
+        implementation: 'implemented',
+        capabilities: ['storage:intercept'],
+      },
+      async create(plugin) {
+        plugin.storage.intercept({
+          collections: [collection],
+          async afterRead({ domain, record }) {
+            return record ? { ...record.value, observedDomain: domain } : null;
+          },
+          async beforeWrite({ domain, value }) {
+            seen.push(['write', domain]);
+            return value;
+          },
+          async beforeDelete({ domain, record }) {
+            seen.push(['delete', domain, record.value.enabled]);
+          },
+        });
+      },
+    },
+    grants: ['storage:intercept'],
+    storageCollections: [collection],
+  });
+  await host.enable(context, 'custom-record-observer');
+  const run = (operation) => host.wrapStorage(storage).transaction(context, operation);
+  const input = (id, enabled, expectedRevision = null) => ({
+    id,
+    expectedRevision,
+    value: { enabled },
+  });
+  const [first, second] = await run(async (tx) => [
+    await tx.put(collection, input('a', true), 'core'),
+    await tx.put(collection, input('b', false), 'core'),
+  ]);
+  await run((tx) => tx.put(collection, input('a', false), 'conversations'));
+  const coreValue = { enabled: true, observedDomain: 'core' };
+  await run(async (tx) => {
+    assert.deepEqual((await tx.get(collection, 'a', 'core')).value, coreValue);
+    assert.equal((await tx.get(collection, 'a', 'conversations')).value.enabled, false);
+    assert.equal(await tx.get(collection, 'a', 'events'), null);
+    assert.deepEqual(
+      (await tx.getMany(collection, ['b', 'missing', 'a'], 'core')).map(({ id }) => id),
+      ['b', 'a'],
+    );
+    assert.equal(
+      (await tx.getItem(collection, 'a', (value) => value.observedDomain, 'projection', 'core'))
+        .value,
+      'core',
+    );
+    const page = await tx.list(collection, { limit: 1 }, 'core');
+    assert.deepEqual(
+      page.items.map(({ id, value }) => [id, value]),
+      [['a', coreValue]],
+    );
+    assert.deepEqual(
+      (await tx.list(collection, { limit: 1, cursor: page.nextCursor }, 'core')).items.map(
+        ({ id }) => id,
+      ),
+      ['b'],
+    );
+    assert.equal(await tx.canReuse(collection, 'a', first.revision, 'core'), false);
+  });
+  await storage.transaction(context, async (tx) => {
+    assert.equal(await tx.canReuse(collection, 'b', second.revision, 'core'), true);
+    assert.equal(await tx.canReuse(collection, 'b', second.revision, 'conversations'), false);
+    const selectFlag = ({ enabled }) => enabled;
+    assert.equal((await tx.getItem(collection, 'a', selectFlag, 'flag', 'core')).value, true);
+    assert.equal(
+      (await tx.getItem(collection, 'a', selectFlag, 'flag', 'conversations')).value,
+      false,
+    );
+  });
+  await assert.rejects(
+    run(async (tx) => {
+      await tx.put(collection, input('b', true, second.revision), 'core');
+      await tx.getForUpdate(collection, 'a', 'conversations');
+    }),
+    /cross_file_write_requires_handoff/,
+  );
+  assert.equal((await run((tx) => tx.get(collection, 'b', 'core'))).value.enabled, false);
+
+  await run(async (tx) => {
+    const record = await tx.getForUpdate(collection, 'a', 'core');
+    assert.deepEqual(record.value, coreValue);
+    await tx.put(collection, input('a', false, record.revision), 'core');
+    await tx.delete(collection, 'a', 'core');
+  });
+  assert.equal(await run((tx) => tx.get(collection, 'a', 'core')), null);
+  assert.ok(await run((tx) => tx.get(collection, 'a', 'conversations')));
+  const other = { scope: { ...scope, accountId: 'other' }, principalId: 'other' };
+  assert.equal(
+    await storage.transaction(other, (tx) => tx.get(collection, 'a', 'conversations')),
+    null,
+  );
+  await assert.rejects(
+    run((tx) => tx.get(collection, 'a', 'shared')),
+    /invalid_collection_scope/,
+  );
+  await assert.rejects(
+    run((tx) => tx.get(collection, 'a', 'unknown')),
+    /invalid_record_domain/,
+  );
+  assert.ok(seen.some(([op, domain]) => op === 'write' && domain === 'conversations'));
+  assert.deepEqual(seen.at(-1), ['delete', 'core', false]);
 });
 
 test('routes scoped statistics, aggregates the account, and fences an occupied guest destination', async (t) => {

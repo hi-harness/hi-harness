@@ -92,6 +92,7 @@ export interface ChatReadTransaction
 }
 
 export interface ChatWriteTransaction extends ChatReadTransaction {
+  getForUpdate<T>(collection: ChatCollection, id: string): Promise<StoredRecord<T> | null>;
   put<T>(
     collection: ChatCollection,
     input: { id: string; expectedRevision: number | null; value: T },
@@ -149,9 +150,9 @@ export function validateMessagePagination({
 
 function readTransaction(tx: StorageTransaction): ChatReadTransaction {
   return {
-    get: (collection, id) => tx.get(chatCollection(collection), id),
-    getMany: (collection, ids) => tx.getMany(chatCollection(collection), ids),
-    list: (collection, query) => tx.list(chatCollection(collection), query),
+    get: (collection, id) => tx.get(chatCollection(collection), id, 'conversations'),
+    getMany: (collection, ids) => tx.getMany(chatCollection(collection), ids, 'conversations'),
+    list: (collection, query) => tx.list(chatCollection(collection), query, 'conversations'),
     conversationRows: (query) => tx.conversationRows(query),
     lastConversationMessageSeq: (conversationId) => tx.lastConversationMessageSeq(conversationId),
     async pageMessages(conversationId, query) {
@@ -169,44 +170,63 @@ function readTransaction(tx: StorageTransaction): ChatReadTransaction {
         ...(rows.length > items.length ? { nextCursor: String(items.at(-1)!.seq) } : {}),
       };
     },
-    runDetail: (runId) => tx.get('conversation-run-details', runId),
+    runDetail: (runId) => tx.get('conversation-run-details', runId, 'conversations'),
     runBodies: async (runIds) => requireRuns(await tx.getConversationRuns(runIds), runIds.length),
     runDetails: async (runIds) =>
-      requireRuns(await tx.getMany('conversation-run-details', runIds), runIds.length),
-    pendingRunUsage: (query) => tx.list(usageOutbox, query),
+      requireRuns(
+        await tx.getMany('conversation-run-details', runIds, 'conversations'),
+        runIds.length,
+      ),
+    pendingRunUsage: (query) => tx.list(usageOutbox, query, 'conversations'),
   };
 }
 
 function writeTransaction(tx: StorageTransaction): ChatWriteTransaction {
   const readable = readTransaction(tx);
+  function getForUpdate<T>(collection: ChatCollection, id: string) {
+    const name = chatCollection(collection);
+    return tx.getForUpdate?.<T>(name, id, 'conversations') ?? tx.get<T>(name, id, 'conversations');
+  }
   async function mergeRunDetail(detail: ConversationRunDetail) {
-    const current = await readable.runDetail(detail.run.runId);
+    const current = await getForUpdate<ConversationRunDetail>(
+      'conversation-run-details',
+      detail.run.runId,
+    );
     // A reconciliation result prepared before later live events cannot roll back the Run.
     if (current && current.value.events.length > detail.events.length) return;
-    await tx.put('conversation-run-details', {
-      id: detail.run.runId,
-      expectedRevision: current?.revision ?? null,
-      value: detail,
-    });
+    await tx.put(
+      'conversation-run-details',
+      {
+        id: detail.run.runId,
+        expectedRevision: current?.revision ?? null,
+        value: detail,
+      },
+      'conversations',
+    );
   }
   return {
     ...readable,
-    put: (collection, input) => tx.put(chatCollection(collection), input),
-    delete: (collection, id) => tx.delete(chatCollection(collection), id),
+    getForUpdate,
+    put: (collection, input) => tx.put(chatCollection(collection), input, 'conversations'),
+    delete: (collection, id) => tx.delete(chatCollection(collection), id, 'conversations'),
     mergeRunDetail,
     async saveNativeRun(runId, ledger, detail, expectedLedgerRevision, usageSequence) {
       if (runId !== detail.run.runId)
         throw new ApplicationError('conflict', 'Conversation run identity changed');
       // Keep creation and update hook ordering while committing both rows together.
       if (expectedLedgerRevision !== null) await mergeRunDetail(detail);
-      await tx.put('conversation-runs', {
-        id: runId,
-        expectedRevision: expectedLedgerRevision,
-        value: ledger,
-      });
+      await tx.put(
+        'conversation-runs',
+        {
+          id: runId,
+          expectedRevision: expectedLedgerRevision,
+          value: ledger,
+        },
+        'conversations',
+      );
       if (expectedLedgerRevision === null) await mergeRunDetail(detail);
       if (usageSequence === undefined) return;
-      const pending = await tx.get<PendingConversationUsage>(usageOutbox, runId);
+      const pending = await tx.get<PendingConversationUsage>(usageOutbox, runId, 'conversations');
       if (!pending || usageSequence > pending.value.sequence) {
         const view = await readable.get<ConversationView>(
           'conversation-views',
@@ -219,23 +239,27 @@ function writeTransaction(tx: StorageTransaction): ChatWriteTransaction {
               ...(view.value.purpose === undefined ? {} : { purpose: view.value.purpose }),
             }
           : pending?.value.conversation;
-        await tx.put(usageOutbox, {
-          id: runId,
-          expectedRevision: pending?.revision ?? null,
-          value: {
-            runId,
-            principalId: ledger.principalId,
-            sequence: usageSequence,
-            ...(conversation === undefined ? {} : { conversation }),
+        await tx.put(
+          usageOutbox,
+          {
+            id: runId,
+            expectedRevision: pending?.revision ?? null,
+            value: {
+              runId,
+              principalId: ledger.principalId,
+              sequence: usageSequence,
+              ...(conversation === undefined ? {} : { conversation }),
+            },
           },
-        });
+          'conversations',
+        );
       }
     },
     async acknowledgeRunUsage(runId, sequence, revision) {
-      const pending = await tx.get<PendingConversationUsage>(usageOutbox, runId);
+      const pending = await getForUpdate<PendingConversationUsage>(usageOutbox, runId);
       if (!pending || pending.revision !== revision || pending.value.sequence !== sequence)
         return false;
-      await tx.delete(usageOutbox, runId);
+      await tx.delete(usageOutbox, runId, 'conversations');
       return true;
     },
   };

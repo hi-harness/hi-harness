@@ -8,7 +8,8 @@ import {
 } from '@hh/contracts';
 import type { StorageTransaction, StoredRecord } from '@hh/storage';
 import { createRecordCache, sqliteRecordOperations } from '../sqlite/records.js';
-import { collectionDomains, recordDomain, type SqliteV2Domain } from './collection-route.js';
+import { collectionDomains, recordDomain } from './collection-route.js';
+import { sqliteV2Files, type SqliteV2Domain } from './schema.js';
 import { runFile, writeFile } from './file-execution.js';
 import type { SqliteV2File } from './layout.js';
 
@@ -159,7 +160,9 @@ export async function routeRecordTransaction<T>(
   }
   async function select(domain: SqliteV2Domain, mutating = false) {
     check();
-    if (!agent && domain !== 'shared') throw new Error('storage_v2_invalid_collection_scope');
+    if (typeof domain !== 'string' || !Object.hasOwn(sqliteV2Files, domain))
+      throw new Error('storage_v2_invalid_record_domain');
+    if ((domain === 'shared') !== !agent) throw new Error('storage_v2_invalid_collection_scope');
     const file = resolveFile(domain);
     if (writer?.file === file) return writer.ready;
     if (mutating && pinnedReads) throw new Error('storage_v2_diagnostics_read_only');
@@ -204,9 +207,10 @@ export async function routeRecordTransaction<T>(
     writer = { file, ready: ready.promise, completed, finish: decision.resolve };
     return writer.ready;
   }
-  const read = (collection: string, id: string) => select(recordDomain(agent, collection, id));
-  const write = (collection: string, id: string) =>
-    select(recordDomain(agent, collection, id), true);
+  const read = (collection: string, id: string, domain?: SqliteV2Domain) =>
+    select(domain === undefined ? recordDomain(agent, collection, id) : domain);
+  const write = (collection: string, id: string, domain?: SqliteV2Domain) =>
+    select(domain === undefined ? recordDomain(agent, collection, id) : domain, true);
   const tx: StorageTransaction = {
     ...(!agent && {
       agentIdForCreation(creationKey: string) {
@@ -258,7 +262,8 @@ export async function routeRecordTransaction<T>(
     async getConversationRuns(ids) {
       return (await select('conversations')).getConversationRuns(ids);
     },
-    async getMany<U>(collection: string, ids: readonly string[]) {
+    async getMany<U>(collection: string, ids: readonly string[], domain?: SqliteV2Domain) {
+      if (domain !== undefined) return (await select(domain)).getMany<U>(collection, ids);
       const domains = collectionDomains(agent, collection);
       if (domains.length === 1) return (await select(domains[0]!)).getMany<U>(collection, ids);
       const rows = await Promise.all(
@@ -284,35 +289,47 @@ export async function routeRecordTransaction<T>(
     async listSchedules<U>(query: Parameters<StorageTransaction['listSchedules']>[0]) {
       return (await select('core')).listSchedules<U>(query);
     },
-    async canReuse(collection, id, revision) {
-      return (await read(collection, id)).canReuse(collection, id, revision);
+    async canReuse(collection, id, revision, domain) {
+      return (await read(collection, id, domain)).canReuse(collection, id, revision);
     },
-    async get<U>(collection: string, id: string) {
-      return (await read(collection, id)).get<U>(collection, id);
+    async get<U>(collection: string, id: string, domain?: SqliteV2Domain) {
+      return (await read(collection, id, domain)).get<U>(collection, id);
+    },
+    async getForUpdate<U>(collection: string, id: string, domain?: SqliteV2Domain) {
+      const targetDomain = domain === undefined ? recordDomain(agent, collection, id) : domain;
+      // Agent directory updates provision files before the shared write transaction.
+      if (beforePut && targetDomain === 'shared' && collection === 'agent_directory_v1')
+        throw new Error('storage_v2_agent_directory_locked_read_unsupported');
+      return (await select(targetDomain, true)).get<U>(collection, id);
     },
     async getItem<U, R>(
       collection: string,
       id: string,
       selector: (value: U, key: string) => R,
       key: string,
+      domain?: SqliteV2Domain,
     ) {
-      return (await read(collection, id)).getItem(collection, id, selector, key);
+      return (await read(collection, id, domain)).getItem(collection, id, selector, key);
     },
-    async list<U>(collection: string, query: PageQuery) {
+    async list<U>(collection: string, query: PageQuery, domain?: SqliteV2Domain) {
+      if (domain !== undefined) return (await select(domain)).list<U>(collection, query);
       const domains = collectionDomains(agent, collection);
       const pages = await Promise.all(
         domains.map(async (domain) => (await select(domain)).list<U>(collection, query)),
       );
       return pages.length === 1 ? pages[0]! : combinePages(pages, query);
     },
-    async delete(collection, id) {
-      return (await write(collection, id)).delete(collection, id);
+    async delete(collection, id, domain) {
+      return (await write(collection, id, domain)).delete(collection, id);
     },
     async put<U>(
       collection: string,
       input: { id: string; expectedRevision: number | null; value: U },
+      domain?: SqliteV2Domain,
     ) {
-      if (beforePut && collection === 'agent_directory_v1') {
+      const targetDomain =
+        domain === undefined ? recordDomain(agent, collection, input.id) : domain;
+      if (beforePut && targetDomain === 'shared' && collection === 'agent_directory_v1') {
         if (writer) throw new Error('storage_v2_agent_provision_requires_new_transaction');
         const file = resolveFile('shared');
         const previous = reads.get(file);
@@ -328,7 +345,7 @@ export async function routeRecordTransaction<T>(
         // rechecks its revision, so a rival edit cannot publish a stale directory.
         await beforePut(collection, input.value);
       }
-      const selected = await write(collection, input.id);
+      const selected = await select(targetDomain, true);
       return selected.put(collection, input);
     },
     async appendOutbox(input) {

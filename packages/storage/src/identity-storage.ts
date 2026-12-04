@@ -50,7 +50,7 @@ export function createAgentDirectoryStore(
   ): Promise<T> {
     assertAccountScope(context.scope);
     return storage.accountTransaction(context, async (tx) => {
-      const previous = await tx.get<Directory>(directoryCollection, directoryId);
+      const previous = await tx.get<Directory>(directoryCollection, directoryId, 'shared');
       const directory = previous?.value ?? {
         agents: [
           {
@@ -65,11 +65,15 @@ export function createAgentDirectoryStore(
       };
       const { value, changed } = await operation(directory, tx);
       if (!previous || changed)
-        await tx.put(directoryCollection, {
-          id: directoryId,
-          expectedRevision: previous?.revision ?? null,
-          value: directory,
-        });
+        await tx.put(
+          directoryCollection,
+          {
+            id: directoryId,
+            expectedRevision: previous?.revision ?? null,
+            value: directory,
+          },
+          'shared',
+        );
       return structuredClone(value);
     });
   }

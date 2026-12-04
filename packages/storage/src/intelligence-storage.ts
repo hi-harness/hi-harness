@@ -40,8 +40,8 @@ export interface MemoryGenerationWriteTransaction extends MemoryGenerationReadTr
 
 function generationRead(tx: StorageTransaction): MemoryGenerationReadTransaction {
   return {
-    get: (collection, id) => tx.get(generationCollection(collection), id),
-    list: (collection, query) => tx.list(generationCollection(collection), query),
+    get: (collection, id) => tx.get(generationCollection(collection), id, 'memory'),
+    list: (collection, query) => tx.list(generationCollection(collection), query, 'memory'),
     ...(tx.wikiPage ? { wikiPage: tx.wikiPage.bind(tx) } : {}),
   };
 }
@@ -49,8 +49,8 @@ function generationRead(tx: StorageTransaction): MemoryGenerationReadTransaction
 function generationTransaction(tx: StorageTransaction): MemoryGenerationWriteTransaction {
   return {
     ...generationRead(tx),
-    put: (collection, input) => tx.put(generationCollection(collection), input),
-    delete: (collection, id) => tx.delete(generationCollection(collection), id),
+    put: (collection, input) => tx.put(generationCollection(collection), input, 'memory'),
+    delete: (collection, id) => tx.delete(generationCollection(collection), id, 'memory'),
   };
 }
 
@@ -70,7 +70,7 @@ export function createMemoryGenerationStore(storage: Pick<StorageService, 'trans
     },
     hasGenerated(context: RequestContext, batchId: string): Promise<boolean> {
       return storage.transaction(context, async (tx) =>
-        Boolean(await tx.get('memory-batches', batchId)),
+        Boolean(await tx.get('memory-batches', batchId, 'memory')),
       );
     },
     commitGenerated<T>(
@@ -79,9 +79,13 @@ export function createMemoryGenerationStore(storage: Pick<StorageService, 'trans
       apply: (tx: MemoryGenerationWriteTransaction) => Promise<{ receipt: unknown; result: T }>,
     ): Promise<T | null> {
       return storage.transaction(context, async (tx) => {
-        if (await tx.get('memory-batches', batchId)) return null;
+        if (await tx.get('memory-batches', batchId, 'memory')) return null;
         const { receipt, result } = await apply(generationTransaction(tx));
-        await tx.put('memory-batches', { id: batchId, expectedRevision: null, value: receipt });
+        await tx.put(
+          'memory-batches',
+          { id: batchId, expectedRevision: null, value: receipt },
+          'memory',
+        );
         return result;
       });
     },

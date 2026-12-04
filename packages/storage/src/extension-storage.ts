@@ -148,27 +148,37 @@ export function createPluginStateStore(
       settingsStorage.transaction(
         context,
         async (tx) =>
-          (await tx.get<Record<string, PluginSettings>>(pluginSettingsCollection, 'settings'))
-            ?.value ?? {},
+          (
+            await tx.get<Record<string, PluginSettings>>(
+              pluginSettingsCollection,
+              'settings',
+              'core',
+            )
+          )?.value ?? {},
       ),
     saveSettings: (context, pluginId, settings) =>
       settingsStorage.transaction(context, async (tx) => {
         const previous = await tx.get<Record<string, PluginSettings>>(
           pluginSettingsCollection,
           'settings',
+          'core',
         );
-        await tx.put(pluginSettingsCollection, {
-          id: 'settings',
-          expectedRevision: previous?.revision ?? null,
-          value: { ...previous?.value, [pluginId]: settings },
-        });
+        await tx.put(
+          pluginSettingsCollection,
+          {
+            id: 'settings',
+            expectedRevision: previous?.revision ?? null,
+            value: { ...previous?.value, [pluginId]: settings },
+          },
+          'core',
+        );
       }),
     forPlugin(context, pluginId) {
       const collection = 'plugin:' + pluginId;
       return {
         list: (query) =>
           recordStorage.transaction(context, async (tx) => {
-            const page = await tx.list<JsonValue>(collection, query);
+            const page = await tx.list<JsonValue>(collection, query, 'core');
             return {
               ...page,
               items: page.items.map(({ value, revision }) => ({ value, revision })),
@@ -176,16 +186,20 @@ export function createPluginStateStore(
           }),
         get: (id) =>
           recordStorage.transaction(context, async (tx) => {
-            const result = await tx.get<JsonValue>(collection, pluginRecordId(id));
+            const result = await tx.get<JsonValue>(collection, pluginRecordId(id), 'core');
             return result ? { ...result, id } : null;
           }),
         put: ({ id, expectedRevision, value }) =>
           recordStorage.transaction(context, async (tx) => {
-            const stored = await tx.put(collection, {
-              id: pluginRecordId(id),
-              expectedRevision,
-              value,
-            });
+            const stored = await tx.put(
+              collection,
+              {
+                id: pluginRecordId(id),
+                expectedRevision,
+                value,
+              },
+              'core',
+            );
             return { ...stored, id };
           }),
       };

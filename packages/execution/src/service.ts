@@ -7,6 +7,7 @@ import type {
   RuntimeAdapter,
   RuntimeRunHandle,
 } from '@hh/contracts';
+import type { StorageTransaction } from '@hh/storage';
 import type { ExecutionService, ExecutionServiceOptions } from './api.js';
 
 interface RecordValue {
@@ -23,6 +24,12 @@ interface Job {
   work: Promise<void>;
 }
 const collection = 'conversation-executions';
+function readForUpdate(tx: StorageTransaction, id: string) {
+  return (
+    tx.getForUpdate?.<RecordValue>(collection, id, 'conversations') ??
+    tx.get<RecordValue>(collection, id, 'conversations')
+  );
+}
 const active = (run: Run) =>
   ['queued', 'starting', 'running', 'awaiting_approval', 'cancelling'].includes(run.state);
 export function createExecutionService(options: ExecutionServiceOptions): ExecutionService {
@@ -34,7 +41,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     JSON.stringify([dataScopeKey(context.scope), context.principalId, id]);
   async function read(context: RequestContext, id: string) {
     const row = await options.storage.transaction(context, (t) =>
-      t.get<RecordValue>(collection, id),
+      t.get<RecordValue>(collection, id, 'conversations'),
     );
     if (row && row.value.principalId !== context.principalId)
       throw new Error('execution_forbidden');
@@ -46,11 +53,15 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
     change: (record: RecordValue) => void,
   ) {
     return options.storage.transaction(context, async (t) => {
-      const row = await t.get<RecordValue>(collection, id);
+      const row = await readForUpdate(t, id);
       if (!row || row.value.principalId !== context.principalId)
         throw new Error('execution_not_found');
       change(row.value);
-      await t.put(collection, { id, expectedRevision: row.revision, value: row.value });
+      await t.put(
+        collection,
+        { id, expectedRevision: row.revision, value: row.value },
+        'conversations',
+      );
       return row.value;
     });
   }
@@ -70,7 +81,7 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
       const id = executionRunId(context, input.owner, input.idempotencyKey);
       let created = false;
       const run = await options.storage.transaction(context, async (t) => {
-        const previous = await t.get<RecordValue>(collection, id);
+        const previous = await readForUpdate(t, id);
         if (previous) {
           if (previous.value.principalId !== context.principalId)
             throw new Error('execution_forbidden');
@@ -86,16 +97,20 @@ export function createExecutionService(options: ExecutionServiceOptions): Execut
           state: 'starting',
           runtimeSessionId: input.runtimeSessionId,
         };
-        await t.put(collection, {
-          id,
-          expectedRevision: null,
-          value: {
-            principalId: context.principalId,
-            requestHash,
-            run,
-            runtimeProfileId: input.runtimeProfileId,
-          } satisfies RecordValue,
-        });
+        await t.put(
+          collection,
+          {
+            id,
+            expectedRevision: null,
+            value: {
+              principalId: context.principalId,
+              requestHash,
+              run,
+              runtimeProfileId: input.runtimeProfileId,
+            } satisfies RecordValue,
+          },
+          'conversations',
+        );
         created = true;
         return run;
       });

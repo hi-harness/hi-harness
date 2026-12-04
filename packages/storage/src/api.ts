@@ -195,6 +195,15 @@ export type OutputIndexQuery =
   | { kind: 'attention' }
   | { kind: 'resume'; after: string };
 
+/** Logical domains available to scoped records. Backends own their physical layout. */
+export type StorageRecordDomain =
+  | 'shared'
+  | 'core'
+  | 'events'
+  | 'conversations'
+  | 'stats'
+  | 'memory';
+
 export interface StorageTransaction {
   /** Stable identity for directory creation when file provisioning precedes directory commit. */
   agentIdForCreation?(creationKey: string): string;
@@ -228,7 +237,11 @@ export interface StorageTransaction {
   /** The Run portion of each detail row for cold context preparation, in input order. */
   getConversationRuns(ids: readonly string[]): Promise<StoredRecord<ConversationRun>[]>;
   /** Batch read in input order, omitting missing IDs. */
-  getMany<T>(collection: string, ids: readonly string[]): Promise<StoredRecord<T>[]>;
+  getMany<T>(
+    collection: string,
+    ids: readonly string[],
+    domain?: StorageRecordDomain,
+  ): Promise<StoredRecord<T>[]>;
   /** Omitted when a read interceptor can change the visible memory type or eligibility. */
   wikiPage?(query: {
     type?: string;
@@ -244,8 +257,28 @@ export interface StorageTransaction {
   listScheduleTiming(query: StoredScheduleQuery): Promise<Page<ScheduleTiming>>;
   listSchedules<T>(query: StoredScheduleQuery): Promise<Page<StoredRecord<T>>>;
   /** True only when a previously read record is still reusable at this revision. */
-  canReuse(collection: string, id: string, revision: number): Promise<boolean>;
-  get<T>(collection: string, id: string): Promise<StoredRecord<T> | null>;
+  canReuse(
+    collection: string,
+    id: string,
+    revision: number,
+    domain?: StorageRecordDomain,
+  ): Promise<boolean>;
+  /** Explicit domains address plugin-defined collection names directly. */
+  get<T>(
+    collection: string,
+    id: string,
+    domain?: StorageRecordDomain,
+  ): Promise<StoredRecord<T> | null>;
+  /**
+   * Read while holding the write transaction for the destination domain.
+   * SQLite v2 agent directory updates use a normal read and revision check so files can be
+   * provisioned before the shared write transaction starts.
+   */
+  getForUpdate?<T>(
+    collection: string,
+    id: string,
+    domain?: StorageRecordDomain,
+  ): Promise<StoredRecord<T> | null>;
   /**
    * Read a JSON-serializable projection as an independent value. Use a stable, synchronous,
    * pure selector depending only on the record and key; return null for a missing item.
@@ -255,12 +288,18 @@ export interface StorageTransaction {
     id: string,
     selector: (value: T, key: string) => R,
     key: string,
+    domain?: StorageRecordDomain,
   ): Promise<StoredRecord<R> | null>;
-  list<T>(collection: string, query: PageQuery): Promise<Page<StoredRecord<T>>>;
-  delete(collection: string, id: string): Promise<void>;
+  list<T>(
+    collection: string,
+    query: PageQuery,
+    domain?: StorageRecordDomain,
+  ): Promise<Page<StoredRecord<T>>>;
+  delete(collection: string, id: string, domain?: StorageRecordDomain): Promise<void>;
   put<T>(
     collection: string,
     input: { id: string; expectedRevision: number | null; value: T },
+    domain?: StorageRecordDomain,
   ): Promise<StoredRecord<T>>;
   appendOutbox(input: { id: string; destination: string; payload: JsonValue }): Promise<void>;
 }
