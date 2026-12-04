@@ -25,7 +25,11 @@ import {
   type StorageMigrationIdentity,
   type StorageMigrationMethod,
 } from './migration.js';
-import { storageRetirementDelayMs, type StorageCleanupProof } from './retirement.js';
+import {
+  retirementScheduleAfterPrimaryChange,
+  storageRetirementDelayMs,
+  type StorageCleanupProof,
+} from './retirement.js';
 import { hasLegacyStandardTargets, isStorageOperationName } from './storage-control-state.js';
 
 const log = createLogger('storage-manager');
@@ -224,7 +228,7 @@ function publishCreation(
       primaryStorageId: id,
       ...replacementTopology(layout, creation),
       scheduledRetirements: [
-        ...(layout.scheduledRetirements ?? []),
+        ...(layout.scheduledRetirements ?? []).filter(({ targetId }) => targetId !== source.id),
         {
           targetId: source.id,
           operationId: creation.sourceRetirementId,
@@ -239,10 +243,14 @@ function publishCreation(
       },
     };
   }
+  const scheduledRetirements = creation.makePrimary
+    ? retirementScheduleAfterPrimaryChange(layout, id)
+    : layout.scheduledRetirements;
   return {
     ...completed,
     activeStorages: [...layout.activeStorages, creation.target],
     primaryStorageId: creation.makePrimary ? id : layout.primaryStorageId,
+    ...(scheduledRetirements && { scheduledRetirements }),
     managedInstances: {
       ...layout.managedInstances,
       [id]: { operationId: creation.operationId, ready: true, identity },
@@ -277,7 +285,7 @@ export function completesStorageSourceReplacement(current: StorageLayout, next: 
     isDeepStrictEqual(next.activeStorages, [...current.activeStorages, creation.target]) &&
     isDeepStrictEqual(
       next.scheduledRetirements?.slice(0, -1),
-      current.scheduledRetirements ?? [],
+      (current.scheduledRetirements ?? []).filter(({ targetId }) => targetId !== source.id),
     ) &&
     isDeepStrictEqual(completed, { ...settings, state: 'completed' }) &&
     scheduled.targetId === source.id &&

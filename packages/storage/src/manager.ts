@@ -84,6 +84,7 @@ import {
 } from './storage-startup-empty.js';
 import { hasLegacyStandardTargets } from './storage-control-state.js';
 import {
+  isMigrationRetirement,
   persistStorageRetirement,
   storageLifecycleHourMs,
   storageRetirementReplay,
@@ -1165,7 +1166,9 @@ export class StorageManager<Service extends StorageService = StorageService> {
     clearTimeout(this.#lifecycleTimer);
     if (this.#stopping || !this.#exclusive) return;
     const now = Date.now();
-    const deadlines = (layout.scheduledRetirements ?? []).map(({ retireAt }) => retireAt);
+    const deadlines = (layout.scheduledRetirements ?? []).flatMap(({ retireAt, targetId }) =>
+      retireAt === null || targetId === layout.pendingPublication?.targetId ? [] : [retireAt],
+    );
     for (const retired of layout.retiredStorages ?? []) {
       if (
         retired.scheduledFromRevision !== undefined &&
@@ -1204,7 +1207,12 @@ export class StorageManager<Service extends StorageService = StorageService> {
     if (!layout) return;
     for (const entry of layout.scheduledRetirements ?? []) {
       if (this.#stopping) return;
-      if (entry.retireAt > Date.now()) continue;
+      if (
+        entry.retireAt === null ||
+        entry.retireAt > Date.now() ||
+        entry.targetId === layout.pendingPublication?.targetId
+      )
+        continue;
       const request = { ...entry, expectedRevision: layout.configRevision };
       await this.#retireManaged(request).catch(() => {
         storageLog.warn('storage.scheduled_retirement_pending', { instanceId: entry.targetId });
@@ -1482,20 +1490,16 @@ export class StorageManager<Service extends StorageService = StorageService> {
             const synchronous = layout.synchronousStorageIds?.includes(id);
             const retirement = layout.scheduledRetirements?.find(({ targetId }) => targetId === id);
             const onlinePrimaryAvailable =
-              !retirement &&
+              (!retirement || isMigrationRetirement(layout.storageCreations, retirement)) &&
               id !== layout.primaryStorageId &&
               !!this.#router &&
               !!synchronous &&
               !!backend?.synchronousWrites &&
               !layout.replication;
             const actions: StorageInstanceAction[] = [];
-            if (
-              !retirement &&
-              !layout.pendingPublication &&
-              !creationInFlight &&
-              id !== layout.primaryStorageId
-            ) {
+            if (!layout.pendingPublication && !creationInFlight && id !== layout.primaryStorageId) {
               if (
+                !retirement &&
                 backend &&
                 !enrolled &&
                 !synchronous &&
@@ -1504,15 +1508,19 @@ export class StorageManager<Service extends StorageService = StorageService> {
                   : backend.auxiliary)
               )
                 actions.push('migrate');
-              if ((current === 'caught_up' && type === 'standard') || onlinePrimaryAvailable)
+              if (
+                (!retirement && current === 'caught_up' && type === 'standard') ||
+                onlinePrimaryAvailable
+              )
                 actions.push('requestPrimary');
               if (
-                (synchronous && this.#router && backend) ||
-                (!synchronous &&
-                  (!enrolled ||
-                    current === 'caught_up' ||
-                    ((!backend || current === 'failed') &&
-                      this.#retirementMayLeaveStaleCopy(layout, id))))
+                !retirement &&
+                ((synchronous && this.#router && backend) ||
+                  (!synchronous &&
+                    (!enrolled ||
+                      current === 'caught_up' ||
+                      ((!backend || current === 'failed') &&
+                        this.#retirementMayLeaveStaleCopy(layout, id)))))
               )
                 actions.push('retire');
             }
@@ -1525,13 +1533,14 @@ export class StorageManager<Service extends StorageService = StorageService> {
               actions,
               ...(onlinePrimaryAvailable && { onlinePrimaryAvailable: true }),
               ...(current ? { progress: current } : {}),
-              ...(retirement && {
-                lifecycle: {
-                  state: 'scheduled',
-                  retireAt: retirement.retireAt,
-                  writing: !!synchronous || !!enrolled,
-                },
-              }),
+              ...(retirement &&
+                retirement.retireAt !== null && {
+                  lifecycle: {
+                    state: 'scheduled',
+                    retireAt: retirement.retireAt,
+                    writing: !!synchronous || !!enrolled,
+                  },
+                }),
             };
           },
         ),
@@ -2040,7 +2049,11 @@ export class StorageManager<Service extends StorageService = StorageService> {
     if (
       !router ||
       layout.replication ||
-      layout.scheduledRetirements?.some(({ targetId }) => targetId === command.targetId) ||
+      layout.scheduledRetirements?.some(
+        (entry) =>
+          entry.targetId === command.targetId &&
+          !isMigrationRetirement(layout.storageCreations, entry),
+      ) ||
       command.targetId === layout.primaryStorageId ||
       !layout.synchronousStorageIds?.includes(command.targetId) ||
       !source?.migration ||

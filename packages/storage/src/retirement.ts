@@ -23,7 +23,7 @@ export const storageRetirementDelayMs =
   defaultStorageRetirementSchedule.delayHours * storageLifecycleHourMs;
 
 export interface ScheduledStorageRetirement extends StorageRetirementRequest {
-  readonly retireAt: number;
+  readonly retireAt: number | null;
   readonly schedule?: StorageRetirementSchedule;
   readonly cleanupProof?: StorageCleanupProof;
 }
@@ -92,9 +92,10 @@ export function readScheduledStorageRetirement(value: unknown): ScheduledStorage
     typeof value.expectedRevision !== 'number' ||
     !Number.isSafeInteger(value.expectedRevision) ||
     value.expectedRevision < 1 ||
-    typeof value.retireAt !== 'number' ||
-    !Number.isSafeInteger(value.retireAt) ||
-    value.retireAt <= 0
+    (value.retireAt !== null &&
+      (typeof value.retireAt !== 'number' ||
+        !Number.isSafeInteger(value.retireAt) ||
+        value.retireAt <= 0))
   )
     throw new Error('Invalid scheduled storage retirement');
   return {
@@ -109,6 +110,32 @@ export function readScheduledStorageRetirement(value: unknown): ScheduledStorage
       ? {}
       : { cleanupProof: readCleanupProof(value.cleanupProof) }),
   };
+}
+
+export function isMigrationRetirement(
+  storageCreations: StorageLayout['storageCreations'],
+  entry: ScheduledStorageRetirement,
+): boolean {
+  return !!storageCreations?.some(
+    ({ state, sourceId, sourceRetirementId }) =>
+      state === 'completed' &&
+      sourceId === entry.targetId &&
+      sourceRetirementId === entry.operationId,
+  );
+}
+
+export function retirementScheduleAfterPrimaryChange(
+  layout: StorageLayout,
+  targetId: string,
+  retireAt = Date.now() + storageRetirementDelayMs,
+) {
+  if (targetId === layout.primaryStorageId) return layout.scheduledRetirements;
+  return layout.scheduledRetirements?.map((entry) => {
+    if (!isMigrationRetirement(layout.storageCreations, entry)) return entry;
+    if (entry.targetId === targetId) return { ...entry, retireAt: null };
+    if (entry.targetId === layout.primaryStorageId) return { ...entry, retireAt };
+    return entry;
+  });
 }
 
 export function readRetiredStorage(value: unknown): RetiredStorageRecord {
@@ -200,7 +227,9 @@ export function storageRetirementTarget(
       (entry) =>
         (entry.targetId === request.targetId && entry.operationId !== request.operationId) ||
         (entry.operationId === request.operationId &&
-          (entry.targetId !== request.targetId || entry.retireAt > Date.now())),
+          (entry.targetId !== request.targetId ||
+            entry.retireAt === null ||
+            entry.retireAt > Date.now())),
     )
   )
     throw new Error('storage_retirement_in_progress');

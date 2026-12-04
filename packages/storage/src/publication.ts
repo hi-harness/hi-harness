@@ -12,6 +12,7 @@ import {
   type StorageMigrationIdentity,
 } from './migration.js';
 import type { StorageReplicationPoint } from './replication.js';
+import { retirementScheduleAfterPrimaryChange } from './retirement.js';
 import {
   publishedStorageEpoch,
   verifyStorageEpoch,
@@ -295,10 +296,15 @@ export function finishStoragePublication(
     result.state === 'committed' && epoch?.requiresBaseline?.length
       ? { head: epoch.previous, nextEpoch: epoch.epoch, missedFollowers: epoch.requiresBaseline }
       : undefined;
+  const scheduledRetirements =
+    result.state === 'committed'
+      ? retirementScheduleAfterPrimaryChange(layout, request.targetId)
+      : layout.scheduledRetirements;
   return {
     ...rest,
     configRevision: layout.configRevision + 1,
     primaryStorageId: result.state === 'committed' ? request.targetId : layout.primaryStorageId,
+    ...(scheduledRetirements && { scheduledRetirements }),
     publications: [
       ...(layout.publications ?? []),
       { request, result, ...(closedEpoch ? { closedEpoch } : {}) },

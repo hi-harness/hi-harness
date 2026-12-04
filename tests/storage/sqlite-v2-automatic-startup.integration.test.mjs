@@ -229,3 +229,67 @@ test('unavailable v1 resumes a reserved empty v2 and retains the original file a
     await reinstalled.close();
   }
 });
+
+test('startup accepts a migration retirement paused on the current legacy primary', async (t) => {
+  for (const withPlugin of [true, false]) {
+    await t.test(
+      withPlugin ? 'migrate and set a fresh deadline' : 'preserve the legacy files',
+      async () => {
+        const dataRoot = await testDirectory('automatic-copy-paused-');
+        const collection = 'conversation-control';
+        await seed(dataRoot, collection);
+        const first = await open(dataRoot, { source: legacy });
+        let paused;
+        try {
+          const initial = await first.layout.read();
+          const result = await first.executeStorageCommand({
+            action: 'requestPrimary',
+            targetId: legacyId,
+            online: true,
+            operationId: 'restore-legacy-primary',
+            expectedRevision: initial.configRevision,
+          });
+          assert.equal(result.snapshot.primaryStorageId, legacyId);
+          assert.equal(
+            result.snapshot.instances.find(({ id }) => id === legacyId).lifecycle,
+            undefined,
+          );
+          paused = await first.layout.read();
+          assert.equal(paused.scheduledRetirements[0].retireAt, null);
+        } finally {
+          await first.close();
+        }
+
+        const restarted = await open(dataRoot, withPlugin ? { source: legacy } : {});
+        try {
+          const layout = await restarted.layout.read();
+          const newPrimary = layout.primaryStorageId;
+          assert.notEqual(newPrimary, splitId);
+          assert.equal(layout.activeStorages.find(({ id }) => id === newPrimary).formatVersion, 2);
+          assert.deepEqual(layout.managedInstances[splitId], paused.managedInstances[splitId]);
+          assert.ok((await stat(join(dataRoot, 'db', 'pa.sqlite'))).size > 0);
+          if (withPlugin) {
+            assert.deepEqual(layout.synchronousStorageIds, [legacyId, splitId, newPrimary]);
+            assert.deepEqual(
+              layout.scheduledRetirements.map(({ targetId }) => targetId),
+              [legacyId],
+            );
+            const deadline = layout.scheduledRetirements[0].retireAt;
+            assert.ok(Math.abs(deadline - (Date.now() + 24 * 60 * 60 * 1000)) < 60_000);
+            assert.notEqual(
+              layout.scheduledRetirements[0].operationId,
+              paused.scheduledRetirements[0].operationId,
+            );
+            assert.equal((await value(restarted.storage, collection)).value, 'before');
+          } else {
+            assert.deepEqual(layout.synchronousStorageIds, [newPrimary]);
+            assert.deepEqual(layout.scheduledRetirements, []);
+            assert.equal(await value(restarted.storage, collection), null);
+          }
+        } finally {
+          await restarted.close();
+        }
+      },
+    );
+  }
+});

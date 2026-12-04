@@ -22,7 +22,9 @@ import {
   type StoragePublicationRecord,
 } from './publication.js';
 import {
+  isMigrationRetirement,
   readRetiredStorage,
+  retirementScheduleAfterPrimaryChange,
   readScheduledStorageRetirement,
   type RetiredStorageRecord,
   type ScheduledStorageRetirement,
@@ -256,12 +258,15 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     scheduledRetirements &&
     (new Set(scheduledRetirements.map(({ targetId }) => targetId)).size !==
       scheduledRetirements.length ||
-      scheduledRetirements.some(({ targetId, expectedRevision, cleanupProof }) => {
+      scheduledRetirements.some((entry) => {
+        const { targetId, expectedRevision, cleanupProof, retireAt } = entry;
         const instance = activeStorages.find(({ id }) => id === targetId);
+        const migration = isMigrationRetirement(storageCreations, entry);
         return (
           !instance ||
-          targetId === primary.id ||
-          targetId === pendingPublication?.targetId ||
+          (targetId === primary.id) !== (retireAt === null) ||
+          (retireAt === null && !migration) ||
+          (targetId === pendingPublication?.targetId && !migration) ||
           expectedRevision >= configRevision ||
           (cleanupProof && !isDeepStrictEqual(cleanupProof.config, instance.config))
         );
@@ -500,6 +505,19 @@ async function transactLayout<Result>(
       const next = parseLayout(supplied)!;
       const sourceReplacement =
         current && mutation === 'creation' && completesStorageSourceReplacement(current, next);
+      const retirementReschedule =
+        current &&
+        (mutation === 'complete' || mutation === 'creation') &&
+        current.primaryStorageId !== next.primaryStorageId &&
+        isDeepStrictEqual(
+          next.scheduledRetirements,
+          retirementScheduleAfterPrimaryChange(
+            current,
+            next.primaryStorageId,
+            next.scheduledRetirements?.find(({ targetId }) => targetId === current.primaryStorageId)
+              ?.retireAt ?? 0,
+          ),
+        );
       const emptyPublication =
         current && mutation === 'emptyStartup' && completesEmptyStorageStartup(current, next);
       if (
@@ -553,6 +571,7 @@ async function transactLayout<Result>(
         current &&
         mutation !== 'retire' &&
         ((!sourceReplacement &&
+          !retirementReschedule &&
           !emptyPublication &&
           !isDeepStrictEqual(current.scheduledRetirements, next.scheduledRetirements)) ||
           (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) &&
