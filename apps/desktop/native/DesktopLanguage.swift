@@ -102,3 +102,5 @@ enum DesktopLanguage: String {
         controller.addUserScript(script)
     }
 }
+
+// Verify CI routing on GitHub.

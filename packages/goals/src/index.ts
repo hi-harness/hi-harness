@@ -27,5 +27,3 @@ export {
   ownedGoalFollowup,
 } from './followups.js';
 export { createIdeaGuidance, type LegacyFollowupSource } from './idea-guidance.js';
-
-// Verify CI routing on GitHub.

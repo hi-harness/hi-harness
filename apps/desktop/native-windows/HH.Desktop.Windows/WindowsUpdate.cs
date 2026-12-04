@@ -103,3 +103,5 @@ internal sealed class WindowsUpdate(HttpClient? feedClient = null)
         uri.Fragment.Length == 0
             ? uri : throw new InvalidDataException();
 }
+
+// Verify CI routing on GitHub.

@@ -83,7 +83,7 @@ test(
     await mkdir(sessionOptions.cwd);
     await writeFile(
       cwd + '/config.toml',
-      `model = "fixture"\nmodel_provider = "fixture"\n[model_providers.fixture]\nname = "synthetic"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nsupports_websockets = false\n`,
+      `model = "fixture"\nmodel_provider = "fixture"\n[features]\nplugins = false\n[model_providers.fixture]\nname = "synthetic"\nbase_url = "http://127.0.0.1:${port}/v1"\nwire_api = "responses"\nrequires_openai_auth = false\nsupports_websockets = false\n`,
     );
     let h;
     const hooks = [];
@@ -182,7 +182,7 @@ test(
       await h?.dispose();
       server.closeAllConnections();
       await new Promise((r) => server.close(r));
-      await rm(cwd, { recursive: true, force: true });
+      await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
     }
   },
 );

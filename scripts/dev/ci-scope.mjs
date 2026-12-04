@@ -8,7 +8,7 @@ export function checksFor(paths) {
   const selected = new Set();
   for (const path of paths) {
     if (
-      /^(docs\/|\.agentdocs\/|\.github\/(?:ISSUE_TEMPLATE\/|pull_request_template\.md)|[^/]+\.md$|LICENSE$)/.test(
+      /^(docs\/|\.agentdocs\/|\.github\/(?:ISSUE_TEMPLATE\/|pull_request_template\.md)|(?:.*\/)?README(?:\.[^/]*)?\.md$|[^/]+\.md$|LICENSE$)/.test(
         path,
       )
     ) {
@@ -43,7 +43,7 @@ export function checksFor(paths) {
     if (path === 'tests/fixtures/pi-cli.mjs') selected.add('pi');
 
     const sharedDesktop =
-      /^(apps\/desktop\/(?!native(?:-windows)?\/|dev\/windows-)|packages\/(?:design-tokens|client-sdk)\/|scripts\/build\/(?:desktop|desktop-assets|copy-assets)\.mjs$|distributions\/public\/config\/desktop-|scripts\/dev\/desktop-options\.mjs$)/.test(
+      /^(apps\/desktop\/(?!native(?:-windows)?\/|dev\/windows-)|plugins\/pets\/|packages\/(?:design-tokens|client-sdk|contracts|plugin-sdk|fs)\/|distributions\/public\/plugin-packages\.json$|scripts\/build\/(?:desktop|desktop-assets|copy-assets)\.mjs$|distributions\/public\/config\/desktop-|scripts\/dev\/desktop-options\.mjs$)/.test(
         path,
       );
     if (
