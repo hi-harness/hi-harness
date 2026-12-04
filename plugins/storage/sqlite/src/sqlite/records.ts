@@ -1,5 +1,5 @@
 import type { RecordTable } from './record-table.js';
-import { beginTransaction } from './transaction.js';
+import { beginTransaction } from '@hh/sqlite-replication';
 import { eventQueueQueries } from './event-queues.js';
 import { seedOutputIndex } from './migrations/0029-output-index.js';
 import { conversationRows } from './conversation-rows.js';

@@ -1,4 +1,4 @@
-import { beginTransaction } from './sqlite/transaction.js';
+import { beginTransaction } from '@hh/sqlite-replication';
 import { randomUUID } from 'node:crypto';
 import { promisify } from 'node:util';
 import { gunzip, gzip } from 'node:zlib';

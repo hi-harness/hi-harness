@@ -14,7 +14,7 @@ import {
   copySqliteMigrationData,
   sqliteMigrationFingerprintInBatches,
 } from '../sqlite/migration-data.js';
-import { queuedTransaction } from '../sqlite/transaction.js';
+import { queuedTransaction } from '@hh/sqlite-replication';
 import { runFile } from './file-execution.js';
 import { sqliteV2AgentDomains, type SqliteV2File, type SqliteV2Layout } from './layout.js';
 

@@ -1,7 +1,7 @@
 import type { GoalListVersions } from './goal-versions.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { editStringList } from './list-edit.js';
-import { transaction } from './transaction.js';
+import { transaction } from '@hh/sqlite-replication';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
 import type { Goal, GoalSession } from '@hh/contracts';
 import type { CreateStoredGoalInput, GoalStorageScope, GoalRecord, GoalStore } from '@hh/storage';

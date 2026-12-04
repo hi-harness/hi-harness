@@ -89,6 +89,9 @@
       "path": "./packages/skills"
     },
     {
+      "path": "./packages/sqlite-replication"
+    },
+    {
       "path": "./packages/storage"
     },
     {

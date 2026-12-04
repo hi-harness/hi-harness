@@ -10,7 +10,7 @@ import {
 } from '@hh/contracts';
 import type { ListStoredTasksQuery, TaskStore, TaskTiming } from '@hh/storage';
 import { editStringList } from './list-edit.js';
-import { transaction } from './transaction.js';
+import { transaction } from '@hh/sqlite-replication';
 
 function fromRow(row: Record<string, SQLOutputValue>): Task {
   return {

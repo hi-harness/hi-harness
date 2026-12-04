@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createSqliteMigration } from '../../plugins/storage/sqlite/dist/sqlite/migration.js';
-import { SqliteReplication } from '../../plugins/storage/sqlite/dist/sqlite/replication.js';
+import { SqliteReplication } from '../../packages/sqlite-replication/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const format = { type: 'standard', format: 'sqlite', formatVersion: 1 };

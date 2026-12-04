@@ -31,7 +31,7 @@ import {
   sqliteMigrationDataset,
   sqliteMigrationFingerprintInBatches,
 } from './migration-data.js';
-import { queuedTransaction } from './transaction.js';
+import { queuedTransaction } from '@hh/sqlite-replication';
 
 const maxChunkBytes = 64 * 1024;
 

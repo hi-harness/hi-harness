@@ -68,11 +68,21 @@ export async function settleSynchronousWrites(
   if (errors.length) throw new AggregateError(errors, 'storage_synchronous_' + action + '_failed');
 }
 
-export async function prepareSynchronousWrites(
+export function prepareSynchronousWrites(
   targets: readonly StorageSynchronousWrites[],
   mutation: StorageSynchronousMutation,
 ): Promise<PreparedStorageWrite[]> {
-  const results = await Promise.allSettled(targets.map(async (target) => target.prepare(mutation)));
+  return prepareSynchronousOperations(
+    mutation.operationId,
+    targets.map((target) => () => target.prepare(mutation)),
+  );
+}
+
+export async function prepareSynchronousOperations(
+  operationId: string,
+  prepare: readonly (() => Promise<PreparedStorageWrite>)[],
+): Promise<PreparedStorageWrite[]> {
+  const results = await Promise.allSettled(prepare.map(async (operation) => operation()));
   const writes = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []));
   const errors = results.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
   if (errors.length) {
@@ -82,7 +92,7 @@ export async function prepareSynchronousWrites(
       errors.push(error);
     }
     throw new AggregateError(errors, 'storage_synchronous_prepare_failed', {
-      cause: { operationId: mutation.operationId },
+      cause: { operationId },
     });
   }
   return writes;

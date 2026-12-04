@@ -1,4 +1,4 @@
-import { beginTransaction } from './transaction.js';
+import { beginTransaction } from '@hh/sqlite-replication';
 import { scopeValues } from './scope.js';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';

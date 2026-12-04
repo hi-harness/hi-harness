@@ -3,6 +3,10 @@ import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:
 import { join } from 'node:path';
 import { setImmediate as yieldToRuntime } from 'node:timers/promises';
 import { test } from 'node:test';
+import {
+  sqliteLegacyWritesProtocol,
+  sqliteSplitWritesProtocol,
+} from '../../packages/sqlite-replication/dist/index.js';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
 import { openSqliteStorage, sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
 import { runFile } from '../../plugins/storage/sqlite/dist/v2/file-execution.js';
@@ -199,6 +203,130 @@ test('a delayed manual retirement stays in the write set and cleans up while Run
   t.mock.timers.tick(cleanupWindow);
   assert.deepEqual(row(await list()).lifecycle, { state: 'cleaned' });
   await assert.rejects(stat(identity.location), { code: 'ENOENT' });
+});
+
+test('legacy replay uses the external source mapping and stages all selected domains together', async (t) => {
+  const root = await testDirectory('sqlite-v1-legacy-route-sync-');
+  const split = await openSqliteV2Layout(join(root, 'split'), 'create');
+  const legacy = await openSqliteStorage({
+    dataRoot: root,
+    databasePath: join(root, 'legacy.sqlite'),
+    exclusive: true,
+  });
+  t.after(() => Promise.all([split.close(), legacy.close()]));
+
+  const peer = new SqliteV2SynchronousStorage(split, true);
+  const registration = { ...legacy.synchronousWrites };
+  assert.equal(registration.protocol, sqliteLegacyWritesProtocol);
+  assert.equal(peer.writes.protocol, sqliteSplitWritesProtocol);
+  assert.equal(peer.writes.acceptsWritesFrom(registration), true);
+  await peer.writes.configure({ role: 'peer' });
+
+  const extensionCollection = 'external-legacy-fixture';
+  const routing = { legacyCollectionDomains: { [extensionCollection]: 'memory' } };
+  const capture = (operation) =>
+    legacy.runSqliteControl((db, replication) =>
+      replication.capture(
+        () => operation(db),
+        { role: 'primary', targets: [peer.writes] },
+        {
+          kind: 'legacy',
+          routing,
+        },
+      ),
+    );
+  function insert(db, collection, id) {
+    db.prepare('INSERT INTO records VALUES (?,?,?,?,?,1,?)').run(
+      scope.tenantId,
+      scope.accountId,
+      scope.agentId,
+      collection,
+      id,
+      JSON.stringify({ id }),
+    );
+  }
+
+  await capture((db) => {
+    insert(db, extensionCollection, 'extension');
+    insert(db, 'conversation-control', 'conversation');
+    db.prepare(
+      'INSERT INTO memory_recent_jsonl_imports(id,tenant,account,agent,import_key_hash) VALUES (?,?,?,?,?)',
+    ).run('fixture', scope.tenantId, scope.accountId, scope.agentId, 'hash');
+    db.prepare(
+      "INSERT INTO memory_recent_jsonl_chunks (row_id,import_id,tenant,account,agent,line,part,body,role,indexed_at) VALUES (42,?,?,?,?,1,0,'fixture','user',1)",
+    ).run('fixture', scope.tenantId, scope.accountId, scope.agentId);
+    db.prepare('INSERT INTO memory_recent_jsonl_fts(rowid,search_text) VALUES (42,?)').run(
+      'initial',
+    );
+  });
+  const agent = split.getAgent(scope);
+  assert.ok(agent);
+  const memory = agent.files.memory.database;
+  const conversations = agent.files.conversations.database;
+  const count = (db, table, id) =>
+    db.prepare('SELECT count(*) AS n FROM ' + table + ' WHERE id=?').get(id).n;
+  assert.equal(count(memory, 'memory_records', 'extension'), 1);
+  assert.equal(count(conversations, 'conversation_records', 'conversation'), 1);
+  const search = (token) =>
+    memory
+      .prepare('SELECT rowid FROM memory_recent_jsonl_fts WHERE search_text MATCH ?')
+      .get(token);
+  const localRow = search('initial').rowid;
+  assert.notEqual(localRow, 42);
+
+  await capture((db) => {
+    db.prepare('DELETE FROM records WHERE collection=? AND id=?').run(
+      extensionCollection,
+      'extension',
+    );
+    db.prepare('UPDATE records SET revision=2 WHERE id=?').run('conversation');
+    db.prepare('UPDATE memory_recent_jsonl_fts SET search_text=? WHERE rowid=42').run('renamed');
+  });
+  assert.equal(count(memory, 'memory_records', 'extension'), 0);
+  assert.equal(search('initial'), undefined);
+  assert.equal(search('renamed').rowid, localRow);
+  const revision = () =>
+    conversations
+      .prepare('SELECT revision FROM conversation_records WHERE id=?')
+      .get('conversation').revision;
+  assert.equal(revision(), 2);
+
+  await assert.rejects(
+    capture((db) => {
+      db.prepare('UPDATE records SET revision=3 WHERE id=?').run('conversation');
+      insert(db, 'unmapped-legacy-fixture', 'unknown');
+    }),
+    /storage_synchronous_prepare_failed/,
+  );
+  assert.equal(revision(), 2);
+  assert.equal(
+    await legacy.runSqliteControl(
+      (db) => db.prepare('SELECT revision FROM records WHERE id=?').get('conversation').revision,
+    ),
+    2,
+  );
+
+  // A distinct adapter object advertises the legacy protocol and receives split writes.
+  await registration.configure({ role: 'peer' });
+  await peer.writes.configure({ role: 'primary', targets: [registration] });
+  await peer.execution.write(agent.files.memory, async () => {
+    memory
+      .prepare('INSERT INTO memory_records VALUES (?,?,?,?,?,1,?)')
+      .run(
+        scope.tenantId,
+        scope.accountId,
+        scope.agentId,
+        extensionCollection,
+        'from-v2',
+        '"mirrored"',
+      );
+  });
+  assert.equal(
+    await legacy.runSqliteControl(
+      (db) => db.prepare('SELECT value FROM records WHERE id=?').get('from-v2').value,
+    ),
+    '"mirrored"',
+  );
 });
 
 test('custom retirement and retention periods survive a Runtime restart', async (t) => {

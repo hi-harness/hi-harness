@@ -23,6 +23,7 @@
     "@hh/model-usage": "workspace:*",
     "@hh/observability": "workspace:*",
     "@hh/plugin-sdk": "workspace:*",
+    "@hh/sqlite-replication": "workspace:*",
     "@hh/storage": "workspace:*",
     "rregex": "1.12.0",
     "zod": "4.1.12"

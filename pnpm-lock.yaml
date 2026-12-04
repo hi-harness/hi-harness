@@ -304,6 +304,15 @@ importers:
       "@types/node":
         specifier: 22.20.5
         version: 22.20.5
+  packages/sqlite-replication:
+    dependencies:
+      "@hh/storage":
+        specifier: workspace:*
+        version: link:../storage
+    devDependencies:
+      "@types/node":
+        specifier: 22.20.5
+        version: 22.20.5
   packages/storage:
     dependencies:
       "@hh/contracts":
@@ -1313,6 +1322,9 @@ importers:
       '@hh/plugin-sdk':
         specifier: workspace:*
         version: link:../../../packages/plugin-sdk
+      '@hh/sqlite-replication':
+        specifier: workspace:*
+        version: link:../../../packages/sqlite-replication
       '@hh/storage':
         specifier: workspace:*
         version: link:../../../packages/storage

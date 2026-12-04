@@ -16,8 +16,8 @@ import {
 } from '@hh/storage/migration';
 import type { SqliteStorageAdapterHandle } from './database.js';
 import { copySqliteMigrationData, countSqliteMigrationRows } from './migration-data.js';
-import { clearCopiedSqliteReplication } from './replication.js';
-import { queuedTransaction } from './transaction.js';
+import { clearCopiedSqliteReplication } from '@hh/sqlite-replication';
+import { queuedTransaction } from '@hh/sqlite-replication';
 
 export const sqliteStorageFormat = {
   type: 'standard',

@@ -338,6 +338,8 @@ async function configureSynchronousStorage(
   if (!members.includes(primaryId) || !primary || peers.some((peer) => !peer))
     throw new Error('storage_synchronous_member_unavailable');
   const targets = peers.filter((peer) => peer !== undefined);
+  if (targets.some((target) => target.acceptsWritesFrom?.(primary) === false))
+    throw new Error('storage_synchronous_incompatible_formats');
   for (const target of targets) await target.configure({ role: 'peer' });
   await primary.configure({ role: 'primary', targets });
 }

@@ -1,6 +1,6 @@
 import { setTimeout } from 'node:timers/promises';
 import { observeSqliteQueue } from '@hh/observability';
-import { beginTransaction } from '../sqlite/transaction.js';
+import { beginTransaction } from '@hh/sqlite-replication';
 import type { SqliteV2File } from './layout.js';
 
 interface FileQueue {

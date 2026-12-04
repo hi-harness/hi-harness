@@ -137,6 +137,9 @@ export interface StorageSynchronousMutation {
 
 /** The owner drains routed writes before configuring any member of the topology. */
 export interface StorageSynchronousWrites {
+  /** Wire protocol advertised by adapters that interoperate across plugin packages. */
+  readonly protocol?: string;
+  acceptsWritesFrom?(primary: StorageSynchronousWrites): boolean;
   configure(topology: StorageSynchronousTopology | null): Promise<void>;
   /** Read the expected schema without scanning the database or comparing its contents. */
   checkHealth?(): Promise<void>;

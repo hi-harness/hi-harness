@@ -1,13 +1,30 @@
-import type { DataScope } from '@hh/contracts';
+import { dataScopeKey, type DataScope } from '@hh/contracts';
 import type {
   StorageSynchronousMutation,
   StorageSynchronousTopology,
   StorageSynchronousWrites,
 } from '@hh/storage/backend';
-import { SqliteReplication, sqliteV1SynchronousPeers } from '../sqlite/replication.js';
-import { stageSynchronousWrite } from '../sqlite/synchronous-writes.js';
+import type { LegacyCollectionRouting } from '@hh/storage/migration';
+import {
+  isLegacySqliteMutation,
+  partitionLegacySqliteMutation,
+  prepareSynchronousOperations,
+  settleSynchronousWrites,
+  SqliteReplication,
+  sqliteLegacyWritesProtocol,
+  sqliteSplitWritesProtocol,
+  stageSynchronousWrite,
+} from '@hh/sqlite-replication';
 import { retryFileLock, runFile, writeFile } from './file-execution.js';
-import type { SqliteV2AgentDomain, SqliteV2File, SqliteV2Layout } from './layout.js';
+import {
+  sqliteV2AgentDomains,
+  type SqliteV2AgentDomain,
+  type SqliteV2Domain,
+  type SqliteV2File,
+  type SqliteV2Layout,
+} from './layout.js';
+import { legacyRecordDomain } from './legacy-record-routing.js';
+import { baselineObjects } from './schema-baseline.js';
 import type { SqliteV2Execution } from './record-routing.js';
 
 type FileRoute =
@@ -16,6 +33,41 @@ type FileRoute =
 
 const peers = new WeakMap<StorageSynchronousWrites, SqliteV2SynchronousStorage>();
 const routes = new WeakMap<StorageSynchronousMutation, FileRoute>();
+const tableDomains = new Map<string, SqliteV2Domain>(
+  (['shared', ...sqliteV2AgentDomains] as const).flatMap((domain) =>
+    baselineObjects[domain].map(({ name }) => [name, domain] as const),
+  ),
+);
+
+function legacyRowRoute(
+  dataset: string,
+  text: (field: string) => string,
+  routing: LegacyCollectionRouting | undefined,
+): FileRoute {
+  if (dataset === 'records') {
+    const scope = { tenantId: text('tenant'), accountId: text('account'), agentId: text('agent') };
+    const domain = legacyRecordDomain(
+      { scope, collection: text('collection'), id: text('id') },
+      routing,
+    );
+    return domain === 'shared' ? { domain } : { domain, scope };
+  }
+  const domain = tableDomains.get(dataset);
+  if (!domain) throw new Error('storage_replication_invalid_dataset: ' + dataset);
+  if (domain === 'shared') return { domain };
+  const suffix =
+    domain === 'core' && dataset !== 'output_index' && dataset !== 'output_index_scopes'
+      ? '_id'
+      : '';
+  return {
+    domain,
+    scope: {
+      tenantId: text('tenant' + suffix),
+      accountId: text('account' + suffix),
+      agentId: text('agent' + suffix),
+    },
+  };
+}
 
 export class SqliteV2SynchronousStorage {
   readonly #replication = new WeakMap<SqliteV2File, SqliteReplication>();
@@ -52,8 +104,6 @@ export class SqliteV2SynchronousStorage {
           configure: target.configure.bind(target),
           prepare(mutation) {
             routes.set(mutation, route);
-            if (sqliteV1SynchronousPeers.has(target))
-              replication.markSplitMutation(mutation, file.recordTable);
             return target.prepare(mutation);
           },
         }),
@@ -68,6 +118,7 @@ export class SqliteV2SynchronousStorage {
                 return operation();
               },
               { role: 'primary', targets },
+              { kind: 'split', recordTable: file.recordTable },
             ),
           // Never invoke the business callback twice, including failures in peer commit.
           () => !entered,
@@ -77,6 +128,9 @@ export class SqliteV2SynchronousStorage {
   };
 
   readonly writes: StorageSynchronousWrites = {
+    protocol: sqliteSplitWritesProtocol,
+    acceptsWritesFrom: (primary) =>
+      peers.has(primary) || primary.protocol === sqliteLegacyWritesProtocol,
     configure: async (next) => {
       if (this.#closed) throw new Error('storage_closed');
       if (next && !this.exclusive) throw new Error('storage_replication_requires_exclusive');
@@ -84,7 +138,8 @@ export class SqliteV2SynchronousStorage {
         next?.role === 'primary' &&
         (next.targets.some(
           (target) =>
-            target === this.writes || (!peers.has(target) && !sqliteV1SynchronousPeers.has(target)),
+            target === this.writes ||
+            (!peers.has(target) && target.protocol !== sqliteLegacyWritesProtocol),
         ) ||
           new Set(next.targets).size !== next.targets.length)
       )
@@ -97,6 +152,7 @@ export class SqliteV2SynchronousStorage {
     prepare: async (mutation) => {
       if (this.#closed) throw new Error('storage_closed');
       if (this.#topology?.role !== 'peer') throw new Error('storage_synchronous_target_not_peer');
+      if (isLegacySqliteMutation(mutation)) return this.#prepareLegacyWrite(mutation);
       const route = routes.get(mutation);
       if (!route) throw new Error('storage_synchronous_missing_file_route');
       const file =
@@ -105,29 +161,61 @@ export class SqliteV2SynchronousStorage {
           : this.layout.getAgent(route.scope)?.files[route.domain];
       // Provisioning must happen before entering a write, never while the source waits here.
       if (!file) throw new Error('storage_synchronous_missing_peer_file');
-      const pending = stageSynchronousWrite(
-        (operation) => runFile(file, operation),
-        () => {
-          if (this.#topology?.role !== 'peer')
-            throw new Error('storage_synchronous_target_not_peer');
-          const prepared = this.#replicator(file).prepareSynchronousWrite(mutation);
-          return {
-            rollback: prepared.rollback,
-            commit: () => {
-              prepared.commit();
-              this.#invalidate();
-            },
-          };
-        },
-      );
-      this.#pending.add(pending.cancel);
-      void pending.completed.then(
-        () => this.#pending.delete(pending.cancel),
-        () => this.#pending.delete(pending.cancel),
-      );
-      return pending.ready;
+      return this.#stage(file, mutation);
     },
   };
+
+  async #prepareLegacyWrite(mutation: StorageSynchronousMutation) {
+    const destinations = new Map<string, FileRoute>();
+    const parts = partitionLegacySqliteMutation(mutation, (dataset, text, routing) => {
+      const route = legacyRowRoute(dataset, text, routing);
+      const key = route.domain === 'shared' ? 'shared' : route.domain + dataScopeKey(route.scope);
+      destinations.set(key, route);
+      return key;
+    });
+    // Finish provisioning on the shared queue before staging any shared writes.
+    const writes = await Promise.all(
+      [...parts].map(async ([key, part]) => {
+        const route = destinations.get(key)!;
+        const file =
+          route.domain === 'shared'
+            ? this.layout.shared
+            : (await this.#ensureLocal(route.scope)).files[route.domain];
+        return () => this.#stage(file, part, true);
+      }),
+    );
+    const staged = await prepareSynchronousOperations(mutation.operationId, writes);
+    return {
+      commit: () => settleSynchronousWrites(staged, 'commit'),
+      rollback: () => settleSynchronousWrites(staged, 'rollback'),
+    };
+  }
+
+  #stage(file: SqliteV2File, mutation: StorageSynchronousMutation, fromLegacy = false) {
+    const pending = stageSynchronousWrite(
+      (operation) => runFile(file, operation),
+      () => {
+        if (this.#topology?.role !== 'peer') throw new Error('storage_synchronous_target_not_peer');
+        const prepared = this.#replicator(file).prepareSynchronousWrite(
+          mutation,
+          fromLegacy ? { from: 'legacy', targetRecordTable: file.recordTable } : undefined,
+        );
+        return {
+          rollback: prepared.rollback,
+          commit: () => {
+            prepared.commit();
+            this.#invalidate();
+          },
+        };
+      },
+    );
+    this.#pending.add(pending.cancel);
+    void pending.completed.then(
+      () => this.#pending.delete(pending.cancel),
+      () => this.#pending.delete(pending.cancel),
+    );
+    return pending.ready;
+  }
 
   setCacheInvalidation(invalidate: () => void): void {
     this.#invalidate = invalidate;

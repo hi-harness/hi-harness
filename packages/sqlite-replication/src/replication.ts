@@ -4,7 +4,6 @@ import type {
   PreparedStorageWrite,
   StorageSynchronousMutation,
   StorageSynchronousTopology,
-  StorageSynchronousWrites,
 } from '@hh/storage/backend';
 import type {
   StorageReplicationActivation,
@@ -15,6 +14,8 @@ import type {
   StorageReplicationState,
   StorageReplicationValue,
 } from '@hh/storage/replication';
+
+import type { LegacyCollectionRouting } from '@hh/storage/migration';
 
 import { changedFtsRowIds } from './replication-fts.js';
 import { prepareSynchronousWrites, settleSynchronousWrites } from './synchronous-writes.js';
@@ -99,7 +100,13 @@ function inventory(db: DatabaseSync): Inventory {
     const keys = rowid ? [0] : primaryKey.map((name) => fields.indexOf(name));
     if (!keys.length || columns.length > 62 || names.has(logicalRowId))
       throw new Error('storage_replication_unsupported_table');
-    const table: Table = { name, ...(rowid ? { rowid } : {}), keys, fields, primaryKey };
+    const table: Table = Object.freeze({
+      name,
+      ...(rowid ? { rowid } : {}),
+      keys: Object.freeze(keys),
+      fields: Object.freeze(fields),
+      primaryKey: Object.freeze(primaryKey),
+    });
     if (row.type === 'virtual') {
       if (!Object.values(searchIndexes).includes(name) || !rowid)
         throw new Error('storage_replication_unsupported_index');
@@ -433,14 +440,32 @@ const generatedRowIds = new Map([
   ['memory_recent_jsonl_chunks', { column: 'row_id', key: ['import_id', 'line', 'part'] }],
 ]);
 
-interface SplitMutationSource {
-  readonly db: DatabaseSync;
-  readonly schema: Inventory;
+export const sqliteLegacyWritesProtocol = 'hh.sqlite.legacy/1';
+export const sqliteSplitWritesProtocol = 'hh.sqlite.split/1';
+
+export type SqliteCaptureSource =
+  | { readonly kind: 'legacy'; readonly routing?: LegacyCollectionRouting }
+  | { readonly kind: 'split'; readonly recordTable: string };
+
+type SqliteMutationSource = SqliteCaptureSource & {
+  readonly schema: string;
   readonly recordTable: string;
+  table(dataset: string): Table | undefined;
+  findRow(dataset: string, field: string, value: Cell): Image | undefined;
+};
+
+type SqliteSynchronousMutation = StorageSynchronousMutation & {
+  readonly sqliteSource?: SqliteMutationSource;
+};
+
+function legacySqliteSource(mutation: StorageSynchronousMutation) {
+  const source = (mutation as SqliteSynchronousMutation).sqliteSource;
+  return source?.kind === 'legacy' ? source : undefined;
 }
 
-const splitSources = new WeakMap<StorageSynchronousMutation, SplitMutationSource>();
-export const sqliteV1SynchronousPeers = new WeakSet<StorageSynchronousWrites>();
+export function isLegacySqliteMutation(mutation: StorageSynchronousMutation): boolean {
+  return legacySqliteSource(mutation) !== undefined;
+}
 
 function imageField(table: Table, image: Image, column: string): Cell {
   const index = table.fields.indexOf(column, table.rowid ? 1 : 0);
@@ -468,18 +493,104 @@ function findImage(
   return row && (JSON.parse(String(row.image)) as Image);
 }
 
-function mirrorLegacyRows(
+/** Partition a v1 write without discarding the source identity of its rows or FTS entries. */
+export function partitionLegacySqliteMutation(
+  mutation: StorageSynchronousMutation,
+  route: (
+    dataset: string,
+    text: (field: string) => string,
+    legacyRouting: LegacyCollectionRouting | undefined,
+  ) => string,
+): ReadonlyMap<string, StorageSynchronousMutation> {
+  const source = legacySqliteSource(mutation);
+  if (!source) throw new Error('storage_synchronous_missing_legacy_source');
+  const payload = validatePayload(mutation.payload);
+  if (source.schema !== payload.schema) throw new Error('storage_replication_schema_mismatch');
+  const partitions = new Map<string, { rows: Change[]; fts: IndexChange[] }>();
+  const table = (dataset: string) => {
+    const found = source.table(dataset);
+    if (!found) throw new Error('storage_replication_invalid_dataset: ' + dataset);
+    return found;
+  };
+  function relatedRow(table: Table, field: string, value: Cell) {
+    const index = table.fields.indexOf(field);
+    if (index < 0) throw new Error('storage_synchronous_legacy_schema_mismatch: ' + table.name);
+    const current = source!.findRow(table.name, field, value);
+    if (current) return current;
+    return payload.rows.find(
+      ({ dataset, before }) =>
+        dataset === table.name && before && JSON.stringify(before[index]) === JSON.stringify(value),
+    )?.before;
+  }
+  function key(from: Table, row: Image) {
+    let owner = from;
+    let image = row;
+    if (from.name === 'goal_sessions') {
+      owner = table('goals');
+      const goal = relatedRow(owner, 'goal_id', imageField(from, row, 'goal_id'));
+      if (!goal) throw new Error('storage_synchronous_missing_goal');
+      image = goal;
+    }
+    return route(
+      from.name,
+      (field) => {
+        const value = imageField(owner, image, field);
+        if (value?.[0] !== 'text') throw new Error('storage_synchronous_invalid_scope');
+        return Buffer.from(value[1], 'base64').toString('utf8');
+      },
+      source!.routing,
+    );
+  }
+  function partition(key: string) {
+    let part = partitions.get(key);
+    if (!part) partitions.set(key, (part = { rows: [], fts: [] }));
+    return part;
+  }
+  for (const row of payload.rows) {
+    const from = table(row.dataset);
+    const image = row.before ?? row.after;
+    if (!image) throw new Error('storage_replication_invalid_row');
+    const location = key(from, image);
+    if (row.before && row.after && key(from, row.after) !== location)
+      throw new Error('storage_synchronous_scope_changed');
+    partition(location).rows.push(row);
+  }
+  for (const index of payload.fts) {
+    const dataset = Object.keys(searchIndexes).find(
+      (name) => searchIndexes[name] === index.dataset,
+    );
+    if (!dataset) throw new Error('storage_replication_invalid_index');
+    const owner = table(dataset);
+    const image = owner.rowid && relatedRow(owner, owner.rowid, index.rowid);
+    if (!image) throw new Error('storage_replication_invalid_index');
+    partition(key(owner, image)).fts.push(index);
+  }
+  return new Map(
+    [...partitions].map(([key, part]) => {
+      const payloadPart = { schema: payload.schema, ...part };
+      freezePayload(payloadPart);
+      const projected: SqliteSynchronousMutation = Object.freeze({
+        operationId: mutation.operationId,
+        payload: payloadPart,
+        sqliteSource: source,
+      });
+      return [key, projected];
+    }),
+  );
+}
+
+function mirrorMappedRows(
   db: DatabaseSync,
   target: Inventory,
-  source: SplitMutationSource,
+  source: SqliteMutationSource,
   payload: Payload,
+  targetRecordTable: string,
 ): void {
-  if (source.schema.schema !== payload.schema)
-    throw new Error('storage_replication_schema_mismatch');
+  if (source.schema !== payload.schema) throw new Error('storage_replication_schema_mismatch');
   const mappedIndexRows = new Map<string, Map<string, Cell>>();
   const deletedIndexRows = new Map<string, Map<string, Cell[]>>();
 
-  function findLegacyRow(from: Table, to: Table, image: Image) {
+  function findMappedRow(from: Table, to: Table, image: Image) {
     const key = generatedRowIds.get(to.name)?.key ?? to.primaryKey;
     if (!key.length) throw new Error('storage_synchronous_legacy_schema_mismatch: ' + to.name);
     return findImage(
@@ -492,12 +603,14 @@ function mirrorLegacyRows(
 
   function applyRow(row: Change) {
     if (row.dataset === 'storage_metadata') return;
-    const from = source.schema.tables.get(row.dataset);
-    const to = target.tables.get(row.dataset === source.recordTable ? 'records' : row.dataset);
+    const from = source.table(row.dataset);
+    const to = target.tables.get(
+      row.dataset === source.recordTable ? targetRecordTable : row.dataset,
+    );
     if (!from || !to) throw new Error('storage_replication_invalid_dataset: ' + row.dataset);
     const image = row.before ?? row.after;
     if (!image) throw new Error('storage_replication_invalid_row');
-    const current = findLegacyRow(from, to, image);
+    const current = findMappedRow(from, to, image);
     const generated = generatedRowIds.get(to.name)?.column;
     const mapped = (sourceImage: Image, existing?: Image) =>
       to.fields.map((field, index) =>
@@ -506,7 +619,19 @@ function mirrorLegacyRows(
           : imageField(from, sourceImage, field),
       );
     const index = searchIndexes[to.name];
+    const mayBeArchived =
+      row.dataset === source.recordTable &&
+      ['event_batches', 'event_requests'].some(
+        (collection) =>
+          JSON.stringify(imageField(from, image, 'collection')) ===
+          JSON.stringify(['text', Buffer.from(collection).toString('base64')]),
+      );
     if (!current) {
+      if (row.before && source.kind === 'legacy' && mayBeArchived) {
+        // The v2 migration can omit completed events retained in the v1 source.
+        if (row.after) insertImage(db, to, mapped(row.after));
+        return;
+      }
       if (row.before || !row.after)
         throw new Error('storage_replication_row_diverged: ' + row.dataset);
       insertImage(db, to, mapped(row.after));
@@ -518,15 +643,7 @@ function mirrorLegacyRows(
         before: current,
         after: row.after && mapped(row.after, current),
       });
-    } else if (
-      row.after &&
-      to.name === 'records' &&
-      ['event_batches', 'event_requests'].some(
-        (collection) =>
-          JSON.stringify(imageField(from, image, 'collection')) ===
-          JSON.stringify(['text', Buffer.from(collection).toString('base64')]),
-      )
-    ) {
+    } else if (row.after && to.name === 'records' && mayBeArchived) {
       // The startup copy may omit archived records that can be created again during the window.
       applyChange(db, to, { ...row, before: current, after: mapped(row.after, current) });
     } else if (to.name !== 'output_index_scopes') {
@@ -545,7 +662,7 @@ function mirrorLegacyRows(
     if (row.after) {
       let changed = mappedIndexRows.get(index);
       if (!changed) mappedIndexRows.set(index, (changed = new Map()));
-      const rowid = (current ?? findLegacyRow(from, to, row.after))?.[0];
+      const rowid = (current ?? findMappedRow(from, to, row.after))?.[0];
       if (!rowid) throw new Error('storage_replication_invalid_index');
       changed.set(JSON.stringify(row.after[0]), rowid);
     }
@@ -563,14 +680,14 @@ function mirrorLegacyRows(
       const dataset = Object.keys(searchIndexes).find(
         (name) => searchIndexes[name] === index.dataset,
       );
-      const from = dataset ? source.schema.tables.get(dataset) : undefined;
+      const from = dataset ? source.table(dataset) : undefined;
       const to = dataset ? target.tables.get(dataset) : undefined;
       if (!table || !from?.rowid || !to) throw new Error('storage_replication_invalid_index');
       const key = JSON.stringify(index.rowid);
       let rowid = mappedIndexRows.get(index.dataset)?.get(key);
       if (!rowid) {
-        const owner = findImage(source.db, from, [from.rowid], [index.rowid]);
-        if (owner) rowid = findLegacyRow(from, to, owner)?.[0];
+        const owner = source.findRow(from.name, from.rowid, index.rowid);
+        if (owner) rowid = findMappedRow(from, to, owner)?.[0];
       }
       if (rowid) applyIndex(db, table, rowid, index.after && [rowid, ...index.after.slice(1)]);
       else if (index.after || !deletedIndexRows.get(index.dataset)?.has(key))
@@ -810,6 +927,7 @@ export class SqliteReplication {
   async capture<T>(
     operation: () => T | Promise<T>,
     topology: StorageSynchronousTopology | null = null,
+    captureSource?: SqliteCaptureSource,
   ): Promise<T> {
     const targets = topology?.role === 'primary' ? topology.targets : [];
     const state = this.state();
@@ -868,8 +986,36 @@ export class SqliteReplication {
         }
         if (targets.length) {
           freezePayload(payload);
-          const mutation = Object.freeze({ operationId: randomUUID(), payload });
-          prepared = await prepareSynchronousWrites(targets, mutation);
+          const route =
+            captureSource ??
+            (schema.tables.has('records') ? ({ kind: 'legacy' } as const) : undefined);
+          let sourceReadable = true;
+          const sqliteSource: SqliteMutationSource | undefined =
+            route &&
+            Object.freeze({
+              ...route,
+              schema: schema.schema,
+              recordTable: route.kind === 'split' ? route.recordTable : 'records',
+              table: (dataset: string) => schema.tables.get(dataset),
+              findRow: (dataset: string, field: string, value: Cell) => {
+                if (!sourceReadable || !this.db.isTransaction)
+                  throw new Error('storage_synchronous_source_closed');
+                const table = schema.tables.get(dataset);
+                if (!table || !table.fields.includes(field))
+                  throw new Error('storage_synchronous_invalid_source_field');
+                return findImage(this.db, table, [field], [value]);
+              },
+            });
+          const mutation: SqliteSynchronousMutation = Object.freeze({
+            operationId: randomUUID(),
+            payload,
+            ...(sqliteSource && { sqliteSource }),
+          });
+          try {
+            prepared = await prepareSynchronousWrites(targets, mutation);
+          } finally {
+            sourceReadable = false;
+          }
         }
       }
       this.db.exec('DELETE FROM temp.' + scratch);
@@ -900,12 +1046,6 @@ export class SqliteReplication {
     }
   }
 
-  markSplitMutation(mutation: StorageSynchronousMutation, recordTable: string): void {
-    if (!this.#schema || !this.db.isTransaction)
-      throw new Error('storage_synchronous_missing_file_route');
-    splitSources.set(mutation, { db: this.db, schema: this.#schema, recordTable });
-  }
-
   validateSynchronousTopology(topology: StorageSynchronousTopology | null): void {
     if (!topology) return;
     this.#requireExclusive();
@@ -914,7 +1054,10 @@ export class SqliteReplication {
       throw new Error('storage_synchronous_durable_replication_conflict');
   }
 
-  prepareSynchronousWrite(mutation: StorageSynchronousMutation, acceptsSplitSource = false) {
+  prepareSynchronousWrite(
+    mutation: StorageSynchronousMutation,
+    mapped?: { readonly targetRecordTable: string; readonly from: 'legacy' | 'split' },
+  ) {
     this.#requireExclusive();
     if (this.state()) throw new Error('storage_synchronous_durable_replication_conflict');
     if (
@@ -934,8 +1077,9 @@ export class SqliteReplication {
     };
     try {
       this.db.exec('PRAGMA defer_foreign_keys=ON');
-      const source = acceptsSplitSource && splitSources.get(mutation);
-      if (source) mirrorLegacyRows(this.db, schema, source, payload);
+      const source = (mutation as SqliteSynchronousMutation).sqliteSource;
+      if (mapped && source?.kind === mapped.from)
+        mirrorMappedRows(this.db, schema, source, payload, mapped.targetRecordTable);
       else applyPayload(this.db, schema, payload);
       return {
         rollback,

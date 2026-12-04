@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '@hh/contracts';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AccountStore, StoredAccount, StoredLoginSession } from '@hh/storage';
-import { transaction } from './transaction.js';
+import { transaction } from '@hh/sqlite-replication';
 
 const columns = `tenant_id AS tenantId, account_id AS accountId, username,
   password_hash AS passwordHash, external_provider AS externalProvider,
