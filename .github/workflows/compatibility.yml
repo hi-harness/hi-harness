@@ -1,6 +1,8 @@
 name: Harness Compatibility
 
 on:
+  push:
+    branches: [codex/verify-community-ci]
   schedule:
     - cron: '27 2 * * *'
   workflow_dispatch:
