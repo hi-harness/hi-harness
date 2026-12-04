@@ -85,8 +85,7 @@ async function main(
   if (command === 'serve' || command === 'serve-setup') {
     if (!nonce || !/^[a-zA-Z0-9-]{1,100}$/.test(nonce)) throw new Error('desktop_nonce_required');
     startupPhase('launch_configuration');
-    const operationId =
-      process.platform === 'win32' ? process.env['HH_STORAGE_STARTUP_OPERATION_ID'] : undefined;
+    const operationId = process.env['HH_STORAGE_STARTUP_OPERATION_ID'];
     const startedAt = Number(process.env['HH_DESKTOP_START_STARTED_AT']);
     delete process.env['HH_STORAGE_STARTUP_OPERATION_ID'];
     delete process.env['HH_DESKTOP_START_STARTED_AT'];

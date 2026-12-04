@@ -38,6 +38,7 @@ internal sealed partial class InstalledRuntime : IDisposable
     internal string Language { get; private set; }
     internal HttpClient Http { get; }
     internal const int StorageDesktopRestartExitCode = 80;
+    internal string? StorageRelaunchOperationId { get; private set; }
     internal async Task<int> WaitForExit()
     {
         var process = service!;
@@ -184,6 +185,7 @@ internal sealed partial class InstalledRuntime : IDisposable
         if (OwnsLocalRuntime)
             start.Environment["HH_DESKTOP_START_STARTED_AT"] =
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        else start.Environment.Remove("HH_STORAGE_STARTUP_OPERATION_ID");
         service = Process.Start(start) ?? throw new IOException("runtime_start_failed");
         service.ErrorDataReceived += (_, entry) => { if (entry.Data != null) Log.Write(entry.Data); };
         service.BeginErrorReadLine();
@@ -230,11 +232,16 @@ internal sealed partial class InstalledRuntime : IDisposable
 
     internal Task ApplyCodex() => SendWorkerCommand("{\"kind\":\"apply_codex_account\"}");
     internal Task ApplyEmbedding() => !OwnsLocalRuntime ? Task.FromException(new InvalidOperationException("unavailable")) : SendWorkerCommand("{\"kind\":\"apply_embedding_settings\"}");
-    internal Task ApplyStoragePrimary(string? operationId, bool relaunchDesktop) => !OwnsLocalRuntime
-        ? Task.FromException(new InvalidOperationException("unavailable"))
-        : SendWorkerCommand(operationId == null
+    internal async Task ApplyStoragePrimary(string? operationId, bool relaunchDesktop)
+    {
+        if (!OwnsLocalRuntime) throw new InvalidOperationException("unavailable");
+        StorageRelaunchOperationId = relaunchDesktop ? operationId : null;
+        var command = operationId == null
             ? JsonSerializer.Serialize(new { kind = "apply_storage_primary", relaunchDesktop })
-            : JsonSerializer.Serialize(new { kind = "apply_storage_primary", storageStartupOperationId = operationId }));
+            : JsonSerializer.Serialize(new { kind = "apply_storage_primary", relaunchDesktop, storageStartupOperationId = operationId });
+        try { await SendWorkerCommand(command); }
+        catch { StorageRelaunchOperationId = null; throw; }
+    }
 
     private bool PublishStorageStartupProgress(string? line)
     {

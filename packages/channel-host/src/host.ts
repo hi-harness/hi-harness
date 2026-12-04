@@ -1,4 +1,5 @@
 import {
+  ApplicationError,
   ChannelError,
   channelChangeSchema,
   type ChannelPresentation,
@@ -1131,7 +1132,6 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
           applicationId: registrations.get(id)?.applicationId ?? plugin.manifest.id,
           state: 'connecting',
         };
-        await save(context, connection);
         function requireCheckpointGroup(groupId?: string) {
           if (groupId !== undefined && !/^[a-zA-Z0-9_-]{1,100}$/.test(groupId))
             throw new ChannelError('invalid_input');
@@ -1165,6 +1165,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
           statuses: new Map(),
         };
         try {
+          await save(context, connection);
           const background = await backgroundStatus(context, id);
           for (const status of await pollingStatuses(context, id)) {
             if (!status.endedAt) {
@@ -1268,6 +1269,21 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
               : error instanceof ChannelError
                 ? error.code
                 : 'unavailable';
+          log.warn('channel.connect.failed', {
+            connectionId: id,
+            code,
+            cause: error instanceof ApplicationError ? error.code : code,
+          });
+          if (
+            code === 'unavailable' &&
+            !startSignal?.aborted &&
+            registrations.get(id)?.enabledByDefault
+          )
+            scheduleConnectionRetry(
+              context,
+              id,
+              retry ? Math.min(retry.delayMs * 2, 120_000) : 15_000,
+            );
           await save(context, {
             ...connection,
             state: code === 'unauthorized' ? 'reauthorization_required' : 'disconnected',
@@ -1277,13 +1293,12 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
             error.missingPermissionSources?.length
               ? { missingPermissionSources: error.missingPermissionSources }
               : {}),
+          }).catch((saveError: unknown) => {
+            log.warn('channel.connect.status_save_failed', {
+              connectionId: id,
+              code: saveError instanceof ApplicationError ? saveError.code : 'unavailable',
+            });
           });
-          if (code === 'unavailable' && registrations.get(id)?.enabledByDefault)
-            scheduleConnectionRetry(
-              context,
-              id,
-              retry ? Math.min(retry.delayMs * 2, 120_000) : 15_000,
-            );
           throw new ChannelError(code);
         }
       }),

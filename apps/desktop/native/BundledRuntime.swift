@@ -28,6 +28,25 @@ struct RuntimeStartupMigrationProgress: Decodable, Equatable {
     let phase: Phase
     let completed: Int?
     let total: Int?
+    let canRecoverSource: Bool?
+
+    func estimatedPercent(elapsed: Int) -> Int {
+        let range: ClosedRange<Int>
+        switch phase {
+        case .schema: range = 0...10
+        case .copy: range = 10...85
+        case .check: range = 85...94
+        case .verify: range = 94...99
+        }
+        // Logical copies often report rows before they have a total. Keep the estimate in this phase.
+        let seconds = Double(max(0, elapsed))
+        let fraction = if let completed, let total, total > 0 {
+            min(1.0, max(0.0, Double(completed) / Double(total)))
+        } else {
+            seconds / (seconds + (phase == .copy ? 45 : 5))
+        }
+        return range.lowerBound + Int(Double(range.upperBound - range.lowerBound) * fraction)
+    }
 }
 private struct RuntimeStartupState: Decodable {
     let nonce: String
@@ -105,12 +124,18 @@ enum InstalledError: LocalizedError {
     private(set) var port: String?
     private(set) var warnings: [String] = []
     var onUnexpectedExit: (() -> Void)?
-    var onStorageDesktopRestart: (() -> Void)?
+    var onStorageDesktopRestart: ((String?) -> Void)?
     var onCodexCliApplied: ((CodexEnvironmentIssue?) -> Void)?
     var onCodexCliProgress: ((CodexCliProgress?) -> Void)?
     var onStorageStartupProgress: ((RuntimeStartupMigrationProgress?, Int) -> Void)?
     private var storageStartupObserver: Task<Void, Never>?
     private var pendingStoragePreparation: PendingStoragePreparation?
+    private var startupStorageOperation: String? = {
+        let arguments = CommandLine.arguments
+        guard let index = arguments.firstIndex(of: "--storage-startup-operation"), index + 1 < arguments.count else { return nil }
+        let value = arguments[index + 1]
+        return value.range(of: #"\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}\z"#, options: .regularExpression) != nil ? value : nil
+    }()
     private var stopGeneration = 0
     private(set) var codexCliProgress: CodexCliProgress? { didSet { onCodexCliProgress?(codexCliProgress) } }
     private var codexActivation: Task<Void, Never>?
@@ -228,7 +253,7 @@ enum InstalledError: LocalizedError {
             if result["restartRequired"] as? Bool == true {
                 var message: [String: Any] = ["kind": "apply_storage_primary"]
                 let operationId = result["storageStartupOperationId"] as? String
-                let relaunchDesktop = operationId == nil && (command["action"] as? String) == "requestPrimary"
+                let relaunchDesktop = operationId != nil || (command["action"] as? String) == "requestPrimary"
                 if let operationId {
                     message["storageStartupOperationId"] = operationId
                 }
@@ -492,16 +517,27 @@ enum InstalledError: LocalizedError {
         } }
         lifetimePipe = lifetime
         do {
-            let started = ContinuousClock.now
+            var started = ContinuousClock.now
             var launchEnvironment = environment
             launchEnvironment["HH_DESKTOP_START_STARTED_AT"] = String(Int64(Date().timeIntervalSince1970 * 1000))
+            launchEnvironment["HH_STORAGE_STARTUP_OPERATION_ID"] = setup ? nil : startupStorageOperation
+            startupStorageOperation = nil
             process.environment = launchEnvironment
             try process.run(); child = process
             var progress = StorageStartupClock()
             var extended = false
-            defer { if extended { onStorageStartupProgress?(nil, 0) } }
+            var recoveryDeadline: ContinuousClock.Instant?
+            var recovering: String?
+            defer { onStorageStartupProgress?(nil, 0) }
             while true {
                 let state = startupState(host: process, nonce: nonce)
+                if let state, let operation = state.recoveringStorageOperationId, operation != recovering {
+                    recovering = operation
+                    started = StorageStartupClock.instant(at: state.startedAt)
+                    recoveryDeadline = nil
+                    extended = false
+                    progress.update(state) { self.onStorageStartupProgress?($0, $1) }
+                }
                 if let state, state.migration != nil {
                     extended = true
                     progress.update(state) { self.onStorageStartupProgress?($0, $1) }
@@ -509,6 +545,17 @@ enum InstalledError: LocalizedError {
                 let limit = extended ? 600 : 90
                 if ContinuousClock.now >= started + .seconds(limit) ||
                    (!process.isRunning && process.terminationStatus == 79) {
+                    if process.isRunning, let state, state.storageStartupOperationId != nil,
+                       let migration = state.migration, migration.canRecoverSource != false, recovering == nil {
+                        if recoveryDeadline == nil {
+                            recoveryDeadline = .now + .seconds(3)
+                            await abortStartup(attemptId: state.attemptId)
+                        }
+                        if let recoveryDeadline, ContinuousClock.now < recoveryDeadline {
+                            try await Task.sleep(nanoseconds: 250_000_000)
+                            continue
+                        }
+                    }
                     if process.isRunning, let state { await abortStartup(attemptId: state.attemptId) }
                     throw InstalledError.message(DesktopLanguage.text("Runtime Service 启动超过 \(limit) 秒，请打开运行日志查看原因。", "The runtime service took longer than \(limit) seconds to start. Open the runtime log for details."), reason: "runtime_ready_timeout")
                 }
@@ -539,7 +586,9 @@ enum InstalledError: LocalizedError {
     private func handleUnexpectedExit(_ exited: Process) async {
         guard child === exited, !stopping, ready else { return }
         if exited.terminationStatus == 80, let onStorageDesktopRestart {
-            onStorageDesktopRestart()
+            let operationId = pendingStoragePreparation?.operationId
+            pendingStoragePreparation = nil
+            onStorageDesktopRestart(operationId)
             return
         }
         guard exited.terminationStatus == 79, let pending = pendingStoragePreparation,

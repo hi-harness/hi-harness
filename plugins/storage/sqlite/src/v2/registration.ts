@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import {
   allocateIdentifiedPrivateFile,
   identifyPrivateFile,
+  listPrivateDirectoryEntries,
   localFileSize,
   privateFileAllocationReceipt,
   readPrivateBytesFile,
@@ -24,16 +25,22 @@ import {
   type StorageMigrationMethod,
 } from '@hh/storage/migration';
 import { z } from 'zod';
+import { countSqliteTables, inspectSqliteUsage } from '../local-inspection.js';
 import { countSqliteMigrationRows } from '../sqlite/migration-data.js';
 import { sqliteV2Cleanup } from './cleanup.js';
-import { openSqliteV2Layout, sqliteV2Files, type SqliteV2Layout } from './layout.js';
+import {
+  openSqliteV2Layout,
+  sqliteV2AgentDomains,
+  sqliteV2Files,
+  type SqliteV2Layout,
+} from './layout.js';
 import {
   copySqliteV2Logical,
   inspectSqliteV2Data,
   isSqliteV2MigrationSource,
   registerSqliteV2MigrationSource,
 } from './logical-copy.js';
-import { identifyLegacySqlite, legacySqliteFormat } from './legacy-file.js';
+import { identifyLegacySqlite, inspectLegacySqlite, legacySqliteFormat } from './legacy-file.js';
 import { copySqliteV1LogicalToV2 } from './logical-migration.js';
 import { copySqliteV1FileToV2 } from './physical-import.js';
 import { createSqliteV2Storage } from './storage.js';
@@ -106,6 +113,18 @@ async function inspectLayout(context: StorageOpenContext) {
   )
     throw new Error('storage_database_identity_changed');
   return { directory, operationId: selected.operationId, identity };
+}
+
+async function inspectSplitUsage(directory: string, sharedFile: string) {
+  const paths = [sharedFile];
+  for (const name of await listPrivateDirectoryEntries(directory)) {
+    if (!/^pa-[a-f0-9]{64}$/.test(name)) continue;
+    const agent = join(directory, name);
+    if ((await resolvePrivateDirectory(agent)) !== agent)
+      throw new Error('Invalid SQLite v2 PA directory');
+    paths.push(...sqliteV2AgentDomains.map((domain) => join(agent, sqliteV2Files[domain].name)));
+  }
+  return inspectSqliteUsage(paths);
 }
 
 async function checkLayout(layout: SqliteV2Layout): Promise<StorageCheckResult> {
@@ -187,6 +206,16 @@ function makeBackend(layout: SqliteV2Layout, exclusive: boolean) {
     storage,
     migration,
     synchronousWrites: synchronous.writes,
+    inspectUsage() {
+      const files = [
+        layout.shared,
+        ...layout.listAgents().flatMap(({ files }) => Object.values(files)),
+      ];
+      return inspectSqliteUsage(
+        files.map(({ path }) => path),
+        files.reduce((count, { database }) => count + countSqliteTables(database), 0),
+      );
+    },
     check: () => checkLayout(layout),
     close: storage.close,
   };
@@ -249,8 +278,17 @@ export const sqliteV2StorageFormat: StorageFormatRegistration = {
   configSchema,
   managedConfigSchema: configSchema,
   cleanup: sqliteV2Cleanup,
+  async inspectLocal(config, context, includeUsage) {
+    configSchema.parse(config);
+    const { directory, identity } = await inspectLayout(context);
+    const usage = includeUsage
+      ? await inspectSplitUsage(directory, identity.location).catch(() => undefined)
+      : undefined;
+    return { directory, ...(usage && { usage }) };
+  },
   fileUpgrade: {
     source: legacySqliteFormat,
+    inspectLocal: inspectLegacySqlite,
     identify: identifyLegacySqlite,
     copy(config, context, source, options) {
       configSchema.parse(config);

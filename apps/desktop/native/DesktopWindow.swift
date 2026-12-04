@@ -1114,7 +1114,19 @@ private final class DesktopTitlebarDragView: NSView {
             guard let command = input["command"] as? [String: Any] else {
                 throw BridgeError(code: "invalid_request")
             }
-            return try await onStorageInstances(command, { [weak self] in self?.identity.revision == revision })
+            let result = try await onStorageInstances(command, { [weak self] in self?.identity.revision == revision })
+            if command["action"] as? String == "localDirectory" {
+                guard identity.revision == revision else { throw BridgeError(code: "identity_changed") }
+                var isDirectory: ObjCBool = false
+                guard let path = result["directory"] as? String, path.hasPrefix("/"),
+                      FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+                      isDirectory.boolValue,
+                      NSWorkspace.shared.open(URL(fileURLWithPath: path, isDirectory: true)) else {
+                    throw BridgeError(code: "open_failed")
+                }
+                return NSNull()
+            }
+            return result
         case "installedStatus":
             var status: [String: Any] = ["warnings": startupWarnings, "settingsAvailable": onSettings != nil]
             status["codexWarning"] = codexWarning?.localizedDescription

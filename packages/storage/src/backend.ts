@@ -1,4 +1,4 @@
-import type { DataScope, JsonValue } from '@hh/contracts';
+import type { DataScope, JsonValue, StorageInstanceUsage } from '@hh/contracts';
 import type { StorageService } from './api.js';
 import type {
   LegacyCollectionRouting,
@@ -34,6 +34,8 @@ export interface StorageStartupMigrationProgress {
   readonly phase: 'schema' | 'copy' | 'check' | 'verify';
   readonly completed?: number;
   readonly total?: number;
+  readonly operationId?: string;
+  readonly canRecoverSource?: boolean;
 }
 
 export interface StorageOpenContext {
@@ -57,8 +59,15 @@ export interface StorageFileUpgradeOptions extends StorageDirectMigrationOptions
   readonly onSourceFingerprint?: (fingerprint: StorageMigrationFingerprint) => void;
 }
 
+export type StorageLocalInspector = (
+  config: StorageConnectionConfig,
+  context: StorageOpenContext,
+  includeUsage: boolean,
+) => Promise<{ readonly directory: string; readonly usage?: StorageInstanceUsage }>;
+
 export interface StorageFileUpgrade<Service extends StorageService = StorageService> {
   readonly source: StorageFormatKey & { readonly formatComment: string };
+  readonly inspectLocal?: StorageLocalInspector;
   /** Identify a legacy file without loading its backend or opening it for writes. */
   identify(
     config: StorageConnectionConfig,
@@ -159,6 +168,8 @@ export interface StorageBackend<Service extends StorageService = StorageService>
   readonly replication?: StorageReplicationBackend;
   readonly synchronousWrites?: StorageSynchronousWrites;
   readonly auxiliary?: StorageAuxiliaryDelivery;
+  /** Read usage from open handles when the backend owns the database locks. */
+  inspectUsage?(): Promise<StorageInstanceUsage>;
   /** Check an instance and return its local metadata, or throw on failure. */
   check?(): Promise<StorageCheckResult>;
   close(): Promise<void>;
@@ -173,6 +184,8 @@ export interface StorageFormatRegistration<Service extends StorageService = Stor
   readonly managedConfigSchema?: StorageConfigSchema;
   /** Optional physical cleanup for a closed, retired application-managed instance. */
   readonly cleanup?: StorageFileCleanup;
+  /** Inspect local data without provisioning or changing it. */
+  readonly inspectLocal?: StorageLocalInspector;
   /** Physical migration from a known legacy format to this target. */
   readonly fileUpgrade?: StorageFileUpgrade<Service>;
   /** Identify existing backend data without opening it for writes or running schema work. */
@@ -240,6 +253,7 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
     (registration.managedConfigSchema !== undefined &&
       (typeof registration.managedConfigSchema?.parse !== 'function' ||
         registration.managedConfigSchema.definition === undefined)) ||
+    (registration.inspectLocal !== undefined && typeof registration.inspectLocal !== 'function') ||
     (registration.identify !== undefined && typeof registration.identify !== 'function') ||
     (registration.provisionManaged !== undefined &&
       typeof registration.provisionManaged !== 'function') ||
@@ -254,6 +268,8 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
         typeof fileUpgrade.source.formatComment !== 'string' ||
         !fileUpgrade.source.formatComment.trim() ||
         storageFormatKey(fileUpgrade.source) === key ||
+        (fileUpgrade.inspectLocal !== undefined &&
+          typeof fileUpgrade.inspectLocal !== 'function') ||
         typeof fileUpgrade.identify !== 'function' ||
         typeof fileUpgrade.copy !== 'function')) ||
     (registration.cleanup !== undefined &&

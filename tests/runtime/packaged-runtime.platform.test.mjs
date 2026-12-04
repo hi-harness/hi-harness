@@ -83,7 +83,7 @@ async function withPackagedHost(
   installed,
   mode,
   scenario,
-  { closeLogPipe = false, architecture } = {},
+  { closeLogPipe = false, architecture, startupOperationId } = {},
 ) {
   const { directory, resources, executable, entry, options, startupWait } = installed;
   const nonce = randomUUID();
@@ -93,6 +93,10 @@ async function withPackagedHost(
     architecture ? ['-' + architecture, executable, ...args] : args,
     {
       ...options,
+      env: {
+        ...options.env,
+        ...(startupOperationId && { HH_STORAGE_STARTUP_OPERATION_ID: startupOperationId }),
+      },
       stdio: ['pipe', 'ignore', 'pipe'],
     },
   );
@@ -134,10 +138,14 @@ async function withPackagedHost(
         );
       },
       events,
-      async () => {
+      async (operationId) => {
         expectedExit = storageDesktopRestartExitCode;
         child.stdin.write(
-          JSON.stringify({ kind: 'apply_storage_primary', relaunchDesktop: true }) + '\n',
+          JSON.stringify({
+            kind: 'apply_storage_primary',
+            relaunchDesktop: true,
+            ...(operationId && { storageStartupOperationId: operationId }),
+          }) + '\n',
         );
         assert.deepEqual(await closed, [expectedExit, null], recentEventNames.join(', '));
       },
@@ -499,6 +507,46 @@ test(
 );
 
 const splitSqliteFormat = { type: 'standard', format: 'sqlite', formatVersion: 2 };
+test(
+  'storage creation completes after the desktop relaunches with its operation ID',
+  mac,
+  async (t) => {
+    const installed = await installation(t, process.env.HH_TEST_DESKTOP_APP);
+    await configureInstallation(installed);
+    const operationId = randomUUID();
+    const storage = (ready, command) =>
+      requestJson(ready, '/_hh/runtime/storage-instances', command, ready.storageControlToken);
+    await withPackagedHost(t, installed, 'serve', async (ready, _restart, _events, relaunch) => {
+      const { snapshot } = await storage(ready, { action: 'list' });
+      const status = await storage(ready, {
+        action: 'create',
+        expectedRevision: snapshot.configRevision,
+        operationId,
+        format: splitSqliteFormat,
+        config: {},
+        makePrimary: true,
+      });
+      assert.equal(status.restartRequired, true);
+      assert.equal(status.storageStartupOperationId, operationId);
+      await relaunch(operationId);
+    });
+    await withPackagedHost(
+      t,
+      installed,
+      'serve',
+      async (ready) => {
+        const { snapshot } = await storage(ready, { action: 'list', includeLocalDetails: true });
+        assert.equal(snapshot.instances.length, 2);
+        const primary = snapshot.instances.find(({ id }) => id === snapshot.primaryStorageId);
+        assert.equal(primary.state, 'ready');
+        assert.notEqual(primary.id, 'standard-sqlite-2-001');
+        assert.ok(primary.local.usage.databases >= 1);
+      },
+      { startupOperationId: operationId },
+    );
+  },
+);
+
 const splitAgentFiles = new Map([
   ['pa.sqlite', 'pa_core_records'],
   ['events.sqlite', 'event_records'],

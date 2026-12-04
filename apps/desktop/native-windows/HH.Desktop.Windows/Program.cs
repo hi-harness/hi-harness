@@ -92,12 +92,15 @@ internal static class Program
         log.Event("desktop.starting");
         try
         {
-            var code = RunInstalled(installedData, log, address, pipe, activation, identity.User.Value, appIdentity, profileId, descriptor, descriptorHash, connection);
+            var (code, storageOperationId) = RunInstalled(installedData, log, address, pipe, activation, identity.User.Value, appIdentity, profileId, descriptor, descriptorHash, connection);
             if (code != InstalledRuntime.StorageDesktopRestartExitCode) return code;
             // RunInstalled has disposed the owned service and its account pipe.
             activation.Dispose();
             var executable = Environment.ProcessPath ?? throw new IOException("desktop_executable_unavailable");
-            using var replacement = Process.Start(new ProcessStartInfo(executable) { UseShellExecute = true })
+            var launch = new ProcessStartInfo(executable) { UseShellExecute = false };
+            launch.Environment.Remove("HH_STORAGE_STARTUP_OPERATION_ID");
+            if (storageOperationId != null) launch.Environment["HH_STORAGE_STARTUP_OPERATION_ID"] = storageOperationId;
+            using var replacement = Process.Start(launch)
                 ?? throw new IOException("desktop_relaunch_failed");
             return 0;
         }
@@ -108,7 +111,7 @@ internal static class Program
         }
     }
 
-    private static int RunInstalled(string data, RuntimeLog log, string? address, string pipe, EventWaitHandle activation, string userSid, string appIdentity, string profileId, string? descriptor, string? descriptorHash, JsonElement? connection)
+    private static (int Code, string? StorageOperationId) RunInstalled(string data, RuntimeLog log, string? address, string pipe, EventWaitHandle activation, string userSid, string appIdentity, string profileId, string? descriptor, string? descriptorHash, JsonElement? connection)
     {
         using var installerQuit = new EventWaitHandle(false, EventResetMode.AutoReset, $@"Local\{appIdentity}.Quit." + userSid);
         using var runtime = new InstalledRuntime(data, log, descriptor, descriptorHash, connection);
@@ -121,7 +124,7 @@ internal static class Program
             (_, _) => window.Dispatcher.BeginInvoke(window.RestoreWindow), null, Timeout.Infinite, false);
         var quit = ThreadPool.RegisterWaitForSingleObject(installerQuit,
             (_, _) => window.Dispatcher.BeginInvoke(window.QuitForInstaller), null, Timeout.Infinite, true);
-        try { return app.Run(window); }
+        try { return (app.Run(window), runtime.StorageRelaunchOperationId); }
         finally { stop.Cancel(); activate.Unregister(null); quit.Unregister(null); try { listener.GetAwaiter().GetResult(); } catch (OperationCanceledException) { } }
     }
 
@@ -151,6 +154,8 @@ internal sealed class DesktopWindow : Window
     private RuntimeStorageMigrationProgress? displayedStorageProgress;
     private System.Diagnostics.Stopwatch? startupPhaseClock;
     private long startupPhaseElapsed;
+    private System.Diagnostics.Stopwatch? storageStartupClock;
+    private long storageStartupElapsed;
 
     private void ShowStartupPet()
     {
@@ -707,6 +712,10 @@ internal sealed class DesktopWindow : Window
                 var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                 startupPhaseElapsed = Math.Max(0, now - (progress.PhaseStartedAt ?? now));
                 startupPhaseClock = System.Diagnostics.Stopwatch.StartNew();
+                if (storageStartupClock == null) {
+                    storageStartupElapsed = startupPhaseElapsed;
+                    storageStartupClock = System.Diagnostics.Stopwatch.StartNew();
+                }
             }
             displayedStorageProgress = progress;
             PaintStorageStartupProgress();
@@ -734,15 +743,18 @@ internal sealed class DesktopWindow : Window
             _ => "正在复制存储…",
         };
         startupProgress.Visibility = Visibility.Visible;
-        startupProgress.IsIndeterminate = progress.Completed == null || progress.Total == null;
-        if (progress.Completed is long completed && progress.Total is long total) {
-            startupText.Text = $"{label} {completed}/{total}";
-            startupProgress.Value = (double)completed / total;
-        } else {
-            var elapsed = (startupPhaseElapsed + (startupPhaseClock?.ElapsedMilliseconds ?? 0)) / 1000;
-            var count = progress.Completed is long actual ? $" {actual}" : "";
-            startupText.Text = english ? $"{label}{count} · {elapsed}s" : $"{label}{count} · {elapsed} 秒";
-        }
+        startupProgress.IsIndeterminate = false;
+        var elapsed = (startupPhaseElapsed + (startupPhaseClock?.ElapsedMilliseconds ?? 0)) / 1000;
+        var (start, end) = progress.Phase switch {
+            "schema" => (0, 10), "check" => (85, 94), "verify" => (94, 99), _ => (10, 85),
+        };
+        var fraction = progress.Completed is long completed && progress.Total is long total && total > 0
+            ? Math.Clamp((double)completed / total, 0, 1)
+            : (double)elapsed / (elapsed + (progress.Phase == "copy" ? 45 : 5));
+        var percent = start + (int)((end - start) * fraction);
+        startupProgress.Value = (double)percent / 100;
+        var totalElapsed = (storageStartupElapsed + (storageStartupClock?.ElapsedMilliseconds ?? 0)) / 1000;
+        startupText.Text = english ? $"{label} ~{percent}% · {totalElapsed}s elapsed" : $"{label} 约{percent}% · 已用 {totalElapsed} 秒";
     }
 
     private void StopStorageStartupElapsedTimer()
@@ -751,6 +763,7 @@ internal sealed class DesktopWindow : Window
         startupElapsedTimer = null;
         displayedStorageProgress = null;
         startupPhaseClock = null;
+        storageStartupClock = null;
     }
 
     private void NotifyCodexReady()

@@ -61,7 +61,7 @@ export async function runInstalledService(data, resources, pipe, edition) {
         JSON.stringify({
           kind: command.kind,
           storageStartupOperationId: operationId,
-          relaunchDesktop: operationId === undefined && command.relaunchDesktop === true,
+          relaunchDesktop: command.relaunchDesktop === true,
         }) + '\n',
       );
     } catch {
@@ -71,7 +71,13 @@ export async function runInstalledService(data, resources, pipe, edition) {
   let until = Date.now() + 12000;
   let originalServiceId;
   let readyLabel = 'ready ';
-  let startupOperationId;
+  const inheritedStorageOperationId = process.env.HH_STORAGE_STARTUP_OPERATION_ID;
+  delete process.env.HH_STORAGE_STARTUP_OPERATION_ID;
+  let startupOperationId = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(
+    inheritedStorageOperationId ?? '',
+  )
+    ? inheritedStorageOperationId
+    : undefined;
   const hostStartedAt = Number(process.env.HH_DESKTOP_START_STARTED_AT);
   let startedAt =
     Number.isSafeInteger(hostStartedAt) && hostStartedAt > 0 && hostStartedAt <= Date.now()
@@ -98,6 +104,7 @@ export async function runInstalledService(data, resources, pipe, edition) {
         if (error.code !== 'EPIPE') throw error;
       });
       const closed = once(worker, 'close').then(([code]) => code ?? 1);
+      let recoverableOperationId = startupOperationId;
       let ready;
       try {
         ready = await Promise.race([
@@ -107,7 +114,15 @@ export async function runInstalledService(data, resources, pipe, edition) {
             worker,
             worker.pid,
             true,
-            (progress) => process.stdout.write('startup-migration ' + progress + '\n'),
+            (progress) => {
+              const { operationId, canRecoverSource } = JSON.parse(progress);
+              if (
+                typeof operationId === 'string' &&
+                /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(operationId)
+              )
+                recoverableOperationId = canRecoverSource === false ? undefined : operationId;
+              process.stdout.write('startup-migration ' + progress + '\n');
+            },
             startedAt,
           ),
           closed,
@@ -116,11 +131,11 @@ export async function runInstalledService(data, resources, pipe, edition) {
         if (!['runtime_not_ready', 'runtime_migration_startup_timeout'].includes(error?.message))
           throw error;
         await stopExpiredWorker(worker, closed);
-        if (!startupOperationId) throw error;
+        if (!recoverableOperationId) throw error;
         ready = 79;
       }
       if (typeof ready === 'number') {
-        if (ready === 79 && startupOperationId && !stopping) {
+        if (ready === 79 && recoverableOperationId && !stopping) {
           startupOperationId = undefined;
           process.stdout.write('startup-migration-reset\n');
           startedAt = Date.now();

@@ -309,6 +309,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     private var startupProgress: NSProgressIndicator?
     private var startupYieldedFocus = false
     private var storageStartupPanelShown = false
+    private var storageStartupStarted: ContinuousClock.Instant?
     init(resources: URL, directory: URL) { runtime = BundledRuntime(resources: resources, directory: directory); updates = DesktopUpdates(resources: resources, directory: directory); super.init() }
     func launch() {
         NSApplication.shared.delegate = self
@@ -444,6 +445,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     }
     private func updateStartupCodexProgress(_ progress: CodexCliProgress?) {
         guard let progress else {
+            storageStartupStarted = nil
             updateStartupStatus(DesktopLanguage.startupTitle)
             return
         }
@@ -504,13 +506,13 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         case .check: text = DesktopLanguage.text("正在检查存储…", "Checking storage…")
         case .verify: text = DesktopLanguage.text("正在核对存储数据…", "Verifying storage data…")
         }
-        if let completed = progress.completed, let total = progress.total, total > 0 {
-            updateStartupStatus("\(text) \(completed)/\(total)", progress: .fraction(min(1, Double(completed) / Double(total))))
-        } else {
-            let time = DesktopLanguage.text("\(elapsed) 秒", "\(elapsed)s")
-            let count = progress.completed.map { " \($0)" } ?? ""
-            updateStartupStatus("\(text)\(count) · \(time)", progress: .indeterminate)
-        }
+        let percent = progress.estimatedPercent(elapsed: elapsed)
+        let started = storageStartupStarted ?? (.now - .seconds(elapsed))
+        storageStartupStarted = started
+        let totalElapsed = started.duration(to: .now).components.seconds
+        let time = DesktopLanguage.text("已用 \(totalElapsed) 秒", "\(totalElapsed)s elapsed")
+        updateStartupStatus("\(text) \(DesktopLanguage.text("约", "~"))\(percent)% · \(time)",
+                            progress: .fraction(Double(percent) / 100))
     }
     private func configureStartupAnimation(_ icon: NSImageView) {
         let cachedFile = StartupPetAnimation.cacheURL(collector: runtime.directory.appendingPathComponent("collector"))
@@ -708,8 +710,8 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         } else { window.show() }
         previous?.close()
         updates.windowOpened()
-        runtime.onStorageDesktopRestart = { [weak self] in
-            Task { await self?.restartDesktop(forLanguage: false) }
+        runtime.onStorageDesktopRestart = { [weak self] operationId in
+            Task { await self?.restartDesktop(forLanguage: false, storageOperationId: operationId) }
         }
         runtime.onUnexpectedExit = { [weak self] in
             guard let self, !self.quitting else { return }
@@ -764,7 +766,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         setup?.notifyLanguageRestartFailed()
     }
 
-    func restartDesktop(forLanguage: Bool = true) async {
+    func restartDesktop(forLanguage: Bool = true, storageOperationId: String? = nil) async {
         guard !quitting else {
             if forLanguage { cancelDesktopRestart() }
             return
@@ -773,7 +775,9 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         do {
             try await prepareToQuit()
             if !forLanguage {
-                guard try DesktopRelaunch.prepare(arguments: ["--data-directory", runtime.directory.path]) else {
+                var arguments = ["--data-directory", runtime.directory.path]
+                if let storageOperationId { arguments += ["--storage-startup-operation", storageOperationId] }
+                guard try DesktopRelaunch.prepare(arguments: arguments) else {
                     throw BridgeError(code: "conflict")
                 }
             }

@@ -1,10 +1,13 @@
-import { isAbsolute, join } from 'node:path';
+import { dirname, isAbsolute, join } from 'node:path';
 import { identifyPrivateFile, prepareLocalDatabaseFile } from '@hh/fs';
 import {
   MissingStorageDataError,
   type StorageConnectionConfig,
+  type StorageLocalInspector,
   type StorageOpenContext,
 } from '@hh/storage/backend';
+import { storageMigrationIdentityMatches } from '@hh/storage/migration';
+import { inspectSqliteUsage } from '../local-inspection.js';
 
 export const legacySqliteFormat = {
   type: 'standard',
@@ -43,3 +46,16 @@ export async function identifyLegacySqlite(
     throw error;
   }
 }
+
+export const inspectLegacySqlite: StorageLocalInspector = async (config, context, includeUsage) => {
+  const identity = await identifyLegacySqlite(config, context);
+  if (
+    context.expectedIdentity &&
+    !storageMigrationIdentityMatches(context.expectedIdentity, identity)
+  )
+    throw new Error('storage_database_identity_changed');
+  const usage = includeUsage
+    ? await inspectSqliteUsage([identity.location], undefined, true).catch(() => undefined)
+    : undefined;
+  return { directory: dirname(identity.location), ...(usage && { usage }) };
+};

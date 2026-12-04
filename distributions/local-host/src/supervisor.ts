@@ -153,7 +153,7 @@ export async function superviseRuntime(options: {
           {
             type: 'hh.applyStoragePrimary',
             storageStartupOperationId: operationId,
-            relaunchDesktop: operationId === undefined && value.relaunchDesktop === true,
+            relaunchDesktop: value.relaunchDesktop === true,
           },
           () => {},
         );
@@ -184,6 +184,8 @@ export async function superviseRuntime(options: {
       const startedAt = launchStartedAt;
       const startupStarted = performance.now() - Math.max(0, Date.now() - startedAt);
       const operationId = storageStartupOperationId;
+      let activeStorageOperationId = operationId;
+      let canRecoverSource = true;
       const recoveryOperationId = recoveringStorageOperationId;
       let workerPid: number | undefined;
       let migration: RuntimeStartupMigrationProgress | undefined;
@@ -316,6 +318,9 @@ export async function superviseRuntime(options: {
         const state = {
           ...startupState,
           workerPid,
+          ...(activeStorageOperationId
+            ? { storageStartupOperationId: activeStorageOperationId }
+            : {}),
           ...(progress && migrationPhaseStartedAt !== undefined
             ? { migration: progress, migrationPhaseStartedAt }
             : {}),
@@ -350,6 +355,13 @@ export async function superviseRuntime(options: {
           isRuntimeStartupMigrationProgress(value.progress)
         ) {
           const progress = value.progress;
+          if (
+            isStorageStartupOperationId(progress.operationId) &&
+            (!activeStorageOperationId || activeStorageOperationId === progress.operationId)
+          ) {
+            activeStorageOperationId = progress.operationId;
+            canRecoverSource = progress.canRecoverSource !== false;
+          }
           if (value.type === 'hh.startupMigrationStarted' && !migration) {
             migration = progress;
             lastProgress = performance.now();
@@ -476,9 +488,14 @@ export async function superviseRuntime(options: {
       child = undefined;
       if (stopping) return forced || restarting ? 0 : (code ?? 1);
       if (timedOut) {
-        if (!settled || !operationId || process.platform === 'win32')
+        if (
+          !settled ||
+          !activeStorageOperationId ||
+          !canRecoverSource ||
+          process.platform === 'win32'
+        )
           return storageStartupTimeoutExitCode;
-        recoveringStorageOperationId = operationId;
+        recoveringStorageOperationId = activeStorageOperationId;
         storageStartupOperationId = undefined;
         launchStartedAt = Date.now();
         enforceNormalDeadline = true;

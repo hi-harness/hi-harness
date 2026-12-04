@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ChannelError } from '../../packages/contracts/dist/index.js';
+import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
 import { createChannelHost } from '../../packages/channel-host/dist/index.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 
@@ -19,6 +19,7 @@ test('default connections recover from temporary startup failure on a timer and 
   };
   const failures = new Map([
     ['recover', 'unavailable'],
+    ['status-conflict', 'unavailable'],
     ['restart', 'unavailable'],
     ['paused', 'unavailable'],
     ['expired', 'unavailable'],
@@ -28,9 +29,32 @@ test('default connections recover from temporary startup failure on a timer and 
   const connectionIds = [...failures.keys()];
   const attempts = new Map();
   let authorizations = 0;
+  let statusWriteFailed = false;
+  const withStatusConflict = {
+    ...storage,
+    transaction(request, operation) {
+      return storage.transaction(request, (tx) =>
+        operation({
+          ...tx,
+          put(collection, input) {
+            if (
+              !statusWriteFailed &&
+              collection === 'connections' &&
+              input.value.connectionId === 'status-conflict' &&
+              input.value.state === 'disconnected'
+            ) {
+              statusWriteFailed = true;
+              throw new ApplicationError('conflict', 'Connection status changed');
+            }
+            return tx.put(collection, input);
+          },
+        }),
+      );
+    },
+  };
   const makeHost = () =>
     createChannelHost({
-      storage,
+      storage: withStatusConflict,
       async ingest() {
         throw new Error('Unexpected event');
       },
@@ -85,11 +109,15 @@ test('default connections recover from temporary startup failure on a timer and 
 
   await host.restore(context);
   assert.equal((await connection('recover')).lastError, 'unavailable');
+  assert.equal(statusWriteFailed, true);
+  assert.equal((await connection('status-conflict')).state, 'connecting');
   await host.disconnect(context, 'paused');
   failures.delete('recover');
+  failures.delete('status-conflict');
   failures.set('expired', 'unauthorized');
   t.mock.timers.tick(15_000);
   await waitFor('recover', 'connected', 2);
+  await waitFor('status-conflict', 'connected', 2);
   await waitFor('expired', 'reauthorization_required', 2);
   await waitFor('restart', 'disconnected', 2);
   assert.equal(attempts.get('paused'), 1);

@@ -116,9 +116,10 @@ export interface ConnectionStore {
 function connectionReads(
   tx: StorageTransaction,
   context: RequestContext,
+  get: StorageTransaction['get'] = tx.get.bind(tx),
 ): ConnectionReadTransaction {
   return {
-    get: (id) => tx.get('connections', channelKey(context, id)),
+    get: (id) => get('connections', channelKey(context, id)),
     async list(query) {
       const page = await tx.list<ChannelBinding>('connections', query);
       return {
@@ -126,9 +127,9 @@ function connectionReads(
         items: page.items.filter(({ id, value }) => id === channelKey(context, value.connectionId)),
       };
     },
-    getCheckpoint: (id, group) => tx.get('channel_checkpoints', channelKey(context, id, group)),
-    getPoll: (id, group) => tx.get('channel_sync', channelKey(context, id, group)),
-    getBackground: (id) => tx.get('channel_sync_background', channelKey(context, id)),
+    getCheckpoint: (id, group) => get('channel_checkpoints', channelKey(context, id, group)),
+    getPoll: (id, group) => get('channel_sync', channelKey(context, id, group)),
+    getBackground: (id) => get('channel_sync_background', channelKey(context, id)),
   };
 }
 
@@ -150,7 +151,7 @@ export function createConnectionStore(
     write: (context, operation) =>
       storage.transaction(context, (tx) =>
         operation({
-          ...connectionReads(tx, context),
+          ...connectionReads(tx, context, tx.getForUpdate?.bind(tx) ?? tx.get.bind(tx)),
           async save(value, expectedRevision) {
             await tx.put('connections', {
               id: channelKey(context, value.connectionId),

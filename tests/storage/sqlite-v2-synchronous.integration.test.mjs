@@ -179,6 +179,7 @@ test('a delayed manual retirement stays in the write set and cleans up while Run
     state: 'scheduled',
     writing: true,
     retireAt: now + writeWindow,
+    cleanupAt: now + writeWindow + cleanupWindow,
   });
   await put(running.storage, 'during-retirement-window', true);
   assert.equal(
@@ -360,6 +361,7 @@ test('custom retirement and retention periods survive a Runtime restart', async 
     state: 'scheduled',
     writing: true,
     retireAt: now + 2 * hour,
+    cleanupAt: now + 7 * hour,
   });
   await assert.rejects(
     restarted.executeStorageCommand({ ...request, schedule: { delayHours: 2, retainHours: 6 } }),

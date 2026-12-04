@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { realpath, stat } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
 import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
@@ -110,7 +110,26 @@ test('mirror writes to v1 for 24 hours and clean it 72 hours after retirement', 
     state: 'scheduled',
     retireAt: schedule.retireAt,
     writing: true,
+    cleanupAt: schedule.retireAt + cleanupWindow,
   });
+  const { snapshot: details } = await upgraded.executeStorageCommand({
+    action: 'list',
+    includeLocalDetails: true,
+  });
+  const usage = instance(details).local.usage;
+  assert.equal(usage.databases, 1);
+  assert.ok(usage.tables > 0 && usage.bytes >= (await stat(original)).size);
+  const primaryUsage = details.instances.find(({ id }) => id === second).local.usage;
+  assert.ok(primaryUsage.databases > 1 && primaryUsage.tables > usage.tables);
+  assert.equal(
+    (await upgraded.executeStorageCommand({ action: 'localDirectory', instanceId: first }))
+      .directory,
+    await realpath(dirname(original)),
+  );
+  await assert.rejects(
+    upgraded.executeStorageCommand({ action: 'localDirectory', instanceId: 'missing' }),
+    { code: 'not_found' },
+  );
   assert.deepEqual(instance(await list(upgraded)).actions, []);
   await assert.rejects(
     upgraded.executeStorageCommand({

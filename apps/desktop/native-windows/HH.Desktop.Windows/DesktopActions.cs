@@ -194,14 +194,25 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                         command.ValueKind != JsonValueKind.Object) throw new JsonException();
                     var storageResult = await runtime.Request("/hh-host-storage/instances", identity, command, default);
                     await CheckIdentity(identity, Current);
+                    if (command.TryGetProperty("action", out var actionValue) && actionValue.GetString() == "localDirectory") {
+                        var directory = ReadString(storageResult, "directory");
+                        if (directory == null || !Path.IsPathFullyQualified(directory) || !Directory.Exists(directory)) {
+                            error = "open_failed";
+                            break;
+                        }
+                        try { Process.Start(new ProcessStartInfo(directory) { UseShellExecute = true })?.Dispose(); }
+                        catch (System.ComponentModel.Win32Exception) { error = "open_failed"; }
+                        break;
+                    }
                     if (storageResult.TryGetProperty("restartRequired", out var restart) &&
-                        restart.ValueKind == JsonValueKind.True)
-                        await runtime.ApplyStoragePrimary(
-                            storageResult.TryGetProperty("storageStartupOperationId", out var operation)
-                                ? operation.GetString() : null,
+                        restart.ValueKind == JsonValueKind.True) {
+                        var operationId = ReadString(storageResult, "storageStartupOperationId");
+                        var switchingPrimary =
                             command.TryGetProperty("action", out var storageAction) &&
                             storageAction.ValueKind == JsonValueKind.String &&
-                            storageAction.GetString() == "requestPrimary");
+                            storageAction.GetString() == "requestPrimary";
+                        await runtime.ApplyStoragePrimary(operationId, operationId != null || switchingPrimary);
+                    }
                     result = storageResult.GetRawText();
                 }
                 catch (OperationCanceledException) { error = "identity_changed"; }

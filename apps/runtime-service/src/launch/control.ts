@@ -1,4 +1,5 @@
 import type { HhConfigFile } from '../api.js';
+import type { StorageStartupMigrationProgress } from '@hh/storage/backend';
 
 /** Private parent/child messages. Credentials never travel on argv or the public Gateway. */
 export interface RuntimeLaunchInput {
@@ -23,11 +24,7 @@ export interface RuntimeReady {
   storageControlAvailable?: true;
 }
 
-export interface RuntimeStartupMigrationProgress {
-  phase: 'schema' | 'copy' | 'check' | 'verify';
-  completed?: number;
-  total?: number;
-}
+export type RuntimeStartupMigrationProgress = StorageStartupMigrationProgress;
 
 export interface RuntimeStartupState {
   nonce: string;
@@ -45,12 +42,15 @@ export function isRuntimeStartupMigrationProgress(
   input: unknown,
 ): input is RuntimeStartupMigrationProgress {
   if (!input || typeof input !== 'object' || !('phase' in input)) return false;
-  const { phase, completed, total } = input as RuntimeStartupMigrationProgress;
+  const { phase, completed, total, operationId, canRecoverSource } =
+    input as RuntimeStartupMigrationProgress;
   return (
     (phase === 'schema' || phase === 'copy' || phase === 'check' || phase === 'verify') &&
     (completed === undefined || (Number.isSafeInteger(completed) && completed >= 0)) &&
     (total === undefined || (Number.isSafeInteger(total) && total > 0)) &&
-    (completed === undefined || total === undefined || completed <= total)
+    (completed === undefined || total === undefined || completed <= total) &&
+    (operationId === undefined || isStorageStartupOperationId(operationId)) &&
+    (canRecoverSource === undefined || typeof canRecoverSource === 'boolean')
   );
 }
 

@@ -318,10 +318,7 @@ async function main(
             isStorageStartupOperationId(message.storageStartupOperationId)
               ? message.storageStartupOperationId
               : undefined;
-          const relaunchDesktop =
-            operationId === undefined &&
-            'relaunchDesktop' in message &&
-            message.relaunchDesktop === true;
+          const relaunchDesktop = 'relaunchDesktop' in message && message.relaunchDesktop === true;
           void restartWhenIdle(
             relaunchDesktop ? storageDesktopRestartExitCode : storageRestartExitCode,
             operationId,

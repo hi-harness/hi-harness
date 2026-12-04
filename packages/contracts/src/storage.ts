@@ -23,7 +23,8 @@ export const storageRetirementScheduleSchema = z.strictObject({
 export type StorageRetirementSchedule = z.infer<typeof storageRetirementScheduleSchema>;
 
 export const storageInstancesCommandSchema = z.union([
-  z.strictObject({ action: z.literal('list') }),
+  z.strictObject({ action: z.literal('list'), includeLocalDetails: z.boolean().optional() }),
+  z.strictObject({ action: z.literal('localDirectory'), instanceId: identifier }),
   z.strictObject({
     ...expected,
     action: z.literal('create'),
@@ -65,6 +66,12 @@ export type StorageInstanceAction = Extract<
 >['action'];
 export type StorageInstanceFormat = z.infer<typeof format>;
 
+export interface StorageInstanceUsage {
+  readonly databases: number;
+  readonly tables: number;
+  readonly bytes: number;
+}
+
 export interface StorageInstancesSnapshot {
   readonly configRevision: number;
   readonly primaryStorageId: string;
@@ -81,6 +88,7 @@ export interface StorageInstancesSnapshot {
     readonly state: 'ready' | 'failed' | 'pending' | 'retired';
     readonly progress?: 'migrating' | 'catching_up' | 'caught_up' | 'failed';
     readonly actions: readonly StorageInstanceAction[];
+    readonly local?: { readonly usage?: StorageInstanceUsage };
     readonly onlinePrimaryAvailable?: boolean;
     readonly creation?: {
       readonly operationId: string;
@@ -89,7 +97,12 @@ export interface StorageInstancesSnapshot {
       readonly error?: string;
     };
     readonly lifecycle?:
-      | { readonly state: 'scheduled'; readonly retireAt: number; readonly writing: boolean }
+      | {
+          readonly state: 'scheduled';
+          readonly retireAt: number;
+          readonly writing: boolean;
+          readonly cleanupAt?: number;
+        }
       | {
           readonly state: 'retained' | 'cleanup_pending' | 'cleanup_blocked';
           readonly cleanupAt: number;
@@ -106,6 +119,7 @@ export interface StorageInstancesSnapshot {
 
 export interface StorageInstancesResult {
   readonly snapshot: StorageInstancesSnapshot;
+  readonly directory?: string;
   readonly restartRequired?: true;
   readonly storageStartupOperationId?: string;
 }

@@ -349,9 +349,40 @@ test(
     );
     assert.equal((await lines.next()).value, 'storage-ready ' + first.slice(6));
     const beforeRelaunch = await readFile(join(directory, 'desktop-ready.json'), 'utf8');
-    child.stdin.write('{"kind":"apply_storage_primary","relaunchDesktop":true}\n');
+    child.stdin.write(
+      '{"kind":"apply_storage_primary","relaunchDesktop":true,"storageStartupOperationId":"create.instance"}\n',
+    );
     assert.deepEqual(await closed, [storageDesktopRestartExitCode, null]);
     assert.equal(await readFile(join(directory, 'desktop-ready.json'), 'utf8'), beforeRelaunch);
+
+    const replacement = spawn(
+      process.execPath,
+      ['--import', pathToFileURL(gate).href, entry, directory, resources, name, 'public'],
+      {
+        cwd: directory,
+        env: {
+          ...process.env,
+          HH_WINDOWS_PIPE_KEY: key,
+          HH_STORAGE_STARTUP_OPERATION_ID: 'create.instance',
+        },
+        stdio: ['pipe', 'pipe', 'inherit'],
+      },
+    );
+    const replacementClosed = once(replacement, 'close');
+    try {
+      const startup = createInterface({ input: replacement.stdout })[Symbol.asyncIterator]();
+      replacement.stdin.write(Buffer.from([1]));
+      assert.equal(
+        (await startup.next()).value,
+        'startup-migration {"phase":"copy","completed":1,"total":2}',
+      );
+      assert.equal((await startup.next()).value, first);
+      replacement.stdin.end();
+      assert.deepEqual(await replacementClosed, [0, null]);
+    } finally {
+      if (replacement.exitCode === null && replacement.signalCode === null) replacement.kill();
+      await replacementClosed;
+    }
   },
 );
 

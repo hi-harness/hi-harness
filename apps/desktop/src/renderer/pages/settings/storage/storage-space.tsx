@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { SettingsFormDialog } from '../settings-form-dialog.js';
 import { StorageInstancesPanel } from './storage-instances.js';
+import { storageSize } from './storage-size.js';
 import './storage-space.css';
 
 const categories = [
@@ -44,13 +45,6 @@ type Snapshot = {
 };
 type CleanupResult = { removed: number; skipped: number; failed: number };
 
-function size(bytes: number) {
-  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + ' GiB';
-  if (bytes >= 1024 ** 2) return Math.round(bytes / 1024 ** 2) + ' MiB';
-  if (bytes >= 1024) return Math.round(bytes / 1024) + ' KiB';
-  return bytes + ' B';
-}
-
 async function request<T>(
   method: 'storageSpace' | 'cleanStorageSpace',
   payload?: { kind: CleanupKind; id: string },
@@ -74,10 +68,13 @@ export function useStorageSpace(active: boolean) {
   const [previewValid, setPreviewValid] = useState(false);
   const [refreshRevision, setRefreshRevision] = useState(0);
   const running = useRef(false);
+  const noticeGeneration = useRef(0);
+  const dismissNotice = useCallback(() => setNotice(''), []);
 
   const update = useCallback(async (cleanup?: { kind: CleanupKind; id: string }) => {
     if (running.current) return;
     running.current = true;
+    const generation = noticeGeneration.current;
     setBusy(cleanup?.kind ?? 'refresh');
     setError('');
     setNotice('');
@@ -86,7 +83,7 @@ export function useStorageSpace(active: boolean) {
       if (cleanup) {
         try {
           const result = await request<CleanupResult>('cleanStorageSpace', cleanup);
-          if (result.removed)
+          if (result.removed && generation === noticeGeneration.current)
             setNotice(t('settings.storageSpace.removedFiles', { removed: result.removed }));
           if (result.skipped || result.failed)
             setError(t('settings.storageSpace.someFilesCouldNotBe'));
@@ -112,6 +109,12 @@ export function useStorageSpace(active: boolean) {
     if (active && !snapshot) void update();
   }, [active, snapshot, update]);
 
+  useEffect(() => {
+    if (active) return;
+    noticeGeneration.current++;
+    dismissNotice();
+  }, [active, dismissNotice]);
+
   return {
     refresh: () => {
       setRefreshRevision((revision) => revision + 1);
@@ -125,6 +128,7 @@ export function useStorageSpace(active: boolean) {
     busy,
     error,
     notice,
+    dismissNotice,
     previewValid,
   };
 }
@@ -164,14 +168,14 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
                   slices.length ? { background: `conic-gradient(${slices.join(',')})` } : undefined
                 }
               >
-                <strong>{size(total)}</strong>
+                <strong>{storageSize(total)}</strong>
               </div>
               <ul className="storage-legend">
                 {rows.map(({ key, label, bytes }) => (
                   <li key={key}>
                     <i style={{ background: `var(--storage-${key})` }} aria-hidden="true" />
                     <span>{label}</span>
-                    <span>{size(bytes)}</span>
+                    <span>{storageSize(bytes)}</span>
                     <small>{total ? Math.round((bytes / total) * 100) : 0}%</small>
                   </li>
                 ))}
@@ -194,7 +198,9 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
                       <strong>{cleanups[kind].label}</strong>
                       <p>{cleanups[kind].detail}</p>
                     </div>
-                    <span className="storage-cleanup-size">{size(snapshot.cleanable[kind])}</span>
+                    <span className="storage-cleanup-size">
+                      {storageSize(snapshot.cleanable[kind])}
+                    </span>
                     <button
                       type="button"
                       className="storage-cleanup-action"
@@ -217,7 +223,9 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
             </section>
           </>
         )}
-        {storage.notice && <FeedbackToast>{storage.notice}</FeedbackToast>}
+        {storage.notice && (
+          <FeedbackToast onDismiss={storage.dismissNotice}>{storage.notice}</FeedbackToast>
+        )}
         {storage.error && <FeedbackToast tone="danger">{storage.error}</FeedbackToast>}
         <StorageInstancesPanel refreshRevision={storage.refreshRevision} />
       </div>
@@ -233,7 +241,7 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
         >
           <p>
             {t('settings.storageSpace.cleanupSize', {
-              size: size(snapshot.cleanable[confirm.kind]),
+              size: storageSize(snapshot.cleanable[confirm.kind]),
             })}
           </p>
           <p className="run-muted">{cleanups[confirm.kind].detail}</p>

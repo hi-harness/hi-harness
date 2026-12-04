@@ -19,10 +19,12 @@ import {
 } from '../../../host/desktop-bridge.js';
 import { t } from '../../../i18n/locale.js';
 import type { MessageKey } from '../../../i18n/locale-messages.js';
+import { IconButton } from '../../../ui/components.js';
 import { FeedbackToast } from '../../../ui/result-toast.js';
 import { LoadingLabel } from '../../../ui/loading.js';
 import { UiSelect } from '../../../ui/ui-select.js';
 import { SettingsFormDialog } from '../settings-form-dialog.js';
+import { storageSize } from './storage-size.js';
 import {
   storageConfig,
   storageFields,
@@ -30,16 +32,21 @@ import {
   type StorageField,
 } from './storage-schema.js';
 
-async function requestStorage(command: StorageInstancesCommand, identity: string) {
+async function postStorage(command: StorageInstancesCommand, identity: string): Promise<unknown> {
   const input = { method: 'storageInstances', identity, command };
   if (installedWindows()) {
     const result = await windowsRequest('storageInstances', JSON.stringify(input));
-    if (result === null) throw new Error('invalid_response');
-    return JSON.parse(result) as StorageInstancesResult;
+    return result === null ? null : JSON.parse(result);
   }
   const bridge = desktopBridge();
   if (!bridge) throw new Error('storage_not_managed');
-  return (await bridge.postMessage(input)) as StorageInstancesResult;
+  return bridge.postMessage(input);
+}
+
+async function requestStorage(command: StorageInstancesCommand, identity: string) {
+  const result = await postStorage(command, identity);
+  if (!result) throw new Error('invalid_response');
+  return result as StorageInstancesResult;
 }
 
 function subscribeIdentity(update: () => void) {
@@ -106,7 +113,7 @@ const retirementFields = [
 
 type Intent = { operationId: string; expectedRevision: number } & (
   | { action: 'create' }
-  | { action: Exclude<StorageInstanceAction, 'dismissCleaned'>; targetId: string }
+  | { action: StorageInstanceAction; targetId: string }
 );
 type ReadState = 'loading' | 'ready' | 'notManaged' | 'failed';
 
@@ -136,15 +143,37 @@ const instanceActions = {
     title: 'settings.storageInstances.retryCreate',
     confirmation: 'settings.storageInstances.confirmRetryCreate',
   },
+  dismissCleaned: {
+    label: 'settings.storageInstances.deleteRecord',
+    title: 'settings.storageInstances.deleteRecord',
+    confirmation: 'settings.storageInstances.confirmDeleteRecord',
+  },
 } as const;
 
-const actionOrder = ['retryCreate', 'migrate', 'requestPrimary', 'retire', 'cleanup'] as const;
+const actionOrder = [
+  'retryCreate',
+  'migrate',
+  'requestPrimary',
+  'retire',
+  'cleanup',
+  'dismissCleaned',
+] as const;
 
 function newestSnapshot(
   current: StorageInstancesSnapshot | undefined,
   update: StorageInstancesSnapshot,
+  includesDetails = false,
 ) {
-  return current && current.configRevision > update.configRevision ? current : update;
+  if (current && current.configRevision > update.configRevision) return current;
+  if (!current || includesDetails) return update;
+  const details = new Map(current.instances.map(({ id, local }) => [id, local]));
+  return {
+    ...update,
+    instances: update.instances.map((instance) => {
+      const local = details.get(instance.id);
+      return local && instance.lifecycle?.state !== 'cleaned' ? { ...instance, local } : instance;
+    }),
+  };
 }
 
 export function StorageInstancesPanel({ refreshRevision }: { refreshRevision: number }) {
@@ -157,6 +186,10 @@ export function StorageInstancesPanel({ refreshRevision }: { refreshRevision: nu
       refreshRevision={refreshRevision}
     />
   );
+}
+
+function storageInstanceName(id: string) {
+  return id.replace(/-(\d+)-(\d{3})$/, '-v$1-$2');
 }
 
 function StorageInstancesForSession({
@@ -178,12 +211,12 @@ function StorageInstancesForSession({
   const submitting = useRef(false);
   const lastRequest = useRef(0);
   const read = useCallback(
-    async (quiet = false) => {
+    async (quiet = false, includeLocalDetails = true) => {
       const sequence = ++lastRequest.current;
       try {
-        const result = await requestStorage({ action: 'list' }, identity);
+        const result = await requestStorage({ action: 'list', includeLocalDetails }, identity);
         if (sequence !== lastRequest.current || identity !== desktopIdentity()) return;
-        setSnapshot((current) => newestSnapshot(current, result.snapshot));
+        setSnapshot((current) => newestSnapshot(current, result.snapshot, includeLocalDetails));
         setReadState('ready');
       } catch (error) {
         if (quiet || sequence !== lastRequest.current || identity !== desktopIdentity()) return;
@@ -232,7 +265,7 @@ function StorageInstancesForSession({
     };
     let cancelled = false;
     async function poll() {
-      await read(true);
+      await read(true, !trackProgress);
       if (!cancelled) timer = window.setTimeout(poll, pollingDelay());
     }
     let timer = window.setTimeout(poll, pollingDelay());
@@ -364,6 +397,7 @@ function StorageInstancesForSession({
       setSnapshot((current) => newestSnapshot(current, result.snapshot));
       setReadState('ready');
       setIntent(undefined);
+      if (!result.restartRequired) void read(true);
     } catch (error) {
       if (identity !== desktopIdentity()) return;
       if (error instanceof Error && error.message === 'conflict') {
@@ -379,6 +413,16 @@ function StorageInstancesForSession({
     } finally {
       submitting.current = false;
       setBusy(false);
+    }
+  }
+
+  async function openDirectory(instanceId: string) {
+    setFailure(undefined);
+    try {
+      await postStorage({ action: 'localDirectory', instanceId }, identity);
+    } catch {
+      if (identity === desktopIdentity())
+        setFailure(t('settings.storageInstances.openFolderFailed'));
     }
   }
 
@@ -425,10 +469,13 @@ function StorageInstancesForSession({
             : storageStates[instance.progress ?? instance.state];
           const phaseLabel = creation?.phase && creationPhaseLabels.get(creation.phase);
           const errorCode = creation?.error;
+          const lifecycle = instance.lifecycle;
+          const usage = instance.local?.usage;
+          const folderAvailable = Boolean(instance.local && lifecycle?.state !== 'cleaned');
           return (
             <div className="storage-instance-row" key={instance.id}>
               <div className="storage-instance-summary">
-                <strong>{instance.id}</strong>
+                <strong>{storageInstanceName(instance.id)}</strong>
                 <p className="storage-instance-format">
                   <span>
                     {instance.format} v{instance.formatVersion}
@@ -437,7 +484,25 @@ function StorageInstancesForSession({
                     <Chip.Label>{t(label)}</Chip.Label>
                   </Chip>
                 </p>
-                {instance.lifecycle && <p>{storageLifecycleLabel(instance.lifecycle)}</p>}
+                {usage ? (
+                  <p>
+                    {t('settings.storageInstances.usage', {
+                      databases: usage.databases,
+                      tables: usage.tables,
+                      size: storageSize(usage.bytes),
+                    })}
+                  </p>
+                ) : (
+                  <p>{t('settings.storageInstances.usageUnavailable')}</p>
+                )}
+                {lifecycle && <p>{storageLifecycleLabel(lifecycle)}</p>}
+                {lifecycle?.state === 'scheduled' && lifecycle.cleanupAt !== undefined && (
+                  <p>
+                    {t('settings.storageInstances.estimatedFileCleanup', {
+                      date: new Date(lifecycle.cleanupAt).toLocaleString(),
+                    })}
+                  </p>
+                )}
                 {phaseLabel && <p>{t(phaseLabel)}</p>}
                 {creation?.state === 'failed' && (
                   <p>
@@ -477,30 +542,24 @@ function StorageInstancesForSession({
                     </button>
                   );
                 })}
-              {instance.actions.includes('dismissCleaned') && (
-                <button
-                  className="storage-cleanup-action"
-                  type="button"
-                  disabled={Boolean(actionsDisabled || initializationPending)}
-                  onClick={() =>
-                    void sendCommand({
-                      action: 'dismissCleaned',
-                      targetId: instance.id,
-                      expectedRevision: snapshot.configRevision,
-                      operationId: crypto.randomUUID(),
-                    })
-                  }
-                >
-                  {t('settings.storageInstances.deleteRecord')}
-                </button>
-              )}
+              <IconButton
+                icon="folder"
+                label={t('settings.storageInstances.openFolder', {
+                  instance: storageInstanceName(instance.id),
+                })}
+                title={
+                  folderAvailable ? undefined : t('settings.storageInstances.folderUnavailable')
+                }
+                disabled={!folderAvailable}
+                onClick={() => void openDirectory(instance.id)}
+              />
             </div>
           );
         })}
         {snapshot?.publication?.state === 'pending' && (
           <p role="status">
             {t('settings.storageInstances.waitingForRestart', {
-              instance: snapshot.publication.targetId,
+              instance: storageInstanceName(snapshot.publication.targetId),
             })}
           </p>
         )}
@@ -598,7 +657,7 @@ function StorageInstancesForSession({
                   switchOnline
                     ? 'settings.storageInstances.confirmOnlineSwitch'
                     : 'settings.storageInstances.confirmSwitch',
-                  { instance: intent.targetId },
+                  { instance: storageInstanceName(intent.targetId) },
                 )}
               </p>
               <Checkbox isSelected={switchOnline} isDisabled={busy} onChange={setSwitchOnline}>
@@ -618,7 +677,7 @@ function StorageInstancesForSession({
                   retireImmediately
                     ? 'settings.storageInstances.confirmImmediateCleanup'
                     : instanceActions.retire.confirmation,
-                  { instance: intent.targetId },
+                  { instance: storageInstanceName(intent.targetId) },
                 )}
               </p>
               <fieldset disabled={busy || retireImmediately} className="storage-instance-form">
@@ -650,7 +709,11 @@ function StorageInstancesForSession({
               </Checkbox>
             </>
           ) : (
-            <p>{t(instanceActions[intent.action].confirmation, { instance: intent.targetId })}</p>
+            <p>
+              {t(instanceActions[intent.action].confirmation, {
+                instance: storageInstanceName(intent.targetId),
+              })}
+            </p>
           )}
           {failure && <FeedbackToast tone="danger">{failure}</FeedbackToast>}
         </SettingsFormDialog>

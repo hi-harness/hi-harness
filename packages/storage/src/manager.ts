@@ -117,6 +117,16 @@ export class StorageRegistry<Service extends StorageService = StorageService> {
     return this.#formats.get(storageFormatKey(key));
   }
 
+  findLocalInspector(key: StorageFormatKey) {
+    const registration = this.getFormat(key);
+    if (registration?.inspectLocal) return registration.inspectLocal;
+    const sourceKey = storageFormatKey(key);
+    for (const { fileUpgrade } of this.#formats.values()) {
+      if (fileUpgrade?.inspectLocal && storageFormatKey(fileUpgrade.source) === sourceKey)
+        return fileUpgrade.inspectLocal;
+    }
+  }
+
   listFormats(): ReadonlyArray<StorageFormatDescription> {
     return [...this.#formats.values()].map(
       ({ type, format, formatVersion, formatComment, configSchema }) => ({
@@ -966,9 +976,18 @@ export class StorageManager<Service extends StorageService = StorageService> {
       if (this.#stopping) throw new Error('storage_closed');
       let restartRequired: true | undefined;
       let storageStartupOperationId: string | undefined;
+      let directory: string | undefined;
       switch (command.action) {
         case 'list':
           break;
+        case 'localDirectory': {
+          const layout = await this.layout.read();
+          directory =
+            layout && (await this.#inspectLocal(layout, command.instanceId, false))?.directory;
+          if (!directory)
+            throw new ApplicationError('not_found', 'Storage directory is unavailable');
+          break;
+        }
         case 'create':
           if (this.supportsStorageStartup && command.format.type === 'standard') {
             if (await this.#queueCreation(command)) storageStartupOperationId = command.operationId;
@@ -1022,7 +1041,10 @@ export class StorageManager<Service extends StorageService = StorageService> {
           break;
       }
       return {
-        snapshot: await this.#controlSnapshot(),
+        snapshot: await this.#controlSnapshot(
+          command.action === 'list' && command.includeLocalDetails === true,
+        ),
+        ...(directory && { directory }),
         ...(restartRequired || storageStartupOperationId ? { restartRequired: true as const } : {}),
         ...(storageStartupOperationId ? { storageStartupOperationId } : {}),
       };
@@ -1434,7 +1456,38 @@ export class StorageManager<Service extends StorageService = StorageService> {
     };
   }
 
-  async #controlSnapshot(): Promise<StorageInstancesSnapshot> {
+  async #inspectLocal(layout: StorageLayout, id: string, includeUsage: boolean) {
+    const active = layout.activeStorages.find((instance) => instance.id === id);
+    const retired = layout.retiredStorages?.find((instance) => instance.id === id);
+    const instance = active ?? retired;
+    if (
+      !instance ||
+      layout.cleanupOperations?.some(({ targetId, state }) => targetId === id && state === 'done')
+    )
+      return;
+    const config = active?.config ?? retired?.cleanupProof?.config;
+    const expectedIdentity = active
+      ? expectedStorageIdentity(layout, id)
+      : retired?.cleanupProof?.identity;
+    const inspector = this.registry.findLocalInspector(instance);
+    if (!config || !inspector) return;
+    const openBackend = active ? this.#backends.get(id) : undefined;
+    const result = await inspector(
+      config,
+      {
+        ...this.factoryContext,
+        instanceId: id,
+        mode: 'reopen',
+        ...(expectedIdentity && { expectedIdentity }),
+      },
+      includeUsage && !openBackend?.inspectUsage,
+    ).catch(() => undefined);
+    if (!result || !includeUsage || !openBackend?.inspectUsage) return result;
+    const usage = await openBackend.inspectUsage().catch(() => undefined);
+    return { ...result, ...(usage && { usage }) };
+  }
+
+  async #controlSnapshot(includeLocalDetails = false): Promise<StorageInstancesSnapshot> {
     const layout = await this.layout.read();
     if (!layout || layout.primaryStorageId !== this.#snapshot.primaryStorageId)
       throw new Error('storage_primary_route_changed');
@@ -1449,7 +1502,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
         entry.state === 'done' && entry.dismissal ? [entry.targetId] : [],
       ),
     );
-    return {
+    const snapshot: StorageInstancesSnapshot = {
       configRevision: layout.configRevision,
       primaryStorageId: layout.primaryStorageId,
       formats: this.registry
@@ -1538,6 +1591,10 @@ export class StorageManager<Service extends StorageService = StorageService> {
                   lifecycle: {
                     state: 'scheduled',
                     retireAt: retirement.retireAt,
+                    cleanupAt:
+                      retirement.retireAt +
+                      (retirement.schedule ?? defaultStorageRetirementSchedule).retainHours *
+                        storageLifecycleHourMs,
                     writing: !!synchronous || !!enrolled,
                   },
                 }),
@@ -1581,6 +1638,20 @@ export class StorageManager<Service extends StorageService = StorageService> {
         )),
       ],
       ...(lastStoragePublication(layout) ? { publication: lastStoragePublication(layout)! } : {}),
+    };
+    if (!includeLocalDetails) return snapshot;
+    return {
+      ...snapshot,
+      instances: await Promise.all(
+        snapshot.instances.map(async (instance) => {
+          if (instance.lifecycle?.state === 'cleaned')
+            return { ...instance, local: { usage: { databases: 0, tables: 0, bytes: 0 } } };
+          const result = await this.#inspectLocal(layout, instance.id, true);
+          return result
+            ? { ...instance, local: { ...(result.usage && { usage: result.usage }) } }
+            : instance;
+        }),
+      ),
     };
   }
 
