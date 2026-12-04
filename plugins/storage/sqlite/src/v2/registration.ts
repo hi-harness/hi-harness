@@ -33,7 +33,9 @@ import {
   isSqliteV2MigrationSource,
   registerSqliteV2MigrationSource,
 } from './logical-copy.js';
+import { identifyLegacySqlite, legacySqliteFormat } from './legacy-file.js';
 import { copySqliteV1LogicalToV2 } from './logical-migration.js';
+import { copySqliteV1FileToV2 } from './physical-import.js';
 import { createSqliteV2Storage } from './storage.js';
 import { SqliteV2SynchronousStorage } from './synchronous.js';
 
@@ -220,6 +222,16 @@ export const sqliteV2StorageFormat: StorageFormatRegistration = {
   configSchema,
   managedConfigSchema: configSchema,
   cleanup: sqliteV2Cleanup,
+  fileUpgrade: {
+    source: legacySqliteFormat,
+    identify: identifyLegacySqlite,
+    copy(config, context, source, options) {
+      configSchema.parse(config);
+      return provisionSqliteV2Copy(context, async (layout) => {
+        await copySqliteV1FileToV2(layout, source, options);
+      });
+    },
+  },
   canCopyManagedFrom(source, method) {
     return (
       isLegacyLogicalCopy(source, method) ||

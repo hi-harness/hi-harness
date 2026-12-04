@@ -2,7 +2,8 @@ import { createHash, type Hash } from 'node:crypto';
 import type { SQLInputValue, StatementSync } from 'node:sqlite';
 import { setImmediate as yieldToRuntime } from 'node:timers/promises';
 import { assertDataScope, type DataScope } from '@hh/contracts';
-import { recordDomain } from './collection-route.js';
+import type { LegacyCollectionRouting } from '@hh/storage/migration';
+import { legacyRecordDomain, validateLegacyRecordRouting } from './legacy-record-routing.js';
 import { SqliteV2EventRetention } from './event-retention.js';
 import {
   columnSql,
@@ -69,6 +70,7 @@ const sourceTables = [
 export interface SqliteV2MigrationOptions {
   readonly frozenAt?: number;
   readonly onProgress?: (progress: { readonly completed: number }) => void;
+  readonly legacyRouting?: LegacyCollectionRouting;
 }
 
 export interface SqliteV2MigrationDatasetAudit {
@@ -268,6 +270,7 @@ class SplitImport {
     private readonly source: SqliteV1MigrationReader,
     private readonly frozenAt: number,
     progress: SqliteV2MigrationOptions['onProgress'],
+    private readonly legacyRouting?: LegacyCollectionRouting,
   ) {
     this.#writes = new MigrationWrites(progress);
   }
@@ -343,9 +346,9 @@ class SplitImport {
       const id = migrationText(lookup(fields, row, 'id'));
       if (!tenant || !account || !collection || !id)
         throw new Error('storage_v2_migration_invalid_record_identity');
-      const domain = recordDomain(agent, collection, id);
-      const scope =
-        domain === 'shared' ? null : { tenantId: tenant, accountId: account, agentId: agent };
+      const sourceScope = { tenantId: tenant, accountId: account, agentId: agent };
+      const domain = legacyRecordDomain({ scope: sourceScope, collection, id }, this.legacyRouting);
+      const scope = domain === 'shared' ? null : sourceScope;
       const partition = scope ? await this.#agent(scope) : undefined;
       const file = domain === 'shared' ? this.target.shared : partition!.files[domain];
       const transfer = this.#dataset(file, scope, 'records', fields, selection);
@@ -492,6 +495,7 @@ export async function importSqliteV1Data(
   const frozenAt = options.frozenAt ?? Date.now();
   if (!Number.isSafeInteger(frozenAt) || frozenAt < 0)
     throw new Error('storage_v2_migration_invalid_frozen_time');
+  validateLegacyRecordRouting(options.legacyRouting);
   const tables = sourceTablePlan(source);
   if (
     target.listAgents().length ||
@@ -502,6 +506,12 @@ export async function importSqliteV1Data(
     )
   )
     throw new Error('storage_v2_migration_target_not_empty');
-  const datasets = await new SplitImport(target, source, frozenAt, options.onProgress).run(tables);
+  const datasets = await new SplitImport(
+    target,
+    source,
+    frozenAt,
+    options.onProgress,
+    options.legacyRouting,
+  ).run(tables);
   return { sourceSchema: source.schemaVersion, frozenAt, datasets };
 }

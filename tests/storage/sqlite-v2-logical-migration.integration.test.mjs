@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { realpath } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { eventIdFromRequestId } from '@hh/contracts/event-id';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createSqliteMigration } from '../../plugins/storage/sqlite/dist/sqlite/migration.js';
 import { openSqliteV2Layout } from '../../plugins/storage/sqlite/dist/v2/layout.js';
 import { copySqliteV1LogicalToV2 } from '../../plugins/storage/sqlite/dist/v2/logical-migration.js';
+import { sqliteV2StorageFormat } from '../../plugins/storage/sqlite/dist/v2/registration.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const format = { type: 'standard', format: 'sqlite', formatVersion: 1 };
@@ -222,6 +223,123 @@ test('unknown legacy data stops migration before reporting a publishable result'
     copySqliteV1LogicalToV2(v2, source, { frozenAt }),
     /storage_v2_unmapped_collection/,
   );
+});
+
+test('legacy file discovery keeps the original implicit database separate from a versioned instance', async () => {
+  const dataRoot = await realpath(await testDirectory('sqlite-v2-legacy-paths-'));
+  const originalId = 'standard-sqlite-1-001';
+  const managedId = 'standard-sqlite-v1-001';
+  const originalPath = join(dataRoot, 'db', 'pa.sqlite');
+  const managedPath = join(dataRoot, 'db', 'instances', managedId, 'pa.sqlite');
+  const { fileUpgrade } = sqliteV2StorageFormat;
+  const identify = (instanceId, config = {}) =>
+    fileUpgrade.identify(config, { dataRoot, instanceId, mode: 'reopen' });
+
+  const original = await openSqliteStorage(originalPath);
+  await original.close();
+  const originalIdentity = await identify(originalId);
+  assert.equal(originalIdentity.location, originalPath);
+  await assert.rejects(identify(managedId), /Storage backend data is missing/);
+
+  const managed = await openSqliteStorage(managedPath);
+  await managed.close();
+  const managedIdentity = await identify(managedId);
+  assert.equal(managedIdentity.location, managedPath);
+  assert.notEqual(managedIdentity.fileKey, originalIdentity.fileKey);
+  assert.deepEqual(await identify(managedId, { databasePath: originalPath }), originalIdentity);
+});
+
+test('physical upgrade uses the source format routes and leaves an unpublishable attempt when they are missing', async () => {
+  const dataRoot = await realpath(await testDirectory('sqlite-v2-physical-'));
+  const databasePath = join(dataRoot, 'legacy.sqlite');
+  const v1 = await openSqliteStorage(databasePath);
+  const collection = 'fixture-unmapped';
+  const storedValue = '{"text":"example"}';
+  try {
+    await v1.runSqlite((db) =>
+      db
+        .prepare('INSERT INTO records VALUES (?,?,?,?,?,?,?)')
+        .run(scope.tenantId, scope.accountId, scope.agentId, collection, 'record', 17, storedValue),
+    );
+  } finally {
+    await v1.close();
+  }
+
+  const { fileUpgrade } = sqliteV2StorageFormat;
+  const source = await fileUpgrade.identify(
+    { databasePath },
+    { dataRoot, instanceId: 'standard-sqlite-1-001', mode: 'reopen' },
+  );
+  const original = await readFile(databasePath);
+  const context = (serial) => ({
+    dataRoot,
+    instanceId: 'standard-sqlite-2-' + serial,
+    managedOperationId: 'fixture-' + serial,
+    mode: 'provision-managed',
+    exclusive: true,
+  });
+  await assert.rejects(
+    fileUpgrade.copy({}, context('001'), source, {
+      legacyRouting: { legacyCollectionDomains: {} },
+    }),
+    /storage_v2_unmapped_collection/,
+  );
+  await assert.rejects(sqliteV2StorageFormat.identify({}, { ...context('001'), mode: 'reopen' }));
+  await assert.rejects(
+    fileUpgrade.copy({}, context('002'), source, {
+      legacyRouting: { legacyCollectionDomains: { [collection]: 'unsupported' } },
+    }),
+    /storage_v2_invalid_legacy_route/,
+  );
+  await assert.rejects(sqliteV2StorageFormat.identify({}, { ...context('002'), mode: 'reopen' }));
+
+  const target = await fileUpgrade.copy({}, context('003'), source, {
+    legacyRouting: { legacyCollectionDomains: { [collection]: 'conversations' } },
+  });
+  try {
+    assert.deepEqual(await readFile(databasePath), original);
+    const fingerprint = await target.migration.inspect();
+    const mirror = await sqliteV2StorageFormat.provisionManagedCopy(
+      {},
+      context('004'),
+      target.migration,
+      { method: 'logical' },
+    );
+    let location;
+    try {
+      assert.deepEqual(await mirror.migration.inspect(), fingerprint);
+      ({ location } = await mirror.migration.identify());
+    } finally {
+      await mirror.close();
+    }
+    const layout = await openSqliteV2Layout(dirname(location), 'reopen', 'fixture-004');
+    try {
+      const { conversations } = layout.getAgent(scope).files;
+      const rows = conversations.database
+        .prepare(
+          'SELECT tenant, account, agent, collection, id, revision, value FROM conversation_records',
+        )
+        .all();
+      assert.deepEqual(
+        rows.map((row) => ({ ...row })),
+        [
+          {
+            tenant: scope.tenantId,
+            account: scope.accountId,
+            agent: scope.agentId,
+            collection,
+            id: 'record',
+            revision: 17,
+            value: storedValue,
+          },
+        ],
+      );
+    } finally {
+      await layout.close();
+    }
+  } finally {
+    await target.close();
+  }
 });
 
 test('schema 34 without the guest-space dataset imports into the v2 schema', async (t) => {

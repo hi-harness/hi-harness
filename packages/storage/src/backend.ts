@@ -1,6 +1,7 @@
 import type { DataScope, JsonValue } from '@hh/contracts';
 import type { StorageService } from './api.js';
 import type {
+  LegacyCollectionRouting,
   StorageDirectMigrationOptions,
   StorageMigrationBackend,
   StorageMigrationIdentity,
@@ -48,6 +49,22 @@ export interface StorageOpenContext {
 
 export interface StorageManagedProvisionContext extends StorageOpenContext {
   readonly managedOperationId: string;
+}
+
+export interface StorageFileUpgrade<Service extends StorageService = StorageService> {
+  readonly source: StorageFormatKey & { readonly formatComment: string };
+  /** Identify a legacy file without loading its backend or opening it for writes. */
+  identify(
+    config: StorageConnectionConfig,
+    context: StorageOpenContext,
+  ): Promise<StorageMigrationIdentity>;
+  /** Read an exclusively fenced source into an unpublished, operation-owned target. */
+  copy(
+    config: StorageConnectionConfig,
+    context: StorageManagedProvisionContext,
+    source: StorageMigrationIdentity & { readonly fileKey: string },
+    options?: StorageDirectMigrationOptions,
+  ): Promise<StorageBackend<Service>>;
 }
 
 export interface StorageCleanupFile {
@@ -139,13 +156,16 @@ export interface StorageBackend<Service extends StorageService = StorageService>
 }
 
 export interface StorageFormatRegistration<Service extends StorageService = StorageService>
-  extends StorageFormatKey {
+  extends StorageFormatKey,
+    LegacyCollectionRouting {
   readonly formatComment: string;
   readonly configSchema: StorageConfigSchema;
   /** Optional private-instance provisioning schema exposed to the installed host. */
   readonly managedConfigSchema?: StorageConfigSchema;
   /** Optional physical cleanup for a closed, retired application-managed instance. */
   readonly cleanup?: StorageFileCleanup;
+  /** Physical migration from a known legacy format to this target. */
+  readonly fileUpgrade?: StorageFileUpgrade<Service>;
   /** Identify existing backend data without opening it for writes or running schema work. */
   identify?(
     config: StorageConnectionConfig,
@@ -193,6 +213,7 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
   if (!registration || typeof registration !== 'object')
     throw new Error('Invalid storage registration');
   const key = storageFormatKey(registration);
+  const fileUpgrade = registration.fileUpgrade;
   if (
     typeof registration.formatComment !== 'string' ||
     !registration.formatComment.trim() ||
@@ -210,6 +231,13 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
       typeof registration.managedCopyReplacesSource !== 'function') ||
     (registration.provisionManagedCopy !== undefined &&
       typeof registration.provisionManagedCopy !== 'function') ||
+    (fileUpgrade !== undefined &&
+      (fileUpgrade?.source?.type !== 'standard' ||
+        typeof fileUpgrade.source.formatComment !== 'string' ||
+        !fileUpgrade.source.formatComment.trim() ||
+        storageFormatKey(fileUpgrade.source) === key ||
+        typeof fileUpgrade.identify !== 'function' ||
+        typeof fileUpgrade.copy !== 'function')) ||
     (registration.cleanup !== undefined &&
       (typeof registration.cleanup?.inspect !== 'function' ||
         typeof registration.cleanup?.remove !== 'function' ||

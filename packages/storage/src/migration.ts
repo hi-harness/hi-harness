@@ -1,3 +1,4 @@
+import type { DataScope } from '@hh/contracts';
 import type { StorageFormatKey } from './backend.js';
 import type { StorageReplicationPoint } from './replication.js';
 
@@ -13,9 +14,23 @@ export interface StorageMigrationProgress {
   readonly total?: number;
 }
 
+export interface LegacyStorageRecordAddress {
+  /** An empty agent ID denotes an account-level record. */
+  readonly scope: DataScope;
+  readonly collection: string;
+  readonly id: string;
+}
+
+/** Dataset placement supplied by the source format for older records without a domain. */
+export interface LegacyCollectionRouting {
+  readonly legacyCollectionDomains?: Readonly<Record<string, string>>;
+  resolveLegacyCollectionDomain?(address: LegacyStorageRecordAddress): string | undefined;
+}
+
 export interface StorageDirectMigrationOptions {
   readonly method?: StorageMigrationMethod;
   readonly onProgress?: (progress: StorageMigrationProgress) => void;
+  readonly legacyRouting?: LegacyCollectionRouting;
 }
 
 export interface StorageMigrationDataset {
