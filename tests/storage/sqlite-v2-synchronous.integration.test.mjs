@@ -545,6 +545,43 @@ test('scoped synchronous prepares preserve FTS, binary values and rollback with 
   await broken.writes.configure({ role: 'peer' });
   await primary.writes.configure({ role: 'primary', targets: [peer.writes, broken.writes] });
   const { files } = await primary.ensureAgent(scope);
+  const peerCore = other.getAgent(scope).files.core;
+  const insertOutputScope = (file) =>
+    file.database
+      .prepare('INSERT INTO output_index_scopes VALUES (?,?,?)')
+      .run(scope.tenantId, scope.accountId, scope.agentId);
+  insertOutputScope(peerCore);
+  await primary.execution.write(files.core, async () => insertOutputScope(files.core));
+  for (const layout of [source, other, unavailable]) {
+    const core = layout.getAgent(scope).files.core.database;
+    assert.equal(core.prepare('SELECT count(*) AS count FROM output_index_scopes').get().count, 1);
+  }
+
+  const insertRecord = (file, value) =>
+    file.database
+      .prepare(
+        'INSERT INTO pa_core_records (tenant,account,agent,collection,id,revision,value) VALUES (?,?,?,?,?,?,?)',
+      )
+      .run(scope.tenantId, scope.accountId, scope.agentId, 'extension', 'different', 1, value);
+  insertRecord(peerCore, JSON.stringify('existing'));
+  await assert.rejects(
+    primary.execution.write(files.core, async () =>
+      insertRecord(files.core, JSON.stringify('incoming')),
+    ),
+    /storage_synchronous_prepare_failed/,
+  );
+  for (const [layout, expected] of [
+    [source, undefined],
+    [other, 'existing'],
+    [unavailable, undefined],
+  ]) {
+    const core = layout.getAgent(scope).files.core.database;
+    const row = core
+      .prepare("SELECT json_extract(value, '$') AS value FROM pa_core_records WHERE id='different'")
+      .get();
+    assert.equal(row?.value, expected);
+  }
+
   const sourceMemory = files.memory;
   const peerMemory = other.getAgent(scope).files.memory;
   let release;

@@ -83,6 +83,20 @@ test('the registered legacy backend permits an automatic file upgrade from the p
     assert.equal(layout.storageCreations[0].state, 'completed');
     assert.equal((await value(manager.storage, 'conversation-control')).value, 'before');
     assert.equal(layout.scheduledRetirements[0].targetId, legacyId);
+    await manager.storage.transaction(context, (tx) =>
+      tx.put('memory-idea-suggestions', {
+        id: 'record',
+        expectedRevision: null,
+        value: { suggestions: [] },
+      }),
+    );
+    assert.deepEqual((await value(manager.storage, 'memory-idea-suggestions')).value, {
+      suggestions: [],
+    });
+    assert.deepEqual(
+      (await value(manager.getBackend(legacyId).storage, 'memory-idea-suggestions')).value,
+      { suggestions: [] },
+    );
   } finally {
     await manager.close();
   }

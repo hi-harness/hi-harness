@@ -328,11 +328,33 @@ function insertImage(db: DatabaseSync, table: Table, image: Image): void {
   ).run(...image.map(binding));
 }
 
-function applyChange(db: DatabaseSync, table: Table, change: Change): void {
+function applyChange(
+  db: DatabaseSync,
+  table: Table,
+  change: Change,
+  allowIdenticalInsert = false,
+): void {
   const { before, after } = change;
   if (!before) {
     if (!after) throw new Error('storage_replication_invalid_row');
-    insertImage(db, table, after);
+    try {
+      insertImage(db, table, after);
+    } catch (error) {
+      if (
+        !allowIdenticalInsert ||
+        !(error instanceof Error) ||
+        !('errcode' in error && (error.errcode === 1555 || error.errcode === 2067))
+      )
+        throw error;
+      // A retained split peer may already have a row that the new primary lazily creates.
+      const existing = findImage(
+        db,
+        table,
+        table.keys.map((index) => table.fields[index]!),
+        table.keys.map((index) => after[index]!),
+      );
+      if (JSON.stringify(existing) !== JSON.stringify(after)) throw error;
+    }
     return;
   }
   assertImage(table, before);
@@ -389,13 +411,18 @@ function applyIndex(db: DatabaseSync, table: Table, rowid: Cell, after: Image | 
   }
 }
 
-function applyPayload(db: DatabaseSync, schema: Inventory, payload: Payload): void {
+function applyPayload(
+  db: DatabaseSync,
+  schema: Inventory,
+  payload: Payload,
+  allowIdenticalInsert = false,
+): void {
   if (schema.schema !== payload.schema) throw new Error('storage_replication_schema_mismatch');
   withoutBusinessTriggers(db, () => {
     for (const row of payload.rows) {
       const table = schema.tables.get(row.dataset);
       if (!table) throw new Error('storage_replication_invalid_dataset');
-      applyChange(db, table, row);
+      applyChange(db, table, row, allowIdenticalInsert);
     }
     for (const index of payload.fts) {
       const table = schema.fts.get(index.dataset);
@@ -1080,7 +1107,7 @@ export class SqliteReplication {
       const source = (mutation as SqliteSynchronousMutation).sqliteSource;
       if (mapped && source?.kind === mapped.from)
         mirrorMappedRows(this.db, schema, source, payload, mapped.targetRecordTable);
-      else applyPayload(this.db, schema, payload);
+      else applyPayload(this.db, schema, payload, source?.kind === 'split');
       return {
         rollback,
         commit: () => {

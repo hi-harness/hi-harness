@@ -77,6 +77,7 @@ const collections: Readonly<Record<SqliteV2Domain, readonly string[]>> = {
     'memory-documents',
     'memory-embeddings',
     'memory-generation-config',
+    'memory-idea-suggestions',
     'memory-processing',
     'memory-recall-pending',
     'memory-recall-projection',
