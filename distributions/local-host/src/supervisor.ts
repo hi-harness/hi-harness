@@ -153,7 +153,7 @@ export async function superviseRuntime(options: {
           {
             type: 'hh.applyStoragePrimary',
             storageStartupOperationId: operationId,
-            relaunchDesktop: operationId === undefined && value.relaunchDesktop === true,
+            relaunchDesktop: value.relaunchDesktop === true,
           },
           () => {},
         );
