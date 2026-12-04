@@ -144,7 +144,8 @@ export function completesStorageCleanup(current: StorageLayout, next: StorageLay
 export function storageCleanupTargetAvailable(layout: StorageLayout, id: string): boolean {
   const retired = layout.retiredStorages?.find((instance) => instance.id === id);
   return (
-    (retired?.cleanupNotBefore === undefined || Date.now() >= retired.cleanupNotBefore) &&
+    retired?.cleanupProof !== undefined &&
+    (retired.cleanupNotBefore === undefined || Date.now() >= retired.cleanupNotBefore) &&
     !layout.pendingPublication &&
     layout.primaryStorageId !== id &&
     !layout.activeStorages.some((instance) => instance.id === id) &&

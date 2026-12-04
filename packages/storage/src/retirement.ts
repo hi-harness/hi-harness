@@ -4,7 +4,7 @@ import {
   type StorageRetirementSchedule,
 } from '@hh/contracts';
 import {
-  storageFormatKey,
+  storageInstanceSerial,
   type StorageCleanupFile,
   type StorageConnectionConfig,
 } from './backend.js';
@@ -140,9 +140,7 @@ export function readRetiredStorage(value: unknown): RetiredStorageRecord {
   )
     throw new Error('Invalid retired storage instance');
   const { type, format, formatVersion } = value;
-  const prefix = storageFormatKey({ type, format, formatVersion }) + '-';
-  const suffix = value.id.slice(prefix.length);
-  if (!value.id.startsWith(prefix) || !/^\d{3}$/.test(suffix) || suffix === '000')
+  if (!storageInstanceSerial({ type, format, formatVersion }, value.id))
     throw new Error('Retired storage instance ID does not match its format');
   return {
     id: value.id,
