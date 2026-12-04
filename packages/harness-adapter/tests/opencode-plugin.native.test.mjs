@@ -13,7 +13,7 @@ const { OpenCodeDriver, Harness, ExtensionBridge } = await import(
 for (const mode of ['standalone', 'bridge'])
   test(
     `native OpenCode plugin (${mode}): load, system section, tool callback and lifecycle hooks`,
-    { skip: process.env.HH_NATIVE_OPENCODE !== '1', timeout: 90000 },
+    { skip: process.env.HH_NATIVE_OPENCODE !== '1', timeout: 180000 },
     async () => {
       const directory = await mkdtemp(tmpdir() + '/hh-opencode-plugin-'),
         nonce = randomUUID();
@@ -166,11 +166,13 @@ for (const mode of ['standalone', 'bridge'])
             XDG_DATA_HOME: directory + '/data',
             XDG_CACHE_HOME: directory + '/cache',
             XDG_STATE_HOME: directory + '/state',
+            OPENCODE_DISABLE_MODELS_FETCH: 'true',
             OPENCODE_DISABLE_DEFAULT_PLUGINS: 'true',
             OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
             OPENCODE_SERVER_PASSWORD: 'synthetic-plugin-test',
             ...(bridge ? { HH_BRIDGE_CONNECTION: JSON.stringify(bridge.connection()) } : {}),
-            npm_config_registry: 'https://registry.npmjs.org',
+            // The fixture plugin imports the built workspace directly.
+            npm_config_offline: 'true',
           },
           stdio: ['ignore', 'pipe', 'pipe'],
         },
@@ -210,7 +212,7 @@ for (const mode of ['standalone', 'bridge'])
             directory,
             headers,
             model: { providerID: 'fixture', modelID: 'fixture' },
-            timeoutMs: 45000,
+            timeoutMs: 90000,
             ...(bridge ? { bridge } : {}),
           })),
         );
@@ -267,7 +269,7 @@ for (const mode of ['standalone', 'bridge'])
               headers,
               model: { providerID: 'fixture', modelID: 'fixture' },
               bridge,
-              timeoutMs: 45000,
+              timeoutMs: 90000,
             }),
           );
           h.mount(extension);

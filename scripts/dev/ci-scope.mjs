@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const drivers = ['codex', 'pi', 'openclaw', 'opencode'];
@@ -7,9 +8,16 @@ export function checksFor(paths) {
   const checks = { core: false, macos: false, windows: false, docs: false, website: false };
   const selected = new Set();
   for (const path of paths) {
+    const matches = (...patterns) => patterns.some((pattern) => posix.matchesGlob(path, pattern));
     if (
-      /^(docs\/|\.agentdocs\/|\.github\/(?:ISSUE_TEMPLATE\/|pull_request_template\.md)|(?:.*\/)?README(?:\.[^/]*)?\.md$|[^/]+\.md$|LICENSE$)/.test(
-        path,
+      matches(
+        'docs/**',
+        '.agentdocs/**',
+        '*.md',
+        '**/README{,.*}.md',
+        'LICENSE',
+        '.github/ISSUE_TEMPLATE/**',
+        '.github/pull_request_template.md',
       )
     ) {
       checks.docs = true;
@@ -17,47 +25,81 @@ export function checksFor(paths) {
     }
     if (path.startsWith('website/')) {
       checks.website = true;
-      // The desktop locale parity test reads the published demo.
+      // The desktop locale parity test also reads the published demo.
       if (path === 'website/demo.json') checks.core = true;
       continue;
     }
     checks.core = true;
     if (
-      /^(package\.json$|pnpm-|tsconfig[^/]*\.json$|\.npmrc$|\.nvmrc$|\.prettier|\.github\/(?:workflows|actions)\/|scripts\/dev\/(?:ci-scope|workspaces|distribution)\.|distribution\.json$|distributions\/public\/(?:distribution|package)\.json$)/.test(
-        path,
+      matches(
+        'package.json',
+        'pnpm-*',
+        'tsconfig*.json',
+        '.npmrc',
+        '.nvmrc',
+        '.prettier*',
+        '.github/{workflows,actions}/**',
+        'scripts/dev/{ci-scope,workspaces,distribution}.mjs',
+        'distribution.json',
+        'distributions/public/{distribution,package}.json',
       )
     ) {
       return { core: true, macos: true, windows: true, docs: true, website: true, drivers };
     }
-    const driver = path.match(/^packages\/harness-driver-(codex|pi|openclaw|opencode)\//)?.[1];
-    if (driver) selected.add(driver);
+
+    for (const driver of drivers) {
+      if (path.startsWith('packages/harness-driver-' + driver + '/')) selected.add(driver);
+    }
     if (
-      /^(packages\/(?:harness-adapter|contracts|plugin-sdk)\/|scripts\/build\/harness-adapter\.mjs$|scripts\/dev\/test-harness\.sh$|distributions\/public\/harness\.build\.json$|apps\/runtime-service\/src\/install\/(?:environment|harness-tools)\.ts$)/.test(
-        path,
+      matches(
+        'packages/{harness-adapter,contracts,plugin-sdk}/**',
+        'scripts/build/harness-adapter.mjs',
+        'scripts/dev/test-harness.sh',
+        'distributions/public/harness.build.json',
+        'apps/runtime-service/src/install/{environment,harness-tools}.ts',
       )
     ) {
-      for (const name of drivers) selected.add(name);
+      for (const driver of drivers) selected.add(driver);
     }
-    if (/^(tests\/harness\/codex-|apps\/runtime-service\/src\/install\/codex\.ts$)/.test(path))
+    if (matches('tests/harness/codex-*', 'apps/runtime-service/src/install/codex.ts'))
       selected.add('codex');
     if (path === 'tests/fixtures/pi-cli.mjs') selected.add('pi');
 
-    const sharedDesktop =
-      /^(apps\/desktop\/(?!native(?:-windows)?\/|dev\/windows-)|plugins\/pets\/|packages\/(?:design-tokens|client-sdk|contracts|plugin-sdk|fs)\/|distributions\/public\/plugin-packages\.json$|scripts\/build\/(?:desktop|desktop-assets|copy-assets)\.mjs$|distributions\/public\/config\/desktop-|scripts\/dev\/desktop-options\.mjs$)/.test(
-        path,
-      );
+    const sharedDesktop = matches(
+      'apps/desktop/*',
+      'apps/desktop/{src,public,branding,tests}/**',
+      'apps/desktop/dev/!(windows*)',
+      'plugins/pets/**',
+      'packages/{design-tokens,client-sdk,contracts,plugin-sdk,fs,prompts,observability,model-usage}/**',
+      'scripts/build/{desktop,desktop-assets,copy-assets}.mjs',
+      'scripts/dev/desktop-options.mjs',
+      'distributions/public/{plugin-packages.json,config/desktop-*}',
+    );
     if (
       sharedDesktop ||
-      /\.swift$/.test(path) ||
-      /^(apps\/desktop\/native\/|plugins\/channels\/macos-|scripts\/(?:build|dev)\/(?:macos-|desktop-native|keychain-helper)|tests\/desktop\/(?:native-|plugin-webkit|companion-shutdown))/.test(
-        path,
+      matches(
+        '**/*.swift',
+        'apps/desktop/native/**',
+        'plugins/channels/macos-*/**',
+        'scripts/{build,dev}/macos-*',
+        'scripts/{build,dev}/{desktop-native,keychain-helper}.mjs',
+        'tests/desktop/{native-*,plugin-webkit*,companion-shutdown*}',
       )
     )
       checks.macos = true;
     if (
       sharedDesktop ||
-      /^(apps\/desktop\/(?:native-windows\/|dev\/windows-)|plugins\/channels\/windows-|scripts\/build\/windows-|distributions\/public\/windows\/|config\/desktop-embedding-windows\.json$|tests\/desktop\/windows-)/.test(
-        path,
+      matches(
+        'apps/desktop/native-windows/**',
+        'apps/desktop/dev/windows*',
+        'plugins/channels/windows-*/**',
+        'scripts/build/windows-*',
+        'distributions/public/windows/**',
+        'config/desktop-embedding-*.json',
+        'scripts/build/{runtime,runtime-assets,plugin-catalog,audit-distribution,harness-adapter,memory-model,memory-tokenizer}.mjs',
+        'apps/runtime-service/scripts/build-plugins.mjs',
+        'distributions/public/{tsconfig.json,harness.build.json}',
+        'tests/desktop/{windows-*,native-attachments.platform.test.mjs}',
       )
     )
       checks.windows = true;

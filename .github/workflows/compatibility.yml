@@ -30,4 +30,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           node-version: '24'
-      - run: bash scripts/dev/test-harness.sh "${{ matrix.driver }}" "${{ inputs.drivers && 'fixed' || 'latest' }}"
+      - name: Run native compatibility test
+        env:
+          DRIVER: ${{ matrix.driver }}
+          MODE: ${{ inputs.drivers && 'fixed' || 'latest' }}
+        run: bash scripts/dev/test-harness.sh "$DRIVER" "$MODE"

@@ -57,5 +57,3 @@ for (const locale of ['en', 'zh']) {
     }),
   );
 }
-
-// Verify CI routing on GitHub.
