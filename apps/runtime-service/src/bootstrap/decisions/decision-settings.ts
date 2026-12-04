@@ -54,7 +54,7 @@ export function createDecisionModelSettings(options: {
   const defaults = configured?.enabled ? resolveDecisionPreset(configured, providers) : configured;
   const read = async (context: RequestContext) => {
     const row = await options.storage.transaction(context, (tx) =>
-      tx.get<Saved>(collection, context.principalId),
+      tx.get<Saved>(collection, context.principalId, 'core'),
     );
     if (!row) return row;
     // Legacy account settings omitted the preset model; the deployment identifies it.
@@ -223,9 +223,10 @@ export function createDecisionModelSettings(options: {
     const row = await tx.get<Omit<EventProcessingSettings, 'revision'>>(
       processingCollection,
       context.principalId,
+      'core',
     );
     if (row) return { ...row.value, revision: row.revision };
-    const model = await tx.get<Saved>(collection, context.principalId);
+    const model = await tx.get<Saved>(collection, context.principalId, 'core');
     return {
       mode: model
         ? model.value.enabled
@@ -281,14 +282,18 @@ export function createDecisionModelSettings(options: {
         );
       }
       await options.storage.transaction(context, async (tx) => {
-        const current = await tx.get<Saved>(collection, context.principalId);
+        const current = await tx.get<Saved>(collection, context.principalId, 'core');
         if (mode === 'dedicated' && current?.revision !== model?.revision)
           throw new ApplicationError('conflict', 'Decision settings changed');
-        await tx.put(processingCollection, {
-          id: context.principalId,
-          expectedRevision,
-          value: { mode, intervalMinutes },
-        });
+        await tx.put(
+          processingCollection,
+          {
+            id: context.principalId,
+            expectedRevision,
+            value: { mode, intervalMinutes },
+          },
+          'core',
+        );
       });
       return api.get(context);
     },
@@ -364,23 +369,31 @@ export function createDecisionModelSettings(options: {
 
       try {
         await options.storage.transaction(context, async (tx) => {
-          const current = await tx.get<Saved>(collection, context.principalId);
+          const current = await tx.get<Saved>(collection, context.principalId, 'core');
           if ((current?.revision ?? null) !== value.expectedRevision)
             throw new ApplicationError('conflict', 'Decision settings changed');
           const prefs = await processing(tx, context);
-          await tx.put(processingCollection, {
-            id: context.principalId,
-            expectedRevision: prefs.revision,
-            value: {
-              mode: value.enabled ? 'dedicated' : 'collect',
-              intervalMinutes: prefs.intervalMinutes,
+          await tx.put(
+            processingCollection,
+            {
+              id: context.principalId,
+              expectedRevision: prefs.revision,
+              value: {
+                mode: value.enabled ? 'dedicated' : 'collect',
+                intervalMinutes: prefs.intervalMinutes,
+              },
             },
-          });
-          return tx.put(collection, {
-            id: context.principalId,
-            expectedRevision: value.expectedRevision,
-            value: next,
-          });
+            'core',
+          );
+          return tx.put(
+            collection,
+            {
+              id: context.principalId,
+              expectedRevision: value.expectedRevision,
+              value: next,
+            },
+            'core',
+          );
         });
       } catch (error) {
         if (next.secretRef && next.secretRef !== previous?.value.secretRef)

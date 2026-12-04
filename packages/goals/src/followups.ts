@@ -61,7 +61,7 @@ export async function ownedGoalFollowup<Source>(
   id: string,
 ) {
   const row = await storage.transaction(context, (tx) =>
-    tx.get<DraftRecord<Source>>(collection, id),
+    tx.get<DraftRecord<Source>>(collection, id, 'core'),
   );
   if (!row || row.value.owner !== context.principalId)
     throw new ApplicationError('not_found', 'Follow-up not found');
@@ -88,7 +88,7 @@ export function createGoalFollowups<Source>(
   }
   async function get(context: RequestContext, id: string) {
     return deps.storage.transaction(context, async (tx) => {
-      const row = await tx.get<DraftRecord<Source>>(collection, id);
+      const row = await tx.get<DraftRecord<Source>>(collection, id, 'core');
       if (!row || !owned(row.value, context.principalId))
         throw new ApplicationError('not_found', 'Follow-up not found');
       return view(row);
@@ -115,30 +115,34 @@ export function createGoalFollowups<Source>(
       for (const item of selected) {
         const draftId = idFor(context.principalId, item.sourceKey);
         const row = await deps.storage.transaction(context, async (tx) => {
-          const old = await tx.get<DraftRecord<Source>>(collection, draftId);
+          const old = await tx.get<DraftRecord<Source>>(collection, draftId, 'core');
           if (old) {
             if (!owned(old.value, context.principalId))
               throw new ApplicationError('conflict', 'Source binding changed');
             return old;
           }
-          return tx.put<DraftRecord<Source>>(collection, {
-            id: draftId,
-            expectedRevision: null,
-            value: {
-              draftId,
-              locale,
-              owner: context.principalId,
-              pluginId: deps.pluginId,
-              ideaId: deps.ideaId,
-              conversationId: main.conversationId,
-              title: item.title,
-              state: 'preparing',
-              source: item.source,
-              sourceKey: item.sourceKey,
-              startMessage: item.message,
-              ...(item.constraints && { constraints: item.constraints }),
+          return tx.put<DraftRecord<Source>>(
+            collection,
+            {
+              id: draftId,
+              expectedRevision: null,
+              value: {
+                draftId,
+                locale,
+                owner: context.principalId,
+                pluginId: deps.pluginId,
+                ideaId: deps.ideaId,
+                conversationId: main.conversationId,
+                title: item.title,
+                state: 'preparing',
+                source: item.source,
+                sourceKey: item.sourceKey,
+                startMessage: item.message,
+                ...(item.constraints && { constraints: item.constraints }),
+              },
             },
-          });
+            'core',
+          );
         });
         const draft = view(row);
         if (draft.state === 'preparing' || draft.state === 'ready') {
@@ -167,7 +171,7 @@ export function createGoalFollowups<Source>(
           ? ('ready' as const)
           : ('preparing' as const);
       return deps.storage.transaction(context, async (tx) => {
-        const row = await tx.get<DraftRecord<Source>>(collection, draftId);
+        const row = await tx.get<DraftRecord<Source>>(collection, draftId, 'core');
         if (
           !row ||
           !owned(row.value, context.principalId) ||
@@ -179,17 +183,21 @@ export function createGoalFollowups<Source>(
         if (row.revision !== expectedRevision || !['preparing', 'ready'].includes(row.value.state))
           throw new ApplicationError('conflict', 'Follow-up changed');
         return view(
-          await tx.put(collection, {
-            id: draftId,
-            expectedRevision,
-            value: {
-              ...row.value,
-              state,
-              plan,
-              preparedRunId: origin.runId,
-              preparedAfterSeq,
+          await tx.put(
+            collection,
+            {
+              id: draftId,
+              expectedRevision,
+              value: {
+                ...row.value,
+                state,
+                plan,
+                preparedRunId: origin.runId,
+                preparedAfterSeq,
+              },
             },
-          }),
+            'core',
+          ),
         );
       });
     },
@@ -199,7 +207,7 @@ export function createGoalFollowups<Source>(
       origin: ToolOrigin,
     ) {
       const row = await deps.storage.transaction(context, (tx) =>
-        tx.get<DraftRecord<Source>>(collection, input.draftId),
+        tx.get<DraftRecord<Source>>(collection, input.draftId, 'core'),
       );
       if (
         !row ||
@@ -250,7 +258,7 @@ export function createGoalFollowups<Source>(
     },
     async confirm(context: RequestContext, id: string, expectedRevision: number) {
       const confirmation = await deps.storage.transaction(context, async (tx) => {
-        const row = await tx.get<DraftRecord<Source>>(collection, id);
+        const row = await tx.get<DraftRecord<Source>>(collection, id, 'core');
         if (!row || !owned(row.value, context.principalId))
           throw new ApplicationError('not_found', 'Follow-up not found');
         if (row.value.state === 'confirmed' || row.value.state === 'confirming') {
@@ -264,16 +272,20 @@ export function createGoalFollowups<Source>(
         const tracking = row.value.plan?.tracking;
         if (!tracking?.sources.length || tracking.blockers.length)
           throw new ApplicationError('conflict', copy.missingSources);
-        const saved = await tx.put<DraftRecord<Source>>(collection, {
-          id,
-          expectedRevision,
-          value: {
-            ...row.value,
-            state: 'confirming',
-            confirmationRevision: expectedRevision,
-            ...(deps.onGoalCreated ? { registerDefaults: true } : {}),
+        const saved = await tx.put<DraftRecord<Source>>(
+          collection,
+          {
+            id,
+            expectedRevision,
+            value: {
+              ...row.value,
+              state: 'confirming',
+              confirmationRevision: expectedRevision,
+              ...(deps.onGoalCreated ? { registerDefaults: true } : {}),
+            },
           },
-        });
+          'core',
+        );
         return { draft: view(saved), registerDefaults: saved.value.registerDefaults };
       });
       const { draft, registerDefaults } = confirmation;
@@ -307,14 +319,18 @@ export function createGoalFollowups<Source>(
       }
       await deps.activate(context, goal, draft);
       const confirmed = await deps.storage.transaction(context, async (tx) => {
-        const row = (await tx.get<DraftRecord<Source>>(collection, id))!;
+        const row = (await tx.get<DraftRecord<Source>>(collection, id, 'core'))!;
         if (row.value.state === 'confirmed') return view(row);
         return view(
-          await tx.put(collection, {
-            id,
-            expectedRevision: row.revision,
-            value: { ...row.value, state: 'confirmed' as const, goalId: goal.goalId },
-          }),
+          await tx.put(
+            collection,
+            {
+              id,
+              expectedRevision: row.revision,
+              value: { ...row.value, state: 'confirmed' as const, goalId: goal.goalId },
+            },
+            'core',
+          ),
         );
       });
       return registrationFailed

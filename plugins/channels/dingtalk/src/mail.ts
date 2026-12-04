@@ -143,7 +143,7 @@ export async function sendMail(
   const fingerprint = createHash('sha256')
     .update(JSON.stringify([from, to, cc, subject, text]))
     .digest('hex');
-  const saved = await host.loadCheckpoint(connectionId, key);
+  const saved = await host.loadCheckpoint(connectionId, key, 'core');
   const receipt = z.object({
     internetMessageId: z.string().min(1).optional(),
     messageId: z.string().min(1).optional(),
@@ -154,7 +154,7 @@ export async function sendMail(
     if (previous.fingerprint !== fingerprint) throw new ChannelError('invalid_input');
     ids = previous;
   } else {
-    await host.saveCheckpoint(connectionId, { fingerprint }, key, signal);
+    await host.saveCheckpoint(connectionId, { fingerprint }, key, signal, 'core');
     try {
       const result = await run(
         [
@@ -182,6 +182,7 @@ export async function sendMail(
           },
           key,
           signal,
+          'core',
         );
     } catch {
       // 发送命令可能已提交邮件，保留意图并禁止重复投递。

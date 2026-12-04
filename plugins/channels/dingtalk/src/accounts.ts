@@ -56,16 +56,16 @@ export function multiAccountAdapter(
           kind,
         );
       },
-      async loadCheckpoint(id, group) {
-        const saved = await host.loadCheckpoint(id, key(group));
+      async loadCheckpoint(id, group, domain) {
+        const saved = await host.loadCheckpoint(id, key(group), domain);
         if (saved !== null || key(group) === group || (group !== 'messages' && group !== 'mail'))
           return saved;
         // 旧版本只有一个采集游标，仅原账号可以继承它。
-        const old = await host.loadCheckpoint(id, group);
+        const old = await host.loadCheckpoint(id, group, domain);
         return object(old) && old.profile === account.profile ? old : null;
       },
-      saveCheckpoint: (id, value, group, lifetime) =>
-        host.saveCheckpoint(id, value, key(group), lifetime),
+      saveCheckpoint: (id, value, group, lifetime, domain) =>
+        host.saveCheckpoint(id, value, key(group), lifetime, domain),
       publish(event) {
         const detail = { ...event.client.detail };
         const conversation = detail.source_conversation;
@@ -183,7 +183,7 @@ export function multiAccountAdapter(
     const value = sendInput(args);
     const key = 'send_route_' + digest(value.idempotencyKey);
     const fingerprint = digest(JSON.stringify([value.targetType, value.target, value.text]));
-    const saved = await host.loadCheckpoint(connection.connectionId, key);
+    const saved = await host.loadCheckpoint(connection.connectionId, key, 'core');
     if (saved !== null) {
       const route = z
         .object({ profile: z.string(), flag: z.string(), fingerprint: z.string() })
@@ -256,6 +256,7 @@ export function multiAccountAdapter(
       { profile: first.entry.account.profile, flag: first.flag, fingerprint },
       key,
       signal,
+      'core',
     );
     return isolated(first.entry.account, first.entry.adapter.sendResolved(value, first.flag));
   }

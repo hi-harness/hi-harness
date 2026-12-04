@@ -51,7 +51,13 @@ async function seed(dataRoot, collection) {
 }
 
 function value(storage, collection) {
-  return storage.transaction(context, (tx) => tx.get(collection, 'record'));
+  return storage.transaction(context, (tx) =>
+    tx.get(
+      collection,
+      'record',
+      collection === 'memory-idea-suggestions' ? 'memory' : 'conversations',
+    ),
+  );
 }
 
 test('a clean profile provisions checked v2 storage and keeps its ID across restarts', async () => {
@@ -84,11 +90,15 @@ test('the registered legacy backend permits an automatic file upgrade from the p
     assert.equal((await value(manager.storage, 'conversation-control')).value, 'before');
     assert.equal(layout.scheduledRetirements[0].targetId, legacyId);
     await manager.storage.transaction(context, (tx) =>
-      tx.put('memory-idea-suggestions', {
-        id: 'record',
-        expectedRevision: null,
-        value: { suggestions: [] },
-      }),
+      tx.put(
+        'memory-idea-suggestions',
+        {
+          id: 'record',
+          expectedRevision: null,
+          value: { suggestions: [] },
+        },
+        'memory',
+      ),
     );
     assert.deepEqual((await value(manager.storage, 'memory-idea-suggestions')).value, {
       suggestions: [],

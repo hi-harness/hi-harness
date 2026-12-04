@@ -214,7 +214,7 @@ export function sqliteRecordOperations(
       db.prepare('INSERT INTO output_index_scopes VALUES(?,?,?)').run(...scope);
     }
   }
-  const transaction: StorageTransaction = {
+  const transaction = {
     ...eventQueueQueries(db, scope, check, table),
     async outputReservations(principal, since, except) {
       check();
@@ -515,7 +515,7 @@ export function sqliteRecordOperations(
         value: { destination: input.destination, payload: input.payload },
       });
     },
-  };
+  } satisfies StorageTransaction;
   return {
     transaction,
     close() {

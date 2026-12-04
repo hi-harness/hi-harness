@@ -353,7 +353,9 @@ export function createOutputService(deps: OutputDependencies): OutputService {
   }
   async function indexed(t: StorageTransaction, ctx: RequestContext, q: OutputIndexQuery) {
     const ids = await t.outputIds(ctx.principalId, q);
-    return ids.length ? (await t.getMany<Record>(collection, ids)).map((row) => row.value) : [];
+    return ids.length
+      ? (await t.getMany<Record>(collection, ids, 'core')).map((row) => row.value)
+      : [];
   }
   async function runReview(
     ctx: RequestContext,
@@ -590,14 +592,18 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         }
         if (event.phase !== 'outcome' || closed) return;
         await tx(context, async (t) => {
-          const row = await t.get<Record>(collection, r.requestId);
+          const row = await t.get<Record>(collection, r.requestId, 'core');
           if (!row || (row.value.outcomeReport?.version ?? 0) > event.version) return;
           row.value.outcomeReport = { version: event.version, state, at: now().toISOString() };
-          await t.put(collection, {
-            id: r.requestId,
-            expectedRevision: row.revision,
-            value: row.value,
-          });
+          await t.put(
+            collection,
+            {
+              id: r.requestId,
+              expectedRevision: row.revision,
+              value: row.value,
+            },
+            'core',
+          );
         });
       })().catch(deps.onError);
     }
@@ -632,7 +638,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     deps.storage.transaction(context, fn);
   async function read(context: RequestContext, id: string) {
     return tx(context, async (t) => {
-      const row = await t.get<Record>(collection, id);
+      const row = await t.get<Record>(collection, id, 'core');
       if (!row || row.value.principalId !== context.principalId)
         throw new ApplicationError('not_found', 'Output request not found');
       return row.value;
@@ -640,13 +646,13 @@ export function createOutputService(deps: OutputDependencies): OutputService {
   }
   async function update(context: RequestContext, id: string, change: (r: Record) => void) {
     return tx(context, async (t) => {
-      const row = await t.get<Record>(collection, id);
+      const row = await t.get<Record>(collection, id, 'core');
       if (!row || row.value.principalId !== context.principalId)
         throw new ApplicationError('not_found', 'Output request not found');
       const r = row.value;
       change(r);
       r.version++;
-      await t.put(collection, { id, expectedRevision: row.revision, value: r });
+      await t.put(collection, { id, expectedRevision: row.revision, value: r }, 'core');
       return r;
     });
   }
@@ -687,16 +693,20 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       try {
         await deps.feedback(context, r.origin, result(r));
         await tx(context, async (t) => {
-          const row = await t.get<Record>(collection, r.requestId);
+          const row = await t.get<Record>(collection, r.requestId, 'core');
           if (row)
-            await t.put(collection, {
-              id: r.requestId,
-              expectedRevision: row.revision,
-              value: {
-                ...row.value,
-                notifiedVersion: Math.max(row.value.notifiedVersion, r.version),
+            await t.put(
+              collection,
+              {
+                id: r.requestId,
+                expectedRevision: row.revision,
+                value: {
+                  ...row.value,
+                  notifiedVersion: Math.max(row.value.notifiedVersion, r.version),
+                },
               },
-            });
+              'core',
+            );
         });
       } catch (error) {
         deps.onError(error);
@@ -718,7 +728,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
             parent: r.requestId,
             after,
           });
-          const rows = ids.length ? await t.getMany<Record>(collection, ids) : [];
+          const rows = ids.length ? await t.getMany<Record>(collection, ids, 'core') : [];
           const changed: Record[] = [];
           for (const row of rows) {
             const duplicate = row.value;
@@ -733,11 +743,15 @@ export function createOutputService(deps: OutputDependencies): OutputService {
               mergedVersion: r.version,
               version: duplicate.version + 1,
             });
-            await t.put(collection, {
-              id: duplicate.requestId,
-              expectedRevision: row.revision,
-              value: duplicate,
-            });
+            await t.put(
+              collection,
+              {
+                id: duplicate.requestId,
+                expectedRevision: row.revision,
+                value: duplicate,
+              },
+              'core',
+            );
             changed.push(duplicate);
           }
           return { changed, last: ids.at(-1) };
@@ -1037,6 +1051,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         const preferences = await t.get<OutputSettings & { customCooldown?: boolean }>(
           'output-settings',
           context.principalId,
+          'core',
         );
         const saved = preferences?.value;
         const custom = saved?.customCooldown ?? saved?.cooldownMinutes !== undefined;
@@ -1074,13 +1089,17 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       const deferred = await tx(context, async (t) => {
         const delay = await eligible(t, now(), verifiedImmediate);
         const current = now();
-        const row = (await t.get<Record>(collection, id))!;
+        const row = (await t.get<Record>(collection, id, 'core'))!;
         if (!delay) {
-          await t.put(collection, {
-            id,
-            expectedRevision: row.revision,
-            value: { ...row.value, reservedAt: current.toISOString() },
-          });
+          await t.put(
+            collection,
+            {
+              id,
+              expectedRevision: row.revision,
+              value: { ...row.value, reservedAt: current.toISOString() },
+            },
+            'core',
+          );
           return;
         }
         const next = delay.at;
@@ -1097,7 +1116,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           plannedWakeAt: until,
           nextReviewAt: until,
         };
-        await t.put(collection, { id, expectedRevision: row.revision, value });
+        await t.put(collection, { id, expectedRevision: row.revision, value }, 'core');
         return value;
       });
       if (
@@ -1380,7 +1399,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     async request(context, input, call) {
       if (closed) throw new ApplicationError('unavailable', 'Output service is closed');
       const id = hash([context.principalId, call.origin.runId, call.callId]);
-      const existing = await tx(context, (t) => t.get<Record>(collection, id));
+      const existing = await tx(context, (t) => t.get<Record>(collection, id, 'core'));
       if (existing) {
         if (JSON.stringify(existing.value.input) !== JSON.stringify(input))
           throw new ApplicationError(
@@ -1458,7 +1477,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         facts.obligationKey ? null : hash(facts.evidence),
       ]);
       const { record, inserted } = await tx(context, async (t) => {
-        const existing = await t.get<Record>(collection, id);
+        const existing = await t.get<Record>(collection, id, 'core');
         if (existing) return { record: existing.value, inserted: false };
         const [duplicate] = await indexed(t, context, {
           kind: 'duplicate',
@@ -1495,7 +1514,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
               }
             : {}),
         };
-        await t.put(collection, { id, expectedRevision: null, value });
+        await t.put(collection, { id, expectedRevision: null, value }, 'core');
         return { record: value, inserted: true };
       });
       if (!inserted) {
@@ -1544,6 +1563,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         const row = await t.get<OutputSettings & { customCooldown?: boolean }>(
           'output-settings',
           context.principalId,
+          'core',
         );
         const previous = storedSettings(row?.value);
         if (!update) return previous;
@@ -1567,16 +1587,20 @@ export function createOutputService(deps: OutputDependencies): OutputService {
             );
           settings.quietEnabled = false;
         }
-        await t.put('output-settings', {
-          id: context.principalId,
-          expectedRevision: row?.revision ?? null,
-          value: {
-            ...settings,
-            customCooldown:
-              update.cooldownMinutes !== undefined ||
-              (row?.value.customCooldown ?? row?.value.cooldownMinutes !== undefined),
+        await t.put(
+          'output-settings',
+          {
+            id: context.principalId,
+            expectedRevision: row?.revision ?? null,
+            value: {
+              ...settings,
+              customCooldown:
+                update.cooldownMinutes !== undefined ||
+                (row?.value.customCooldown ?? row?.value.cooldownMinutes !== undefined),
+            },
           },
-        });
+          'core',
+        );
         if (
           previous.cooldownMinutes === settings.cooldownMinutes &&
           previous.dailyLimit === settings.dailyLimit &&
@@ -1597,7 +1621,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         for (;;) {
           const ids = await t.outputIds(context.principalId, { kind: 'resume', after });
           if (!ids.length) break;
-          for (const row of await t.getMany<Record>(collection, ids)) {
+          for (const row of await t.getMany<Record>(collection, ids, 'core')) {
             const r = row.value;
             if (r.mergedInto || r.status !== 'deferred' || r.reason !== 'quiet_or_budget') continue;
             const at = earliestReview(next, current, r.input, r.actionOutcomes);
@@ -1607,7 +1631,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
             r.plannedWakeAt = at;
             r.nextReviewAt = at;
             r.version++;
-            await t.put(collection, { id: r.requestId, expectedRevision: row.revision, value: r });
+            await t.put(
+              collection,
+              { id: r.requestId, expectedRevision: row.revision, value: r },
+              'core',
+            );
             pending.push(r.requestId);
           }
           after = ids.at(-1)!;
@@ -1761,7 +1789,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         else if (parts?.empty) reason = 'expired';
         if (parts?.text) preview = parts.text.slice(0, 160);
         const committed = await tx(context, async (t) => {
-          const row = (await t.get<Record>(collection, id))!;
+          const row = (await t.get<Record>(collection, id, 'core'))!;
           const r = row.value;
           const pending = r.deliveries.find(
             (d) => d.channelId === 'desktop' && d.state === 'pending',
@@ -1777,7 +1805,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           if (expired()) reason = 'expired';
           if (!current.direct && !reason) {
             const preferences = storedSettings(
-              (await t.get<OutputSettings>('output-settings', context.principalId))?.value,
+              (await t.get<OutputSettings>('output-settings', context.principalId, 'core'))?.value,
             );
             const item = r.input.itemRef;
             if (item && preferences.mutedItems.includes(`${item.type}:${item.id}`))
@@ -1793,7 +1821,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
               r.deliveries = r.deliveries.filter((d) => d !== pending);
               delete r.reservedAt;
               r.version++;
-              await t.put(collection, { id, expectedRevision: row.revision, value: r });
+              await t.put(collection, { id, expectedRevision: row.revision, value: r }, 'core');
               return { r, claim: {} };
             }
           }
@@ -1823,7 +1851,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
               pending.expressionVersion = r.expression.previewVersion ?? r.expression.version;
           }
           r.version++;
-          await t.put(collection, { id, expectedRevision: row.revision, value: r });
+          await t.put(collection, { id, expectedRevision: row.revision, value: r }, 'core');
           return {
             r,
             claim: reason
@@ -1847,7 +1875,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         return result(await read(context, id));
       }
       const r = await tx(context, async (t) => {
-        const row = (await t.get<Record>(collection, id))!;
+        const row = (await t.get<Record>(collection, id, 'core'))!;
         const value = row.value;
         const delivery = value.deliveries.find((d) => d.deliveryId === deliveryId);
         if (!delivery || !['companion_bubble', 'desktop_notification'].includes(delivery.channelId))
@@ -1856,7 +1884,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         delivery.state = state;
         if (state === 'accepted') value.desktopAcceptedAt ??= now().toISOString();
         value.version++;
-        await t.put(collection, { id, expectedRevision: row.revision, value });
+        await t.put(collection, { id, expectedRevision: row.revision, value }, 'core');
         return value;
       });
       await publish(context, r);

@@ -51,11 +51,15 @@ const create = {
 test('mirror writes to v1 for 24 hours and clean it 72 hours after retirement', async (t) => {
   const { manager, open, original } = await setup(t);
   await manager.storage.transaction(context, (tx) =>
-    tx.put('conversation-control', {
-      id: 'thread',
-      expectedRevision: null,
-      value: { state: 'ok' },
-    }),
+    tx.put(
+      'conversation-control',
+      {
+        id: 'thread',
+        expectedRevision: null,
+        value: { state: 'ok' },
+      },
+      'conversations',
+    ),
   );
   const listed = (await manager.executeStorageCommand({ action: 'list' })).snapshot;
   const v2 = listed.formats.find(({ formatVersion }) => formatVersion === 2);
@@ -93,14 +97,18 @@ test('mirror writes to v1 for 24 hours and clean it 72 hours after retirement', 
   assert.ok(schedule.retireAt >= lowerBound);
   assert.ok(schedule.cleanupProof);
   const get = (storage) =>
-    storage.transaction(context, (tx) => tx.get('conversation-control', 'thread'));
+    storage.transaction(context, (tx) => tx.get('conversation-control', 'thread', 'conversations'));
   assert.deepEqual((await get(upgraded.storage)).value, { state: 'ok' });
   await upgraded.storage.transaction(context, (tx) =>
-    tx.put('conversation-control', {
-      id: 'thread',
-      expectedRevision: 1,
-      value: { state: 'mirrored' },
-    }),
+    tx.put(
+      'conversation-control',
+      {
+        id: 'thread',
+        expectedRevision: 1,
+        value: { state: 'mirrored' },
+      },
+      'conversations',
+    ),
   );
   assert.deepEqual((await get(upgraded.getBackend(first).storage)).value, { state: 'mirrored' });
   const list = async (manager) =>

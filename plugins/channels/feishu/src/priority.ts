@@ -33,7 +33,7 @@ export function createMessagePriority(
   const owner = [identity.tenantKey, identity.appId, identity.openId].join(':');
   const key = 'priority-' + createHash('sha256').update(owner).digest('hex');
   async function read(): Promise<MessagePriority> {
-    const saved = await host.loadCheckpoint(connectionId, key);
+    const saved = await host.loadCheckpoint(connectionId, key, 'core');
     return saved === null ? { attention: rules, muted: [] } : policy.parse(saved);
   }
   const handleHttp: NonNullable<ChannelAdapter['handleHttp']> = async (method, path, request) => {
@@ -58,7 +58,7 @@ export function createMessagePriority(
       existing.type !== item.type || existing.id !== item.id;
     const next = { attention: current.attention.filter(keep), muted: current.muted.filter(keep) };
     if (list) next[list].push(item);
-    await host.saveCheckpoint(connectionId, next, key, host.signal);
+    await host.saveCheckpoint(connectionId, next, key, host.signal, 'core');
     return { body: next };
   };
   return { read, handleHttp };

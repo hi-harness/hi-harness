@@ -148,7 +148,7 @@ export function createBackgroundBudgetService(options: {
 
   async function read(context: RequestContext, at: number, update?: z.infer<typeof updateSchema>) {
     return options.storage.accountTransaction(context, async (tx) => {
-      const row = await tx.get<State>(collection, id);
+      const row = await tx.get<State>(collection, id, 'shared');
       let value = row ? advance(stateSchema.parse(row.value), at) : initial(at, defaultTimezone);
       if (update)
         value = {
@@ -174,7 +174,7 @@ export function createBackgroundBudgetService(options: {
       }
       return row && JSON.stringify(row.value) === JSON.stringify(value)
         ? row
-        : tx.put(collection, { id, expectedRevision: row?.revision ?? null, value });
+        : tx.put(collection, { id, expectedRevision: row?.revision ?? null, value }, 'shared');
     });
   }
   async function observe(
@@ -214,12 +214,12 @@ export function createBackgroundBudgetService(options: {
         new Date(row.value.end).toISOString(),
       );
       const result = await options.storage.accountTransaction(context, async (tx) => {
-        const latest = await tx.get<State>(collection, id);
+        const latest = await tx.get<State>(collection, id, 'shared');
         if (latest?.revision !== row.revision || now() >= row.value.end) return null;
         const progress = budgetTimeProgress(row.value.start, row.value.end, at, row.value.timezone);
         const value = policy(row.value, usage.background.totalTokens ?? 0, progress, at);
         if (JSON.stringify(value) !== JSON.stringify(row.value))
-          await tx.put(collection, { id, expectedRevision: row.revision, value });
+          await tx.put(collection, { id, expectedRevision: row.revision, value }, 'shared');
         const usedTokens = usage.background.calls === 0 ? 0 : usage.background.totalTokens;
         const ratio = value.limit === null || usedTokens === null ? null : usedTokens / value.limit;
         const exhausted = ratio !== null && ratio >= 1;
@@ -279,7 +279,7 @@ export function createBackgroundBudgetService(options: {
         return { allowed: true };
       const { cycleStart, cycleEnd, limit, usedTokens, timezone, observedAt } = observed;
       const recorded = await options.storage.accountTransaction(context, async (tx) => {
-        const row = await tx.get<State>(collection, id);
+        const row = await tx.get<State>(collection, id, 'shared');
         if (
           !row ||
           row.value.start !== Date.parse(cycleStart) ||
@@ -289,11 +289,15 @@ export function createBackgroundBudgetService(options: {
         )
           return false;
         if (!row.value.paused)
-          await tx.put(collection, {
-            id,
-            expectedRevision: row.revision,
-            value: { ...row.value, paused: true },
-          });
+          await tx.put(
+            collection,
+            {
+              id,
+              expectedRevision: row.revision,
+              value: { ...row.value, paused: true },
+            },
+            'shared',
+          );
         return true;
       });
       if (recorded)
@@ -316,7 +320,7 @@ export function createBackgroundBudgetService(options: {
       if (observed.allowed || !observed.pausedThisCycle || observed.cycleStart !== cycleStart)
         return false;
       return options.storage.accountTransaction(context, async (tx) => {
-        const row = await tx.get<State>(collection, id);
+        const row = await tx.get<State>(collection, id, 'shared');
         if (
           !row ||
           row.value.start !== Date.parse(cycleStart) ||
@@ -326,11 +330,15 @@ export function createBackgroundBudgetService(options: {
           row.value.notificationClaimed
         )
           return false;
-        await tx.put(collection, {
-          id,
-          expectedRevision: row.revision,
-          value: { ...row.value, notificationClaimed: true },
-        });
+        await tx.put(
+          collection,
+          {
+            id,
+            expectedRevision: row.revision,
+            value: { ...row.value, notificationClaimed: true },
+          },
+          'shared',
+        );
         return true;
       });
     },

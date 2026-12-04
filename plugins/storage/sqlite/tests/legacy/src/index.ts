@@ -48,7 +48,12 @@ function sqlitePath(
 }
 
 export function createLegacySqliteFormat(
-  routing: LegacyCollectionRouting = {},
+  routing: LegacyCollectionRouting = {
+    legacyCollectionDomains: {
+      'conversation-control': 'conversations',
+      'memory-idea-suggestions': 'memory',
+    },
+  },
 ): StorageFormatRegistration {
   const sqlite: StorageFormatRegistration = {
     ...sqliteStorageFormat,

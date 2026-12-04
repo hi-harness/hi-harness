@@ -32,9 +32,11 @@ The Composio channel installs its CLI on first connection. It supports Windows x
 
 ## Route scoped records
 
-Distribution integrations using `StorageService` can supply a record domain as the last argument of the transaction methods, for example `tx.get('example.preferences', id, 'core')`. Within that domain, a collection name is an opaque string. Use `shared` with an account transaction and the other domains with an assistant transaction.
+Distribution integrations using `StorageService` must pass the record domain as the last argument of the transaction methods, for example `tx.get('example.preferences', id, 'core')`. Within that domain, a collection name is an opaque string. Use `shared` with an account transaction and the other domains with an assistant transaction.
 
 An explicit domain travels through the existing storage hooks. Collection grants and transaction scope still apply. Extension code using `context.storage` retains its private collection and host-chosen domain. The SQLite v2 agent directory uses a normal read and a revision-checked write so agent files can be provisioned before locking shared storage.
+
+Channel checkpoint methods default to the `events` domain for acquisition cursors. Pass `core` for connector configuration and outbound receipts. Keep the same domain for reads and writes.
 
 | Reference module                            | What to inspect                                                 |
 | ------------------------------------------- | --------------------------------------------------------------- |

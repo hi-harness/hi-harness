@@ -219,7 +219,8 @@ export interface StorageTransaction {
   diagnosticRows<T>(
     collection: DiagnosticCollection,
     range: DiagnosticRange,
-    signal?: AbortSignal,
+    signal: AbortSignal | undefined,
+    domain: StorageRecordDomain,
   ): AsyncIterable<StoredRecord<T>>;
   outputReservations(principal: string, since: string, except: string): Promise<string[]>;
   outputIds(principal: string, query: OutputIndexQuery): Promise<string[]>;
@@ -240,7 +241,7 @@ export interface StorageTransaction {
   getMany<T>(
     collection: string,
     ids: readonly string[],
-    domain?: StorageRecordDomain,
+    domain: StorageRecordDomain,
   ): Promise<StoredRecord<T>[]>;
   /** Omitted when a read interceptor can change the visible memory type or eligibility. */
   wikiPage?(query: {
@@ -261,13 +262,13 @@ export interface StorageTransaction {
     collection: string,
     id: string,
     revision: number,
-    domain?: StorageRecordDomain,
+    domain: StorageRecordDomain,
   ): Promise<boolean>;
   /** Explicit domains address plugin-defined collection names directly. */
   get<T>(
     collection: string,
     id: string,
-    domain?: StorageRecordDomain,
+    domain: StorageRecordDomain,
   ): Promise<StoredRecord<T> | null>;
   /**
    * Read while holding the write transaction for the destination domain.
@@ -277,7 +278,7 @@ export interface StorageTransaction {
   getForUpdate?<T>(
     collection: string,
     id: string,
-    domain?: StorageRecordDomain,
+    domain: StorageRecordDomain,
   ): Promise<StoredRecord<T> | null>;
   /**
    * Read a JSON-serializable projection as an independent value. Use a stable, synchronous,
@@ -288,18 +289,18 @@ export interface StorageTransaction {
     id: string,
     selector: (value: T, key: string) => R,
     key: string,
-    domain?: StorageRecordDomain,
+    domain: StorageRecordDomain,
   ): Promise<StoredRecord<R> | null>;
   list<T>(
     collection: string,
     query: PageQuery,
-    domain?: StorageRecordDomain,
+    domain: StorageRecordDomain,
   ): Promise<Page<StoredRecord<T>>>;
-  delete(collection: string, id: string, domain?: StorageRecordDomain): Promise<void>;
+  delete(collection: string, id: string, domain: StorageRecordDomain): Promise<void>;
   put<T>(
     collection: string,
     input: { id: string; expectedRevision: number | null; value: T },
-    domain?: StorageRecordDomain,
+    domain: StorageRecordDomain,
   ): Promise<StoredRecord<T>>;
   appendOutbox(input: { id: string; destination: string; payload: JsonValue }): Promise<void>;
 }

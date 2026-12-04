@@ -147,17 +147,17 @@ export function createMemoryGenerationSettings(options: {
   return {
     recallProvider: (context: RequestContext) =>
       options.storage.transaction(context, async (tx) => {
-        const row = await tx.get<StoredConfiguration>(collection, id);
+        const row = await tx.get<StoredConfiguration>(collection, id, 'memory');
         return row && owned(context, row.value) ? row.value.recallProvider : undefined;
       }),
     get: (context: RequestContext) =>
       options.storage.transaction(context, async (tx) => {
-        const row = await tx.get<StoredConfiguration>(collection, id);
+        const row = await tx.get<StoredConfiguration>(collection, id, 'memory');
         return publicSettings(row && owned(context, row.value) ? row.value : undefined);
       }),
     resolve: (context: RequestContext) =>
       options.storage.transaction(context, async (tx) => {
-        const row = await tx.get<StoredConfiguration>(collection, id);
+        const row = await tx.get<StoredConfiguration>(collection, id, 'memory');
         if (!row || !owned(context, row.value)) return undefined;
         const value = row.value;
         if (!value.direct) return value;
@@ -184,7 +184,7 @@ export function createMemoryGenerationSettings(options: {
           await options.validateRecallProvider(recall.data.recallProvider);
         }
         return options.storage.transaction(context, async (tx) => {
-          const existing = await tx.get<StoredConfiguration>(collection, id);
+          const existing = await tx.get<StoredConfiguration>(collection, id, 'memory');
           if (existing && !owned(context, existing.value))
             throw new ApplicationError('forbidden', 'memory_generation_config_forbidden');
           const next: StoredConfiguration = {
@@ -192,11 +192,15 @@ export function createMemoryGenerationSettings(options: {
             principalId: context.principalId,
             ...(recall.success ? recall.data : { graphModel: value }),
           };
-          await tx.put(collection, {
-            id,
-            expectedRevision: existing?.revision ?? null,
-            value: next,
-          });
+          await tx.put(
+            collection,
+            {
+              id,
+              expectedRevision: existing?.revision ?? null,
+              value: next,
+            },
+            'memory',
+          );
           return publicSettings(next);
         });
       }
@@ -218,7 +222,7 @@ export function createMemoryGenerationSettings(options: {
       let retiredSecret: string | undefined;
       try {
         await options.storage.transaction(context, async (tx) => {
-          const existing = await tx.get<StoredConfiguration>(collection, id);
+          const existing = await tx.get<StoredConfiguration>(collection, id, 'memory');
           if (existing && !owned(context, existing.value))
             throw new ApplicationError('forbidden', 'memory_generation_config_forbidden');
           if (existing?.value.graphModel !== undefined) next.graphModel = existing.value.graphModel;
@@ -263,11 +267,15 @@ export function createMemoryGenerationSettings(options: {
               next.secretRef = createdSecret;
             }
           }
-          await tx.put(collection, {
-            id,
-            expectedRevision: existing?.revision ?? null,
-            value: next,
-          });
+          await tx.put(
+            collection,
+            {
+              id,
+              expectedRevision: existing?.revision ?? null,
+              value: next,
+            },
+            'memory',
+          );
           retiredSecret = existing?.value.secretRef;
         });
       } catch (error) {

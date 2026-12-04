@@ -153,13 +153,14 @@ export function createUnifiedOutput(options: {
     const trigger = origin.trigger;
     const events = await storage.transaction(context, async (tx) => {
       if (eventId) {
-        const row = await tx.get<import('@hh/contracts').EventRecord>('events', eventId);
+        const row = await tx.get<import('@hh/contracts').EventRecord>('events', eventId, 'events');
         return row ? [row.value.received.event] : [];
       }
       if (trigger?.kind !== 'event') return [];
       const batch = await tx.get<import('@hh/events').EventDelivery>(
         'event_deliveries',
         trigger.sourceId,
+        'events',
       );
       return (
         batch?.value.batch.events
@@ -279,7 +280,7 @@ export function createUnifiedOutput(options: {
           evidence = goal as unknown as JsonValue;
         } else {
           const event = await storage.transaction(context, (tx) =>
-            tx.get<import('@hh/contracts').EventRecord>('events', item.id),
+            tx.get<import('@hh/contracts').EventRecord>('events', item.id, 'events'),
           );
           if (!event) return { direct, valid: false, reason: 'item_not_found', evidence: null };
           const source = event.value.received.event;
@@ -292,7 +293,7 @@ export function createUnifiedOutput(options: {
       if (!direct && !sourceKey && origin.trigger?.kind === 'event') {
         const batchId = origin.trigger.sourceId;
         const batch = await storage.transaction(context, (t) =>
-          t.get<import('@hh/events').EventDelivery>('event_deliveries', batchId),
+          t.get<import('@hh/events').EventDelivery>('event_deliveries', batchId, 'events'),
         );
         const sources = batch?.value.batch.events.filter((e) => e.decision_result.tag === 'do');
         if (sources?.length === 1) {

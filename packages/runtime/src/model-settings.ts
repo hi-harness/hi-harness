@@ -108,7 +108,11 @@ export function createRuntimeModelSettings(options: {
     const rows: StoredRecord<Saved>[] = [];
     let cursor: string | undefined;
     do {
-      const page = await tx.list<Saved>(collection, { limit: 100, ...(cursor ? { cursor } : {}) });
+      const page = await tx.list<Saved>(
+        collection,
+        { limit: 100, ...(cursor ? { cursor } : {}) },
+        'core',
+      );
       rows.push(...page.items.filter((row) => row.value.principalId === context.principalId));
       cursor = page.nextCursor ?? undefined;
     } while (cursor);
@@ -117,7 +121,9 @@ export function createRuntimeModelSettings(options: {
   const records = (context: RequestContext) =>
     options.storage.transaction(context, (tx) => scopedRecords(context, tx));
   async function get(context: RequestContext, id: string) {
-    const row = await options.storage.transaction(context, (tx) => tx.get<Saved>(collection, id));
+    const row = await options.storage.transaction(context, (tx) =>
+      tx.get<Saved>(collection, id, 'core'),
+    );
     if (!row || row.value.principalId !== context.principalId)
       throw new ApplicationError('not_found', 'Model configuration not found');
     return row;
@@ -243,18 +249,22 @@ export function createRuntimeModelSettings(options: {
             const secretRef = randomUUID();
             await store.write(secretRef, key);
             written.push(secretRef);
-            await tx.put<Saved>(collection, {
-              id: randomUUID(),
-              expectedRevision: null,
-              value: {
-                principalId: context.principalId,
-                name: model,
-                model,
-                baseUrl: openAiUrl,
-                protocol: 'responses',
-                secretRef,
+            await tx.put<Saved>(
+              collection,
+              {
+                id: randomUUID(),
+                expectedRevision: null,
+                value: {
+                  principalId: context.principalId,
+                  name: model,
+                  model,
+                  baseUrl: openAiUrl,
+                  protocol: 'responses',
+                  secretRef,
+                },
               },
-            });
+              'core',
+            );
           }
           return { added: written.length };
         });
@@ -294,7 +304,7 @@ export function createRuntimeModelSettings(options: {
         retired.push(previous.value.secretRef);
       if (retired.length) next.retiredSecretRefs = retired;
       const result = await options.storage.transaction(context, async (tx) => {
-        const existing = await tx.get<Saved>(collection, value.id);
+        const existing = await tx.get<Saved>(collection, value.id, 'core');
         if (existing?.value.principalId && existing.value.principalId !== context.principalId)
           throw new ApplicationError('forbidden', 'Model configuration is not owned');
         if ((existing?.revision ?? null) !== value.expectedRevision)
@@ -302,11 +312,15 @@ export function createRuntimeModelSettings(options: {
             'conflict',
             'Model configuration changed; refresh before saving',
           );
-        return tx.put(collection, {
-          id: value.id,
-          expectedRevision: value.expectedRevision,
-          value: next,
-        });
+        return tx.put(
+          collection,
+          {
+            id: value.id,
+            expectedRevision: value.expectedRevision,
+            value: next,
+          },
+          'core',
+        );
       });
       // The old immutable credential may still serve an accepted native Run. Do not revoke it here.
       return safe(result);
@@ -315,13 +329,13 @@ export function createRuntimeModelSettings(options: {
       await get(context, id);
       await options.assertUnused(context, id);
       const removed = await options.storage.transaction(context, async (tx) => {
-        const current = await tx.get<Saved>(collection, id);
+        const current = await tx.get<Saved>(collection, id, 'core');
         if (!current || current.revision !== expectedRevision)
           throw new ApplicationError(
             'conflict',
             'Model configuration changed; refresh before deleting',
           );
-        await tx.delete(collection, id);
+        await tx.delete(collection, id, 'core');
         return current.value;
       });
       for (const [key, route] of routes) {

@@ -9,14 +9,26 @@ export async function rememberCodexModelFork(
 ) {
   await storage.transaction(context, async (tx) => {
     const rootKey = 'root:' + rootId;
-    const previous = await tx.get(modelForks, rootKey);
-    await tx.put(modelForks, { id: forkId, value: rootId, expectedRevision: null });
-    await tx.put(modelForks, {
-      id: rootKey,
-      value: forkId,
-      expectedRevision: previous?.revision ?? null,
-    });
-    if (!(await tx.get(modelForks, 'enabled')))
-      await tx.put(modelForks, { id: 'enabled', value: true, expectedRevision: null });
+    const previous = await tx.get(modelForks, rootKey, 'conversations');
+    await tx.put(
+      modelForks,
+      { id: forkId, value: rootId, expectedRevision: null },
+      'conversations',
+    );
+    await tx.put(
+      modelForks,
+      {
+        id: rootKey,
+        value: forkId,
+        expectedRevision: previous?.revision ?? null,
+      },
+      'conversations',
+    );
+    if (!(await tx.get(modelForks, 'enabled', 'conversations')))
+      await tx.put(
+        modelForks,
+        { id: 'enabled', value: true, expectedRevision: null },
+        'conversations',
+      );
   });
 }

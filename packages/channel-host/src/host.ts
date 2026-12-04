@@ -1136,8 +1136,8 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
           if (groupId !== undefined && !/^[a-zA-Z0-9_-]{1,100}$/.test(groupId))
             throw new ChannelError('invalid_input');
         }
-        const readCheckpoint = (groupId?: string) =>
-          connections.read(context, (tx) => tx.getCheckpoint(id, groupId));
+        const readCheckpoint = (groupId: string | undefined, domain: 'core' | 'events') =>
+          connections.read(context, (tx) => tx.getCheckpoint(id, groupId, domain));
         let adapter: ChannelAdapter | undefined;
         const ownedEvent = (value: Event): Event => {
           signal.throwIfAborted();
@@ -1217,33 +1217,33 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                 signal: writeSignal,
               });
             },
-            async loadCheckpoint(connectionId, groupId) {
+            async loadCheckpoint(connectionId, groupId, domain = 'events') {
               if (connectionId !== id) throw new ChannelError('invalid_input');
               requireCheckpointGroup(groupId);
-              return (await readCheckpoint(groupId))?.value.checkpoint ?? null;
+              return (await readCheckpoint(groupId, domain))?.value.checkpoint ?? null;
             },
             ...(deps.ingestBatchWithCheckpoint
               ? {
                   async loadCheckpointVersion(connectionId: string, groupId?: string) {
                     if (connectionId !== id) throw new ChannelError('invalid_input');
                     requireCheckpointGroup(groupId);
-                    const row = await readCheckpoint(groupId);
+                    const row = await readCheckpoint(groupId, 'events');
                     return row
                       ? { checkpoint: row.value.checkpoint, revision: row.revision }
                       : null;
                   },
                 }
               : {}),
-            async saveCheckpoint(connectionId, checkpoint, groupId, runSignal) {
+            async saveCheckpoint(connectionId, checkpoint, groupId, runSignal, domain = 'events') {
               if (connectionId !== id) throw new ChannelError('invalid_input');
               requireCheckpointGroup(groupId);
               const writeSignal = runSignal ? AbortSignal.any([signal, runSignal]) : signal;
               writeSignal.throwIfAborted();
               await connections.write(context, async (tx) => {
                 writeSignal.throwIfAborted();
-                const previous = await tx.getCheckpoint(id, groupId);
+                const previous = await tx.getCheckpoint(id, groupId, domain);
                 writeSignal.throwIfAborted();
-                await tx.putCheckpoint(id, checkpoint, previous?.revision ?? null, groupId);
+                await tx.putCheckpoint(id, checkpoint, previous?.revision ?? null, groupId, domain);
                 writeSignal.throwIfAborted();
               });
             },

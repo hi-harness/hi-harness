@@ -164,21 +164,25 @@ export async function upsertMemoryEmbedding(
   if (!first) throw new Error('memory_embedding_invalid_response');
   const vector = first;
   const previous = await storage.transaction(context, (tx) =>
-    tx.get<StoredEmbedding>('memory-embeddings', memoryId),
+    tx.get<StoredEmbedding>('memory-embeddings', memoryId, 'memory'),
   );
   if (previous?.value && previous.value.dims !== vector.length)
     throw new Error('memory_embedding_dims_changed');
   await storage.transaction(context, (tx) =>
-    tx.put('memory-embeddings', {
-      id: memoryId,
-      expectedRevision: previous?.revision ?? null,
-      value: {
-        vector: encode(vector),
-        dims: vector.length,
-        model: embedder.model,
-        updatedAt: new Date().toISOString(),
+    tx.put(
+      'memory-embeddings',
+      {
+        id: memoryId,
+        expectedRevision: previous?.revision ?? null,
+        value: {
+          vector: encode(vector),
+          dims: vector.length,
+          model: embedder.model,
+          updatedAt: new Date().toISOString(),
+        },
       },
-    }),
+      'memory',
+    ),
   );
   log.info('memory_embedding.upserted', {
     memoryId,
@@ -192,7 +196,7 @@ export async function deleteMemoryEmbedding(
   context: RequestContext,
   memoryId: string,
 ): Promise<void> {
-  await storage.transaction(context, (tx) => tx.delete('memory-embeddings', memoryId));
+  await storage.transaction(context, (tx) => tx.delete('memory-embeddings', memoryId, 'memory'));
 }
 
 /** 全量余弦相似检索；live 过滤 superseded/removed 之外的条目。 */
@@ -221,16 +225,23 @@ export async function searchMemorySimilarity(
   do {
     // 同一事务里补齐对应文档，避免逐条 N+1 事务。
     const page = await storage.transaction(context, async (tx) => {
-      const embeddings = await tx.list<StoredEmbedding>('memory-embeddings', {
-        limit: 200,
-        ...(cursor ? { cursor } : {}),
-      });
+      const embeddings = await tx.list<StoredEmbedding>(
+        'memory-embeddings',
+        {
+          limit: 200,
+          ...(cursor ? { cursor } : {}),
+        },
+        'memory',
+      );
       const joined: {
         stored: { id: string; value: StoredEmbedding };
         record: { value: MemoryRecord } | null;
       }[] = [];
       for (const stored of embeddings.items) {
-        joined.push({ stored, record: await tx.get<MemoryRecord>('memory-documents', stored.id) });
+        joined.push({
+          stored,
+          record: await tx.get<MemoryRecord>('memory-documents', stored.id, 'memory'),
+        });
       }
       return { joined, nextCursor: embeddings.nextCursor };
     });

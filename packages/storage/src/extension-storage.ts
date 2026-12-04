@@ -60,7 +60,7 @@ export function createDiagnosticQueries(storage: ScopedStorage): DiagnosticQueri
         }
 
         for (const collection of ['events', 'event_batches', 'event_deliveries'] as const) {
-          for await (const { id, value } of tx.diagnosticRows(collection, range, signal))
+          for await (const { id, value } of tx.diagnosticRows(collection, range, signal, 'events'))
             await write('decisions', collection, id, value);
         }
 
@@ -82,9 +82,11 @@ export function createDiagnosticQueries(storage: ScopedStorage): DiagnosticQueri
         const emitViews = async (ids: Set<string>) => {
           signal?.throwIfAborted();
           if (ids.size)
-            for (const { id, value } of await tx.getMany<ConversationView>('conversation-views', [
-              ...ids,
-            ]))
+            for (const { id, value } of await tx.getMany<ConversationView>(
+              'conversation-views',
+              [...ids],
+              'conversations',
+            ))
               await write('executions', 'conversation-views', id, value);
         };
         await emitViews(conversationIds);
@@ -93,11 +95,16 @@ export function createDiagnosticQueries(storage: ScopedStorage): DiagnosticQueri
         for await (const {
           id,
           value: { run, session, events },
-        } of tx.diagnosticRows<ConversationRunDetail>('conversation-run-details', range, signal)) {
+        } of tx.diagnosticRows<ConversationRunDetail>(
+          'conversation-run-details',
+          range,
+          signal,
+          'conversations',
+        )) {
           if (!conversationIds.has(run.conversationId))
             runOnlyConversations.add(run.conversationId);
           await write('executions', 'conversation-run-details', id, { run, session, events });
-          const ledger = await tx.get('conversation-executions', id);
+          const ledger = await tx.get('conversation-executions', id, 'conversations');
           if (ledger) await write('executions', 'conversation-executions', id, ledger.value);
         }
         await emitViews(runOnlyConversations);

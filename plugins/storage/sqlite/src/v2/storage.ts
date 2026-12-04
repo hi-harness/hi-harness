@@ -19,7 +19,7 @@ import { GoalListVersions } from '../sqlite/goal-versions.js';
 import { createGoalStore } from '../sqlite/goals.js';
 import { createTaskStore } from '../sqlite/tasks.js';
 import { createAccountAdmission } from './account-admission.js';
-import type { SqliteV2AgentDomain } from './collection-route.js';
+import type { SqliteV2AgentDomain } from './schema.js';
 import { stopFile } from './file-execution.js';
 import { createV2HistoryReader } from './history.js';
 import type { SqliteV2File, SqliteV2Layout } from './layout.js';

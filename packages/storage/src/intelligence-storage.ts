@@ -101,24 +101,32 @@ export function memoryProcessingTransaction<Progress>(tx: StorageTransaction) {
   const progress = 'memory-processing';
   const queue = 'memory-event-queue';
   return {
-    progress: () => tx.get<Progress>(progress, 'current'),
+    progress: () => tx.get<Progress>(progress, 'current', 'memory'),
     saveProgress: (value: Progress, expectedRevision: number | null) =>
-      tx.put(progress, { id: 'current', expectedRevision, value }),
-    pending: (query: PageQuery) => tx.list<PendingMemoryEvent>(queue, query),
-    event: (id: string) => tx.get<EventRecord>('events', id),
+      tx.put(progress, { id: 'current', expectedRevision, value }, 'memory'),
+    pending: (query: PageQuery) => tx.list<PendingMemoryEvent>(queue, query, 'events'),
+    event: (id: string) => tx.get<EventRecord>('events', id, 'events'),
     async admit(record: EventRecord) {
-      if (await tx.get('memory-event-admissions', record.eventId)) return false;
-      await tx.put('memory-event-admissions', {
-        id: record.eventId,
-        expectedRevision: null,
-        value: true,
-      });
-      if (await tx.get(queue, record.eventId)) return false;
-      await tx.put<PendingMemoryEvent>(queue, {
-        id: record.eventId,
-        expectedRevision: null,
-        value: { eventId: record.eventId, received: record.received },
-      });
+      if (await tx.get('memory-event-admissions', record.eventId, 'events')) return false;
+      await tx.put(
+        'memory-event-admissions',
+        {
+          id: record.eventId,
+          expectedRevision: null,
+          value: true,
+        },
+        'events',
+      );
+      if (await tx.get(queue, record.eventId, 'events')) return false;
+      await tx.put<PendingMemoryEvent>(
+        queue,
+        {
+          id: record.eventId,
+          expectedRevision: null,
+          value: { eventId: record.eventId, received: record.received },
+        },
+        'events',
+      );
       return true;
     },
     async reserve(
@@ -128,24 +136,28 @@ export function memoryProcessingTransaction<Progress>(tx: StorageTransaction) {
       const reserved: StoredRecord<PendingMemoryEvent>[] = [];
       for (const record of records)
         reserved.push(
-          await tx.put(queue, {
-            id: record.id,
-            expectedRevision: record.revision,
-            value: { ...record.value, batch },
-          }),
+          await tx.put(
+            queue,
+            {
+              id: record.id,
+              expectedRevision: record.revision,
+              value: { ...record.value, batch },
+            },
+            'events',
+          ),
         );
       return reserved;
     },
     async acknowledge(records: readonly StoredRecord<PendingMemoryEvent>[]): Promise<number> {
       for (const record of records) {
-        const current = await tx.get<PendingMemoryEvent>(queue, record.id);
+        const current = await tx.get<PendingMemoryEvent>(queue, record.id, 'events');
         if (
           current?.revision !== record.revision ||
           current.value.batch?.id !== record.value.batch?.id
         )
           return 0;
       }
-      for (const { id } of records) await tx.delete(queue, id);
+      for (const { id } of records) await tx.delete(queue, id, 'events');
       return records.length;
     },
   };

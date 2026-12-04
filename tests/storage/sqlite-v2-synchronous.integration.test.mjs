@@ -29,12 +29,12 @@ const context = { scope, principalId: 'account' };
 
 function put(storage, id, value, selected = context) {
   return storage.transaction(selected, (tx) =>
-    tx.put('conversation-control', { id, value, expectedRevision: null }),
+    tx.put('conversation-control', { id, value, expectedRevision: null }, 'conversations'),
   );
 }
 
 function get(storage, id, selected = context) {
-  return storage.transaction(selected, (tx) => tx.get('conversation-control', id));
+  return storage.transaction(selected, (tx) => tx.get('conversation-control', id, 'conversations'));
 }
 
 async function command(manager, options) {
@@ -103,11 +103,15 @@ test('an exact v2 copy can make either instance primary and synchronously mirror
   assert.equal(both.snapshot().primaryStorageId, second);
   const otherScope = { ...scope, agentId: 'mirrored-agent' };
   await both.storage.accountTransaction(context, (tx) =>
-    tx.put('agent_directory_v1', {
-      id: 'directory',
-      expectedRevision: null,
-      value: { agents: [{ accountId: scope.accountId, agentId: otherScope.agentId }] },
-    }),
+    tx.put(
+      'agent_directory_v1',
+      {
+        id: 'directory',
+        expectedRevision: null,
+        value: { agents: [{ accountId: scope.accountId, agentId: otherScope.agentId }] },
+      },
+      'shared',
+    ),
   );
   await put(both.storage, 'from-new-primary', { from: second }, { ...context, scope: otherScope });
   for (const id of [first, second])
@@ -214,7 +218,12 @@ test('legacy replay uses the external source mapping and stages all selected dom
   const root = await testDirectory('sqlite-v1-legacy-route-sync-');
   const split = await openSqliteV2Layout(join(root, 'split'), 'create');
   const extensionCollection = 'external-legacy-fixture';
-  const routing = { legacyCollectionDomains: { [extensionCollection]: 'memory' } };
+  const routing = {
+    legacyCollectionDomains: {
+      [extensionCollection]: 'memory',
+      'conversation-control': 'conversations',
+    },
+  };
   const legacy = await openSqliteStorage(
     { dataRoot: root, databasePath: join(root, 'legacy.sqlite'), exclusive: true },
     'create-or-adopt',
@@ -244,16 +253,24 @@ test('legacy replay uses the external source mapping and stages all selected dom
   }
 
   await legacy.transaction(context, (tx) => {
-    tx.put(extensionCollection, {
-      id: 'extension',
-      value: { id: 'extension' },
-      expectedRevision: null,
-    });
-    tx.put('conversation-control', {
-      id: 'conversation',
-      value: { id: 'conversation' },
-      expectedRevision: null,
-    });
+    tx.put(
+      extensionCollection,
+      {
+        id: 'extension',
+        value: { id: 'extension' },
+        expectedRevision: null,
+      },
+      'memory',
+    );
+    tx.put(
+      'conversation-control',
+      {
+        id: 'conversation',
+        value: { id: 'conversation' },
+        expectedRevision: null,
+      },
+      'conversations',
+    );
   });
   await capture((db) => {
     db.prepare(
@@ -688,18 +705,24 @@ test('retry a PA directory write after promoting a peer with only its reserved f
   const reserved = { ...scope, agentId: 'reserved-on-peer' };
   const create = (storage) =>
     storage.accountTransaction(context, (tx) =>
-      tx.put('agent_directory_v1', {
-        id: 'directory',
-        expectedRevision: null,
-        value: { agents: [{ accountId: scope.accountId, agentId: reserved.agentId }] },
-      }),
+      tx.put(
+        'agent_directory_v1',
+        {
+          id: 'directory',
+          expectedRevision: null,
+          value: { agents: [{ accountId: scope.accountId, agentId: reserved.agentId }] },
+        },
+        'shared',
+      ),
     );
   await assert.rejects(create(a.storage), /storage_closed/);
   await runFile(b.layout.shared, () => {});
   assert.ok(b.layout.getAgent(reserved));
   assert.equal(a.layout.getAgent(reserved), undefined);
   assert.equal(
-    await b.storage.accountTransaction(context, (tx) => tx.get('agent_directory_v1', 'directory')),
+    await b.storage.accountTransaction(context, (tx) =>
+      tx.get('agent_directory_v1', 'directory', 'shared'),
+    ),
     null,
   );
 

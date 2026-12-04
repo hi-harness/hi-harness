@@ -50,16 +50,16 @@ interface WriteRows<T> extends ReadRows<T> {
 
 function readRows<T>(tx: StorageTransaction, collection: string): ReadRows<T> {
   return {
-    get: (id) => tx.get(collection, id),
-    page: (query) => tx.list(collection, query),
+    get: (id) => tx.get(collection, id, 'events'),
+    page: (query) => tx.list(collection, query, 'events'),
   };
 }
 
 function writeRows<T>(tx: StorageTransaction, collection: string): WriteRows<T> {
   return {
     ...readRows<T>(tx, collection),
-    put: (row) => tx.put(collection, row),
-    delete: (id) => tx.delete(collection, id),
+    put: (row) => tx.put(collection, row, 'events'),
+    delete: (id) => tx.delete(collection, id, 'events'),
   };
 }
 
@@ -71,12 +71,15 @@ function channelKey(context: RequestContext, connectionId: string, groupId?: str
   );
 }
 
+type CheckpointDomain = 'core' | 'events';
+
 export interface ConnectionReadTransaction {
   get(connectionId: string): Promise<StoredRecord<ChannelBinding> | null>;
   list(query: PageQuery): Promise<Page<StoredRecord<ChannelBinding>>>;
   getCheckpoint(
     connectionId: string,
-    groupId?: string,
+    groupId: string | undefined,
+    domain: CheckpointDomain,
   ): Promise<StoredRecord<{ checkpoint: JsonValue }> | null>;
   getPoll(connectionId: string, groupId: string): Promise<StoredRecord<ChannelSyncStatus> | null>;
   getBackground(connectionId: string): Promise<StoredRecord<ChannelSyncState> | null>;
@@ -88,7 +91,8 @@ export interface ConnectionWriteTransaction extends ConnectionReadTransaction {
     connectionId: string,
     checkpoint: JsonValue,
     expectedRevision: number | null,
-    groupId?: string,
+    groupId: string | undefined,
+    domain: CheckpointDomain,
   ): Promise<void>;
   savePoll(
     connectionId: string,
@@ -119,17 +123,18 @@ function connectionReads(
   get: StorageTransaction['get'] = tx.get.bind(tx),
 ): ConnectionReadTransaction {
   return {
-    get: (id) => get('connections', channelKey(context, id)),
+    get: (id) => get('connections', channelKey(context, id), 'core'),
     async list(query) {
-      const page = await tx.list<ChannelBinding>('connections', query);
+      const page = await tx.list<ChannelBinding>('connections', query, 'core');
       return {
         ...page,
         items: page.items.filter(({ id, value }) => id === channelKey(context, value.connectionId)),
       };
     },
-    getCheckpoint: (id, group) => get('channel_checkpoints', channelKey(context, id, group)),
-    getPoll: (id, group) => get('channel_sync', channelKey(context, id, group)),
-    getBackground: (id) => get('channel_sync_background', channelKey(context, id)),
+    getCheckpoint: (id, group, domain) =>
+      get('channel_checkpoints', channelKey(context, id, group), domain),
+    getPoll: (id, group) => get('channel_sync', channelKey(context, id, group), 'core'),
+    getBackground: (id) => get('channel_sync_background', channelKey(context, id), 'core'),
   };
 }
 
@@ -138,8 +143,9 @@ async function putCheckpoint(
   id: string,
   checkpoint: JsonValue,
   expectedRevision: number | null,
+  domain: CheckpointDomain,
 ) {
-  await tx.put('channel_checkpoints', { id, expectedRevision, value: { checkpoint } });
+  await tx.put('channel_checkpoints', { id, expectedRevision, value: { checkpoint } }, domain);
 }
 
 export function createConnectionStore(
@@ -153,27 +159,39 @@ export function createConnectionStore(
         operation({
           ...connectionReads(tx, context, tx.getForUpdate?.bind(tx) ?? tx.get.bind(tx)),
           async save(value, expectedRevision) {
-            await tx.put('connections', {
-              id: channelKey(context, value.connectionId),
-              expectedRevision,
-              value,
-            });
+            await tx.put(
+              'connections',
+              {
+                id: channelKey(context, value.connectionId),
+                expectedRevision,
+                value,
+              },
+              'core',
+            );
           },
-          putCheckpoint: (id, value, revision, group) =>
-            putCheckpoint(tx, channelKey(context, id, group), value, revision),
+          putCheckpoint: (id, value, revision, group, domain) =>
+            putCheckpoint(tx, channelKey(context, id, group), value, revision, domain),
           async savePoll(id, value, expectedRevision) {
-            await tx.put('channel_sync', {
-              id: channelKey(context, id, value.groupId),
-              expectedRevision,
-              value,
-            });
+            await tx.put(
+              'channel_sync',
+              {
+                id: channelKey(context, id, value.groupId),
+                expectedRevision,
+                value,
+              },
+              'core',
+            );
           },
           async saveBackground(id, value, expectedRevision) {
-            await tx.put('channel_sync_background', {
-              id: channelKey(context, id),
-              expectedRevision,
-              value,
-            });
+            await tx.put(
+              'channel_sync_background',
+              {
+                id: channelKey(context, id),
+                expectedRevision,
+                value,
+              },
+              'core',
+            );
           },
         }),
       ),
@@ -353,7 +371,7 @@ export function createEventStore(storage: Pick<StorageService, 'transaction'>): 
         const batchId = checkpoint?.batchId && JSON.stringify([recordId, checkpoint.batchId]);
         const fingerprint = batchId ? batchFingerprint(events, checkpoint!) : undefined;
         if (batchId) {
-          const prior = await tx.get<PublishedBatch>('channel_event_batches', batchId);
+          const prior = await tx.get<PublishedBatch>('channel_event_batches', batchId, 'events');
           if (prior) {
             if (prior.value.fingerprint !== fingerprint)
               throw new ApplicationError('conflict', 'Published batch content changed');
@@ -361,7 +379,7 @@ export function createEventStore(storage: Pick<StorageService, 'transaction'>): 
           }
         }
         if (checkpoint && recordId) {
-          const current = await tx.get('channel_checkpoints', recordId);
+          const current = await tx.get('channel_checkpoints', recordId, 'events');
           if ((current?.revision ?? null) !== checkpoint.expectedRevision)
             throw new ApplicationError('conflict', 'Channel checkpoint revision changed');
         }
@@ -391,13 +409,23 @@ export function createEventStore(storage: Pick<StorageService, 'transaction'>): 
           receipts.push({ eventId, status: 'persisted' });
         }
         if (checkpoint && recordId)
-          await putCheckpoint(tx, recordId, checkpoint.value, checkpoint.expectedRevision);
+          await putCheckpoint(
+            tx,
+            recordId,
+            checkpoint.value,
+            checkpoint.expectedRevision,
+            'events',
+          );
         if (batchId && fingerprint)
-          await tx.put<PublishedBatch>('channel_event_batches', {
-            id: batchId,
-            expectedRevision: null,
-            value: { fingerprint, receipts },
-          });
+          await tx.put<PublishedBatch>(
+            'channel_event_batches',
+            {
+              id: batchId,
+              expectedRevision: null,
+              value: { fingerprint, receipts },
+            },
+            'events',
+          );
         checkpoint?.signal?.throwIfAborted();
         return receipts;
       });
@@ -434,7 +462,7 @@ function jobReads<Row extends Pick<Schedule, 'ownerPrincipalId'>>(
 ): JobReadTransaction<Row> {
   return {
     async get(id) {
-      const row = await tx.get<Row>('schedules', id);
+      const row = await tx.get<Row>('schedules', id, 'core');
       return row?.value.ownerPrincipalId === context.principalId ? row : null;
     },
     list: (query) => tx.listSchedules<Row>({ ...query, ownerPrincipalId: context.principalId }),
@@ -456,7 +484,7 @@ export function createJobStore<Row extends Pick<Schedule, 'ownerPrincipalId'>>(
           put(row) {
             if (row.value.ownerPrincipalId !== context.principalId)
               throw new ApplicationError('forbidden', 'Schedule belongs to another principal');
-            return tx.put('schedules', row);
+            return tx.put('schedules', row, 'core');
           },
         }),
       ),

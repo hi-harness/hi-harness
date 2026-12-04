@@ -30,33 +30,41 @@ export function createComputerUseAccess(storage: StorageService): ComputerUseAcc
       storage.transaction(
         context,
         async (tx) =>
-          (await tx.get<SavedGrant>(collection, key(context, profileId, server, appId)))?.value
-            .principalId === context.principalId,
+          (await tx.get<SavedGrant>(collection, key(context, profileId, server, appId), 'core'))
+            ?.value.principalId === context.principalId,
       ),
     remember: (context, grant) =>
       storage.transaction(context, async (tx) => {
         const id = key(context, grant.profileId, grant.server, grant.appId);
-        const previous = await tx.get<SavedGrant>(collection, id);
-        await tx.put(collection, {
-          id,
-          expectedRevision: previous?.revision ?? null,
-          value: {
-            ...grant,
+        const previous = await tx.get<SavedGrant>(collection, id, 'core');
+        await tx.put(
+          collection,
+          {
             id,
-            principalId: context.principalId,
-            createdAt: previous?.value.createdAt ?? new Date().toISOString(),
+            expectedRevision: previous?.revision ?? null,
+            value: {
+              ...grant,
+              id,
+              principalId: context.principalId,
+              createdAt: previous?.value.createdAt ?? new Date().toISOString(),
+            },
           },
-        });
+          'core',
+        );
       }),
     list: (context) =>
       storage.transaction(context, async (tx) => {
         const grants: ComputerUseAppGrant[] = [];
         let cursor: string | undefined;
         do {
-          const page = await tx.list<SavedGrant>(collection, {
-            limit: 100,
-            ...(cursor ? { cursor } : {}),
-          });
+          const page = await tx.list<SavedGrant>(
+            collection,
+            {
+              limit: 100,
+              ...(cursor ? { cursor } : {}),
+            },
+            'core',
+          );
           for (const { value } of page.items)
             if (value.principalId === context.principalId) {
               const { principalId: _, ...grant } = value;
@@ -68,10 +76,10 @@ export function createComputerUseAccess(storage: StorageService): ComputerUseAcc
       }),
     revoke: (context, id) =>
       storage.transaction(context, async (tx) => {
-        const record = await tx.get<SavedGrant>(collection, id);
+        const record = await tx.get<SavedGrant>(collection, id, 'core');
         if (!record || record.value.principalId !== context.principalId)
           throw new ApplicationError('not_found', 'Application grant not found');
-        await tx.delete(collection, id);
+        await tx.delete(collection, id, 'core');
       }),
   };
 }

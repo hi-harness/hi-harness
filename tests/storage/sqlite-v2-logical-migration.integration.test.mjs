@@ -14,6 +14,20 @@ const format = { type: 'standard', format: 'sqlite', formatVersion: 1 };
 const scope = { tenantId: 'tenant', accountId: 'account', agentId: 'agent' };
 const frozenAt = Date.parse('2026-03-05T12:00:00Z');
 const oldTime = '2026-03-02T12:00:00Z';
+const legacyRouting = {
+  legacyCollectionDomains: {
+    agent_directory_v1: 'shared',
+    'conversation-control': 'conversations',
+    'conversation-messages': 'conversations',
+    'conversation-work': 'conversations',
+    'conversation-run-details': 'conversations',
+    'conversation-work-requests': 'conversations',
+    event_batches: 'events',
+    event_queue: 'events',
+    event_requests: 'events',
+    events: 'events',
+  },
+};
 
 async function migration(t) {
   const root = await realpath(await testDirectory('sqlite-v2-logical-'));
@@ -29,22 +43,30 @@ test('a logical v1 copy rejects a valid snapshot after the live source changes',
   const { v1, source, v2 } = await migration(t);
   const context = { scope, principalId: scope.accountId };
   await v1.transaction(context, (tx) =>
-    tx.put('conversation-control', {
-      id: 'before',
-      value: 'before snapshot',
-      expectedRevision: null,
-    }),
+    tx.put(
+      'conversation-control',
+      {
+        id: 'before',
+        value: 'before snapshot',
+        expectedRevision: null,
+      },
+      'conversations',
+    ),
   );
   const snapshot = await source.snapshot();
   await v1.transaction(context, (tx) =>
-    tx.put('conversation-control', {
-      id: 'after',
-      value: 'after snapshot',
-      expectedRevision: null,
-    }),
+    tx.put(
+      'conversation-control',
+      {
+        id: 'after',
+        value: 'after snapshot',
+        expectedRevision: null,
+      },
+      'conversations',
+    ),
   );
   await assert.rejects(
-    copySqliteV1LogicalToV2(v2, { ...source, snapshot: async () => snapshot }),
+    copySqliteV1LogicalToV2(v2, { ...source, snapshot: async () => snapshot }, { legacyRouting }),
     /storage_migration_source_changed/,
   );
 });
@@ -172,7 +194,7 @@ test('the v1 logical adapter routes accounts and PA files, rebuilds FTS, and arc
     );
   });
 
-  const report = await copySqliteV1LogicalToV2(v2, source, { frozenAt });
+  const report = await copySqliteV1LogicalToV2(v2, source, { frozenAt, legacyRouting });
   assert.equal(report.sourceSchema, 35);
   assert.equal(v2.listAgents().length, 3);
   assert.ok(v2.getAgent({ ...scope, agentId: 'empty' }));
@@ -248,7 +270,7 @@ test('the v1 logical adapter routes accounts and PA files, rebuilds FTS, and arc
     '4100FF',
   );
   await assert.rejects(
-    copySqliteV1LogicalToV2(v2, source, { frozenAt }),
+    copySqliteV1LogicalToV2(v2, source, { frozenAt, legacyRouting }),
     /migration_target_not_empty/,
   );
 });
@@ -261,7 +283,7 @@ test('unknown legacy data stops migration before reporting a publishable result'
       .run(scope.tenantId, scope.accountId, scope.agentId, 'unmapped', 'id', 1, '{}'),
   );
   await assert.rejects(
-    copySqliteV1LogicalToV2(v2, source, { frozenAt }),
+    copySqliteV1LogicalToV2(v2, source, { frozenAt, legacyRouting }),
     /storage_v2_unmapped_collection/,
   );
 });
@@ -397,7 +419,7 @@ test('schema 34 without the guest-space dataset imports into the v2 schema', asy
       '{}',
     );
   });
-  const report = await copySqliteV1LogicalToV2(v2, source, { frozenAt });
+  const report = await copySqliteV1LogicalToV2(v2, source, { frozenAt, legacyRouting });
   assert.equal(report.sourceSchema, 34);
   assert.equal(
     v2

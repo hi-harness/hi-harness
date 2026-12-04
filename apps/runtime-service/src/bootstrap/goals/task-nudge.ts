@@ -233,10 +233,14 @@ export function createTaskNudge(deps: {
       } while (cursor);
       do {
         const page = await deps.storage.transaction(context, (tx) =>
-          tx.list<Batch>(batchesCollection(context), {
-            limit: 100,
-            ...(cursor ? { cursor } : {}),
-          }),
+          tx.list<Batch>(
+            batchesCollection(context),
+            {
+              limit: 100,
+              ...(cursor ? { cursor } : {}),
+            },
+            'core',
+          ),
         );
         for (const row of page.items) {
           state.batches.set(row.id, row.value);
@@ -274,14 +278,18 @@ export function createTaskNudge(deps: {
     await deps.storage.transaction(state.context, async (tx) => {
       for (const point of batch.points) {
         const key = recordKey(state.context, point);
-        const current = await tx.get(marksCollection, key);
-        await tx.put(marksCollection, {
-          id: key,
-          expectedRevision: current?.revision ?? null,
-          value: { markedAt: new Date(now()).toISOString() },
-        });
+        const current = await tx.get(marksCollection, key, 'core');
+        await tx.put(
+          marksCollection,
+          {
+            id: key,
+            expectedRevision: current?.revision ?? null,
+            value: { markedAt: new Date(now()).toISOString() },
+          },
+          'core',
+        );
       }
-      await tx.delete(batchesCollection(state.context), id);
+      await tx.delete(batchesCollection(state.context), id, 'core');
     });
     state.batches.delete(id);
     for (const point of batch.points) state.reserved.delete(point);
@@ -291,7 +299,7 @@ export function createTaskNudge(deps: {
     const known = state.slots.get(owner);
     if (known !== undefined) return known;
     const row = await deps.storage.transaction(state.context, (tx) =>
-      tx.get<{ nextBatchAt: number }>(targetsCollection, recordKey(state.context, owner)),
+      tx.get<{ nextBatchAt: number }>(targetsCollection, recordKey(state.context, owner), 'core'),
     );
     const at = row?.value.nextBatchAt ?? 0;
     state.slots.set(owner, at);
@@ -311,11 +319,12 @@ export function createTaskNudge(deps: {
     const uncertainId = state.uncertain.get(owner);
     if (uncertainId) {
       const recovered = await deps.storage.transaction(state.context, async (tx) => {
-        const batch = await tx.get<Batch>(batchesCollection(state.context), uncertainId);
+        const batch = await tx.get<Batch>(batchesCollection(state.context), uncertainId, 'core');
         if (!batch) return null;
         const slot = await tx.get<{ nextBatchAt: number }>(
           targetsCollection,
           recordKey(state.context, owner),
+          'core',
         );
         if (!slot) throw new Error('Task reminder reservation lost its target slot');
         return { batch: batch.value, at: slot.value.nextBatchAt };
@@ -351,8 +360,8 @@ export function createTaskNudge(deps: {
       const marked = await deps.storage.transaction(
         state.context,
         async (tx) =>
-          !!(await tx.get(marksCollection, recordKey(state.context, point.id))) ||
-          !!(await tx.get(marksCollection, point.id)),
+          !!(await tx.get(marksCollection, recordKey(state.context, point.id), 'core')) ||
+          !!(await tx.get(marksCollection, point.id, 'core')),
       );
       if (marked || state.reserved.has(point.id)) {
         forget(state, point);
@@ -459,13 +468,21 @@ export function createTaskNudge(deps: {
     state.uncertain.set(owner, id);
     await deps.storage.transaction(state.context, async (tx) => {
       const key = recordKey(state.context, owner);
-      const prior = await tx.get(targetsCollection, key);
-      await tx.put(targetsCollection, {
-        id: key,
-        expectedRevision: prior?.revision ?? null,
-        value: { nextBatchAt },
-      });
-      await tx.put(batchesCollection(state.context), { id, expectedRevision: null, value: batch });
+      const prior = await tx.get(targetsCollection, key, 'core');
+      await tx.put(
+        targetsCollection,
+        {
+          id: key,
+          expectedRevision: prior?.revision ?? null,
+          value: { nextBatchAt },
+        },
+        'core',
+      );
+      await tx.put(
+        batchesCollection(state.context),
+        { id, expectedRevision: null, value: batch },
+        'core',
+      );
     });
     state.uncertain.delete(owner);
     state.slots.set(owner, nextBatchAt);

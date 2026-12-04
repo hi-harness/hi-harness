@@ -11,9 +11,10 @@ import { testDirectory } from '../support/test-directory.mjs';
 
 const scope = { tenantId: 'local', accountId: 'one', agentId: 'default' };
 const context = { scope, principalId: 'one' };
-const put = (storage, name, id, value) =>
-  storage.transaction(context, (tx) => tx.put(name, { id, expectedRevision: null, value }));
-const get = (storage, name, id) => storage.transaction(context, (tx) => tx.get(name, id));
+const put = (storage, name, id, value, domain) =>
+  storage.transaction(context, (tx) => tx.put(name, { id, expectedRevision: null, value }, domain));
+const get = (storage, name, id, domain) =>
+  storage.transaction(context, (tx) => tx.get(name, id, domain));
 
 async function setup(t, execution) {
   const root = join(await testDirectory('sqlite-v2-routing-'), 'candidate');
@@ -33,15 +34,19 @@ test('routes PA records and prepares files before publishing the shared PA direc
     );
     await assert.rejects(
       tx.getForUpdate('agent_directory_v1', 'directory'),
-      /storage_v2_agent_directory_locked_read_unsupported/,
+      /storage_v2_invalid_record_domain/,
     );
-    const previous = await tx.get('agent_directory_v1', 'directory');
+    const previous = await tx.get('agent_directory_v1', 'directory', 'shared');
     assert.equal(previous, null);
-    await tx.put('agent_directory_v1', {
-      id: 'directory',
-      expectedRevision: null,
-      value: { agents: [{ accountId: 'one', agentId: 'default' }] },
-    });
+    await tx.put(
+      'agent_directory_v1',
+      {
+        id: 'directory',
+        expectedRevision: null,
+        value: { agents: [{ accountId: 'one', agentId: 'default' }] },
+      },
+      'shared',
+    );
   });
   const agent = layout.getAgent(scope);
   assert.ok(agent);
@@ -53,14 +58,22 @@ test('routes PA records and prepares files before publishing the shared PA direc
   const acquisition = JSON.stringify(['one', 'mail-source', 'mail']);
   const receipt = JSON.stringify(['one', 'mail-source', 'send_route_' + 'a'.repeat(64)]);
   await storage.transaction(context, async (tx) => {
-    await tx.put('events', { id: 'raw', expectedRevision: null, value: { eventId: 'raw' } });
-    await tx.put('channel_checkpoints', {
-      id: acquisition,
-      expectedRevision: null,
-      value: 'offset',
-    });
+    await tx.put(
+      'events',
+      { id: 'raw', expectedRevision: null, value: { eventId: 'raw' } },
+      'events',
+    );
+    await tx.put(
+      'channel_checkpoints',
+      {
+        id: acquisition,
+        expectedRevision: null,
+        value: 'offset',
+      },
+      'events',
+    );
   });
-  await put(storage, 'channel_checkpoints', receipt, 'sent');
+  await put(storage, 'channel_checkpoints', receipt, 'sent', 'core');
   assert.equal(
     agent.files.events.database.prepare('SELECT count(*) AS n FROM event_records').get().n,
     2,
@@ -69,17 +82,27 @@ test('routes PA records and prepares files before publishing the shared PA direc
     agent.files.core.database.prepare('SELECT count(*) AS n FROM pa_core_records').get().n,
     1,
   );
-  const checkpoints = await storage.transaction(context, (tx) =>
-    tx.getMany('channel_checkpoints', [receipt, acquisition]),
-  );
+  const checkpoints = await storage.transaction(context, async (tx) => {
+    const input = [receipt, acquisition];
+    return [
+      ...(await tx.getMany('channel_checkpoints', input, 'core')),
+      ...(await tx.getMany('channel_checkpoints', input, 'events')),
+    ];
+  });
   assert.deepEqual(
     checkpoints.map((row) => row.value),
     ['sent', 'offset'],
   );
   const other = { scope: { ...scope, accountId: 'other' }, principalId: 'other' };
-  assert.equal(await storage.transaction(other, (tx) => tx.get('events', 'raw')), null);
+  assert.equal(await storage.transaction(other, (tx) => tx.get('events', 'raw', 'events')), null);
 
-  await put(storage, 'codex-sidechat-model-forks', 'fork', { profile: 'new-model' });
+  await put(
+    storage,
+    'codex-sidechat-model-forks',
+    'fork',
+    { profile: 'new-model' },
+    'conversations',
+  );
   assert.equal(
     agent.files.conversations.database
       .prepare(
@@ -88,16 +111,20 @@ test('routes PA records and prepares files before publishing the shared PA direc
       .get().n,
     1,
   );
-  await assert.rejects(put(storage, 'unknown-collection', 'bad', null), /unmapped_collection/);
+  await assert.rejects(put(storage, 'unknown-collection', 'bad', null), /invalid_record_domain/);
   await assert.rejects(
     storage.transaction(context, async (tx) => {
-      await tx.put('events', { id: 'rollback', expectedRevision: null, value: {} });
-      await tx.put('conversation-views', { id: 'unsafe', expectedRevision: null, value: {} });
+      await tx.put('events', { id: 'rollback', expectedRevision: null, value: {} }, 'events');
+      await tx.put(
+        'conversation-views',
+        { id: 'unsafe', expectedRevision: null, value: {} },
+        'conversations',
+      );
     }),
     /cross_file_write_requires_handoff/,
   );
-  assert.equal(await get(storage, 'events', 'rollback'), null);
-  assert.equal(await get(storage, 'conversation-views', 'unsafe'), null);
+  assert.equal(await get(storage, 'events', 'rollback', 'events'), null);
+  assert.equal(await get(storage, 'conversation-views', 'unsafe', 'conversations'), null);
 });
 
 test('routes opaque labels by explicit domain through plugin storage hooks', async (t) => {
@@ -264,20 +291,23 @@ test('routes scoped statistics, aggregates the account, and fences an occupied g
 
 test('pins both diagnostic files and permits new writes after the snapshot', async (t) => {
   const { storage } = await setup(t);
-  await put(storage, 'events', 'initial', {});
-  await put(storage, 'conversation-views', 'initial', {});
+  await put(storage, 'events', 'initial', {}, 'events');
+  await put(storage, 'conversation-views', 'initial', {}, 'conversations');
   await storage.diagnosticTransaction(context, async (snapshot) => {
-    await put(storage, 'events', 'later', {});
-    await put(storage, 'conversation-views', 'later', {});
-    assert.equal((await snapshot.list('events', { limit: 10 })).items.length, 1);
-    assert.equal((await snapshot.list('conversation-views', { limit: 10 })).items.length, 1);
+    await put(storage, 'events', 'later', {}, 'events');
+    await put(storage, 'conversation-views', 'later', {}, 'conversations');
+    assert.equal((await snapshot.list('events', { limit: 10 }, 'events')).items.length, 1);
+    assert.equal(
+      (await snapshot.list('conversation-views', { limit: 10 }, 'conversations')).items.length,
+      1,
+    );
     await assert.rejects(
-      snapshot.put('events', { id: 'bad', expectedRevision: null, value: {} }),
+      snapshot.put('events', { id: 'bad', expectedRevision: null, value: {} }, 'events'),
       /diagnostics_read_only/,
     );
   });
-  assert.ok(await get(storage, 'events', 'later'));
-  assert.ok(await get(storage, 'conversation-views', 'later'));
+  assert.ok(await get(storage, 'events', 'later', 'events'));
+  assert.ok(await get(storage, 'conversation-views', 'later', 'conversations'));
 });
 
 test('serializes concurrent creates for the same account without orphaned PA files', async (t) => {
@@ -332,12 +362,18 @@ test('keeps intercepted diagnostic scans on their original paired snapshot', asy
   await host.enable(context, 'filtered-diagnostics');
   const at = '2026-11-05T03:14:39.000Z';
   const event = { received: { event: { timestamp: at } } };
-  for (const id of ['visible', 'hidden']) await put(storage, 'events', id, event);
-  await put(storage, 'conversation-views', 'main', { conversationId: 'main' });
+  for (const id of ['visible', 'hidden']) await put(storage, 'events', id, event, 'events');
+  await put(storage, 'conversation-views', 'main', { conversationId: 'main' }, 'conversations');
   function detail(runId) {
     return { run: { runId, conversationId: 'main', startedAt: at }, events: [] };
   }
-  await put(storage, 'conversation-run-details', 'earlier-run', detail('earlier-run'));
+  await put(
+    storage,
+    'conversation-run-details',
+    'earlier-run',
+    detail('earlier-run'),
+    'conversations',
+  );
   const diagnostics = createDiagnosticQueries(host.wrapStorage(storage));
   const rows = [];
   await diagnostics.scan(
@@ -346,8 +382,14 @@ test('keeps intercepted diagnostic scans on their original paired snapshot', asy
     async (row) => {
       rows.push(row);
       if (row.id === 'visible') {
-        await put(storage, 'events', 'later-event', event);
-        await put(storage, 'conversation-run-details', 'later-run', detail('later-run'));
+        await put(storage, 'events', 'later-event', event, 'events');
+        await put(
+          storage,
+          'conversation-run-details',
+          'later-run',
+          detail('later-run'),
+          'conversations',
+        );
       }
     },
   );
@@ -359,7 +401,7 @@ test('keeps intercepted diagnostic scans on their original paired snapshot', asy
     rows.filter(({ collection }) => collection === 'conversation-run-details').map(({ id }) => id),
     ['earlier-run'],
   );
-  assert.ok(await get(storage, 'conversation-run-details', 'later-run'));
+  assert.ok(await get(storage, 'conversation-run-details', 'later-run', 'conversations'));
 });
 
 test('does not acquire write transactions on stats files with no prompt retention victims', async (t) => {

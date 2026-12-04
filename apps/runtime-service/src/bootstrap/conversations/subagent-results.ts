@@ -50,7 +50,11 @@ export function createSubagentResults(options: {
       let outstanding = false;
       do {
         const page = await storage.transaction(context, (tx) =>
-          tx.list<RecordValue>(collection, { limit: 100, ...(cursor ? { cursor } : {}) }),
+          tx.list<RecordValue>(
+            collection,
+            { limit: 100, ...(cursor ? { cursor } : {}) },
+            'conversations',
+          ),
         );
         for (const row of page.items) {
           try {
@@ -78,13 +82,17 @@ export function createSubagentResults(options: {
             if (result.nativeId === record.lastDeliveredRunId) {
               if (record.activity.kind === 'completed' || record.activity.kind === 'interrupted')
                 await storage.transaction(origin, async (tx) => {
-                  const current = await tx.get<RecordValue>(collection, row.id);
+                  const current = await tx.get<RecordValue>(collection, row.id, 'conversations');
                   if (current?.value.activity.activityId === record.activity.activityId)
-                    await tx.put(collection, {
-                      id: row.id,
-                      expectedRevision: current.revision,
-                      value: { ...current.value, pending: false },
-                    });
+                    await tx.put(
+                      collection,
+                      {
+                        id: row.id,
+                        expectedRevision: current.revision,
+                        value: { ...current.value, pending: false },
+                      },
+                      'conversations',
+                    );
                 });
               if (record.activity.kind !== 'completed' && record.activity.kind !== 'interrupted')
                 outstanding = true;
@@ -102,13 +110,17 @@ export function createSubagentResults(options: {
               result.text || `Subagent ${result.status}; no final text.\n`,
             );
             const saved = await storage.transaction(origin, async (tx) => {
-              const current = await tx.get<RecordValue>(collection, row.id);
+              const current = await tx.get<RecordValue>(collection, row.id, 'conversations');
               if (!current || !current.value.pending) return null;
-              return tx.put(collection, {
-                id: row.id,
-                expectedRevision: current.revision,
-                value: { ...current.value, result, resultPath: path },
-              });
+              return tx.put(
+                collection,
+                {
+                  id: row.id,
+                  expectedRevision: current.revision,
+                  value: { ...current.value, result, resultPath: path },
+                },
+                'conversations',
+              );
             });
             if (!saved) continue;
             // Native history confirms the child turn but does not report its usage.
@@ -166,18 +178,22 @@ export function createSubagentResults(options: {
                 ).text,
               });
             await storage.transaction(origin, async (tx) => {
-              const current = await tx.get<RecordValue>(collection, row.id);
+              const current = await tx.get<RecordValue>(collection, row.id, 'conversations');
               if (!current || current.value.result?.nativeId !== result.nativeId) return;
-              await tx.put(collection, {
-                id: row.id,
-                expectedRevision: current.revision,
-                value: {
-                  ...current.value,
-                  pending: current.value.activity.activityId !== saved.value.activity.activityId,
-                  lastDeliveredRunId: result.nativeId,
-                  ...(suppressed ? { suppressed } : {}),
+              await tx.put(
+                collection,
+                {
+                  id: row.id,
+                  expectedRevision: current.revision,
+                  value: {
+                    ...current.value,
+                    pending: current.value.activity.activityId !== saved.value.activity.activityId,
+                    lastDeliveredRunId: result.nativeId,
+                    ...(suppressed ? { suppressed } : {}),
+                  },
                 },
-              });
+                'conversations',
+              );
             });
           } catch (error) {
             // One inaccessible child must not prevent other completed tasks from returning.
@@ -208,27 +224,31 @@ export function createSubagentResults(options: {
         activity.profileId + ':' + activity.parentThreadId + ':' + activity.childThreadId,
       );
       await storage.transaction(context, async (tx) => {
-        const existing = await tx.get<RecordValue>(collection, id);
+        const existing = await tx.get<RecordValue>(collection, id, 'conversations');
         if (existing?.value.activity.activityId === activity.activityId) return;
-        await tx.put(collection, {
-          id,
-          expectedRevision: existing?.revision ?? null,
-          value: {
-            context: existing?.value.context ?? context,
-            activity: {
-              ...activity,
-              userRequested:
-                activity.userRequested ?? existing?.value.activity.userRequested ?? false,
-              ...(!activity.parentRunId && existing?.value.activity.parentRunId
-                ? { parentRunId: existing.value.activity.parentRunId }
+        await tx.put(
+          collection,
+          {
+            id,
+            expectedRevision: existing?.revision ?? null,
+            value: {
+              context: existing?.value.context ?? context,
+              activity: {
+                ...activity,
+                userRequested:
+                  activity.userRequested ?? existing?.value.activity.userRequested ?? false,
+                ...(!activity.parentRunId && existing?.value.activity.parentRunId
+                  ? { parentRunId: existing.value.activity.parentRunId }
+                  : {}),
+              },
+              pending: true,
+              ...(existing?.value.lastDeliveredRunId
+                ? { lastDeliveredRunId: existing.value.lastDeliveredRunId }
                 : {}),
             },
-            pending: true,
-            ...(existing?.value.lastDeliveredRunId
-              ? { lastDeliveredRunId: existing.value.lastDeliveredRunId }
-              : {}),
           },
-        });
+          'conversations',
+        );
       });
       if (activity.kind === 'completed' || activity.kind === 'interrupted') await drain(context);
     },

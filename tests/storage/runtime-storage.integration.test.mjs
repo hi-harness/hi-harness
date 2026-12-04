@@ -197,11 +197,15 @@ test('the default v2 layout reopens its records and refuses a relocated owned pr
   });
   t.after(() => first.manager.close());
   await first.storage.transaction(context, (tx) =>
-    tx.put('conversation-control', {
-      id: 'portable',
-      expectedRevision: null,
-      value: 'follow the root',
-    }),
+    tx.put(
+      'conversation-control',
+      {
+        id: 'portable',
+        expectedRevision: null,
+        value: 'follow the root',
+      },
+      'conversations',
+    ),
   );
   assert.deepEqual((await first.manager.layout.read()).activeStorages[0].config, {});
   await first.manager.close();
@@ -209,8 +213,11 @@ test('the default v2 layout reopens its records and refuses a relocated owned pr
   t.after(() => second.manager.close());
   assert.equal(second.storage.databasePath, first.storage.databasePath);
   assert.equal(
-    (await second.storage.transaction(context, (tx) => tx.get('conversation-control', 'portable')))
-      .value,
+    (
+      await second.storage.transaction(context, (tx) =>
+        tx.get('conversation-control', 'portable', 'conversations'),
+      )
+    ).value,
     'follow the root',
   );
   await second.manager.close();

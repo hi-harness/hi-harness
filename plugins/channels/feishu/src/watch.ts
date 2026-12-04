@@ -38,7 +38,7 @@ export function createDocWatch(
   const owner = JSON.stringify([identity.appId, identity.tenantKey, identity.openId]);
   const key = 'watch-' + createHash('sha256').update(owner).digest('hex');
   const list = async () =>
-    watchRoot.array().parse((await host.loadCheckpoint(connectionId, key)) ?? []);
+    watchRoot.array().parse((await host.loadCheckpoint(connectionId, key, 'core')) ?? []);
   const handleHttp: NonNullable<ChannelAdapter['handleHttp']> = async (method, path, request) => {
     const roots = await list();
     async function view(entries: WatchRoot[]) {
@@ -85,7 +85,7 @@ export function createDocWatch(
       if (!input.success) throw new ChannelError('invalid_input');
       next = roots.filter((r) => r.id !== input.data.id);
     }
-    await host.saveCheckpoint(connectionId, next, key, host.signal);
+    await host.saveCheckpoint(connectionId, next, key, host.signal, 'core');
     return view(next);
   };
   return { list, handleHttp };

@@ -170,7 +170,11 @@ export interface ChannelPluginContext {
     events: readonly Event[],
     checkpoint?: ChannelCheckpointPublication,
   ): Promise<readonly EventReceipt[]>;
-  loadCheckpoint(connectionId: string, groupId?: string): Promise<JsonValue | null>;
+  loadCheckpoint(
+    connectionId: string,
+    groupId?: string,
+    domain?: 'core' | 'events',
+  ): Promise<JsonValue | null>;
   /** Optional so adapters also run under hosts implementing the legacy checkpoint methods. */
   loadCheckpointVersion?(
     connectionId: string,
@@ -181,6 +185,7 @@ export interface ChannelPluginContext {
     checkpoint: JsonValue,
     groupId?: string,
     runSignal?: AbortSignal,
+    domain?: 'core' | 'events',
   ): Promise<void>;
 }
 /** Shared factory shape; each host supplies only the capabilities belonging to its family. */

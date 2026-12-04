@@ -615,11 +615,19 @@ export async function assembleRuntime(
     onHook: async (context, event) => {
       const id = randomUUID();
       await storage.transaction(context, (t) =>
-        t.put('runtime-hooks', {
-          id,
-          expectedRevision: null,
-          value: { principalId: context.principalId, event, recordedAt: new Date().toISOString() },
-        }),
+        t.put(
+          'runtime-hooks',
+          {
+            id,
+            expectedRevision: null,
+            value: {
+              principalId: context.principalId,
+              event,
+              recordedAt: new Date().toISOString(),
+            },
+          },
+          'stats',
+        ),
       );
     },
   });

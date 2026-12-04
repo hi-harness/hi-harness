@@ -64,55 +64,79 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
     // Backfill live documents and retire legacy unscored observations from the indexes.
     await storage.transaction(context, async (tx) => {
       const progress = 'memory-recall-projection';
-      const initialized = await tx.get(progress, 'initialized');
-      const cleaned = await tx.get(progress, 'scored-observations-v1');
-      const gated = await tx.get(progress, 'automatic-preference-scope-v2');
+      const initialized = await tx.get(progress, 'initialized', 'memory');
+      const cleaned = await tx.get(progress, 'scored-observations-v1', 'memory');
+      const gated = await tx.get(progress, 'automatic-preference-scope-v2', 'memory');
       if (initialized && cleaned && gated) return;
-      const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
+      const state = (await tx.get<GenerationState>('memory-state', 'current', 'memory'))?.value;
       let cursor: string | undefined;
       do {
-        const page = await tx.list<MemoryDocument>('memory-documents', {
-          limit: 100,
-          ...(cursor ? { cursor } : {}),
-        });
+        const page = await tx.list<MemoryDocument>(
+          'memory-documents',
+          {
+            limit: 100,
+            ...(cursor ? { cursor } : {}),
+          },
+          'memory',
+        );
         for (const item of page.items) {
           const eligible = isMemoryRecallEligible(item.value);
-          if (!cleaned && !eligible) await tx.delete('memory-embeddings', item.id);
+          if (!cleaned && !eligible) await tx.delete('memory-embeddings', item.id, 'memory');
           const needsProjection =
             (!eligible && !cleaned) ||
             (!gated && eligible && !canRecall(item.value, state)) ||
             (!initialized && !state?.superseded[item.id] && !state?.removed[item.id]);
-          if (needsProjection && !(await tx.get(collection, item.id)))
-            await enqueue(tx, item.id, 'historical');
+          if (needsProjection && !(await tx.get(collection, item.id, 'memory')))
+            await tx.put(
+              collection,
+              { id: item.id, expectedRevision: null, value: 'historical' },
+              'memory',
+            );
         }
         cursor = page.nextCursor;
       } while (cursor);
       if (!initialized)
-        await tx.put(progress, { id: 'initialized', expectedRevision: null, value: true });
+        await tx.put(
+          progress,
+          { id: 'initialized', expectedRevision: null, value: true },
+          'memory',
+        );
       if (!cleaned)
-        await tx.put(progress, {
-          id: 'scored-observations-v1',
-          expectedRevision: null,
-          value: true,
-        });
+        await tx.put(
+          progress,
+          {
+            id: 'scored-observations-v1',
+            expectedRevision: null,
+            value: true,
+          },
+          'memory',
+        );
       if (!gated)
-        await tx.put(progress, {
-          id: 'automatic-preference-scope-v2',
-          expectedRevision: null,
-          value: true,
-        });
+        await tx.put(
+          progress,
+          {
+            id: 'automatic-preference-scope-v2',
+            expectedRevision: null,
+            value: true,
+          },
+          'memory',
+        );
     });
 
     let cursor: string | undefined;
     do {
       const page = await storage.transaction(context, (tx) =>
-        tx.list<true | 'historical'>(collection, { limit: 100, ...(cursor ? { cursor } : {}) }),
+        tx.list<true | 'historical'>(
+          collection,
+          { limit: 100, ...(cursor ? { cursor } : {}) },
+          'memory',
+        ),
       );
       for (const entry of page.items) {
         const document = await storage.transaction(context, async (tx) => {
-          const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
+          const state = (await tx.get<GenerationState>('memory-state', 'current', 'memory'))?.value;
           if (state?.superseded[entry.id] || state?.removed[entry.id]) return null;
-          const record = await tx.get<MemoryDocument>('memory-documents', entry.id);
+          const record = await tx.get<MemoryDocument>('memory-documents', entry.id, 'memory');
           return record && canRecall(record.value, state) ? record : null;
         });
         const memoryId = generatedMemoryIdPrefix + entry.id;
@@ -186,8 +210,8 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
           });
         }
         await storage.transaction(context, async (tx) => {
-          const pending = await tx.get(collection, entry.id);
-          if (pending?.revision === entry.revision) await tx.delete(collection, entry.id);
+          const pending = await tx.get(collection, entry.id, 'memory');
+          if (pending?.revision === entry.revision) await tx.delete(collection, entry.id, 'memory');
         });
       }
       cursor = page.nextCursor;
@@ -215,7 +239,7 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
       conversation: Pick<import('@hh/contracts').ConversationView, 'conversationId' | 'goalId'>,
     ) {
       return storage.transaction(context, async (tx) => {
-        const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
+        const state = (await tx.get<GenerationState>('memory-state', 'current', 'memory'))?.value;
         const visible: (typeof items)[number][] = [];
         for (const item of items) {
           if (!item.memoryId.startsWith(generatedMemoryIdPrefix)) {
@@ -223,7 +247,7 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
             continue;
           }
           const id = item.memoryId.slice(generatedMemoryIdPrefix.length);
-          const stored = await tx.get<MemoryDocument>('memory-documents', id);
+          const stored = await tx.get<MemoryDocument>('memory-documents', id, 'memory');
           if (
             !stored ||
             state?.removed[id] ||

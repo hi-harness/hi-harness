@@ -1003,12 +1003,20 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                   async *diagnosticRows<T>(
                     collection: DiagnosticCollection,
                     range: DiagnosticRange,
-                    signal?: AbortSignal,
+                    signal: AbortSignal | undefined,
+                    domain: StorageRecordDomain,
                   ) {
                     const transform = hasReadHook(collection);
-                    for await (const row of tx.diagnosticRows<T>(collection, range, signal)) {
+                    for await (const row of tx.diagnosticRows<T>(
+                      collection,
+                      range,
+                      signal,
+                      domain,
+                    )) {
                       signal?.throwIfAborted();
-                      const visible = transform ? await afterRead(collection, row.id, row) : row;
+                      const visible = transform
+                        ? await afterRead(collection, row.id, row, domain)
+                        : row;
                       signal?.throwIfAborted();
                       if (visible) yield visible;
                     }
@@ -1067,7 +1075,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                   async getMany<T>(
                     collection: string,
                     ids: readonly string[],
-                    domain?: StorageRecordDomain,
+                    domain: StorageRecordDomain,
                   ) {
                     const rows = await tx.getMany<T>(collection, ids, domain);
                     return hasReadHook(collection) ? hookedRows(collection, rows, domain) : rows;
@@ -1132,7 +1140,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                   async list<T>(
                     collection: string,
                     query: import('@hh/contracts').PageQuery,
-                    domain?: StorageRecordDomain,
+                    domain: StorageRecordDomain,
                   ) {
                     return hookedPage(
                       collection,
@@ -1140,7 +1148,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                       domain,
                     );
                   },
-                  async get<T>(collection: string, id: string, domain?: StorageRecordDomain) {
+                  async get<T>(collection: string, id: string, domain: StorageRecordDomain) {
                     return afterRead(
                       collection,
                       id,
@@ -1152,7 +1160,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                     async getForUpdate<T>(
                       collection: string,
                       id: string,
-                      domain?: StorageRecordDomain,
+                      domain: StorageRecordDomain,
                     ) {
                       return afterRead(
                         collection,
@@ -1167,7 +1175,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                     id: string,
                     selector: (value: T, key: string) => R,
                     key: string,
-                    domain?: StorageRecordDomain,
+                    domain: StorageRecordDomain,
                   ) {
                     if (!hasReadHook(collection))
                       return tx.getItem(collection, id, selector, key, domain);
@@ -1181,7 +1189,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                   async put<T>(
                     collection: string,
                     input: { id: string; expectedRevision: number | null; value: T },
-                    domain?: StorageRecordDomain,
+                    domain: StorageRecordDomain,
                   ) {
                     let value = input.value as JsonValue;
                     if (!protectedCollection(collection))

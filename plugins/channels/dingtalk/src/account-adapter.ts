@@ -381,8 +381,8 @@ export function accountAdapter(
       .digest('hex');
     const legacyKey = 'send_' + createHash('sha256').update(idempotencyKey).digest('hex');
     const saved =
-      (await host.loadCheckpoint(connectionId, key)) ??
-      (await host.loadCheckpoint(connectionId, legacyKey));
+      (await host.loadCheckpoint(connectionId, key, 'core')) ??
+      (await host.loadCheckpoint(connectionId, legacyKey, 'core'));
     if (saved !== null) {
       const previous = z
         .object({ fingerprint: z.string(), messageId: z.string().optional() })
@@ -394,7 +394,7 @@ export function accountAdapter(
     }
     requirePermission('dingtalk_chat_send');
     // 先记下发送意图，进程中断后同一操作也不会再次调用发送接口。
-    await host.saveCheckpoint(connectionId, { fingerprint }, key, signal);
+    await host.saveCheckpoint(connectionId, { fingerprint }, key, signal, 'core');
     try {
       const result = await run(
         [
@@ -414,7 +414,7 @@ export function accountAdapter(
       );
       const messageId = deliveredId(result, idempotencyKey);
       if (messageId)
-        await host.saveCheckpoint(connectionId, { fingerprint, messageId }, key, signal);
+        await host.saveCheckpoint(connectionId, { fingerprint, messageId }, key, signal, 'core');
       return messageId ? { state: 'sent', messageId } : { state: 'unknown_outcome' };
     } catch {
       // 发起调用后的错误可能发生在回执查询阶段，保留待确认的记录。
@@ -565,7 +565,7 @@ export function accountAdapter(
         const next = structuredClone(prefs);
         if (section === 'subscriptions') next.subscriptions[id] = enabled ? Date.now() : null;
         else next.permissions[id] = enabled;
-        await host.saveCheckpoint(connectionId, next, prefsKey, signal);
+        await host.saveCheckpoint(connectionId, next, prefsKey, signal, 'core');
         signal.throwIfAborted();
         prefs = next;
         if (section === 'subscriptions') await restart(group as Group);
@@ -633,7 +633,7 @@ export function accountAdapter(
         await host.saveCheckpoint(connectionId, progress, 'messages', signal);
       }
       prefsKey = 'prefs_' + createHash('sha256').update(profile).digest('hex');
-      const preferences = await host.loadCheckpoint(connectionId, prefsKey);
+      const preferences = await host.loadCheckpoint(connectionId, prefsKey, 'core');
       if (preferences !== null) prefs = preferenceSchema.parse(preferences);
       for (const group of Object.keys(subscriptions) as Group[]) await restart(group);
     },

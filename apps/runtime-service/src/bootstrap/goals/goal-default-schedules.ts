@@ -164,7 +164,7 @@ export function createGoalDefaultSchedules(deps: {
     const id = recordId(context, goalId);
     let record = await deps.storage.transaction(
       context,
-      async (tx) => (await tx.get<Installation>(collection, id))?.value,
+      async (tx) => (await tx.get<Installation>(collection, id, 'core'))?.value,
     );
     const goal = await deps.storage.goals.get(context.scope, goalId);
     const owned = goal?.ownerPrincipalId === context.principalId;
@@ -179,13 +179,17 @@ export function createGoalDefaultSchedules(deps: {
       };
       // This first durable intent is deliberately before conversation/template work.
       await deps.storage.transaction(context, (tx) =>
-        tx.put(collection, { id, expectedRevision: null, value: record! }),
+        tx.put(collection, { id, expectedRevision: null, value: record! }, 'core'),
       );
     }
     const save = () =>
       deps.storage.transaction(context, async (tx) => {
-        const current = (await tx.get<Installation>(collection, id))!;
-        await tx.put(collection, { id, expectedRevision: current.revision, value: record! });
+        const current = (await tx.get<Installation>(collection, id, 'core'))!;
+        await tx.put(
+          collection,
+          { id, expectedRevision: current.revision, value: record! },
+          'core',
+        );
       });
     if (owned && goal && (goal.state === 'active' || goal.state === 'paused')) {
       let conversationId: string | undefined;
@@ -289,7 +293,7 @@ export function createGoalDefaultSchedules(deps: {
           if (!(error instanceof ApplicationError) || error.code !== 'not_found') throw error;
         }
       }
-      await deps.storage.transaction(context, (tx) => tx.delete(collection, id));
+      await deps.storage.transaction(context, (tx) => tx.delete(collection, id, 'core'));
     }
     // Goal pause is Scheduler's deferred/parked target, not a user-visible state edit.
     // Consequently user-paused, cancelled or deleted plans are never auto-reactivated.
@@ -310,7 +314,7 @@ export function createGoalDefaultSchedules(deps: {
       await changed(context, goalId, true);
       const summary = [];
       const enrollment = await deps.storage.transaction(context, (tx) =>
-        tx.get<Installation>(collection, recordId(context, goalId)),
+        tx.get<Installation>(collection, recordId(context, goalId), 'core'),
       );
       if (!enrollment) return [];
       for (const { kind } of enrollment.value.cadence ? plans : legacyPlans) {
@@ -335,7 +339,11 @@ export function createGoalDefaultSchedules(deps: {
         let cursor: string | undefined;
         do {
           const page = await deps.storage.transaction(context, (tx) =>
-            tx.list<Installation>(collection, { limit: 100, ...(cursor ? { cursor } : {}) }),
+            tx.list<Installation>(
+              collection,
+              { limit: 100, ...(cursor ? { cursor } : {}) },
+              'core',
+            ),
           );
           for (const row of page.items) {
             if (closed) return;
@@ -351,7 +359,8 @@ export function createGoalDefaultSchedules(deps: {
           cursor = page.nextCursor;
         } while (cursor);
         const marker = JSON.stringify([context.principalId, 'goal-maintenance-backfill-v1']);
-        if (await deps.storage.transaction(context, (tx) => tx.get(collection, marker))) return;
+        if (await deps.storage.transaction(context, (tx) => tx.get(collection, marker, 'core')))
+          return;
         do {
           const page = await deps.storage.goals.list(context.scope, {
             limit: 100,
@@ -365,12 +374,16 @@ export function createGoalDefaultSchedules(deps: {
           cursor = page.nextCursor;
         } while (cursor);
         await deps.storage.transaction(context, async (tx) => {
-          if (!(await tx.get(collection, marker)))
-            await tx.put(collection, {
-              id: marker,
-              expectedRevision: null,
-              value: { kind: 'backfilled' },
-            });
+          if (!(await tx.get(collection, marker, 'core')))
+            await tx.put(
+              collection,
+              {
+                id: marker,
+                expectedRevision: null,
+                value: { kind: 'backfilled' },
+              },
+              'core',
+            );
         });
       });
       initialized.set(key, { locale, work });

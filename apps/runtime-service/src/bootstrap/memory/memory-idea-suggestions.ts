@@ -83,7 +83,9 @@ export function withMemoryIdeaSuggestions(
   const now = () => deps.now?.() ?? new Date();
   const today = () => now().toLocaleDateString('en-CA');
   const read = (context: RequestContext) =>
-    deps.storage.transaction(context, (tx) => tx.get<SuggestionState>(collection, stateId));
+    deps.storage.transaction(context, (tx) =>
+      tx.get<SuggestionState>(collection, stateId, 'memory'),
+    );
 
   async function generate(context: RequestContext, history: string[]): Promise<Suggestion[]> {
     const since = now().getTime() - recentDays * 86_400_000;
@@ -150,20 +152,24 @@ export function withMemoryIdeaSuggestions(
       });
     }
     await deps.storage.transaction(context, async (tx) => {
-      const saved = await tx.get<SuggestionState>(collection, stateId);
-      await tx.put<SuggestionState>(collection, {
-        id: stateId,
-        expectedRevision: saved?.revision ?? null,
-        value: {
-          day,
-          locale,
-          suggestions,
-          history: [
-            ...suggestions.map((item) => item.title),
-            ...(saved?.value.history ?? []),
-          ].slice(0, historyLimit),
+      const saved = await tx.get<SuggestionState>(collection, stateId, 'memory');
+      await tx.put<SuggestionState>(
+        collection,
+        {
+          id: stateId,
+          expectedRevision: saved?.revision ?? null,
+          value: {
+            day,
+            locale,
+            suggestions,
+            history: [
+              ...suggestions.map((item) => item.title),
+              ...(saved?.value.history ?? []),
+            ].slice(0, historyLimit),
+          },
         },
-      });
+        'memory',
+      );
     });
   }
 
@@ -220,23 +226,27 @@ export function withMemoryIdeaSuggestions(
       if (!startIdeaSchema.safeParse(body).success)
         throw new ApplicationError('invalid_request', 'Invalid idea selection');
       return deps.storage.transaction(context, async (tx) => {
-        const saved = await tx.get<SuggestionState>(collection, stateId);
+        const saved = await tx.get<SuggestionState>(collection, stateId, 'memory');
         const suggestion = saved?.value.suggestions.find(
           (item) => item.id === ideaId && !item.used,
         );
         if (!saved || !suggestion)
           throw new ApplicationError('not_found', 'Suggested idea not found');
         // A started suggestion is not shown again.
-        await tx.put<SuggestionState>(collection, {
-          id: stateId,
-          expectedRevision: saved.revision,
-          value: {
-            ...saved.value,
-            suggestions: saved.value.suggestions.map((item) =>
-              item.id === ideaId ? { ...item, used: true } : item,
-            ),
+        await tx.put<SuggestionState>(
+          collection,
+          {
+            id: stateId,
+            expectedRevision: saved.revision,
+            value: {
+              ...saved.value,
+              suggestions: saved.value.suggestions.map((item) =>
+                item.id === ideaId ? { ...item, used: true } : item,
+              ),
+            },
           },
-        });
+          'memory',
+        );
         return { draft: suggestion.draft };
       });
     },

@@ -41,18 +41,21 @@ test('a busy SQLite v2 writer yields to writes on other files and preserves its 
   const { storage, first } = await fixture(t);
   const held = new DatabaseSync(first.files.events.path);
   const completed = [];
-  async function write(scope, collection, id) {
+  async function write(scope, collection, id, domain) {
     await storage.transaction(context(scope), (tx) =>
-      tx.put(collection, { id, expectedRevision: null, value: { id } }),
+      tx.put(collection, { id, expectedRevision: null, value: { id } }, domain),
     );
     completed.push(id);
   }
   held.exec('BEGIN IMMEDIATE');
-  const blocked = [write(alice, 'events', 'first'), write(alice, 'events', 'second')];
+  const blocked = [
+    write(alice, 'events', 'first', 'events'),
+    write(alice, 'events', 'second', 'events'),
+  ];
   try {
     await Promise.all([
-      write(alice, 'conversation-messages', 'chat'),
-      write(bob, 'events', 'other'),
+      write(alice, 'conversation-messages', 'chat', 'conversations'),
+      write(bob, 'events', 'other', 'events'),
     ]);
     assert.deepEqual(new Set(completed), new Set(['chat', 'other']));
   } finally {
@@ -62,7 +65,7 @@ test('a busy SQLite v2 writer yields to writes on other files and preserves its 
   }
   assert.deepEqual(completed.slice(2), ['first', 'second']);
   await stopFile(first.files.events);
-  await assert.rejects(write(alice, 'events', 'closed'), /storage_closed/);
+  await assert.rejects(write(alice, 'events', 'closed', 'events'), /storage_closed/);
 });
 
 test('SQLite v2 history is bounded and reads the PA WAL snapshot on a separate connection', async (t) => {
@@ -127,7 +130,7 @@ test('SQLite v2 shutdown closes admission and waits for an accepted write', asyn
   const staged = Promise.withResolvers();
   const finish = Promise.withResolvers();
   const accepted = storage.transaction(context(alice), async (tx) => {
-    await tx.put('events', { id: 'accepted', expectedRevision: null, value: {} });
+    await tx.put('events', { id: 'accepted', expectedRevision: null, value: {} }, 'events');
     staged.resolve();
     await finish.promise;
   });
@@ -136,7 +139,7 @@ test('SQLite v2 shutdown closes admission and waits for an accepted write', asyn
     const closing = storage.close();
     await assert.rejects(
       storage.transaction(context(alice), (tx) =>
-        tx.put('events', { id: 'closed', expectedRevision: null, value: {} }),
+        tx.put('events', { id: 'closed', expectedRevision: null, value: {} }, 'events'),
       ),
       /storage_closed/,
     );

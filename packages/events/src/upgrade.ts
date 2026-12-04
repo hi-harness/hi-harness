@@ -30,7 +30,7 @@ export async function upgradeEventStorage(storage: StorageService, context: Requ
 }
 
 async function upgradeWindow(tx: StorageTransaction) {
-  if (await tx.get('event_storage', 'window-v1')) return;
+  if (await tx.get('event_storage', 'window-v1', 'events')) return;
   const windows = new Map(
     (await listRecords<WindowEntry>(tx, 'event_queue')).map((row) => [row.id, row]),
   );
@@ -42,11 +42,15 @@ async function upgradeWindow(tx: StorageTransaction) {
       if (window?.value.state) continue;
       await archive(tx, 'events', row);
       if (window) await archive(tx, 'event_queue', window);
-      await tx.put<WindowEntry>('event_queue', {
-        id: row.id,
-        expectedRevision: window?.revision ?? null,
-        value: { eventId: row.id, state: 'new' },
-      });
+      await tx.put<WindowEntry>(
+        'event_queue',
+        {
+          id: row.id,
+          expectedRevision: window?.revision ?? null,
+          value: { eventId: row.id, state: 'new' },
+        },
+        'events',
+      );
       continue;
     }
     if ('batchId' in evaluation) continue;
@@ -56,11 +60,15 @@ async function upgradeWindow(tx: StorageTransaction) {
     let queued: WindowEntry | undefined;
     if (evaluation.status === 'pending') {
       const input = DecisionInputSchema.parse(evaluation.input);
-      await tx.put<EventBatch>('event_batches', {
-        id: input.batch_id,
-        expectedRevision: null,
-        value: { input, result: null },
-      });
+      await tx.put<EventBatch>(
+        'event_batches',
+        {
+          id: input.batch_id,
+          expectedRevision: null,
+          value: { input, result: null },
+        },
+        'events',
+      );
       updated = {
         ...record,
         evaluation: {
@@ -81,11 +89,15 @@ async function upgradeWindow(tx: StorageTransaction) {
       const decisions = result.events
         .filter(({ event }) => event.request_id === record.received.event.request_id)
         .map(({ decision_result }) => decision_result);
-      await tx.put<EventBatch>('event_batches', {
-        id: result.batch_id,
-        expectedRevision: null,
-        value: { input: null, result },
-      });
+      await tx.put<EventBatch>(
+        'event_batches',
+        {
+          id: result.batch_id,
+          expectedRevision: null,
+          value: { input: null, result },
+        },
+        'events',
+      );
       const unconfirmed =
         decisions.some(({ tag }) => tag === 'do') && record.delivery?.status !== 'accepted';
       const { delivery, ...original } = record;
@@ -103,18 +115,26 @@ async function upgradeWindow(tx: StorageTransaction) {
       if (!unconfirmed && waiting.length > 0)
         queued = { eventId: row.id, state: 'wait', targets: waiting };
     }
-    await tx.put<EventRecord>('events', {
-      id: row.id,
-      expectedRevision: row.revision,
-      value: updated,
-    });
-    if (queued)
-      await tx.put<WindowEntry>('event_queue', {
+    await tx.put<EventRecord>(
+      'events',
+      {
         id: row.id,
-        expectedRevision: window?.revision ?? null,
-        value: queued,
-      });
-    else if (window) await tx.delete('event_queue', row.id);
+        expectedRevision: row.revision,
+        value: updated,
+      },
+      'events',
+    );
+    if (queued)
+      await tx.put<WindowEntry>(
+        'event_queue',
+        {
+          id: row.id,
+          expectedRevision: window?.revision ?? null,
+          value: queued,
+        },
+        'events',
+      );
+    else if (window) await tx.delete('event_queue', row.id, 'events');
   }
   for (const row of await listRecords<DeliveryEntry | { eventId: string }>(
     tx,
@@ -122,19 +142,23 @@ async function upgradeWindow(tx: StorageTransaction) {
   )) {
     if ('delivery' in row.value) continue;
     await archive(tx, 'event_delivery_queue', row);
-    await tx.delete('event_delivery_queue', row.id);
+    await tx.delete('event_delivery_queue', row.id, 'events');
   }
-  await tx.put('event_storage', {
-    id: 'window-v1',
-    expectedRevision: null,
-    value: { version: 1 },
-  });
+  await tx.put(
+    'event_storage',
+    {
+      id: 'window-v1',
+      expectedRevision: null,
+      value: { version: 1 },
+    },
+    'events',
+  );
 }
 
 async function upgradeInboxes(tx: StorageTransaction) {
-  if (await tx.get('event_storage', 'inbox-v1')) return;
+  if (await tx.get('event_storage', 'inbox-v1', 'events')) return;
   for (const row of await listRecords<WindowEntry>(tx, 'event_queue')) {
-    const record = await tx.get<EventRecord>('events', row.id);
+    const record = await tx.get<EventRecord>('events', row.id, 'events');
     if (!record) throw new Error('event_not_found');
     // A failed re-evaluation left old waits in a pending queue entry as well.
     const waiting = record.value.evaluation?.decisions.filter(({ tag }) => tag === 'wait') ?? [];
@@ -147,65 +171,89 @@ async function upgradeInboxes(tx: StorageTransaction) {
         return !decision;
       }) ?? [];
     for (const decision of waiting) {
-      await tx.put<InboxEntry>('event_inbox', {
-        id: inboxKey(decision.target, row.id),
-        expectedRevision: null,
-        value: {
-          eventId: row.id,
-          target: decision.target,
-          tag: 'wait',
-          enqueuedAt: record.value.received.receive_timestamp,
+      await tx.put<InboxEntry>(
+        'event_inbox',
+        {
+          id: inboxKey(decision.target, row.id),
+          expectedRevision: null,
+          value: {
+            eventId: row.id,
+            target: decision.target,
+            tag: 'wait',
+            enqueuedAt: record.value.received.receive_timestamp,
+          },
         },
-      });
+        'events',
+      );
     }
     let evaluation = record.value.evaluation;
     if (!remaining.length && evaluation?.status === 'pending') {
       // The last attempt failed, but all targets already had valid judgments. Restore
       // those legacy judgments separately; keep the failed input intact for diagnosis.
       const batchId = `inbox-upgrade:${row.id}`;
-      await tx.put<EventBatch>('event_batches', {
-        id: batchId,
-        expectedRevision: null,
-        value: {
-          input: null,
-          result: {
-            batch_id: batchId,
-            events: evaluation.decisions.map((decision_result) => ({
-              ...record.value.received,
-              decision_result,
-            })),
+      await tx.put<EventBatch>(
+        'event_batches',
+        {
+          id: batchId,
+          expectedRevision: null,
+          value: {
+            input: null,
+            result: {
+              batch_id: batchId,
+              events: evaluation.decisions.map((decision_result) => ({
+                ...record.value.received,
+                decision_result,
+              })),
+            },
           },
         },
-      });
+        'events',
+      );
       evaluation = { status: 'decided', batchId, decisions: evaluation.decisions };
     }
-    await tx.put<EventRecord>('events', {
-      id: record.id,
-      expectedRevision: record.revision,
-      value: {
-        ...record.value,
-        evaluation,
-        delivery:
-          record.value.delivery?.status === 'pending'
-            ? record.value.delivery
-            : { status: 'queued' },
+    await tx.put<EventRecord>(
+      'events',
+      {
+        id: record.id,
+        expectedRevision: record.revision,
+        value: {
+          ...record.value,
+          evaluation,
+          delivery:
+            record.value.delivery?.status === 'pending'
+              ? record.value.delivery
+              : { status: 'queued' },
+        },
       },
-    });
+      'events',
+    );
     if (remaining.length)
-      await tx.put<IngressEntry>('event_queue', {
-        id: row.id,
-        expectedRevision: row.revision,
-        value: { eventId: row.id, state: 'pending', targets: remaining },
-      });
-    else await tx.delete('event_queue', row.id);
+      await tx.put<IngressEntry>(
+        'event_queue',
+        {
+          id: row.id,
+          expectedRevision: row.revision,
+          value: { eventId: row.id, state: 'pending', targets: remaining },
+        },
+        'events',
+      );
+    else await tx.delete('event_queue', row.id, 'events');
   }
-  await tx.put('event_storage', { id: 'inbox-v1', expectedRevision: null, value: { version: 1 } });
+  await tx.put(
+    'event_storage',
+    { id: 'inbox-v1', expectedRevision: null, value: { version: 1 } },
+    'events',
+  );
 }
 
 async function archive(tx: StorageTransaction, collection: string, row: StoredRecord<unknown>) {
-  await tx.put('event_legacy_archive', {
-    id: JSON.stringify([collection, row.id]),
-    expectedRevision: null,
-    value: { collection, ...row },
-  });
+  await tx.put(
+    'event_legacy_archive',
+    {
+      id: JSON.stringify([collection, row.id]),
+      expectedRevision: null,
+      value: { collection, ...row },
+    },
+    'events',
+  );
 }

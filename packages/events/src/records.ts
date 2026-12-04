@@ -30,7 +30,7 @@ export function assertCurrentDelivery(entry: DeliveryEntry) {
 }
 
 export function listRecords<T>(tx: StorageTransaction, collection: string) {
-  return readAllRows<T>((query) => tx.list(collection, query));
+  return readAllRows<T>((query) => tx.list(collection, query, 'events'));
 }
 
 export function eventQueueRecords(tx: EventReadTransaction) {

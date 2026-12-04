@@ -23,8 +23,8 @@ const recordId = (context: RequestContext, kind: Kind | 'selfCheck') =>
 /** Host-owned identities let Decision distinguish default timers from source text. */
 export async function defaultScheduleIds(storage: StorageService, context: RequestContext) {
   return storage.transaction(context, async (tx) => ({
-    welcome: (await tx.get<DefaultSchedule>(collection, recordId(context, 'welcome')))?.value
-      .scheduleId,
+    welcome: (await tx.get<DefaultSchedule>(collection, recordId(context, 'welcome'), 'core'))
+      ?.value.scheduleId,
   }));
 }
 
@@ -36,7 +36,7 @@ export async function needsLegacyReviewExcerpts(
   conversationId: string,
 ) {
   const record = await storage.transaction(context, (tx) =>
-    tx.get<DefaultSchedule>(collection, recordId(context, 'communicationReview')),
+    tx.get<DefaultSchedule>(collection, recordId(context, 'communicationReview'), 'core'),
   );
   if (record?.value.scheduleId !== scheduleId) return false;
   // Older customized plans can still depend on the host-provided excerpts.
@@ -66,7 +66,7 @@ export function createDefaultSchedules(deps: {
     const daily = kind === 'dataQuality' || kind === 'communicationReview';
     const instruction = await defaultScheduleText(kind, locale, conversationId);
     let record = await deps.storage.transaction(context, async (tx) => {
-      const previous = await tx.get<DefaultSchedule>(collection, id);
+      const previous = await tx.get<DefaultSchedule>(collection, id, 'core');
       if (previous) return previous.value;
       if (!canCreate) return undefined;
       const value: DefaultSchedule = {
@@ -90,15 +90,19 @@ export function createDefaultSchedules(deps: {
           missedFirePolicy: 'once',
         },
       };
-      await tx.put(collection, { id, expectedRevision: null, value });
+      await tx.put(collection, { id, expectedRevision: null, value }, 'core');
       return value;
     });
     if (!record) return;
     if (!record.scheduleId && !canCreate) return;
     const save = async () => {
       await deps.storage.transaction(context, async (tx) => {
-        const current = (await tx.get<DefaultSchedule>(collection, id))!;
-        await tx.put(collection, { id, expectedRevision: current.revision, value: record! });
+        const current = (await tx.get<DefaultSchedule>(collection, id, 'core'))!;
+        await tx.put(
+          collection,
+          { id, expectedRevision: current.revision, value: record! },
+          'core',
+        );
       });
     };
     if (!record.scheduleId) {
@@ -152,7 +156,7 @@ export function createDefaultSchedules(deps: {
   async function retireSelfCheck(context: RequestContext) {
     const id = recordId(context, 'selfCheck');
     const row = await deps.storage.transaction(context, (tx) =>
-      tx.get<DefaultSchedule>(collection, id),
+      tx.get<DefaultSchedule>(collection, id, 'core'),
     );
     if (!row) return;
     try {
@@ -164,7 +168,7 @@ export function createDefaultSchedules(deps: {
     } catch (error) {
       if (!(error instanceof ApplicationError) || error.code !== 'not_found') throw error;
     }
-    await deps.storage.transaction(context, (tx) => tx.delete(collection, id));
+    await deps.storage.transaction(context, (tx) => tx.delete(collection, id, 'core'));
   }
   return async (
     context: RequestContext,
