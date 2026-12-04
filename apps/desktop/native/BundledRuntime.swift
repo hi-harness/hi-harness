@@ -28,7 +28,6 @@ struct RuntimeStartupMigrationProgress: Decodable, Equatable {
     let phase: Phase
     let completed: Int?
     let total: Int?
-    let canRecoverSource: Bool?
 
     func estimatedPercent(elapsed: Int) -> Int {
         let range: ClosedRange<Int>
@@ -546,7 +545,7 @@ enum InstalledError: LocalizedError {
                 if ContinuousClock.now >= started + .seconds(limit) ||
                    (!process.isRunning && process.terminationStatus == 79) {
                     if process.isRunning, let state, state.storageStartupOperationId != nil,
-                       let migration = state.migration, migration.canRecoverSource != false, recovering == nil {
+                       state.migration != nil, recovering == nil {
                         if recoveryDeadline == nil {
                             recoveryDeadline = .now + .seconds(3)
                             await abortStartup(attemptId: state.attemptId)

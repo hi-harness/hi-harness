@@ -104,7 +104,6 @@ export async function runInstalledService(data, resources, pipe, edition) {
         if (error.code !== 'EPIPE') throw error;
       });
       const closed = once(worker, 'close').then(([code]) => code ?? 1);
-      let recoverableOperationId = startupOperationId;
       let ready;
       try {
         ready = await Promise.race([
@@ -114,15 +113,7 @@ export async function runInstalledService(data, resources, pipe, edition) {
             worker,
             worker.pid,
             true,
-            (progress) => {
-              const { operationId, canRecoverSource } = JSON.parse(progress);
-              if (
-                typeof operationId === 'string' &&
-                /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(operationId)
-              )
-                recoverableOperationId = canRecoverSource === false ? undefined : operationId;
-              process.stdout.write('startup-migration ' + progress + '\n');
-            },
+            (progress) => process.stdout.write('startup-migration ' + progress + '\n'),
             startedAt,
           ),
           closed,
@@ -131,11 +122,11 @@ export async function runInstalledService(data, resources, pipe, edition) {
         if (!['runtime_not_ready', 'runtime_migration_startup_timeout'].includes(error?.message))
           throw error;
         await stopExpiredWorker(worker, closed);
-        if (!recoverableOperationId) throw error;
+        if (!startupOperationId) throw error;
         ready = 79;
       }
       if (typeof ready === 'number') {
-        if (ready === 79 && recoverableOperationId && !stopping) {
+        if (ready === 79 && startupOperationId && !stopping) {
           startupOperationId = undefined;
           process.stdout.write('startup-migration-reset\n');
           startedAt = Date.now();

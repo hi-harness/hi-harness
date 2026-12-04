@@ -9,7 +9,6 @@ import {
   type StorageCheckResult,
   type StorageFormatRegistration,
   type StorageOpenContext,
-  type StorageStartupMigrationProgress,
 } from './backend.js';
 import type {
   StorageCreationMutation,
@@ -453,16 +452,7 @@ export async function applyStartupCreation<Service extends StorageService>({
     instanceId: targetId,
     backend: creation.target.format,
   };
-  const { reportStartupMigration } = context;
-  const canRecoverSource = !creation.sourceWithoutBackend;
-  const report = reportStartupMigration
-    ? (progress: StorageStartupMigrationProgress) =>
-        reportStartupMigration({
-          ...progress,
-          operationId: diagnostic.operationId,
-          canRecoverSource,
-        })
-    : undefined;
+  const { reportStartupMigration: report } = context;
   let progress: Promise<void> = Promise.resolve();
   let reportError: unknown;
   let lastReport = -Infinity;

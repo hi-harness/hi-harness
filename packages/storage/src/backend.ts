@@ -34,8 +34,6 @@ export interface StorageStartupMigrationProgress {
   readonly phase: 'schema' | 'copy' | 'check' | 'verify';
   readonly completed?: number;
   readonly total?: number;
-  readonly operationId?: string;
-  readonly canRecoverSource?: boolean;
 }
 
 export interface StorageOpenContext {
