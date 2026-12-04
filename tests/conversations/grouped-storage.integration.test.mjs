@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { createPluginHost } from '../../packages/plugin-sdk/dist/index.js';
 import { createChatStore } from '../../packages/storage/dist/chat-storage.js';
 import { createAgentDirectoryStore } from '../../packages/storage/dist/identity-storage.js';
-import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 function accountContext(accountId) {

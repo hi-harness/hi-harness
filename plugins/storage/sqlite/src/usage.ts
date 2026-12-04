@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { RequestContext } from '@hh/contracts';
 import type { RecordTable } from './sqlite/record-table.js';
-import type { SqliteStorageAdapterHandle } from './sqlite/index.js';
+import type { SqliteQueue } from './sqlite/index.js';
 import { promptCaptureExpiry } from './prompts.js';
 import type { ModelUsageStore, UsageAggregate } from '@hh/model-usage';
 import {
@@ -30,7 +30,7 @@ const unpackCapture = ({ sections, ...row }: Record<string, unknown>) =>
 
 /** Dedicated ledger, on the existing database queue; no prompts, messages or credentials. */
 export function attachModelUsageSqlite(
-  storage: Pick<SqliteStorageAdapterHandle, 'runSqlite'>,
+  storage: SqliteQueue,
   options?: {
     recordTable: RecordTable;
     conversationTable: RecordTable;

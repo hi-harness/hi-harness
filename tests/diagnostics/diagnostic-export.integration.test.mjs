@@ -10,7 +10,7 @@ import {
   openSqliteStorage,
   attachModelUsageSqlite,
   attachPromptCaptureSqlite,
-} from '../../plugins/storage/sqlite/dist/index.js';
+} from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { createDiagnosticService } from '../../packages/diagnostics/dist/index.js';
 import { createDiagnosticQueries } from '../../packages/storage/dist/extension-storage.js';
 import { createPluginHost } from '../../packages/plugin-sdk/dist/index.js';

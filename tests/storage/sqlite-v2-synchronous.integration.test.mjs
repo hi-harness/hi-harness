@@ -8,7 +8,11 @@ import {
   sqliteSplitWritesProtocol,
 } from '../../packages/sqlite-replication/dist/index.js';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
-import { openSqliteStorage, sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import {
+  openSqliteStorage,
+  sqliteV1StoragePlugin,
+} from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { runFile } from '../../plugins/storage/sqlite/dist/v2/file-execution.js';
 import { openSqliteV2Layout } from '../../plugins/storage/sqlite/dist/v2/layout.js';
 import { createSqliteV2Storage } from '../../plugins/storage/sqlite/dist/v2/storage.js';
@@ -41,7 +45,7 @@ async function command(manager, options) {
 async function managedTest(t, wrapV2Cleanup) {
   const dataRoot = await testDirectory('sqlite-v2-synchronous-managed-');
   const registry = new StorageRegistry();
-  for (const format of sqliteStoragePlugin.create()) {
+  for (const format of [...sqliteV1StoragePlugin.create(), ...sqliteStoragePlugin.create()]) {
     registry.registerFormat(
       format.formatVersion === 2 && wrapV2Cleanup
         ? { ...format, cleanup: wrapV2Cleanup(format.cleanup) }
@@ -208,11 +212,14 @@ test('a delayed manual retirement stays in the write set and cleans up while Run
 test('legacy replay uses the external source mapping and stages all selected domains together', async (t) => {
   const root = await testDirectory('sqlite-v1-legacy-route-sync-');
   const split = await openSqliteV2Layout(join(root, 'split'), 'create');
-  const legacy = await openSqliteStorage({
-    dataRoot: root,
-    databasePath: join(root, 'legacy.sqlite'),
-    exclusive: true,
-  });
+  const extensionCollection = 'external-legacy-fixture';
+  const routing = { legacyCollectionDomains: { [extensionCollection]: 'memory' } };
+  const legacy = await openSqliteStorage(
+    { dataRoot: root, databasePath: join(root, 'legacy.sqlite'), exclusive: true },
+    'create-or-adopt',
+    undefined,
+    routing,
+  );
   t.after(() => Promise.all([split.close(), legacy.close()]));
 
   const peer = new SqliteV2SynchronousStorage(split, true);
@@ -222,19 +229,8 @@ test('legacy replay uses the external source mapping and stages all selected dom
   assert.equal(peer.writes.acceptsWritesFrom(registration), true);
   await peer.writes.configure({ role: 'peer' });
 
-  const extensionCollection = 'external-legacy-fixture';
-  const routing = { legacyCollectionDomains: { [extensionCollection]: 'memory' } };
-  const capture = (operation) =>
-    legacy.runSqliteControl((db, replication) =>
-      replication.capture(
-        () => operation(db),
-        { role: 'primary', targets: [peer.writes] },
-        {
-          kind: 'legacy',
-          routing,
-        },
-      ),
-    );
+  await registration.configure({ role: 'primary', targets: [peer.writes] });
+  const capture = (operation) => legacy.runSqlite(operation);
   function insert(db, collection, id) {
     db.prepare('INSERT INTO records VALUES (?,?,?,?,?,1,?)').run(
       scope.tenantId,
@@ -246,9 +242,19 @@ test('legacy replay uses the external source mapping and stages all selected dom
     );
   }
 
+  await legacy.transaction(context, (tx) => {
+    tx.put(extensionCollection, {
+      id: 'extension',
+      value: { id: 'extension' },
+      expectedRevision: null,
+    });
+    tx.put('conversation-control', {
+      id: 'conversation',
+      value: { id: 'conversation' },
+      expectedRevision: null,
+    });
+  });
   await capture((db) => {
-    insert(db, extensionCollection, 'extension');
-    insert(db, 'conversation-control', 'conversation');
     db.prepare(
       'INSERT INTO memory_recent_jsonl_imports(id,tenant,account,agent,import_key_hash) VALUES (?,?,?,?,?)',
     ).run('fixture', scope.tenantId, scope.accountId, scope.agentId, 'hash');

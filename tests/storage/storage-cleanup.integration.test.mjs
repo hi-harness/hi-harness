@@ -12,7 +12,7 @@ import {
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
-import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import { sqliteV1StoragePlugin } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const primary = 'standard-sqlite-1-001';
@@ -32,7 +32,7 @@ async function setup(t, wrapCleanup = (capability) => capability, explicitlyConf
     ? { databasePath: join(dataRoot, 'db', 'pa.sqlite') }
     : {};
   const registry = new StorageRegistry();
-  const [registration] = sqliteStoragePlugin.create();
+  const [registration] = sqliteV1StoragePlugin.create();
   registry.registerFormat({ ...registration, cleanup: wrapCleanup(registration.cleanup) });
   async function open() {
     const manager = await StorageManager.open({
@@ -226,7 +226,7 @@ for (const makePrimary of [false, true]) {
     async (t) => {
       const dataRoot = await testDirectory('synchronous-storage-cleanup-');
       const registry = new StorageRegistry();
-      registry.registerFormat(sqliteStoragePlugin.create()[0]);
+      registry.registerFormat(sqliteV1StoragePlugin.create()[0]);
       async function open(storageStartupOperationId) {
         const manager = await StorageManager.open({
           registry,

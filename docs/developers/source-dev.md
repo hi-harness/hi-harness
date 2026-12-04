@@ -42,21 +42,13 @@ To check desktop appearance, select Blue below **Dark mode** in **Settings → G
 
 ### Verify packaged storage migration
 
-After building the workspace on macOS, run the packaged Runtime test from the repository root. It checks controlled startup migration, primary switches, synchronous writes and file cleanup. The default input is synthetic.
+After building the workspace on macOS, run the packaged Runtime tests from the repository root. The public-package test verifies that an unavailable v1 backend leaves the legacy files in place. The second test verifies v2 copying, primary switches, synchronous writes, and file cleanup. Both use synthetic data by default.
 
 ```sh
-node --test --test-name-pattern='the packaged host copies SQLite' tests/runtime/packaged-runtime.platform.test.mjs
+node --test --test-name-pattern='the packaged public host preserves legacy SQLite|the packaged host copies and switches synchronous SQLite' tests/runtime/packaged-runtime.platform.test.mjs
 ```
 
-Set `HH_TEST_DESKTOP_APP` to an extracted `.app` to test that candidate's bundled Runtime and Node. For a large-data acceptance run, set `HH_TEST_REAL_STORAGE_SOURCE` to a closed, checkpointed SQLite database larger than 5 GB. The harness copies the source to a private temporary profile, checks that the two files have different identities, and performs all writes and cleanup inside that profile. Large-data runs verify both logical and physical copies against their source and report migration timings, SQLite metadata and sampled disk use without printing record contents.
-
-To test the v1 to v2 upgrade and subsequent switches between v2 instances, run:
-
-```sh
-node --test --test-name-pattern='the packaged host upgrades to split SQLite' tests/runtime/packaged-runtime.platform.test.mjs
-```
-
-For this test, set `HH_TEST_REAL_SPLIT_STORAGE_SOURCE` to a closed, checkpointed v1 database larger than 5 GB. The same private profile isolation applies. The split test performs logical copies and reports migration timings, row counts and sampled disk use.
+Set `HH_TEST_DESKTOP_APP` to an extracted `.app` to test the bundled Runtime and Node. To verify preservation with a large legacy database, set `HH_TEST_REAL_STORAGE_SOURCE` to a closed, checkpointed SQLite v1 database larger than 5 GB. The test copies it to a private temporary profile and checks that startup leaves the copy intact.
 
 ## Build the standalone desktop client
 

@@ -5,8 +5,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { identifyPrivateFile } from '../../packages/fs/dist/index.js';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
-import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
-import { allocateManagedSqliteFile } from '../../plugins/storage/sqlite/dist/managed.js';
+import { sqliteV1StoragePlugin } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
+import { allocateManagedSqliteFile } from '../../plugins/storage/sqlite/tests/legacy/dist/managed.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const instanceId = 'standard-sqlite-1-002';
@@ -21,7 +21,7 @@ const create = {
 
 async function setup(t, interrupt) {
   const dataRoot = await testDirectory('managed-sqlite-provision-');
-  const [registration] = sqliteStoragePlugin.create();
+  const [registration] = sqliteV1StoragePlugin.create();
   const registry = new StorageRegistry();
   let first = true;
   registry.registerFormat({

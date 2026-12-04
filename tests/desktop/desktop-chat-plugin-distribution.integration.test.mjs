@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { distributionRoot } from '../../scripts/dev/distribution.mjs';
 
 test('the built catalog matches the selected plugin packages', async () => {
@@ -25,7 +25,7 @@ test('the built catalog matches the selected plugin packages', async () => {
   }
 });
 
-test('the installed SQLite storage plugin opens independent databases', async (t) => {
+test('the installed SQLite v2 plugin provisions and reopens independent databases', async (t) => {
   const { loadInstalledPlugins } = await import('../../packages/plugin-sdk/dist/index.js');
   const installed = await loadInstalledPlugins(
     join(distributionRoot, 'dist/plugin-catalog.json'),
@@ -34,43 +34,65 @@ test('the installed SQLite storage plugin opens independent databases', async (t
   const formats = await installed.storages();
   const factories = formats.filter(
     (format) =>
-      format.type === 'standard' && format.format === 'sqlite' && format.formatVersion === 1,
+      format.type === 'standard' && format.format === 'sqlite' && format.formatVersion === 2,
   );
   assert.equal(factories.length, 1);
   const [factory] = factories;
-  const dataRoot = await mkdtemp(join(tmpdir(), 'hh-storage-plugin-'));
-  const backends = [];
+  const dataRoot = await realpath(await mkdtemp(join(tmpdir(), 'hh-storage-plugin-')));
+  const backends = new Set();
   t.after(async () => {
-    await Promise.all(backends.map((backend) => backend.close()));
+    await Promise.all([...backends].map((backend) => backend.close()));
     await rm(dataRoot, { recursive: true, force: true });
   });
-  const options = factory.configSchema.parse({});
-  const first = await factory.create(options, { dataRoot, instanceId: 'standard-sqlite-1-001' });
-  backends.push(first);
-  const second = await factory.create(options, { dataRoot, instanceId: 'standard-sqlite-1-002' });
-  backends.push(second);
-  assert.equal(first.storage.databasePath, join(await realpath(dataRoot), 'db', 'pa.sqlite'));
-  assert.notEqual(first.storage.databasePath, second.storage.databasePath);
-  assert.equal(first.storage.runSqlite, undefined);
-  assert.equal(first.storage.runSqliteControl, undefined);
-  assert.equal(typeof first.replication.apply, 'function');
+
+  const config = factory.managedConfigSchema.parse({});
+  const instances = [
+    { instanceId: 'standard-sqlite-v2-001', value: 'first' },
+    { instanceId: 'standard-sqlite-v2-002', value: 'second' },
+  ];
   const context = {
     scope: { tenantId: 'test', accountId: 'owner', agentId: 'default' },
     principalId: 'owner',
     requestId: 'storage-plugin',
     traceId: 'storage-plugin',
   };
-  await first.storage.transaction(context, (tx) =>
-    tx.put('plugin-test', { id: 'first', expectedRevision: null, value: 'first' }),
-  );
-  assert.equal(
-    await second.storage.transaction(context, (tx) => tx.get('plugin-test', 'first')),
-    null,
-  );
-  assert.equal(
-    (await first.storage.transaction(context, (tx) => tx.get('plugin-test', 'first'))).value,
-    'first',
-  );
+  const opened = [];
+  for (const { instanceId, value } of instances) {
+    const options = { dataRoot, instanceId, exclusive: true };
+    const backend = await factory.provisionManaged(config, {
+      ...options,
+      managedOperationId: 'provision-' + value,
+    });
+    backends.add(backend);
+    assert.equal(
+      dirname(dirname(backend.storage.databasePath)),
+      join(dataRoot, 'db', 'instances', instanceId),
+    );
+    assert.equal(backend.storage.runSqlite, undefined);
+    assert.equal(backend.storage.runSqliteControl, undefined);
+    assert.equal(typeof backend.synchronousWrites.prepare, 'function');
+    const expectedIdentity = await backend.migration.identify();
+    opened.push({ options, expectedIdentity, backend, value });
+    assert.equal(
+      await backend.storage.transaction(context, (tx) => tx.get('plugin-test', 'same-id', 'core')),
+      null,
+    );
+    await backend.storage.transaction(context, (tx) =>
+      tx.put('plugin-test', { id: 'same-id', expectedRevision: null, value }, 'core'),
+    );
+  }
+
+  for (const { options, expectedIdentity, backend, value } of opened) {
+    await backend.close();
+    backends.delete(backend);
+    const reopened = await factory.create(config, { ...options, expectedIdentity, mode: 'reopen' });
+    backends.add(reopened);
+    assert.equal(reopened.storage.databasePath, expectedIdentity.location);
+    const record = await reopened.storage.transaction(context, (tx) =>
+      tx.get('plugin-test', 'same-id', 'core'),
+    );
+    assert.equal(record.value, value);
+  }
 });
 
 test('skill sync and source operations require a registered distribution source', async () => {

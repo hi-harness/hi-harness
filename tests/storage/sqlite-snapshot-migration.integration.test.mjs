@@ -5,9 +5,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { copyStorage, verifyStorageMigration } from '../../packages/storage/dist/migration.js';
-import { openSqliteStorage, sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
-import { withRestoreCheckpoint } from '../../plugins/storage/sqlite/dist/sqlite/migration-checkpoint.js';
-import { createSqliteMigration } from '../../plugins/storage/sqlite/dist/sqlite/migration.js';
+import {
+  openSqliteStorage,
+  sqliteV1StoragePlugin,
+} from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
+import { withRestoreCheckpoint } from '../../plugins/storage/sqlite/tests/legacy/dist/sqlite/migration-checkpoint.js';
+import { createSqliteMigration } from '../../plugins/storage/sqlite/tests/legacy/dist/sqlite/migration.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const format = { type: 'standard', format: 'sqlite', formatVersion: 1 };
@@ -64,7 +67,7 @@ for (const method of ['logical', 'physical']) {
     }
     const start = { epoch: 'legacy-copy-source', sequence: 0 };
     await storage.replication.activate({ role: 'primary', start });
-    const [registration] = await sqliteStoragePlugin.create();
+    const [registration] = await sqliteV1StoragePlugin.create();
     assert.equal(registration.canCopyManagedFrom(format, method), true);
     assert.equal(registration.canCopyManagedFrom({ ...format, formatVersion: 2 }, method), false);
 
@@ -472,7 +475,7 @@ test('replace only a proven inactive destination and roll back partial writes on
 
 test('registered SQLite stores expose migration and refuse path and file aliases', async (t) => {
   const root = await testDirectory('storage-snapshot-alias-');
-  const [registration] = await sqliteStoragePlugin.create();
+  const [registration] = await sqliteV1StoragePlugin.create();
   const original = await registration.create(
     {},
     {

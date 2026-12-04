@@ -1,9 +1,9 @@
 # SQLite storage plugin
 
-The public distribution installs this standard storage plugin. The Runtime discovers its factory
-from the installed catalog before opening storage. A factory instance owns one SQLite database,
-its schema migrations, the operation queue, and its typed memory, usage, and prompt adapters.
+The public distribution installs this standard storage plugin and registers SQLite v2.
+The Runtime discovers the factory from its installed catalog. SQLite v2 stores account data in
+a shared database and keeps separate databases per assistant and data domain.
 
-The default instance opens the existing `db/pa.sqlite` under the configured Runtime data root.
-The storage layer coordinates lifecycle and routing through its backend contracts. Consumers
-receive domain stores from the Runtime assembly without importing a SQLite implementation.
+The storage manager coordinates lifecycle and routing through its backend contracts. Consumers
+receive domain stores from the Runtime assembly. The file importer can read a legacy SQLite
+database when a separately supplied v1 backend registers the matching source format.

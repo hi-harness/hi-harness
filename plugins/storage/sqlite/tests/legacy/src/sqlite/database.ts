@@ -1,5 +1,5 @@
-import { GoalListVersions } from './goal-versions.js';
-import { createHistoryReader } from './history-read.js';
+import { GoalListVersions } from '../../../../dist/sqlite/goal-versions.js';
+import { createHistoryReader } from '../../../../dist/sqlite/history-read.js';
 import { observeSqliteQueue } from '@hh/observability';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -14,14 +14,15 @@ import {
 } from '@hh/storage/backend';
 import {
   storageMigrationIdentityMatches,
+  type LegacyCollectionRouting,
   type StorageMigrationIdentity,
 } from '@hh/storage/migration';
 import { checkCurrentSqliteSchema, migrate } from './migrate.js';
-import { createGoalStore } from './goals.js';
-import { createTaskStore } from './tasks.js';
-import { createGoalProgressStore } from './goal-progress.js';
-import { createRecordCache, recordTransaction } from './records.js';
-import { createAccountStore } from './accounts.js';
+import { createGoalStore } from '../../../../dist/sqlite/goals.js';
+import { createTaskStore } from '../../../../dist/sqlite/tasks.js';
+import { createGoalProgressStore } from '../../../../dist/sqlite/goal-progress.js';
+import { createRecordCache, recordTransaction } from '../../../../dist/sqlite/records.js';
+import { createAccountStore } from '../../../../dist/sqlite/accounts.js';
 import { assertAccountScope, assertDataScope } from '@hh/contracts';
 import type { StorageReplicationBackend } from '@hh/storage/replication';
 import {
@@ -47,6 +48,7 @@ export async function openSqliteStorage(
   options: SqliteStorageOptions | string,
   mode: StorageOpenMode = 'create-or-adopt',
   expectedIdentity?: StorageMigrationIdentity,
+  routing: LegacyCollectionRouting = {},
 ): Promise<SqliteStorageAdapterHandle> {
   if (typeof options !== 'string' && !path.isAbsolute(options.dataRoot))
     throw new Error('dataRoot must be an absolute directory');
@@ -117,7 +119,7 @@ export async function openSqliteStorage(
       return work;
     }
     function run<T>(operation: () => Promise<T>): Promise<T> {
-      return enqueue(() => replication.capture(operation, topology));
+      return enqueue(() => replication.capture(operation, topology, { kind: 'legacy', routing }));
     }
     const versions = new GoalListVersions(
       typeof options === 'string' || options.exclusive === true,

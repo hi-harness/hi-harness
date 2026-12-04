@@ -15,7 +15,10 @@ import {
   type StorageMigrationIdentity,
 } from '@hh/storage/migration';
 import type { SqliteStorageAdapterHandle } from './database.js';
-import { copySqliteMigrationData, countSqliteMigrationRows } from './migration-data.js';
+import {
+  copySqliteMigrationData,
+  countSqliteMigrationRows,
+} from '../../../../dist/sqlite/migration-data.js';
 import { clearCopiedSqliteReplication } from '@hh/sqlite-replication';
 import { queuedTransaction } from '@hh/sqlite-replication';
 

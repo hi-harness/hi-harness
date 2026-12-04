@@ -10,7 +10,7 @@ import {
   StorageRegistry,
 } from '../../packages/storage/dist/manager.js';
 import { copyStorage } from '../../packages/storage/dist/migration.js';
-import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import { sqliteV1StoragePlugin } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const sourceId = 'standard-test-1-001';
@@ -359,7 +359,7 @@ test('recover a missing layout from the exact sealed publication and fail closed
 
 async function prepareSqlite(t, inspectRequest) {
   const dataRoot = await testDirectory('sqlite-publication-');
-  const registration = sqliteStoragePlugin.create()[0];
+  const registration = sqliteV1StoragePlugin.create()[0];
   const registry = new StorageRegistry();
   registry.registerFormat(registration);
   const initial = {

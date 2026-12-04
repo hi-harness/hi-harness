@@ -13,25 +13,30 @@ import { testDirectory } from '../support/test-directory.mjs';
 
 async function withTransientCloseFailure(attemptedClose) {
   const installed = await installedPlugins();
+  const wrap = (backend) => ({
+    ...backend,
+    async close() {
+      if (attemptedClose() === 1) throw new Error('Transient storage close failure');
+      await backend.close();
+    },
+  });
   return {
     ...installed,
     async storages(isEnabled) {
       return (await installed.storages(isEnabled)).map((registration) =>
-        registration.format !== 'sqlite'
-          ? registration
-          : {
+        registration.type === 'standard' &&
+        registration.format === 'sqlite' &&
+        registration.formatVersion === 2
+          ? {
               ...registration,
-              async create(config, context) {
-                const backend = await registration.create(config, context);
-                return {
-                  ...backend,
-                  async close() {
-                    if (attemptedClose() === 1) throw new Error('Transient storage close failure');
-                    await backend.close();
-                  },
-                };
+              async provisionManaged(config, context) {
+                return wrap(await registration.provisionManaged(config, context));
               },
-            },
+              async create(config, context) {
+                return wrap(await registration.create(config, context));
+              },
+            }
+          : registration,
       );
     },
   };

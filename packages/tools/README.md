@@ -38,7 +38,7 @@ goals_notify 的说明要求先判断用户关系、有用增量与知情时效�
 协调工具只接受 RuntimeHost 解析的当前 `ToolOrigin`，未托管的原生会话返回 `managed_run_required`。advance 由 Goals 校验主聊来源、目标 owner 和 active 状态，再进入现有会话队列；notify 由 Notifications 从来源 Goal 会话查目标及固定汇报主聊。模型不能填写来源身份或通知目的地。Runtime Service 丢弃外部 origin，按当前 SDK/native Session 重新解析；受托管的进展工具同时使用真实产品 runId。入队和通知使用产品 runId、callId、工具名组成的稳定操作 ID 去重。
 
 ```ts
-const tools = createGoalToolService(storage); // storage 来自 openSqliteStorage
+const tools = createGoalToolService(storage); // storage 由 Runtime 装配
 await tools.list(context, runId); // 11 个 ToolDefinition
 await tools.invoke(context, { name: 'goals_get', input: { goalId }, callId, runId });
 // → { callId, isError: false, output: Goal } 或 { isError: true, output: { error: 'not_found' } }

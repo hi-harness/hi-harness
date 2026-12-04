@@ -3,8 +3,8 @@ import { readFile, realpath } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { eventIdFromRequestId } from '@hh/contracts/event-id';
-import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
-import { createSqliteMigration } from '../../plugins/storage/sqlite/dist/sqlite/migration.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
+import { createSqliteMigration } from '../../plugins/storage/sqlite/tests/legacy/dist/sqlite/migration.js';
 import { openSqliteV2Layout } from '../../plugins/storage/sqlite/dist/v2/layout.js';
 import { copySqliteV1LogicalToV2 } from '../../plugins/storage/sqlite/dist/v2/logical-migration.js';
 import { sqliteV2StorageFormat } from '../../plugins/storage/sqlite/dist/v2/registration.js';
@@ -24,6 +24,47 @@ async function migration(t) {
   t.after(() => v2.close());
   return { v1, source, v2 };
 }
+
+test('a logical v1 copy rejects a valid snapshot after the live source changes', async (t) => {
+  const { v1, source, v2 } = await migration(t);
+  const context = { scope, principalId: scope.accountId };
+  await v1.transaction(context, (tx) =>
+    tx.put('conversation-control', {
+      id: 'before',
+      value: 'before snapshot',
+      expectedRevision: null,
+    }),
+  );
+  const snapshot = await source.snapshot();
+  await v1.transaction(context, (tx) =>
+    tx.put('conversation-control', {
+      id: 'after',
+      value: 'after snapshot',
+      expectedRevision: null,
+    }),
+  );
+  await assert.rejects(
+    copySqliteV1LogicalToV2(v2, { ...source, snapshot: async () => snapshot }),
+    /storage_migration_source_changed/,
+  );
+});
+
+test('a logical v1 copy checks the staged bytes against the reported dataset fingerprint', async (t) => {
+  const { source, v2 } = await migration(t);
+  await assert.rejects(
+    copySqliteV1LogicalToV2(v2, {
+      ...source,
+      async snapshot() {
+        const snapshot = await source.snapshot();
+        return {
+          ...snapshot,
+          fingerprint: { ...snapshot.fingerprint, sha256: '0'.repeat(64) },
+        };
+      },
+    }),
+    /storage_migration_snapshot_fingerprint_mismatch/,
+  );
+});
 
 test('the v1 logical adapter routes accounts and PA files, rebuilds FTS, and archives only unreferenced details', async (t) => {
   const { v1, source, v2 } = await migration(t);

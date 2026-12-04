@@ -42,21 +42,13 @@ pnpm runtime:dev
 
 ### 验证打包版存储迁移
 
-在 macOS 构建工作区后，从仓库根目录运行以下打包版 Runtime 测试。它覆盖受控启动迁移、切换主存储、同步写入和文件清理，默认使用合成数据。
+在 macOS 构建工作区后，从仓库根目录运行以下打包版 Runtime 测试。第一项验证公开版在 v1 后端不可用时保留旧库文件，第二项验证 v2 复制、主库切换、同步写入和文件清理。默认使用合成数据。
 
 ```sh
-node --test --test-name-pattern='the packaged host copies SQLite' tests/runtime/packaged-runtime.platform.test.mjs
+node --test --test-name-pattern='the packaged public host preserves legacy SQLite|the packaged host copies and switches synchronous SQLite' tests/runtime/packaged-runtime.platform.test.mjs
 ```
 
-将 `HH_TEST_DESKTOP_APP` 设为已解出的 `.app`，可验证候选包内的 Runtime 和 Node。大库验收时，将 `HH_TEST_REAL_STORAGE_SOURCE` 设为已关闭并完成检查点的 SQLite 数据库，大小须超过 5 GB。测试会将源库复制到独立的临时数据目录，检查两份文件身份不同，随后仅在临时目录中写入和清理。大库验收会分别校验逻辑复制和物理复制的源库与目标库一致性，并输出迁移耗时、SQLite 元信息和抽样磁盘用量，不输出记录正文。
-
-要验证从 v1 升级到 v2 再切换 v2 实例，运行：
-
-```sh
-node --test --test-name-pattern='the packaged host upgrades to split SQLite' tests/runtime/packaged-runtime.platform.test.mjs
-```
-
-此用例的大库验收使用 `HH_TEST_REAL_SPLIT_STORAGE_SOURCE`，源 v1 数据库须已关闭并完成检查点，且大小超过 5 GB。测试也在独立临时目录中运行，通过逻辑复制迁移，并输出迁移耗时、行数和抽样磁盘用量。
+将 `HH_TEST_DESKTOP_APP` 设为解出的 `.app`，可验证包内的 Runtime 和 Node。用大型旧库验证保留行为时，将 `HH_TEST_REAL_STORAGE_SOURCE` 设为已关闭并完成检查点、大小超过 5 GB 的 SQLite v1 数据库。测试会将源库复制到独立的临时目录，再检查启动后的副本是否完好。
 
 ## 构建独立桌面端
 

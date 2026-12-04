@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import {
   openSqliteStorage,
   attachModelUsageSqlite,
-} from '../../../plugins/storage/sqlite/dist/index.js';
+} from '../../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { createBackgroundBudgetService, createModelUsageService } from '@hh/model-usage';
 
 const context = {

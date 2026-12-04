@@ -10,7 +10,7 @@ import {
   createDecisionModelSettings,
   installedPlugins,
 } from '../../apps/runtime-service/dist/index.js';
-import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { createFileSecretStore } from '../../packages/credentials/dist/index.js';
 
 const context = {

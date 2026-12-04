@@ -10,7 +10,18 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "!dist/cleanup.*",
+    "!dist/managed.*",
+    "!dist/memory/index.*",
+    "!dist/sqlite/database.*",
+    "!dist/sqlite/direct-migration.*",
+    "!dist/sqlite/migrate.*",
+    "!dist/sqlite/migration.*",
+    "!dist/sqlite/migration-checkpoint*.*",
+    "!dist/sqlite/migration-snapshot-worker.*",
+    "!dist/sqlite/migrations/00[013][0-9]-*",
+    "!dist/sqlite/migrations/002[0-7]-*"
   ],
   "scripts": {
     "build": "tsc --build",

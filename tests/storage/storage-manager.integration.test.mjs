@@ -7,6 +7,7 @@ import { test } from 'node:test';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
 import { MissingStorageDataError } from '../../packages/storage/dist/backend.js';
 import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import { sqliteV1StoragePlugin } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const format = {
@@ -632,7 +633,8 @@ test('close an invalid startup and fail closed when a published layout disappear
 test('refuse to recreate published SQLite data after the file disappears', async (t) => {
   const dataRoot = await testDirectory('storage-missing-sqlite-');
   const registry = new StorageRegistry();
-  for (const registration of sqliteStoragePlugin.create()) registry.registerFormat(registration);
+  for (const registration of [...sqliteV1StoragePlugin.create(), ...sqliteStoragePlugin.create()])
+    registry.registerFormat(registration);
   const config = {
     dataRoot,
     exclusive: true,

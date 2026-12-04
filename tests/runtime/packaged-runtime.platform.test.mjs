@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { storageDesktopRestartExitCode } from '../../apps/runtime-service/dist/launch/control.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 
 import {
   desktopConfigRoot,
@@ -167,7 +167,11 @@ function storageEvents(stderr) {
         if (typeof event.event !== 'string') continue;
         recentEventNames.push(event.event);
         if (recentEventNames.length > 30) recentEventNames.shift();
-        if (event.event.startsWith('storage.creation_')) events.push(event);
+        if (
+          event.event.startsWith('storage.creation_') ||
+          event.event === 'storage.startup_migration_skipped'
+        )
+          events.push(event);
       } catch {
         // A non-structured stderr line is not product evidence.
       }
@@ -280,27 +284,6 @@ test(
   },
 );
 
-const sqliteFormat = { type: 'standard', format: 'sqlite', formatVersion: 1 };
-const fixtureScope = ['fixture', 'fixture', 'fixture'];
-const fixtureCollection = 'installed-storage-fixture';
-const fixtureRows = 8192;
-const fixtureValue = JSON.stringify({ payload: 'x'.repeat(4096) });
-
-function seedSnapshotFixture(path) {
-  // Bulk seed the closed synthetic database. All lifecycle mutations use the Runtime API.
-  return usingDatabase(path, false, (database) => {
-    database.exec('BEGIN');
-    const insert = database.prepare(
-      'INSERT INTO records (tenant, account, agent, collection, id, revision, value) VALUES (?, ?, ?, ?, ?, 1, ?)',
-    );
-    for (let i = 0; i < fixtureRows; i++) {
-      insert.run(...fixtureScope, fixtureCollection, String(i), fixtureValue);
-    }
-    database.exec('COMMIT');
-    return database.prepare('PRAGMA user_version').get().user_version;
-  });
-}
-
 function usingDatabase(path, readOnly, inspect) {
   const database = new DatabaseSync(path, { readOnly });
   try {
@@ -308,27 +291,6 @@ function usingDatabase(path, readOnly, inspect) {
   } finally {
     database.close();
   }
-}
-
-function assertStoredTasks(path, goalId, expectedTasks, schemaVersion) {
-  // Inspect closed databases without creating WAL sidecars in the cleanup target.
-  usingDatabase(pathToFileURL(path).href + '?mode=ro&immutable=1', true, (database) => {
-    assert.equal(database.prepare('PRAGMA user_version').get().user_version, schemaVersion);
-    const fixture = database.prepare(
-      'SELECT count(*) AS rows FROM records WHERE tenant = ? AND account = ? AND agent = ? AND collection = ? AND value = ?',
-    );
-    assert.equal(fixture.get(...fixtureScope, fixtureCollection, fixtureValue).rows, fixtureRows);
-    const tasks = database.prepare(
-      'SELECT task_id AS taskId, title, revision FROM tasks WHERE goal_id = ?',
-    );
-    assert.deepEqual(
-      tasks
-        .all(goalId)
-        .map((row) => ({ ...row }))
-        .sort(byTaskId),
-      [...expectedTasks].sort(byTaskId),
-    );
-  });
 }
 
 function byTaskId(a, b) {
@@ -385,12 +347,7 @@ async function copyClosedFixture(input, destination) {
   };
 }
 
-function assertCreationEvents(
-  events,
-  operationId,
-  verifyData,
-  { minimumRows = fixtureRows, verificationDuringCopy = false } = {},
-) {
+function assertCreationEvents(events, operationId, verifyData) {
   const observed = events.filter((event) => event.operationId === operationId);
   const copied = observed.find(({ event }) => event === 'storage.creation_copied');
   const checked = observed.find(({ event }) => event === 'storage.creation_checked');
@@ -401,278 +358,95 @@ function assertCreationEvents(
   assert.ok(Number.isSafeInteger(checked.schemaVersion) && checked.schemaVersion > 0);
   assert.ok(Number.isSafeInteger(checked.mainBytes) && checked.mainBytes > 0);
   assert.ok(Number.isSafeInteger(checked.walBytes) && checked.walBytes >= 0);
-  assert.ok(Number.isSafeInteger(checked.rowCount) && checked.rowCount >= minimumRows);
+  assert.ok(Number.isSafeInteger(checked.rowCount) && checked.rowCount > 0);
   for (const entry of [copied, checked]) {
     assert.ok(Number.isFinite(entry.elapsedMs) && entry.elapsedMs >= 0);
   }
-  if (verifyData && (!verificationDuringCopy || verified.elapsedMs !== undefined))
-    assert.ok(Number.isFinite(verified.elapsedMs) && verified.elapsedMs >= 0);
+  if (verifyData) assert.ok(Number.isFinite(verified.elapsedMs) && verified.elapsedMs >= 0);
   return { copied, checked, verified };
 }
 
 test(
-  'the packaged host copies SQLite on startup, switches primary and preserves synchronous writes',
-  { ...mac, timeout: realStorageSource ? 7 * migrationStartupWait + 120_000 : 210_000 },
+  'the packaged public host preserves legacy SQLite when the v1 plugin is unavailable',
+  {
+    ...mac,
+    skip: mac.skip || distribution.package !== '@hh/distribution-public',
+    timeout: realStorageSource ? 2 * migrationStartupWait + 120_000 : 90_000,
+  },
   async (t) => {
-    const installed = await installation(
-      t,
-      process.env.HH_TEST_DESKTOP_APP,
-      realStorageSource ? migrationStartupWait : undefined,
-    );
+    const installed = await installation(t, process.env.HH_TEST_DESKTOP_APP);
     const dataRoot = await configureInstallation(installed);
-    const databaseRoot = join(dataRoot, 'db');
-    const firstPath = join(databaseRoot, 'pa.sqlite');
-    if (realStorageSource) t.after(await copyClosedFixture(realStorageSource, firstPath));
-    const instancePath = (id) => join(databaseRoot, 'instances', id, 'pa.sqlite');
+    const legacyPath = join(dataRoot, 'db', 'pa.sqlite');
+    const legacyId = 'standard-sqlite-1-001';
+    const collection = 'installed-storage-fixture';
+    const key = 'old-record';
+    const value = 'synthetic legacy record';
+    if (realStorageSource) {
+      t.after(await copyClosedFixture(realStorageSource, legacyPath));
+    } else {
+      const legacy = await openSqliteStorage({ dataRoot, exclusive: true });
+      try {
+        const scope = { tenantId: 'fixture', accountId: 'fixture', agentId: 'fixture' };
+        await legacy.transaction({ scope, principalId: 'fixture' }, (tx) =>
+          tx.put(collection, { id: key, expectedRevision: null, value }),
+        );
+      } finally {
+        await legacy.close();
+      }
+    }
+    const before = await stat(legacyPath, { bigint: true });
     const readLayout = async () => JSON.parse(await readFile(join(dataRoot, 'db.json'), 'utf8'));
-
-    let ready;
-    const storage = (command) =>
-      requestJson(ready, '/_hh/runtime/storage-instances', command, ready.storageControlToken);
-    const list = async () => (await storage({ action: 'list' })).snapshot;
-    const issue = async (command, operationId = randomUUID()) =>
-      storage({ ...command, operationId, expectedRevision: (await list()).configRevision });
-    const assertLayout = async (primary, ids) => {
-      const snapshot = await list();
+    let primaryId;
+    await withPackagedHost(t, installed, 'serve', async (ready, _restart, events) => {
+      const response = await requestJson(
+        ready,
+        '/_hh/runtime/storage-instances',
+        { action: 'list' },
+        ready.storageControlToken,
+      );
       const layout = await readLayout();
-      assert.equal(snapshot.primaryStorageId, primary);
-      assert.equal(layout.primaryStorageId, primary);
-      assert.deepEqual([...layout.synchronousStorageIds].sort(), [...ids].sort());
-      assert.deepEqual(layout.activeStorages.map(({ id }) => id).sort(), [...ids].sort());
-      for (const id of ids)
-        assert.equal(snapshot.instances.find((entry) => entry.id === id)?.state, 'ready');
-      return snapshot;
-    };
-
-    let first;
-    let goalId;
-    let taskPath;
-    let edited;
-    let removed;
-    const task = (body) => requestJson(ready, taskPath, body);
-    const createTask = async (title) => {
-      const { taskId, revision } = await task({
-        action: 'create',
-        title,
-        description: 'Synthetic installed storage fixture',
-        worker: 'human',
-        checkAt: null,
-        dueAt: null,
-      });
-      assert.ok(taskId);
-      return { taskId, revision, title };
-    };
-    const assertRoutedTasks = async (expectedTasks) => {
-      const { items } = await task();
+      primaryId = response.snapshot.primaryStorageId;
+      assert.equal(layout.primaryStorageId, primaryId);
       assert.deepEqual(
-        items.map(({ taskId, title, revision }) => ({ taskId, title, revision })).sort(byTaskId),
-        [...expectedTasks].sort(byTaskId),
+        response.snapshot.formats
+          .filter(({ format }) => format === 'sqlite')
+          .map(({ formatVersion }) => formatVersion),
+        [2],
       );
-    };
-
-    await withPackagedHost(t, installed, 'serve', async (worker) => {
-      ready = worker;
-      ({ primaryStorageId: first } = await list());
-      assert.equal((await readLayout()).primaryStorageId, first);
-      ({ goalId } = await requestJson(ready, '/v1/goals', {
-        title: 'Storage migration fixture',
-        description: 'Verify data through the packaged Runtime.',
-      }));
-      taskPath = '/v1/goals/' + goalId + '/tasks';
-      edited = await createTask('Task kept across both switches');
-      removed = await createTask('Task deleted on the second primary');
+      assert.equal(layout.activeStorages.find(({ id }) => id === primaryId)?.formatVersion, 2);
+      assert.equal(layout.activeStorages.find(({ id }) => id === legacyId)?.formatVersion, 1);
+      assert.deepEqual(layout.synchronousStorageIds ?? [primaryId], [primaryId]);
+      assert.equal(layout.scheduledRetirements?.length ?? 0, 0);
+      assert.equal(layout.cleanupOperations?.length ?? 0, 0);
+      await t.waitFor(() =>
+        assert.ok(events.some(({ event }) => event === 'storage.startup_migration_skipped')),
+      );
+      const warning = events.find(({ event }) => event === 'storage.startup_migration_skipped');
+      assert.equal(warning.reason, 'v1_backend_not_registered');
+      assert.equal(warning.sourceId, legacyId);
+      assert.equal(warning.targetId, primaryId);
     });
-    const schemaVersion = seedSnapshotFixture(firstPath);
-    const firstIdentity = await diskIdentity(firstPath);
-    t.diagnostic(
-      `SQLite fixture: schema ${schemaVersion}, ${(await stat(firstPath)).size} source bytes`,
-    );
-
-    let second;
-    let third;
-    let expectedTasks = [edited, removed];
-    await withPackagedHost(t, installed, 'serve', async (worker, restart, events) => {
-      ready = worker;
-      assert.equal((await list()).primaryStorageId, first);
-      await assertRoutedTasks(expectedTasks);
-      const storageDiskBytes = async () =>
-        (await diskBytes(databaseRoot)) + (await diskBytes(installed.scratch));
-
-      async function createInstance(primary, ids, sourcePath, settings = {}) {
-        const operationId = randomUUID();
-        const initialDiskBytes = await storageDiskBytes();
-        let peakDiskBytes = initialDiskBytes;
-        let stagedSnapshot = false;
-        const sample = async () => {
-          peakDiskBytes = Math.max(peakDiskBytes, await storageDiskBytes());
-          const scratchEntries = await readdir(installed.scratch);
-          stagedSnapshot ||= scratchEntries.some((name) =>
-            /^hh-storage-(baseline|restore)-/.test(name),
-          );
-        };
-        const result = await issue(
-          { action: 'create', format: sqliteFormat, config: {}, ...settings },
-          operationId,
-        );
-        const pending = result.snapshot.instances.find(
-          (entry) => entry.creation?.operationId === operationId,
-        );
-        assert.ok(pending);
-        assert.equal(pending.state, 'pending');
-        assert.equal(result.snapshot.primaryStorageId, primary);
-        assert.equal(result.restartRequired, true);
-        assert.equal(result.storageStartupOperationId, operationId);
-        const id = pending.id;
-        const destination = instancePath(id);
-        await assert.rejects(stat(destination), { code: 'ENOENT' });
-        const start = performance.now();
-        ready = await restart(ready, operationId, sample);
-        await sample();
-        assert.equal(stagedSnapshot, false);
-        const snapshot = await assertLayout(primary, [...ids, id]);
-        const published = snapshot.instances.find((entry) => entry.id === id);
-        assert.equal(published.creation, undefined);
-        assert.ok(!published.actions.includes('migrate'));
-        assert.notDeepEqual(await diskIdentity(destination), await diskIdentity(sourcePath));
-        await t.waitFor(() =>
-          assert.ok(
-            events.some(
-              (event) =>
-                event.operationId === operationId && event.event === 'storage.creation_verified',
-            ),
-          ),
-        );
-        const { copied, checked, verified } = assertCreationEvents(
-          events,
-          operationId,
-          settings.verifyData === true,
-        );
-        t.diagnostic(
-          `SQLite ${settings.copyMethod ?? 'logical'} copy: ${copied.elapsedMs} ms, ` +
-            `check ${checked.elapsedMs} ms (${checked.mainBytes} database bytes, ${checked.walBytes} WAL bytes, ${checked.rowCount} rows), ` +
-            `verification ${verified.elapsedMs === undefined ? 'skipped' : verified.elapsedMs + ' ms'}, ` +
-            `restart ${Math.round(performance.now() - start)} ms, ${peakDiskBytes - initialDiskBytes} extra allocated bytes at sampled peak`,
-        );
-        await assertRoutedTasks(expectedTasks);
-        return id;
-      }
-
-      async function switchPrimary(from, to, ids, path, identity, online) {
-        const original = ready;
-        const result = await issue({
-          action: 'requestPrimary',
-          targetId: to,
-          ...(online && { online }),
-        });
-        const start = performance.now();
-        if (online) {
-          assert.equal(result.restartRequired, undefined);
-          assert.equal(result.snapshot.primaryStorageId, to);
-          const session = await readFile(join(installed.directory, 'desktop-ready.json'), 'utf8');
-          assert.equal(JSON.parse(session).workerPid, original.workerPid);
-        } else {
-          assert.equal(result.restartRequired, true);
-          assert.equal(result.snapshot.primaryStorageId, from);
-          assert.equal(result.snapshot.publication.state, 'pending');
-          ready = await restart(original);
-          assert.notEqual(ready.workerPid, original.workerPid);
-          assert.notEqual(ready.storageControlToken, original.storageControlToken);
-        }
-        const snapshot = await assertLayout(to, ids);
-        assert.equal(snapshot.publication.targetId, to);
-        assert.equal(snapshot.publication.state, 'committed');
-        assert.deepEqual(await diskIdentity(path), identity);
-        await assertRoutedTasks(expectedTasks);
-        t.diagnostic(
-          `SQLite ${online ? 'online' : 'restart'} primary switch verified in ${Math.round(performance.now() - start)} ms`,
-        );
-      }
-
-      async function retireAndClean(id, primary, ids, path, identity) {
-        const { snapshot: retired } = await issue({ action: 'retire', targetId: id });
-        const instance = retired.instances.find((entry) => entry.id === id);
-        assert.equal(retired.primaryStorageId, primary);
-        assert.equal(instance?.state, 'retired');
-        assert.ok(instance.actions.includes('cleanup'));
-        assert.deepEqual(await diskIdentity(path), identity);
-        assertStoredTasks(path, goalId, expectedTasks, schemaVersion);
-        await issue({ action: 'cleanup', targetId: id });
-        const snapshot = await assertLayout(primary, ids);
-        assert.ok(
-          !snapshot.instances.find((entry) => entry.id === id)?.actions.includes('cleanup'),
-        );
-        for (const suffix of ['', '-wal', '-shm', '-journal']) {
-          await assert.rejects(stat(path + suffix), { code: 'ENOENT' });
-        }
-      }
-
-      second = await createInstance(first, [first], firstPath);
-      const secondPath = instancePath(second);
-      const secondIdentity = await diskIdentity(secondPath);
-      await switchPrimary(first, second, [first, second], secondPath, secondIdentity, true);
-      const updated = await task({
-        action: 'update',
-        taskId: edited.taskId,
-        expectedRevision: edited.revision,
-        patch: { title: 'Existing task updated while the second instance was primary' },
-      });
-      assert.equal(updated.revision, edited.revision + 1);
-      const deletion = await task({
-        action: 'delete',
-        taskId: removed.taskId,
-        expectedRevision: removed.revision,
-      });
-      assert.equal(deletion.status, 'deleted');
-      expectedTasks = [
-        { taskId: updated.taskId, title: updated.title, revision: updated.revision },
-        await createTask('Task created while the second instance was primary'),
-      ];
-      await switchPrimary(second, first, [first, second], firstPath, firstIdentity);
-      expectedTasks.push(await createTask('Task created after restarting on the first instance'));
-      await switchPrimary(first, second, [first, second], secondPath, secondIdentity, true);
-      await retireAndClean(first, second, [second], firstPath, firstIdentity);
-
+    await withPackagedHost(t, installed, 'serve', async () => {
+      const layout = await readLayout();
+      assert.equal(layout.primaryStorageId, primaryId);
       assert.equal(
-        (await list()).formats.find(({ format }) => format === 'sqlite')?.physicalCopyAvailable,
-        true,
+        layout.activeStorages.filter(({ formatVersion }) => formatVersion === 2).length,
+        1,
       );
-      const physical = await createInstance(second, [second], secondPath, {
-        copyMethod: 'physical',
-        verifyData: Boolean(realStorageSource),
-      });
-      const physicalPath = instancePath(physical);
-      const physicalIdentity = await diskIdentity(physicalPath);
-      expectedTasks.push(await createTask('Task written while the physical copy was enabled'));
-      await retireAndClean(physical, second, [second], physicalPath, physicalIdentity);
-
-      third = await createInstance(second, [second], secondPath, { verifyData: true });
-      expectedTasks.push(await createTask('Task written to both enabled instances'));
-      if (realStorageSource) {
-        const soakStarted = performance.now();
-        for (const index of [1, 2, 3]) {
-          await delay(11_000);
-          expectedTasks.push(await createTask(`Sustained synchronous write ${index}`));
-          await assertRoutedTasks(expectedTasks);
-        }
-        t.diagnostic(
-          `SQLite synchronous write window: ${Math.round(performance.now() - soakStarted)} ms`,
-        );
-      }
-      await assertRoutedTasks(expectedTasks);
     });
-
-    await withPackagedHost(t, installed, 'serve', async (worker) => {
-      ready = worker;
-      await assertLayout(second, [second, third]);
-      await assertRoutedTasks(expectedTasks);
-      expectedTasks.push(
-        await createTask('Task written to both enabled instances after a cold restart'),
+    const after = await stat(legacyPath, { bigint: true });
+    for (const field of ['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'])
+      assert.equal(after[field], before[field]);
+    if (!realStorageSource) {
+      usingDatabase(pathToFileURL(legacyPath).href + '?mode=ro&immutable=1', true, (database) =>
+        assert.equal(
+          database
+            .prepare('SELECT value FROM records WHERE collection=? AND id=?')
+            .get(collection, key)?.value,
+          JSON.stringify(value),
+        ),
       );
-      await assertRoutedTasks(expectedTasks);
-    });
-    await assert.rejects(stat(firstPath), { code: 'ENOENT' });
-    assertStoredTasks(instancePath(second), goalId, expectedTasks, schemaVersion);
-    assertStoredTasks(instancePath(third), goalId, expectedTasks, schemaVersion);
+    }
   },
 );
 
@@ -724,8 +498,7 @@ test(
   },
 );
 
-const splitSqliteFormat = { ...sqliteFormat, formatVersion: 2 };
-const realSplitSource = process.env.HH_TEST_REAL_SPLIT_STORAGE_SOURCE;
+const splitSqliteFormat = { type: 'standard', format: 'sqlite', formatVersion: 2 };
 const splitAgentFiles = new Map([
   ['pa.sqlite', 'pa_core_records'],
   ['events.sqlite', 'event_records'],
@@ -733,13 +506,16 @@ const splitAgentFiles = new Map([
   ['stats.sqlite', 'usage_records'],
   ['memory.sqlite', 'memory_records'],
 ]);
-const legacyWriteWindowMs = 24 * 60 * 60 * 1000;
 
-async function assertSplitTasks(databaseRoot, id, goalId, expectedTasks) {
+async function locateSplitLayout(databaseRoot, id) {
   const instance = join(databaseRoot, 'instances', id);
   const { directory } = JSON.parse(await readFile(join(instance, 'layout.json'), 'utf8'));
   assert.match(directory, /^layout-[a-f0-9-]{36}$/);
-  const layout = join(instance, directory);
+  return join(instance, directory);
+}
+
+async function assertSplitTasks(databaseRoot, id, goalId, expectedTasks) {
+  const layout = await locateSplitLayout(databaseRoot, id);
   const readClosed = (path, query) =>
     usingDatabase(pathToFileURL(path).href + '?mode=ro&immutable=1', true, query);
   const { schema, agentCount } = readClosed(join(layout, 'shared.sqlite'), (database) => {
@@ -792,18 +568,12 @@ async function assertSplitTasks(databaseRoot, id, goalId, expectedTasks) {
 }
 
 test(
-  'the packaged host upgrades to split SQLite and switches between synchronous v2 instances',
-  { ...mac, timeout: realSplitSource ? 4 * migrationStartupWait + 120_000 : 210_000 },
+  'the packaged host copies and switches synchronous SQLite v2 instances',
+  { ...mac, timeout: 210_000 },
   async (t) => {
-    const installed = await installation(
-      t,
-      process.env.HH_TEST_DESKTOP_APP,
-      realSplitSource ? migrationStartupWait : undefined,
-    );
+    const installed = await installation(t, process.env.HH_TEST_DESKTOP_APP);
     const dataRoot = await configureInstallation(installed);
     const databaseRoot = join(dataRoot, 'db');
-    const sourcePath = join(databaseRoot, 'pa.sqlite');
-    if (realSplitSource) t.after(await copyClosedFixture(realSplitSource, sourcePath));
     const readLayout = async () => JSON.parse(await readFile(join(dataRoot, 'db.json'), 'utf8'));
     const readyPath = join(installed.directory, 'desktop-ready.json');
     const startupPath = join(installed.directory, 'desktop-startup.json');
@@ -811,7 +581,7 @@ test(
     let goalId;
     let taskPath;
     let ready;
-    let legacy;
+    let first;
     const storage = (command) =>
       requestJson(ready, '/_hh/runtime/storage-instances', command, ready.storageControlToken);
     const list = async () => (await storage({ action: 'list' })).snapshot;
@@ -840,61 +610,55 @@ test(
     await withPackagedHost(t, installed, 'serve', async (worker) => {
       ready = worker;
       const snapshot = await list();
-      legacy = snapshot.primaryStorageId;
-      assert.equal(snapshot.instances.find(({ id }) => id === legacy)?.formatVersion, 1);
+      first = snapshot.primaryStorageId;
+      assert.equal(snapshot.instances.find(({ id }) => id === first)?.formatVersion, 2);
       ({ goalId } = await requestJson(ready, '/v1/goals', {
         title: 'SQLite v2 acceptance fixture',
-        description: 'Observe migrated and synchronously written tasks through the Runtime.',
+        description: 'Observe copied and synchronously written tasks through the Runtime.',
       }));
       assert.ok(goalId);
       taskPath = '/v1/goals/' + goalId + '/tasks';
-      await addTask('Task kept across upgrade');
-      await addTask('Task removed after upgrade');
+      await addTask('Task kept across switches');
+      await addTask('Task removed after a switch');
     });
-    const sourceIdentity = await diskIdentity(sourcePath);
-    t.diagnostic('Split migration source bytes: ' + (await stat(sourcePath)).size);
-    let first;
+    const firstPath = join(await locateSplitLayout(databaseRoot, first), 'shared.sqlite');
+    const firstIdentity = await diskIdentity(firstPath);
     let second;
     async function assertLayout(primary, ids) {
       const layout = await readLayout();
       const snapshot = await list();
       assert.equal(snapshot.primaryStorageId, primary);
       assert.equal(layout.primaryStorageId, primary);
-      assert.deepEqual(layout.activeStorages.map(({ id }) => id).sort(), [legacy, ...ids].sort());
+      assert.deepEqual(layout.activeStorages.map(({ id }) => id).sort(), [...ids].sort());
       const synchronous = layout.synchronousStorageIds ?? [primary];
-      assert.deepEqual([...synchronous].sort(), [legacy, ...ids].sort());
+      assert.deepEqual([...synchronous].sort(), [...ids].sort());
       for (const id of ids) {
         const instance = snapshot.instances.find((entry) => entry.id === id);
         assert.equal(instance?.state, 'ready');
         assert.equal(instance.formatVersion, 2);
         assert.ok(!instance.actions.includes('migrate'));
       }
-      const source = snapshot.instances.find(({ id }) => id === legacy);
-      assert.equal(source?.state, 'ready');
-      assert.equal(source.lifecycle?.state, 'scheduled');
-      assert.equal(source.lifecycle.writing, true);
-      assert.deepEqual(source.actions, []);
       return { snapshot, layout };
     }
     let beforeDesktopRestart;
     let desktopSwitchOperationId;
     await withPackagedHost(t, installed, 'serve', async (worker, restart, events, relaunch) => {
       ready = worker;
-      async function initializeSplit({ replace }) {
+      async function initializeSplit() {
         const before = await list();
         const available = before.formats.find(
           ({ format, formatVersion }) => format === 'sqlite' && formatVersion === 2,
         );
         assert.ok(available);
         assert.equal(available.physicalCopyAvailable, undefined);
-        assert.equal(available.makePrimaryRequired === true, replace);
+        assert.notEqual(available.makePrimaryRequired, true);
         const operationId = randomUUID();
         const result = await issue(
           {
             action: 'create',
             format: splitSqliteFormat,
             config: {},
-            ...(replace ? { makePrimary: true } : { verifyData: true }),
+            verifyData: true,
           },
           operationId,
         );
@@ -909,8 +673,8 @@ test(
           (entry) => entry.operationId === operationId,
         );
         assert.equal(queued.method, 'logical');
-        assert.equal(queued.makePrimary, replace);
-        assert.equal(queued.verifyData, !replace);
+        assert.equal(queued.makePrimary, false);
+        assert.equal(queued.verifyData, true);
         const storageDiskBytes = async () =>
           (await diskBytes(databaseRoot)) + (await diskBytes(installed.scratch));
         const baselineBytes = await storageDiskBytes();
@@ -945,15 +709,11 @@ test(
             ),
           ),
         );
-        const { copied, checked, verified } = assertCreationEvents(events, operationId, true, {
-          minimumRows: 1,
-          verificationDuringCopy: replace,
-        });
-        const from = replace ? 'SQLite v1 to v2' : 'SQLite v2 to v2';
+        const { copied, checked, verified } = assertCreationEvents(events, operationId, true);
         const verification =
           verified.elapsedMs === undefined ? 'during copy' : `${verified.elapsedMs} ms`;
         t.diagnostic(
-          `${from} logical copy: ${copied.elapsedMs} ms, check ${checked.elapsedMs} ms, ` +
+          `SQLite v2 logical copy: ${copied.elapsedMs} ms, check ${checked.elapsedMs} ms, ` +
             `${checked.rowCount} rows, ${checked.mainBytes} database bytes, ${checked.walBytes} WAL bytes, ` +
             `verification ${verification}, restart ${Math.round(performance.now() - started)} ms, ` +
             `${peak - baselineBytes} extra allocated bytes at sampled peak`,
@@ -961,20 +721,7 @@ test(
         return pending.id;
       }
 
-      const beforeUpgrade = Date.now();
-      first = await initializeSplit({ replace: true });
-      const upgraded = await assertLayout(first, [first]);
-      const scheduled = upgraded.layout.scheduledRetirements.find(
-        ({ targetId }) => targetId === legacy,
-      );
-      assert.ok(scheduled);
-      assert.ok(scheduled.retireAt >= beforeUpgrade + legacyWriteWindowMs);
-      assert.ok(
-        !upgraded.snapshot.instances.find(({ id }) => id === legacy).actions.includes('cleanup'),
-      );
-      assert.deepEqual(await diskIdentity(sourcePath), sourceIdentity);
-      await assertTasks();
-      second = await initializeSplit({ replace: false });
+      second = await initializeSplit();
       await assertLayout(first, [first, second]);
       await assertTasks();
 
@@ -1059,19 +806,22 @@ test(
       await addTask('Task written after the split layout reopened');
       await assertTasks();
     });
-    assert.deepEqual(await diskIdentity(sourcePath), sourceIdentity);
-    usingDatabase(pathToFileURL(sourcePath).href + '?mode=ro&immutable=1', true, (database) =>
-      assert.deepEqual(
-        database
-          .prepare('SELECT task_id AS taskId, title, revision FROM tasks WHERE goal_id=?')
-          .all(goalId)
-          .map((row) => ({ ...row }))
-          .sort(byTaskId),
-        [...expectedTasks].sort(byTaskId),
-      ),
-    );
+    assert.deepEqual(await diskIdentity(firstPath), firstIdentity);
     const agentCount = await assertSplitTasks(databaseRoot, first, goalId, expectedTasks);
     assert.equal(await assertSplitTasks(databaseRoot, second, goalId, expectedTasks), agentCount);
     t.diagnostic('SQLite v2 files per active instance: ' + (1 + agentCount * splitAgentFiles.size));
+
+    await withPackagedHost(t, installed, 'serve', async (worker) => {
+      ready = worker;
+      const { snapshot: retired } = await issue({ action: 'retire', targetId: first });
+      const retiredInstance = retired.instances.find(({ id }) => id === first);
+      assert.equal(retiredInstance?.state, 'retired');
+      assert.ok(retiredInstance.actions.includes('cleanup'));
+      assert.deepEqual(await diskIdentity(firstPath), firstIdentity);
+      await issue({ action: 'cleanup', targetId: first });
+      await assertLayout(second, [second]);
+      await assert.rejects(stat(firstPath), { code: 'ENOENT' });
+      await assertTasks();
+    });
   },
 );

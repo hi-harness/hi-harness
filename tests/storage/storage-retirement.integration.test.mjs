@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from 'node:test';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
 import { copyStorage } from '../../packages/storage/dist/migration.js';
-import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import { sqliteV1StoragePlugin } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const first = 'standard-sqlite-1-001';
@@ -21,7 +21,7 @@ const context = {
 async function setup(t, wrap = (backend) => backend) {
   const dataRoot = await testDirectory('storage-retirement-');
   const registry = new StorageRegistry();
-  const [registration] = sqliteStoragePlugin.create();
+  const [registration] = sqliteV1StoragePlugin.create();
   registry.registerFormat({
     ...registration,
     async create(config, options) {

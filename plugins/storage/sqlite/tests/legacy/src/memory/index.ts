@@ -1,10 +1,10 @@
-import type { SqliteStorageAdapterHandle } from '../sqlite/index.js';
+import type { SqliteStorageAdapterHandle } from '../sqlite/database.js';
 import type { MemoryStore } from '@hh/memory/storage-ports';
 import type { RecentMemoryStore } from '@hh/memory/storage-ports';
 import type { RecentJsonlStore } from '@hh/memory/storage-ports';
-import { createMemoryStore } from './memory.js';
-import { createRecentMemoryStore } from './recent-memory.js';
-import { createRecentJsonlStore } from './recent-jsonl.js';
+import { createMemoryStore } from '../../../../dist/memory/memory.js';
+import { createRecentMemoryStore } from '../../../../dist/memory/recent-memory.js';
+import { createRecentJsonlStore } from '../../../../dist/memory/recent-jsonl.js';
 
 /** Bind Memory's stores to the host's existing SQLite connection and operation queue. */
 export async function attachMemorySqlite(

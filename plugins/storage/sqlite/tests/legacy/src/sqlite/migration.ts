@@ -30,7 +30,7 @@ import {
   copySqliteMigrationData,
   sqliteMigrationDataset,
   sqliteMigrationFingerprintInBatches,
-} from './migration-data.js';
+} from '../../../../dist/sqlite/migration-data.js';
 import { queuedTransaction } from '@hh/sqlite-replication';
 
 const maxChunkBytes = 64 * 1024;

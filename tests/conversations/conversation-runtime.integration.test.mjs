@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import {
   attachModelUsageSqlite,
   openSqliteStorage,
-} from '../../plugins/storage/sqlite/dist/index.js';
+} from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
 import { createModelUsageService } from '../../packages/model-usage/dist/index.js';
 import { createChatStore } from '../../packages/storage/dist/chat-storage.js';

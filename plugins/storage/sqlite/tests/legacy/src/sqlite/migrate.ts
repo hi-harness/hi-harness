@@ -38,8 +38,8 @@ import { wikiBrowseMigration } from './migrations/0026-wiki-browse.js';
 
 import { conversationRowsMigration } from './migrations/0027-conversation-rows.js';
 
-import { diagnosticTimeMigration } from './migrations/0028-diagnostic-time.js';
-import { outputIndexMigration } from './migrations/0029-output-index.js';
+import { diagnosticTimeMigration } from '../../../../dist/sqlite/migrations/0028-diagnostic-time.js';
+import { outputIndexMigration } from '../../../../dist/sqlite/migrations/0029-output-index.js';
 import { promptObservationMigration } from './migrations/0033-prompt-observation.js';
 
 const migrations = [

@@ -6,7 +6,7 @@ import test from 'node:test';
 import { createChannelHost } from '../../packages/channel-host/dist/index.js';
 import { createEventService } from '../../packages/events/dist/index.js';
 import { openImBatches } from '../../plugins/channels/feishu/dist/im-batch.js';
-import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 
 const context = {
   principalId: 'sample-principal',

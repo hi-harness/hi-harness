@@ -5,6 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
 import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import { sqliteV1StoragePlugin } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const format = { type: 'standard', format: 'sqlite', formatVersion: 1 };
@@ -18,7 +19,7 @@ const collection = 'replication-fixture';
 async function install(t, configure) {
   const dataRoot = await testDirectory('online-storage-control-');
   const registry = new StorageRegistry();
-  for (const registration of await sqliteStoragePlugin.create())
+  for (const registration of [...sqliteV1StoragePlugin.create(), ...sqliteStoragePlugin.create()])
     registry.registerFormat(configure?.sqlite?.(registration) ?? registration);
   if (configure?.auxiliary) registry.registerFormat(configure.auxiliary);
   async function open(supportsStorageStartup = false, storageStartupOperationId) {

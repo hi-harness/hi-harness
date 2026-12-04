@@ -32,7 +32,9 @@ The Runtime checks the new SQLite database before activating it. **Verify data a
 
 ### Upgrade to split SQLite storage
 
-If SQLite v1 is the only active standard storage and no replication is configured, choose the SQLite v2 format. Confirm that the new instance becomes primary and choose **Restart and initialize**. The Runtime logically copies and verifies the data before activating v2. For 24 hours after activation, v2 serves reads and v1 receives the same writes. Runtime then removes v1 from the write set and marks it as retired. Files with verified ownership are deleted automatically 72 hours after retirement. The storage page shows the scheduled retirement and cleanup status.
+A new installation starts with an empty SQLite v2 primary. If the current primary is SQLite v1 and its backend has registered, the Runtime copies the legacy file and verifies the result before switching to v2. A copy or verification failure leaves v1 primary. After a successful switch, v1 continues to receive synchronous writes for 24 hours. The Runtime then retires it and removes files with verified ownership 72 hours after retirement. The Storage Space page shows its retirement and cleanup schedule.
+
+The public distribution includes the SQLite v2 backend. When the v1 backend is unavailable, the Runtime starts a new empty SQLite v2 primary and logs that it skipped the existing v1 data. It retains the v1 files and any existing instance records without scheduling their cleanup. Installing the v1 backend later does not merge the files into the active v2 database.
 
 SQLite v2 stores account data in a shared database and gives each assistant separate databases for core records, events, conversations, statistics, and memory. Create another SQLite v2 instance if you want synchronous writes to multiple stores. Initialization runs at restart and leaves reads on the current primary unless you choose **Make the new instance primary**.
 

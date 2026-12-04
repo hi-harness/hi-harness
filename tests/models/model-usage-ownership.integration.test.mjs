@@ -7,7 +7,7 @@ import {
   openSqliteStorage,
   attachModelUsageSqlite,
   attachPromptCaptureSqlite,
-} from '../../plugins/storage/sqlite/dist/index.js';
+} from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { createModelUsageService } from '../../packages/model-usage/dist/index.js';
 
 import { startGateway } from '../../packages/gateway/dist/index.js';

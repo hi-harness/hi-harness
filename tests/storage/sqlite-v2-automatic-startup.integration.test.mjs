@@ -4,9 +4,14 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
 import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import {
+  createLegacySqliteFormat,
+  sqliteV1StoragePlugin,
+} from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
-const [legacy, split] = sqliteStoragePlugin.create();
+const [legacy] = sqliteV1StoragePlugin.create();
+const [split] = sqliteStoragePlugin.create();
 const legacyInitial = { type: 'standard', format: 'sqlite', formatVersion: 1, config: {} };
 const initial = { type: 'standard', format: 'sqlite', formatVersion: 2, config: {} };
 const legacyId = 'standard-sqlite-1-001';
@@ -154,7 +159,9 @@ test('a loaded backend with unmapped legacy rows leaves v1 primary and can retry
     await manager.close();
   }
   const second = await open(dataRoot, {
-    source: { ...legacy, legacyCollectionDomains: { 'external-label': 'conversations' } },
+    source: createLegacySqliteFormat({
+      legacyCollectionDomains: { 'external-label': 'conversations' },
+    }),
   });
   try {
     const layout = await second.layout.read();

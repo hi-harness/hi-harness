@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
 import { sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import { sqliteV1StoragePlugin } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const legacyFormat = { type: 'standard', format: 'sqlite', formatVersion: 1 };
@@ -20,7 +21,8 @@ const context = {
 async function setup(t) {
   const dataRoot = await testDirectory('sqlite-v2-startup-');
   const registry = new StorageRegistry();
-  for (const registration of sqliteStoragePlugin.create()) registry.registerFormat(registration);
+  for (const registration of [...sqliteV1StoragePlugin.create(), ...sqliteStoragePlugin.create()])
+    registry.registerFormat(registration);
   async function open(storageStartupOperationId) {
     const manager = await StorageManager.open({
       dataRoot,

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { allocateIdentifiedPrivateFile } from '@hh/fs';
 import { MissingStorageDataError } from '../../packages/storage/dist/backend.js';
-import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import {
   openSqliteV2Layout,
   sqliteV2AgentDomains,

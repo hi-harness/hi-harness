@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
-import { createSqliteMigration } from '../../plugins/storage/sqlite/dist/sqlite/migration.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
+import { createSqliteMigration } from '../../plugins/storage/sqlite/tests/legacy/dist/sqlite/migration.js';
 import { SqliteReplication } from '../../packages/sqlite-replication/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 

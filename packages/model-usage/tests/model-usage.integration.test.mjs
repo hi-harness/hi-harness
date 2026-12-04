@@ -9,7 +9,7 @@ import {
   openSqliteStorage,
   attachModelUsageSqlite,
   attachPromptCaptureSqlite,
-} from '../../../plugins/storage/sqlite/dist/index.js';
+} from '../../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { createModelUsageService } from '@hh/model-usage';
 
 const context = {

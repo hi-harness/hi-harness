@@ -10,7 +10,7 @@ import {
   type RequestContext,
 } from '@hh/contracts';
 import type { PromptCaptureStore } from '@hh/model-usage';
-import type { SqliteStorageAdapterHandle } from './sqlite/index.js';
+import type { SqliteQueue } from './sqlite/index.js';
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
@@ -31,7 +31,7 @@ export const promptCaptureExpiry = () =>
   new Date(Date.now() - promptCaptureLimits.retentionDays * 86400000).toISOString();
 
 export function attachPromptCaptureSqlite(
-  storage: Pick<SqliteStorageAdapterHandle, 'runSqlite'>,
+  storage: SqliteQueue,
   pruneLocally = true,
 ): PromptCaptureStore {
   async function settings(

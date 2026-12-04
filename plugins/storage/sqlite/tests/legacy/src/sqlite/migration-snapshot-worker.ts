@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { parentPort, workerData } from 'node:worker_threads';
 import { pathToFileURL } from 'node:url';
-import { sqliteMigrationFingerprint } from './migration-data.js';
+import { sqliteMigrationFingerprint } from '../../../../dist/sqlite/migration-data.js';
 import { readSqliteReplicationState } from '@hh/sqlite-replication';
 
 const { file, checkIntegrity } = workerData as { file: string; checkIntegrity: boolean };

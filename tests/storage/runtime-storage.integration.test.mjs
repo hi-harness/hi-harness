@@ -9,7 +9,10 @@ import {
   loadInstalledPlugins,
 } from '../../packages/plugin-sdk/dist/index.js';
 import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
-import { openSqliteStorage, sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
+import {
+  openSqliteStorage,
+  sqliteV1StoragePlugin,
+} from '../../plugins/storage/sqlite/tests/legacy/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const installedCatalog = process.env.HH_PLUGIN_CATALOG;
@@ -37,7 +40,7 @@ async function writeCatalog(root, plugins) {
   return filename;
 }
 
-test('an explicit legacy catalog preserves the old primary and artifact root if migration fails', async (t) => {
+test('an explicit legacy catalog preserves the old file and artifact root while booting v2', async (t) => {
   const directory = await testDirectory('legacy-catalog-');
   const dataRoot = join(directory, 'runtime-data');
   const legacyRoot = join(directory, 'legacy-artifacts');
@@ -69,9 +72,10 @@ test('an explicit legacy catalog preserves the old primary and artifact root if 
   delete process.env.HH_PLUGIN_CATALOG;
   try {
     service = await startRuntimeService(config);
-    assert.equal(service.storage.databasePath, await realpath(databasePath));
+    assert.notEqual(service.storage.databasePath, await realpath(databasePath));
     const layout = JSON.parse(await readFile(join(dataRoot, 'db.json'), 'utf8'));
-    assert.equal(layout.primaryStorageId, 'standard-sqlite-1-001');
+    assert.equal(layout.primaryStorageId, 'standard-sqlite-2-001');
+    assert.deepEqual(layout.synchronousStorageIds, [layout.primaryStorageId]);
     const request = async (path, body) => {
       const response = await fetch(service.url + path, {
         method: body ? 'POST' : 'GET',
@@ -95,7 +99,9 @@ test('an explicit legacy catalog preserves the old primary and artifact root if 
     );
     await assert.rejects(stat(join(dataRoot, 'goals', goal.goalId)), { code: 'ENOENT' });
     assert.deepEqual(
-      JSON.parse(await readFile(join(dataRoot, 'db.json'), 'utf8')).activeStorages[0].config,
+      JSON.parse(await readFile(join(dataRoot, 'db.json'), 'utf8')).activeStorages.find(
+        ({ formatVersion }) => formatVersion === 1,
+      ).config,
       { databasePath },
     );
   } finally {
@@ -152,7 +158,7 @@ test('a v1 profile and its records remain portable when using the v1 format expl
   const original = join(directory, 'original');
   const moved = join(directory, 'moved');
   const registry = new StorageRegistry();
-  const legacy = sqliteStoragePlugin.create().find(({ formatVersion }) => formatVersion === 1);
+  const [legacy] = sqliteV1StoragePlugin.create();
   registry.registerFormat(legacy);
   const open = (dataRoot) =>
     StorageManager.open({
