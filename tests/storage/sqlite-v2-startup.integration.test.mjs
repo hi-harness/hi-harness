@@ -130,15 +130,8 @@ test('mirror writes to v1 for 24 hours and clean it 72 hours after retirement', 
     upgraded.executeStorageCommand({ action: 'localDirectory', instanceId: 'missing' }),
     { code: 'not_found' },
   );
-  assert.deepEqual(instance(await list(upgraded)).actions, []);
-  await assert.rejects(
-    upgraded.executeStorageCommand({
-      action: 'requestPrimary',
-      targetId: first,
-      expectedRevision: result.configRevision,
-      operationId: 'try-promote-legacy',
-    }),
-  );
+  // A migration retirement can be paused by reselecting the old primary.
+  assert.deepEqual(instance(details).actions, ['requestPrimary']);
   await upgraded.close();
 
   const reopened = await open();
