@@ -68,4 +68,9 @@ export {
   allocateIdentifiedPrivateFile,
   privateFileAllocationReceipt,
 } from './private-file-allocation.js';
-export { acquirePrivateProcessOwner, preparePrivateDirectory } from './private-owner.js';
+export {
+  acquirePrivateProcessOwner,
+  listPrivateDirectoryEntries,
+  preparePrivateDirectory,
+  resolvePrivateDirectory,
+} from './private-owner.js';

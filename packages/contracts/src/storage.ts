@@ -15,6 +15,13 @@ const expected = {
   expectedRevision: z.number().int().positive(),
 };
 
+export const defaultStorageRetirementSchedule = { delayHours: 24, retainHours: 72 } as const;
+export const storageRetirementScheduleSchema = z.strictObject({
+  delayHours: z.number().int().nonnegative(),
+  retainHours: z.number().int().nonnegative(),
+});
+export type StorageRetirementSchedule = z.infer<typeof storageRetirementScheduleSchema>;
+
 export const storageInstancesCommandSchema = z.union([
   z.strictObject({ action: z.literal('list') }),
   z.strictObject({
@@ -34,7 +41,19 @@ export const storageInstancesCommandSchema = z.union([
   }),
   z.strictObject({
     ...expected,
-    action: z.enum(['migrate', 'retire', 'cleanup', 'retryCreate']),
+    action: z.literal('retire'),
+    targetId: identifier,
+    delayed: z.boolean().optional(),
+  }),
+  z.strictObject({
+    ...expected,
+    action: z.literal('retire'),
+    targetId: identifier,
+    schedule: storageRetirementScheduleSchema,
+  }),
+  z.strictObject({
+    ...expected,
+    action: z.enum(['migrate', 'cleanup', 'dismissCleaned', 'retryCreate']),
     targetId: identifier,
   }),
 ]);
@@ -54,6 +73,8 @@ export interface StorageInstancesSnapshot {
     readonly configSchema: JsonValue;
     readonly physicalCopyAvailable?: boolean;
     readonly makePrimaryAvailable?: boolean;
+    /** This logical upgrade must make the new instance primary. */
+    readonly makePrimaryRequired?: boolean;
   })[];
   readonly instances: readonly (StorageInstanceFormat & {
     readonly id: string;
@@ -67,6 +88,13 @@ export interface StorageInstancesSnapshot {
       readonly phase?: string;
       readonly error?: string;
     };
+    readonly lifecycle?:
+      | { readonly state: 'scheduled'; readonly retireAt: number; readonly writing: boolean }
+      | {
+          readonly state: 'retained' | 'cleanup_pending' | 'cleanup_blocked';
+          readonly cleanupAt: number;
+        }
+      | { readonly state: 'cleaned' };
     readonly cleanupOperation?: { readonly operationId: string; readonly expectedRevision: number };
   })[];
   readonly publication?: {

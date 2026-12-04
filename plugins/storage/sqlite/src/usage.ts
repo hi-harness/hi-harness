@@ -1,3 +1,6 @@
+import type { DatabaseSync } from 'node:sqlite';
+import type { RequestContext } from '@hh/contracts';
+import type { RecordTable } from './sqlite/record-table.js';
 import type { SqliteStorageAdapterHandle } from './sqlite/index.js';
 import { promptCaptureExpiry } from './prompts.js';
 import type { ModelUsageStore, UsageAggregate } from '@hh/model-usage';
@@ -28,7 +31,14 @@ const unpackCapture = ({ sections, ...row }: Record<string, unknown>) =>
 /** Dedicated ledger, on the existing database queue; no prompts, messages or credentials. */
 export function attachModelUsageSqlite(
   storage: Pick<SqliteStorageAdapterHandle, 'runSqlite'>,
+  options?: {
+    recordTable: RecordTable;
+    conversationTable: RecordTable;
+    openConversations(context: RequestContext): DatabaseSync;
+  },
 ): ModelUsageStore {
+  const table = options?.recordTable ?? 'records';
+  const conversations = options?.conversationTable ?? 'records';
   let nextCleanup = 0;
   return {
     accountTotals: (context, start, end) =>
@@ -79,7 +89,9 @@ export function attachModelUsageSqlite(
             ...(filters.sessionId ? [filters.sessionId] : []),
             ...(filters.stage ? [filters.stage] : []),
           );
-        const runTrigger = db.prepare(`
+        const conversationDatabase = options?.openConversations(context);
+        try {
+          const runTrigger = (conversationDatabase ?? db).prepare(`
           SELECT coalesce(json_extract(work.value, '$.trigger.kind'),
             CASE WHEN json_extract(message.value, '$.role')='user'
               AND json_extract(message.value, '$.origin') IS NULL THEN 'human' END) AS kind,
@@ -88,8 +100,8 @@ export function attachModelUsageSqlite(
                 AND json_extract(message.value, '$.origin') IS NULL
               THEN coalesce(json_extract(message.value, '$.displayText'),
                 json_extract(message.value, '$.text')) END), 1, 160) AS summary
-          FROM records AS work
-          LEFT JOIN records AS message ON message.tenant=work.tenant AND message.account=work.account
+          FROM ${conversations} AS work
+          LEFT JOIN ${conversations} AS message ON message.tenant=work.tenant AND message.account=work.account
             AND message.agent=work.agent AND message.collection='conversation-messages'
             AND json_extract(message.value, '$.messageId')=json_extract(work.value, '$.view.messageId')
             AND json_extract(message.value, '$.conversationId')=json_extract(work.value, '$.view.conversationId')
@@ -99,90 +111,93 @@ export function attachModelUsageSqlite(
             AND json_extract(work.value, '$.view.conversationId')=?
           LIMIT 1
         `);
-        const cutoff = promptCaptureExpiry();
-        const prompts =
-          db.prepare(`SELECT id, source, captured_at AS capturedAt, sections FROM prompt_captures
+          const cutoff = promptCaptureExpiry();
+          const prompts =
+            db.prepare(`SELECT id, source, captured_at AS capturedAt, sections FROM prompt_captures
           WHERE tenant=? AND account=? AND agent=? AND principal=? AND observation_id=?
           AND captured_at>=? ORDER BY captured_at DESC, rowid DESC`);
-        const calls = db.prepare(`SELECT value FROM records
+          const calls = db.prepare(`SELECT value FROM ${table}
           WHERE tenant=? AND account=? AND agent=? AND collection=? AND id>=? AND id<?
           ORDER BY id DESC LIMIT 100`);
-        const response = db.prepare(`SELECT id, source, captured_at AS capturedAt, sections
+          const response = db.prepare(`SELECT id, source, captured_at AS capturedAt, sections
           FROM prompt_captures WHERE tenant=? AND account=? AND agent=? AND principal=?
           AND observation_id=? AND source='provider_response' AND captured_at>=? LIMIT 1`);
-        return {
-          hasMore: rows.length > 100,
-          items: rows
-            .slice(0, 100)
-            .map(
-              ({
-                id,
-                occurredAt,
-                model,
-                provider,
-                title,
-                scenario,
-                stage,
-                sessionId,
-                ...fields
-              }) => {
-                const observed = String(id).startsWith('run:')
-                  ? runTrigger.get(...scope, String(id).slice(4), context.principalId, sessionId!)
-                  : undefined;
-                const summary =
-                  typeof observed?.summary === 'string'
-                    ? observed.summary.replace(/\s+/g, ' ').trim()
-                    : '';
-                return {
+          return {
+            hasMore: rows.length > 100,
+            items: rows
+              .slice(0, 100)
+              .map(
+                ({
                   id,
                   occurredAt,
+                  model,
+                  provider,
+                  title,
                   scenario,
                   stage,
                   sessionId,
-                  title,
-                  ...(observed?.kind
-                    ? { trigger: { kind: observed.kind, ...(summary ? { summary } : {}) } }
-                    : {}),
-                  model,
-                  provider,
-                  usage:
-                    fields.inputTokens === null
-                      ? null
-                      : Object.fromEntries(
-                          Object.entries(fields).filter(([, value]) => value !== null),
-                        ),
-                  prompts: prompts
-                    .all(...scope, context.principalId, id!, cutoff)
-                    .map(unpackCapture),
-                  ...(String(id).startsWith('run:')
-                    ? {
-                        calls: calls
-                          .all(
-                            ...scope,
-                            callCollection,
-                            callPrefix(context.principalId, String(id)) + '"' + cutoff,
-                            callPrefix(context.principalId, String(id)) + '~',
-                          )
-                          .reverse()
-                          .map(({ value }) => {
-                            const call = JSON.parse(String(value)) as ModelUsageCall;
-                            const captured = response.get(
+                  ...fields
+                }) => {
+                  const observed = String(id).startsWith('run:')
+                    ? runTrigger.get(...scope, String(id).slice(4), context.principalId, sessionId!)
+                    : undefined;
+                  const summary =
+                    typeof observed?.summary === 'string'
+                      ? observed.summary.replace(/\s+/g, ' ').trim()
+                      : '';
+                  return {
+                    id,
+                    occurredAt,
+                    scenario,
+                    stage,
+                    sessionId,
+                    title,
+                    ...(observed?.kind
+                      ? { trigger: { kind: observed.kind, ...(summary ? { summary } : {}) } }
+                      : {}),
+                    model,
+                    provider,
+                    usage:
+                      fields.inputTokens === null
+                        ? null
+                        : Object.fromEntries(
+                            Object.entries(fields).filter(([, value]) => value !== null),
+                          ),
+                    prompts: prompts
+                      .all(...scope, context.principalId, id!, cutoff)
+                      .map(unpackCapture),
+                    ...(String(id).startsWith('run:')
+                      ? {
+                          calls: calls
+                            .all(
                               ...scope,
-                              context.principalId,
-                              call.id,
-                              cutoff,
-                            );
-                            return {
-                              ...call,
-                              ...(captured ? { response: unpackCapture(captured) } : {}),
-                            };
-                          }),
-                      }
-                    : {}),
-                } as ModelUsageOperation;
-              },
-            ),
-        };
+                              callCollection,
+                              callPrefix(context.principalId, String(id)) + '"' + cutoff,
+                              callPrefix(context.principalId, String(id)) + '~',
+                            )
+                            .reverse()
+                            .map(({ value }) => {
+                              const call = JSON.parse(String(value)) as ModelUsageCall;
+                              const captured = response.get(
+                                ...scope,
+                                context.principalId,
+                                call.id,
+                                cutoff,
+                              );
+                              return {
+                                ...call,
+                                ...(captured ? { response: unpackCapture(captured) } : {}),
+                              };
+                            }),
+                        }
+                      : {}),
+                  } as ModelUsageOperation;
+                },
+              ),
+          };
+        } finally {
+          conversationDatabase?.close();
+        }
       }),
     recordCall: (context, observationId, call) =>
       storage.runSqlite((db) => {
@@ -193,20 +208,20 @@ export function attachModelUsageSqlite(
           callCollection,
         ] as const;
         const prefix = callPrefix(context.principalId);
-        db.prepare('INSERT OR IGNORE INTO records VALUES (?,?,?,?,?,1,?)').run(
+        db.prepare(`INSERT OR IGNORE INTO ${table} VALUES (?,?,?,?,?,1,?)`).run(
           ...key,
           JSON.stringify([context.principalId, observationId, call.capturedAt, call.id]),
           JSON.stringify(call),
         );
         db.prepare(
-          `DELETE FROM records WHERE rowid IN (
-          SELECT rowid FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND id>=? AND id<?
+          `DELETE FROM ${table} WHERE rowid IN (
+          SELECT rowid FROM ${table} WHERE tenant=? AND account=? AND agent=? AND collection=? AND id>=? AND id<?
           AND json_extract(value, '$.capturedAt') < ?
         )`,
         ).run(...key, prefix, prefix + '~', promptCaptureExpiry());
         db.prepare(
-          `DELETE FROM records WHERE rowid IN (
-          SELECT rowid FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND id>=? AND id<?
+          `DELETE FROM ${table} WHERE rowid IN (
+          SELECT rowid FROM ${table} WHERE tenant=? AND account=? AND agent=? AND collection=? AND id>=? AND id<?
           ORDER BY rowid DESC LIMIT -1 OFFSET 1000
         )`,
         ).run(...key, prefix, prefix + '~');

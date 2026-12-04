@@ -44,7 +44,11 @@ function qualified(schema: Schema, name: string): string {
   return schema + '.' + identifier(name);
 }
 
-function migrationTables(database: DatabaseSync, schema: Schema): Table[] {
+function migrationTables(
+  database: DatabaseSync,
+  schema: Schema,
+  excludedTables: readonly string[] = [],
+): Table[] {
   const tables = database
     .prepare(
       'SELECT name, type AS kind, wr, strict FROM pragma_table_list WHERE schema = ? ' +
@@ -59,6 +63,7 @@ function migrationTables(database: DatabaseSync, schema: Schema): Table[] {
     const name = String(table.name);
     // Control state belongs to the destination. FTS shadow tables are exposed as virtual rows.
     if (
+      excludedTables.includes(name) ||
       name === 'schema_migrations' ||
       name.startsWith('hh_storage_') ||
       (name.startsWith('sqlite_') && name !== 'sqlite_sequence')
@@ -89,7 +94,12 @@ function textEncoding(database: DatabaseSync, schema: Schema): string {
   return encoding;
 }
 
-function migrationDefinition(database: DatabaseSync, schema: Schema, tables: readonly Table[]) {
+function migrationDefinition(
+  database: DatabaseSync,
+  schema: Schema,
+  tables: readonly Table[],
+  excludedTables: readonly string[] = [],
+) {
   const dataTables = new Set(tables.map(({ name }) => name));
   dataTables.add('schema_migrations');
   // These non-unique v28 indexes are deliberately deferred on nonempty upgrade databases.
@@ -114,7 +124,11 @@ function migrationDefinition(database: DatabaseSync, schema: Schema, tables: rea
     )
     .all()
     .filter(({ type, name, tbl_name }) => {
-      if (String(name).startsWith('hh_storage_') || String(tbl_name).startsWith('hh_storage_'))
+      if (
+        excludedTables.includes(String(tbl_name)) ||
+        String(name).startsWith('hh_storage_') ||
+        String(tbl_name).startsWith('hh_storage_')
+      )
         return false;
       if (type === 'table') return dataTables.has(String(name));
       return type !== 'index' || tbl_name !== 'records' || !optionalIndexes.has(name!);
@@ -208,14 +222,15 @@ function logicalValue(cell: Cell, decoder: TextDecoder): StorageMigrationRow[str
 function* fingerprintBatches(
   database: DatabaseSync,
   schema: Schema,
+  excludedTables: readonly string[] = [],
 ): Generator<undefined, StorageMigrationFingerprint> {
   const schemaVersion = Number(
     database.prepare('PRAGMA ' + schema + '.user_version').get()?.user_version,
   );
   if (!Number.isSafeInteger(schemaVersion) || schemaVersion < 1)
     throw new Error('storage_migration_invalid_schema_version');
-  const tables = migrationTables(database, schema);
-  const definition = migrationDefinition(database, schema, tables);
+  const tables = migrationTables(database, schema, excludedTables);
+  const definition = migrationDefinition(database, schema, tables, excludedTables);
   const datasets = [];
   for (const table of tables) {
     const hash = createHash('sha256').update(JSON.stringify(table) + '\n');
@@ -246,8 +261,9 @@ export function sqliteMigrationFingerprint(
 /** Yield the event loop while the caller continues to own the database queue. */
 export async function sqliteMigrationFingerprintInBatches(
   database: DatabaseSync,
+  excludedTables: readonly string[] = [],
 ): Promise<StorageMigrationFingerprint> {
-  const batches = fingerprintBatches(database, 'main');
+  const batches = fingerprintBatches(database, 'main', excludedTables);
   let scheduledYield = performance.now() + 8;
   for (let result = batches.next(); ; result = batches.next()) {
     if (result.done) return result.value;
@@ -351,13 +367,14 @@ export async function copySqliteMigrationData(
   from: Schema,
   to: Schema,
   onRows: (rows: number) => void = () => {},
+  excludedTables: readonly string[] = [],
 ): Promise<void> {
-  const source = migrationTables(database, from);
-  const target = migrationTables(database, to);
+  const source = migrationTables(database, from, excludedTables);
+  const target = migrationTables(database, to, excludedTables);
   if (
     JSON.stringify(source) !== JSON.stringify(target) ||
-    JSON.stringify(migrationDefinition(database, from, source)) !==
-      JSON.stringify(migrationDefinition(database, to, target))
+    JSON.stringify(migrationDefinition(database, from, source, excludedTables)) !==
+      JSON.stringify(migrationDefinition(database, to, target, excludedTables))
   )
     throw new Error('storage_migration_schema_mismatch');
   database.exec('PRAGMA defer_foreign_keys=ON');

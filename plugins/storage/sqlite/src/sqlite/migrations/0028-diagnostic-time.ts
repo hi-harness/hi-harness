@@ -1,3 +1,5 @@
+import type { DiagnosticCollection } from '@hh/storage';
+import type { RecordTable } from '../record-table.js';
 import type { DatabaseSync } from 'node:sqlite';
 import { createLogger } from '@hh/observability';
 
@@ -29,13 +31,19 @@ export const diagnosticTimeMigration = {
 } as const;
 
 const decisionRange = `${decisions} AND ${point} BETWEEN julianday(?) AND julianday(?)`;
-const runRange = `${runs} AND ${ended}>=julianday(?) AND ${started}<=julianday(?)
-  AND EXISTS (SELECT 1 FROM records AS view WHERE view.tenant=records.tenant AND view.account=records.account
+const runRange = (table: RecordTable) =>
+  `${runs} AND ${ended}>=julianday(?) AND ${started}<=julianday(?)
+  AND EXISTS (SELECT 1 FROM ${table} AS view WHERE view.tenant=records.tenant AND view.account=records.account
     AND view.agent=records.agent AND view.collection='conversation-views' AND view.id=records.value->>'$.run.conversationId')`;
-export const diagnosticPredicates = {
-  events:
-    "collection='events' AND julianday(json_extract(value,'$.received.event.timestamp')) BETWEEN julianday(?) AND julianday(?)",
-  event_batches: decisionRange,
-  event_deliveries: decisionRange,
-  'conversation-run-details': runRange,
-};
+
+export function diagnosticPredicate(collection: DiagnosticCollection, table: RecordTable): string {
+  switch (collection) {
+    case 'events':
+      return "collection='events' AND julianday(json_extract(value,'$.received.event.timestamp')) BETWEEN julianday(?) AND julianday(?)";
+    case 'event_batches':
+    case 'event_deliveries':
+      return decisionRange;
+    case 'conversation-run-details':
+      return runRange(table);
+  }
+}

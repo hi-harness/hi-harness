@@ -1,4 +1,9 @@
 import {
+  defaultStorageRetirementSchedule,
+  storageRetirementScheduleSchema,
+  type StorageRetirementSchedule,
+} from '@hh/contracts';
+import {
   storageFormatKey,
   type StorageCleanupFile,
   type StorageConnectionConfig,
@@ -12,6 +17,16 @@ import type {
 } from './layout.js';
 import type { StorageMigrationIdentity } from './migration.js';
 import { isStorageOperationName } from './storage-control-state.js';
+
+export const storageLifecycleHourMs = 60 * 60 * 1000;
+export const storageRetirementDelayMs =
+  defaultStorageRetirementSchedule.delayHours * storageLifecycleHourMs;
+
+export interface ScheduledStorageRetirement extends StorageRetirementRequest {
+  readonly retireAt: number;
+  readonly schedule?: StorageRetirementSchedule;
+  readonly cleanupProof?: StorageCleanupProof;
+}
 
 export interface StorageRetirementRequest {
   readonly operationId: string;
@@ -31,6 +46,9 @@ export interface RetiredStorageRecord extends Omit<StorageInstanceConfiguration,
   readonly operationId: string;
   readonly expectedRevision: number;
   readonly retiredRevision: number;
+  readonly cleanupNotBefore?: number;
+  readonly scheduledFromRevision?: number;
+  readonly schedule?: StorageRetirementSchedule;
   readonly cleanupProof?: StorageCleanupProof;
 }
 
@@ -66,6 +84,33 @@ function readCleanupProof(value: unknown): StorageCleanupProof {
   };
 }
 
+export function readScheduledStorageRetirement(value: unknown): ScheduledStorageRetirement {
+  if (
+    !isRecord(value) ||
+    !isStorageOperationName(value.targetId) ||
+    !isStorageOperationName(value.operationId) ||
+    typeof value.expectedRevision !== 'number' ||
+    !Number.isSafeInteger(value.expectedRevision) ||
+    value.expectedRevision < 1 ||
+    typeof value.retireAt !== 'number' ||
+    !Number.isSafeInteger(value.retireAt) ||
+    value.retireAt <= 0
+  )
+    throw new Error('Invalid scheduled storage retirement');
+  return {
+    targetId: value.targetId,
+    operationId: value.operationId,
+    expectedRevision: value.expectedRevision,
+    retireAt: value.retireAt,
+    ...(value.schedule === undefined
+      ? {}
+      : { schedule: storageRetirementScheduleSchema.parse(value.schedule) }),
+    ...(value.cleanupProof === undefined
+      ? {}
+      : { cleanupProof: readCleanupProof(value.cleanupProof) }),
+  };
+}
+
 export function readRetiredStorage(value: unknown): RetiredStorageRecord {
   if (
     !isRecord(value) ||
@@ -81,7 +126,17 @@ export function readRetiredStorage(value: unknown): RetiredStorageRecord {
     value.expectedRevision < 1 ||
     typeof value.retiredRevision !== 'number' ||
     !Number.isSafeInteger(value.retiredRevision) ||
-    value.retiredRevision !== value.expectedRevision + 1
+    value.retiredRevision !== value.expectedRevision + 1 ||
+    (value.scheduledFromRevision !== undefined &&
+      (typeof value.scheduledFromRevision !== 'number' ||
+        !Number.isSafeInteger(value.scheduledFromRevision) ||
+        value.scheduledFromRevision < 1 ||
+        value.scheduledFromRevision >= value.expectedRevision ||
+        value.cleanupNotBefore === undefined)) ||
+    (value.cleanupNotBefore !== undefined &&
+      (typeof value.cleanupNotBefore !== 'number' ||
+        !Number.isSafeInteger(value.cleanupNotBefore) ||
+        value.cleanupNotBefore <= 0))
   )
     throw new Error('Invalid retired storage instance');
   const { type, format, formatVersion } = value;
@@ -98,6 +153,13 @@ export function readRetiredStorage(value: unknown): RetiredStorageRecord {
     operationId: value.operationId,
     expectedRevision: value.expectedRevision,
     retiredRevision: value.retiredRevision,
+    ...(value.scheduledFromRevision === undefined
+      ? {}
+      : { scheduledFromRevision: value.scheduledFromRevision }),
+    ...(value.cleanupNotBefore === undefined ? {} : { cleanupNotBefore: value.cleanupNotBefore }),
+    ...(value.schedule === undefined
+      ? {}
+      : { schedule: storageRetirementScheduleSchema.parse(value.schedule) }),
     ...(value.cleanupProof === undefined
       ? {}
       : { cleanupProof: readCleanupProof(value.cleanupProof) }),
@@ -135,6 +197,15 @@ export function storageRetirementTarget(
     layout.storageCreations?.some(({ operationId }) => operationId === request.operationId)
   )
     throw new Error('storage_control_operation_conflict');
+  if (
+    layout.scheduledRetirements?.some(
+      (entry) =>
+        (entry.targetId === request.targetId && entry.operationId !== request.operationId) ||
+        (entry.operationId === request.operationId &&
+          (entry.targetId !== request.targetId || entry.retireAt > Date.now())),
+    )
+  )
+    throw new Error('storage_retirement_in_progress');
   const target = layout.activeStorages.find(({ id }) => id === request.targetId);
   if (!target) throw new Error('storage_retirement_target_unavailable');
   return target;
@@ -157,7 +228,10 @@ export async function persistStorageRetirement(
       if (replay) return { value: replay };
       const target = storageRetirementTarget(layout, primaryId, request);
       const { config: _, ...instance } = target;
-      const cleanupProof = await proof(layout, target);
+      const scheduled = layout.scheduledRetirements?.find(
+        (entry) => entry.operationId === request.operationId,
+      );
+      const cleanupProof = (await proof(layout, target)) ?? scheduled?.cleanupProof;
       const retiredRevision = layout.configRevision + 1;
       const retired: RetiredStorageRecord = {
         ...instance,
@@ -165,6 +239,16 @@ export async function persistStorageRetirement(
         expectedRevision: request.expectedRevision,
         retiredRevision,
         ...(cleanupProof ? { cleanupProof } : {}),
+        ...(scheduled
+          ? {
+              scheduledFromRevision: scheduled.expectedRevision,
+              cleanupNotBefore:
+                Date.now() +
+                (scheduled.schedule ?? defaultStorageRetirementSchedule).retainHours *
+                  storageLifecycleHourMs,
+              ...(scheduled.schedule && { schedule: scheduled.schedule }),
+            }
+          : {}),
       };
       const managed = layout.managedInstances ? { ...layout.managedInstances } : undefined;
       const identities = layout.synchronousStorageIdentities
@@ -196,6 +280,11 @@ export async function persistStorageRetirement(
               }
             : {}),
           retiredStorages: [...(layout.retiredStorages ?? []), retired],
+          ...(scheduled && {
+            scheduledRetirements: layout.scheduledRetirements!.filter(
+              (entry) => entry.operationId !== scheduled.operationId,
+            ),
+          }),
         },
       };
     });

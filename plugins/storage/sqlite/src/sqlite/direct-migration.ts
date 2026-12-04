@@ -39,6 +39,27 @@ export function assertSqliteMigrationSource(source: StorageMigrationBackend): vo
   if (!sources.has(source)) throw new Error('storage_migration_incompatible_format');
 }
 
+/** Hold the v1 queue around a consistent read while the destination is out of service. */
+export async function withSqliteV1MigrationSource<Result>(
+  source: StorageMigrationBackend,
+  operation: (database: DatabaseSync) => Promise<Result>,
+): Promise<Result> {
+  const handle = sources.get(source);
+  if (!handle) throw new Error('storage_migration_incompatible_format');
+  return handle.runSqliteControl(async (database) => {
+    const identity = await source.identify();
+    database.exec('BEGIN');
+    try {
+      const result = await operation(database);
+      if (!storageMigrationIdentityMatches(identity, await source.identify()))
+        throw new Error('storage_migration_identity_changed');
+      return result;
+    } finally {
+      if (database.isTransaction) database.exec('ROLLBACK');
+    }
+  });
+}
+
 export async function assertSqliteMigrationDestination(
   source: StorageMigrationBackend,
   target: StorageMigrationIdentity,

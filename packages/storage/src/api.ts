@@ -196,6 +196,8 @@ export type OutputIndexQuery =
   | { kind: 'resume'; after: string };
 
 export interface StorageTransaction {
+  /** Stable identity for directory creation when file provisioning precedes directory commit. */
+  agentIdForCreation?(creationKey: string): string;
   /** Runtime queue projections: no event or frozen delivery body is loaded. */
   eventInboxTargets(query: PageQuery): Promise<Page<{ key: string; target: EventTarget }>>;
   eventInboxPage(
@@ -275,6 +277,10 @@ export interface EventDeliveryMetadata {
   state: 'queued' | 'pending';
 }
 export interface StorageService {
+  diagnosticTransaction?<T>(
+    context: RequestContext,
+    operation: (transaction: StorageTransaction) => Promise<T>,
+  ): Promise<T>;
   readHistory?(
     context: RequestContext,
     query: import('@hh/contracts').ConversationHistoryQuery,

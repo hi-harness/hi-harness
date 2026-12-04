@@ -24,7 +24,7 @@ import { createRecordCache, recordTransaction } from './records.js';
 import { createAccountStore } from './accounts.js';
 import { assertAccountScope, assertDataScope } from '@hh/contracts';
 import type { StorageReplicationBackend } from '@hh/storage/replication';
-import { SqliteReplication } from './replication.js';
+import { SqliteReplication, sqliteV1SynchronousPeers } from './replication.js';
 import { stageSynchronousWrite } from './synchronous-writes.js';
 
 export interface SqliteStorageAdapterHandle extends SqliteStorageHandle {
@@ -150,7 +150,7 @@ export async function openSqliteStorage(
       prepare(mutation) {
         const pending = stageSynchronousWrite(enqueue, () => {
           if (topology?.role !== 'peer') throw new Error('storage_synchronous_target_not_peer');
-          const prepared = replication.prepareSynchronousWrite(mutation);
+          const prepared = replication.prepareSynchronousWrite(mutation, true);
           return {
             rollback: prepared.rollback,
             commit() {
@@ -167,6 +167,7 @@ export async function openSqliteStorage(
         return pending.ready;
       },
     };
+    sqliteV1SynchronousPeers.add(synchronousWrites);
     return {
       synchronousWrites,
       runSqliteControl: (operation, invalidateRecords) =>

@@ -15,6 +15,7 @@ import {
   isStorageStartupOperationId,
   runtimeMigrationStartupTimeoutMs,
   runtimeStartupTimeoutMs,
+  storageDesktopRestartExitCode,
   storageRestartExitCode,
   storageStartupTimeoutExitCode,
   type RuntimeReady,
@@ -149,7 +150,11 @@ export async function superviseRuntime(options: {
         const operationId = value.storageStartupOperationId;
         if (operationId !== undefined && !isStorageStartupOperationId(operationId)) return;
         target.send(
-          { type: 'hh.applyStoragePrimary', storageStartupOperationId: operationId },
+          {
+            type: 'hh.applyStoragePrimary',
+            storageStartupOperationId: operationId,
+            relaunchDesktop: operationId === undefined && value.relaunchDesktop === true,
+          },
           () => {},
         );
       } else if (value?.kind === 'abort_startup' && typeof value.attemptId === 'string') {
@@ -457,7 +462,12 @@ export async function superviseRuntime(options: {
           endedAt: new Date().toISOString(),
           code,
           signal,
-          expected: stopping || promoting || restarting || code === databaseBusyExitCode,
+          expected:
+            stopping ||
+            promoting ||
+            restarting ||
+            code === databaseBusyExitCode ||
+            code === storageDesktopRestartExitCode,
           diagnosticFile: reports ? diagnosticFile : undefined,
           stderrTail,
         },

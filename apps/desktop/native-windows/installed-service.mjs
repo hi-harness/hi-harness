@@ -58,7 +58,11 @@ export async function runInstalledService(data, resources, pipe, edition) {
         return;
       requestedStorageOperationId = operationId;
       worker?.stdin.write(
-        JSON.stringify({ kind: command.kind, storageStartupOperationId: operationId }) + '\n',
+        JSON.stringify({
+          kind: command.kind,
+          storageStartupOperationId: operationId,
+          relaunchDesktop: operationId === undefined && command.relaunchDesktop === true,
+        }) + '\n',
       );
     } catch {
       // Ignore malformed private host commands.
@@ -143,6 +147,12 @@ export async function runInstalledService(data, resources, pipe, edition) {
         originalServiceId = transport.serviceId;
       }
       const code = await closed;
+      if (!stopping && code === 80) {
+        // The desktop will start a fresh host after releasing its account pipe and singleton.
+        process.exitCode = code;
+        process.stdin.destroy();
+        return;
+      }
       // 76 is the shared supervisor's codexRestartExitCode after an orderly idle shutdown.
       if (!stopping && (code === 76 || code === 77 || code === 78)) {
         startupOperationId = code === 78 ? requestedStorageOperationId : undefined;

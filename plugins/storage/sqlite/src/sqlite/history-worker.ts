@@ -1,5 +1,6 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import type {
   JsonValue,
   MessageContent,
@@ -7,6 +8,11 @@ import type {
   ConversationHistoryQuery,
 } from '@hh/contracts';
 import type { RRegex } from 'rregex';
+import { identifyPrivateFile } from '@hh/fs';
+import {
+  storageMigrationIdentityMatches,
+  type StorageMigrationIdentity,
+} from '@hh/storage/migration';
 import {
   byteLimit,
   recordLimit,
@@ -18,16 +24,18 @@ import {
   type Hit,
   type Position,
 } from './history-page.js';
-import type { HistoryRead, Source } from './history-read.js';
-const { q, start, scope, principal, delegation } = workerData as {
+import { readHistorySource, type HistoryRead, type Source } from './history-read.js';
+const { q, start, scope, principal, delegation, file } = workerData as {
   q: ConversationHistoryQuery;
   start: number;
   scope: string[];
   principal: string;
   delegation?: string;
+  file?: StorageMigrationIdentity;
 };
 const { query, kind } = q;
 let regex: RRegex | undefined;
+let database: DatabaseSync | undefined;
 type ExecutionItem = {
   createdAt: string;
   seq: number;
@@ -90,6 +98,11 @@ function checkTime() {
 }
 async function read<T>(request: HistoryRead): Promise<T> {
   checkTime();
+  if (database) {
+    const value = readHistorySource(database, scope, request, 'conversation_records');
+    checkTime();
+    return value as T;
+  }
   const id = ++requestId;
   return await new Promise<T>((resolve, reject) => {
     const finish = () => {
@@ -497,7 +510,21 @@ try {
       port.close();
     }
   }
-  if (q.match !== 'regex' || regex) port.postMessage({ result: await search() });
+  if (q.match !== 'regex' || regex) {
+    if (file) {
+      if (
+        !file.fileKey ||
+        !storageMigrationIdentityMatches(file, await identifyPrivateFile(file.location))
+      )
+        throw new Error('storage_database_identity_changed');
+      database = new DatabaseSync(file.location, { readOnly: true });
+      if (!storageMigrationIdentityMatches(file, await identifyPrivateFile(file.location)))
+        throw new Error('storage_database_identity_changed');
+      // Hold one WAL snapshot across the indexed seeks that make up a history page.
+      database.exec('BEGIN');
+    }
+    port.postMessage({ result: await search() });
+  }
 } catch (e) {
   if (e instanceof BadCursor)
     port.postMessage({ error: 'invalid_request', message: 'Invalid cursor for these filters.' });
@@ -505,5 +532,6 @@ try {
     port.postMessage({ error: 'not_found', message: 'History scope not found.' });
   else throw e;
 } finally {
+  database?.close();
   port.close();
 }

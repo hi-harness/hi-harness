@@ -104,6 +104,30 @@ function hit(row: Row): StoredMemoryHit {
 }
 
 /** Only this store knows SQL; its host serializes calls on the shared connection. */
+export function pendingSqliteMemoryJob(
+  db: DatabaseSync,
+  kind: MemoryIndexKind,
+  profile: string,
+  graphDefaultEnabled: boolean,
+  excludedAccounts: readonly { tenantId: string; accountId: string }[],
+) {
+  const graphFilter =
+    kind === 'graph'
+      ? ` AND COALESCE((SELECT s.enabled FROM memory_graph_settings s
+           WHERE s.tenant=j.tenant AND s.account=j.account AND s.agent=j.agent),?)=1`
+      : '';
+  return db
+    .prepare(
+      `SELECT j.* FROM memory_jobs j JOIN memory_documents d ON d.tenant=j.tenant AND d.account=j.account AND d.agent=j.agent AND d.id=j.memory_id WHERE j.state='pending' AND j.kind=? AND j.profile=? AND d.status='active' AND d.revision=j.revision AND d.${kind}_profile=j.profile${graphFilter} AND NOT EXISTS (SELECT 1 FROM json_each(?) excluded WHERE json_extract(excluded.value,'$.tenantId')=j.tenant AND json_extract(excluded.value,'$.accountId')=j.account) ORDER BY j.created_at,j.id LIMIT 1`,
+    )
+    .get(
+      kind,
+      profile,
+      ...(kind === 'graph' ? [Number(graphDefaultEnabled)] : []),
+      JSON.stringify(excludedAccounts),
+    );
+}
+
 export function createMemoryStore(db: DatabaseSync) {
   function getRow(scope: DataScope, id: string) {
     return db
@@ -620,21 +644,13 @@ export function createMemoryStore(db: DatabaseSync) {
     },
     async claimJob(kind, profile, graphDefaultEnabled = true, excludedAccounts = []) {
       return transaction(db, () => {
-        const graphFilter =
-          kind === 'graph'
-            ? ` AND COALESCE((SELECT s.enabled FROM memory_graph_settings s
-                 WHERE s.tenant=j.tenant AND s.account=j.account AND s.agent=j.agent),?)=1`
-            : '';
-        const row = db
-          .prepare(
-            `SELECT j.* FROM memory_jobs j JOIN memory_documents d ON d.tenant=j.tenant AND d.account=j.account AND d.agent=j.agent AND d.id=j.memory_id WHERE j.state='pending' AND j.kind=? AND j.profile=? AND d.status='active' AND d.revision=j.revision AND d.${kind}_profile=j.profile${graphFilter} AND NOT EXISTS (SELECT 1 FROM json_each(?) excluded WHERE json_extract(excluded.value,'$.tenantId')=j.tenant AND json_extract(excluded.value,'$.accountId')=j.account) ORDER BY j.created_at,j.id LIMIT 1`,
-          )
-          .get(
-            kind,
-            profile,
-            ...(kind === 'graph' ? [Number(graphDefaultEnabled)] : []),
-            JSON.stringify(excludedAccounts),
-          );
+        const row = pendingSqliteMemoryJob(
+          db,
+          kind,
+          profile,
+          graphDefaultEnabled,
+          excludedAccounts,
+        );
         return row ? claimRow(row, kind, profile) : null;
       });
     },

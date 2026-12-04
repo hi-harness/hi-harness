@@ -1,8 +1,9 @@
+import type { RecordTable } from './record-table.js';
 import { beginTransaction } from './transaction.js';
 import { eventQueueQueries } from './event-queues.js';
 import { seedOutputIndex } from './migrations/0029-output-index.js';
 import { conversationRows } from './conversation-rows.js';
-import { diagnosticPredicates } from './migrations/0028-diagnostic-time.js';
+import { diagnosticPredicate } from './migrations/0028-diagnostic-time.js';
 import type { ConversationRowQuery, DiagnosticCollection } from '@hh/storage';
 import { searchEvents } from './event-search.js';
 import type { DatabaseSync } from 'node:sqlite';
@@ -105,13 +106,13 @@ export function createRecordCache() {
   };
 }
 
-export async function recordTransaction<T>(
+export function sqliteRecordOperations(
   db: DatabaseSync,
   context: AccountRequestContext,
-  operation: (transaction: StorageTransaction) => Promise<T>,
   agentId: string,
   cache: ReturnType<typeof createRecordCache>,
-): Promise<T> {
+  table: RecordTable = 'records',
+) {
   const scope = [context.scope.tenantId, context.scope.accountId, agentId];
   const touched = new Set<string>();
   const recordKey = (collection: string, id: string) => JSON.stringify([...scope, collection, id]);
@@ -131,7 +132,7 @@ export async function recordTransaction<T>(
     if (cached) {
       const row = db
         .prepare(
-          'SELECT revision FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?',
+          `SELECT revision FROM ${table} WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?`,
         )
         .get(...scope, collection, id);
       if (row && Number(row['revision']) === cached.revision) return cached;
@@ -140,7 +141,7 @@ export async function recordTransaction<T>(
     }
     const row = db
       .prepare(
-        'SELECT revision, value FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?',
+        `SELECT revision, value FROM ${table} WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?`,
       )
       .get(...scope, collection, id);
     if (!row) return null;
@@ -182,10 +183,10 @@ export async function recordTransaction<T>(
     const afterCursor = timing
       ? 'id > ?'
       : `(${grouped ? groupRank + ', ' : ''}${createdAt}, id) <
-         (SELECT ${grouped ? '?, ' : ''}${createdAt}, id FROM records WHERE ${ownerScope} AND id=?)`;
+         (SELECT ${grouped ? '?, ' : ''}${createdAt}, id FROM ${table} WHERE ${ownerScope} AND id=?)`;
     return db
       .prepare(
-        `SELECT ${columns}${grouped ? ', ' + groupRank + ' AS schedule_group' : ''} FROM records INDEXED BY records_schedule_timing
+        `SELECT ${columns}${grouped ? ', ' + groupRank + ' AS schedule_group' : ''} FROM ${table} INDEXED BY records_schedule_timing
       WHERE ${ownerScope}
       ${timing ? '' : "AND coalesce(json_extract(value, '$.deleted'), 0)=0"}
       ${query.cursor ? `AND ${afterCursor}` : ''}
@@ -209,12 +210,12 @@ export async function recordTransaction<T>(
         .prepare('SELECT 1 FROM output_index_scopes WHERE tenant=? AND account=? AND agent=?')
         .get(...scope)
     ) {
-      db.prepare(seedOutputIndex).run(...scope);
+      db.prepare(seedOutputIndex.replace('FROM records ', `FROM ${table} `)).run(...scope);
       db.prepare('INSERT INTO output_index_scopes VALUES(?,?,?)').run(...scope);
     }
   }
   const transaction: StorageTransaction = {
-    ...eventQueueQueries(db, scope, check),
+    ...eventQueueQueries(db, scope, check, table),
     async outputReservations(principal, since, except) {
       check();
       ensureOutputIndex();
@@ -276,7 +277,7 @@ export async function recordTransaction<T>(
       check();
       const row = db
         .prepare(
-          `SELECT json_extract(value,'$.seq') AS seq FROM records INDEXED BY records_chat_message_seq
+          `SELECT json_extract(value,'$.seq') AS seq FROM ${table} INDEXED BY records_chat_message_seq
          WHERE tenant=? AND account=? AND agent=? AND collection='conversation-messages'
            AND json_extract(value,'$.conversationId')=? ORDER BY json_extract(value,'$.seq') DESC LIMIT 1`,
         )
@@ -291,7 +292,7 @@ export async function recordTransaction<T>(
       check();
       signal?.throwIfAborted();
       const rows = db.prepare(
-        `SELECT id,revision,value FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND ${diagnosticPredicates[collection]}`,
+        `SELECT id,revision,value FROM ${table} AS records WHERE tenant=? AND account=? AND agent=? AND collection=? AND ${diagnosticPredicate(collection, table)}`,
       );
       for (const row of rows.iterate(...scope, collection, range.from, range.to)) {
         check();
@@ -303,7 +304,7 @@ export async function recordTransaction<T>(
       check();
       const rows = db
         .prepare(
-          `SELECT id, revision, value FROM records INDEXED BY records_followup_conversation
+          `SELECT id, revision, value FROM ${table} INDEXED BY records_followup_conversation
         WHERE tenant=? AND account=? AND agent=? AND collection='goal-followups'
         AND json_extract(value,'$.owner')=? AND json_extract(value,'$.conversationId')=?
         AND json_extract(value,'$.state') IN ('preparing','ready','confirming') ORDER BY id`,
@@ -316,7 +317,7 @@ export async function recordTransaction<T>(
       const rows = db
         .prepare(
           `SELECT r.id,json_extract(r.value,'$.state') AS state,json_extract(r.value,'$.goalId') AS goalId
-        FROM json_each(?) AS wanted CROSS JOIN records AS r INDEXED BY records_followup_status
+        FROM json_each(?) AS wanted CROSS JOIN ${table} AS r INDEXED BY records_followup_status
         WHERE r.tenant=? AND r.account=? AND r.agent=? AND r.collection='goal-followups'
           AND r.id=wanted.value AND json_extract(r.value,'$.owner')=?
           AND ((json_extract(r.value,'$.pluginId')=? AND json_extract(r.value,'$.ideaId')=?)
@@ -331,13 +332,13 @@ export async function recordTransaction<T>(
     },
     async conversationRows<T>(query: ConversationRowQuery) {
       check();
-      return conversationRows(db, scope, query).map((row) => decode<T>(row));
+      return conversationRows(db, scope, query, table).map((row) => decode<T>(row));
     },
     async getConversationRuns(ids) {
       check();
       const records: StoredRecord<ConversationRun>[] = [];
       const query = db.prepare(
-        `SELECT id,revision,value -> '$.run' AS value FROM records WHERE tenant=? AND account=? AND agent=?
+        `SELECT id,revision,value -> '$.run' AS value FROM ${table} WHERE tenant=? AND account=? AND agent=?
           AND collection='conversation-run-details' AND id=?`,
       );
       for (const id of ids) {
@@ -373,7 +374,7 @@ export async function recordTransaction<T>(
       const rows = db
         .prepare(
           `SELECT r.id,r.revision,r.value,wanted.key AS position FROM json_each(?) AS wanted
-         CROSS JOIN records AS r ON r.tenant=? AND r.account=? AND r.agent=? AND r.collection=? AND r.id=wanted.value`,
+         CROSS JOIN ${table} AS r ON r.tenant=? AND r.account=? AND r.agent=? AND r.collection=? AND r.id=wanted.value`,
         )
         .all(JSON.stringify(ids), ...scope, collection);
       return rows
@@ -392,13 +393,13 @@ export async function recordTransaction<T>(
           : db
               .prepare(
                 `SELECT json_extract(value,'$.type') AS type, count(*) AS count
-        FROM records INDEXED BY records_wiki_type_date WHERE ${visible} GROUP BY json_extract(value,'$.type')`,
+        FROM ${table} INDEXED BY records_wiki_type_date WHERE ${visible} GROUP BY json_extract(value,'$.type')`,
               )
               .all(...params)
               .map((row) => ({ type: String(row['type']), count: Number(row['count']) }));
       const ids = db
         .prepare(
-          `SELECT id FROM records INDEXED BY ${query.type ? 'records_wiki_type_date' : 'records_wiki_date'}
+          `SELECT id FROM ${table} INDEXED BY ${query.type ? 'records_wiki_type_date' : 'records_wiki_date'}
         WHERE ${visible} ${query.type ? "AND json_extract(value,'$.type')=?" : ''}
         ORDER BY json_extract(value,'$.createdAt') DESC,id LIMIT ? OFFSET ?`,
         )
@@ -436,14 +437,14 @@ export async function recordTransaction<T>(
       check();
       const row = db
         .prepare(
-          'SELECT revision FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?',
+          `SELECT revision FROM ${table} WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?`,
         )
         .get(...scope, collection, id);
       return row !== undefined && Number(row['revision']) === revision;
     },
     async searchEvents(query) {
       check();
-      return searchEvents(db, scope, query);
+      return searchEvents(db, scope, query, table);
     },
     async get<T>(collection: string, id: string) {
       check();
@@ -473,7 +474,7 @@ export async function recordTransaction<T>(
         throw new Error('invalid_page_size');
       const rows = db
         .prepare(
-          'SELECT id, revision, value FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND id>? ORDER BY id LIMIT ?',
+          `SELECT id, revision, value FROM ${table} WHERE tenant=? AND account=? AND agent=? AND collection=? AND id>? ORDER BY id LIMIT ?`,
         )
         .all(...scope, collection, query.cursor ?? '', query.limit + 1);
       const items = rows.slice(0, query.limit).map((row) => decode<T>(row));
@@ -487,7 +488,7 @@ export async function recordTransaction<T>(
       check();
       const current = db
         .prepare(
-          'SELECT revision FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?',
+          `SELECT revision FROM ${table} WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?`,
         )
         .get(...scope, collection, input.id);
       const previous = current ? Number(current['revision']) : null;
@@ -496,7 +497,7 @@ export async function recordTransaction<T>(
       const revision = (previous ?? 0) + 1;
       invalidate(collection, input.id);
       db.prepare(
-        'INSERT INTO records VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(tenant,account,agent,collection,id) DO UPDATE SET revision=excluded.revision, value=excluded.value',
+        `INSERT INTO ${table} VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(tenant,account,agent,collection,id) DO UPDATE SET revision=excluded.revision, value=excluded.value`,
       ).run(...scope, collection, input.id, revision, JSON.stringify(input.value));
       return { id: input.id, revision, value: input.value };
     },
@@ -504,7 +505,7 @@ export async function recordTransaction<T>(
       check();
       invalidate(collection, id);
       db.prepare(
-        'DELETE FROM records WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?',
+        `DELETE FROM ${table} WHERE tenant=? AND account=? AND agent=? AND collection=? AND id=?`,
       ).run(...scope, collection, id);
     },
     async appendOutbox(input) {
@@ -515,16 +516,32 @@ export async function recordTransaction<T>(
       });
     },
   };
+  return {
+    transaction,
+    close() {
+      active = false;
+    },
+  };
+}
+
+export async function recordTransaction<T>(
+  db: DatabaseSync,
+  context: AccountRequestContext,
+  operation: (transaction: StorageTransaction) => Promise<T>,
+  agentId: string,
+  cache: ReturnType<typeof createRecordCache>,
+): Promise<T> {
   const transactionScope = beginTransaction(db);
+  const operations = sqliteRecordOperations(db, context, agentId, cache);
   try {
     cache.checkExternalWrites(db);
-    const result = await operation(transaction);
+    const result = await operation(operations.transaction);
     transactionScope.commit();
     return result;
   } catch (error) {
     transactionScope.rollback();
     throw error;
   } finally {
-    active = false;
+    operations.close();
   }
 }

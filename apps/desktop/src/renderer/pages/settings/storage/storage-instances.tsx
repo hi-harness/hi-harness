@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Checkbox } from '@heroui/react/checkbox';
+import { Chip } from '@heroui/react/chip';
 import { Label } from '@heroui/react/label';
-import type {
-  StorageInstanceAction,
-  StorageInstancesCommand,
-  StorageInstancesResult,
-  StorageInstancesSnapshot,
+import {
+  defaultStorageRetirementSchedule,
+  storageRetirementScheduleSchema,
+  type StorageInstanceAction,
+  type StorageInstancesCommand,
+  type StorageInstancesResult,
+  type StorageInstancesSnapshot,
 } from '@hh/contracts';
 import { desktopIdentity } from '../../../host/account-client.js';
 import {
@@ -44,20 +47,40 @@ function subscribeIdentity(update: () => void) {
   return () => window.removeEventListener('hh-identity-changed', update);
 }
 
-const stateLabels = {
-  ready: 'settings.storageInstances.ready',
-  pending: 'settings.storageInstances.pending',
-  failed: 'settings.storageInstances.failed',
-  retired: 'settings.storageInstances.retired',
-  migrating: 'settings.storageInstances.migrating',
-  catching_up: 'settings.storageInstances.catchingUp',
-  caught_up: 'settings.storageInstances.caughtUp',
+const storageStates = {
+  ready: { label: 'settings.storageInstances.ready', color: 'success' },
+  pending: { label: 'settings.storageInstances.pending', color: 'warning' },
+  failed: { label: 'settings.storageInstances.failed', color: 'danger' },
+  retired: { label: 'settings.storageInstances.retired', color: 'default' },
+  migrating: { label: 'settings.storageInstances.migrating', color: 'accent' },
+  catching_up: { label: 'settings.storageInstances.catchingUp', color: 'accent' },
+  caught_up: { label: 'settings.storageInstances.caughtUp', color: 'success' },
 } as const;
 
-const creationStateLabels = {
-  pending: 'settings.storageInstances.initializationPending',
-  running: 'settings.storageInstances.initializing',
-  failed: 'settings.storageInstances.initializationFailed',
+function storageLifecycleLabel(
+  lifecycle: NonNullable<StorageInstancesSnapshot['instances'][number]['lifecycle']>,
+) {
+  if (lifecycle.state === 'cleaned') return t('settings.storageInstances.filesCleaned');
+  if (lifecycle.state === 'scheduled') {
+    return t(
+      lifecycle.writing
+        ? 'settings.storageInstances.writingUntilRetirement'
+        : 'settings.storageInstances.scheduledRetirement',
+      { date: new Date(lifecycle.retireAt).toLocaleString() },
+    );
+  }
+  const key = {
+    retained: 'settings.storageInstances.retainedUntil',
+    cleanup_pending: 'settings.storageInstances.pendingFileCleanup',
+    cleanup_blocked: 'settings.storageInstances.blockedFileCleanup',
+  } as const;
+  return t(key[lifecycle.state], { date: new Date(lifecycle.cleanupAt).toLocaleString() });
+}
+
+const creationStates = {
+  pending: { label: 'settings.storageInstances.initializationPending', color: 'warning' },
+  running: { label: 'settings.storageInstances.initializing', color: 'accent' },
+  failed: { label: 'settings.storageInstances.initializationFailed', color: 'danger' },
 } as const;
 
 const creationPhaseLabels = new Map<string, MessageKey>([
@@ -76,9 +99,14 @@ const creationOptions = [
 
 const defaultCreationOptions = { physicalCopy: false, verifyData: false, makePrimary: false };
 
+const retirementFields = [
+  { name: 'delayHours', label: 'settings.storageInstances.retirementDelayHours' },
+  { name: 'retainHours', label: 'settings.storageInstances.retentionHours' },
+] as const;
+
 type Intent = { operationId: string; expectedRevision: number } & (
   | { action: 'create' }
-  | { action: StorageInstanceAction; targetId: string }
+  | { action: Exclude<StorageInstanceAction, 'dismissCleaned'>; targetId: string }
 );
 type ReadState = 'loading' | 'ready' | 'notManaged' | 'failed';
 
@@ -96,7 +124,7 @@ const instanceActions = {
   retire: {
     label: 'settings.storageInstances.retire',
     title: 'settings.storageInstances.retire',
-    confirmation: 'settings.storageInstances.confirmRetirement',
+    confirmation: 'settings.storageInstances.confirmScheduledRetirement',
   },
   cleanup: {
     label: 'settings.storageInstances.cleanup',
@@ -146,6 +174,7 @@ function StorageInstancesForSession({
   const [formatId, setFormatId] = useState('');
   const [options, setOptions] = useState(defaultCreationOptions);
   const [switchOnline, setSwitchOnline] = useState(false);
+  const [retireImmediately, setRetireImmediately] = useState(false);
   const submitting = useRef(false);
   const lastRequest = useRef(0);
   const read = useCallback(
@@ -187,25 +216,38 @@ function StorageInstancesForSession({
       (instance) =>
         instance.creation?.state === 'running' || instance.state === 'pending' || instance.progress,
     );
+  const lifecycleDeadline = Math.min(
+    ...(snapshot?.instances.flatMap(({ lifecycle }) =>
+      !lifecycle || lifecycle.state === 'cleaned'
+        ? []
+        : [lifecycle.state === 'scheduled' ? lifecycle.retireAt : lifecycle.cleanupAt],
+    ) ?? []),
+  );
   useEffect(() => {
-    if (!trackProgress || busy || intent) return;
+    if ((!trackProgress && !Number.isFinite(lifecycleDeadline)) || busy || intent) return;
+    const pollingDelay = () => {
+      if (trackProgress) return 2_000;
+      const remaining = lifecycleDeadline - Date.now();
+      return remaining > 0 ? Math.min(60_000, Math.max(2_000, remaining)) : 60_000;
+    };
     let cancelled = false;
     async function poll() {
       await read(true);
-      if (!cancelled) timer = window.setTimeout(poll, 2000);
+      if (!cancelled) timer = window.setTimeout(poll, pollingDelay());
     }
-    let timer = window.setTimeout(poll, 2000);
+    let timer = window.setTimeout(poll, pollingDelay());
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [trackProgress, busy, intent, read]);
+  }, [trackProgress, lifecycleDeadline, busy, intent, read]);
 
   if (readState === 'notManaged' && !snapshot) return null;
   const formats = (snapshot?.formats ?? []).filter((format) => storageFields(format.configSchema));
   const selected = formats.find((format) => storageFormatId(format) === formatId);
   const fields = selected && storageFields(selected.configSchema);
   const standard = selected?.type === 'standard';
+  const replacesPrimary = selected?.makePrimaryRequired === true;
   const initializationPending = snapshot?.instances.some(
     ({ creation }) => creation?.state === 'pending' || creation?.state === 'running',
   );
@@ -219,6 +261,7 @@ function StorageInstancesForSession({
     if (!snapshot || submitting.current) return;
     setFailure(undefined);
     setSwitchOnline(false);
+    setRetireImmediately(false);
     const instance = snapshot.instances.find(({ id }) => id === targetId);
     const retry =
       action === 'cleanup'
@@ -251,7 +294,8 @@ function StorageInstancesForSession({
     setOptions((current) => ({
       ...current,
       physicalCopy: !!next?.physicalCopyAvailable && current.physicalCopy,
-      makePrimary: next?.makePrimaryAvailable !== false && current.makePrimary,
+      makePrimary:
+        next?.makePrimaryAvailable !== false && !next?.makePrimaryRequired && current.makePrimary,
     }));
   }
 
@@ -259,7 +303,7 @@ function StorageInstancesForSession({
     if (!intent || submitting.current) return;
     let command: StorageInstancesCommand;
     if (intent.action === 'create') {
-      if (!selected || !fields) return;
+      if (!selected || !fields || (replacesPrimary && !options.makePrimary)) return;
       const { type, format, formatVersion } = selected;
       try {
         command = {
@@ -270,7 +314,7 @@ function StorageInstancesForSession({
             ? {
                 copyMethod:
                   selected.physicalCopyAvailable && options.physicalCopy ? 'physical' : 'logical',
-                verifyData: options.verifyData,
+                verifyData: replacesPrimary || options.verifyData,
                 makePrimary: selected.makePrimaryAvailable !== false && options.makePrimary,
               }
             : {}),
@@ -289,7 +333,27 @@ function StorageInstancesForSession({
         action: 'requestPrimary',
         ...(switchOnline && { online: true }),
       };
+    } else if (intent.action === 'retire') {
+      const data = new FormData(form);
+      const schedule = storageRetirementScheduleSchema.safeParse(
+        retireImmediately
+          ? { delayHours: 0, retainHours: 0 }
+          : {
+              delayHours: Number(data.get('delayHours') || NaN),
+              retainHours: Number(data.get('retainHours') || NaN),
+            },
+      );
+      if (!schedule.success) {
+        setFailure(t('settings.storageInstances.invalidConfiguration'));
+        return;
+      }
+      command = { ...intent, action: 'retire', schedule: schedule.data };
     } else command = { ...intent, action: intent.action };
+    await sendCommand(command);
+  }
+
+  async function sendCommand(command: StorageInstancesCommand) {
+    if (submitting.current) return;
     submitting.current = true;
     setBusy(true);
     setFailure(undefined);
@@ -356,18 +420,24 @@ function StorageInstancesForSession({
         )}
         {snapshot?.instances.map((instance) => {
           const { creation } = instance;
-          const stateLabel = creation
-            ? creationStateLabels[creation.state]
-            : stateLabels[instance.progress ?? instance.state];
+          const { label, color } = creation
+            ? creationStates[creation.state]
+            : storageStates[instance.progress ?? instance.state];
           const phaseLabel = creation?.phase && creationPhaseLabels.get(creation.phase);
           const errorCode = creation?.error;
           return (
             <div className="storage-instance-row" key={instance.id}>
               <div className="storage-instance-summary">
                 <strong>{instance.id}</strong>
-                <p>
-                  {instance.format} v{instance.formatVersion} · {t(stateLabel)}
+                <p className="storage-instance-format">
+                  <span>
+                    {instance.format} v{instance.formatVersion}
+                  </span>
+                  <Chip size="sm" variant="soft" color={color}>
+                    <Chip.Label>{t(label)}</Chip.Label>
+                  </Chip>
                 </p>
+                {instance.lifecycle && <p>{storageLifecycleLabel(instance.lifecycle)}</p>}
                 {phaseLabel && <p>{t(phaseLabel)}</p>}
                 {creation?.state === 'failed' && (
                   <p>
@@ -407,6 +477,23 @@ function StorageInstancesForSession({
                     </button>
                   );
                 })}
+              {instance.actions.includes('dismissCleaned') && (
+                <button
+                  className="storage-cleanup-action"
+                  type="button"
+                  disabled={Boolean(actionsDisabled || initializationPending)}
+                  onClick={() =>
+                    void sendCommand({
+                      action: 'dismissCleaned',
+                      targetId: instance.id,
+                      expectedRevision: snapshot.configRevision,
+                      operationId: crypto.randomUUID(),
+                    })
+                  }
+                >
+                  {t('settings.storageInstances.deleteRecord')}
+                </button>
+              )}
             </div>
           );
         })}
@@ -433,7 +520,9 @@ function StorageInstancesForSession({
           }}
           onSubmit={submit}
           busy={busy}
-          submitDisabled={intent.action === 'create' && !fields}
+          submitDisabled={
+            intent.action === 'create' && (!fields || (replacesPrimary && !options.makePrimary))
+          }
           submitLabel={
             (intent.action === 'create' && standard) || intent.action === 'retryCreate'
               ? t('settings.storageInstances.restartAndInitialize')
@@ -443,7 +532,9 @@ function StorageInstancesForSession({
                       ? 'settings.storageInstances.switchNow'
                       : 'settings.storageInstances.restartAndSwitch',
                   )
-                : title
+                : intent.action === 'retire' && retireImmediately
+                  ? t('settings.storageInstances.retireAndCleanup')
+                  : title
           }
         >
           {intent.action === 'create' ? (
@@ -466,11 +557,18 @@ function StorageInstancesForSession({
               </fieldset>
               {standard && (
                 <fieldset disabled={busy} className="storage-instance-form">
-                  <p>{t('settings.storageInstances.initializeDescription')}</p>
+                  <p>
+                    {t(
+                      replacesPrimary
+                        ? 'settings.storageInstances.replacePrimaryDescription'
+                        : 'settings.storageInstances.initializeDescription',
+                    )}
+                  </p>
                   {creationOptions
                     .filter(
                       ({ key }) =>
                         (key !== 'physicalCopy' || selected.physicalCopyAvailable) &&
+                        (key !== 'verifyData' || !replacesPrimary) &&
                         (key !== 'makePrimary' || selected.makePrimaryAvailable !== false),
                     )
                     .map(({ key, label }) => (
@@ -512,6 +610,44 @@ function StorageInstancesForSession({
                 </Checkbox.Content>
               </Checkbox>
               {switchOnline && <p>{t('settings.storageInstances.onlineSwitchPagination')}</p>}
+            </>
+          ) : intent.action === 'retire' ? (
+            <>
+              <p>
+                {t(
+                  retireImmediately
+                    ? 'settings.storageInstances.confirmImmediateCleanup'
+                    : instanceActions.retire.confirmation,
+                  { instance: intent.targetId },
+                )}
+              </p>
+              <fieldset disabled={busy || retireImmediately} className="storage-instance-form">
+                {retirementFields.map(({ name, label }) => (
+                  <label className="storage-instance-field" key={name}>
+                    <span>{t(label)}</span>
+                    <input
+                      name={name}
+                      type="number"
+                      min={0}
+                      step={1}
+                      required
+                      defaultValue={defaultStorageRetirementSchedule[name]}
+                    />
+                  </label>
+                ))}
+              </fieldset>
+              <Checkbox
+                isSelected={retireImmediately}
+                isDisabled={busy}
+                onChange={setRetireImmediately}
+              >
+                <Checkbox.Content>
+                  <Checkbox.Control>
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                  <Label>{t('settings.storageInstances.immediateCleanup')}</Label>
+                </Checkbox.Content>
+              </Checkbox>
             </>
           ) : (
             <p>{t(instanceActions[intent.action].confirmation, { instance: intent.targetId })}</p>

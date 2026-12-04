@@ -4,6 +4,7 @@ import type {
   PreparedStorageWrite,
   StorageSynchronousMutation,
   StorageSynchronousTopology,
+  StorageSynchronousWrites,
 } from '@hh/storage/backend';
 import type {
   StorageReplicationActivation,
@@ -60,6 +61,7 @@ interface Table {
   readonly rowid?: string;
   readonly fields: readonly string[];
   readonly keys: readonly number[];
+  readonly primaryKey: readonly string[];
 }
 interface Inventory {
   readonly schema: string;
@@ -74,7 +76,7 @@ const isBusiness = (name: string) =>
   !name.startsWith('hh_storage_') && !name.startsWith('sqlite_') && name !== 'schema_migrations';
 
 function inventory(db: DatabaseSync): Inventory {
-  const fields = db.prepare(
+  const tableFields = db.prepare(
     'SELECT name,pk FROM pragma_table_xinfo(?,?) WHERE hidden=0 ORDER BY cid',
   );
   const tables = new Map<string, Table>();
@@ -86,24 +88,18 @@ function inventory(db: DatabaseSync): Inventory {
     .iterate()) {
     const name = String(row.name);
     if (!isBusiness(name)) continue;
-    const columns = fields.all(name, 'main') as { name: string; pk: number }[];
+    const columns = tableFields.all(name, 'main') as { name: string; pk: number }[];
     const names = new Set(columns.map((column) => column.name.toLowerCase()));
     const rowid = row.wr ? undefined : ['rowid', '_rowid_', 'oid'].find((key) => !names.has(key));
-    const keys = rowid
-      ? [0]
-      : columns
-          .map(({ pk }, index) => ({ pk, index }))
-          .filter(({ pk }) => pk > 0)
-          .sort((a, b) => a.pk - b.pk)
-          .map(({ index }) => index);
+    const primaryKey = columns
+      .filter(({ pk }) => pk > 0)
+      .sort((a, b) => a.pk - b.pk)
+      .map(({ name }) => name);
+    const fields = [...(rowid ? [rowid] : []), ...columns.map((column) => column.name)];
+    const keys = rowid ? [0] : primaryKey.map((name) => fields.indexOf(name));
     if (!keys.length || columns.length > 62 || names.has(logicalRowId))
       throw new Error('storage_replication_unsupported_table');
-    const table: Table = {
-      name,
-      ...(rowid ? { rowid } : {}),
-      keys,
-      fields: [...(rowid ? [rowid] : []), ...columns.map((column) => column.name)],
-    };
+    const table: Table = { name, ...(rowid ? { rowid } : {}), keys, fields, primaryKey };
     if (row.type === 'virtual') {
       if (!Object.values(searchIndexes).includes(name) || !rowid)
         throw new Error('storage_replication_unsupported_index');
@@ -364,41 +360,224 @@ function applyChange(db: DatabaseSync, table: Table, change: Change): void {
   } else db.prepare('DELETE FROM ' + tableName(table) + ' WHERE ' + where).run(...params);
 }
 
-function applyPayload(db: DatabaseSync, schema: Inventory, payload: Payload): void {
-  if (schema.schema !== payload.schema) throw new Error('storage_replication_schema_mismatch');
+function withoutBusinessTriggers(db: DatabaseSync, operation: () => void): void {
   // Trigger-produced source rows are already present in the frame.
   const triggers = db
     .prepare("SELECT name,sql FROM sqlite_schema WHERE type='trigger' ORDER BY rowid")
     .all()
     .filter((row) => !String(row.name).startsWith(prefix));
   for (const trigger of triggers) db.exec('DROP TRIGGER main.' + id(String(trigger.name)));
-  for (const row of payload.rows) {
-    const table = schema.tables.get(row.dataset);
-    if (!table) throw new Error('storage_replication_invalid_dataset');
-    applyChange(db, table, row);
-  }
-  for (const index of payload.fts) {
-    const table = schema.fts.get(index.dataset);
-    if (!table) throw new Error('storage_replication_invalid_index');
-    db.prepare('DELETE FROM ' + tableName(table) + ' WHERE ' + id(table.rowid!) + '=?').run(
-      binding(index.rowid),
-    );
-    if (index.after) {
-      if (JSON.stringify(index.rowid) !== JSON.stringify(index.after[0]))
-        throw new Error('storage_replication_invalid_index');
-      insertImage(db, table, index.after);
-    }
-  }
-  if (payload.sequenceRows) {
-    db.exec('DELETE FROM sqlite_sequence');
-    const insert = db.prepare('INSERT INTO sqlite_sequence(name,seq) VALUES(CAST(? AS TEXT),?)');
-    for (const row of payload.sequenceRows) {
-      if (row.length !== 2 || row[0]?.[0] !== 'text' || row[1]?.[0] !== 'integer')
-        throw new Error('storage_replication_invalid_sequence');
-      insert.run(binding(row[0]), binding(row[1]));
-    }
-  }
+  operation();
   for (const trigger of triggers) db.exec(String(trigger.sql));
+}
+
+function applyIndex(db: DatabaseSync, table: Table, rowid: Cell, after: Image | null): void {
+  db.prepare('DELETE FROM ' + tableName(table) + ' WHERE ' + id(table.rowid!) + '=?').run(
+    binding(rowid),
+  );
+  if (after) {
+    if (JSON.stringify(rowid) !== JSON.stringify(after[0]))
+      throw new Error('storage_replication_invalid_index');
+    insertImage(db, table, after);
+  }
+}
+
+function applyPayload(db: DatabaseSync, schema: Inventory, payload: Payload): void {
+  if (schema.schema !== payload.schema) throw new Error('storage_replication_schema_mismatch');
+  withoutBusinessTriggers(db, () => {
+    for (const row of payload.rows) {
+      const table = schema.tables.get(row.dataset);
+      if (!table) throw new Error('storage_replication_invalid_dataset');
+      applyChange(db, table, row);
+    }
+    for (const index of payload.fts) {
+      const table = schema.fts.get(index.dataset);
+      if (!table) throw new Error('storage_replication_invalid_index');
+      applyIndex(db, table, index.rowid, index.after);
+    }
+    if (payload.sequenceRows) {
+      db.exec('DELETE FROM sqlite_sequence');
+      const insert = db.prepare('INSERT INTO sqlite_sequence(name,seq) VALUES(CAST(? AS TEXT),?)');
+      for (const row of payload.sequenceRows) {
+        if (row.length !== 2 || row[0]?.[0] !== 'text' || row[1]?.[0] !== 'integer')
+          throw new Error('storage_replication_invalid_sequence');
+        insert.run(binding(row[0]), binding(row[1]));
+      }
+    }
+  });
+}
+
+// A split file owns local row numbers. Map by the v1 business key and let v1 allocate
+// its own row numbers, including those referenced by SQLite's full-text indexes.
+const generatedRowIds = new Map([
+  ['progress', { column: 'seq', key: ['progress_id'] }],
+  [
+    'memory_chunks',
+    { column: 'rowid', key: ['tenant', 'account', 'agent', 'memory_id', 'chunk_id'] },
+  ],
+  [
+    'memory_recent_messages',
+    {
+      column: 'id',
+      key: [
+        'tenant',
+        'account',
+        'agent',
+        'source_kind',
+        'connection_id',
+        'conversation_id',
+        'source_message_id',
+      ],
+    },
+  ],
+  ['memory_recent_jsonl_chunks', { column: 'row_id', key: ['import_id', 'line', 'part'] }],
+]);
+
+interface SplitMutationSource {
+  readonly db: DatabaseSync;
+  readonly schema: Inventory;
+  readonly recordTable: string;
+}
+
+const splitSources = new WeakMap<StorageSynchronousMutation, SplitMutationSource>();
+export const sqliteV1SynchronousPeers = new WeakSet<StorageSynchronousWrites>();
+
+function imageField(table: Table, image: Image, column: string): Cell {
+  const index = table.fields.indexOf(column, table.rowid ? 1 : 0);
+  if (index < 0) throw new Error('storage_synchronous_legacy_schema_mismatch: ' + table.name);
+  return image[index]!;
+}
+
+function findImage(
+  db: DatabaseSync,
+  table: Table,
+  fields: readonly string[],
+  cells: readonly Cell[],
+): Image | undefined {
+  const where = fields.map((field, index) => id(field) + ' IS ' + expression(cells[index]!));
+  const row = db
+    .prepare(
+      'SELECT ' +
+        sqlImage(table.fields) +
+        ' AS image FROM ' +
+        tableName(table) +
+        ' WHERE ' +
+        where.join(' AND '),
+    )
+    .get(...cells.map(binding));
+  return row && (JSON.parse(String(row.image)) as Image);
+}
+
+function mirrorLegacyRows(
+  db: DatabaseSync,
+  target: Inventory,
+  source: SplitMutationSource,
+  payload: Payload,
+): void {
+  if (source.schema.schema !== payload.schema)
+    throw new Error('storage_replication_schema_mismatch');
+  const mappedIndexRows = new Map<string, Map<string, Cell>>();
+  const deletedIndexRows = new Map<string, Map<string, Cell[]>>();
+
+  function findLegacyRow(from: Table, to: Table, image: Image) {
+    const key = generatedRowIds.get(to.name)?.key ?? to.primaryKey;
+    if (!key.length) throw new Error('storage_synchronous_legacy_schema_mismatch: ' + to.name);
+    return findImage(
+      db,
+      to,
+      key,
+      key.map((field) => imageField(from, image, field)),
+    );
+  }
+
+  function applyRow(row: Change) {
+    if (row.dataset === 'storage_metadata') return;
+    const from = source.schema.tables.get(row.dataset);
+    const to = target.tables.get(row.dataset === source.recordTable ? 'records' : row.dataset);
+    if (!from || !to) throw new Error('storage_replication_invalid_dataset: ' + row.dataset);
+    const image = row.before ?? row.after;
+    if (!image) throw new Error('storage_replication_invalid_row');
+    const current = findLegacyRow(from, to, image);
+    const generated = generatedRowIds.get(to.name)?.column;
+    const mapped = (sourceImage: Image, existing?: Image) =>
+      to.fields.map((field, index) =>
+        (to.rowid && index === 0) || field === generated
+          ? (existing?.[index] ?? null)
+          : imageField(from, sourceImage, field),
+      );
+    const index = searchIndexes[to.name];
+    if (!current) {
+      if (row.before || !row.after)
+        throw new Error('storage_replication_row_diverged: ' + row.dataset);
+      insertImage(db, to, mapped(row.after));
+    } else if (row.before) {
+      if (JSON.stringify(current) !== JSON.stringify(mapped(row.before, current)))
+        throw new Error('storage_replication_row_diverged: ' + row.dataset);
+      applyChange(db, to, {
+        ...row,
+        before: current,
+        after: row.after && mapped(row.after, current),
+      });
+    } else if (
+      row.after &&
+      to.name === 'records' &&
+      ['event_batches', 'event_requests'].some(
+        (collection) =>
+          JSON.stringify(imageField(from, image, 'collection')) ===
+          JSON.stringify(['text', Buffer.from(collection).toString('base64')]),
+      )
+    ) {
+      // The startup copy may omit archived records that can be created again during the window.
+      applyChange(db, to, { ...row, before: current, after: mapped(row.after, current) });
+    } else if (to.name !== 'output_index_scopes') {
+      throw new Error('storage_replication_row_diverged: ' + row.dataset);
+    }
+    if (!index) return;
+    if (row.before && !row.after && current) {
+      let deleted = deletedIndexRows.get(index);
+      if (!deleted) deletedIndexRows.set(index, (deleted = new Map()));
+      const key = JSON.stringify(row.before[0]);
+      const keys = deleted.get(key) ?? [];
+      keys.push(current[0]!);
+      deleted.set(key, keys);
+      mappedIndexRows.get(index)?.delete(key);
+    }
+    if (row.after) {
+      let changed = mappedIndexRows.get(index);
+      if (!changed) mappedIndexRows.set(index, (changed = new Map()));
+      const rowid = (current ?? findLegacyRow(from, to, row.after))?.[0];
+      if (!rowid) throw new Error('storage_replication_invalid_index');
+      changed.set(JSON.stringify(row.after[0]), rowid);
+    }
+  }
+
+  withoutBusinessTriggers(db, () => {
+    for (const row of payload.rows) applyRow(row);
+    for (const [dataset, deleted] of deletedIndexRows) {
+      const table = target.fts.get(dataset)!;
+      for (const ids of deleted.values())
+        for (const rowid of ids) applyIndex(db, table, rowid, null);
+    }
+    for (const index of payload.fts) {
+      const table = target.fts.get(index.dataset);
+      const dataset = Object.keys(searchIndexes).find(
+        (name) => searchIndexes[name] === index.dataset,
+      );
+      const from = dataset ? source.schema.tables.get(dataset) : undefined;
+      const to = dataset ? target.tables.get(dataset) : undefined;
+      if (!table || !from?.rowid || !to) throw new Error('storage_replication_invalid_index');
+      const key = JSON.stringify(index.rowid);
+      let rowid = mappedIndexRows.get(index.dataset)?.get(key);
+      if (!rowid) {
+        const owner = findImage(source.db, from, [from.rowid], [index.rowid]);
+        if (owner) rowid = findLegacyRow(from, to, owner)?.[0];
+      }
+      if (rowid) applyIndex(db, table, rowid, index.after && [rowid, ...index.after.slice(1)]);
+      else if (index.after || !deletedIndexRows.get(index.dataset)?.has(key))
+        throw new Error('storage_replication_invalid_index');
+    }
+    // The only autoincrement table uses v1's own allocator and updates sqlite_sequence itself.
+  });
 }
 
 function requirePoint(point: StorageReplicationPoint): void {
@@ -721,6 +900,12 @@ export class SqliteReplication {
     }
   }
 
+  markSplitMutation(mutation: StorageSynchronousMutation, recordTable: string): void {
+    if (!this.#schema || !this.db.isTransaction)
+      throw new Error('storage_synchronous_missing_file_route');
+    splitSources.set(mutation, { db: this.db, schema: this.#schema, recordTable });
+  }
+
   validateSynchronousTopology(topology: StorageSynchronousTopology | null): void {
     if (!topology) return;
     this.#requireExclusive();
@@ -729,7 +914,7 @@ export class SqliteReplication {
       throw new Error('storage_synchronous_durable_replication_conflict');
   }
 
-  prepareSynchronousWrite(mutation: StorageSynchronousMutation) {
+  prepareSynchronousWrite(mutation: StorageSynchronousMutation, acceptsSplitSource = false) {
     this.#requireExclusive();
     if (this.state()) throw new Error('storage_synchronous_durable_replication_conflict');
     if (
@@ -749,7 +934,9 @@ export class SqliteReplication {
     };
     try {
       this.db.exec('PRAGMA defer_foreign_keys=ON');
-      applyPayload(this.db, schema, payload);
+      const source = acceptsSplitSource && splitSources.get(mutation);
+      if (source) mirrorLegacyRows(this.db, schema, source, payload);
+      else applyPayload(this.db, schema, payload);
       return {
         rollback,
         commit: () => {

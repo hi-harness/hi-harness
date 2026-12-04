@@ -138,7 +138,7 @@ private struct InstalledSetupSave: Decodable {
             do {
                 guard try DesktopLanguage.prepareRestart() else { replyHandler(nil, "conflict"); return }
                 replyHandler(NSNull(), nil)
-                Task { await installed.restartForLanguage() }
+                Task { await installed.restartDesktop() }
             } catch { replyHandler(nil, "restart_failed") }
             return
         }
@@ -708,6 +708,9 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         } else { window.show() }
         previous?.close()
         updates.windowOpened()
+        runtime.onStorageDesktopRestart = { [weak self] in
+            Task { await self?.restartDesktop(forLanguage: false) }
+        }
         runtime.onUnexpectedExit = { [weak self] in
             guard let self, !self.quitting else { return }
             self.present(InstalledError.message(DesktopLanguage.text("本地服务已退出。请重新启动 hi harness。", "The local service exited. Restart hi harness.")))
@@ -755,22 +758,30 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         try await runtime.stop()
     }
 
-    private func cancelLanguageRestart() {
-        guard DesktopLanguage.cancelRestart() else { return }
+    private func cancelDesktopRestart(notifyLanguage: Bool = true) {
+        guard DesktopRelaunch.cancel(), notifyLanguage else { return }
         desktop?.notifyLanguageRestartFailed()
         setup?.notifyLanguageRestartFailed()
     }
 
-    func restartForLanguage() async {
-        guard !quitting else { cancelLanguageRestart(); return }
+    func restartDesktop(forLanguage: Bool = true) async {
+        guard !quitting else {
+            if forLanguage { cancelDesktopRestart() }
+            return
+        }
         quitting = true
         do {
             try await prepareToQuit()
+            if !forLanguage {
+                guard try DesktopRelaunch.prepare(arguments: ["--data-directory", runtime.directory.path]) else {
+                    throw BridgeError(code: "conflict")
+                }
+            }
         } catch {
             quitting = false
             NSApp.unhideWithoutActivation()
             updates.start()
-            cancelLanguageRestart()
+            cancelDesktopRestart(notifyLanguage: forLanguage)
             present(error)
             return
         }
@@ -780,7 +791,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
     }
 
     private func quitForUpdate() async throws {
-        guard !quitting, !DesktopLanguage.restartPending else { throw BridgeError(code: "conflict") }
+        guard !quitting, !DesktopRelaunch.pending else { throw BridgeError(code: "conflict") }
         quitting = true
         do { try await prepareToQuit() }
         catch {
@@ -812,7 +823,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
                 quitting = false
                 NSApp.unhideWithoutActivation()
                 updates.start()
-                cancelLanguageRestart()
+                cancelDesktopRestart()
                 present(error)
                 sender.reply(toApplicationShouldTerminate: false)
             }

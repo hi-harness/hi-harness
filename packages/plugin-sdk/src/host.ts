@@ -879,7 +879,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       );
     },
     wrapStorage(storage: StorageService): StorageService {
-      return {
+      const wrapped = {
         ...(storage.readHistory
           ? {
               async readHistory(context, query, startedAt) {
@@ -911,6 +911,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         async transaction<T>(
           context: RequestContext,
           operation: (tx: StorageTransaction) => Promise<T>,
+          begin: StorageService['transaction'] = storage.transaction.bind(storage),
         ) {
           await initialize(context);
           const entries = active(context, 'storage:intercept').filter(
@@ -919,7 +920,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
           // Pin the entire hook set until commit/rollback. Disable waits for these leases.
           return invoke(context, () =>
             leased(entries, () =>
-              storage.transaction(context, async (tx) => {
+              begin(context, async (tx) => {
                 const protectedCollection = (name: string) => name === pluginSettingsCollection;
                 const hasReadHook = (collection: string) =>
                   !protectedCollection(collection) &&
@@ -1174,7 +1175,15 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             ),
           );
         },
-      };
+      } satisfies StorageService;
+      const diagnostic = storage.diagnosticTransaction?.bind(storage);
+      return diagnostic
+        ? {
+            ...wrapped,
+            diagnosticTransaction: (context, operation) =>
+              wrapped.transaction(context, operation, diagnostic),
+          }
+        : wrapped;
     },
     close() {
       closePromise ??= (async () => {

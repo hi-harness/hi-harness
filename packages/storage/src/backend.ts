@@ -68,6 +68,8 @@ export interface StorageCleanupContext {
 export interface StorageFileCleanup {
   /** Accept the original implicit database after a verified online primary switch. */
   readonly allowsFormerPrimary?: true;
+  /** Remove accepts the earlier retirement inventory, including files that no longer exist. */
+  readonly acceptsRetirementInventory?: true;
   inspect(
     config: StorageConnectionConfig,
     context: StorageCleanupContext,
@@ -155,6 +157,8 @@ export interface StorageFormatRegistration<Service extends StorageService = Stor
     context: StorageManagedProvisionContext,
   ): Promise<StorageBackend<Service>>;
   canCopyManagedFrom?(source: StorageFormatKey, method: StorageMigrationMethod): boolean;
+  /** A logical copy that replaces the sole standard source; the copy must verify its data. */
+  managedCopyReplacesSource?(source: StorageFormatKey, method: StorageMigrationMethod): boolean;
   /** Directly provision the unpublished, operation-owned destination from a quiescent source. */
   provisionManagedCopy?(
     config: StorageConnectionConfig,
@@ -202,13 +206,17 @@ export function validateStorageFormatRegistration(registration: StorageFormatReg
       typeof registration.provisionManaged !== 'function') ||
     (registration.canCopyManagedFrom !== undefined &&
       typeof registration.canCopyManagedFrom !== 'function') ||
+    (registration.managedCopyReplacesSource !== undefined &&
+      typeof registration.managedCopyReplacesSource !== 'function') ||
     (registration.provisionManagedCopy !== undefined &&
       typeof registration.provisionManagedCopy !== 'function') ||
     (registration.cleanup !== undefined &&
       (typeof registration.cleanup?.inspect !== 'function' ||
         typeof registration.cleanup?.remove !== 'function' ||
         (registration.cleanup.allowsFormerPrimary !== undefined &&
-          registration.cleanup.allowsFormerPrimary !== true))) ||
+          registration.cleanup.allowsFormerPrimary !== true) ||
+        (registration.cleanup.acceptsRetirementInventory !== undefined &&
+          registration.cleanup.acceptsRetirementInventory !== true))) ||
     typeof registration.create !== 'function'
   )
     throw new Error(`Invalid storage registration: ${key}`);

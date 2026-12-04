@@ -105,6 +105,7 @@ enum InstalledError: LocalizedError {
     private(set) var port: String?
     private(set) var warnings: [String] = []
     var onUnexpectedExit: (() -> Void)?
+    var onStorageDesktopRestart: (() -> Void)?
     var onCodexCliApplied: ((CodexEnvironmentIssue?) -> Void)?
     var onCodexCliProgress: ((CodexCliProgress?) -> Void)?
     var onStorageStartupProgress: ((RuntimeStartupMigrationProgress?, Int) -> Void)?
@@ -225,8 +226,9 @@ enum InstalledError: LocalizedError {
                 throw BridgeError(code: "invalid_response")
             }
             if result["restartRequired"] as? Bool == true {
-                var message = ["kind": "apply_storage_primary"]
+                var message: [String: Any] = ["kind": "apply_storage_primary"]
                 let operationId = result["storageStartupOperationId"] as? String
+                let relaunchDesktop = operationId == nil && (command["action"] as? String) == "requestPrimary"
                 if let operationId {
                     message["storageStartupOperationId"] = operationId
                 }
@@ -234,7 +236,8 @@ enum InstalledError: LocalizedError {
                 let pending = operationId.map {
                     PendingStoragePreparation(operationId: $0, previousAttempt: previous, nonce: running.nonce)
                 }
-                var data = try JSONEncoder().encode(message)
+                if relaunchDesktop { message["relaunchDesktop"] = true }
+                var data = try JSONSerialization.data(withJSONObject: message)
                 data.append(10)
                 if let pending { pendingStoragePreparation = pending }
                 do { try await writeCommand(data) }
@@ -244,7 +247,9 @@ enum InstalledError: LocalizedError {
                     }
                     throw error
                 }
-                observeStorageRestart(previousAttempt: previous, operationId: operationId, nonce: running.nonce)
+                if !relaunchDesktop {
+                    observeStorageRestart(previousAttempt: previous, operationId: operationId, nonce: running.nonce)
+                }
             }
             return result
         case 400: throw BridgeError(code: "invalid_request")
@@ -533,6 +538,10 @@ enum InstalledError: LocalizedError {
     }
     private func handleUnexpectedExit(_ exited: Process) async {
         guard child === exited, !stopping, ready else { return }
+        if exited.terminationStatus == 80, let onStorageDesktopRestart {
+            onStorageDesktopRestart()
+            return
+        }
         guard exited.terminationStatus == 79, let pending = pendingStoragePreparation,
               pending.nonce == launchNonce else {
             pendingStoragePreparation = nil

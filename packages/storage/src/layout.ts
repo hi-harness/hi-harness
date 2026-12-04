@@ -6,7 +6,11 @@ import {
   type StorageConnectionConfig,
   type StorageFormatKey,
 } from './backend.js';
-import { readStorageCleanupRecord, type StorageCleanupRecord } from './cleanup.js';
+import {
+  completesStorageCleanup,
+  readStorageCleanupRecord,
+  type StorageCleanupRecord,
+} from './cleanup.js';
 import {
   finishStoragePublication,
   largestRejectedPublication,
@@ -16,7 +20,12 @@ import {
   type PublicationResult,
   type StoragePublicationRecord,
 } from './publication.js';
-import { readRetiredStorage, type RetiredStorageRecord } from './retirement.js';
+import {
+  readRetiredStorage,
+  readScheduledStorageRetirement,
+  type RetiredStorageRecord,
+  type ScheduledStorageRetirement,
+} from './retirement.js';
 import {
   readManagedStorageInstances,
   readStorageControlCommands,
@@ -29,8 +38,10 @@ import {
 import type { StorageMigrationIdentity } from './migration.js';
 import type { VerifiedStorageEpoch } from './storage-epoch.js';
 import {
+  completesStorageSourceReplacement,
   readStorageCreation,
   storageCreationOutcomes,
+  storageCreationReservedBytes,
   type StorageCreationRecord,
 } from './storage-creation.js';
 import { readStorageLegacyUpgrade, type StorageLegacyUpgrade } from './storage-legacy-upgrade.js';
@@ -55,6 +66,7 @@ export interface StorageLayout {
   readonly storageCommands?: readonly StorageControlCommandRecord[];
   readonly replication?: StorageReplicationLayout;
   readonly retiredStorages?: readonly RetiredStorageRecord[];
+  readonly scheduledRetirements?: readonly ScheduledStorageRetirement[];
   readonly cleanupOperations?: readonly StorageCleanupRecord[];
   readonly storageCreations?: readonly StorageCreationRecord[];
   readonly synchronousStorageIds?: readonly string[];
@@ -175,12 +187,18 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
   if (
     cleanupOperations &&
     (new Set(cleanupOperations.map(({ targetId }) => targetId)).size !== cleanupOperations.length ||
-      cleanupOperations.some(({ targetId, expectedRevision }) => {
+      cleanupOperations.some((operation) => {
+        const { targetId, expectedRevision } = operation;
         const retired = retiredStorages?.find(({ id }) => id === targetId);
         return (
           !retired?.cleanupProof ||
+          ('inventory' in operation &&
+            (!retired.cleanupProof.files || retired.cleanupProof.formerPrimary)) ||
           expectedRevision < retired.retiredRevision ||
-          expectedRevision >= configRevision
+          expectedRevision >= configRevision ||
+          (operation.state === 'done' &&
+            operation.dismissal !== undefined &&
+            operation.dismissal.expectedRevision >= configRevision)
         );
       }))
   )
@@ -227,12 +245,36 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     Object.keys(synchronousStorageIdentities).some((id) => !synchronousStorageIds?.includes(id))
   )
     throw new Error('Invalid synchronous storage identity membership');
+  if (value.scheduledRetirements !== undefined && !Array.isArray(value.scheduledRetirements))
+    throw new Error('Invalid scheduled storage retirements');
+  const scheduledRetirements = value.scheduledRetirements?.map(readScheduledStorageRetirement);
+  if (
+    scheduledRetirements &&
+    (new Set(scheduledRetirements.map(({ targetId }) => targetId)).size !==
+      scheduledRetirements.length ||
+      scheduledRetirements.some(({ targetId, expectedRevision, cleanupProof }) => {
+        const instance = activeStorages.find(({ id }) => id === targetId);
+        return (
+          !instance ||
+          targetId === primary.id ||
+          targetId === pendingPublication?.targetId ||
+          expectedRevision >= configRevision ||
+          (cleanupProof && !isDeepStrictEqual(cleanupProof.config, instance.config))
+        );
+      }))
+  )
+    throw new Error('Invalid scheduled storage retirements');
   const operationIds = [
+    ...(scheduledRetirements?.map(({ operationId }) => operationId) ?? []),
     ...(publications?.map(({ request }) => request.operationId) ?? []),
     ...(pendingPublication ? [pendingPublication.operationId] : []),
     ...(storageCommands?.map(({ operationId }) => operationId) ?? []),
     ...(retiredStorages?.map(({ operationId }) => operationId) ?? []),
-    ...(cleanupOperations?.map(({ operationId }) => operationId) ?? []),
+    ...(cleanupOperations?.flatMap((operation) =>
+      operation.state === 'done' && operation.dismissal
+        ? [operation.operationId, operation.dismissal.operationId]
+        : [operation.operationId],
+    ) ?? []),
     ...(storageCreations?.map(({ operationId }) => operationId) ?? []),
   ];
   if (new Set(operationIds).size !== operationIds.length)
@@ -264,6 +306,7 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     ...(storageCommands ? { storageCommands } : {}),
     ...(replication ? { replication } : {}),
     ...(retiredStorages ? { retiredStorages } : {}),
+    ...(scheduledRetirements ? { scheduledRetirements } : {}),
     ...(cleanupOperations ? { cleanupOperations } : {}),
     ...(storageCreations ? { storageCreations } : {}),
     ...(synchronousStorageIds ? { synchronousStorageIds } : {}),
@@ -431,6 +474,8 @@ async function transactLayout<Result>(
       const supplied = encodeLayout(outcome.next);
       if (supplied.byteLength > maxLayoutBytes) throw new Error('Invalid storage layout size');
       const next = parseLayout(supplied)!;
+      const sourceReplacement =
+        current && mutation === 'creation' && completesStorageSourceReplacement(current, next);
       if (next.configRevision !== (current?.configRevision ?? 0) + 1)
         throw new Error('Storage layout revision must advance by one');
       if (
@@ -459,6 +504,7 @@ async function transactLayout<Result>(
       if (
         mutation !== 'retire' &&
         mutation !== 'legacyUpgrade' &&
+        !sourceReplacement &&
         !isDeepStrictEqual(current?.synchronousStorageIdentities, next.synchronousStorageIdentities)
       )
         throw new Error('storage_synchronous_identity_change_requires_upgrade');
@@ -467,7 +513,10 @@ async function transactLayout<Result>(
       if (
         current &&
         mutation !== 'retire' &&
-        (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) ||
+        ((!sourceReplacement &&
+          !isDeepStrictEqual(current.scheduledRetirements, next.scheduledRetirements)) ||
+          (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) &&
+            (mutation !== 'cleanup' || !completesStorageCleanup(current, next))) ||
           current.activeStorages.some(
             ({ id }) => !next.activeStorages.some((candidate) => candidate.id === id),
           ))
@@ -504,7 +553,9 @@ async function transactLayout<Result>(
         next.storageCreations?.some(({ state }) => state === 'pending') &&
         (!Number.isSafeInteger(next.configRevision + 5) ||
           storageCreationOutcomes(next).some(
-            (outcome) => encodeLayout(outcome).byteLength > maxLayoutBytes,
+            (outcome) =>
+              encodeLayout(outcome).byteLength + storageCreationReservedBytes(next) >
+              maxLayoutBytes,
           ))
       )
         throw new Error('storage_creation_layout_capacity');

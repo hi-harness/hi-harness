@@ -13,7 +13,7 @@ import type {
 } from '@hh/contracts';
 import type { DiagnosticCollection, StorageService, StoredRecord } from './api.js';
 
-type ScopedStorage = Pick<StorageService, 'transaction'>;
+type ScopedStorage = Pick<StorageService, 'transaction' | 'diagnosticTransaction'>;
 type Kind = 'decisions' | 'executions';
 type Work = { view: TurnView; phase: string; trigger?: RunTrigger };
 
@@ -42,7 +42,9 @@ export function createDiagnosticQueries(storage: ScopedStorage): DiagnosticQueri
   return {
     async scan(context, range, emit, signal) {
       signal?.throwIfAborted();
-      return storage.transaction(context, async (tx) => {
+      const transaction =
+        storage.diagnosticTransaction?.bind(storage) ?? storage.transaction.bind(storage);
+      return transaction(context, async (tx) => {
         signal?.throwIfAborted();
         const counts = { decisions: 0, executions: 0 };
         async function write(

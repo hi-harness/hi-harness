@@ -1,3 +1,4 @@
+import type { RecordTable } from './record-table.js';
 import { randomUUID } from 'node:crypto';
 import { ApplicationError } from '@hh/contracts';
 import type { DatabaseSync } from 'node:sqlite';
@@ -7,7 +8,10 @@ import { transaction } from './transaction.js';
 const columns = `tenant_id AS tenantId, account_id AS accountId, username,
   password_hash AS passwordHash, external_provider AS externalProvider,
   external_subject AS externalSubject, created_at AS createdAt`;
-export function createAccountStore(database: DatabaseSync): AccountStore {
+export function createAccountStore(
+  database: DatabaseSync,
+  occupied: (owner: StoredAccount) => boolean = (owner) => hasLocalData(database, owner),
+): AccountStore {
   function insertSession(session: StoredLoginSession, now: string, passwordHash: string | null) {
     database.prepare('DELETE FROM account_sessions WHERE expires_at <= ?').run(now);
     return (
@@ -59,7 +63,7 @@ export function createAccountStore(database: DatabaseSync): AccountStore {
               .get(account.tenantId, account.accountId, account.passwordHash)
           )
             throw conflict();
-          if (hasLocalData(database, account)) throw conflict();
+          if (occupied(account)) throw conflict();
           database
             .prepare('DELETE FROM account_sessions WHERE tenant_id=? AND account_id=?')
             .run(account.tenantId, account.accountId);
@@ -218,11 +222,15 @@ export function createAccountStore(database: DatabaseSync): AccountStore {
 
 // Keep the original guest scope (and its workspace and attachments) intact. Only an
 // email account with login metadata and untouched initialization rows may take it over.
-function hasLocalData(db: DatabaseSync, owner: StoredAccount): boolean {
+export function hasLocalData(
+  db: DatabaseSync,
+  owner: StoredAccount,
+  table: RecordTable = 'records',
+): boolean {
   const keys = [owner.tenantId, owner.accountId];
   const records = db
     .prepare(
-      `SELECT 1 FROM records r WHERE tenant=? AND account=? AND (
+      `SELECT 1 FROM ${table} r WHERE tenant=? AND account=? AND (
     (agent='' AND collection='agent_directory_v1' AND id='directory' AND revision=1)
     OR (agent='' AND collection='background-budget' AND id='account' AND revision=1)
     OR (agent='default' AND (
@@ -236,7 +244,7 @@ function hasLocalData(db: DatabaseSync, owner: StoredAccount): boolean {
         (SELECT 1 FROM json_each(r.value,'$.conversations') WHERE json_extract(json_each.value,'$.lastSeq')>0))
       OR collection='default-schedules'
       OR (collection='schedules' AND revision=1 AND EXISTS
-        (SELECT 1 FROM records d WHERE d.tenant=r.tenant AND d.account=r.account AND d.agent=r.agent
+        (SELECT 1 FROM ${table} d WHERE d.tenant=r.tenant AND d.account=r.account AND d.agent=r.agent
           AND d.collection='default-schedules' AND json_extract(d.value,'$.scheduleId')=r.id))
     ))
   ) IS NOT TRUE LIMIT 1`,
@@ -248,7 +256,7 @@ function hasLocalData(db: DatabaseSync, owner: StoredAccount): boolean {
     .prepare(
       `SELECT s.name, group_concat(c.name) AS cols FROM sqlite_schema s,
       pragma_table_info(s.name) c WHERE s.type='table' AND c.name IN ('tenant','account','tenant_id','account_id')
-      AND s.name NOT IN ('records','accounts','account_profiles','account_sessions','local_guest_spaces')
+      AND s.name NOT IN ('${table}','accounts','account_profiles','account_sessions','local_guest_spaces','hh_storage_v2_agents')
       GROUP BY s.name`,
     )
     .all();

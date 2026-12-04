@@ -1329,6 +1329,8 @@ export const zhCN = {
   'settings.storageInstances.initializationErrorGeneric': '请查看 Runtime 日志后重试。',
   'settings.storageInstances.initializeDescription':
     'Runtime 将重启，默认从当前主存储逻辑复制数据。',
+  'settings.storageInstances.replacePrimaryDescription':
+    'Runtime 将重启，逻辑复制并校验数据。启用新主存储后，旧实例继续参与双写 24 小时，下线 72 小时后自动清理可验证归属的文件。',
   'settings.storageInstances.physicalCopy': '使用物理复制',
   'settings.storageInstances.verifyData': '校验源库与目标库的数据一致性',
   'settings.storageInstances.makePrimary': '将新建存储设为主存储',
@@ -1337,6 +1339,13 @@ export const zhCN = {
   'settings.storageInstances.retryCreate': '重试初始化',
   'settings.storageInstances.confirmRetryCreate': 'Runtime 将重启并沿用原有选项初始化 {instance}。',
   'settings.storageInstances.retired': '已注销',
+  'settings.storageInstances.writingUntilRetirement': '双写中，计划下线时间 {date}',
+  'settings.storageInstances.scheduledRetirement': '计划下线时间 {date}',
+  'settings.storageInstances.retainedUntil': '待清理，计划清理时间 {date}',
+  'settings.storageInstances.pendingFileCleanup': '已到计划清理时间，等待删除文件',
+  'settings.storageInstances.blockedFileCleanup': '已到计划清理时间，暂无法安全删除文件',
+  'settings.storageInstances.filesCleaned': '文件已清理',
+  'settings.storageInstances.deleteRecord': '删除记录',
   'settings.storageInstances.migrating': '迁移中',
   'settings.storageInstances.catchingUp': '追平中',
   'settings.storageInstances.caughtUp': '已追平',
@@ -1349,7 +1358,7 @@ export const zhCN = {
   'settings.storageInstances.switch': '设为主存储',
   'settings.storageInstances.switchTitle': '切换主存储',
   'settings.storageInstances.confirmSwitch':
-    '当前工作排空后，Runtime 将重启并验证 {instance}，通过后才切换主存储。',
+    '当前工作排空后，桌面应用和本地 Runtime 将重启。Runtime 验证 {instance} 通过后切换主存储。',
   'settings.storageInstances.restartAndSwitch': '重启并切换',
   'settings.storageInstances.onlineSwitch': '在线切换',
   'settings.storageInstances.switchNow': '立即切换',
@@ -1358,11 +1367,18 @@ export const zhCN = {
   'settings.storageInstances.onlineSwitchPagination':
     '切换前的分页游标可能导致记录重复或遗漏。切换后可刷新结果，或从第一页重新查询。',
   'settings.storageInstances.retire': '注销实例',
-  'settings.storageInstances.confirmRetirement': '停止使用 {instance}。存储文件会保留。',
+  'settings.storageInstances.confirmScheduledRetirement':
+    '{instance} 下线前维持当前写入状态。下线后，Runtime 会在保留期结束时自动清理可验证归属的文件。',
+  'settings.storageInstances.retirementDelayHours': '下线延迟（小时）',
+  'settings.storageInstances.retentionHours': '下线后文件保留（小时）',
+  'settings.storageInstances.immediateCleanup': '立即清理',
+  'settings.storageInstances.confirmImmediateCleanup':
+    '确认后，{instance} 将立即下线，Runtime 会永久删除可验证归属的存储文件。',
+  'settings.storageInstances.retireAndCleanup': '注销并清理',
   'settings.storageInstances.cleanup': '删除存储文件',
   'settings.storageInstances.retryCleanup': '重试删除',
   'settings.storageInstances.confirmCleanup': '永久删除 {instance} 的存储文件。',
-  'settings.storageInstances.waitingForRestart': '正在等待 Runtime 重启并验证 {instance}。',
+  'settings.storageInstances.waitingForRestart': '正在等待当前工作排空并重启，以验证 {instance}。',
   'settings.storageInstances.switchRejected': 'Runtime 未能验证切换请求。当前主存储继续提供服务。',
   'settings.storageInstances.invalidConfiguration': '请检查存储配置后重试。',
   'settings.storageInstances.conflict': '存储状态已变化。请检查最新状态后重试。',
@@ -4248,6 +4264,8 @@ export const en = {
   'settings.storageInstances.initializationErrorGeneric': 'Check the Runtime log and try again.',
   'settings.storageInstances.initializeDescription':
     'Runtime will restart and use a logical copy from the current primary by default.',
+  'settings.storageInstances.replacePrimaryDescription':
+    'Runtime will restart to copy and verify the data. The old primary continues to receive writes for 24 hours. Runtime retires it and cleans up files with verified ownership 72 hours later.',
   'settings.storageInstances.physicalCopy': 'Use a physical copy',
   'settings.storageInstances.verifyData': 'Verify data against the source',
   'settings.storageInstances.makePrimary': 'Make the new instance primary',
@@ -4257,6 +4275,15 @@ export const en = {
   'settings.storageInstances.confirmRetryCreate':
     'Runtime will restart and initialize {instance} with the original options.',
   'settings.storageInstances.retired': 'Retired',
+  'settings.storageInstances.writingUntilRetirement':
+    'Receiving writes until scheduled retirement on {date}',
+  'settings.storageInstances.scheduledRetirement': 'Scheduled to retire on {date}',
+  'settings.storageInstances.retainedUntil': 'Files scheduled for cleanup on {date}',
+  'settings.storageInstances.pendingFileCleanup': 'File cleanup is due and pending',
+  'settings.storageInstances.blockedFileCleanup':
+    'File cleanup is due and could not be performed safely',
+  'settings.storageInstances.filesCleaned': 'Files cleaned up',
+  'settings.storageInstances.deleteRecord': 'Delete record',
   'settings.storageInstances.migrating': 'Migrating',
   'settings.storageInstances.catchingUp': 'Catching up',
   'settings.storageInstances.caughtUp': 'Caught up',
@@ -4270,7 +4297,7 @@ export const en = {
   'settings.storageInstances.switch': 'Set as primary',
   'settings.storageInstances.switchTitle': 'Switch primary storage',
   'settings.storageInstances.confirmSwitch':
-    'After current work drains, Runtime will restart and verify {instance} before making it primary.',
+    'After current work drains, the desktop app and its local Runtime will restart. Runtime verifies {instance} before making it primary.',
   'settings.storageInstances.restartAndSwitch': 'Restart and switch',
   'settings.storageInstances.onlineSwitch': 'Switch online',
   'settings.storageInstances.switchNow': 'Switch now',
@@ -4279,14 +4306,20 @@ export const en = {
   'settings.storageInstances.onlineSwitchPagination':
     'Pagination cursors from before the switch can show duplicate or missing records. Refresh the results or start again from the first page.',
   'settings.storageInstances.retire': 'Retire instance',
-  'settings.storageInstances.confirmRetirement':
-    'Stop using {instance} and retain its storage files.',
+  'settings.storageInstances.confirmScheduledRetirement':
+    '{instance} keeps its current write routing until retirement. Runtime deletes files with verified ownership when the retention period ends.',
+  'settings.storageInstances.retirementDelayHours': 'Retirement delay (hours)',
+  'settings.storageInstances.retentionHours': 'File retention after retirement (hours)',
+  'settings.storageInstances.immediateCleanup': 'Clean up immediately',
+  'settings.storageInstances.confirmImmediateCleanup':
+    'On confirmation, {instance} retires immediately and Runtime permanently deletes storage files with verified ownership.',
+  'settings.storageInstances.retireAndCleanup': 'Retire and clean up',
   'settings.storageInstances.cleanup': 'Delete storage files',
   'settings.storageInstances.retryCleanup': 'Retry deletion',
   'settings.storageInstances.confirmCleanup':
     'Permanently delete the storage files for {instance}.',
   'settings.storageInstances.waitingForRestart':
-    'Waiting for Runtime to restart and verify {instance}.',
+    'Waiting for current work to drain before restarting and verifying {instance}.',
   'settings.storageInstances.switchRejected':
     'Runtime could not verify the switch. The current primary is still serving requests.',
   'settings.storageInstances.invalidConfiguration':

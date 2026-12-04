@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
 import { waitForReady } from '../../apps/desktop/dev/windows-ready.mjs';
 import { accountPipe } from '../../apps/desktop/native-windows/account-pipe.mjs';
+import { storageDesktopRestartExitCode } from '../../apps/runtime-service/dist/launch/control.js';
 
 test('the Windows ready waiter extends only the matching startup to a total of 600 seconds', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'hh-windows-startup-progress-'));
@@ -262,9 +263,10 @@ test(
     });
     const commands = createInterface({ input: process.stdin });
     commands.on('line', (line) => {
-      if (JSON.parse(line).kind === 'apply_codex_account') process.exit(76);
-      if (JSON.parse(line).kind === 'apply_embedding_settings') process.exit(77);
-      if (JSON.parse(line).kind === 'apply_storage_primary') process.exit(78);
+      const command = JSON.parse(line);
+      if (command.kind === 'apply_codex_account') process.exit(76);
+      if (command.kind === 'apply_embedding_settings') process.exit(77);
+      if (command.kind === 'apply_storage_primary') process.exit(command.relaunchDesktop ? ${storageDesktopRestartExitCode} : 78);
     });
     commands.once('close', () => server.close());
   `,
@@ -346,8 +348,10 @@ test(
       'startup-migration {"phase":"copy","completed":1,"total":2}',
     );
     assert.equal((await lines.next()).value, 'storage-ready ' + first.slice(6));
-    child.stdin.end();
-    assert.deepEqual(await closed, [0, null]);
+    const beforeRelaunch = await readFile(join(directory, 'desktop-ready.json'), 'utf8');
+    child.stdin.write('{"kind":"apply_storage_primary","relaunchDesktop":true}\n');
+    assert.deepEqual(await closed, [storageDesktopRestartExitCode, null]);
+    assert.equal(await readFile(join(directory, 'desktop-ready.json'), 'utf8'), beforeRelaunch);
   },
 );
 

@@ -1,3 +1,4 @@
+import type { RecordTable } from './record-table.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
   ApplicationError,
@@ -11,6 +12,7 @@ export function searchEvents(
   db: DatabaseSync,
   scope: readonly string[],
   query: EventSearchQuery,
+  table: RecordTable = 'records',
 ): Page<StoredRecord<EventRecord>> {
   const time = "julianday(json_extract(value, '$.received.event.timestamp'))";
   const clauses = ["tenant=? AND account=? AND agent=? AND collection='events'"];
@@ -35,7 +37,7 @@ export function searchEvents(
   }
   if (query.query) {
     clauses.push(
-      "EXISTS (SELECT 1 FROM json_tree(records.value, '$.received.event.body') WHERE type='text' AND instr(lower(atom), lower(?))>0)",
+      `EXISTS (SELECT 1 FROM json_tree(${table}.value, '$.received.event.body') WHERE type='text' AND instr(lower(atom), lower(?))>0)`,
     );
     params.push(query.query);
   }
@@ -61,7 +63,7 @@ export function searchEvents(
   const limit = query.limit ?? 20;
   const rows = db
     .prepare(
-      `SELECT id, revision, value, ${time} AS event_time FROM records WHERE ${clauses.join(' AND ')} ORDER BY event_time DESC, id DESC LIMIT ?`,
+      `SELECT id, revision, value, ${time} AS event_time FROM ${table} WHERE ${clauses.join(' AND ')} ORDER BY event_time DESC, id DESC LIMIT ?`,
     )
     .all(...params, limit + 1);
   const items = rows.slice(0, limit).map((row) => ({

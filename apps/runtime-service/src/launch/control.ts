@@ -65,5 +65,6 @@ export const configurationRestartExitCode = 76;
 export const embeddingRestartExitCode = 77;
 export const storageRestartExitCode = 78;
 export const storageStartupTimeoutExitCode = 79;
+export const storageDesktopRestartExitCode = 80;
 
 export { installedPlugins } from '../installed-plugins.js';

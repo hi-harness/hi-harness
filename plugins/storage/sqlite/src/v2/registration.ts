@@ -1,0 +1,259 @@
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import {
+  allocateIdentifiedPrivateFile,
+  identifyPrivateFile,
+  localFileSize,
+  privateFileAllocationReceipt,
+  readPrivateBytesFile,
+  resolvePrivateDirectory,
+  updatePrivateTextFile,
+} from '@hh/fs';
+import {
+  MissingStorageDataError,
+  StorageCheckError,
+  type StorageCheckResult,
+  type StorageFormatKey,
+  type StorageFormatRegistration,
+  type StorageManagedProvisionContext,
+  type StorageOpenContext,
+} from '@hh/storage/backend';
+import {
+  storageMigrationIdentityMatches,
+  type StorageMigrationIdentity,
+  type StorageMigrationMethod,
+} from '@hh/storage/migration';
+import { z } from 'zod';
+import { countSqliteMigrationRows } from '../sqlite/migration-data.js';
+import { sqliteV2Cleanup } from './cleanup.js';
+import { openSqliteV2Layout, sqliteV2Files, type SqliteV2Layout } from './layout.js';
+import {
+  copySqliteV2Logical,
+  inspectSqliteV2Data,
+  isSqliteV2MigrationSource,
+  registerSqliteV2MigrationSource,
+} from './logical-copy.js';
+import { copySqliteV1LogicalToV2 } from './logical-migration.js';
+import { createSqliteV2Storage } from './storage.js';
+import { SqliteV2SynchronousStorage } from './synchronous.js';
+
+const configSchema = {
+  definition: { type: 'object', additionalProperties: false, properties: {} },
+  parse: z.strictObject({}).parse,
+} as const;
+const selector = z.strictObject({
+  operationId: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/),
+  directory: z.string().regex(/^layout-[a-f0-9-]{36}$/),
+  fileKey: z.string().min(1).max(4096),
+});
+const reservationName = 'layout-reservation';
+const selectorName = 'layout.json';
+const metadataLimit = 8192;
+
+function isLegacyLogicalCopy(source: StorageFormatKey, method: StorageMigrationMethod) {
+  return (
+    source.type === 'standard' &&
+    source.format === 'sqlite' &&
+    source.formatVersion === 1 &&
+    method === 'logical'
+  );
+}
+
+function instanceSegments(context: StorageOpenContext) {
+  if (!/^standard-sqlite-2-(?!000)\d{3}$/.test(context.instanceId))
+    throw new Error('SQLite v2 requires an application-managed instance');
+  return ['db', 'instances', context.instanceId];
+}
+
+async function inspectLayout(context: StorageOpenContext) {
+  const root = join(context.dataRoot, ...instanceSegments(context));
+  const canonical = await resolvePrivateDirectory(root).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') throw new MissingStorageDataError({ cause: error });
+    throw error;
+  });
+  if (canonical !== root) throw new Error('Invalid SQLite v2 instance directory');
+  const record = await readPrivateBytesFile(join(root, selectorName), metadataLimit);
+  if (!record) throw new MissingStorageDataError();
+  const selected = selector.parse(JSON.parse(Buffer.from(record.bytes).toString('utf8')));
+  const reservation = await identifyPrivateFile(join(root, reservationName));
+  const marker = await readPrivateBytesFile(
+    join(root, `.${reservationName}.ownership`),
+    metadataLimit,
+  );
+  if (
+    !reservation.fileKey ||
+    !marker ||
+    Buffer.from(marker.bytes).toString('utf8') !==
+      privateFileAllocationReceipt(selected.operationId, {
+        ...reservation,
+        fileKey: reservation.fileKey,
+      })
+  )
+    throw new Error('SQLite v2 instance reservation changed');
+  const directory = join(root, selected.directory);
+  if ((await resolvePrivateDirectory(directory)) !== directory)
+    throw new Error('Invalid SQLite v2 layout directory');
+  const location = join(directory, sqliteV2Files.shared.name);
+  const identity = await identifyPrivateFile(location);
+  if (
+    identity.location !== location ||
+    identity.fileKey !== selected.fileKey ||
+    (context.expectedIdentity &&
+      !storageMigrationIdentityMatches(context.expectedIdentity, identity))
+  )
+    throw new Error('storage_database_identity_changed');
+  return { directory, operationId: selected.operationId, identity };
+}
+
+async function checkLayout(layout: SqliteV2Layout): Promise<StorageCheckResult> {
+  await layout.check();
+  let mainBytes = 0;
+  let walBytes = 0;
+  let rowCount = 0;
+  for (const file of [
+    layout.shared,
+    ...layout.listAgents().flatMap((agent) => Object.values(agent.files)),
+  ]) {
+    const bytes = await localFileSize(file.path);
+    if (bytes === null) throw new StorageCheckError('storage_check_file_missing', {});
+    mainBytes += bytes;
+    walBytes += (await localFileSize(file.path + '-wal')) ?? 0;
+    if (file.database.prepare('PRAGMA main.quick_check').get()?.quick_check !== 'ok')
+      throw new StorageCheckError('storage_check_integrity_failed', {});
+    if (file.database.prepare('PRAGMA main.foreign_key_check').get())
+      throw new StorageCheckError('storage_check_foreign_key_failed', {});
+    rowCount += countSqliteMigrationRows(file.database);
+  }
+  return { schemaVersion: layout.schemaVersion, mainBytes, walBytes, rowCount };
+}
+
+async function unsupportedCopy(): Promise<never> {
+  throw new Error('storage_migration_unsupported_method');
+}
+
+async function requireIdentity(layout: SqliteV2Layout): Promise<StorageMigrationIdentity> {
+  const expected = layout.shared.identity;
+  const actual = await identifyPrivateFile(expected.location);
+  if (!storageMigrationIdentityMatches(expected, actual))
+    throw new Error('storage_migration_identity_changed');
+  return expected;
+}
+
+function makeBackend(layout: SqliteV2Layout, exclusive: boolean) {
+  const synchronous = new SqliteV2SynchronousStorage(layout, exclusive);
+  const { storage, invalidateReadCaches } = createSqliteV2Storage(layout, {
+    execution: synchronous.execution,
+    ensureAgent: synchronous.ensureAgent.bind(synchronous),
+    beforeClose: async () => synchronous.stop(),
+  });
+  synchronous.setCacheInvalidation(invalidateReadCaches);
+  const migration = {
+    identify: () => requireIdentity(layout),
+    inspect: () => inspectSqliteV2Data(layout),
+    snapshot: unsupportedCopy,
+    restore: unsupportedCopy,
+  };
+  registerSqliteV2MigrationSource(migration, layout);
+  return {
+    storage,
+    migration,
+    synchronousWrites: synchronous.writes,
+    check: () => checkLayout(layout),
+    close: storage.close,
+  };
+}
+
+/** Build an unpublished copy in a private attempt directory. A retry never alters an older copy. */
+export async function provisionSqliteV2Copy(
+  context: StorageManagedProvisionContext,
+  copy: (layout: SqliteV2Layout) => Promise<void>,
+) {
+  if (!context.exclusive) throw new Error('Managed SQLite v2 copy requires an exclusive owner');
+  const segments = instanceSegments(context);
+  const root = join(context.dataRoot, ...segments);
+  await allocateIdentifiedPrivateFile(
+    context.dataRoot,
+    segments,
+    reservationName,
+    context.managedOperationId,
+    [],
+  );
+  const directory = `layout-${randomUUID()}`;
+  const layout = await openSqliteV2Layout(
+    join(root, directory),
+    'create',
+    context.managedOperationId,
+  );
+  try {
+    await copy(layout);
+    const backend = makeBackend(layout, true);
+    await updatePrivateTextFile(
+      join(root, selectorName),
+      (current) => {
+        if (
+          current &&
+          selector.parse(JSON.parse(current)).operationId !== context.managedOperationId
+        )
+          throw new Error('SQLite v2 instance reservation changed');
+        return (
+          JSON.stringify({
+            directory,
+            operationId: context.managedOperationId,
+            fileKey: layout.shared.identity.fileKey,
+          }) + '\n'
+        );
+      },
+      metadataLimit,
+    );
+    return backend;
+  } catch (error) {
+    await layout.close();
+    throw error;
+  }
+}
+
+export const sqliteV2StorageFormat: StorageFormatRegistration = {
+  type: 'standard',
+  format: 'sqlite',
+  formatVersion: 2,
+  formatComment: 'v2: SQLite files split by account, assistant, and data domain',
+  configSchema,
+  managedConfigSchema: configSchema,
+  cleanup: sqliteV2Cleanup,
+  canCopyManagedFrom(source, method) {
+    return (
+      isLegacyLogicalCopy(source, method) ||
+      (source.type === 'standard' &&
+        source.format === 'sqlite' &&
+        source.formatVersion === 2 &&
+        method === 'logical')
+    );
+  },
+  managedCopyReplacesSource: isLegacyLogicalCopy,
+  async provisionManagedCopy(config, context, source, options = {}) {
+    configSchema.parse(config);
+    if ((options.method ?? 'logical') !== 'logical')
+      throw new Error('storage_migration_unsupported_method');
+    return provisionSqliteV2Copy(context, async (layout) => {
+      if (isSqliteV2MigrationSource(source)) await copySqliteV2Logical(layout, source, options);
+      else await copySqliteV1LogicalToV2(layout, source, options);
+    });
+  },
+  async identify(config, context) {
+    configSchema.parse(config);
+    return (await inspectLayout(context)).identity;
+  },
+  async create(config, context) {
+    configSchema.parse(config);
+    const selected = await inspectLayout(context);
+    const layout = await openSqliteV2Layout(selected.directory, 'reopen', selected.operationId);
+    try {
+      if (!storageMigrationIdentityMatches(selected.identity, await requireIdentity(layout)))
+        throw new Error('storage_database_identity_changed');
+      return makeBackend(layout, context.exclusive === true);
+    } catch (error) {
+      await layout.close();
+      throw error;
+    }
+  },
+};

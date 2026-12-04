@@ -940,8 +940,8 @@ async function startWithProvider(
         config.runtimeConfigPath,
         {
           storage: hookedStorage,
-          memoryEvidence,
           artifactRoot,
+          memoryEvidence,
           defaultInference,
           deviceEnvironmentFile,
           ...(compiler ? { context: compiler } : {}),

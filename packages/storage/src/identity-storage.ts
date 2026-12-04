@@ -7,7 +7,7 @@ import {
   type AgentView,
   type CreateAgentInput,
 } from '@hh/contracts';
-import type { AccountStore, StorageService } from './api.js';
+import type { AccountStore, StorageService, StorageTransaction } from './api.js';
 
 export type PersonaLanguage = NonNullable<AgentDefinition['initialDisplayLanguage']>;
 export interface DirectoryAgent extends Omit<AgentView, 'usesDefaultName'> {
@@ -43,7 +43,10 @@ export function createAgentDirectoryStore(
 ): AgentDirectoryStore {
   async function access<T>(
     context: AccountRequestContext,
-    operation: (directory: Directory) => Promise<{ value: T; changed?: true }>,
+    operation: (
+      directory: Directory,
+      transaction: StorageTransaction,
+    ) => Promise<{ value: T; changed?: true }>,
   ): Promise<T> {
     assertAccountScope(context.scope);
     return storage.accountTransaction(context, async (tx) => {
@@ -60,7 +63,7 @@ export function createAgentDirectoryStore(
         ],
         creations: {},
       };
-      const { value, changed } = await operation(directory);
+      const { value, changed } = await operation(directory, tx);
       if (!previous || changed)
         await tx.put(directoryCollection, {
           id: directoryId,
@@ -84,7 +87,7 @@ export function createAgentDirectoryStore(
         value: directory.agents.find((agent) => agent.agentId === agentId) ?? null,
       })),
     create: (context, input) =>
-      access(context, async (directory) => {
+      access(context, async (directory, tx) => {
         const key = createHash('sha256').update(input.clientAgentId).digest('hex');
         const previous = directory.creations[key];
         if (previous) {
@@ -95,9 +98,12 @@ export function createAgentDirectoryStore(
         }
         if (directory.agents.length >= 100)
           throw new ApplicationError('conflict', 'MVP allows at most 100 Agents per account');
+        const agentId = tx.agentIdForCreation?.(key) ?? randomUUID();
+        if (directory.agents.some((entry) => entry.agentId === agentId))
+          throw new ApplicationError('conflict', 'Agent creation identity is already in use');
         const agent = {
           accountId: context.scope.accountId,
-          agentId: randomUUID(),
+          agentId,
           name: input.name,
           initialDisplayLanguage: await readDisplayLanguage(),
           createdAt: new Date().toISOString(),

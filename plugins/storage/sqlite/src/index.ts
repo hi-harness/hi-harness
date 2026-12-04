@@ -27,6 +27,7 @@ import {
 } from './sqlite/direct-migration.js';
 import { createSqliteMigration } from './sqlite/migration.js';
 import { attachModelUsageSqlite } from './usage.js';
+import { sqliteV2StorageFormat } from './v2/registration.js';
 
 export { attachMemorySqlite, attachModelUsageSqlite, attachPromptCaptureSqlite, openSqliteStorage };
 
@@ -171,5 +172,5 @@ export const sqliteStoragePlugin = {
     implementation: 'implemented',
     name: 'SQLite storage',
   },
-  create: () => [sqlite],
+  create: () => [sqlite, sqliteV2StorageFormat],
 } satisfies StoragePluginDefinition;

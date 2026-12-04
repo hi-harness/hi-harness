@@ -8,7 +8,7 @@ import { createChatClient, createGatewayClient } from '../../packages/client-sdk
 import { createDebugExecution, debugContext } from '../../packages/conversations/dist/debug.js';
 import { createIdeaGuidance } from '../../packages/goals/dist/index.js';
 import { createPromptService } from '../../packages/prompts/dist/index.js';
-import { openSqliteStorage } from '../../packages/storage/dist/index.js';
+import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 test('Ideas use the requesting desktop language through draft rendering and Main Chat submission', async (t) => {

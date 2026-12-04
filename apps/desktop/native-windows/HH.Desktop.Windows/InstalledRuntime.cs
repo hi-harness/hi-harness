@@ -37,7 +37,13 @@ internal sealed partial class InstalledRuntime : IDisposable
     private string sessionFile = null!;
     internal string Language { get; private set; }
     internal HttpClient Http { get; }
-    internal Task Exit => service!.WaitForExitAsync();
+    internal const int StorageDesktopRestartExitCode = 80;
+    internal async Task<int> WaitForExit()
+    {
+        var process = service!;
+        await process.WaitForExitAsync();
+        return process.ExitCode;
+    }
     internal event Action? CodexReady;
     internal event Action? EmbeddingReady;
     internal event Action? StoragePrimaryReady;
@@ -224,10 +230,10 @@ internal sealed partial class InstalledRuntime : IDisposable
 
     internal Task ApplyCodex() => SendWorkerCommand("{\"kind\":\"apply_codex_account\"}");
     internal Task ApplyEmbedding() => !OwnsLocalRuntime ? Task.FromException(new InvalidOperationException("unavailable")) : SendWorkerCommand("{\"kind\":\"apply_embedding_settings\"}");
-    internal Task ApplyStoragePrimary(string? operationId) => !OwnsLocalRuntime
+    internal Task ApplyStoragePrimary(string? operationId, bool relaunchDesktop) => !OwnsLocalRuntime
         ? Task.FromException(new InvalidOperationException("unavailable"))
         : SendWorkerCommand(operationId == null
-            ? "{\"kind\":\"apply_storage_primary\"}"
+            ? JsonSerializer.Serialize(new { kind = "apply_storage_primary", relaunchDesktop })
             : JsonSerializer.Serialize(new { kind = "apply_storage_primary", storageStartupOperationId = operationId }));
 
     private bool PublishStorageStartupProgress(string? line)

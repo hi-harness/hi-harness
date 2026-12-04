@@ -143,6 +143,12 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.storage-instance-format {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
 .storage-instance-row p,
 .storage-instance-row > span {
   margin-top: 3px;

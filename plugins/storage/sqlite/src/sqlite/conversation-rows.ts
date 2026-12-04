@@ -1,3 +1,4 @@
+import type { RecordTable } from './record-table.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import { ApplicationError } from '@hh/contracts';
 import type { ConversationRowQuery } from '@hh/storage';
@@ -23,6 +24,7 @@ export function conversationRows(
   db: DatabaseSync,
   scope: readonly string[],
   query: ConversationRowQuery,
+  table: RecordTable = 'records',
 ) {
   const collection = {
     views: 'conversation-views',
@@ -122,9 +124,9 @@ export function conversationRows(
           byRowid = true;
           add(
             `rowid IN (
-            SELECT rowid FROM records INDEXED BY records_chat_message_time
+            SELECT rowid FROM ${table} INDEXED BY records_chat_message_time
             WHERE ${owner} AND collection='conversation-messages' AND ${dates.join(' AND ')}
-            UNION ALL SELECT rowid FROM records INDEXED BY records_chat_message_id
+            UNION ALL SELECT rowid FROM ${table} INDEXED BY records_chat_message_id
             WHERE ${owner} AND collection='conversation-messages' AND ${messageId} IN (SELECT value FROM json_each(?)))`,
             ...scope,
             ...times,
@@ -161,7 +163,7 @@ export function conversationRows(
         index = 'records_chat_work_history_exceptions';
         add(
           `(${exceptional} OR rowid>(
-            SELECT rowid FROM records WHERE ${owner} AND collection='conversation-work' AND id=?))`,
+            SELECT rowid FROM ${table} WHERE ${owner} AND collection='conversation-work' AND id=?))`,
           ...scope,
           query.historyExceptionsAfter,
         );
@@ -191,14 +193,14 @@ export function conversationRows(
         const where = `WHERE ${owner} AND collection='conversation-work'${inConversation}`;
         const keys = scoped ? [...scope, query.conversationId!] : scope;
         const parts = [
-          `SELECT rowid FROM records INDEXED BY records_chat_work_message ${where} AND ${workMessage} IN (SELECT value FROM json_each(?))`,
-          `SELECT rowid FROM records INDEXED BY records_chat_work_run ${where} AND ${workRun} IS NOT NULL AND ${workRun} IN (SELECT value FROM json_each(?))`,
+          `SELECT rowid FROM ${table} INDEXED BY records_chat_work_message ${where} AND ${workMessage} IN (SELECT value FROM json_each(?))`,
+          `SELECT rowid FROM ${table} INDEXED BY records_chat_work_run ${where} AND ${workRun} IS NOT NULL AND ${workRun} IN (SELECT value FROM json_each(?))`,
         ];
         const values = [...keys, JSON.stringify(messages), ...keys, JSON.stringify(runs)];
         if (query.windowMessageIds) {
           parts.push(
-            `SELECT rowid FROM records INDEXED BY records_chat_work_nonterminal ${where} AND ${nonterminal}`,
-            `SELECT rowid FROM (SELECT rowid FROM records INDEXED BY records_chat_work_conversation ${where} ORDER BY rowid DESC LIMIT 1)`,
+            `SELECT rowid FROM ${table} INDEXED BY records_chat_work_nonterminal ${where} AND ${nonterminal}`,
+            `SELECT rowid FROM (SELECT rowid FROM ${table} INDEXED BY records_chat_work_conversation ${where} ORDER BY rowid DESC LIMIT 1)`,
           );
           values.push(...keys, ...keys);
         }
@@ -213,7 +215,7 @@ export function conversationRows(
         add(`${messageId} IN (SELECT value FROM json_each(?))`, JSON.stringify(query.messageIds));
       if (query.conversationId !== undefined)
         add(
-          `${messageId} IN (SELECT ${messageId} FROM records INDEXED BY records_chat_message_seq
+          `${messageId} IN (SELECT ${messageId} FROM ${table} INDEXED BY records_chat_message_seq
           WHERE ${owner} AND collection='conversation-messages' AND ${conversation}=?)`,
           ...scope,
           query.conversationId,
@@ -232,9 +234,9 @@ export function conversationRows(
             : " AND json_extract(w.value,'$.view.conversationId')=?";
         add(
           `(id IN (SELECT value FROM json_each(?)) OR NOT EXISTS (
-          SELECT 1 FROM records AS w
-          WHERE w.tenant=records.tenant AND w.account=records.account AND w.agent=records.agent
-            AND w.collection='conversation-work' AND json_extract(w.value,'$.view.runId')=+records.id${sameConversation}))`,
+          SELECT 1 FROM ${table} AS w
+          WHERE w.tenant=${table}.tenant AND w.account=${table}.account AND w.agent=${table}.agent
+            AND w.collection='conversation-work' AND json_extract(w.value,'$.view.runId')=+${table}.id${sameConversation}))`,
           JSON.stringify(query.includeRunIds),
           ...(query.conversationId === undefined ? [] : [query.conversationId]),
         );
@@ -255,7 +257,7 @@ export function conversationRows(
   }
   const rows = db
     .prepare(
-      `SELECT id,revision,value FROM records ${byRowid ? 'NOT INDEXED' : index ? 'INDEXED BY ' + index : ''}
+      `SELECT id,revision,value FROM ${table} ${byRowid ? 'NOT INDEXED' : index ? 'INDEXED BY ' + index : ''}
      WHERE ${clauses.join(' AND ')} ORDER BY ${order} ${latest ? 'DESC' : 'ASC'} ${limit === undefined ? '' : 'LIMIT ?'}`,
     )
     .all(...args);

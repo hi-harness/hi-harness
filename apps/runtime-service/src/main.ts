@@ -17,6 +17,7 @@ import {
   embeddingRestartExitCode,
   databaseBusyExitCode,
   isStorageStartupOperationId,
+  storageDesktopRestartExitCode,
   storageRestartExitCode,
   type RuntimeLaunchInput,
   type RuntimeReady,
@@ -317,9 +318,14 @@ async function main(
             isStorageStartupOperationId(message.storageStartupOperationId)
               ? message.storageStartupOperationId
               : undefined;
-          void restartWhenIdle(storageRestartExitCode, operationId).catch(() =>
-            log.warn('runtime.storage_restart_failed'),
-          );
+          const relaunchDesktop =
+            operationId === undefined &&
+            'relaunchDesktop' in message &&
+            message.relaunchDesktop === true;
+          void restartWhenIdle(
+            relaunchDesktop ? storageDesktopRestartExitCode : storageRestartExitCode,
+            operationId,
+          ).catch(() => log.warn('runtime.storage_restart_failed'));
           return;
         }
         if (message.type === 'hh.restart' || message.type === 'hh.applyEmbedding') {

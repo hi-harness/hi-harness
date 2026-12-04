@@ -1,3 +1,4 @@
+import type { RecordTable } from './record-table.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { StorageTransaction } from '@hh/storage';
 
@@ -6,6 +7,7 @@ export function eventQueueQueries(
   db: DatabaseSync,
   scope: readonly string[],
   check: () => void,
+  table: RecordTable = 'records',
 ): Pick<
   StorageTransaction,
   'eventInboxTargets' | 'eventInboxPage' | 'eventDeliveryPage' | 'eventOutstanding'
@@ -25,7 +27,7 @@ export function eventQueueQueries(
       check();
       const rows = db
         .prepare(
-          `SELECT ${targetKey} AS key FROM records
+          `SELECT ${targetKey} AS key FROM ${table}
         WHERE ${scoped} AND collection='event_inbox' AND json_extract(value,'$.tag')='do'
           AND ${targetKey}>? GROUP BY ${targetKey} ORDER BY ${targetKey} LIMIT ?`,
         )
@@ -46,7 +48,7 @@ export function eventQueueQueries(
         .prepare(
           `SELECT id,revision,json_extract(value,'$.eventId') AS eventId,
           json_extract(value,'$.tag') AS tag,json_extract(value,'$.group') AS dispatchGroup,json_extract(value,'$.enqueuedAt') AS enqueuedAt
-        FROM records WHERE ${scoped} AND collection='event_inbox' AND ${targetKey}=?
+        FROM ${table} WHERE ${scoped} AND collection='event_inbox' AND ${targetKey}=?
           AND (json_extract(value,'$.enqueuedAt'),id)>(?,?)
           ${query.through ? "AND json_extract(value,'$.enqueuedAt')<=?" : ''}
           ${query.actionOnly ? "AND json_extract(value,'$.tag')='do'" : ''}
@@ -88,10 +90,10 @@ export function eventQueueQueries(
       const rows = db
         .prepare(
           `SELECT id,${deliveryTarget} AS target,json_extract(value,'$.state') AS state
-        FROM records WHERE ${scoped} AND collection='event_delivery_queue' AND id>?
+        FROM ${table} WHERE ${scoped} AND collection='event_delivery_queue' AND id>?
         ${query.state ? "AND json_extract(value,'$.state')=?" : ''}
         ${query.target ? `AND ${deliveryTarget}=?` : ''}
-        ${query.eventId ? "AND EXISTS (SELECT 1 FROM json_each(json_extract(records.value,'$.eventIds')) WHERE value=?)" : ''}
+        ${query.eventId ? `AND EXISTS (SELECT 1 FROM json_each(json_extract(${table}.value,'$.eventIds')) WHERE value=?)` : ''}
         ORDER BY id LIMIT ?`,
         )
         .all(...params, limit(query.limit, 10) + 1);
@@ -109,16 +111,16 @@ export function eventQueueQueries(
       check();
       const row = db
         .prepare(
-          `SELECT json_extract(value,'$.state') AS state FROM records
+          `SELECT json_extract(value,'$.state') AS state FROM ${table}
         WHERE ${scoped} AND collection='event_delivery_queue'
-        AND EXISTS (SELECT 1 FROM json_each(json_extract(records.value,'$.eventIds')) WHERE value=?)
+        AND EXISTS (SELECT 1 FROM json_each(json_extract(${table}.value,'$.eventIds')) WHERE value=?)
         ORDER BY (json_extract(value,'$.state')='pending') DESC LIMIT 1`,
         )
         .get(...scope, eventId);
       if (row) return row['state'] as 'queued' | 'pending';
       return db
         .prepare(
-          `SELECT 1 FROM records WHERE ${scoped} AND collection='event_inbox'
+          `SELECT 1 FROM ${table} WHERE ${scoped} AND collection='event_inbox'
         AND json_extract(value,'$.eventId')=? LIMIT 1`,
         )
         .get(...scope, eventId)

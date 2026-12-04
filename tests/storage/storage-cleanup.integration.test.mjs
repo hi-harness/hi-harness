@@ -130,7 +130,7 @@ test('clean only retired managed SQLite files and preserve the primary across re
   await assert.rejects(manager.executeStorageCommand(cleanup(revision)), { code: 'conflict' });
   const command = cleanup(retired.configRevision);
   const { snapshot } = await manager.executeStorageCommand(command);
-  assert.deepEqual(replicaRow(snapshot).actions, []);
+  assert.deepEqual(replicaRow(snapshot).actions, ['dismissCleaned']);
   assert.equal(replicaRow(snapshot).state, 'retired');
   assert.ok(!JSON.stringify(snapshot).includes(replicaFile));
   await assert.rejects(access(replicaFile), { code: 'ENOENT' });
@@ -195,7 +195,7 @@ test('clean the original implicit database after it hands off the primary role',
   await rename(moved, primaryFile);
 
   const { snapshot: cleaned } = await running.executeStorageCommand(request);
-  assert.deepEqual(cleaned.instances.find(({ id }) => id === primary)?.actions, []);
+  assert.deepEqual(cleaned.instances.find(({ id }) => id === primary)?.actions, ['dismissCleaned']);
   await assert.rejects(access(primaryFile), { code: 'ENOENT' });
   assert.equal(await readFile(neighbor, 'utf8'), 'preserved');
   await running.close();
@@ -376,7 +376,7 @@ test('resume the same durable cleanup after an interrupted removal', async (t) =
     { code: 'conflict' },
   );
   const completed = await reopened.executeStorageCommand(command);
-  assert.deepEqual(replicaRow(completed.snapshot).actions, []);
+  assert.deepEqual(replicaRow(completed.snapshot).actions, ['dismissCleaned']);
   assert.equal(replicaRow(completed.snapshot).cleanupOperation, undefined);
   await assert.rejects(access(replicaFile), { code: 'ENOENT' });
   await assert.rejects(access(join(dirname(replicaFile), `.cleanup-${command.operationId}`)), {

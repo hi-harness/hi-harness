@@ -14,7 +14,11 @@ import type { SqliteStorageAdapterHandle } from './sqlite/index.js';
 
 const compress = promisify(gzip);
 const decompress = promisify(gunzip);
-const limits = { retentionDays: 7, maxTotalBytes: 8 * 1024 * 1024, maxCaptureBytes: 256 * 1024 };
+export const promptCaptureLimits = {
+  retentionDays: 7,
+  maxTotalBytes: 8 * 1024 * 1024,
+  maxCaptureBytes: 256 * 1024,
+};
 const scope = (context: RequestContext) =>
   [
     context.scope.tenantId,
@@ -24,10 +28,11 @@ const scope = (context: RequestContext) =>
   ] as const;
 const owner = 'tenant=? AND account=? AND agent=? AND principal=?';
 export const promptCaptureExpiry = () =>
-  new Date(Date.now() - limits.retentionDays * 86400000).toISOString();
+  new Date(Date.now() - promptCaptureLimits.retentionDays * 86400000).toISOString();
 
 export function attachPromptCaptureSqlite(
   storage: Pick<SqliteStorageAdapterHandle, 'runSqlite'>,
+  pruneLocally = true,
 ): PromptCaptureStore {
   async function settings(
     context: RequestContext,
@@ -42,7 +47,7 @@ export function attachPromptCaptureSqlite(
       else if (enabled === false)
         db.prepare('DELETE FROM prompt_capture_enabled WHERE ' + owner).run(...scope(context));
       return {
-        ...limits,
+        ...promptCaptureLimits,
         enabled: !!db
           .prepare('SELECT 1 FROM prompt_capture_enabled WHERE ' + owner)
           .get(...scope(context)),
@@ -72,11 +77,12 @@ export function attachPromptCaptureSqlite(
       }));
       if (
         !sections.length ||
-        sections.reduce((sum, section) => sum + section.bytes, 0) > limits.maxCaptureBytes
+        sections.reduce((sum, section) => sum + section.bytes, 0) >
+          promptCaptureLimits.maxCaptureBytes
       )
         return;
       const raw = JSON.stringify(value);
-      if (Buffer.byteLength(raw) > limits.maxCaptureBytes) return;
+      if (Buffer.byteLength(raw) > promptCaptureLimits.maxCaptureBytes) return;
       const body = await compress(raw);
       await storage.runSqlite((db) => {
         // Check again after compression so a disabled capture cannot be written late.
@@ -95,15 +101,16 @@ export function attachPromptCaptureSqlite(
             JSON.stringify(sections),
             body,
           );
-          db.prepare(
-            `DELETE FROM prompt_captures WHERE id IN (
+          if (pruneLocally)
+            db.prepare(
+              `DELETE FROM prompt_captures WHERE id IN (
             SELECT id FROM (
               SELECT id, SUM(length(body)) OVER newest AS bytes, ROW_NUMBER() OVER newest AS entries
               FROM prompt_captures
               WINDOW newest AS (ORDER BY captured_at DESC, rowid DESC ROWS UNBOUNDED PRECEDING)
             ) WHERE bytes > ? OR entries > 200
           )`,
-          ).run(limits.maxTotalBytes);
+            ).run(promptCaptureLimits.maxTotalBytes);
           transactionScope.commit();
         } catch (error) {
           transactionScope.rollback();
@@ -129,7 +136,9 @@ export function attachPromptCaptureSqlite(
         sections: JSON.parse(String(row.sections)) as PromptCapture['sections'],
         content: JSON.parse(
           (
-            await decompress(row.body as Uint8Array, { maxOutputLength: limits.maxCaptureBytes })
+            await decompress(row.body as Uint8Array, {
+              maxOutputLength: promptCaptureLimits.maxCaptureBytes,
+            })
           ).toString(),
         ) as PromptCapture['content'],
       };

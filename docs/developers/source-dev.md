@@ -50,6 +50,14 @@ node --test --test-name-pattern='the packaged host copies SQLite' tests/runtime/
 
 Set `HH_TEST_DESKTOP_APP` to an extracted `.app` to test that candidate's bundled Runtime and Node. For a large-data acceptance run, set `HH_TEST_REAL_STORAGE_SOURCE` to a closed, checkpointed SQLite database larger than 5 GB. The harness copies the source to a private temporary profile, checks that the two files have different identities, and performs all writes and cleanup inside that profile. Large-data runs verify both logical and physical copies against their source and report migration timings, SQLite metadata and sampled disk use without printing record contents.
 
+To test the v1 to v2 upgrade and subsequent switches between v2 instances, run:
+
+```sh
+node --test --test-name-pattern='the packaged host upgrades to split SQLite' tests/runtime/packaged-runtime.platform.test.mjs
+```
+
+For this test, set `HH_TEST_REAL_SPLIT_STORAGE_SOURCE` to a closed, checkpointed v1 database larger than 5 GB. The same private profile isolation applies. The split test performs logical copies and reports migration timings, row counts and sampled disk use.
+
 ## Build the standalone desktop client
 
 Run `pnpm build:desktop` on the target platform. On macOS, the result is `.runtime/products/hi harness Desktop.app`. The standalone client runs without a system Node.js installation. On Windows x64, install the .NET 10 SDK for the WPF build. The command writes a portable desktop client to `.runtime/products/windows-desktop/`, including Node.js for the WebView transport and desktop companion. Launch `HH.Desktop.Windows.exe` and select a connection file, or pass `--connection <file>`. See [Configuration and data](../reference/config.md) for the connection fields.

@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -89,7 +90,17 @@ internal static class Program
         var installedData = PrivateStorage.PrepareWorkspace(profileId, installed: true);
         var log = new RuntimeLog(installedData);
         log.Event("desktop.starting");
-        try { return RunInstalled(installedData, log, address, pipe, activation, identity.User.Value, appIdentity, profileId, descriptor, descriptorHash, connection); }
+        try
+        {
+            var code = RunInstalled(installedData, log, address, pipe, activation, identity.User.Value, appIdentity, profileId, descriptor, descriptorHash, connection);
+            if (code != InstalledRuntime.StorageDesktopRestartExitCode) return code;
+            // RunInstalled has disposed the owned service and its account pipe.
+            activation.Dispose();
+            var executable = Environment.ProcessPath ?? throw new IOException("desktop_executable_unavailable");
+            using var replacement = Process.Start(new ProcessStartInfo(executable) { UseShellExecute = true })
+                ?? throw new IOException("desktop_relaunch_failed");
+            return 0;
+        }
         catch (Exception error)
         {
             log.Event($"desktop.host_failed {error.GetType().Name} 0x{error.HResult:X8}");
@@ -614,8 +625,16 @@ internal sealed class DesktopWindow : Window
 
     private async Task ObserveInstalledRuntime()
     {
-        await runtime!.Exit;
-        if (!closed) { runtime.Log.Event("runtime.exited_unexpectedly"); ShowStartupError(false); Exit(1); }
+        var code = await runtime!.WaitForExit();
+        if (closed || exiting) return;
+        if (runtime.OwnsLocalRuntime && code == InstalledRuntime.StorageDesktopRestartExitCode)
+        {
+            Exit(code);
+            return;
+        }
+        runtime.Log.Event("runtime.exited_unexpectedly");
+        ShowStartupError(false);
+        Exit(1);
     }
 
     private async Task ObserveOwner()

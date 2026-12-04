@@ -917,7 +917,7 @@ private final class DesktopTitlebarDragView: NSView {
             Task {
                 #if !HH_STANDALONE_CLIENT
                 if let installed = CollectorApp.installed {
-                    await installed.restartForLanguage()
+                    await installed.restartDesktop()
                     return
                 }
                 #endif

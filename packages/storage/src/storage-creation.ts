@@ -1,4 +1,5 @@
 import { createLogger } from '@hh/observability';
+import { isDeepStrictEqual } from 'node:util';
 import type { StorageService } from './api.js';
 import {
   StorageCheckError,
@@ -19,6 +20,7 @@ import {
   type StorageMigrationIdentity,
   type StorageMigrationMethod,
 } from './migration.js';
+import { storageRetirementDelayMs, type StorageCleanupProof } from './retirement.js';
 import { hasLegacyStandardTargets, isStorageOperationName } from './storage-control-state.js';
 
 const log = createLogger('storage-manager');
@@ -45,6 +47,7 @@ const failures = [
 ] as const;
 type CreationFailure = (typeof failures)[number];
 const identityLimit = 4096;
+const cleanupProofLimit = 16_384;
 
 interface CreationSettings {
   readonly operationId: string;
@@ -55,6 +58,8 @@ interface CreationSettings {
   readonly method: StorageMigrationMethod;
   readonly verifyData: boolean;
   readonly makePrimary: boolean;
+  /** The completed creation schedules the former primary for retirement. */
+  readonly sourceRetirementId?: string;
 }
 
 export type StorageCreationRecord = CreationSettings &
@@ -90,7 +95,13 @@ export function readStorageCreation(
         value.sourceIdentity.fileKey.length > identityLimit)) ||
     (value.method !== 'logical' && value.method !== 'physical') ||
     typeof value.verifyData !== 'boolean' ||
-    typeof value.makePrimary !== 'boolean'
+    typeof value.makePrimary !== 'boolean' ||
+    (value.sourceRetirementId !== undefined &&
+      (!isStorageOperationName(value.sourceRetirementId) ||
+        value.sourceRetirementId === value.operationId ||
+        value.method !== 'logical' ||
+        !value.makePrimary ||
+        !value.sourceIdentity.fileKey))
   )
     throw new Error('Invalid storage creation');
   const target = readTarget(value.target);
@@ -108,6 +119,9 @@ export function readStorageCreation(
     method: value.method,
     verifyData: value.verifyData,
     makePrimary: value.makePrimary,
+    ...(value.sourceRetirementId === undefined
+      ? {}
+      : { sourceRetirementId: value.sourceRetirementId }),
   };
   if (value.state === 'pending' || value.state === 'completed')
     return { ...settings, state: value.state };
@@ -132,14 +146,57 @@ export function replaceCreation(
   };
 }
 
+export function canReplaceStorageSource(layout: StorageLayout, sourceId: string): boolean {
+  return (
+    layout.primaryStorageId === sourceId &&
+    !layout.replication &&
+    !layout.legacyUpgrade &&
+    layout.activeStorages.filter(({ type }) => type === 'standard').length === 1
+  );
+}
+
+function replacementSource(layout: StorageLayout, creation: StorageCreationRecord) {
+  if (!creation.sourceRetirementId || !canReplaceStorageSource(layout, creation.sourceId))
+    throw new Error('storage_creation_source_changed');
+  return layout.activeStorages.find(({ id }) => id === creation.sourceId)!;
+}
+
 function publishCreation(
   layout: StorageLayout,
   creation: StorageCreationRecord,
   identity: StorageMigrationIdentity,
+  cleanupProof?: StorageCleanupProof,
 ): StorageLayout {
   const id = creation.target.id;
+  const completed = replaceCreation(layout, { ...creation, state: 'completed' });
+  if (creation.sourceRetirementId) {
+    const source = replacementSource(layout, creation);
+    return {
+      ...completed,
+      activeStorages: [...layout.activeStorages, creation.target],
+      primaryStorageId: id,
+      synchronousStorageIds: [source.id, id],
+      synchronousStorageIdentities: {
+        [source.id]: { ...creation.sourceIdentity, fileKey: creation.sourceIdentity.fileKey! },
+      },
+      scheduledRetirements: [
+        ...(layout.scheduledRetirements ?? []),
+        {
+          targetId: source.id,
+          operationId: creation.sourceRetirementId,
+          expectedRevision: layout.configRevision,
+          retireAt: Date.now() + storageRetirementDelayMs,
+          ...(cleanupProof ? { cleanupProof } : {}),
+        },
+      ],
+      managedInstances: {
+        ...layout.managedInstances,
+        [id]: { operationId: creation.operationId, ready: true, identity },
+      },
+    };
+  }
   return {
-    ...replaceCreation(layout, { ...creation, state: 'completed' }),
+    ...completed,
     activeStorages: [...layout.activeStorages, creation.target],
     primaryStorageId: creation.makePrimary ? id : layout.primaryStorageId,
     managedInstances: {
@@ -148,6 +205,41 @@ function publishCreation(
     },
     synchronousStorageIds: [...(layout.synchronousStorageIds ?? [creation.sourceId]), id],
   };
+}
+
+/** A completed source replacement binds the preserved v1 peer and its retirement schedule. */
+export function completesStorageSourceReplacement(current: StorageLayout, next: StorageLayout) {
+  const creation = current.storageCreations?.find(
+    (entry) =>
+      entry.state === 'running' && entry.phase === 'publishing' && entry.sourceRetirementId,
+  );
+  if (creation?.state !== 'running' || !canReplaceStorageSource(current, creation.sourceId))
+    return false;
+  const { phase: _phase, ...settings } = creation;
+  const completed = next.storageCreations?.find(
+    ({ operationId }) => operationId === creation.operationId,
+  );
+  const scheduled = next.scheduledRetirements?.at(-1);
+  const source = current.activeStorages.find(({ id }) => id === creation.sourceId)!;
+  return (
+    !!scheduled &&
+    next.primaryStorageId === creation.target.id &&
+    isDeepStrictEqual(next.synchronousStorageIds, [source.id, creation.target.id]) &&
+    isDeepStrictEqual(next.synchronousStorageIdentities, {
+      [source.id]: creation.sourceIdentity,
+    }) &&
+    isDeepStrictEqual(next.activeStorages, [...current.activeStorages, creation.target]) &&
+    isDeepStrictEqual(
+      next.scheduledRetirements?.slice(0, -1),
+      current.scheduledRetirements ?? [],
+    ) &&
+    isDeepStrictEqual(completed, { ...settings, state: 'completed' }) &&
+    scheduled.targetId === source.id &&
+    scheduled.operationId === creation.sourceRetirementId &&
+    scheduled.expectedRevision === current.configRevision &&
+    (!scheduled.cleanupProof ||
+      storageMigrationIdentityMatches(scheduled.cleanupProof.identity, creation.sourceIdentity))
+  );
 }
 
 export function storageCreationOutcomes(layout: StorageLayout): readonly StorageLayout[] {
@@ -167,6 +259,49 @@ export function storageCreationOutcomes(layout: StorageLayout): readonly Storage
     }),
     publishCreation(layout, pending, { location: padded, fileKey: padded }),
   ].map((outcome) => ({ ...outcome, configRevision: Number.MAX_SAFE_INTEGER }));
+}
+
+export function storageCreationReservedBytes(layout: StorageLayout): number {
+  return layout.storageCreations?.some(
+    ({ state, sourceRetirementId }) => state === 'pending' && sourceRetirementId,
+  )
+    ? cleanupProofLimit + 32
+    : 0;
+}
+
+async function inspectReplacementSource<Service extends StorageService>(
+  layout: StorageLayout,
+  creation: StorageCreationRecord,
+  registration: StorageFormatRegistration<Service> | undefined,
+  dataRoot: string,
+): Promise<StorageCleanupProof | undefined> {
+  const source = replacementSource(layout, creation);
+  const managed = layout.managedInstances?.[source.id];
+  const cleanup = registration?.cleanup;
+  if (!cleanup || !creation.sourceIdentity.fileKey) return undefined;
+  const identity = { ...creation.sourceIdentity, fileKey: creation.sourceIdentity.fileKey };
+  const provenance =
+    managed?.ready &&
+    managed.identity &&
+    storageMigrationIdentityMatches(managed.identity, identity)
+      ? { provisionOperationId: managed.operationId }
+      : cleanup.allowsFormerPrimary && !managed && Object.keys(source.config).length === 0
+        ? { formerPrimary: true as const }
+        : undefined;
+  if (!provenance) return undefined;
+  const files = await cleanup
+    .inspect(source.config, {
+      ...provenance,
+      dataRoot,
+      instanceId: source.id,
+      operationId: creation.sourceRetirementId!,
+      expectedIdentity: identity,
+      protectedIdentities: [],
+    })
+    .catch(() => undefined);
+  if (!files?.some(({ fileKey }) => fileKey === identity.fileKey)) return undefined;
+  const proof = { ...provenance, config: source.config, identity, files };
+  return Buffer.byteLength(JSON.stringify(proof)) <= cleanupProofLimit ? proof : undefined;
 }
 
 interface StorageStartupCreation<Service extends StorageService> {
@@ -215,12 +350,16 @@ export async function applyStartupCreation<Service extends StorageService>({
     ({ state }) => state === 'pending' || state === 'running',
   );
   if (!creation || !context.exclusive) return layout;
-  function change(record: StorageCreationRecord, publishIdentity?: StorageMigrationIdentity) {
+  function change(
+    record: StorageCreationRecord,
+    publishIdentity?: StorageMigrationIdentity,
+    cleanupProof?: StorageCleanupProof,
+  ) {
     return mutate(async (current) => {
       if (!current || current.configRevision !== layout.configRevision)
         throw new Error('storage_config_revision_conflict');
       const next = publishIdentity
-        ? publishCreation(current, record, publishIdentity)
+        ? publishCreation(current, record, publishIdentity, cleanupProof)
         : replaceCreation(current, record);
       return {
         value: next,
@@ -255,6 +394,7 @@ export async function applyStartupCreation<Service extends StorageService>({
   let reportError: unknown;
   let lastReport = -Infinity;
   let targetIdentity: StorageMigrationIdentity;
+  let cleanupProof: StorageCleanupProof | undefined;
   async function fail(error: unknown) {
     await progress;
     await backends.get(targetId)?.close();
@@ -300,9 +440,13 @@ export async function applyStartupCreation<Service extends StorageService>({
       throw new Error('storage_creation_source_changed');
     failure = 'storage_creation_copy_failed';
     const registration = format(creation.target);
+    const replacesSource = !!creation.sourceRetirementId;
     if (
       !registration?.provisionManagedCopy ||
-      !registration.canCopyManagedFrom?.(sourceFormat, creation.method)
+      !registration.canCopyManagedFrom?.(sourceFormat, creation.method) ||
+      !!registration.managedCopyReplacesSource?.(sourceFormat, creation.method) !==
+        replacesSource ||
+      (replacesSource && !canReplaceStorageSource(layout, sourceFormat.id))
     )
       throw new Error('storage_managed_format_unavailable');
     await report?.({ phase: 'copy' });
@@ -348,7 +492,16 @@ export async function applyStartupCreation<Service extends StorageService>({
         throw new Error('storage_migration_alias');
     }
     await measure('storage.creation_checked', target.check.bind(target), checkMetadata);
-    if (creation.verifyData) {
+    if (replacesSource) {
+      // This copy capability verifies the logical rows because source and target schemas differ.
+      log.info('storage.creation_verified', { ...diagnostic, status: 'ok' });
+      cleanupProof = await inspectReplacementSource(
+        layout,
+        creation,
+        format(sourceFormat),
+        context.dataRoot,
+      );
+    } else if (creation.verifyData) {
       phase = 'verifying';
       failure = 'storage_creation_verify_failed';
       await change({ ...creation, state: 'running', phase });
@@ -365,7 +518,7 @@ export async function applyStartupCreation<Service extends StorageService>({
       throw new Error('storage_migration_identity_changed');
     phase = 'publishing';
     failure = 'storage_creation_check_failed';
-    await preparePublication(publishCreation(layout, creation, targetIdentity));
+    await preparePublication(publishCreation(layout, creation, targetIdentity, cleanupProof));
   } catch (error) {
     return fail(error);
   }
@@ -373,7 +526,7 @@ export async function applyStartupCreation<Service extends StorageService>({
   // A layout commit may have reached disk even when sealing its recovery receipt fails.
   // Fail startup in that case so the next process uses the actual published route.
   try {
-    return await change({ ...creation, state: 'completed' }, targetIdentity);
+    return await change({ ...creation, state: 'completed' }, targetIdentity, cleanupProof);
   } catch (error) {
     if (!(error instanceof StorageCreationExpired)) throw error;
     phase = 'publishing';

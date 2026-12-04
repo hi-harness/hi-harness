@@ -35,54 +35,9 @@ enum DesktopLanguage: String {
         DesktopLanguage.text("正在下载 Codex \(percent)% · \(received) / \(total)", "Downloading Codex \(percent)% · \(received) / \(total)")
     }
 
-    @MainActor private static var restartHelper: Process?
-    @MainActor static var restartPending: Bool { restartHelper != nil }
-
     @MainActor static func prepareRestart() throws -> Bool {
-        guard preferred != active, !restartPending, let executable = Bundle.main.executableURL else {
-            return false
-        }
-        // Reopen only after the normal quit path releases the bundled runtime and its files.
-        let helper = Process()
-        helper.executableURL = executable
-        helper.arguments = ["--relaunch-desktop-for-language", String(getpid())] + Array(CommandLine.arguments.dropFirst())
-        try helper.run()
-        restartHelper = helper
-        return true
-    }
-
-    @MainActor static func cancelRestart() -> Bool {
-        guard let helper = restartHelper else { return false }
-        restartHelper = nil
-        if helper.isRunning { helper.terminate() }
-        return true
-    }
-
-    @MainActor static func relaunch(arguments: [String]) async -> Int32 {
-        guard let text = arguments.first, let pid = Int32(text), pid > 1 else { return 1 }
-        let deadline = ContinuousClock.now + .seconds(120)
-        while kill(pid, 0) == 0 {
-            guard ContinuousClock.now < deadline else { NSLog("hi harness language restart timed out waiting for exit"); return 1 }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        let launch = NSWorkspace.OpenConfiguration()
-        launch.arguments = Array(arguments.dropFirst())
-        launch.createsNewApplicationInstance = true
-        do {
-            _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: launch)
-            return 0
-        } catch {
-            NSLog("hi harness language relaunch failed: %@", error.localizedDescription)
-            let app = NSApplication.shared
-            app.setActivationPolicy(.regular)
-            app.activate(ignoringOtherApps: true)
-            let alert = NSAlert()
-            alert.messageText = DesktopLanguage.text("无法重新打开 hi harness", "Could not reopen hi harness")
-            alert.informativeText = DesktopLanguage.text("重新打开 hi harness 即可应用已保存的语言。", "Open hi harness again to apply the saved language.")
-            alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
-            alert.runModal()
-            return 1
-        }
+        guard preferred != active else { return false }
+        return try DesktopRelaunch.prepare(arguments: Array(CommandLine.arguments.dropFirst()))
     }
 
     func save() {
@@ -100,5 +55,59 @@ enum DesktopLanguage: String {
         controller.removeAllUserScripts()
         retained.forEach { controller.addUserScript($0) }
         controller.addUserScript(script)
+    }
+}
+
+@MainActor
+enum DesktopRelaunch {
+    nonisolated static let command = "--relaunch-desktop"
+    private static var restartHelper: Process?
+    static var pending: Bool { restartHelper != nil }
+
+    static func prepare(arguments: [String] = []) throws -> Bool {
+        guard !pending, let executable = Bundle.main.executableURL else {
+            return false
+        }
+        // Reopen only after the normal quit path releases the bundled runtime and its files.
+        let helper = Process()
+        helper.executableURL = executable
+        helper.arguments = [command, String(getpid())] + arguments
+        try helper.run()
+        restartHelper = helper
+        return true
+    }
+
+    static func cancel() -> Bool {
+        guard let helper = restartHelper else { return false }
+        restartHelper = nil
+        if helper.isRunning { helper.terminate() }
+        return true
+    }
+
+    static func relaunch(arguments: [String]) async -> Int32 {
+        guard let text = arguments.first, let pid = Int32(text), pid > 1 else { return 1 }
+        let deadline = ContinuousClock.now + .seconds(120)
+        while kill(pid, 0) == 0 {
+            guard ContinuousClock.now < deadline else { NSLog("hi harness desktop restart timed out waiting for exit"); return 1 }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        let launch = NSWorkspace.OpenConfiguration()
+        launch.arguments = Array(arguments.dropFirst())
+        launch.createsNewApplicationInstance = true
+        do {
+            _ = try await NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: launch)
+            return 0
+        } catch {
+            NSLog("hi harness desktop relaunch failed: %@", error.localizedDescription)
+            let app = NSApplication.shared
+            app.setActivationPolicy(.regular)
+            app.activate(ignoringOtherApps: true)
+            let alert = NSAlert()
+            alert.messageText = DesktopLanguage.text("无法重新打开 hi harness", "Could not reopen hi harness")
+            alert.informativeText = DesktopLanguage.text("请手动重新打开 hi harness。", "Open hi harness again manually.")
+            alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
+            alert.runModal()
+            return 1
+        }
     }
 }

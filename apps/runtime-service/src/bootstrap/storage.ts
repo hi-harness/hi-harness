@@ -4,7 +4,7 @@ import type { MemoryStore, RecentJsonlStore, RecentMemoryStore } from '@hh/memor
 import type { ModelUsageStore, PromptCaptureStore } from '@hh/model-usage';
 import { createPluginRegistry, type InstalledPlugins, type PluginRegistry } from '@hh/plugin-sdk';
 import type { SqliteStorageHandle, SqliteStorageOptions, StorageService } from '@hh/storage';
-import type { StorageFormatRegistration } from '@hh/storage/backend';
+import { storageFormatKey, type StorageFormatRegistration } from '@hh/storage/backend';
 import { StorageManager, StorageRegistry } from '@hh/storage/manager';
 import { bundledInstalledPlugins } from '../installed-plugins.js';
 
@@ -71,7 +71,8 @@ export async function loadRuntimeStorageFormats(
 
   bundled.register(pluginRegistry, ({ kind, id }) => kind === 'storage' && id === bundledSQLiteId);
   const fallback = await bundled.storages((id) => id === bundledSQLiteId && isEnabled(id));
-  return [...formats, ...fallback.filter(isInitialFormat)];
+  const existing = new Set(formats.map(storageFormatKey));
+  return [...formats, ...fallback.filter((format) => !existing.has(storageFormatKey(format)))];
 }
 
 /** Existing data roots start with the bundled SQLite format until a route is configured. */

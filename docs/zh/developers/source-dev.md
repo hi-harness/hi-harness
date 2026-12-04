@@ -50,6 +50,14 @@ node --test --test-name-pattern='the packaged host copies SQLite' tests/runtime/
 
 将 `HH_TEST_DESKTOP_APP` 设为已解出的 `.app`，可验证候选包内的 Runtime 和 Node。大库验收时，将 `HH_TEST_REAL_STORAGE_SOURCE` 设为已关闭并完成检查点的 SQLite 数据库，大小须超过 5 GB。测试会将源库复制到独立的临时数据目录，检查两份文件身份不同，随后仅在临时目录中写入和清理。大库验收会分别校验逻辑复制和物理复制的源库与目标库一致性，并输出迁移耗时、SQLite 元信息和抽样磁盘用量，不输出记录正文。
 
+要验证从 v1 升级到 v2 再切换 v2 实例，运行：
+
+```sh
+node --test --test-name-pattern='the packaged host upgrades to split SQLite' tests/runtime/packaged-runtime.platform.test.mjs
+```
+
+此用例的大库验收使用 `HH_TEST_REAL_SPLIT_STORAGE_SOURCE`，源 v1 数据库须已关闭并完成检查点，且大小超过 5 GB。测试也在独立临时目录中运行，通过逻辑复制迁移，并输出迁移耗时、行数和抽样磁盘用量。
+
 ## 构建独立桌面端
 
 在目标平台运行 `pnpm build:desktop`。macOS 产物是 `.runtime/products/hi harness Desktop.app`，独立客户端无需安装系统 Node.js。Windows x64 需要 .NET 10 SDK 构建 WPF 客户端，产物位于 `.runtime/products/windows-desktop/`，内含供 WebView 通信和桌宠使用的 Node.js。启动 `HH.Desktop.Windows.exe` 后选择连接文件，也可以用 `--connection <file>` 指定。文件字段见[配置与数据](../reference/config.md)。
