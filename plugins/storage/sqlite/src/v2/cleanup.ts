@@ -58,7 +58,7 @@ function targetFor(context: StorageCleanupContext) {
   if (
     context.formerPrimary ||
     !context.provisionOperationId ||
-    !/^standard-sqlite-2-(?!000)[0-9]{3}$/.test(context.instanceId) ||
+    !/^standard-sqlite-v?2-(?!000)[0-9]{3}$/.test(context.instanceId) ||
     !layoutDirectory.test(directory) ||
     context.expectedIdentity.location !== join(context.dataRoot, ...segments, sharedName)
   )

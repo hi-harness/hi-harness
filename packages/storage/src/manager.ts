@@ -12,7 +12,11 @@ import {
   type StorageInstancesSnapshot,
   type StorageRetirementSchedule,
 } from '@hh/contracts';
-import { acquirePrivateProcessOwner, preparePrivateDirectory } from '@hh/fs';
+import {
+  acquirePrivateProcessOwner,
+  listPrivateDirectoryEntries,
+  preparePrivateDirectory,
+} from '@hh/fs';
 import { createLogger } from '@hh/observability';
 import type { StorageService } from './api.js';
 import {
@@ -23,6 +27,7 @@ import {
   type StorageConnectionConfig,
   type StorageFormatKey,
   type StorageFormatRegistration,
+  type StorageFileUpgrade,
   type StorageOpenContext,
 } from './backend.js';
 import type { StorageReplicationPoint } from './replication.js';
@@ -72,6 +77,11 @@ import {
 } from './replication-coordinator.js';
 import { activatePublishedStorageEpoch } from './storage-epoch.js';
 import { upgradeLegacyStorage } from './storage-legacy-upgrade.js';
+import {
+  provisionEmptyStartupStorage,
+  publishReservedEmptyStartup,
+  type EmptyStorageStartup,
+} from './storage-startup-empty.js';
 import { hasLegacyStandardTargets } from './storage-control-state.js';
 import {
   persistStorageRetirement,
@@ -173,6 +183,8 @@ export interface StorageManagerOptions<Service extends StorageService>
   extends Omit<StorageOpenContext, 'instanceId' | 'mode' | 'expectedIdentity'> {
   readonly registry: StorageRegistry<Service>;
   readonly initial: InitialStorage;
+  /** An older file that may predate db.json and is eligible for the initial format's upgrade. */
+  readonly legacyInitial?: InitialStorage;
   readonly supportsStorageStartup?: boolean;
   readonly storageStartupOperationId?: string;
   readonly assertStartupMigrationCurrent?: () => void;
@@ -231,9 +243,10 @@ class StorageOpenError extends Error {
 function initialLayout<Service extends StorageService>(
   registry: StorageRegistry<Service>,
   initial: InitialStorage,
+  source?: StorageFormatKey & { readonly formatComment: string },
 ): StorageLayout {
   const id = nextStorageInstanceId(initial, []);
-  const registration = registry.getFormat(initial);
+  const registration = registry.getFormat(initial) ?? source;
   if (!registration) throw new StorageOpenError(id, 'format_unavailable');
   const { type, format, formatVersion, formatComment } = registration;
   return {
@@ -241,6 +254,156 @@ function initialLayout<Service extends StorageService>(
     primaryStorageId: id,
     activeStorages: [{ id, type, format, formatVersion, formatComment, config: initial.config }],
   };
+}
+
+async function nextStartupStorage(
+  target: InitialStorage,
+  registration: StorageFormatRegistration,
+  layout: StorageLayout,
+  dataRoot: string,
+): Promise<StorageInstanceConfiguration> {
+  const allocated = await listPrivateDirectoryEntries(join(dataRoot, 'db', 'instances')).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    },
+  );
+  const id = nextStorageInstanceId(target, [
+    ...allocated,
+    ...layout.activeStorages.map(({ id }) => id),
+    ...(layout.retiredStorages ?? []).map(({ id }) => id),
+    ...(layout.storageCreations ?? []).map(({ target }) => target.id),
+    ...(layout.emptyStartup ? [layout.emptyStartup.target.id] : []),
+  ]);
+  return { ...target, id, formatComment: registration.formatComment };
+}
+
+async function existingStartupFile<Service extends StorageService>(
+  fileUpgrade: StorageFileUpgrade<Service>,
+  instance: StorageInstanceConfiguration,
+  context: Omit<StorageOpenContext, 'instanceId' | 'mode'>,
+) {
+  try {
+    return await fileUpgrade.identify(instance.config, {
+      ...context,
+      mode: 'reopen',
+      instanceId: instance.id,
+    });
+  } catch (error) {
+    if (error instanceof MissingStorageDataError) return undefined;
+    throw error;
+  }
+}
+
+async function hasRetainedLegacyFile<Service extends StorageService>(
+  fileUpgrade: StorageFileUpgrade<Service>,
+  source: StorageInstanceConfiguration,
+  instances: readonly Pick<StorageInstanceConfiguration, 'id'>[],
+  context: Omit<StorageOpenContext, 'instanceId' | 'mode'>,
+) {
+  if (await existingStartupFile(fileUpgrade, source, context).catch(() => undefined)) return true;
+  // Previous installations may also have called the default v1 slot standard-sqlite-v1-001.
+  // This probe is only evidence for the skipped-copy log and never selects an import source.
+  const defaultId = nextStorageInstanceId(fileUpgrade.source, []);
+  if (
+    source.id !== 'standard-sqlite-v1-001' ||
+    Object.keys(source.config).length !== 0 ||
+    instances.some(({ id }) => id === defaultId)
+  )
+    return false;
+  return !!(await existingStartupFile(fileUpgrade, { ...source, id: defaultId }, context).catch(
+    () => undefined,
+  ));
+}
+
+async function reserveEmptyStartup(
+  mutate: StoragePublicationQueue,
+  layout: StorageLayout,
+  initial: InitialStorage,
+  registration: StorageFormatRegistration,
+  dataRoot: string,
+) {
+  if (layout.emptyStartup) return layout;
+  const reservation: EmptyStorageStartup = {
+    operationId: randomUUID(),
+    expectedRevision: layout.configRevision,
+    sourceId: layout.primaryStorageId,
+    target: await nextStartupStorage(initial, registration, layout, dataRoot),
+  };
+  return mutate(async (current) => {
+    if (!current || current.configRevision !== layout.configRevision)
+      throw new Error('storage_config_revision_conflict');
+    const next: StorageLayout = {
+      ...current,
+      configRevision: current.configRevision + 1,
+      emptyStartup: reservation,
+      // An outstanding copy of the former primary must not complete after this cutover.
+      ...(current.storageCreations && {
+        storageCreations: current.storageCreations.map((creation) =>
+          creation.state === 'pending' || creation.state === 'running'
+            ? {
+                ...creation,
+                state: 'failed',
+                phase: creation.state === 'running' ? creation.phase : 'copying',
+                error: 'storage_creation_source_changed',
+              }
+            : creation,
+        ),
+      }),
+    };
+    return { value: next, next };
+  });
+}
+
+async function queueStartupFileUpgrade(
+  mutate: StorageCreationMutation,
+  layout: StorageLayout,
+  initial: InitialStorage,
+  registration: StorageFormatRegistration,
+  source: StorageMigrationIdentity,
+  dataRoot: string,
+) {
+  const pending = layout.storageCreations?.find(
+    ({ state }) => state === 'pending' || state === 'running',
+  );
+  if (pending && (!pending.automaticFileUpgrade || pending.state === 'pending'))
+    return { layout, operationId: pending.automaticFileUpgrade ? pending.operationId : undefined };
+  if (!source.fileKey || !canReplaceStorageSource(layout, layout.primaryStorageId, true))
+    throw new Error('storage_creation_source_changed');
+  const previous =
+    pending ??
+    layout.storageCreations?.find(
+      ({ automaticFileUpgrade, state, sourceId }) =>
+        automaticFileUpgrade && state === 'failed' && sourceId === layout.primaryStorageId,
+    );
+  if (previous && !storageMigrationIdentityMatches(previous.sourceIdentity, source))
+    throw new Error('storage_creation_source_changed');
+  const record: StorageCreationRecord = {
+    operationId: previous?.operationId ?? randomUUID(),
+    expectedRevision: layout.configRevision,
+    sourceId: layout.primaryStorageId,
+    sourceIdentity: source,
+    target: previous?.target ?? (await nextStartupStorage(initial, registration, layout, dataRoot)),
+    state: 'pending',
+    method: 'physical',
+    verifyData: true,
+    makePrimary: true,
+    sourceRetirementId: previous?.sourceRetirementId ?? randomUUID(),
+    automaticFileUpgrade: true,
+  };
+  const next = await mutate(async (current) => {
+    if (!current || current.configRevision !== layout.configRevision)
+      throw new Error('storage_config_revision_conflict');
+    const next: StorageLayout = previous
+      ? replaceCreation(current, record)
+      : {
+          ...current,
+          configRevision: current.configRevision + 1,
+          storageCreations: [...(current.storageCreations ?? []), record],
+        };
+    return { value: next, next };
+  });
+  return { layout: next, operationId: record.operationId };
 }
 
 async function openStorageInstance<Service extends StorageService>(
@@ -402,14 +565,25 @@ export class StorageManager<Service extends StorageService = StorageService> {
   static async open<Service extends StorageService>({
     registry,
     initial,
+    legacyInitial,
     supportsStorageStartup = false,
     storageStartupOperationId,
     assertStartupMigrationCurrent,
     ...context
   }: StorageManagerOptions<Service>): Promise<StorageManager<Service>> {
     const dataRoot = await preparePrivateDirectory(context.dataRoot);
-    const { layout, initialize, queue, publish, complete, retire, cleanup, creation, upgrade } =
-      createManagedStorageLayout(dataRoot);
+    const {
+      layout,
+      initialize,
+      queue,
+      publish,
+      complete,
+      retire,
+      cleanup,
+      creation,
+      upgrade,
+      emptyStartup,
+    } = createManagedStorageLayout(dataRoot);
     const releaseOwner = context.exclusive
       ? await acquirePrivateProcessOwner(join(dataRoot, 'db', '.runtime-owners')).catch(
           (error: unknown) => {
@@ -422,10 +596,116 @@ export class StorageManager<Service extends StorageService = StorageService> {
     const backends = new Map<string, StorageBackend<Service>>();
     const shutdown = createStorageShutdown(backends, releaseOwner);
     try {
-      const current = (await layout.read()) ?? (await layout.recoverMissingLayout());
+      let current = (await layout.read()) ?? (await layout.recoverMissingLayout());
       if (!current && (await layout.hasPublishedLayout()))
         throw new Error('storage_layout_missing');
-      const selected = current ?? initialLayout(registry, initial);
+      const startupFormat = legacyInitial ? registry.getFormat(initial) : undefined;
+      const fileUpgrade = startupFormat?.fileUpgrade;
+      const legacyLayout =
+        !current &&
+        legacyInitial &&
+        fileUpgrade &&
+        storageFormatKey(legacyInitial) === storageFormatKey(fileUpgrade.source)
+          ? initialLayout(registry, legacyInitial, fileUpgrade.source)
+          : undefined;
+      const legacyFile =
+        legacyLayout && fileUpgrade
+          ? await existingStartupFile(fileUpgrade, legacyLayout.activeStorages[0]!, {
+              ...context,
+              dataRoot,
+            })
+          : undefined;
+      let selected = current ?? (legacyFile && legacyLayout) ?? initialLayout(registry, initial);
+      const startupSource = selected.activeStorages.find(
+        ({ id }) => id === selected.primaryStorageId,
+      )!;
+      const wantsFileUpgrade =
+        fileUpgrade !== undefined &&
+        storageFormatKey(fileUpgrade.source) === storageFormatKey(startupSource);
+      const sourceRegistered = registry.getFormat(startupSource) !== undefined;
+      if (wantsFileUpgrade && sourceRegistered && current?.emptyStartup && context.exclusive) {
+        // The previously reserved blank target never became active. Its operation-owned files
+        // stay untouched and are excluded by the next ID allocation.
+        selected = current = await emptyStartup(async (latest) => {
+          if (!latest || latest.configRevision !== current?.configRevision)
+            throw new Error('storage_config_revision_conflict');
+          const { emptyStartup: _, ...previous } = latest;
+          const next = { ...previous, configRevision: latest.configRevision + 1 };
+          return { value: next, next };
+        });
+      }
+      if (wantsFileUpgrade && startupFormat && !sourceRegistered && context.exclusive) {
+        if (!current) await initialize(selected);
+        if (selected.pendingPublication)
+          selected = await complete(selected, { state: 'rejected', reason: 'backend_unavailable' });
+        const reservedLayout = await reserveEmptyStartup(
+          emptyStartup,
+          selected,
+          initial,
+          startupFormat,
+          dataRoot,
+        );
+        const { operationId, target } = reservedLayout.emptyStartup!;
+        if (
+          legacyFile ||
+          (await hasRetainedLegacyFile(
+            fileUpgrade,
+            startupSource,
+            [...selected.activeStorages, ...(selected.retiredStorages ?? [])],
+            { ...context, dataRoot },
+          ))
+        ) {
+          storageLog.warn('storage.startup_migration_skipped', {
+            sourceId: startupSource.id,
+            targetId: target.id,
+            reason: 'v1_backend_not_registered',
+          });
+        }
+        const { backend, identity } = await provisionEmptyStartupStorage(
+          startupFormat,
+          { ...context, dataRoot },
+          target,
+          operationId,
+        );
+        backends.set(target.id, backend);
+        selected = current = await publishReservedEmptyStartup(
+          emptyStartup,
+          reservedLayout,
+          identity,
+        );
+      } else if (!current && startupFormat && !wantsFileUpgrade) {
+        // On a clean install the deterministic reservation also survives a crash before db.json.
+        const temporaryOwner = !context.exclusive
+          ? await acquirePrivateProcessOwner(join(dataRoot, 'db', '.runtime-owners'))
+          : undefined;
+        try {
+          const allocated = await listPrivateDirectoryEntries(
+            join(dataRoot, 'db', 'instances'),
+          ).catch((error: NodeJS.ErrnoException) => {
+            if (error.code === 'ENOENT') return [];
+            throw error;
+          });
+          if (allocated.some((id) => id !== startupSource.id))
+            throw new Error('storage_layout_missing');
+          const operationId = 'bootstrap-' + startupSource.id;
+          const { backend, identity } = await provisionEmptyStartupStorage(
+            startupFormat,
+            { ...context, dataRoot, exclusive: true },
+            startupSource,
+            operationId,
+          );
+          backends.set(startupSource.id, backend);
+          selected = current = {
+            ...selected,
+            managedInstances: {
+              [startupSource.id]: { operationId, ready: true, identity },
+            },
+          };
+          await initialize(selected);
+        } finally {
+          await temporaryOwner?.();
+        }
+      }
       if ((selected.replication || selected.synchronousStorageIds) && !context.exclusive)
         throw new Error('storage_replication_requires_owner');
       const { primaryStorageId, activeStorages } = selected;
@@ -441,22 +721,24 @@ export class StorageManager<Service extends StorageService = StorageService> {
       const factoryContext: Omit<StorageOpenContext, 'instanceId'> = {
         ...context,
         dataRoot,
-        mode: current ? 'reopen' : 'create-or-adopt',
+        mode: current || legacyFile ? 'reopen' : 'create-or-adopt',
       };
-      const primary = await openStorageInstance(
-        registry,
-        activeStorages.find(({ id }) => id === primaryStorageId)!,
-        factoryContext,
-        identities,
-      ).catch((error: unknown) => {
-        if (
-          error instanceof StorageOpenError &&
-          error.cause instanceof Error &&
-          error.cause.message === 'storage_in_use'
-        )
-          throw new Error('storage_in_use', { cause: error });
-        throw error;
-      });
+      const primary =
+        backends.get(primaryStorageId) ??
+        (await openStorageInstance(
+          registry,
+          activeStorages.find(({ id }) => id === primaryStorageId)!,
+          factoryContext,
+          identities,
+        ).catch((error: unknown) => {
+          if (
+            error instanceof StorageOpenError &&
+            error.cause instanceof Error &&
+            error.cause.message === 'storage_in_use'
+          )
+            throw new Error('storage_in_use', { cause: error });
+          throw error;
+        }));
       backends.set(primaryStorageId, primary);
       const instances: StorageInstanceStatus[] = [];
       for (const { config, ...description } of activeStorages) {
@@ -513,7 +795,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
       }
       if (
         context.exclusive &&
-        (published.legacyUpgrade || (supportsStorageStartup && !selected.pendingPublication))
+        (published.legacyUpgrade ||
+          ((supportsStorageStartup || wantsFileUpgrade) && !selected.pendingPublication))
       )
         published = await upgradeLegacyStorage(
           published,
@@ -522,15 +805,46 @@ export class StorageManager<Service extends StorageService = StorageService> {
           context.reportStartupMigration,
           assertStartupMigrationCurrent,
         );
+      let selectedOperation = storageStartupOperationId;
+      if (context.exclusive && fileUpgrade && startupFormat && !selectedOperation) {
+        const source = published.activeStorages.find(
+          ({ id }) => id === published.primaryStorageId,
+        )!;
+        if (
+          storageFormatKey(source) === storageFormatKey(fileUpgrade.source) &&
+          registry.getFormat(source) &&
+          !published.pendingPublication &&
+          canReplaceStorageSource(published, source.id, true)
+        ) {
+          try {
+            const identity = await backends.get(source.id)?.migration?.identify();
+            if (!identity) throw new Error('storage_creation_source_changed');
+            const queued = await queueStartupFileUpgrade(
+              creation,
+              published,
+              initial,
+              startupFormat,
+              identity,
+              dataRoot,
+            );
+            published = queued.layout;
+            selectedOperation = queued.operationId;
+          } catch {
+            storageLog.warn('storage.startup_upgrade_prepare_failed', { sourceId: source.id });
+          }
+        }
+      }
       let preparedCreation = false;
       published = await applyStartupCreation({
         layout: published,
-        ...(storageStartupOperationId ? { selectedOperation: storageStartupOperationId } : {}),
+        ...(selectedOperation ? { selectedOperation } : {}),
         mutate: creation,
         backends,
         format: (target) => registry.getFormat(target),
         context: factoryContext,
         ...(assertStartupMigrationCurrent ? { assertCurrent: assertStartupMigrationCurrent } : {}),
+        reopenSource: (source) =>
+          openStorageInstance(registry, source, { ...factoryContext, mode: 'reopen' }, identities),
         async preparePublication(next) {
           preparedCreation = true;
           await configureSynchronousStorage(next, backends);
@@ -538,6 +852,8 @@ export class StorageManager<Service extends StorageService = StorageService> {
       });
       if (preparedCreation && !published.synchronousStorageIds)
         await backends.get(published.primaryStorageId)?.synchronousWrites?.configure(null);
+      if (!backends.has(published.primaryStorageId))
+        throw new Error('storage_primary_backend_unavailable');
       // Close any backend removed by a previously committed startup transition.
       for (const { id } of selected.activeStorages) {
         if (published.activeStorages.some((instance) => instance.id === id)) continue;
@@ -581,7 +897,7 @@ export class StorageManager<Service extends StorageService = StorageService> {
         },
         registry,
         factoryContext,
-        Object.keys(initial.config).length === 0,
+        Object.keys((legacyInitial ?? initial).config).length === 0,
         supportsStorageStartup,
         creation,
         published.synchronousStorageIds,

@@ -4,6 +4,7 @@ import type {
   LegacyCollectionRouting,
   StorageDirectMigrationOptions,
   StorageMigrationBackend,
+  StorageMigrationFingerprint,
   StorageMigrationIdentity,
   StorageMigrationMethod,
 } from './migration.js';
@@ -51,6 +52,11 @@ export interface StorageManagedProvisionContext extends StorageOpenContext {
   readonly managedOperationId: string;
 }
 
+export interface StorageFileUpgradeOptions extends StorageDirectMigrationOptions {
+  /** Report evidence computed from the exact source snapshot used for the copy. */
+  readonly onSourceFingerprint?: (fingerprint: StorageMigrationFingerprint) => void;
+}
+
 export interface StorageFileUpgrade<Service extends StorageService = StorageService> {
   readonly source: StorageFormatKey & { readonly formatComment: string };
   /** Identify a legacy file without loading its backend or opening it for writes. */
@@ -58,12 +64,12 @@ export interface StorageFileUpgrade<Service extends StorageService = StorageServ
     config: StorageConnectionConfig,
     context: StorageOpenContext,
   ): Promise<StorageMigrationIdentity>;
-  /** Read an exclusively fenced source into an unpublished, operation-owned target. */
+  /** Read a consistent source snapshot into an unpublished, operation-owned target. */
   copy(
     config: StorageConnectionConfig,
     context: StorageManagedProvisionContext,
     source: StorageMigrationIdentity & { readonly fileKey: string },
-    options?: StorageDirectMigrationOptions,
+    options?: StorageFileUpgradeOptions,
   ): Promise<StorageBackend<Service>>;
 }
 
@@ -209,6 +215,15 @@ export function storageFormatKey(key: StorageFormatKey): string {
   )
     throw new Error('Invalid storage format key');
   return `${type}-${format}-${formatVersion}`;
+}
+
+export function storageInstanceSerial(key: StorageFormatKey, id: string): string | undefined {
+  const prefixes = [storageFormatKey(key) + '-'];
+  if (key.type === 'standard' && key.format === 'sqlite')
+    prefixes.push('standard-sqlite-v' + key.formatVersion + '-');
+  const prefix = prefixes.find((candidate) => id.startsWith(candidate));
+  const suffix = prefix && id.slice(prefix.length);
+  return suffix && suffix !== '000' && /^\d{3}$/.test(suffix) ? suffix : undefined;
 }
 
 /** Check the complete registration before it can enter a live registry. */

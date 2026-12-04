@@ -389,9 +389,12 @@ export async function copySqliteMigrationData(
     throw new Error('storage_migration_foreign_key_mismatch');
 }
 
-export function countSqliteMigrationRows(database: DatabaseSync): number {
+export function countSqliteMigrationRows(
+  database: DatabaseSync,
+  excludedTables: readonly string[] = [],
+): number {
   let rowCount = 0;
-  for (const table of migrationTables(database, 'main')) {
+  for (const table of migrationTables(database, 'main', excludedTables)) {
     const count = database
       .prepare(`SELECT count(*) AS total FROM ${qualified('main', table.name)}`)
       .get()?.total;

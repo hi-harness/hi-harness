@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { readPrivateBytesFile, updatePrivateBytesFile, writePrivateTextFile } from '@hh/fs';
 import {
   storageFormatKey,
+  storageInstanceSerial,
   type StorageConnectionConfig,
   type StorageFormatKey,
 } from './backend.js';
@@ -45,6 +46,11 @@ import {
   type StorageCreationRecord,
 } from './storage-creation.js';
 import { readStorageLegacyUpgrade, type StorageLegacyUpgrade } from './storage-legacy-upgrade.js';
+import {
+  completesEmptyStorageStartup,
+  readEmptyStorageStartup,
+  type EmptyStorageStartup,
+} from './storage-startup-empty.js';
 
 export { storageFormatKey } from './backend.js';
 
@@ -69,6 +75,7 @@ export interface StorageLayout {
   readonly scheduledRetirements?: readonly ScheduledStorageRetirement[];
   readonly cleanupOperations?: readonly StorageCleanupRecord[];
   readonly storageCreations?: readonly StorageCreationRecord[];
+  readonly emptyStartup?: EmptyStorageStartup;
   readonly synchronousStorageIds?: readonly string[];
   readonly synchronousStorageIdentities?: Readonly<
     Record<string, StorageMigrationIdentity & { readonly fileKey: string }>
@@ -80,9 +87,8 @@ export function nextStorageInstanceId(key: StorageFormatKey, existingIds: Iterab
   const prefix = storageFormatKey(key) + '-';
   let serial = 0;
   for (const id of existingIds) {
-    if (!id.startsWith(prefix)) continue;
-    const suffix = id.slice(prefix.length);
-    if (/^\d{3}$/.test(suffix)) serial = Math.max(serial, Number(suffix));
+    const suffix = storageInstanceSerial(key, id);
+    if (suffix) serial = Math.max(serial, Number(suffix));
   }
   if (serial === 999) throw new Error('Storage format has exhausted its instance IDs');
   return prefix + String(serial + 1).padStart(3, '0');
@@ -104,14 +110,12 @@ function readInstance(value: unknown): StorageInstanceConfiguration {
     !isRecord(value.config)
   )
     throw new Error('Invalid storage instance configuration');
-  const key = storageFormatKey({
+  const key: StorageFormatKey = {
     type: value.type,
     format: value.format,
     formatVersion: value.formatVersion,
-  });
-  const prefix = key + '-';
-  const suffix = value.id.slice(prefix.length);
-  if (!value.id.startsWith(prefix) || !/^\d{3}$/.test(suffix) || suffix === '000')
+  };
+  if (!storageInstanceSerial(key, value.id))
     throw new Error('Storage instance ID does not match its format');
   return {
     id: value.id,
@@ -264,7 +268,25 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
       }))
   )
     throw new Error('Invalid scheduled storage retirements');
+  const emptyStartup =
+    value.emptyStartup === undefined
+      ? undefined
+      : readEmptyStorageStartup(value.emptyStartup, readInstance);
+  if (
+    emptyStartup &&
+    (emptyStartup.sourceId !== primary.id ||
+      emptyStartup.expectedRevision !== configRevision - 1 ||
+      [
+        ...activeStorages,
+        ...(retiredStorages ?? []),
+        ...(storageCreations ?? []).map(({ target }) => target),
+      ].some(({ id }) => id === emptyStartup.target.id) ||
+      pendingPublication ||
+      storageCreations?.some(({ state }) => state === 'pending' || state === 'running'))
+  )
+    throw new Error('Invalid empty startup storage reservation');
   const operationIds = [
+    ...(emptyStartup ? [emptyStartup.operationId] : []),
     ...(scheduledRetirements?.map(({ operationId }) => operationId) ?? []),
     ...(publications?.map(({ request }) => request.operationId) ?? []),
     ...(pendingPublication ? [pendingPublication.operationId] : []),
@@ -309,6 +331,7 @@ function parseLayout(bytes: Uint8Array | undefined): StorageLayout | undefined {
     ...(scheduledRetirements ? { scheduledRetirements } : {}),
     ...(cleanupOperations ? { cleanupOperations } : {}),
     ...(storageCreations ? { storageCreations } : {}),
+    ...(emptyStartup ? { emptyStartup } : {}),
     ...(synchronousStorageIds ? { synchronousStorageIds } : {}),
     ...(synchronousStorageIdentities ? { synchronousStorageIdentities } : {}),
     ...(legacyUpgrade ? { legacyUpgrade } : {}),
@@ -454,7 +477,8 @@ type LayoutMutation =
   | 'retire'
   | 'cleanup'
   | 'creation'
-  | 'legacyUpgrade';
+  | 'legacyUpgrade'
+  | 'emptyStartup';
 
 async function transactLayout<Result>(
   paths: StorageLayoutPaths,
@@ -476,17 +500,26 @@ async function transactLayout<Result>(
       const next = parseLayout(supplied)!;
       const sourceReplacement =
         current && mutation === 'creation' && completesStorageSourceReplacement(current, next);
+      const emptyPublication =
+        current && mutation === 'emptyStartup' && completesEmptyStorageStartup(current, next);
+      if (
+        mutation !== 'emptyStartup' &&
+        !isDeepStrictEqual(current?.emptyStartup, next.emptyStartup)
+      )
+        throw new Error('storage_empty_startup_reservation_conflict');
       if (next.configRevision !== (current?.configRevision ?? 0) + 1)
         throw new Error('Storage layout revision must advance by one');
       if (
         current &&
         mutation !== 'complete' &&
         mutation !== 'creation' &&
+        !emptyPublication &&
         next.primaryStorageId !== current.primaryStorageId
       )
         throw new Error('storage_primary_change_requires_publication');
       if (
         mutation !== 'creation' &&
+        mutation !== 'emptyStartup' &&
         (!isDeepStrictEqual(current?.storageCreations, next.storageCreations) ||
           current?.storageCreations?.some(
             ({ state }) => state === 'pending' || state === 'running',
@@ -498,6 +531,7 @@ async function transactLayout<Result>(
         mutation !== 'creation' &&
         mutation !== 'retire' &&
         mutation !== 'legacyUpgrade' &&
+        !emptyPublication &&
         !isDeepStrictEqual(current.synchronousStorageIds, next.synchronousStorageIds)
       )
         throw new Error('storage_synchronous_change_requires_creation');
@@ -505,15 +539,21 @@ async function transactLayout<Result>(
         mutation !== 'retire' &&
         mutation !== 'legacyUpgrade' &&
         !sourceReplacement &&
+        !emptyPublication &&
         !isDeepStrictEqual(current?.synchronousStorageIdentities, next.synchronousStorageIdentities)
       )
         throw new Error('storage_synchronous_identity_change_requires_upgrade');
-      if (mutation !== 'legacyUpgrade' && (current?.legacyUpgrade || next.legacyUpgrade))
+      if (
+        mutation !== 'legacyUpgrade' &&
+        mutation !== 'emptyStartup' &&
+        (current?.legacyUpgrade || next.legacyUpgrade)
+      )
         throw new Error('storage_legacy_upgrade_pending');
       if (
         current &&
         mutation !== 'retire' &&
         ((!sourceReplacement &&
+          !emptyPublication &&
           !isDeepStrictEqual(current.scheduledRetirements, next.scheduledRetirements)) ||
           (!isDeepStrictEqual(current.retiredStorages, next.retiredStorages) &&
             (mutation !== 'cleanup' || !completesStorageCleanup(current, next))) ||
@@ -593,6 +633,8 @@ export function createManagedStorageLayout(dataRoot: string) {
   const retire: StorageRetirementMutation = (update) => transactLayout(paths, 'retire', update);
   const cleanup: StorageCleanupMutation = (update) => transactLayout(paths, 'cleanup', update);
   const creation: StorageCreationMutation = (update) => transactLayout(paths, 'creation', update);
+  const emptyStartup: StoragePublicationQueue = (update) =>
+    transactLayout(paths, 'emptyStartup', update);
   const upgrade: StoragePublicationQueue = (update) =>
     transactLayout(paths, 'legacyUpgrade', update);
   const complete: StoragePublicationCompletion = (current, result, epoch) =>
@@ -609,6 +651,7 @@ export function createManagedStorageLayout(dataRoot: string) {
     retire,
     cleanup,
     creation,
+    emptyStartup,
     upgrade,
     complete,
     initialize(initial: StorageLayout): Promise<void> {

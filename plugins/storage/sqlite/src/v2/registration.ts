@@ -49,6 +49,7 @@ const selector = z.strictObject({
   fileKey: z.string().min(1).max(4096),
 });
 const reservationName = 'layout-reservation';
+const emptyLayoutName = 'layout-00000000-0000-4000-8000-000000000000';
 const selectorName = 'layout.json';
 const metadataLimit = 8192;
 
@@ -62,7 +63,7 @@ function isLegacyLogicalCopy(source: StorageFormatKey, method: StorageMigrationM
 }
 
 function instanceSegments(context: StorageOpenContext) {
-  if (!/^standard-sqlite-2-(?!000)\d{3}$/.test(context.instanceId))
+  if (!/^standard-sqlite-v?2-(?!000)\d{3}$/.test(context.instanceId))
     throw new Error('SQLite v2 requires an application-managed instance');
   return ['db', 'instances', context.instanceId];
 }
@@ -129,6 +130,32 @@ async function checkLayout(layout: SqliteV2Layout): Promise<StorageCheckResult> 
   return { schemaVersion: layout.schemaVersion, mainBytes, walBytes, rowCount };
 }
 
+async function checkEmptyLayout(layout: SqliteV2Layout) {
+  await checkLayout(layout);
+  if (
+    layout.listAgents().length ||
+    countSqliteMigrationRows(layout.shared.database, ['storage_metadata'])
+  )
+    throw new StorageCheckError('storage_empty_startup_check_failed', {});
+}
+
+async function reopenSelected(
+  selected: Awaited<ReturnType<typeof inspectLayout>>,
+  exclusive: boolean,
+  checkEmpty = false,
+) {
+  const layout = await openSqliteV2Layout(selected.directory, 'reopen', selected.operationId);
+  try {
+    if (!storageMigrationIdentityMatches(selected.identity, await requireIdentity(layout)))
+      throw new Error('storage_database_identity_changed');
+    if (checkEmpty) await checkEmptyLayout(layout);
+    return makeBackend(layout, exclusive);
+  } catch (error) {
+    await layout.close();
+    throw error;
+  }
+}
+
 async function unsupportedCopy(): Promise<never> {
   throw new Error('storage_migration_unsupported_method');
 }
@@ -169,6 +196,7 @@ function makeBackend(layout: SqliteV2Layout, exclusive: boolean) {
 export async function provisionSqliteV2Copy(
   context: StorageManagedProvisionContext,
   copy: (layout: SqliteV2Layout) => Promise<void>,
+  directory = 'layout-' + randomUUID(),
 ) {
   if (!context.exclusive) throw new Error('Managed SQLite v2 copy requires an exclusive owner');
   const segments = instanceSegments(context);
@@ -180,7 +208,6 @@ export async function provisionSqliteV2Copy(
     context.managedOperationId,
     [],
   );
-  const directory = `layout-${randomUUID()}`;
   const layout = await openSqliteV2Layout(
     join(root, directory),
     'create',
@@ -232,6 +259,24 @@ export const sqliteV2StorageFormat: StorageFormatRegistration = {
       });
     },
   },
+  async provisionManaged(config, context) {
+    configSchema.parse(config);
+    const selected = await inspectLayout(context).catch((error: unknown) => {
+      if (error instanceof MissingStorageDataError) return undefined;
+      throw error;
+    });
+    if (selected) {
+      if (
+        selected.operationId !== context.managedOperationId ||
+        selected.directory !== join(context.dataRoot, ...instanceSegments(context), emptyLayoutName)
+      )
+        throw new Error('SQLite v2 instance reservation changed');
+      return reopenSelected(selected, context.exclusive === true, true);
+    }
+    // Use a stable directory for empty initialization. Managed copies keep their
+    // own random attempt directories and can never be selected as an empty target.
+    return provisionSqliteV2Copy(context, checkEmptyLayout, emptyLayoutName);
+  },
   canCopyManagedFrom(source, method) {
     return (
       isLegacyLogicalCopy(source, method) ||
@@ -257,15 +302,6 @@ export const sqliteV2StorageFormat: StorageFormatRegistration = {
   },
   async create(config, context) {
     configSchema.parse(config);
-    const selected = await inspectLayout(context);
-    const layout = await openSqliteV2Layout(selected.directory, 'reopen', selected.operationId);
-    try {
-      if (!storageMigrationIdentityMatches(selected.identity, await requireIdentity(layout)))
-        throw new Error('storage_database_identity_changed');
-      return makeBackend(layout, context.exclusive === true);
-    } catch (error) {
-      await layout.close();
-      throw error;
-    }
+    return reopenSelected(await inspectLayout(context), context.exclusive === true);
   },
 };

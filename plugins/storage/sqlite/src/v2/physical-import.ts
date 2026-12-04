@@ -1,14 +1,16 @@
 import { identifyPrivateFile } from '@hh/fs';
+import type { StorageFileUpgradeOptions } from '@hh/storage/backend';
 import { DatabaseSync } from 'node:sqlite';
-import { sqliteV1MigrationReader } from './legacy-source.js';
+import { sqliteMigrationFingerprintInBatches } from '../sqlite/migration-data.js';
 import type { SqliteV2Layout } from './layout.js';
+import { sqliteV1MigrationReader } from './legacy-source.js';
 import { importSqliteV1Data, type SqliteV2MigrationOptions } from './logical-import.js';
 
-/** The caller holds the source write fence and owns the unpublished destination. */
+/** Read one SQLite snapshot and leave source verification to the publisher. */
 export async function copySqliteV1FileToV2(
   target: SqliteV2Layout,
   source: { readonly location: string; readonly fileKey: string },
-  options?: SqliteV2MigrationOptions,
+  options?: SqliteV2MigrationOptions & Pick<StorageFileUpgradeOptions, 'onSourceFingerprint'>,
 ) {
   const { location, fileKey } = source;
   async function checkSourceIdentity() {
@@ -29,6 +31,8 @@ export async function copySqliteV1FileToV2(
     const reader = sqliteV1MigrationReader(database);
     await checkSourceIdentity();
     const report = await importSqliteV1Data(target, reader, options);
+    const reportFingerprint = options?.onSourceFingerprint;
+    if (reportFingerprint) reportFingerprint(await sqliteMigrationFingerprintInBatches(database));
     await checkSourceIdentity();
     return report;
   } finally {

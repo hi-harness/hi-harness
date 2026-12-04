@@ -51,7 +51,7 @@ function isRuntimeStorage(value: StorageService): value is RuntimeStorage {
 }
 
 const isInitialFormat = (format: StorageFormatRegistration) =>
-  format.type === 'standard' && format.format === 'sqlite' && format.formatVersion === 1;
+  format.type === 'standard' && format.format === 'sqlite' && format.formatVersion === 2;
 
 const bundledSQLiteId = 'sqlite-storage';
 
@@ -75,7 +75,7 @@ export async function loadRuntimeStorageFormats(
   return [...formats, ...fallback.filter((format) => !existing.has(storageFormatKey(format)))];
 }
 
-/** Existing data roots start with the bundled SQLite format until a route is configured. */
+/** Bootstrap the installed v2 format, retaining the legacy path for startup upgrades. */
 export async function openRuntimeStorage(
   plugins: InstalledPlugins,
   options: SqliteStorageOptions & {
@@ -125,12 +125,8 @@ export async function openRuntimeStorage(
   const manager = await StorageManager.open({
     ...context,
     registry,
-    initial: {
-      type: 'standard',
-      format: 'sqlite',
-      formatVersion: 1,
-      config,
-    },
+    initial: { type: 'standard', format: 'sqlite', formatVersion: 2, config: {} },
+    legacyInitial: { type: 'standard', format: 'sqlite', formatVersion: 1, config },
   });
   if (!isRuntimeStorage(manager.storage)) {
     await manager.close();

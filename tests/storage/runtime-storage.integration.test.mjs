@@ -8,7 +8,8 @@ import {
   createPluginRegistry,
   loadInstalledPlugins,
 } from '../../packages/plugin-sdk/dist/index.js';
-import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { StorageManager, StorageRegistry } from '../../packages/storage/dist/manager.js';
+import { openSqliteStorage, sqliteStoragePlugin } from '../../plugins/storage/sqlite/dist/index.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const installedCatalog = process.env.HH_PLUGIN_CATALOG;
@@ -36,7 +37,7 @@ async function writeCatalog(root, plugins) {
   return filename;
 }
 
-test('an explicit legacy catalog preserves the configured database and artifact root without a catalog environment variable', async (t) => {
+test('an explicit legacy catalog preserves the old primary and artifact root if migration fails', async (t) => {
   const directory = await testDirectory('legacy-catalog-');
   const dataRoot = join(directory, 'runtime-data');
   const legacyRoot = join(directory, 'legacy-artifacts');
@@ -69,6 +70,8 @@ test('an explicit legacy catalog preserves the configured database and artifact 
   try {
     service = await startRuntimeService(config);
     assert.equal(service.storage.databasePath, await realpath(databasePath));
+    const layout = JSON.parse(await readFile(join(dataRoot, 'db.json'), 'utf8'));
+    assert.equal(layout.primaryStorageId, 'standard-sqlite-1-001');
     const request = async (path, body) => {
       const response = await fetch(service.url + path, {
         method: body ? 'POST' : 'GET',
@@ -130,7 +133,10 @@ test('a legacy catalog selected from the environment still uses the packaged SQL
   let service;
   try {
     service = await startRuntimeService(config);
-    assert.equal(service.storage.databasePath, await realpath(join(dataRoot, 'db', 'pa.sqlite')));
+    const layout = JSON.parse(await readFile(join(dataRoot, 'db.json'), 'utf8'));
+    assert.equal(layout.primaryStorageId, 'standard-sqlite-2-001');
+    assert.equal(layout.managedInstances[layout.primaryStorageId].ready, true);
+    await assert.rejects(stat(join(dataRoot, 'db', 'pa.sqlite')), { code: 'ENOENT' });
   } finally {
     try {
       await service?.stop();
@@ -141,7 +147,39 @@ test('a legacy catalog selected from the environment still uses the packaged SQL
   }
 });
 
-test('a default SQLite layout and its records reopen after moving the data root', async (t) => {
+test('a v1 profile and its records remain portable when using the v1 format explicitly', async (t) => {
+  const directory = await testDirectory('portable-legacy-storage-');
+  const original = join(directory, 'original');
+  const moved = join(directory, 'moved');
+  const registry = new StorageRegistry();
+  const legacy = sqliteStoragePlugin.create().find(({ formatVersion }) => formatVersion === 1);
+  registry.registerFormat(legacy);
+  const open = (dataRoot) =>
+    StorageManager.open({
+      dataRoot,
+      registry,
+      exclusive: true,
+      initial: { type: 'standard', format: 'sqlite', formatVersion: 1, config: {} },
+    });
+  const first = await open(original);
+  t.after(() => first.close());
+  await first.storage.transaction(context, (tx) =>
+    tx.put('legacy-fixture', { id: 'portable', expectedRevision: null, value: 'follow the root' }),
+  );
+  assert.deepEqual((await first.layout.read()).activeStorages[0].config, {});
+  await first.close();
+  await rename(original, moved);
+  const second = await open(moved);
+  t.after(() => second.close());
+  assert.equal(second.storage.databasePath, await realpath(join(moved, 'db', 'pa.sqlite')));
+  assert.equal(
+    (await second.storage.transaction(context, (tx) => tx.get('legacy-fixture', 'portable'))).value,
+    'follow the root',
+  );
+  await assert.rejects(stat(original), { code: 'ENOENT' });
+});
+
+test('the default v2 layout reopens its records and refuses a relocated owned profile', async (t) => {
   const directory = await testDirectory('portable-storage-');
   const original = join(directory, 'original');
   const moved = join(directory, 'moved');
@@ -153,19 +191,32 @@ test('a default SQLite layout and its records reopen after moving the data root'
   });
   t.after(() => first.manager.close());
   await first.storage.transaction(context, (tx) =>
-    tx.put('legacy-fixture', { id: 'portable', expectedRevision: null, value: 'follow the root' }),
+    tx.put('conversation-control', {
+      id: 'portable',
+      expectedRevision: null,
+      value: 'follow the root',
+    }),
   );
   assert.deepEqual((await first.manager.layout.read()).activeStorages[0].config, {});
   await first.manager.close();
-  await rename(original, moved);
-  const second = await openRuntimeStorage(plugins, { dataRoot: moved, exclusive: true });
+  const second = await openRuntimeStorage(plugins, { dataRoot: original, exclusive: true });
   t.after(() => second.manager.close());
-  assert.equal(second.storage.databasePath, await realpath(join(moved, 'db', 'pa.sqlite')));
+  assert.equal(second.storage.databasePath, first.storage.databasePath);
   assert.equal(
-    (await second.storage.transaction(context, (tx) => tx.get('legacy-fixture', 'portable'))).value,
+    (await second.storage.transaction(context, (tx) => tx.get('conversation-control', 'portable')))
+      .value,
     'follow the root',
   );
-  await assert.rejects(stat(original), { code: 'ENOENT' });
+  await second.manager.close();
+  await rename(original, moved);
+  await assert.rejects(
+    openRuntimeStorage(plugins, { dataRoot: moved, exclusive: true }),
+    /Storage instance standard-sqlite-2-001: open_failed/,
+  );
+  assert.equal(
+    JSON.parse(await readFile(join(moved, 'db.json'), 'utf8')).primaryStorageId,
+    'standard-sqlite-2-001',
+  );
 });
 
 test('optional storage failures are visible, and disabled providers never load or route', async (t) => {
@@ -186,7 +237,7 @@ test('optional storage failures are visible, and disabled providers never load o
       ', create() { throw Error("Optional provider unavailable"); } };',
   );
   const validRegistration = `{
-    type: 'standard', format: 'sqlite', formatVersion: 1, formatComment: 'Test duplicate',
+    type: 'standard', format: 'sqlite', formatVersion: 2, formatComment: 'Test duplicate',
     configSchema: { definition: { type: 'object' }, parse(value) { return value; } },
     create() { throw Error('Unexpected backend open'); }
   }`;
@@ -221,7 +272,7 @@ test('optional storage failures are visible, and disabled providers never load o
   const installation = await load(catalog);
   const live = await openRuntimeStorage(installation, { dataRoot }, pluginRegistry);
   t.after(() => live.manager.close());
-  assert.equal(live.manager.snapshot().primaryStorageId, 'standard-sqlite-1-001');
+  assert.equal(live.manager.snapshot().primaryStorageId, 'standard-sqlite-2-001');
   const statuses = Object.fromEntries(
     pluginRegistry.list().map((entry) => [entry.manifest.id, entry]),
   );
@@ -249,7 +300,7 @@ test('optional storage failures are visible, and disabled providers never load o
   ]);
   await assert.rejects(
     openRuntimeStorage(await load(duplicateCatalog), { dataRoot }),
-    /Duplicate storage format: standard-sqlite-1/,
+    /Duplicate storage format: standard-sqlite-2/,
   );
   await writeCatalog(directory, [
     await catalogEntry(sqliteId),
@@ -262,7 +313,7 @@ test('optional storage failures are visible, and disabled providers never load o
   });
   await assert.rejects(
     openRuntimeStorage(await load(catalog), { dataRoot }, disabledPrimary),
-    /standard-sqlite-1-001: format_unavailable/,
+    /standard-sqlite-2-001: format_unavailable/,
   );
   assert.equal(
     disabledPrimary.list().find(({ manifest }) => manifest.id === sqliteId).installation.state,
