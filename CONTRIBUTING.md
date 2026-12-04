@@ -29,4 +29,4 @@ Use the Node.js version in `.nvmrc` and the pnpm version in `package.json`. From
 
 To see which checks a PR selects, run `node scripts/dev/ci-scope.mjs "$(git merge-base origin/main HEAD)" HEAD`. Driver tests install the selected CLI from the public npm registry, print its version and use a local model fixture. No model account or API key is needed.
 
-CI routing verification.
+#    Verify required format check
