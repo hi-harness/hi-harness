@@ -5,6 +5,7 @@ import { DesktopToastLayer } from '../src/renderer/ui/result-toast.js';
 import { ItemsPage } from '../src/renderer/pages/goals/items-page.js';
 import { SkillsPanel } from '../src/renderer/pages/skills/skills.js';
 import { HarnessSettingsPanel } from '../src/renderer/pages/harnesses/harness-settings.js';
+import { accountsPanel } from '../../../plugins/channels/dingtalk/ui/accounts.js';
 
 const connected = { reconnecting: false, revision: 0 };
 runtimeConnection.getSnapshot = () => connected;
@@ -49,6 +50,39 @@ const taskRequests = [];
 const confirmationRequests = [];
 let failedOperations = 0;
 const profile = (kind, availability) => ({ kind, profileId: kind, availability });
+const dingTalkRequests = [];
+const dingTalkConnection = [];
+function mountDingTalkFixture(element) {
+  const stop = new AbortController();
+  const future = Date.now() + 60_000;
+  let accounts = [
+    { id: 'active', accountName: '测试账号一', authorizationExpiresAt: future },
+    { id: 'expired', accountName: '测试账号二', authorizationExpiresAt: future - 120_000 },
+  ];
+  const panel = accountsPanel(element, {
+    locale: 'en',
+    signal: stop.signal,
+    client: {
+      async request(method, path, input) {
+        if (method !== 'POST' || path !== '/accounts') throw Error('Unexpected account route');
+        dingTalkRequests.push(input);
+        if (input.action === 'refresh')
+          accounts = accounts.map((account) =>
+            account.id === input.profile ? { ...account, authorizationExpiresAt: future } : account,
+          );
+        if (input.action === 'logout')
+          accounts = accounts.filter((account) => account.id !== input.profile);
+        return { accounts, authenticated: input.action !== 'logout', cliName: 'fixture' };
+      },
+    },
+    setConnectionActive: async (active) => dingTalkConnection.push(active),
+  });
+  return () => {
+    stop.abort();
+    panel.unmount();
+  };
+}
+
 Object.assign(client, {
   skills: async () => ({
     items: [
@@ -136,6 +170,8 @@ function App() {
         />
       ) : screen === 'skills' ? (
         <SkillsPanel />
+      ) : screen === 'dingtalk' ? (
+        <div data-dingtalk-accounts ref={mountDingTalkFixture} />
       ) : (
         <HarnessSettingsPanel
           scope={{ tenantId: 'fixture', accountId: 'fixture', agentId: 'fixture' }}
@@ -200,6 +236,47 @@ const closeToast = () =>
     'button[data-slot="toast-close-button"], button[data-slot="toast-close"], button[aria-label="Close toast"]',
   );
 
+async function verifyDingTalk() {
+  const panel = await waitFor(() => root.querySelector('[data-dingtalk-accounts]'));
+  const row = (name) =>
+    [...panel.querySelectorAll('.channel-account-profile')].find((entry) =>
+      entry.textContent.includes(name),
+    );
+  const click = async (name, label) =>
+    (
+      await waitFor(() =>
+        [...(row(name)?.querySelectorAll('button') ?? [])].find(
+          (button) => button.textContent === label || button.getAttribute('aria-label') === label,
+        ),
+      )
+    ).click();
+  await click('测试账号一', 'Refresh authorization status');
+  await waitFor(() => dingTalkRequests.filter(({ action }) => action === 'status').length >= 2);
+  assert(
+    !dingTalkRequests.some(({ action }) => action === 'refresh'),
+    'Status refresh started authorization',
+  );
+  await click('测试账号二', 'Reauthorize');
+  await waitFor(() =>
+    dingTalkRequests.some(({ action, profile }) => action === 'refresh' && profile === 'expired'),
+  );
+  await click('测试账号一', 'Sign out');
+  assert(
+    !dingTalkRequests.some(({ action }) => action === 'logout'),
+    'Logout skipped confirmation',
+  );
+  await click('测试账号一', 'Yes, sign out');
+  await waitFor(() => !row('测试账号一') && row('测试账号二'));
+  assert(
+    dingTalkRequests.some(({ action, profile }) => action === 'logout' && profile === 'active'),
+    'Sign out did not target the selected profile',
+  );
+  assert(
+    dingTalkConnection.includes(false) && row('测试账号二'),
+    'Sign out affected another profile',
+  );
+}
+
 async function failTask() {
   if (!root.querySelector('dialog[open]'))
     root.querySelector('[aria-label="用户写的任务"]').click();
@@ -259,13 +336,16 @@ async function verifyToast(fail, en, zh) {
 
 async function verify() {
   await waitFor(() =>
-    screen === 'tasks'
-      ? item('button', mode === 'empty' ? '需我处理' : '用户写的任务')
-      : screen === 'skills'
-        ? text().includes('用户自定义技能说明')
-        : item('button,span', '当前 Runtime'),
+    screen === 'dingtalk'
+      ? root.querySelector('[data-dingtalk-accounts]')
+      : screen === 'tasks'
+        ? item('button', mode === 'empty' ? '需我处理' : '用户写的任务')
+        : screen === 'skills'
+          ? text().includes('用户自定义技能说明')
+          : item('button,span', '当前 Runtime'),
   );
   await changeLanguage('en');
+  if (screen === 'dingtalk') return verifyDingTalk();
   if (screen === 'tasks') {
     match(
       text(),
@@ -364,7 +444,7 @@ async function verify() {
     if (mode !== 'search')
       match(
         root.querySelector('.skill-description').textContent,
-        /^Queries and one-off collaboration do not require creating a goal\. Create, advance, update, and report on goals\./,
+        /^Create, advance, update, and report on goals\.[\s\S]*Questions and one-off collaboration don’t require a goal\.$/,
       );
     async function findGoalSkill() {
       searchSkills('no-such-skill-description');

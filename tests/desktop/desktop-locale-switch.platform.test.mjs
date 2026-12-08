@@ -39,6 +39,7 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
 </script><script type="module" src="check.js"></script>`,
   );
   for (const [screen, mode] of [
+    ['dingtalk', 'accounts'],
     ['tasks', 'empty'],
     ['tasks', 'data'],
     ['tasks', 'toast'],

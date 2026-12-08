@@ -145,6 +145,10 @@ test('bundled plugins expose English product metadata and pets retain their Chin
     if (manifest.description?.trim()) assert.ok(english.description?.trim(), manifest.id);
     assert.doesNotMatch(english.name + (english.description ?? ''), /\p{Script=Han}/u, manifest.id);
   }
+  const local = plugins.find((entry) => entry.manifest.id === 'local')?.manifest;
+  const speech = plugins.find((entry) => entry.manifest.id === 'openai-tts')?.manifest;
+  assert.equal(localizePluginDisplay(local, 'en').name, 'Local assistant configuration');
+  assert.equal(localizePluginDisplay(speech, 'en').description, 'Turn text into playable audio.');
   const petIds = ['hi', 'pet-blue-cat', 'pet-classic', 'pet-fox-homie'];
   for (const id of petIds) {
     const { manifest } = plugins.find((entry) => entry.manifest.id === id);

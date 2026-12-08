@@ -59,6 +59,17 @@ test('Ideas use the requesting desktop language through draft rendering and Main
   const connectApps = presets.find((idea) => idea.id === 'connect-apps');
   assert.deepEqual(connectApps?.action, { kind: 'navigate', target: 'connections' });
   assert.equal(connectApps?.group, 'getting-started');
+  assert.equal(
+    connectApps.translations.en.description,
+    'Connect Feishu, DingTalk, or email to bring supported updates into hi harness.',
+  );
+  const memory = presets.find((idea) => idea.id === 'sync-memory');
+  assert.equal(memory.translations.en.title, 'Bring in existing work context');
+  assert.match(memory.translations.en.description, /from sources it can access\.$/);
+  assert.equal(
+    presets.find((idea) => idea.id === 'clean-backlog').translations.en.title,
+    'Organize saved bookmarks and files',
+  );
   const chatPresets = presets.filter((idea) => !idea.action);
   for (const idea of presets) {
     assert.ok(['getting-started', 'projects', 'daily'].includes(idea.group), idea.id);
@@ -74,11 +85,26 @@ test('Ideas use the requesting desktop language through draft rendering and Main
   const fields = { title: '发布 {{description}}', description: 'Track the $& rollout.' };
   const prompts = createPromptService();
   const main = await gateway.main();
+  const beforeDraft = (await gateway.snapshot()).messages;
+  const memoryDraft = await client.startIdea(memory, randomUUID(), {}, 'en');
+  assert.ok(memoryDraft.draft.trim());
+  assert.deepEqual((await gateway.snapshot()).messages, beforeDraft);
   for (const locale of ['en', 'zh-CN']) {
     for (const idea of chatPresets) {
       const { draft } = await client.startIdea(idea, randomUUID(), {}, locale);
       assert.ok(draft.length > 0);
       assert.equal(/\p{Script=Han}/u.test(draft), locale === 'zh-CN', idea.id);
+      if (locale === 'en' && idea.id === 'daily-plan') {
+        assert.match(draft, /^Help me set up a goal for a morning briefing on workdays\./);
+        assert.match(draft, /never send replies automatically/);
+      }
+      if (locale === 'en' && idea.id === 'messages') {
+        assert.match(
+          draft,
+          /what should trigger an immediate alert, and when to send routine updates \(5:30 p\.m\. on weekdays by default\)/,
+        );
+        assert.match(draft, /without ever sending on my behalf/);
+      }
       if (idea.id === 'meetings') {
         await gateway.send(main.conversationId, draft, randomUUID());
         await t.waitFor(async () =>

@@ -14,7 +14,7 @@ export const settingsPlugin: PluginDefinition = {
       translations: {
         en: {
           name: 'DingTalk settings',
-          description: 'DingTalk subscriptions and operation permissions',
+          description: 'DingTalk subscriptions and tool permissions',
         },
       },
     },

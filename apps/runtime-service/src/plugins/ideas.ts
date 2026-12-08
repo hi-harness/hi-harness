@@ -27,7 +27,7 @@ const builtInSpecs: readonly BuiltInIdeaSpec[] = [
         en: {
           title: 'Connect work apps to catch key events',
           description:
-            'Link Feishu, DingTalk, or email so important messages, docs, and calendar updates flow in automatically.',
+            'Connect Feishu, DingTalk, or email to bring supported updates into hi harness.',
         },
       },
     },
@@ -47,9 +47,9 @@ const builtInSpecs: readonly BuiltInIdeaSpec[] = [
       },
       translations: {
         en: {
-          title: 'Carry over memory from your agents',
+          title: 'Bring in existing work context',
           description:
-            'Gather your work context and preferences from connected tools like Codex and OpenClaw instead of starting over.',
+            'Ask your assistant to gather work context and preferences from sources it can access.',
         },
       },
     },
@@ -259,7 +259,7 @@ const builtInSpecs: readonly BuiltInIdeaSpec[] = [
       },
       translations: {
         en: {
-          title: 'Organize dusty bookmarks and files',
+          title: 'Organize saved bookmarks and files',
           description:
             'Distill saved links, local files, and docs you’ve been meaning to read into concise, usable notes.',
         },

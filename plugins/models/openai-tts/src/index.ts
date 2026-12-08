@@ -37,7 +37,7 @@ export const audioPlugin: PluginDefinition = {
       translations: {
         en: {
           name: 'OpenAI text to speech',
-          description: 'Read text aloud as a playable audio artifact.',
+          description: 'Turn text into playable audio.',
         },
       },
     },

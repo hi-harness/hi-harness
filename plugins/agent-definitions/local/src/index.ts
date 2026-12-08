@@ -92,7 +92,7 @@ export const localAgentDefinePlugin: AgentDefineProviderPlugin = {
       defaultLocale: 'zh-CN',
       translations: {
         en: {
-          name: 'Local PA configuration',
+          name: 'Local assistant configuration',
           description:
             'Configure an assistant’s name, persona instructions file, and workspace locally.',
         },

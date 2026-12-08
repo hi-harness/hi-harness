@@ -72,7 +72,8 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         : '使用 ChatGPT 账号登录 Codex 后可选。';
     let nativeAvailable = false;
     const custom = locale === 'en' ? 'Custom compatible service' : '自定义兼容服务';
-    const providerLabel = locale === 'en' ? 'Provider' : '供应商';
+    const providerLabel = locale === 'en' ? 'Model provider' : '供应商';
+    const apiKeyLabel = locale === 'en' ? 'API key' : 'API Key';
     const serviceFor = (url: string) =>
       services.find((service) => service.url === url.replace(/\/+$/, ''));
     const section = document.createElement('section');
@@ -142,7 +143,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       modal.className = 'settings-form-dialog';
       modal.setAttribute('aria-label', title);
       modal.innerHTML = `<form><header class="settings-form-heading"><h2></h2></header>
-        <div class="settings-form-body">${image ? `<div class="settings-form-field" role="radiogroup" aria-label="${sourceLabel}"><span>${sourceLabel}</span><label><input type="radio" name="imageSource" value="native"> ${native}</label>${nativeAvailable ? '' : `<small>${signIn}</small>`}<label><input type="radio" name="imageSource" value="external"> ${external}</label></div>` : ''}<label class="settings-form-field">${providerLabel}<select name="provider"></select></label><label class="settings-form-field"><span class="settings-key-heading">API Key <a class="settings-key-link" data-key-link href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">${locale === 'en' ? 'Get API key' : '获取密钥'}</a></span><input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
+        <div class="settings-form-body">${image ? `<div class="settings-form-field" role="radiogroup" aria-label="${sourceLabel}"><span>${sourceLabel}</span><label><input type="radio" name="imageSource" value="native"> ${native}</label>${nativeAvailable ? '' : `<small>${signIn}</small>`}<label><input type="radio" name="imageSource" value="external"> ${external}</label></div>` : ''}<label class="settings-form-field">${providerLabel}<select name="provider"></select></label><label class="settings-form-field"><span class="settings-key-heading">${apiKeyLabel} <a class="settings-key-link" data-key-link href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">${locale === 'en' ? 'Get API key' : '获取密钥'}</a></span><input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
 
         <label class="settings-form-field">${t.base}<input type="url" name="endpoint" required spellcheck="false"></label>
         <div class="settings-form-field" data-choice><span class="settings-key-heading"><label for="media-model-choice">${t.select}</label><button type="button" class="account-link" data-reload>${locale === 'en' ? 'Refresh' : '刷新'}</button></span><select id="media-model-choice" name="model"></select></div>
@@ -178,7 +179,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         busy = false;
       url.value = current?.baseUrl ?? 'https://api.openai.com/v1';
       provider.value = serviceFor(url.value)?.url ?? 'custom';
-      key.placeholder = current?.hasApiKey ? t.savedKey : 'API Key';
+      key.placeholder = current?.hasApiKey ? t.savedKey : apiKeyLabel;
       enabled.checked = current?.hasApiKey ? current.enabled : true;
       modal.querySelector('h2')!.textContent = title;
       if (image) {
@@ -284,7 +285,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
             : provider.value;
         url.required = provider.value === 'custom';
         key.placeholder =
-          current?.hasApiKey && current.baseUrl === url.value ? t.savedKey : 'API Key';
+          current?.hasApiKey && current.baseUrl === url.value ? t.savedKey : apiKeyLabel;
         invalidate();
       };
       key.oninput = url.oninput = () => {
