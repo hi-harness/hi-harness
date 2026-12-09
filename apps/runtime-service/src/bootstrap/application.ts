@@ -1,6 +1,7 @@
 import { isLocalExecutableFile } from '@hh/fs';
 import { homedir } from 'node:os';
-import { harnessKinds } from '../install/harness-tools.js';
+import { acpEntryIdentity, harnessKinds } from '../install/harness-tools.js';
+import { createDshSetupManager } from '../install/dsh-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
@@ -2529,6 +2530,17 @@ async function startWithProvider(
       },
     };
     const installs = dependencies.harnessInstallations;
+    const localGatewayHost =
+      !config.gateway.host ||
+      config.gateway.host === '127.0.0.1' ||
+      config.gateway.host === 'localhost' ||
+      config.gateway.host === '::1';
+    const dshSetup =
+      installs &&
+      createDshSetupManager({
+        discover: (kind) => installs.discover(kind),
+        localRuntime: localGatewayHost,
+      });
     const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         async canManage(context, bearer) {
@@ -2560,11 +2572,15 @@ async function startWithProvider(
             : harnessKinds;
           const rows = await Promise.all(
             kinds.map(async (kind) => {
-              const found = await installs.discover(kind, true);
-              if (requestedKind && !found) {
+              const entry = await installs.discover(kind, true);
+              if (requestedKind && kind === 'dsh')
+                await nativeRuntime?.runtimes.invalidateManagedEntry(
+                  kind,
+                  await acpEntryIdentity(entry),
+                );
+              else if (requestedKind && !entry)
                 await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
-              }
-              return [kind, Boolean(found)] as const;
+              return [kind, Boolean(entry)] as const;
             }),
           );
           return Object.fromEntries(rows);
@@ -2572,7 +2588,11 @@ async function startWithProvider(
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
           const { version, command } = await installs.install(kind);
-          if (kind === 'antigravity' || (kind === 'codex' && before?.command !== command))
+          if (
+            kind === 'antigravity' ||
+            kind === 'dsh' ||
+            (kind === 'codex' && before?.command !== command)
+          )
             await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
           return { version };
         },
@@ -2588,6 +2608,9 @@ async function startWithProvider(
             profileId: await dependencies.connectManagedHarness(localRuntimes, context.scope, kind),
           };
         },
+        setupStatus: (kind, canManage) => dshSetup!.status(kind, canManage),
+        startConfigure: () => dshSetup!.startDshConfigure(true),
+        cancelConfigure: () => dshSetup!.cancelDshConfigure(true),
       };
     gateway = await startGateway(config.gateway, {
       ...(dependencies.storageControlToken && storageController
@@ -2890,6 +2913,7 @@ async function startWithProvider(
           const failures: unknown[] = [];
           for (const [stage, close] of [
             ['external_login', () => externalLogin?.close()],
+            ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['gateway', () => gateway!.close()],
             ['diagnostic_reports', () => diagnosticReports?.close()],

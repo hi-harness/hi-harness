@@ -371,6 +371,9 @@ export async function writeLaunchConfiguration(
             },
           ]
         : []),
+      ...selected
+        .filter((kind) => kind === 'dsh' && !additional.some((p) => p.profileId === kind))
+        .map((kind) => ({ profileId: kind, kind, cwd: join(directory, 'runtime-workspace') })),
       ...additional,
     ];
     runtimeConfigured = profiles.some(

@@ -62,6 +62,16 @@ export async function routeRuntime(
     }
     if (
       parts.length === 4 &&
+      parts[3] === 'setup' &&
+      request.method === 'GET' &&
+      kind === 'dsh' &&
+      service.setupStatus
+    ) {
+      send(await service.setupStatus(kind, await service.canManage(context, bearer)));
+      return true;
+    }
+    if (
+      parts.length === 4 &&
       request.method === 'POST' &&
       parts[3] === 'connect' &&
       (kind === 'opencode' || kind === 'openclaw')
@@ -79,7 +89,17 @@ export async function routeRuntime(
       send(await service.codexStatus(context, url.searchParams.get('view') === 'selected'));
       return true;
     }
+    if (parts.length === 5 && request.method === 'POST' && parts[4] === 'cancel') {
+      if (kind === 'dsh' && parts[3] === 'configure' && service.cancelConfigure) {
+        send(await service.cancelConfigure('dsh'));
+        return true;
+      }
+    }
     if (parts.length === 4 && request.method === 'POST') {
+      if (kind === 'dsh' && parts[3] === 'configure' && service.startConfigure) {
+        send(await service.startConfigure('dsh'));
+        return true;
+      }
       if (kind === 'codex' && (parts[3] === 'select' || parts[3] === 'update')) {
         const value = await input();
         if (typeof value.value !== 'string' || value.value.length > 4096)
@@ -950,6 +970,54 @@ export async function routeRuntime(
   }
   if (url.pathname === '/v1/history-sources' && request.method === 'GET') {
     send(await conversations.historySources(context));
+    return true;
+  }
+  if (request.method === 'GET' && url.pathname === '/v1/history-sessions') {
+    const profileId = text(url.searchParams.get('profileId') ?? undefined);
+    const cursor = url.searchParams.get('cursor');
+    const query = url.searchParams.get('query');
+    const limitParam = url.searchParams.get('limit');
+    if (
+      (cursor !== null && (!cursor || cursor.length > 512)) ||
+      (query !== null && query.length > 200) ||
+      (limitParam !== null &&
+        (!/^\d{1,3}$/.test(limitParam) || Number(limitParam) < 1 || Number(limitParam) > 100))
+    )
+      throw new ChannelError('invalid_input');
+    send(
+      await conversations.historySessions(context, profileId, {
+        ...(cursor ? { cursor } : {}),
+        ...(query ? { query } : {}),
+        ...(limitParam ? { limit: Number(limitParam) } : {}),
+      }),
+    );
+    return true;
+  }
+  if (request.method === 'POST' && url.pathname === '/v1/history-sessions/resume') {
+    const value = await input();
+    if (
+      Object.keys(value).some(
+        (key) =>
+          !['profileId', 'nativeSessionId', 'nativeSessionVersion', 'title', 'cwd'].includes(key),
+      )
+    )
+      throw new ChannelError('invalid_input');
+    const optionalString = (field: JsonValue | undefined, max: number) => {
+      if (field === undefined) return undefined;
+      if (typeof field !== 'string' || !field.trim() || field.length > max)
+        throw new ChannelError('invalid_input');
+      return field;
+    };
+    send(
+      await conversations.resumeHistorySession(context, text(value.profileId), {
+        nativeSessionId: text(value.nativeSessionId),
+        ...(optionalString(value.nativeSessionVersion, 512)
+          ? { nativeSessionVersion: optionalString(value.nativeSessionVersion, 512)! }
+          : {}),
+        ...(optionalString(value.title, 200) ? { title: optionalString(value.title, 200)! } : {}),
+        ...(optionalString(value.cwd, 4096) ? { cwd: optionalString(value.cwd, 4096)! } : {}),
+      }),
+    );
     return true;
   }
   if (request.method === 'POST' && url.pathname === '/v1/history-sessions/create') {

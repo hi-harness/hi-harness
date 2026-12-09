@@ -29,8 +29,8 @@ import {
   type ReactNode,
 } from 'react';
 import {
-  isInstallableHarnessKind,
   runtimeKinds,
+  isInstallableHarnessKind,
   type AccountSessionView,
   type ChatProfile,
   type RuntimeKind,
@@ -94,7 +94,10 @@ type AgentScan = {
   codexDone: boolean;
 };
 function beginAgentScan(key: string, native: boolean): AgentScan {
-  const catalog = runtimeKinds.map((kind) => ({ kind, read: client.profiles(kind, 'selection') }));
+  const catalog = runtimeKinds.map((kind) => ({
+    kind,
+    read: kind === 'dsh' ? client.profiles(kind) : client.profiles(kind, 'selection'),
+  }));
   const detection = client.harnessInstallations();
   const codex = native
     ? onboardingCodexStatus().catch(async (error) => {
@@ -433,7 +436,7 @@ function AgentSelection({
   const ready = profiles.filter(
     (item) =>
       !checkingKind(item.kind) &&
-      (item.kind === 'antigravity' || installed[item.kind] !== false) &&
+      (item.kind === 'antigravity' || item.kind === 'dsh' || installed[item.kind] !== false) &&
       (item.availability === 'ready' || (item.kind === 'codex' && codex?.state === 'ready')) &&
       (item.kind !== 'codex' ||
         !bridge ||
@@ -506,6 +509,7 @@ function AgentSelection({
             'openclaw',
             'opencode',
             'antigravity',
+            'dsh',
           ]);
         } finally {
           if (current()) setDetectionPending(false);
@@ -692,7 +696,8 @@ function AgentSelection({
               ? 'settings.onboarding.checking'
               : statusUnverified
                 ? 'settings.onboarding.unverified'
-                : (nativeCodex && codex?.state === 'missing') || (managed && !installedCli)
+                : (nativeCodex && codex?.state === 'missing') ||
+                    ((managed || kind === 'dsh') && installedCli === false)
                   ? 'settings.onboarding.notInstalled'
                   : profiles.some((item) => item.kind === kind) ||
                       (nativeCodex && codex?.state === 'failed')
@@ -705,7 +710,8 @@ function AgentSelection({
                 supportsSetup &&
                 !item &&
                 installedCli !== undefined &&
-                (installedCli || installed.canManage);
+                (installedCli || installed.canManage) &&
+                (kind !== 'dsh' || !installedCli);
               const showInstallActionOnly =
                 showSetupAction && installedCli === false && !checking && !statusUnverified;
               const applyingLocal = activeCodex?.state === 'login' && codexAction === 'local';

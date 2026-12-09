@@ -34,9 +34,12 @@ async function start(t, accounts, extra = {}) {
     },
   );
   const calls = [];
+  const probes = [];
   const installations = {
-    discover: async (kind) =>
-      kind === 'codex' ? { command: '/test/codex', args: [], version: '1.0.0' } : undefined,
+    discover: async (kind) => {
+      probes.push(kind);
+      return kind === 'codex' ? { command: '/test/codex', args: [], version: '1.0.0' } : undefined;
+    },
     install: async (kind) => {
       calls.push(kind);
       return { version: '1.0.0' };
@@ -71,13 +74,13 @@ async function start(t, accounts, extra = {}) {
     });
     return { status: response.status, body: await response.json() };
   };
-  return { request, calls, url: service.url };
+  return { request, calls, probes, url: service.url };
 }
 
 test('zero-profile Runtime separates installation privileges from account-scoped connection', async (t) => {
   const admin = localAccount('operator', true),
     member = localAccount('member');
-  const { request, calls } = await start(t, [admin, member]);
+  const { request, calls, probes } = await start(t, [admin, member]);
   assert.equal((await request(undefined)).status, 401);
   const status = await request(member.token);
   assert.equal(status.status, 200);
@@ -87,9 +90,18 @@ test('zero-profile Runtime separates installation privileges from account-scoped
     opencode: false,
     openclaw: false,
     antigravity: false,
+    dsh: false,
     canManage: false,
   });
   assert.equal((await request(member.token, '/codex')).status, 403);
+  for (const kind of ['dsh']) {
+    const before = probes.length;
+    assert.deepEqual(await request(member.token, '/' + kind + '/status'), {
+      status: 200,
+      body: { [kind]: false, canManage: false },
+    });
+    assert.deepEqual(probes.slice(before), [kind]);
+  }
   for (const action of ['install', 'select', 'update'])
     assert.equal((await request(member.token, '/codex/' + action, { value: '1.0.0' })).status, 403);
   const missing = await request(member.token, '/openclaw/connect', {});
@@ -97,8 +109,10 @@ test('zero-profile Runtime separates installation privileges from account-scoped
   assert.deepEqual(calls, []);
   assert.equal((await request(admin.token)).body.canManage, true);
   assert.equal((await request(admin.token, '/codex')).body.localAccountKey, 'test-account-key');
+  assert.equal((await request(member.token, '/dsh/install', {})).status, 403);
   assert.equal((await request(admin.token, '/pi/install', {})).status, 200);
-  assert.deepEqual(calls, ['pi']);
+  assert.equal((await request(admin.token, '/dsh/install', {})).status, 200);
+  assert.deepEqual(calls, ['pi', 'dsh']);
 });
 
 test('a sole provisioned account has no implicit installation privilege', async (t) => {
@@ -218,12 +232,17 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
       return { status: res.status, body: await res.json() };
     }
     assert.equal((await call('', 'GET')).body.canManage, ownsManagementTarget);
+    assert.deepEqual((await call('/dsh/status', 'GET')).body, {
+      dsh: false,
+      canManage: ownsManagementTarget,
+    });
     assert.equal((await call('/pi/install', 'POST')).status, ownsManagementTarget ? 200 : 403);
+    assert.equal((await call('/dsh/install', 'POST')).status, ownsManagementTarget ? 200 : 403);
     assert.deepEqual((await call('/opencode/connect', 'POST')).body, {
       profileId: 'employee-opencode',
     });
   }
-  assert.deepEqual(calls, ['pi']);
+  assert.deepEqual(calls, ['pi', 'dsh']);
 });
 
 test('single-harness status endpoint checks antigravity readiness and desktop proxy routes allow it', async (t) => {

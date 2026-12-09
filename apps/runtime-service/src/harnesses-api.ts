@@ -44,7 +44,7 @@ export interface RuntimeProfileConfiguration
         /** Trusted host override for the history reader only. */
         historyHome?: string;
       })
-    | BuiltDriver<'openclaw' | 'opencode'>;
+    | BuiltDriver<'openclaw' | 'opencode' | 'dsh'>;
 }
 export interface RuntimeHarnessOptions extends RuntimeHostOptions {
   harnessInstallations?: import('./api.js').RuntimeServiceDependencies['harnessInstallations'];

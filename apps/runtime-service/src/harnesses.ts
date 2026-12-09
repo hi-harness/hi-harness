@@ -9,6 +9,7 @@ import {
 } from '@hh/runtime';
 import { startCodexNativeTiming, createLogger } from '@hh/observability';
 import type { CodexStartupEvent } from '@hh/harness-adapter/harness/codex';
+import { acpEntryIdentity } from './install/harness-tools.js';
 import { localHarnessEnvironment } from './launch/environment.js';
 import { createNativeInference } from './native-inference.js';
 import type {
@@ -73,9 +74,14 @@ function configureRuntimeProfile(
   )
     throw new Error(configured.kind + '_agent_binding_required');
   async function entry(
-    kind: 'pi' | 'codex' | 'antigravity',
+    kind: 'pi' | 'codex' | 'dsh' | 'antigravity',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
-  ) {
+  ): Promise<{
+    env: NodeJS.ProcessEnv;
+    command?: string;
+    commandArgs?: string[];
+    entryIdentity?: string | null;
+  }> {
     const commandAlias = kind === 'antigravity' ? 'agy' : kind;
     const installations =
       native.command && native.command !== kind && native.command !== commandAlias
@@ -96,6 +102,7 @@ function configureRuntimeProfile(
       commandArgs.push('--no-daemon');
     return {
       env,
+      ...(kind === 'dsh' ? { entryIdentity: await acpEntryIdentity(selected) } : {}),
       command: selected.command,
       commandArgs,
     };
@@ -104,7 +111,9 @@ function configureRuntimeProfile(
   return {
     ...base,
     managedEntry:
-      (configured.kind === 'codex' || configured.kind === 'antigravity') &&
+      (configured.kind === 'codex' ||
+        configured.kind === 'antigravity' ||
+        configured.kind === 'dsh') &&
       !!options.harnessInstallations &&
       (!configured.options.command ||
         configured.options.command === configured.kind ||
@@ -112,7 +121,10 @@ function configureRuntimeProfile(
     modelProtocols: protocols,
     desktopDefaultConnection: requireConnection === true,
     boundToolOrigin:
-      configured.kind === 'codex' || configured.kind === 'pi' || configured.kind === 'antigravity',
+      configured.kind === 'codex' ||
+      configured.kind === 'pi' ||
+      configured.kind === 'antigravity' ||
+      configured.kind === 'dsh',
     ...(configured.kind === 'codex'
       ? { nativeSessionScope: 'thread' as const }
       : configured.kind === 'pi'
@@ -156,7 +168,7 @@ function configureRuntimeProfile(
           ),
         }
       : {}),
-    ...(configured.kind === 'codex'
+    ...(configured.kind === 'codex' || configured.kind === 'dsh'
       ? { artifactRoot: configured.options.cwd }
       : configured.kind === 'opencode'
         ? { artifactRoot: configured.options.directory }
@@ -175,7 +187,11 @@ function configureRuntimeProfile(
       const trusted = structuredClone(context);
       let connectionProfile = profile;
       if (model) {
-        if (configured.kind === 'registered' || configured.kind === 'antigravity')
+        if (
+          configured.kind === 'registered' ||
+          configured.kind === 'antigravity' ||
+          configured.kind === 'dsh'
+        )
           throw new Error('runtime_custom_model_unsupported');
         connectionProfile = {
           ...profile,
@@ -249,6 +265,7 @@ function configureRuntimeProfile(
       recordStartup?.({ phase: timing ? 'timing_receiver_ready' : 'timing_receiver_unavailable' });
       let harness: Harness;
       let entryPath: string | undefined;
+      let entryIdentity: string | null | undefined;
       try {
         if (config.kind === 'registered' && extension)
           harness = config.create(
@@ -312,6 +329,13 @@ function configureRuntimeProfile(
                 }
               : {}),
           });
+        } else if (config.kind === 'dsh') {
+          const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
+          entryIdentity = identity;
+          harness = createHarness(config.kind, {
+            ...config.options,
+            ...resolved,
+          });
         } else if (config.kind === 'openclaw')
           harness = createHarness('openclaw', { ...config.options, bridge: await bridge() });
         else if (config.kind === 'opencode')
@@ -350,7 +374,12 @@ function configureRuntimeProfile(
         await close();
         throw error;
       }
-      return { harness, close, ...(entryPath ? { entryPath } : {}) };
+      return {
+        harness,
+        close,
+        ...(entryPath ? { entryPath } : {}),
+        ...(entryIdentity ? { entryIdentity } : {}),
+      };
     },
   };
 }

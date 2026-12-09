@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { readLocalCodexLogin } from '@hh/credentials';
 import {
   installableHarnessKinds,
+  isInstallableHarnessKind,
   type CodexInstallationStatus,
   type InstallableHarnessKind,
 } from '@hh/contracts';
@@ -11,6 +12,7 @@ import { devNull, homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, basename } from 'node:path';
 import {
   hashLocalFile,
+  localFileRevision,
   prepareFilePath,
   readLocalConfigText,
   updatePrivateTextFile,
@@ -44,17 +46,28 @@ import type { RuntimeLaunchInput } from '../launch/control.js';
 const exec = promisify(execFile);
 const windows = process.platform === 'win32';
 const platform = (windows ? 'windows' : process.platform) + '-' + process.arch;
+/** Identify both the executable and the installed script behind a Node launcher. */
+export async function acpEntryIdentity(
+  entry: { command: string; args: readonly string[]; version: string } | undefined,
+) {
+  if (!entry) return null;
+  const files = [entry.command, ...entry.args.filter(isAbsolute)];
+  const revisions = await Promise.all(files.map(localFileRevision));
+  return JSON.stringify([entry.command, entry.args, entry.version, revisions]);
+}
+
 export type InstallKind = InstallableHarnessKind;
-// Keep the original four installable statuses while dynamically scoping Antigravity to built distributions.
+// Keep the original four installable statuses while including optional drivers selected by the distribution.
 export const harnessKinds = installableHarnessKinds.filter(
-  (kind) => kind !== 'antigravity' || selectedHarnesses().includes(kind),
+  (kind) => (kind !== 'dsh' && kind !== 'antigravity') || selectedHarnesses().includes(kind),
 );
-type ManagedInstallKind = 'pi' | 'opencode' | 'openclaw' | 'antigravity';
+type ManagedInstallKind = 'pi' | 'opencode' | 'openclaw' | 'dsh' | 'antigravity';
 type Entry = { command: string; args: string[] };
 const direct = (command: string): Entry => ({ command, args: [] });
 const executableNames = (kind: InstallKind): readonly string[] =>
   kind === 'antigravity' ? ['agy', 'antigravity'] : [kind];
 const versions: Record<ManagedInstallKind, string> = {
+  dsh: '0.2.2-rc.5',
   pi: '1.5.2',
   opencode: '1.19.5',
   openclaw: '2026.10.9',
@@ -74,10 +87,10 @@ function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
   if (kind === 'opencode')
     return direct(join(root, 'node_modules', 'opencode-ai', 'bin', 'opencode.exe'));
-  const modules = join(root, 'node_modules');
+  const script = kind === 'dsh' ? '@deepseek-ai/dsh/lib/bin.js' : 'openclaw/openclaw.mjs';
   return {
     command: join(root, 'runtime', 'node_modules', 'node', 'bin', windows ? 'node.exe' : 'node'),
-    args: [join(modules, 'openclaw', 'openclaw.mjs')],
+    args: [join(root, 'node_modules', script)],
   };
 }
 
@@ -193,25 +206,28 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
     await installWith(process.execPath, join(stage, 'runtime'), [
       'node@npm:' + nodePackage + '@24.22.1',
     ]);
-    await installWith(managedEntry('openclaw', stage).command, stage, [
-      'openclaw@' + versions.openclaw,
+    const packageName = kind === 'dsh' ? '@deepseek-ai/dsh' : 'openclaw';
+    await installWith(managedEntry(kind, stage).command, stage, [
+      packageName + '@' + versions[kind],
     ]);
   }
 }
 
-// Environment discovery never starts an RPC session or checks runtime capabilities.
+// This lightweight probe only reads a CLI version.
+async function cliVersion(entry: Entry, cwd: string, env: NodeJS.ProcessEnv) {
+  const { stdout } = await exec(entry.command, [...entry.args, '--version'], {
+    timeout: 5000,
+    windowsHide: true,
+    maxBuffer: 65536,
+    cwd,
+    env,
+  });
+  return /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(stdout)?.[0];
+}
+
 export async function probeHarnessVersion(entry: Entry) {
   try {
-    return await withPrivateTempDirectory(async (home) => {
-      const { stdout } = await exec(entry.command, [...entry.args, '--version'], {
-        timeout: 5000,
-        windowsHide: true,
-        maxBuffer: 65536,
-        cwd: home,
-        env: installEnvironment(home),
-      });
-      return /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(stdout)?.[0];
-    });
+    return await withPrivateTempDirectory((cwd) => cliVersion(entry, cwd, installEnvironment(cwd)));
   } catch (error) {
     if (isPrivateTempDirectoryError(error)) throw error;
     return undefined;
@@ -220,17 +236,24 @@ export async function probeHarnessVersion(entry: Entry) {
 
 export async function probeHarness(kind: InstallKind, entry: Entry) {
   try {
-    if (kind === 'pi' || kind === 'antigravity') {
+    if (kind === 'pi' || kind === 'dsh' || kind === 'antigravity') {
       return await withPrivateTempDirectory(async (cwd) => {
+        const env = installEnvironment(cwd);
+        if (kind === 'dsh') {
+          env.DSH_HOME = join(cwd, '.dsh');
+          env.DSH_TELEMETRY_DISABLED = '1';
+        }
         const harness = createHarness(kind, {
           cwd,
           command: entry.command,
           commandArgs: entry.args,
-          env: installEnvironment(cwd),
+          env,
         });
         try {
           const info = await harness.describe();
-          return info.availability === 'ready' ? info.version : undefined;
+          if (info.availability !== 'ready') return;
+          // The dsh ACP agent reports its plugin version independently of the installed CLI.
+          return kind === 'dsh' ? await cliVersion(entry, cwd, env) : info.version;
         } finally {
           await harness.dispose();
         }
@@ -325,7 +348,7 @@ export function createHarnessInstallations(
       yield managedEntry(kind, root(kind));
       const otherVersions = (await listDirectories(tools))
         .filter((name) => {
-          const match = /^(pi|opencode|openclaw|antigravity)-(\d+\.\d+\.\d+)-managed$/.exec(name);
+          const match = /^(\w+)-(\d+\.\d+\.\d+(?:-[\w.]+)?)-managed$/.exec(name);
           return match?.[1] === kind && match[2] !== versions[kind];
         })
         .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
@@ -348,7 +371,8 @@ export function createHarnessInstallations(
       '/opt/homebrew/bin',
       '/usr/local/bin',
     ];
-    for (const dir of new Set(dirs.filter(isAbsolute))) {
+    const directories = new Set(dirs.filter(isAbsolute));
+    for (const dir of directories) {
       for (const binaryName of binaryNames) {
         yield direct(join(dir, windows ? binaryName + '.exe' : binaryName));
       }
@@ -357,6 +381,13 @@ export function createHarnessInstallations(
           command: process.execPath,
           args: [join(dir, 'node_modules/openclaw/openclaw.mjs')],
         };
+      if (windows && kind === 'dsh') {
+        // A global npm install publishes a .cmd shim. Invoke its script with a host Node.
+        const script = join(dir, 'node_modules/@deepseek-ai/dsh/lib/bin.js');
+        if (await isLocalRegularFile(script))
+          for (const nodeDir of directories)
+            yield { command: join(nodeDir, 'node.exe'), args: [script] };
+      }
       if (windows && kind === 'pi')
         yield {
           command: process.execPath,
@@ -377,12 +408,15 @@ export function createHarnessInstallations(
         const path = shell?.stdout.trim().split('\n').at(-1);
         if (path && isAbsolute(path) && basename(path) === binaryName) yield direct(path);
       }
-      if (kind === 'codex')
-        for (const apps of ['/Applications', join(home, 'Applications')])
+      for (const apps of ['/Applications', join(home, 'Applications')]) {
+        if (kind === 'dsh')
+          yield direct(join(apps, 'DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh'));
+        if (kind === 'codex')
           for (const app of ['Codex.app', 'ChatGPT.app'])
             yield direct(
               join(apps, app, 'Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex'),
             );
+      }
     }
   }
   // Discovery and the Codex detail request can overlap. Share each live CLI probe.
@@ -421,7 +455,7 @@ export function createHarnessInstallations(
       )
         continue;
       const version =
-        versionOnly && kind !== 'antigravity'
+        versionOnly && kind !== 'antigravity' && kind !== 'dsh'
           ? kind === 'codex'
             ? await versionForStatus(entry.command)
             : await probeHarnessVersion(entry)
@@ -442,6 +476,7 @@ export function createHarnessInstallations(
   >();
   async function install(kind: InstallKind) {
     if (!selectedHarnesses().includes(kind)) throw new Error('harness_unavailable');
+    if (!isInstallableHarnessKind(kind)) throw new Error('harness_install_unsupported');
     const current = await discover(kind);
     if (current) return current;
     if (kind === 'codex') {

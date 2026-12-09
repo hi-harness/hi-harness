@@ -169,8 +169,10 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue(type);
             }
             using var installClient = request.Method == HttpMethod.Post &&
-                path == "/hh-api/v1/harness-installations/antigravity/install"
-                ? runtime.CreateHttpClient(TimeSpan.FromMinutes(20))
+                path == "/hh-api/v1/harness-installations/dsh/install"
+                ? runtime.CreateHttpClient(TimeSpan.FromMinutes(50))
+                : request.Method == HttpMethod.Post && path == "/hh-api/v1/harness-installations/antigravity/install"
+                    ? runtime.CreateHttpClient(TimeSpan.FromMinutes(20))
                 : null;
             using var response = await (installClient ?? runtime.Http).SendAsync(request, lifetime.Token);
             if (isAccount) runtime.AcceptCookies(response);
