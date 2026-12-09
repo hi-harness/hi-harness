@@ -1,7 +1,28 @@
 import type { ContextPack, ToolDefinition } from './domain.js';
 import type { JsonValue } from './common.js';
 
-export const runtimeKinds = ['codex', 'pi', 'openclaw', 'opencode', 'claude-code'] as const;
+export const runtimeKinds = [
+  'codex',
+  'pi',
+  'openclaw',
+  'opencode',
+  'claude-code',
+  'antigravity',
+] as const;
+export const installableHarnessKinds = [
+  'codex',
+  'pi',
+  'openclaw',
+  'opencode',
+  'antigravity',
+] as const;
+export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
+export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>>;
+export function isInstallableHarnessKind(
+  value: string | undefined,
+): value is InstallableHarnessKind {
+  return installableHarnessKinds.some((kind) => kind === value);
+}
 /** Built-in kinds are listed for product settings. Registered drivers own their identifiers. */
 export type RuntimeKind = string;
 export function isRuntimeKind(value: string): boolean {

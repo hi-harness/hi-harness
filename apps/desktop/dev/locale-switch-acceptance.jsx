@@ -265,6 +265,9 @@ async function verify() {
         ? text().includes('用户自定义技能说明')
         : item('button,span', '当前 Runtime'),
   );
+  if (screen === 'tasks') {
+    assert(item('button', '小嗨负责'), 'The Chinese assistant filter label is missing');
+  }
   await changeLanguage('en');
   if (screen === 'tasks') {
     match(

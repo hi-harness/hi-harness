@@ -1,3 +1,4 @@
+import { eventVectorExpired } from '@hh/storage';
 import { prepareCached } from '../stmt-cache.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
@@ -444,35 +445,97 @@ export function createSqliteMemoryReader(
         .map(hitFromRow);
     },
 
-    async vectorCandidates(
-      scope: DataScope,
-      profile: string,
-      filter: BackendMemorySearchFilter,
-      limit: number,
-    ): Promise<readonly BackendMemoryVectorHit[]> {
+    async expiredEventVectors(now, limit) {
+      const results: {
+        scope: DataScope;
+        memoryId: string;
+        revision: number;
+        context: RequestContext;
+      }[] = [];
+      await visitAllDbs((db) => {
+        if (results.length >= limit) return;
+        const rows = prepareCached(
+          db,
+          `SELECT tenant,account,agent,id,revision,context,created_at,
+          json_extract(document,'$.source') AS source FROM memory_documents
+          WHERE status='active' AND vector_profile IS NOT NULL
+          AND json_extract(document,'$.source.kind') IN ('event','original')`,
+        ).iterate();
+        for (const row of rows) {
+          if (
+            !eventVectorExpired(
+              { source: parse<JsonValue>(row['source']) },
+              String(row['created_at']),
+              now,
+            )
+          )
+            continue;
+          results.push({
+            scope: {
+              tenantId: String(row['tenant']),
+              accountId: String(row['account']),
+              agentId: String(row['agent']),
+            },
+            memoryId: String(row['id']),
+            revision: Number(row['revision']),
+            context: parse<RequestContext>(row['context']),
+          });
+          if (results.length >= limit) return;
+        }
+      });
+      return results;
+    },
+
+    async vectorCandidates(scope, profile, filter, limit, visit, now = Date.now()) {
       const db = source.getDb(scope);
       if (!db) return [];
       const selection = filtersSql(filter);
-      const rows = prepareCached(
+      // Never hold a SQLite cursor across a yield. Bound the scan at its initial high-water
+      // mark so an active writer cannot extend a recall indefinitely.
+      const upper = visit
+        ? Number(
+            prepareCached(db, 'SELECT MAX(rowid) AS id FROM memory_vectors').get()?.['id'] ?? 0,
+          )
+        : 0;
+      const pageSize = 128;
+      const statement = prepareCached(
         db,
-        `SELECT v.memory_id,v.revision,v.segment_id,v.source_span,v.vector,c.value AS chunk,d.document
+        `SELECT v.rowid AS cursor,v.memory_id,v.revision,v.segment_id,v.source_span,v.vector,c.value AS chunk,d.document,d.created_at
         FROM memory_vectors v JOIN memory_documents d ON d.tenant=v.tenant AND d.account=v.account AND d.agent=v.agent AND d.id=v.memory_id
         JOIN memory_chunks c ON c.tenant=v.tenant AND c.account=v.account AND c.agent=v.agent AND c.memory_id=v.memory_id AND c.chunk_id=v.chunk_id
-        WHERE v.tenant=? AND v.account=? AND v.agent=? AND v.profile=? AND d.status='active' AND d.revision=v.revision AND c.revision=v.revision AND d.vector_profile=v.profile AND d.vector_state='ready'${selection.sql} ORDER BY v.memory_id,v.chunk_id,v.segment_id LIMIT ?`,
-      ).all(...scopeValues(scope), profile, ...selection.values, limit + 1);
-      if (rows.length > limit) {
-        throw new ApplicationError('unavailable', 'vector_capacity_exceeded');
-      }
-      return rows.map(
-        (row): BackendMemoryVectorHit => ({
-          ...hitFromRow(row),
-          segmentId: String(row['segment_id']),
-          vector: parse<readonly number[]>(row['vector']),
-          ...(row['source_span'] === null
-            ? {}
-            : { sourceSpan: parse<{ start: number; end: number }>(row['source_span']) }),
-        }),
+        WHERE v.tenant=? AND v.account=? AND v.agent=? AND v.profile=? AND d.status='active' AND d.revision=v.revision AND c.revision=v.revision AND d.vector_profile=v.profile AND d.vector_state='ready'${selection.sql}${visit ? ' AND v.rowid>? AND v.rowid<=? ORDER BY v.rowid LIMIT ?' : ' ORDER BY v.memory_id,v.chunk_id,v.segment_id'}`,
       );
+      const params = [...scopeValues(scope), profile, ...selection.values];
+      let cursor = 0;
+      let eligible = 0;
+      const results: BackendMemoryVectorHit[] = [];
+      for (;;) {
+        const rows = visit
+          ? statement.iterate(...params, cursor, upper, pageSize)
+          : statement.iterate(...params);
+        let count = 0;
+        for (const row of rows) {
+          cursor = Number(row['cursor']);
+          count++;
+          const hit = hitFromRow(row);
+          if (eventVectorExpired(hit.document, String(row['created_at']), now)) continue;
+          if (++eligible > limit)
+            throw new ApplicationError('unavailable', 'vector_capacity_exceeded');
+          const segment: BackendMemoryVectorHit = {
+            ...hit,
+            segmentId: String(row['segment_id']),
+            vector: parse<readonly number[]>(row['vector']),
+            ...(row['source_span'] === null
+              ? {}
+              : { sourceSpan: parse<{ start: number; end: number }>(row['source_span']) }),
+          };
+          if (visit) visit(segment);
+          else results.push(segment);
+        }
+        if (!visit || count < pageSize || cursor >= upper) break;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      return results;
     },
 
     async graphCandidates(
@@ -931,7 +994,7 @@ export function createSqliteMemoryReader(
           db,
           `SELECT tenant, account, agent, id, revision, graph_reason, context
              FROM memory_documents
-             WHERE status='active' AND ${col} IS NOT ?`,
+             WHERE status='active' AND ${col} IS NOT ?${kind === 'vector' ? " AND vector_reason IS NOT 'event_vector_expired'" : ''}`,
         ).all(profile);
         for (const row of rows) {
           results.push({

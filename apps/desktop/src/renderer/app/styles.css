@@ -403,7 +403,7 @@ button:disabled {
   :is(.switch, .checkbox):focus-visible :is(.switch__control, .checkbox__control),
   :is(.range-calendar__cell:focus-visible, .range-calendar__cell[data-focus-visible='true'])
     .range-calendar__cell-button
-) {
+):not(:where(.search-field__input, .search-field__clear-button)) {
   --tw-ring-offset-width: 0px;
   --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 1px var(--tw-ring-color, var(--focus));
 }

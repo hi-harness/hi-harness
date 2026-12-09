@@ -9,6 +9,7 @@ import {
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   isRuntimeKind,
+  isInstallableHarnessKind,
   ChannelError,
   ApplicationError,
   SidechatCommandSchema,
@@ -49,6 +50,18 @@ export async function routeRuntime(
     }
     if (
       parts.length === 4 &&
+      parts[3] === 'status' &&
+      request.method === 'GET' &&
+      isInstallableHarnessKind(kind)
+    ) {
+      send({
+        ...(await service.status(kind)),
+        canManage: await service.canManage(context, bearer),
+      });
+      return true;
+    }
+    if (
+      parts.length === 4 &&
       request.method === 'POST' &&
       parts[3] === 'connect' &&
       (kind === 'opencode' || kind === 'openclaw')
@@ -75,10 +88,7 @@ export async function routeRuntime(
         send({});
         return true;
       }
-      if (
-        parts[3] === 'install' &&
-        (kind === 'pi' || kind === 'codex' || kind === 'openclaw' || kind === 'opencode')
-      ) {
+      if (parts[3] === 'install' && isInstallableHarnessKind(kind)) {
         send(await service.install(kind));
         return true;
       }

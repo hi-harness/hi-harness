@@ -36,9 +36,11 @@ import {
 } from 'react';
 import {
   dataScopeKey,
+  isInstallableHarnessKind,
   runtimeKinds,
   type ChatProfile,
   type DataScope,
+  type InstallableHarnessKind,
   type RuntimeKind,
   type RuntimeModelSelection,
 } from '@hh/contracts';
@@ -58,6 +60,7 @@ export const harnessLabels = {
   'claude-code': 'Claude Code',
   openclaw: 'OpenClaw',
   opencode: 'OpenCode',
+  antigravity: 'Antigravity',
 };
 
 export const runtimeIcons = {
@@ -66,6 +69,7 @@ export const runtimeIcons = {
   'claude-code': './source-claude.svg',
   openclaw: './source-openclaw.svg',
   opencode: './source-opencode.png',
+  antigravity: './source-antigravity.svg',
 };
 
 const descriptions = {
@@ -73,8 +77,8 @@ const descriptions = {
   'claude-code': 'settings.harnessSettings.usesYourConfiguredClaudeCode',
   openclaw: 'settings.harnessSettings.startsADedicatedGatewayWith',
   opencode: 'settings.harnessSettings.startsADedicatedServiceWith',
+  antigravity: 'settings.harnessSettings.usesYourConfiguredAntigravity',
 } as const;
-type LocalHarness = 'openclaw' | 'opencode' | 'pi' | 'codex';
 export type CodexCliStatus = {
   accountManageable?: boolean;
   preferLocalAccount?: boolean;
@@ -142,7 +146,7 @@ type RuntimeSettingsCache = {
     settingsAvailable?: boolean;
     harnessSetupKinds?: string[];
   }>;
-  local: SettingsRead<Awaited<ReturnType<typeof client.harnessInstallations>>>;
+  local: SettingsRead<Awaited<ReturnType<typeof client.harnessInstallation>>>;
   codex: SettingsRead<CodexCliStatus>;
 };
 let settingsCache: RuntimeSettingsCache | undefined;
@@ -277,9 +281,9 @@ export function HarnessSettingsPanel({
   );
   const [revision, setRevision] = useState(0);
   const setup = useHarnessSetup();
-  const [feedback, setFeedback] = useState<Partial<Record<LocalHarness, Feedback>>>({});
+  const [feedback, setFeedback] = useState<Partial<Record<InstallableHarnessKind, Feedback>>>({});
   const [localHarnesses, setLocalHarnesses] = useState<
-    Awaited<ReturnType<typeof client.harnessInstallations>> | null | undefined
+    Awaited<ReturnType<typeof client.harnessInstallation>> | null | undefined
   >(cache.local.value ?? (cache.local.failed ? null : undefined));
   const [localError, setLocalError] = useState(cache.local.failed === true);
   const [selectedKind, setSelectedKind] = useState<RuntimeKind | null>(null);
@@ -582,15 +586,52 @@ export function HarnessSettingsPanel({
     setSelectedKind('codex');
   }
 
-  async function connect(kind: LocalHarness) {
+  async function recheckCli(kind: 'antigravity') {
+    const local = cache.local;
+    const profile = (cache.profiles[kind] ??= {});
+    const current = () =>
+      settingsCache === cache && cache.local === local && cache.profiles[kind] === profile;
+    setProfiles((previous) => ({ ...previous, [kind]: undefined }));
+    setProfileErrors((previous) => ({ ...previous, [kind]: false }));
+    try {
+      const [status, items] = await Promise.all([
+        client.harnessInstallation(kind),
+        refreshSettingsRead(profile, () => client.profiles(kind)),
+      ]);
+      if (!current()) return;
+      const next = { ...local.value, ...status };
+      if (!(kind in status)) delete next[kind];
+      local.value = next;
+      setLocalHarnesses(next);
+      setLocalError(false);
+      setProfiles((previous) => ({ ...previous, [kind]: items }));
+      onProfilesChanged?.();
+    } catch {
+      if (!current()) return;
+      setProfiles((previous) => ({ ...previous, [kind]: profile.value ?? null }));
+      setProfileErrors((previous) => ({ ...previous, [kind]: true }));
+    }
+  }
+
+  async function connect(kind: InstallableHarnessKind) {
     if (setup.active[kind]) return;
     const report = (state: 'success' | 'error', message: MessageKey) =>
       setFeedback((current) => ({ ...current, [kind]: { state, message } }));
     setFeedback((current) => ({ ...current, [kind]: undefined }));
     try {
       const result = await setupHarness(kind, !!localHarnesses?.[kind]);
-      const items = await client.profiles(kind);
+      const [items, status] = await Promise.all([
+        client.profiles(kind),
+        kind === 'antigravity'
+          ? client.harnessInstallation(kind).catch(() => undefined)
+          : undefined,
+      ]);
       cache.profiles[kind] = { value: items };
+      if (status) {
+        const next = { ...cache.local.value, ...status };
+        cache.local.value = next;
+        setLocalHarnesses(next);
+      }
       setProfiles((current) => ({ ...current, [kind]: items }));
       onProfilesChanged?.();
       if (
@@ -598,7 +639,12 @@ export function HarnessSettingsPanel({
         !items.some((item) => item.profileId === result.profileId && item.availability === 'ready')
       )
         throw new Error('harness_start_failed');
-      report('success', 'settings.harnessSettings.connectedYouCanNowSelect');
+      report(
+        'success',
+        kind === 'antigravity' && !items.some((item) => item.availability === 'ready')
+          ? 'settings.harnessSettings.cliInstalled'
+          : 'settings.harnessSettings.connectedYouCanNowSelect',
+      );
     } catch (failure) {
       const code = failure instanceof Error ? failure.message : String(failure);
       report(
@@ -670,8 +716,8 @@ export function HarnessSettingsPanel({
             pendingDefault && !pendingDefault.recovering && !pendingDefault.connectionFailure
               ? pendingDefault
               : undefined;
-          const local =
-            kind === 'openclaw' || kind === 'opencode' || kind === 'pi' || kind === 'codex';
+          const local = isInstallableHarnessKind(kind);
+          const isAntigravity = kind === 'antigravity';
           const activity = local ? feedback[kind] : undefined;
           const progress = setup.active[kind];
           const status =
@@ -1191,18 +1237,34 @@ export function HarnessSettingsPanel({
                           </Disclosure>
                         </div>
                       )}
-                      {local && !activity && !progress && !cliAvailabilityInHeader && (
-                        <p>
-                          {localHarnesses === undefined
-                            ? t('settings.harnessSettings.lookingForAvailableCliTools')
-                            : localHarnesses === null
-                              ? t('settings.harnessSettings.couldNotDetectCliTools')
-                              : localHarnesses[kind]
-                                ? t('settings.harnessSettings.foundAUsableCli')
-                                : t('settings.harnessSettings.installACompatibleCliThen')}
-                        </p>
+                      {local &&
+                        !isAntigravity &&
+                        !activity &&
+                        !progress &&
+                        !cliAvailabilityInHeader && (
+                          <p>
+                            {localHarnesses === undefined
+                              ? t('settings.harnessSettings.lookingForAvailableCliTools')
+                              : localHarnesses === null
+                                ? t('settings.harnessSettings.couldNotDetectCliTools')
+                                : localHarnesses[kind]
+                                  ? t('settings.harnessSettings.foundAUsableCli')
+                                  : t('settings.harnessSettings.installACompatibleCliThen')}
+                          </p>
+                        )}
+                      {isAntigravity && (ready || localHarnesses?.[kind]) && !progress && (
+                        <p>{t('settings.harnessSettings.antigravitySignIn')}</p>
                       )}
-                      {local && !ready && setupUnavailable && (
+                      {isAntigravity && !progress && (
+                        <Button
+                          variant="secondary"
+                          isDisabled={reconnecting || result === undefined}
+                          onPress={() => void recheckCli('antigravity')}
+                        >
+                          {t('settings.connections.checkAgain')}
+                        </Button>
+                      )}
+                      {local && !isAntigravity && !ready && setupUnavailable && (
                         <p>{t('settings.harnessSettings.setupUnavailable')}</p>
                       )}
                       {local && localError && localHarnesses && (
@@ -1239,7 +1301,10 @@ export function HarnessSettingsPanel({
                       )}
                     </div>
                     {!progress && (
-                      <footer className="channel-detail-footer">{connectAction}</footer>
+                      <footer className="channel-detail-footer">
+                        {connectAction ||
+                          (isAntigravity && configured.length === 1 && ready && selectAction)}
+                      </footer>
                     )}
                   </Drawer>
                 )}

@@ -39,6 +39,7 @@ export interface RuntimeProfileConfiguration
         ): Harness;
       }
     | (BuiltDriver<'pi'> & { historyDirectory?: string })
+    | BuiltDriver<'antigravity'>
     | (BuiltDriver<'codex'> & {
         /** Trusted host override for the history reader only. */
         historyHome?: string;

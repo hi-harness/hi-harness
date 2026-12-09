@@ -29,6 +29,7 @@ import {
   type ReactNode,
 } from 'react';
 import {
+  isInstallableHarnessKind,
   runtimeKinds,
   type AccountSessionView,
   type ChatProfile,
@@ -422,7 +423,8 @@ function AgentSelection({
     return (
       pendingKinds.includes(kind) ||
       (kind === 'codex' && codexPending) ||
-      ((kind === 'pi' || kind === 'openclaw' || kind === 'opencode') &&
+      (kind !== 'codex' &&
+        isInstallableHarnessKind(kind) &&
         installed[kind] === undefined &&
         detectionPending)
     );
@@ -431,7 +433,7 @@ function AgentSelection({
   const ready = profiles.filter(
     (item) =>
       !checkingKind(item.kind) &&
-      installed[item.kind] !== false &&
+      (item.kind === 'antigravity' || installed[item.kind] !== false) &&
       (item.availability === 'ready' || (item.kind === 'codex' && codex?.state === 'ready')) &&
       (item.kind !== 'codex' ||
         !bridge ||
@@ -497,7 +499,14 @@ function AgentSelection({
           if (current()) setInstalled(detected);
         } catch {
           if (!current()) return;
-          setUnverified((previous) => [...previous, 'pi', 'codex', 'openclaw', 'opencode']);
+          setUnverified((previous) => [
+            ...previous,
+            'pi',
+            'codex',
+            'openclaw',
+            'opencode',
+            'antigravity',
+          ]);
         } finally {
           if (current()) setDetectionPending(false);
         }
@@ -554,11 +563,7 @@ function AgentSelection({
   }, [refreshCodex]);
 
   async function connect(kind: RuntimeKind) {
-    if (
-      actionPending.current ||
-      (kind !== 'pi' && kind !== 'codex' && kind !== 'openclaw' && kind !== 'opencode')
-    )
-      return;
+    if (actionPending.current || !isInstallableHarnessKind(kind)) return;
     actionPending.current = true;
     setError('');
     try {
@@ -677,7 +682,7 @@ function AgentSelection({
                 : ready.filter((item) => item.kind === kind);
             const progress = setup.active[kind];
             const managed = kind === 'openclaw' || kind === 'opencode';
-            const supportsSetup = managed || kind === 'pi' || kind === 'codex';
+            const supportsSetup = isInstallableHarnessKind(kind);
             const installedCli = installed[kind];
             const checking = checkingKind(kind);
             const statusUnverified =

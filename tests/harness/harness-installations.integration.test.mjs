@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import {
   createHarnessInstallations,
   probeHarness,
@@ -199,3 +200,19 @@ test(
     assert.equal((await createHarnessInstallations(dir, dir).discover('codex')).command, good);
   },
 );
+
+test('Antigravity discovery requires an ACP peer handshake', async (t) => {
+  const dir = await temporary(t);
+  const impostor = join(dir, cliName('agy'));
+  await writeFile(impostor, await cliFixture("console.log('1.5.26')"), { mode: 0o700 });
+  assert.equal(await probeHarness('antigravity', { command: impostor, args: [] }), undefined);
+
+  const mockAcp = join(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../packages/harness-driver-antigravity/tests/fixtures/mock-acp.mjs',
+  );
+  assert.equal(
+    await probeHarness('antigravity', { command: process.execPath, args: [mockAcp, 'acp'] }),
+    '1.5.27',
+  );
+});

@@ -855,6 +855,11 @@ export const zhCN = {
     'Codex 已安装，等待开发 Runtime 加载新版。如果没有自动切换，请重启开发 Runtime。',
   'settings.codex.lastKnownVersion': '上次检测到的版本：',
   'settings.harnessSettings.usesYourConfiguredClaudeCode': '使用已配置的 Claude Code。',
+  'settings.harnessSettings.usesYourConfiguredAntigravity':
+    '使用本机已安装的 Antigravity CLI（agy）及其账号模型。',
+  'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
+  'settings.harnessSettings.antigravitySignIn':
+    '首次对话前，请在服务主机终端运行 agy acp --login 登录 Antigravity 账号，再点击「重新检查」。',
   'settings.harnessSettings.startsADedicatedGatewayWith':
     '使用已安装的 OpenClaw CLI 启动独立的 Gateway。',
   'settings.harnessSettings.startsADedicatedServiceWith':
@@ -2083,7 +2088,7 @@ export const zhCN = {
   'desktop.items.standalone': '独立任务',
   'desktop.task.linkedGoal': '关联目标',
   'desktop.items.select': '选择任务：',
-  'desktop.task.assistant': 'hi harness 负责',
+  'desktop.task.assistant': '小嗨负责',
   'desktop.task.mine': '我负责',
   'desktop.items.askForHelp': '请{name}协助',
   'desktop.items.quickFilters': '快速筛选任务',
@@ -3862,6 +3867,11 @@ export const en = {
     'Codex is installed. If the development Runtime does not reload automatically, restart it to use the new version.',
   'settings.codex.lastKnownVersion': 'Last detected version:',
   'settings.harnessSettings.usesYourConfiguredClaudeCode': 'Uses your configured Claude Code.',
+  'settings.harnessSettings.usesYourConfiguredAntigravity':
+    'Uses your installed Antigravity CLI (agy) and account models.',
+  'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
+  'settings.harnessSettings.antigravitySignIn':
+    'Before the first conversation, run agy acp --login as the Runtime Service host user to sign in, then click Check again.',
   'settings.harnessSettings.startsADedicatedGatewayWith': 'Uses your installed OpenClaw CLI.',
   'settings.harnessSettings.startsADedicatedServiceWith': 'Uses your installed OpenCode CLI.',
   'settings.harnessSettings.checkingForCodexUpdates': 'Checking for Codex updates…',

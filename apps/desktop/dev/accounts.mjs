@@ -1,13 +1,62 @@
 import { petAssetsMaxBytes, petZipMaxBytes } from '@hh/contracts';
+import { isVisibleDirectoryName } from '@hh/fs';
 import { windowsAttachment } from './windows-attachments.mjs';
 import { createHash } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { Readable } from 'node:stream';
 
 const cookieName = 'hh_desktop_session';
 const loginCookieName = 'hh_desktop_login';
 const revision = (identity) => createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 const error = (code, status = 400) => Object.assign(new Error(code), { status });
 
+// Node fetch caps header wait at 5 minutes; CLI download, extraction, and probing can take longer.
+async function postCliInstall(url, options) {
+  const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
+  const incoming = await new Promise((resolve, reject) => {
+    const outgoing = request(url, options, resolve);
+    outgoing.on('error', reject);
+    outgoing.end(options.body);
+  });
+  return new Response(Readable.toWeb(incoming), { status: incoming.statusCode });
+}
+
 /** Shared route and account checks for browser development and the Windows private pipe. */
+// Synced skill directories may use any visible directory name, not only lowercase kebab-case.
+function validEncodedSkillName(segment) {
+  if (!/^(?:[A-Za-z0-9._~!*'()-]|%[0-9A-Fa-f]{2})+$/.test(segment)) return false;
+  try {
+    return isVisibleDirectoryName(decodeURIComponent(segment));
+  } catch {
+    return false;
+  }
+}
+
+function isSkillRoute(method, target) {
+  if (target.length > 1024) return false;
+  if (target === '/v1/chat/skills') return method === 'GET' || method === 'POST';
+  if (!target.startsWith('/v1/chat/skills/')) return false;
+  const remainder = target.slice('/v1/chat/skills/'.length);
+  const queryIndex = remainder.indexOf('?');
+  const subpath = queryIndex === -1 ? remainder : remainder.slice(0, queryIndex);
+  const query = queryIndex === -1 ? undefined : remainder.slice(queryIndex + 1);
+  if (method === 'GET') {
+    if (query !== undefined && !/^source=[a-z0-9][a-z0-9-]{0,63}$/.test(query)) return false;
+    return validEncodedSkillName(subpath);
+  }
+  if (method !== 'POST' || query !== undefined) return false;
+  if (subpath.endsWith('-sync')) {
+    return /^[a-z0-9][a-z0-9-]{0,63}$/.test(subpath.slice(0, -'-sync'.length));
+  }
+  const segments = subpath.split('/');
+  return (
+    segments.length === 2 &&
+    (segments[1] === 'enabled' || segments[1] === 'delete') &&
+    validEncodedSkillName(segments[0])
+  );
+}
+
 export function desktopAccounts(
   connection,
   connectionFile,
@@ -63,7 +112,10 @@ export function desktopAccounts(
     }
   }
   async function upstream(identity, path, method = 'GET', body, signal) {
-    const response = await fetch(new URL(path, connection.url), {
+    const longInstall =
+      method === 'POST' && path === '/v1/harness-installations/antigravity/install';
+    const send = longInstall ? postCliInstall : fetch;
+    const response = await send(new URL(path, connection.url), {
       method,
       headers: {
         'content-type': 'application/json',
@@ -348,14 +400,7 @@ export function desktopAccounts(
               )) ||
             (request.method === 'POST' &&
               /^\/v1\/events\/[a-f0-9]{64}\/(?:retry|deliver)$/.test(target));
-          const skillsRoute =
-            request.method === 'GET'
-              ? /^\/v1\/chat\/skills(?:\/[a-z0-9][a-z0-9-]{0,63}(?:\?source=(?:builtin|workspace))?)?$/.test(
-                  target,
-                )
-              : /^\/v1\/chat\/skills(?:\/[a-z0-9][a-z0-9-]{0,63}\/(?:enabled|delete))?$/.test(
-                  target,
-                );
+          const skillsRoute = isSkillRoute(request.method, target);
           const goalDraftRoute =
             request.method === 'GET'
               ? /^\/v1\/goals\/[a-zA-Z0-9_-]+\/edit-draft$/.test(target)
@@ -382,12 +427,16 @@ export function desktopAccounts(
                 '/v1/harness-installations/codex',
                 '/v1/harness-installations/codex?view=selected',
               ].includes(target)) ||
+            (request.method === 'GET' &&
+              /^\/v1\/harness-installations\/(?:pi|codex|openclaw|opencode|antigravity)\/status$/.test(
+                target,
+              )) ||
             (request.method === 'POST' &&
-              /^\/v1\/harness-installations\/(?:pi|codex|openclaw|opencode)\/(?:install|connect)$/.test(
+              /^\/v1\/harness-installations\/(?:(?:pi|codex|openclaw|opencode|antigravity)\/install|(?:openclaw|opencode)\/connect)$/.test(
                 target,
               )) ||
             (request.method === 'GET' &&
-              /^\/v1\/runtime-profiles(?:\?(?:kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=(?:selection|main(?:&profileId=[a-zA-Z0-9_-]{1,100})?))?|view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)|\/[a-zA-Z0-9_-]+\/(?:models|sidechat-permission))?$/.test(
+              /^\/v1\/runtime-profiles(?:\?(?:kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity)(?:&view=(?:selection|main(?:&profileId=[a-zA-Z0-9_-]{1,100})?))?|view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)|\/[a-zA-Z0-9_-]+\/(?:models|sidechat-permission))?$/.test(
                 target,
               )) ||
             (request.method === 'POST' &&

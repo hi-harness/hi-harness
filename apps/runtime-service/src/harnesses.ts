@@ -73,11 +73,14 @@ function configureRuntimeProfile(
   )
     throw new Error(configured.kind + '_agent_binding_required');
   async function entry(
-    kind: 'pi' | 'codex',
+    kind: 'pi' | 'codex' | 'antigravity',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
   ) {
+    const commandAlias = kind === 'antigravity' ? 'agy' : kind;
     const installations =
-      native.command && native.command !== kind ? undefined : options.harnessInstallations;
+      native.command && native.command !== kind && native.command !== commandAlias
+        ? undefined
+        : options.harnessInstallations;
     const [env, selected] = await Promise.all([
       localHarnessEnvironment(native.env),
       installations?.discover(kind),
@@ -101,12 +104,15 @@ function configureRuntimeProfile(
   return {
     ...base,
     managedEntry:
-      configured.kind === 'codex' &&
+      (configured.kind === 'codex' || configured.kind === 'antigravity') &&
       !!options.harnessInstallations &&
-      (!configured.options.command || configured.options.command === 'codex'),
+      (!configured.options.command ||
+        configured.options.command === configured.kind ||
+        (configured.kind === 'antigravity' && configured.options.command === 'agy')),
     modelProtocols: protocols,
     desktopDefaultConnection: requireConnection === true,
-    boundToolOrigin: configured.kind === 'codex' || configured.kind === 'pi',
+    boundToolOrigin:
+      configured.kind === 'codex' || configured.kind === 'pi' || configured.kind === 'antigravity',
     ...(configured.kind === 'codex'
       ? { nativeSessionScope: 'thread' as const }
       : configured.kind === 'pi'
@@ -130,6 +136,7 @@ function configureRuntimeProfile(
         }
       : {}),
     ...(configured.kind === 'pi' ? { defaultPermission: 'ask' as const } : {}),
+    ...(configured.kind === 'antigravity' ? { defaultPermission: 'auto' as const } : {}),
     ...(configured.kind === 'codex' &&
     (configured.options.approvalPolicy === undefined ||
       configured.options.approvalPolicy === 'on-request')
@@ -168,7 +175,8 @@ function configureRuntimeProfile(
       const trusted = structuredClone(context);
       let connectionProfile = profile;
       if (model) {
-        if (configured.kind === 'registered') throw new Error('runtime_custom_model_unsupported');
+        if (configured.kind === 'registered' || configured.kind === 'antigravity')
+          throw new Error('runtime_custom_model_unsupported');
         connectionProfile = {
           ...profile,
           driver: {
@@ -312,6 +320,14 @@ function configureRuntimeProfile(
           harness = createHarness('pi', {
             ...config.options,
             ...(await entry('pi', config.options)),
+            ...(options.shellEnvironment
+              ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
+              : {}),
+          });
+        else if (config.kind === 'antigravity')
+          harness = createHarness('antigravity', {
+            ...config.options,
+            ...(await entry('antigravity', config.options)),
             ...(options.shellEnvironment
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
               : {}),

@@ -86,6 +86,7 @@ test('zero-profile Runtime separates installation privileges from account-scoped
     codex: true,
     opencode: false,
     openclaw: false,
+    antigravity: false,
     canManage: false,
   });
   assert.equal((await request(member.token, '/codex')).status, 403);
@@ -223,4 +224,65 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
     });
   }
   assert.deepEqual(calls, ['pi']);
+});
+
+test('single-harness status endpoint checks antigravity readiness and desktop proxy routes allow it', async (t) => {
+  const admin = localAccount('operator', true);
+  let antigravityInstalled = false;
+  const installations = {
+    discover: async (kind) => {
+      if (kind === 'codex') return { command: '/test/codex', args: [], version: '1.0.0' };
+      if (kind === 'antigravity' && antigravityInstalled)
+        return { command: '/test/agy', args: [], version: '1.5.26' };
+      return undefined;
+    },
+    install: async (kind) => {
+      if (kind === 'antigravity') antigravityInstalled = true;
+      return { version: '1.5.26' };
+    },
+    codexStatus: async () => ({ runningPath: '/test/codex', localAccountKey: 'test-account-key' }),
+    selectCodex: async () => {},
+    updateCodex: async () => {},
+  };
+  const { request, url } = await start(t, [admin], { harnessInstallations: installations });
+  assert.deepEqual(await request(admin.token, '/antigravity/status'), {
+    status: 200,
+    body: { antigravity: false, canManage: true },
+  });
+  assert.equal((await request(admin.token, '/unknown-kind/status')).status, 400);
+  assert.equal((await request(admin.token, '/antigravity/install', {})).status, 200);
+  assert.deepEqual(await request(admin.token, '/antigravity/status'), {
+    status: 200,
+    body: { antigravity: true, canManage: true },
+  });
+
+  const proxyIdentity = JSON.stringify({
+    token: admin.token,
+    agentId: 'default',
+    local: true,
+  });
+  const proxy = desktopAccounts({ url, token: admin.token }, 'workspace', {
+    requiresLogin: false,
+    ownsManagementTarget: true,
+  });
+  const server = createServer((req, res) =>
+    proxy.handler(
+      () => origin,
+      () => {},
+      true,
+    )(req, res, () => res.end()),
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  t.after(() => new Promise((done) => server.close(done)));
+  const proxied = await fetch(origin + '/hh-api/v1/harness-installations/antigravity/status', {
+    headers: {
+      origin,
+      cookie: 'hh_desktop_session=' + Buffer.from(proxyIdentity).toString('base64url'),
+      'x-hh-identity': createHash('sha256').update(proxyIdentity).digest('hex'),
+    },
+  });
+  assert.equal(proxied.status, 200);
+  assert.deepEqual(await proxied.json(), { antigravity: true, canManage: true });
 });

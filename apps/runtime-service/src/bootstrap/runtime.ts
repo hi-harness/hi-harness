@@ -83,6 +83,15 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('antigravity'),
+        scope: scope.optional(),
+        cwd: filePath,
+        model: z.string().optional(),
+        command: z.string().optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('codex'),
         requireConnection: z.boolean().optional(),
         scope: scope.optional(),
@@ -204,7 +213,7 @@ export async function assembleRuntime(
       const selected = selectedHarnesses();
       if (raw.profiles.length === 0 && integration?.harnessInstallations)
         raw.profiles = selected
-          .filter((kind) => kind === 'pi' || kind === 'codex')
+          .filter((kind) => kind === 'pi' || kind === 'codex' || kind === 'antigravity')
           .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
       const configuredProfiles = raw.profiles as unknown[];
       raw.profiles = configuredProfiles.filter(
@@ -234,6 +243,9 @@ export async function assembleRuntime(
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'pi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
+      } else if (profile.kind === 'antigravity') {
+        profile.cwd = resolveConfigPath(profile.cwd, base);
+        if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'opencode') {
         profile.directory = resolveConfigPath(profile.directory, base);
         if (profile.passwordFile)
@@ -336,6 +348,19 @@ export async function assembleRuntime(
           kind: 'pi',
           options: { cwd: profile.cwd, customModels },
           historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
+        },
+      });
+    else if (profile.kind === 'antigravity')
+      profiles.push({
+        ...common,
+        driver: {
+          kind: 'antigravity',
+          options: {
+            cwd: profile.cwd,
+            ...(profile.model ? { model: profile.model } : {}),
+            ...(profile.command ? { command: profile.command } : {}),
+            ...(profile.commandArgs ? { commandArgs: profile.commandArgs } : {}),
+          },
         },
       });
     else if (profile.kind === 'opencode') {
@@ -815,7 +840,9 @@ export async function assembleRuntime(
         }
         const cwd =
           runtime.cwd ??
-          (profile?.driver.kind === 'codex' || profile?.driver.kind === 'pi'
+          (profile?.driver.kind === 'codex' ||
+          profile?.driver.kind === 'pi' ||
+          profile?.driver.kind === 'antigravity'
             ? profile.driver.options.cwd
             : profile?.driver.kind === 'opencode'
               ? profile.driver.options.directory

@@ -728,6 +728,7 @@ async function startWithProvider(
   let enterpriseContextRefresh: ReturnType<typeof startLoop> | undefined;
   let diagnosticReports: Awaited<ReturnType<typeof createDesktopDiagnosticReports>> | undefined;
   let recentCleanup: ReturnType<typeof startLoop> | undefined;
+  let vectorCleanup: ReturnType<typeof startLoop> | undefined;
   const modelSettings = createRuntimeModelSettings({
     storage,
     modelUsage,
@@ -2461,6 +2462,20 @@ async function startWithProvider(
       ...(config.decision?.enabled ? { decisionProvider: config.decision.provider } : {}),
     });
     // Expired messages stay excluded from reads even if physical cleanup runs later.
+    if (store) {
+      // Drain backlogs in bounded batches. Avoid scanning every open database on idle ticks.
+      let nextSweep = 0;
+      vectorCleanup = startLoop(
+        async () => {
+          if (Date.now() < nextSweep) return;
+          const removed = await memoryStorage.memory.pruneEventVectors(500);
+          nextSweep = Date.now() + (removed === 500 ? 0 : 60 * 60_000);
+        },
+        60_000,
+        'after-completion',
+        'event_vector_cleanup',
+      );
+    }
     recentCleanup = startLoop(
       async () => {
         await memoryStorage.recentMemory.prune(Date.now(), 1_000);
@@ -2539,16 +2554,25 @@ async function startWithProvider(
               : await installs.updateCodex(value);
           if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
         },
-        async status() {
+        async status(requestedKind) {
+          const kinds = requestedKind
+            ? harnessKinds.filter((kind) => kind === requestedKind)
+            : harnessKinds;
           const rows = await Promise.all(
-            harnessKinds.map(async (kind) => [kind, Boolean(await installs.discover(kind, true))]),
+            kinds.map(async (kind) => {
+              const found = await installs.discover(kind, true);
+              if (requestedKind && !found) {
+                await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
+              }
+              return [kind, Boolean(found)] as const;
+            }),
           );
           return Object.fromEntries(rows);
         },
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
           const { version, command } = await installs.install(kind);
-          if (kind === 'codex' && before?.command !== command)
+          if (kind === 'antigravity' || (kind === 'codex' && before?.command !== command))
             await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
           return { version };
         },
@@ -2879,6 +2903,7 @@ async function startWithProvider(
             ['runtime', () => nativeRuntime?.close()],
             ['models', () => modelSettings.close()],
             ['enterprise_context_refresh', () => enterpriseContextRefresh?.stop()],
+            ['event_vector_cleanup', () => vectorCleanup?.stop()],
             ['recent_memory_cleanup', () => recentCleanup?.stop()],
             ['memory', () => memoryStore?.close()],
             ['plugins', () => plugins.close()],
@@ -2925,6 +2950,7 @@ async function startWithProvider(
       () => nativeRuntime?.close(),
       () => modelSettings.close(),
       () => enterpriseContextRefresh?.stop(),
+      () => vectorCleanup?.stop(),
       () => recentCleanup?.stop(),
       () => memoryStore?.close(),
       () => plugins.close(),
