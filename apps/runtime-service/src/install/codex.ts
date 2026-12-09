@@ -15,6 +15,8 @@ import {
   withPrivateTempDirectory,
   localFileSize,
   readLocalConfigText,
+  removeInterruptedPrivateInstalls,
+  resolveContainedLocalPath,
   writePrivateTextFile,
 } from '@hh/fs';
 import { z } from 'zod';
@@ -49,6 +51,9 @@ const installRoot = (directory: string) =>
   join(directory, 'codex-cli', targetScoped ? packageTarget : '');
 const codexDirectory = (directory: string, version: string) =>
   join(installRoot(directory), version);
+const archiveName = 'codex.tar.gz';
+// Older downloads have no recorded owner. Allow ample time for transfer and extraction.
+const legacyDownloadIdleMs = 60 * 60 * 1000;
 const releaseCache = (directory: string) =>
   join(
     directory,
@@ -617,7 +622,7 @@ async function installRelease(
     const url = archiveURL ?? releaseUrl(release.source, release.version);
     const totalBytes = await downloadSize(release, url);
     await installPrivateDirectory(target, async (stage, scratch) => {
-      const archive = verifiedArchive ?? join(scratch, 'codex.tar.gz');
+      const archive = verifiedArchive ?? join(scratch, archiveName);
       if (!verifiedArchive) await transferArchive(url, archive, totalBytes, onProgress);
       if ((await localFileSize(archive)) !== totalBytes)
         throw new CodexReleaseInstallError('desktop_codex_update_integrity');
@@ -659,6 +664,19 @@ export async function distributionPolicy(resources: string) {
     maxBytes: 4096,
   });
   return text === undefined ? undefined : distributionSchema.parse(JSON.parse(text));
+}
+
+export async function cleanupInterruptedCodexInstalls(directory: string) {
+  const roots = new Set([installRoot(directory), join(directory, 'codex-cli')]);
+  await Promise.all(
+    [...roots].map(async (root) => {
+      const path = await resolveContainedLocalPath(directory, root);
+      await removeInterruptedPrivateInstalls(path, {
+        archive: archiveName,
+        idleMs: legacyDownloadIdleMs,
+      });
+    }),
+  );
 }
 
 export async function provisionBundledCodex(directory: string, resources: string) {
@@ -704,7 +722,7 @@ export async function distributionCodex(
           Boolean(distribution.shaURL),
         ));
       command = await withPrivateTempDirectory(async (scratch) => {
-        const archive = join(scratch, 'codex.tar.gz');
+        const archive = join(scratch, archiveName);
         const total = await downloadSize(
           { source: 'openai', version: distribution.version ?? '0.0.0', sha256: sha256 ?? '' },
           url,

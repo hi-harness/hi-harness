@@ -89,6 +89,7 @@ export {
   hashLocalFile,
   createPrivateTempDirectory,
   installPrivateDirectory,
+  removeInterruptedPrivateInstalls,
   isPrivateTempDirectoryError,
   openPrivateAppendFile,
   PrivateTempDirectoryError,

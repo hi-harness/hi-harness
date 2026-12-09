@@ -1,11 +1,62 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { cp, lstat, mkdir, mkdtemp, open, rm } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, open, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { renameAfterUnlock } from './rename.js';
+
+const downloadPrefix = '.download-';
+const downloadName = /^\.download-(?:([1-9]\d*)-)?[a-zA-Z0-9]{6}$/;
+
+function missingPath(error: NodeJS.ErrnoException): undefined {
+  if (error.code !== 'ENOENT') throw error;
+}
+
+function installOwnerExited(pid: number): boolean {
+  if (!Number.isSafeInteger(pid) || pid > 0x7fffffff) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'ESRCH';
+  }
+}
+
+/** Discard abandoned staging directories in an application-owned install root. */
+export async function removeInterruptedPrivateInstalls(
+  directory: string,
+  legacyDownload?: { archive: string; idleMs: number },
+): Promise<void> {
+  if (!isAbsolute(directory)) throw new Error('Installation root must be absolute');
+  if (!(await lstat(directory).catch(missingPath))?.isDirectory()) return;
+  const entries = (await readdir(directory, { withFileTypes: true }).catch(missingPath)) ?? [];
+  const now = Date.now();
+  for (const entry of entries) {
+    const match = entry.isDirectory() && downloadName.exec(entry.name);
+    if (!match) continue;
+    const scratch = join(directory, entry.name);
+    if (match[1]) {
+      if (!installOwnerExited(Number(match[1]))) continue;
+    } else {
+      if (!legacyDownload) continue;
+      const [folder, archive] = await Promise.all([
+        lstat(scratch).catch(missingPath),
+        lstat(join(scratch, legacyDownload.archive)).catch(missingPath),
+      ]);
+      if (
+        !folder?.isDirectory() ||
+        !archive?.isFile() ||
+        now - Math.max(folder.mtimeMs, archive.mtimeMs) < legacyDownload.idleMs
+      )
+        continue;
+    }
+    // A crash during publication can leave the only copy of the previous installation here.
+    if (await lstat(join(scratch, 'previous')).catch(missingPath)) continue;
+    await rm(scratch, { recursive: true, force: true });
+  }
+}
 
 export class PrivateTempDirectoryError extends Error {
   readonly code = 'temp_dir_unavailable';
@@ -91,7 +142,7 @@ export async function installPrivateDirectory(
   if (!isAbsolute(target)) throw new Error('Installation target must be absolute');
   const directory = dirname(target);
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const scratch = await mkdtemp(join(directory, '.download-'));
+  const scratch = await mkdtemp(join(directory, downloadPrefix + process.pid + '-'));
   let cleanup = true;
   try {
     const payload = join(scratch, 'payload');

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -8,7 +8,10 @@ import {
   probeHarness,
   probeHarnessVersion,
 } from '../../apps/runtime-service/dist/install/harness-tools.js';
-import { provisionBundledCodex } from '../../apps/runtime-service/dist/install/codex.js';
+import {
+  cleanupInterruptedCodexInstalls,
+  provisionBundledCodex,
+} from '../../apps/runtime-service/dist/install/codex.js';
 import { piCli } from '../fixtures/pi-cli.mjs';
 import { cliFixture, cliName } from '../support/cli-fixture.mjs';
 import { codexTarget, writeCodexBinaries } from '../support/codex-package.mjs';
@@ -113,6 +116,44 @@ test('a failed bundled installation preserves the old CLI and a later corrected 
     await readFile(join(target, 'codex-package.json'), 'utf8'),
     await readFile(join(source, 'codex-package.json'), 'utf8'),
   );
+});
+
+test('Codex startup cleanup removes idle legacy downloads in the managed install roots', async (t) => {
+  const dir = await temporary(t);
+  const base = join(dir, 'codex-cli');
+  const current = join(base, process.platform === 'darwin' ? codexTarget : '');
+  const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+  const recent = new Date();
+  async function legacyScratch(root, name, modified) {
+    const scratch = join(root, name);
+    await mkdir(join(scratch, 'payload'), { recursive: true });
+    await writeFile(join(scratch, 'codex.tar.gz'), 'partial');
+    await utimes(scratch, old, old);
+    await utimes(join(scratch, 'codex.tar.gz'), modified, modified);
+    return scratch;
+  }
+  const abandoned = await legacyScratch(current, '.download-Ab12cD', old);
+  const legacy = await legacyScratch(base, '.download-Ef34gH', old);
+  const live = await legacyScratch(current, '.download-Ij56kL', recent);
+  const unrelated = await legacyScratch(current, '.download-not-an-install', old);
+  const outside = await legacyScratch(dir, 'other-data', old);
+  await symlink(outside, join(current, '.download-Mn78oP'), 'junction');
+  const installed = await writeCodexBinaries(join(current, '0.2.0', 'bin'), '0.2.0');
+
+  await cleanupInterruptedCodexInstalls(dir);
+  await cleanupInterruptedCodexInstalls(dir);
+
+  for (const path of [abandoned, legacy]) await assert.rejects(stat(path), { code: 'ENOENT' });
+  for (const path of [live, unrelated, outside])
+    assert.equal(await readFile(join(path, 'codex.tar.gz'), 'utf8'), 'partial');
+  assert.ok((await stat(installed)).isFile());
+
+  const linkedConfig = join(dir, 'linked-config');
+  await mkdir(linkedConfig);
+  await symlink(base, join(linkedConfig, 'codex-cli'), 'junction');
+  const throughLink = await legacyScratch(current, '.download-Qr90sT', old);
+  await assert.rejects(cleanupInterruptedCodexInstalls(linkedConfig), /storage_path_outside/);
+  assert.equal(await readFile(join(throughLink, 'codex.tar.gz'), 'utf8'), 'partial');
 });
 
 test('Codex reuses a verified CLI across managers and discovers a replacement when it disappears', async (t) => {
