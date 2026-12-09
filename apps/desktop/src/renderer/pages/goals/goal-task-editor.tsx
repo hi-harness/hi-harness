@@ -36,9 +36,9 @@ function taskTimeParts(iso: string | null): { date: string; time: string } {
 }
 function failure(error: unknown) {
   const code = error instanceof Error ? error.message : '';
-  if (code === 'conflict') return t('desktop.task.changed');
-  if (code === 'invalid_dependency') return t('desktop.task.dependencyCycle');
-  return t('desktop.task.updateUnconfirmed');
+  if (code === 'conflict') return 'desktop.task.changed';
+  if (code === 'invalid_dependency') return 'desktop.task.dependencyCycle';
+  return 'desktop.task.updateUnconfirmed';
 }
 export function TaskEditor({
   task,
@@ -62,7 +62,7 @@ export function TaskEditor({
   const [checkAt, setCheckAt] = useState(taskTimeParts(task?.checkAt ?? null));
   const [dueAt, setDueAt] = useState(taskTimeParts(task?.dueAt ?? null));
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ key: ReturnType<typeof failure> }>();
   const [deleting, setDeleting] = useState(false);
   async function submit(remove = false) {
     if (busy || error || !worker) return;
@@ -119,7 +119,7 @@ export function TaskEditor({
               });
       onSaved(result);
     } catch (cause) {
-      setError(failure(cause));
+      setError({ key: failure(cause) });
     } finally {
       setBusy(false);
     }
@@ -272,7 +272,11 @@ export function TaskEditor({
             </Checkbox>
           ))}
       </fieldset>
-      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      {error && (
+        <FeedbackToast event={error} tone="danger">
+          {t(error.key)}
+        </FeedbackToast>
+      )}
       {deleting && <p className="goal-rule-error">{t('desktop.task.deletionEffect')}</p>}
       <div className="goal-rule-actions">
         {task && (
@@ -316,7 +320,7 @@ export function TaskConditions({
 }) {
   const [edit, setEdit] = useState<{ number: number; text: string; task: Task }>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ key: ReturnType<typeof failure> }>();
   const [confirmDelete, setConfirmDelete] = useState(false);
   async function submit(remove = false) {
     if (!edit || busy || error) return;
@@ -330,7 +334,7 @@ export function TaskConditions({
       onSaved(await actions.update(edit.task, { doneWhen }));
       setEdit(undefined);
     } catch (cause) {
-      setError(failure(cause));
+      setError({ key: failure(cause) });
     } finally {
       setBusy(false);
     }
@@ -347,7 +351,7 @@ export function TaskConditions({
                 disabled={!!edit}
                 onClick={() => {
                   setEdit({ number: i + 1, text, task });
-                  setError('');
+                  setError(undefined);
                   setConfirmDelete(false);
                 }}
               >
@@ -366,7 +370,7 @@ export function TaskConditions({
           className="account-link"
           onClick={() => {
             setEdit({ number: 0, text: '', task });
-            setError('');
+            setError(undefined);
             setConfirmDelete(false);
           }}
         >
@@ -393,7 +397,11 @@ export function TaskConditions({
               onChange={(e) => setEdit({ ...edit, text: e.target.value })}
             />
           </label>
-          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+          {error && (
+            <FeedbackToast event={error} tone="danger">
+              {t(error.key)}
+            </FeedbackToast>
+          )}
           <div className="goal-rule-actions">
             {!!edit.number && (
               <button

@@ -70,6 +70,17 @@ const initialRange = () => {
   const endDate = dateText(new Date());
   return { startDate: moveDate(endDate, -6), endDate };
 };
+type UsageUnit = 'token' | 'model' | 'chat' | 'taskGroup';
+const usageLabels = {
+  token: ['settings.modelUsage.oneToken', 'settings.modelUsage.tokenCount'],
+  model: ['settings.modelUsage.oneModel', 'settings.modelUsage.modelCount'],
+  chat: ['settings.modelUsage.oneChat', 'settings.modelUsage.chatCount'],
+  taskGroup: ['settings.modelUsage.oneTaskGroup', 'settings.modelUsage.taskGroupCount'],
+} as const;
+function usageCount(count: number | null, unit: UsageUnit) {
+  return t(usageLabels[unit][count === 1 ? 0 : 1], { count: number(count) });
+}
+
 const coverage = (v: ModelUsageTotals) =>
   t('settings.modelUsage.usageRecordsCacheRecords', {
     usageCalls: v.usageCalls,
@@ -417,7 +428,7 @@ function UsageDetails({ report }: { report: ModelUsageReport }) {
                 <summary>
                   <strong>{groups[0]!.model ?? t('settings.modelUsage.modelUnavailable')}</strong>
                   <small>{groups[0]!.provider}</small>
-                  <b>{number(totals.totalTokens)} Token</b>
+                  <b>{usageCount(totals.totalTokens, 'token')}</b>
                 </summary>
                 <ModelTable groups={[{ ...groups[0]!, totals }]} />
                 <p className="usage-note">{coverage(totals)}</p>
@@ -428,7 +439,10 @@ function UsageDetails({ report }: { report: ModelUsageReport }) {
                       <div className="usage-model-scene" key={s}>
                         <span>{labels[s]}</span>
                         <span>
-                          {number(sumUsageTotals(items.map((g) => g.totals)).totalTokens)} Token
+                          {usageCount(
+                            sumUsageTotals(items.map((g) => g.totals)).totalTokens,
+                            'token',
+                          )}
                         </span>
                       </div>
                     )
@@ -447,21 +461,20 @@ function UsageDetails({ report }: { report: ModelUsageReport }) {
                 <summary>
                   <strong>{labels[s]}</strong>
                   <small>
-                    {list.length}{' '}
-                    {s === 'event_decision' || s === 'memory_generation' || s === 'memory_graph'
-                      ? t('settings.modelUsage.taskGroups')
-                      : t('settings.modelUsage.sessions')}
+                    {usageCount(
+                      list.length,
+                      s === 'event_decision' || s === 'memory_generation' || s === 'memory_graph'
+                        ? 'taskGroup'
+                        : 'chat',
+                    )}
                   </small>
-                  <b>{number(totals.totalTokens)} Token</b>
+                  <b>{usageCount(totals.totalTokens, 'token')}</b>
                 </summary>
                 {list.map((items) => (
                   <details className="usage-session" key={items[0]!.sessionId}>
                     <summary>
                       <span>{modelUsageGroupTitle(items[0]!) || labels[s]}</span>
-                      <small>
-                        {items.length}
-                        {t('settings.modelUsage.models')}
-                      </small>
+                      <small>{usageCount(items.length, 'model')}</small>
                       <b>{number(sumUsageTotals(items.map((g) => g.totals)).totalTokens)}</b>
                     </summary>
                     <ModelTable groups={items} />
@@ -716,8 +729,7 @@ export function ModelUsagePanel({
               </dl>
             </section>
             <p className="usage-note">
-              {t('settings.modelUsage.inputIncludesCacheReadsAnd')}
-              {coverage(report.totals)}.
+              {t('settings.modelUsage.inputIncludesCacheReadsAnd')} {coverage(report.totals)}.
             </p>
             {!report.totals.calls ? (
               <div className="usage-empty">{t('settings.modelUsage.noUsageRecordsInThis')}</div>

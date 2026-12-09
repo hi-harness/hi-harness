@@ -514,7 +514,21 @@ export function AccountPanel({
     try {
       await changeIdentity('changePassword', { currentPassword, newPassword });
     } catch (failure) {
-      setPasswordError(errorText(failure) + ' ' + t('settings.accounts.ifTheUpdateIsUnconfirmed'));
+      const code = failure instanceof Error ? failure.message : '';
+      setPasswordError(
+        [
+          'forbidden',
+          'unauthenticated',
+          'invalid_request',
+          'identity_changed',
+          'rate_limited',
+          'conflict',
+          'local_data_conflict',
+          'login_expired',
+        ].includes(code)
+          ? errorText(failure)
+          : t('settings.accounts.ifTheUpdateIsUnconfirmed'),
+      );
       setBusy(false);
     }
   }

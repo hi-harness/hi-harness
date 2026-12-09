@@ -40,3 +40,19 @@ test('native history refuses a response belonging to a different thread', async 
   const service = history(async () => ({ thread: { ...visible, turns: [] } }));
   await assert.rejects(service.read('another-thread'), /identity mismatch/);
 });
+
+test('untitled native chats carry an empty title and leave original names or previews in place', async () => {
+  const service = history(async () => ({
+    data: [
+      { id: 'empty', name: ' ', updatedAt: 1 },
+      { ...visible, name: '未命名 Codex 会话' },
+      { id: 'preview', preview: '用户文本 Ω', updatedAt: 3 },
+    ],
+    nextCursor: null,
+  }));
+  const { items } = await service.list('');
+  assert.deepEqual(
+    items.map((item) => item.title),
+    ['', '未命名 Codex 会话', '用户文本 Ω'],
+  );
+});

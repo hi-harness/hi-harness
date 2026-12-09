@@ -134,6 +134,7 @@ test('Windows client bridge forwards Runtime, grouped task and Goal draft reques
     ['GET', '/v1/tasks?limit=20&view=needs_me&section=unfinished'],
     ['GET', '/v1/tasks/task-id'],
     ['GET', '/v1/goals/goal-id/edit-draft'],
+    ['GET', '/v1/goals/goal-id/edit-draft?locale=en'],
     ['POST', '/v1/goals/goal-id/attention'],
   ]) {
     const response = await fetch(origin + '/hh-api' + route, {
@@ -149,6 +150,9 @@ test('Windows client bridge forwards Runtime, grouped task and Goal draft reques
     '/v1/tasks?limit=20&section=unknown',
     '/v1/tasks?limit=20&view=needs_me&worker=agent',
     '/v1/goals/goal-id/attention',
+    '/v1/goals/goal-id/attention?locale=en',
+    '/v1/goals/goal-id/edit-draft?locale=zh-CN',
+    '/v1/goals/goal-id/edit-draft?locale=en&extra=1',
     '/v1/chat/conversations/chat-id/edit-draft',
     '/v1/chat/conversations/chat-id/attention',
   ]) {

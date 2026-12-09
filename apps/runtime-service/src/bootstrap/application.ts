@@ -1191,8 +1191,17 @@ async function startWithProvider(
     registry.policy('hh-goals')?.enabled === false
       ? {}
       : {
-          async goalDraft(context: RequestContext, goalId: string) {
+          async goalDraft(context: RequestContext, goalId: string, locale?: string) {
             const { title, description } = await scopedGoal(context, goalId);
+            if (locale === 'en')
+              return {
+                text: [
+                  'I’d like to update the goal “' + title + '”.',
+                  'Goal ID: ' + goalId,
+                  'Current scope: ' + description,
+                  'Review the progress so far and confirm the scope, approach, and completion criteria with me before updating the goal.',
+                ].join('\n'),
+              };
             const draft = await prompts.render({
               id: 'goal.draft-edit',
               version: '1.0.0',
@@ -1206,6 +1215,7 @@ async function startWithProvider(
             input: {
               note: string;
               eventReference: import('@hh/contracts').MessageEventReference;
+              locale?: string;
             },
           ) {
             const goal = await scopedGoal(context, goalId);
@@ -1223,7 +1233,15 @@ async function startWithProvider(
             });
             const displayText = draft.text.trim();
             return {
-              displayText,
+              displayText:
+                input.locale === 'en'
+                  ? [
+                      'Adjust when I’m notified about events like this for “' + goal.title + '”.',
+                      'Review why this event mattered, then update the goal’s scope so it can recognize similar events.',
+                      ...(note ? ['My note: ' + note] : []),
+                      'Here’s how the event was evaluated.',
+                    ].join('\n\n')
+                  : displayText,
               text: JSON.stringify({ goalId, eventId }) + '\n\n' + displayText,
             };
           },

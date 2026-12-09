@@ -34,6 +34,11 @@ export interface ChatExtensionProjection {
 }
 /** 聊天页可展示的消息；由 Run 记录按 trigger 与 origin 规则派生。 */
 export interface ChatMessage {
+  /** Display metadata projected from the saved platform message. */
+  taskConfirmation?: Pick<
+    import('./task.js').TaskConfirmationReceipt,
+    'taskTitle' | 'decision' | 'feedback'
+  >;
   extension?: { pluginId: string; data: import('./common.js').JsonValue };
   id: string;
   /** Identifies the submitting client's message while it is reconciled with the chat history. */

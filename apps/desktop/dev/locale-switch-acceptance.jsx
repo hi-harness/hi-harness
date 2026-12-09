@@ -1,5 +1,20 @@
 import { createRoot } from 'react-dom/client';
-import { client, runtimeConnection } from '../src/renderer/host/chat-client.js';
+import { useEffect, useState } from 'react';
+import { DiagnosticsDialog } from '../src/renderer/pages/diagnostics/diagnostics.js';
+import { useChannelAuthorization } from '../src/renderer/pages/connections/channel-authorization.js';
+import { IngestionPanel } from '../src/renderer/pages/connections/ingestion.js';
+import { TaskConfirmationHistory, TriggerSource } from '../src/renderer/pages/chat/chat.js';
+import { referenceDisplayTitle } from '../src/renderer/pages/chat/messages/message-references.js';
+import {
+  StorageSpacePanel,
+  useStorageSpace,
+} from '../src/renderer/pages/settings/storage/storage-space.js';
+import { SchedulesPanel } from '../src/renderer/pages/schedules/schedules.js';
+import { mount as mountDingTalk } from '../../../plugins/channels/dingtalk/ui/index.js';
+import { mount as mountFeishu } from '../../../plugins/channels/feishu/ui/index.js';
+import { mediaModelForm } from '../../../packages/plugin-sdk/src/media-model-form.js';
+import { desktopLanguage } from '../src/renderer/i18n/locale.js';
+import { client, ingestionClient, runtimeConnection } from '../src/renderer/host/chat-client.js';
 import { saveDesktopLanguage, useDesktopLanguage } from '../src/renderer/i18n/locale.js';
 import { DesktopToastLayer } from '../src/renderer/ui/result-toast.js';
 import { ItemsPage } from '../src/renderer/pages/goals/items-page.js';
@@ -49,7 +64,12 @@ const taskRequests = [];
 const confirmationRequests = [];
 let failedOperations = 0;
 const profile = (kind, availability) => ({ kind, profileId: kind, availability });
+let rejectSkillInstall;
 Object.assign(client, {
+  installSkill: () =>
+    new Promise((_, reject) => {
+      rejectSkillInstall = reject;
+    }),
   skills: async () => ({
     items: [
       {
@@ -111,6 +131,223 @@ Object.assign(client, {
 
 const root = document.querySelector('#root');
 const screen = new URLSearchParams(location.search).get('screen') ?? 'tasks';
+const activityGoal = { goalId: 'goal', title: '原始目标', state: 'active', revision: 1 };
+const timestamp = '2026-10-01T00:00:00Z';
+const incoming = {
+  eventId: 'event',
+  received: {
+    event: { timestamp, client: { app: 'fixture-source', detail: {} }, body: '外部内容' },
+    receive_timestamp: timestamp,
+  },
+  evaluation: { batchId: 'batch', status: 'decided', decisions: [] },
+};
+const sends = [];
+const activityDrafts = [];
+let refetchedSource = 0;
+if (screen === 'activity') {
+  Object.assign(ingestionClient, {
+    events: async () => ({ items: [incoming] }),
+    deliveryStatus: async () => ({ configured: true, decisionConfigured: true }),
+  });
+  Object.assign(client, {
+    goal: async () => ({ ...activityGoal, goalSessionId: 'goal-thread' }),
+    connections: async () => [
+      {
+        presentation: {
+          name: '渠道',
+          summary: '',
+          description: '',
+          abilities: [],
+          permissions: [],
+          sources: [{ id: 'fixture-source', name: '内置来源', icon: 'inbox' }],
+          localization: {
+            defaultLocale: 'zh-CN',
+            translations: { en: { sourceNames: { 'fixture-source': 'Product source' } } },
+          },
+        },
+      },
+    ],
+    mainConversation: async () => ({ conversationId: 'main' }),
+    goalAttentionDraft: async (id, data) => {
+      activityDrafts.push([id, data]);
+      return {
+        text: 'immutable-body',
+        displayText: data.locale === 'en' ? 'English snapshot' : '中文快照',
+      };
+    },
+    send: async (...args) => {
+      sends.push(args);
+      if (sends.length === 1) throw Error('lost acknowledgement');
+    },
+  });
+}
+if (screen === 'trigger')
+  client.get = async (id) => {
+    refetchedSource += 1;
+    return id === 'goal' ? { purpose: 'goal', title: '真实用户标题' } : { purpose: 'main' };
+  };
+const authorizationCalls = [];
+const testConnection = {
+  connectionId: 'fixture-connector',
+  presentation: { deviceCapability: 'system-notifications' },
+};
+if (screen === 'auth') {
+  client.connectChannel = async (id, choice) => {
+    authorizationCalls.push([id, choice]);
+    if (choice) return { status: 'connected' };
+    return {
+      status: 'choose',
+      label: '选择项目',
+      labels: { en: 'Choose a project' },
+      choices: [
+        { id: 'unchanged-id', label: '原始项目名' },
+        { id: 'other-id', label: '产品回退', labels: { en: 'Product fallback' } },
+      ],
+    };
+  };
+}
+function AuthorizationFixture() {
+  const { selection, begin } = useChannelAuthorization();
+  return selection ? (
+    <section data-selection-id={selection.id}>
+      <h2>{selection.label}</h2>
+      {selection.choices.map((choice) => (
+        <button key={choice.id} onClick={() => void begin(testConnection, choice.id)}>
+          {choice.label}
+        </button>
+      ))}
+    </section>
+  ) : (
+    <button onClick={() => void begin(testConnection)}>Connect fixture</button>
+  );
+}
+let diagnosticJob;
+if (screen === 'diagnostics') {
+  client.diagnosticUploadStatus = async () => ({
+    available: mode === 'feedback',
+    upload: diagnosticJob,
+  });
+  client.uploadDiagnostics = async () => {
+    diagnosticJob = {
+      id: 'fixture-feedback-42',
+      state: 'failed',
+      error: 'unknown_outcome',
+      warnings: [],
+    };
+    return diagnosticJob;
+  };
+}
+let storageHandle;
+let failStorage = false;
+if (screen === 'storage' || screen === 'diagnostics') {
+  window.webkit = {
+    messageHandlers: {
+      hh: {
+        async postMessage({ method }) {
+          if (method === 'cleanStorageSpace' || (method === 'storageSpace' && failStorage))
+            throw Error('fixture');
+          if (method === 'storageInstances') throw Error('storage_not_managed');
+          if (method === 'exportDiagnostics') return { filename: 'HH-diagnostics-example.zip' };
+          if (method === 'storageSpace')
+            return { id: 'snapshot', usage: { logs: 1024 }, cleanable: { logs: 1024 } };
+        },
+      },
+    },
+  };
+}
+function StorageFixture() {
+  const [active, setActive] = useState(true);
+  const storage = useStorageSpace(active);
+  useEffect(() => {
+    storageHandle = storage;
+  }, [storage]);
+  return (
+    <>
+      <button data-storage-navigation onClick={() => setActive((current) => !current)}>
+        Toggle storage
+      </button>
+      {active && <StorageSpacePanel storage={storage} />}
+    </>
+  );
+}
+const scheduleFixture = [
+  ['every-day', 86400],
+  ['every-hour', 3600],
+  ['every-minute', 60],
+  ['every-second', 1],
+  ['two-hours', 7200],
+].map(([scheduleId, seconds]) => ({
+  scheduleId,
+  instruction: scheduleId,
+  state: 'active',
+  source: {},
+  rule: { kind: 'interval', seconds },
+  target: { type: 'main_session' },
+  timeZone: 'UTC',
+}));
+if (screen === 'schedules')
+  Object.assign(client, {
+    schedules: async () => ({ items: scheduleFixture }),
+    backgroundBudget: async () => ({ enabled: false }),
+  });
+let pluginInstance;
+let pluginRequests = 0;
+function PluginFixture({ language }) {
+  useEffect(() => {
+    const stop = new AbortController();
+    const context = {
+      get locale() {
+        return desktopLanguage();
+      },
+      signal: stop.signal,
+      contributionId: 'fixture',
+      client: {
+        async request(_method, path) {
+          pluginRequests += 1;
+          if (path === '/watch') return { roots: [] };
+          if (path === '/notices') return { status: 'ready' };
+          if (path === '/settings') return null;
+          if (path === '/fixture') {
+            const groups = [
+              {
+                group: 'im',
+                options: [
+                  { id: 'fixture-option', enabled: true, label: ['收消息', 'Receive messages'] },
+                ],
+              },
+            ];
+            return {
+              accounts: [
+                { name: '真实账号一', account: 'a', groups },
+                { name: '真实账号二', account: 'b', organization: '真实组织', groups },
+              ],
+            };
+          }
+          throw Error(path);
+        },
+      },
+    };
+    const target = document.querySelector('#plugin-content');
+    pluginInstance =
+      mode === 'media'
+        ? mediaModelForm({
+            kind: 'tts',
+            zh: ['语音', '生成语音'],
+            en: ['Speech', 'Generate speech'],
+          })(target, context)
+        : mode === 'dingtalk'
+          ? mountDingTalk(target, context)
+          : mountFeishu(target, context);
+    return () => {
+      stop.abort();
+      pluginInstance?.unmount();
+    };
+  }, []);
+  useEffect(() => {
+    pluginInstance?.updateLocale?.();
+  }, [language]);
+  return <div id="plugin-content" />;
+}
 function App() {
   const language = useDesktopLanguage();
   return (
@@ -123,7 +360,29 @@ function App() {
       >
         {language === 'en' ? '简体中文' : 'English'}
       </button>
-      {screen === 'tasks' ? (
+      {screen === 'auth' ? (
+        <AuthorizationFixture />
+      ) : screen === 'diagnostics' ? (
+        <DiagnosticsDialog onClose={() => {}} />
+      ) : screen === 'activity' ? (
+        <IngestionPanel goals={[activityGoal]} onOpenMain={() => {}} onOpenProgress={() => {}} />
+      ) : screen === 'trigger' ? (
+        <>
+          <TriggerSource conversationId="main" onOpen={() => {}} />
+          <TriggerSource conversationId="goal" onOpen={() => {}} />
+          <TaskConfirmationHistory
+            receipt={{ taskTitle: '用户任务', decision: 'revise', feedback: '用户反馈 {x} / Ω' }}
+          />
+          <p data-untitled-reference>{referenceDisplayTitle('')}</p>
+          <p data-user-reference>{referenceDisplayTitle('未命名 Codex 会话')}</p>
+        </>
+      ) : screen === 'storage' ? (
+        <StorageFixture />
+      ) : screen === 'plugin' ? (
+        <PluginFixture language={language} />
+      ) : screen === 'schedules' ? (
+        <SchedulesPanel />
+      ) : screen === 'tasks' ? (
         <ItemsPage
           agentName="hi bot"
           goals={[]}
@@ -173,7 +432,7 @@ function assert(condition, message) {
 }
 
 async function changeLanguage(language) {
-  root.querySelector('[data-fixture-language]').click();
+  (await waitFor(() => root.querySelector('[data-fixture-language]'))).click();
   await waitFor(() => root.querySelector(`[data-language=${language}]`));
 }
 
@@ -258,6 +517,209 @@ async function verifyToast(fail, en, zh) {
 }
 
 async function verify() {
+  if (screen === 'auth') {
+    (await waitFor(() => item('button', 'Connect fixture'))).click();
+    await waitFor(() => text().includes('选择项目'));
+    await changeLanguage('en');
+    match(text(), /Choose a project/);
+    match(text(), /Product fallback/);
+    match(text(), /原始项目名/);
+    assert(authorizationCalls.length === 1, 'Changing language restarted the authorization flow');
+    item('button', '原始项目名').click();
+    await waitFor(() => authorizationCalls.length === 2);
+    assert(authorizationCalls[1][1] === 'unchanged-id', 'Locale changed the project ID');
+    return;
+  }
+  if (screen === 'diagnostics') {
+    await waitFor(() => text().includes(mode === 'feedback' ? '上传反馈' : '导出压缩包'));
+    await changeLanguage('en');
+    const dialog = await waitFor(() => document.querySelector('.diagnostics-drawer'));
+    const button = (name) =>
+      [...dialog.querySelectorAll('button')].find(
+        (node) => !node.disabled && node.textContent.includes(name),
+      );
+    if (mode === 'feedback') {
+      (await waitFor(() => button('Upload feedback'))).click();
+      await waitFor(() => text().includes('Feedback ID: fixture-feedback-42'));
+      match(text(), /Couldn’t confirm the upload\. Reopen this panel/);
+      return;
+    }
+    (await waitFor(() => button('Export archive'))).click();
+    await waitFor(() => text().includes('Exported: HH-diagnostics-example.zip'));
+    await changeLanguage('zh-CN');
+    match(text(), /HH-diagnostics-example.zip/);
+    assert(!text().includes('Exported:'), 'Export receipt did not follow the locale');
+    return;
+  }
+  if (screen === 'trigger') {
+    await waitFor(() => text().includes('来自主聊'));
+    await changeLanguage('en');
+    match(text(), /From Main Chat/);
+    match(text(), /From Goal “真实用户标题”/);
+    match(text(), /Task “用户任务” · Changes requested\s+用户反馈 \{x\} \/ Ω/u);
+    match(root.querySelector('[data-untitled-reference]').textContent, /^Untitled /);
+    assert(
+      root.querySelector('[data-user-reference]').textContent === '未命名 Codex 会话',
+      'A real reference title was rewritten',
+    );
+    await changeLanguage('zh-CN');
+    match(text(), /来自主聊/);
+    match(text(), /任务「用户任务」：反馈并调整\s+用户反馈/u);
+    assert(refetchedSource === 2, 'Changing language should not refetch TriggerSource');
+    return;
+  }
+  if (screen === 'activity') {
+    await waitFor(() => text().includes('内置来源'));
+    await changeLanguage('en');
+    match(text(), /Product source/);
+    match(text(), /外部内容/);
+    (await waitFor(() => root.querySelector('.event-menu-trigger'))).click();
+    (
+      await waitFor(() =>
+        [...document.querySelectorAll('[role=menuitem]')].find((node) =>
+          node.textContent.includes('Follow this'),
+        ),
+      )
+    ).click();
+    const drawer = await waitFor(() => document.querySelector('.event-attention-drawer'));
+    const select = await waitFor(() => drawer.querySelector('select'));
+    select.value = 'goal';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    (await waitFor(() => drawer.querySelector('button[type=submit]:not([disabled])'))).click();
+    await waitFor(() => text().includes('Retry sending'));
+    assert(
+      activityDrafts[0][1].locale === 'en' && sends[0][3] === 'English snapshot',
+      'First send did not use the active language',
+    );
+    await changeLanguage('zh-CN');
+    match(text(), /内置来源/);
+    match(text(), /重试发送/);
+    drawer.querySelector('button[type=submit]').click();
+    await waitFor(() => sends.length === 2);
+    assert(
+      activityDrafts.length === 1 && JSON.stringify(sends[0]) === JSON.stringify(sends[1]),
+      'Language changed the in-flight request or client message ID',
+    );
+    return;
+  }
+  if (screen === 'schedules') {
+    await waitFor(() => text().includes('every-hour'));
+    await changeLanguage('en');
+    for (const expected of [
+      'Every day',
+      'Every hour',
+      'Every minute',
+      'Every second',
+      'Every 2 hours',
+    ])
+      assert(text().includes(expected), 'Missing ' + expected);
+    assert(!/Every 1 (days|hours|minutes|seconds)/.test(text()), 'Incorrect singular interval');
+    await changeLanguage('zh-CN');
+    assert(!text().includes('Every hour'), 'Schedule remained in English');
+    return;
+  }
+  if (screen === 'plugin') {
+    await changeLanguage('en');
+    const host = document.querySelector('#plugin-content');
+    if (mode === 'dingtalk') {
+      const trigger = await waitFor(() => host.querySelector('.dingtalk-account-trigger'));
+      trigger.click();
+      const menu = host.querySelector('.dingtalk-account-menu');
+      const input = host.querySelector('input[type=checkbox]');
+      assert(!menu.hidden && input.checked, 'Fixture account picker did not open');
+      match(trigger.textContent, /真实账号一 · Organization name unavailable/);
+      await changeLanguage('zh-CN');
+      match(trigger.textContent, /真实账号一 · 组织名称未知/);
+      match(menu.textContent, /真实账号二 · 真实组织/);
+      assert(
+        !menu.hidden && host.querySelector('input[type=checkbox]') === input && input.checked,
+        'Locale reset the DingTalk account picker',
+      );
+      await changeLanguage('en');
+      assert(
+        trigger.getAttribute('aria-expanded') === 'true' && pluginRequests === 1,
+        'Locale reloaded the DingTalk account picker',
+      );
+    } else if (mode === 'media') {
+      const button = await waitFor(() => host.querySelector('button:not([disabled])'));
+      button.click();
+      const dialog = await waitFor(() => document.querySelector('dialog[open]'));
+      const key = dialog.querySelector('input[name=key]');
+      key.value = 'fixture-unsaved';
+      const provider = dialog.querySelector('select[name=provider]');
+      const selection = provider.value;
+      await changeLanguage('zh-CN');
+      match(dialog.textContent, /生成语音|语音/);
+      assert(
+        dialog.open && key.value === 'fixture-unsaved' && provider.value === selection,
+        'Locale reset the open media form',
+      );
+      await changeLanguage('en');
+      assert(
+        dialog.open &&
+          dialog.querySelector('h2').textContent === 'Speech' &&
+          key.value === 'fixture-unsaved',
+        'Media dialog did not switch back in place',
+      );
+      assert(pluginRequests === 1, 'Locale reloaded media settings');
+    } else {
+      const shadow = await waitFor(() => host.shadowRoot);
+      const add = shadow.querySelector('button.add');
+      add.click();
+      const input = shadow.querySelector('input[type=url]');
+      const nested = shadow.querySelector('input[type=checkbox]');
+      input.value = 'https://fixture.feishu.cn/wiki/example';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      nested.checked = true;
+      await changeLanguage('zh-CN');
+      match(input.placeholder, /粘贴/);
+      assert(
+        input.value.endsWith('/example') && nested.checked && !input.form.hidden,
+        'Locale reset the open Feishu form',
+      );
+      await changeLanguage('en');
+      match(input.placeholder, /Paste a Docx/);
+      assert(
+        !input.form.hidden && nested.checked && pluginRequests === 2,
+        'Locale reloaded the Feishu view',
+      );
+    }
+    return;
+  }
+  if (screen === 'storage') {
+    await waitFor(() => storageHandle?.previewValid);
+    await changeLanguage('en');
+    failStorage = true;
+    storageHandle.clean('logs');
+    await waitFor(() => text().includes('Couldn’t read storage usage.'));
+    match(text(), /again\. Couldn’t read storage usage/);
+    const { error: old, dismissError } = storageHandle;
+    const dismissOld = () => dismissError(old);
+    await changeLanguage('zh-CN');
+    await waitFor(() => text().includes('未能确认清理结果'));
+    closeToast().click();
+    await waitFor(() => !storageHandle.error);
+    await changeLanguage('en');
+    assert(
+      !text().includes('Couldn’t confirm the cleanup'),
+      'A dismissed storage error reappeared',
+    );
+    storageHandle.refresh();
+    await waitFor(() => storageHandle.error);
+    dismissOld();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert(
+      storageHandle.error && text().includes('Couldn’t read storage usage.'),
+      'Old dismissal cleared a new storage event',
+    );
+    const navigate = root.querySelector('[data-storage-navigation]');
+    navigate.click();
+    await waitFor(() => !storageHandle.active && !storageHandle.error);
+    navigate.click();
+    await waitFor(() => storageHandle.active);
+    assert(!text().includes('Couldn’t read storage usage.'), 'Leaving Storage kept an old toast');
+    return;
+  }
   await waitFor(() =>
     screen === 'tasks'
       ? item('button', mode === 'empty' ? '需我处理' : '用户写的任务')
@@ -351,6 +813,37 @@ async function verify() {
       return;
     }
   } else if (screen === 'skills') {
+    if (mode === 'error') {
+      const picker = root.querySelector('.skills-page input[type=file]');
+      function choose(name) {
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(['---\nname: fixture\n---'], name));
+        picker.files = transfer.files;
+        picker.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+      const en = /Couldn’t confirm installation/;
+      const zh = /未能确认安装结果/;
+
+      choose('SKILL.md');
+      await waitFor(() => rejectSkillInstall);
+      await changeLanguage('zh-CN');
+      rejectSkillInstall(Error('unavailable'));
+      await waitFor(() => zh.test(text()));
+      const close = await waitFor(closeToast);
+      await changeLanguage('en');
+      await waitFor(() => en.test(text()) && !zh.test(text()));
+      assert(closeToast() === close, 'Locale changed the active Skills error');
+      close.click();
+      await waitFor(() => !en.test(text()));
+      await changeLanguage('zh-CN');
+      assert(!zh.test(text()), 'Locale revived a dismissed Skills error');
+
+      choose('名称.md');
+      await waitFor(() => /文件名只能用.*名称.md/.test(text()));
+      await changeLanguage('en');
+      await waitFor(() => /file and folder names: 名称\.md/i.test(text()));
+      return;
+    }
     match(text(), /用户自定义技能说明/);
     match(text(), /第三方技能说明/);
     searchSkills('第三方技能说明');

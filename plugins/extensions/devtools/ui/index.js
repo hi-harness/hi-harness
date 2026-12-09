@@ -18,26 +18,35 @@ const messages = {
 
 /** Trusted browser-only example; all requests go through the scoped host client. */
 export function mount(element, context) {
-  const locale = Object.hasOwn(messages, context.locale) ? context.locale : defaultLocale;
-  const text = messages[locale];
+  const copy = () =>
+    messages[Object.hasOwn(messages, context.locale) ? context.locale : defaultLocale];
   const root = element.attachShadow({ mode: 'open' });
   const style = document.createElement('link');
   style.rel = 'stylesheet';
   style.href = new URL('./style.css', import.meta.url).href;
   const section = document.createElement('section');
   const heading = document.createElement('h2');
-  heading.textContent = context.contributionId === 'page' ? text.page : text.status;
   const detail = document.createElement('p');
-  detail.textContent = text.detail;
   const status = document.createElement('pre');
+  let inlineError = false;
+  function updateLocale() {
+    const text = copy();
+    heading.textContent = context.contributionId === 'page' ? text.page : text.status;
+    detail.textContent = text.detail;
+    if (inlineError) status.textContent = text.error;
+  }
+  updateLocale();
   async function loadStatus() {
     try {
       const value = await context.client.request('GET', '/status');
       if (!context.signal.aborted) renderStatus(status, value);
     } catch {
       if (!context.signal.aborted) {
-        if (context.showFeedback) context.showFeedback(status, text.error, 'danger');
-        else status.textContent = text.error;
+        if (context.showFeedback) context.showFeedback(status, () => copy().error, 'danger');
+        else {
+          inlineError = true;
+          updateLocale();
+        }
       }
     }
   }
@@ -45,6 +54,7 @@ export function mount(element, context) {
   root.append(style, section);
   void loadStatus();
   return {
+    updateLocale,
     unmount() {
       root.replaceChildren();
     },

@@ -781,10 +781,10 @@ export function MemoryPanel({
   const [opening, setOpening] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [retryState, setRetryState] = useState<GraphRetryState>('ready');
-  const [retryNotice, setRetryNotice] = useState('');
+  const [retryNotice, setRetryNotice] = useState<{ text: () => string }>();
   const [graphSetting, setGraphSetting] = useState<'ready' | 'saving' | 'checking'>('ready');
   const [statusError, setStatusError] = useState('');
-  const [graphSettingNotice, setGraphSettingNotice] = useState('');
+  const [graphSettingNotice, setGraphSettingNotice] = useState<{ text: () => string }>();
   const [graphSaveFailed, setGraphSaveFailed] = useState(false);
   const generation = useRef(0);
   const detailGeneration = useRef(0);
@@ -863,7 +863,7 @@ export function MemoryPanel({
   function refreshGraph() {
     if (retryState === 'unconfirmed') {
       setRetryState('checking');
-      setRetryNotice('');
+      setRetryNotice(undefined);
     }
     setLoading(true);
     setRefresh((value) => value + 1);
@@ -878,25 +878,26 @@ export function MemoryPanel({
     )
       return;
     setRetryState('submitting');
-    setRetryNotice('');
+    setRetryNotice(undefined);
     try {
       const { queued, reason } = await memoryClient.retryGraph();
-      setRetryNotice(
-        reason
-          ? t('desktop.graph.retryNotSubmitted', {
-              reason: String(
-                labelFor(graphReasonHelp, reason) ??
-                  t('desktop.graph.modelUnavailable', { reason }),
-              ),
-            })
-          : queued
-            ? t('desktop.graph.jobsQueued', { count: String(queued) })
-            : t('desktop.graph.noRetryableJobs'),
-      );
+      setRetryNotice({
+        text: () =>
+          reason
+            ? t('desktop.graph.retryNotSubmitted', {
+                reason: String(
+                  labelFor(graphReasonHelp, reason) ??
+                    t('desktop.graph.modelUnavailable', { reason }),
+                ),
+              })
+            : queued
+              ? t('desktop.graph.jobsQueued', { count: String(queued) })
+              : t('desktop.graph.noRetryableJobs'),
+      });
       setRetryState('ready');
       refreshGraph();
     } catch {
-      setRetryNotice(t('desktop.graph.retryUnconfirmed'));
+      setRetryNotice({ text: () => t('desktop.graph.retryUnconfirmed') });
       setRetryState('unconfirmed');
     }
   }
@@ -906,19 +907,20 @@ export function MemoryPanel({
       return;
     setGraphSetting('saving');
     setGraphSaveFailed(false);
-    setGraphSettingNotice(t('desktop.graph.saving'));
-    setRetryNotice('');
+    setGraphSettingNotice({ text: () => t('desktop.graph.saving') });
+    setRetryNotice(undefined);
     try {
       const { enabled } = await memoryClient.setGraphEnabled({
         enabled: !status.graph.configuredEnabled,
       });
-      setGraphSettingNotice(
-        enabled ? t('desktop.graph.enabledNotice') : t('desktop.graph.disabledNotice'),
-      );
+      setGraphSettingNotice({
+        text: () =>
+          enabled ? t('desktop.graph.enabledNotice') : t('desktop.graph.disabledNotice'),
+      });
       window.dispatchEvent(new Event(graphSettingsChanged));
     } catch {
       setGraphSaveFailed(true);
-      setGraphSettingNotice(t('desktop.graph.saveUnconfirmed'));
+      setGraphSettingNotice({ text: () => t('desktop.graph.saveUnconfirmed') });
     }
     setGraphSetting('checking');
     refreshGraph();
@@ -1090,13 +1092,27 @@ export function MemoryPanel({
         <FeedbackToast tone="danger">{t('desktop.graph.statusReadFailed')}</FeedbackToast>
       )}
       {graphVisible && graphSettingNotice && (
-        <FeedbackToast tone={graphSaveFailed ? 'danger' : 'default'}>
-          {graphSettingNotice}
+        <FeedbackToast
+          tone={graphSaveFailed ? 'danger' : 'default'}
+          event={graphSettingNotice}
+          onDismiss={() =>
+            setGraphSettingNotice((current) =>
+              current === graphSettingNotice ? undefined : current,
+            )
+          }
+        >
+          {graphSettingNotice.text()}
         </FeedbackToast>
       )}
       {graphVisible && retryNotice && (
-        <FeedbackToast tone={retryState === 'unconfirmed' ? 'danger' : 'default'}>
-          {retryNotice}
+        <FeedbackToast
+          tone={retryState === 'unconfirmed' ? 'danger' : 'default'}
+          event={retryNotice}
+          onDismiss={() =>
+            setRetryNotice((current) => (current === retryNotice ? undefined : current))
+          }
+        >
+          {retryNotice.text()}
         </FeedbackToast>
       )}
       {loading || waitingForStatus ? (
@@ -1236,21 +1252,18 @@ export function MemoryPanel({
                             <p>{fact.statement}</p>
                             {fact.condition && (
                               <p>
-                                {t('desktop.graph.condition')}
-                                {fact.condition}
+                                {t('desktop.graph.condition')} {fact.condition}
                               </p>
                             )}
                             {fact.time ? (
                               <p>
-                                {t('desktop.graph.time')}
-                                {fact.time.literal}
+                                {t('desktop.graph.time')} {fact.time.literal}
                                 {fact.time.range ? ' · ' + fact.time.range.from : ''}
                               </p>
                             ) : (
                               fact.mentionedAt && (
                                 <p>
-                                  {t('desktop.graph.mentionedAt')}
-                                  {fact.mentionedAt.slice(0, 10)}
+                                  {t('desktop.graph.mentionedAt')} {fact.mentionedAt.slice(0, 10)}
                                 </p>
                               )
                             )}
@@ -1258,8 +1271,7 @@ export function MemoryPanel({
                               (id) =>
                                 statements.has(id) && (
                                   <p key={id}>
-                                    {t('desktop.graph.reason')}
-                                    {statements.get(id)}
+                                    {t('desktop.graph.reason')} {statements.get(id)}
                                   </p>
                                 ),
                             )}
@@ -1311,8 +1323,7 @@ export function MemoryPanel({
                       </small>
                       {item.index.graph.reason && (
                         <small>
-                          {t('desktop.graph.status')}
-                          {item.index.graph.reason}
+                          {t('desktop.graph.status')} {item.index.graph.reason}
                         </small>
                       )}
                     </button>

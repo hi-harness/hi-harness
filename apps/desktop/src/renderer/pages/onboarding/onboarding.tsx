@@ -649,10 +649,8 @@ function AgentSelection({
       <SetupProgress step={2} back={goBack} />
       <div className="setup-form harness-pick setup-step-body">
         <div className="auth-title setup-enter-0">
-          <h2>
-            {agentName}
-            {t('settings.onboarding.chooseYourMainChatAgent')}
-          </h2>
+          <h2>{t('settings.onboarding.chooseYourMainChatAgent')}</h2>
+          <p>{agentName}</p>
           <p role="status">
             {reconnecting
               ? t('desktop.chat.reconnecting')

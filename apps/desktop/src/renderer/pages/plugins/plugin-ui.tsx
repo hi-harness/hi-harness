@@ -5,7 +5,7 @@ import { UiSelect } from '../../ui/ui-select.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
 import { desktopBridge } from '../../host/desktop-bridge.js';
 import { Tabs } from '@heroui/react/tabs';
-import { desktopLanguage, t } from '../../i18n/locale.js';
+import { desktopLanguage, t, useDesktopLanguage } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { AccountSessionView, PluginUiSnapshot, PluginUiView, IdeaView } from '@hh/contracts';
@@ -28,7 +28,7 @@ export function mountPluginSelect(select: HTMLSelectElement, label: string) {
     root.render(
       <UiSelect
         label=""
-        accessibleLabel={label}
+        accessibleLabel={select.getAttribute('aria-label') ?? label}
         value={select.value}
         disabled={select.disabled}
         options={Array.from(select.options)
@@ -63,7 +63,7 @@ function mountPluginSwitch(input: HTMLInputElement, label: string) {
   const update = () =>
     root.render(
       <UiSwitch
-        aria-label={label}
+        aria-label={input.getAttribute('aria-label') ?? label}
         checked={input.checked}
         aria-disabled={input.disabled}
         onClick={() => input.click()}
@@ -184,6 +184,11 @@ export function PluginSurface({
   beforeSubmit?: React.RefObject<(() => Promise<void>) | undefined>;
 }) {
   const container = useRef<HTMLDivElement>(null);
+  const locale = useDesktopLanguage();
+  const updateLocale = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    updateLocale.current?.();
+  }, [locale]);
   const chatRef = useRef(chatState);
   chatRef.current = chatState;
   const actionsRef = useRef(chatActions);
@@ -200,12 +205,10 @@ export function PluginSurface({
   const [loading, setLoading] = useState(true);
   const [feedback, setFeedback] = useState<{
     host: HTMLElement;
-    message: string;
+    message: string | (() => string);
     tone: 'default' | 'danger';
     persistent: boolean;
-    id: number;
   }>();
-  const feedbackSequence = useRef(0);
   const plugin = item.plugin!;
   const openGoal = useRef(onOpenGoal);
   openGoal.current = onOpenGoal;
@@ -239,6 +242,7 @@ export function PluginSurface({
       if (stop.signal.aborted) return;
       stop.abort();
       updateChat.current = undefined;
+      updateLocale.current = undefined;
       setLoading(false);
       element.replaceChildren();
       setError(t('settings.pluginUi.couldNotLoadThePlugin'));
@@ -257,7 +261,7 @@ export function PluginSurface({
           showFeedback(source, message, tone, persistent = false) {
             if (stop.signal.aborted || !message || desktopIdentity() !== identity) return;
             const host = source.closest('dialog') ?? surface;
-            setFeedback({ host, message, tone, persistent, id: ++feedbackSequence.current });
+            setFeedback({ host, message, tone, persistent });
           },
           ...(item.plugin?.definition.contributions.some(
             (c) => c.id === item.contributionId && c.target === 'settings.models',
@@ -351,7 +355,9 @@ export function PluginSurface({
                 },
               },
             }),
-          locale: desktopLanguage(),
+          get locale() {
+            return desktopLanguage();
+          },
           ...(connectionId ? { connectionId } : {}),
           scope: {
             tenantId: session.account.tenantId,
@@ -431,6 +437,16 @@ export function PluginSurface({
         if (stop.signal.aborted) instance.unmount();
         else {
           mounted = instance;
+          if (instance.updateLocale) {
+            updateLocale.current = () => {
+              try {
+                instance.updateLocale?.();
+              } catch {
+                fail();
+              }
+            };
+            updateLocale.current();
+          }
           if (instance.updateChat) {
             updateChat.current = (state) => {
               try {
@@ -456,6 +472,7 @@ export function PluginSurface({
       ready();
       if (beforeSubmit?.current === flush) beforeSubmit.current = undefined;
       updateChat.current = undefined;
+      updateLocale.current = undefined;
       try {
         if (mounted) mountChange.current?.(false);
         mounted?.unmount();
@@ -495,8 +512,13 @@ export function PluginSurface({
       />
       {feedback &&
         createPortal(
-          <FeedbackToast key={feedback.id} tone={feedback.tone} blocking={feedback.persistent}>
-            {feedback.message}
+          <FeedbackToast
+            event={feedback}
+            tone={feedback.tone}
+            blocking={feedback.persistent}
+            onDismiss={() => setFeedback((current) => (current === feedback ? undefined : current))}
+          >
+            {typeof feedback.message === 'function' ? feedback.message() : feedback.message}
           </FeedbackToast>,
           feedback.host,
         )}

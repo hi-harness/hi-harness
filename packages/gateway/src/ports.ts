@@ -58,13 +58,14 @@ export interface GatewayServices {
     install(kind: 'pi' | 'codex' | 'openclaw' | 'opencode'): Promise<{ version: string }>;
     connect(context: RequestContext, kind: 'openclaw' | 'opencode'): Promise<{ profileId: string }>;
   };
-  goalDraft?(context: RequestContext, goalId: string): Promise<{ text: string }>;
+  goalDraft?(context: RequestContext, goalId: string, locale?: string): Promise<{ text: string }>;
   goalAttentionDraft?(
     context: RequestContext,
     goalId: string,
     input: {
       note: string;
       eventReference: import('@hh/contracts').MessageEventReference;
+      locale?: string;
     },
   ): Promise<{ text: string; displayText: string }>;
   desktopGoals?(context: RequestContext): DesktopGoals;

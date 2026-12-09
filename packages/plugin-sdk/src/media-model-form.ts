@@ -58,21 +58,33 @@ type Saved = {
 };
 export function mediaModelForm(definition: Definition): PluginUiModule['mount'] {
   return (element, ctx) => {
-    const locale = ctx.locale === 'en' ? 'en' : 'zh';
-    const t = labels[locale],
+    let locale: keyof typeof labels = ctx.locale === 'en' ? 'en' : 'zh';
+    let t = labels[locale],
       [title, description] = definition[locale];
     const services = mediaServices(definition.kind);
     const image = definition.kind === 'image';
-    const native = locale === 'en' ? 'Use GPT built-in image generation' : '使用 GPT 内置生图';
-    const sourceLabel = locale === 'en' ? 'Image source' : '生图来源';
-    const external = locale === 'en' ? 'Use external provider' : '使用外部供应商';
-    const signIn =
-      locale === 'en'
-        ? 'Sign in to Codex with ChatGPT to use this option.'
-        : '使用 ChatGPT 账号登录 Codex 后可选。';
+    let native = '',
+      sourceLabel = '',
+      external = '',
+      signIn = '',
+      custom = '',
+      providerLabel = '';
     let nativeAvailable = false;
-    const custom = locale === 'en' ? 'Custom compatible service' : '自定义兼容服务';
-    const providerLabel = locale === 'en' ? 'Provider' : '供应商';
+    function readCopy() {
+      locale = ctx.locale === 'en' ? 'en' : 'zh';
+      t = labels[locale];
+      [title, description] = definition[locale];
+      native = locale === 'en' ? 'Use GPT built-in image generation' : '使用 GPT 内置生图';
+      sourceLabel = locale === 'en' ? 'Image source' : '生图来源';
+      external = locale === 'en' ? 'Use external provider' : '使用外部供应商';
+      signIn =
+        locale === 'en'
+          ? 'Sign in to Codex with ChatGPT to use this option.'
+          : '使用 ChatGPT 账号登录 Codex 后可选。';
+      custom = locale === 'en' ? 'Custom compatible service' : '自定义兼容服务';
+      providerLabel = locale === 'en' ? 'Provider' : '供应商';
+    }
+    readCopy();
     const serviceFor = (url: string) =>
       services.find((service) => service.url === url.replace(/\/+$/, ''));
     const section = document.createElement('section');
@@ -89,11 +101,16 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       section.querySelector('.setup-model-description')!.textContent = description;
     }
     section.querySelector('strong')!.textContent = title;
-    function notify(target: Element, text: string, tone: 'default' | 'danger', persistent = false) {
+    function notify(
+      target: Element,
+      key: keyof typeof t,
+      tone: 'default' | 'danger',
+      persistent = false,
+    ) {
       if (ctx.showFeedback && target instanceof HTMLElement) {
         target.textContent = '';
-        ctx.showFeedback(target, text, tone, persistent);
-      } else target.textContent = text;
+        ctx.showFeedback(target, () => t[key], tone, persistent);
+      } else target.textContent = t[key];
     }
     const edit = section.querySelector('button')!;
     const action = section.querySelector('[data-action]')!;
@@ -101,9 +118,9 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
     element.append(section);
     let current: Saved | null = null,
       loaded = false,
-      dialog: HTMLDialogElement | undefined;
-    function render(value: JsonValue) {
-      current = value as Saved | null;
+      dialog: HTMLDialogElement | undefined,
+      refreshDialogCopy: (() => void) | undefined;
+    function renderSummary() {
       if (image && !current?.enabled) {
         summary.textContent = nativeAvailable ? native : t.unset;
       } else {
@@ -117,6 +134,10 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
           : t.unset;
         summary.textContent = source === model ? source : [source, model].join(' · ');
       }
+    }
+    function render(value: JsonValue) {
+      current = value as Saved | null;
+      renderSummary();
       loaded = true;
     }
     async function load() {
@@ -131,7 +152,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         render(value);
       } catch {
         loaded = false;
-        notify(summary, t.loadFailed, 'danger', true);
+        notify(summary, 'loadFailed', 'danger', true);
       } finally {
         edit.disabled = false;
       }
@@ -142,11 +163,11 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       modal.className = 'settings-form-dialog';
       modal.setAttribute('aria-label', title);
       modal.innerHTML = `<form><header class="settings-form-heading"><h2></h2></header>
-        <div class="settings-form-body">${image ? `<div class="settings-form-field" role="radiogroup" aria-label="${sourceLabel}"><span>${sourceLabel}</span><label><input type="radio" name="imageSource" value="native"> ${native}</label>${nativeAvailable ? '' : `<small>${signIn}</small>`}<label><input type="radio" name="imageSource" value="external"> ${external}</label></div>` : ''}<label class="settings-form-field">${providerLabel}<select name="provider"></select></label><label class="settings-form-field"><span class="settings-key-heading">API Key <a class="settings-key-link" data-key-link href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">${locale === 'en' ? 'Get API key' : '获取密钥'}</a></span><input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
+        <div class="settings-form-body">${image ? `<div class="settings-form-field" role="radiogroup" aria-label="${sourceLabel}"><span data-source-caption>${sourceLabel}</span><label><input type="radio" name="imageSource" value="native"> <span data-native-caption>${native}</span></label>${nativeAvailable ? '' : `<small data-native-sign-in>${signIn}</small>`}<label><input type="radio" name="imageSource" value="external"> <span data-external-caption>${external}</span></label></div>` : ''}<label class="settings-form-field"> <span data-provider-caption>${providerLabel}</span><select name="provider"></select></label><label class="settings-form-field"><span class="settings-key-heading">API Key <a class="settings-key-link" data-key-link href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">${locale === 'en' ? 'Get API key' : '获取密钥'}</a></span><input type="password" name="key" autocomplete="new-password" spellcheck="false"></label>
 
-        <label class="settings-form-field">${t.base}<input type="url" name="endpoint" required spellcheck="false"></label>
+        <label class="settings-form-field"> <span data-endpoint-caption>${t.base}</span><input type="url" name="endpoint" required spellcheck="false"></label>
         <div class="settings-form-field" data-choice><span class="settings-key-heading"><label for="media-model-choice">${t.select}</label><button type="button" class="account-link" data-reload>${locale === 'en' ? 'Refresh' : '刷新'}</button></span><select id="media-model-choice" name="model"></select></div>
-        <label data-enabled><input type="checkbox" name="enabled"> ${t.enabled}</label>
+        <label data-enabled><input type="checkbox" name="enabled"> <span data-enabled-caption>${t.enabled}</span></label>
         <p role="status" aria-live="polite"></p></div>
         <footer class="settings-form-actions"><button type="button" data-clear>${t.clear}</button><button type="button" data-cancel>${t.cancel}</button><button type="submit"></button></footer></form>`;
       const form = modal.querySelector('form')!;
@@ -181,8 +202,8 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
       key.placeholder = current?.hasApiKey ? t.savedKey : 'API Key';
       enabled.checked = current?.hasApiKey ? current.enabled : true;
       modal.querySelector('h2')!.textContent = title;
-      if (image) {
-        const help = document.createElement('p');
+      const help = image ? document.createElement('p') : undefined;
+      if (help) {
         help.textContent = description;
         form.querySelector('.settings-form-body')!.prepend(help);
       }
@@ -215,9 +236,9 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
           fillModels(ids, selected);
           verified = true;
           if (ids.length) status.textContent = '';
-          else notify(status, t.empty, 'danger', true);
+          else notify(status, 'empty', 'danger', true);
         } catch {
-          notify(status, t.failed, 'danger', true);
+          notify(status, 'failed', 'danger', true);
         } finally {
           busy = false;
           refresh();
@@ -267,6 +288,37 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
           (!builtin &&
             (verified ? !model.value : !url.validity.valid || (!key.value.trim() && !reuse)));
       }
+      refreshDialogCopy = () => {
+        const captions = {
+          h2: title,
+          '[data-source-caption]': sourceLabel,
+          '[data-native-caption]': native,
+          '[data-external-caption]': external,
+          '[data-native-sign-in]': signIn,
+          '[data-provider-caption]': providerLabel,
+          '[data-endpoint-caption]': t.base,
+          '[data-enabled-caption]': t.enabled,
+          '[data-key-link]': locale === 'en' ? 'Get API key' : '获取密钥',
+          'label[for=media-model-choice]': t.select,
+          '[data-reload]': locale === 'en' ? 'Refresh' : '刷新',
+          '[data-clear]': t.clear,
+          '[data-cancel]': t.cancel,
+          'option[value=custom]': custom,
+          'option[value=""]': t.select,
+        };
+        for (const [selector, text] of Object.entries(captions)) {
+          const node = modal.querySelector(selector);
+          if (node) node.textContent = text;
+        }
+        modal.setAttribute('aria-label', title);
+        form.querySelector('[role=radiogroup]')?.setAttribute('aria-label', sourceLabel);
+        provider.setAttribute('aria-label', providerLabel);
+        model.setAttribute('aria-label', t.select);
+        key.placeholder =
+          current?.hasApiKey && current.baseUrl === url.value ? t.savedKey : 'API Key';
+        if (help) help.textContent = description;
+        refresh();
+      };
       function invalidate() {
         verified = false;
         model.replaceChildren();
@@ -302,7 +354,10 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
         key.value = '';
         selects.forEach((select) => select?.unmount());
         modal.remove();
-        if (dialog === modal) dialog = undefined;
+        if (dialog === modal) {
+          dialog = undefined;
+          refreshDialogCopy = undefined;
+        }
         edit.focus();
       };
       async function apply(body: Record<string, JsonValue>) {
@@ -326,7 +381,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
             enabled: false,
           });
         } catch {
-          notify(status, t.saveFailed, 'danger');
+          notify(status, 'saveFailed', 'danger');
         } finally {
           busy = false;
           cancel.disabled = false;
@@ -367,7 +422,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
             const ids = await ctx.client.request('POST', '/models', credentials);
             if (!modal.open) return;
             if (!Array.isArray(ids) || !ids.length) {
-              notify(status, t.empty, 'danger', true);
+              notify(status, 'empty', 'danger', true);
               return;
             }
             model.replaceChildren(new Option(t.select, ''));
@@ -381,7 +436,7 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
             verified = true;
           }
         } catch {
-          notify(status, saving ? t.saveFailed : t.failed, 'danger', !saving);
+          notify(status, saving ? 'saveFailed' : 'failed', 'danger', !saving);
         } finally {
           busy = false;
           cancel.disabled = false;
@@ -402,6 +457,18 @@ export function mediaModelForm(definition: Definition): PluginUiModule['mount'] 
     };
     void load();
     return {
+      updateLocale() {
+        readCopy();
+        const header = section.querySelector('h3');
+        if (header) header.textContent = locale === 'en' ? 'Image generation' : '图像生成';
+        const caption = section.querySelector('.setup-model-description');
+        if (caption) caption.textContent = description;
+        section.querySelector('strong')!.textContent = title;
+        action.textContent = t.configure;
+        if (loaded) renderSummary();
+        else if (edit.disabled) summary.textContent = t.loading;
+        refreshDialogCopy?.();
+      },
       unmount() {
         dialog?.close();
         dialog?.remove();

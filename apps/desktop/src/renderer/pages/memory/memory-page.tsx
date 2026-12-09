@@ -642,7 +642,7 @@ function MemoryDetail({
       await client.deleteMemoryEntry(entry.memoryId, entry.revision);
       onChanged(entry, 'deleted');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : t('desktop.memory.deleteFailed'));
+      setError(memoryMutationFailure(failure, 'deleteFailed'));
       setDeleting(false);
     }
   };
@@ -695,19 +695,16 @@ function MemoryDetail({
               </p>
               {entry.importance && (
                 <p className="memory-detail-note">
-                  {t('desktop.memory.scoreReason')}
-                  {entry.importance.reason}
+                  {t('desktop.memory.scoreReason')} {entry.importance.reason}
                 </p>
               )}
               {entry.uncertainty && (
                 <p className="memory-detail-note">
-                  {t('desktop.memory.uncertainty')}
-                  {entry.uncertainty}
+                  {t('desktop.memory.uncertainty')} {entry.uncertainty}
                 </p>
               )}
               <p className="memory-detail-meta">
-                {t('desktop.memory.created')}
-                {entry.createdAt.slice(0, 16).replace('T', ' ')}
+                {t('desktop.memory.created')} {entry.createdAt.slice(0, 16).replace('T', ' ')}
                 {entry.updatedAt &&
                   t('desktop.memory.updated', {
                     time: String(entry.updatedAt.slice(0, 16).replace('T', ' ')),
@@ -744,7 +741,7 @@ function MemoryDetail({
                         {source.sourceConversation && (
                           <>
                             <p className="memory-detail-meta">
-                              {t('desktop.memory.sourceSession')}
+                              {t('desktop.memory.sourceSession')}{' '}
                               {source.sourceConversation.title ?? source.sourceConversation.id}
                               {source.sourceConversation.kind &&
                                 t('desktop.memory.sourceKind', {
@@ -767,7 +764,7 @@ function MemoryDetail({
                             </p>
                             {source.sourceConversation.messages?.length ? (
                               <p className="memory-detail-meta">
-                                {t('desktop.memory.messages')}
+                                {t('desktop.memory.messages')}{' '}
                                 {source.sourceConversation.messages
                                   .map(
                                     (message) =>
@@ -885,13 +882,7 @@ function MemoryEdit({
         title: form.title.trim(),
       });
     } catch (failure) {
-      setError(
-        failure instanceof Error && failure.message.includes('conflict')
-          ? t('desktop.memory.changed')
-          : failure instanceof Error
-            ? failure.message
-            : t('desktop.memory.saveFailed'),
-      );
+      setError(memoryMutationFailure(failure, 'saveFailed'));
       setBusy(false);
     }
   };
@@ -963,4 +954,11 @@ function MemoryEdit({
       </footer>
     </form>
   );
+}
+
+function memoryMutationFailure(error: unknown, action: 'saveFailed' | 'deleteFailed') {
+  const code = error instanceof Error ? error.message : '';
+  if (code === 'conflict') return t('desktop.memory.changed');
+  if (code === 'not_found') return t('desktop.memory.entryUnavailable');
+  return t(action === 'saveFailed' ? 'desktop.memory.saveFailed' : 'desktop.memory.deleteFailed');
 }

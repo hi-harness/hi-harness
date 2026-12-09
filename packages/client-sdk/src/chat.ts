@@ -178,12 +178,16 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
   };
   return {
-    goalDraft: (id: string) => request<{ text: string }>(goalPath(id) + '/edit-draft'),
+    goalDraft: (id: string, locale?: string) =>
+      request<{ text: string }>(
+        goalPath(id) + '/edit-draft' + (locale === 'en' ? '?locale=en' : ''),
+      ),
     goalAttentionDraft: (
       id: string,
       input: {
         note: string;
         eventReference: import('@hh/contracts').MessageEventReference;
+        locale?: string;
       },
     ) => request<{ text: string; displayText: string }>(goalPath(id) + '/attention', 'POST', input),
     backgroundBudget: () =>

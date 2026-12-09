@@ -292,14 +292,14 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           </div>
         )}
         {upload?.state === 'succeeded' && (
-          <FeedbackToast description={t('settings.diagnostics.feedbackId') + upload.id}>
+          <FeedbackToast description={t('settings.diagnostics.feedbackId', { id: upload.id })}>
             {t('settings.diagnostics.feedbackUploaded')}
           </FeedbackToast>
         )}
         {upload?.state === 'failed' && (
           <FeedbackToast
             tone="danger"
-            description={t('settings.diagnostics.feedbackId') + upload.id}
+            description={t('settings.diagnostics.feedbackId', { id: upload.id })}
           >
             {diagnosticError(upload.error ?? 'upload_failed')}
           </FeedbackToast>
@@ -318,10 +318,7 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           </>
         )}
         {saved && (
-          <FeedbackToast>
-            {t('settings.diagnostics.exported')}
-            {saved}
-          </FeedbackToast>
+          <FeedbackToast>{t('settings.diagnostics.exported', { filename: saved })}</FeedbackToast>
         )}
         {(upload?.warnings.length || upload?.warningCodes?.length
           ? diagnosticWarnings(upload)

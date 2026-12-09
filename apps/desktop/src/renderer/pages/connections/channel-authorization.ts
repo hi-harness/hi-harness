@@ -1,18 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChannelConnectionView, ChannelConnectResult } from '@hh/contracts';
 import { client } from '../../host/chat-client.js';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { openWindowsChannelAuthorization, windowsHost } from '../../host/desktop-bridge.js';
 import { nativeDesktop } from '../../host/native-channels.js';
-export function connectionFailure(error: unknown) {
+function connectionFailureKey(error: unknown) {
   const code = error instanceof Error ? error.message : '';
-  if (code === 'insufficient_scope') return t('connection.scopeMissing');
-  if (code === 'cli_install_failed') return t('settings.connections.installFailed');
+  if (code === 'insufficient_scope') return 'connection.scopeMissing';
+  if (code === 'cli_install_failed') return 'settings.connections.installFailed';
   return code === 'unauthorized'
-    ? t('connection.authorizationRejected')
+    ? 'connection.authorizationRejected'
     : code === 'browser_unavailable'
-      ? t('settings.connections.couldNotOpenAuthorizationSelect')
-      : t('settings.connections.couldNotCompleteTheAction');
+      ? 'settings.connections.couldNotOpenAuthorizationSelect'
+      : 'settings.connections.couldNotCompleteTheAction';
+}
+
+export function connectionFailure(error: unknown) {
+  return t(connectionFailureKey(error));
 }
 
 export function authorizationChoiceText(
@@ -39,7 +44,7 @@ export function useChannelAuthorization() {
   const [continueId, setContinueId] = useState('');
   const [result, setResult] = useState<{ id: string; state: 'success' | 'cancelled' }>();
   const [flow, setFlow] = useState<{ flowId: string; expiresAt: string }>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<MessageKey | ''>('');
   const [errorId, setErrorId] = useState('');
   const [version, setVersion] = useState(0);
   const pending = useRef<ConnectionAttempt | null>(null);
@@ -51,7 +56,11 @@ export function useChannelAuthorization() {
       mounted.current = false;
     };
   }, []);
-  const finish = (attempt: ConnectionAttempt, message = '', state?: 'success' | 'cancelled') => {
+  const finish = (
+    attempt: ConnectionAttempt,
+    message: MessageKey | '' = '',
+    state?: 'success' | 'cancelled',
+  ) => {
     if (pending.current !== attempt) return;
     pending.current = null;
     if (!mounted.current) return;
@@ -65,8 +74,7 @@ export function useChannelAuthorization() {
   };
   const [selection, setSelection] = useState<{
     id: string;
-    label: string;
-    choices: readonly { id: string; label: string }[];
+    result: Extract<ChannelConnectResult, { status: 'choose' }>;
   }>();
   async function begin(connection: ChannelConnectionView, choice?: string) {
     if (pending.current) return;
@@ -96,7 +104,7 @@ export function useChannelAuthorization() {
       if (result.status === 'choose') {
         browser?.close();
         finish(attempt);
-        setSelection({ id: connection.connectionId, ...authorizationChoiceText(result) });
+        setSelection({ id: connection.connectionId, result });
         return;
       }
       if (result.status === 'connected') {
@@ -113,7 +121,7 @@ export function useChannelAuthorization() {
     } catch (error) {
       browser?.close();
       await attempt.cancellation;
-      finish(attempt, connectionFailure(error));
+      finish(attempt, connectionFailureKey(error));
     }
   }
   function cancel() {
@@ -131,7 +139,7 @@ export function useChannelAuthorization() {
         if (mounted.current && pending.current === attempt) {
           setCancelling(false);
           setErrorId(attempt.connectionId);
-          setError(t('settings.connections.cancelFailed'));
+          setError('settings.connections.cancelFailed');
         }
       },
     );
@@ -159,16 +167,14 @@ export function useChannelAuthorization() {
           attempt,
           status === 'ready'
             ? ''
-            : t(
-                status === 'expired' || status === 'pending'
-                  ? 'connection.expired'
-                  : 'settings.connections.authorizationDidNotCompleteReconnect',
-              ),
+            : status === 'expired' || status === 'pending'
+              ? 'connection.expired'
+              : 'settings.connections.authorizationDidNotCompleteReconnect',
           status === 'ready' ? 'success' : undefined,
         );
       } catch (error) {
         await attempt.cancellation;
-        if (!stopped) finish(attempt, connectionFailure(error));
+        if (!stopped) finish(attempt, connectionFailureKey(error));
       }
     };
     void poll();
@@ -178,7 +184,7 @@ export function useChannelAuthorization() {
     };
   }, [flow, busyId]);
   return {
-    selection,
+    selection: selection && { id: selection.id, ...authorizationChoiceText(selection.result) },
     begin,
     cancel,
     cancelling,
@@ -188,7 +194,7 @@ export function useChannelAuthorization() {
     result,
     dismissResult: () => setResult(undefined),
     errorId,
-    error,
+    error: error ? t(error) : '',
     version,
     clearError: () => setError(''),
   };

@@ -1,3 +1,4 @@
+import { referenceDisplayTitle } from '../messages/message-references.js';
 import { FeedbackToast } from '../../../ui/result-toast.js';
 import { OverlayPresence } from '../../../ui/overlay-presence.js';
 import { t } from '../../../i18n/locale.js';
@@ -522,7 +523,9 @@ export function useSessionReferences(
                                     aria-hidden="true"
                                   />
                                 )}
-                                <span data-ui-tooltip={item.title}>{item.title}</span>
+                                <span data-ui-tooltip={referenceDisplayTitle(item.title)}>
+                                  {referenceDisplayTitle(item.title)}
+                                </span>
                               </button>
                             );
                           })}

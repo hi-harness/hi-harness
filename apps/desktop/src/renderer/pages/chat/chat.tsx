@@ -449,8 +449,28 @@ function TriggerEvents({ batchId }: { batchId: string }) {
   );
 }
 
+export function TaskConfirmationHistory({
+  receipt,
+}: {
+  receipt: NonNullable<ChatMessage['taskConfirmation']>;
+}) {
+  return (
+    <UserMessageText
+      text={t('desktop.task.confirmationHistory', {
+        title: receipt.taskTitle,
+        decision: t(
+          receipt.decision === 'approve'
+            ? 'desktop.task.historyApproved'
+            : 'desktop.task.historyRevisionRequested',
+        ),
+        feedbackSuffix: receipt.feedback ? '\n' + receipt.feedback : '',
+      })}
+    />
+  );
+}
+
 /** Which session handed this Run its task; Goal sessions are named after their Goal. */
-function TriggerSource({
+export function TriggerSource({
   conversationId,
   runId,
   onOpen,
@@ -459,22 +479,41 @@ function TriggerSource({
   runId: string | undefined;
   onOpen: (runId: string, conversationId: string) => void;
 }) {
-  const [title, setTitle] = useState('');
+  const [source, setSource] = useState<{
+    id: string;
+    key:
+      | 'desktop.chat.namedGoal'
+      | 'desktop.chat.nativeChatHistory'
+      | 'desktop.chat.mainChat'
+      | 'desktop.chat.anotherChat';
+    title?: string;
+  }>();
   useEffect(() => {
-    client
-      .get(conversationId)
-      .then((c) =>
-        setTitle(
-          c.purpose === 'goal'
-            ? t('desktop.chat.namedGoal', { title: String(c.title) })
-            : c.purpose === 'history'
-              ? t('desktop.chat.nativeChatHistory')
-              : t('desktop.chat.mainChat'),
-        ),
-      )
-      .catch(() => setTitle(t('desktop.chat.anotherChat')));
+    let current = true;
+    void client.get(conversationId).then(
+      (chat) => {
+        if (!current) return;
+        setSource({
+          id: conversationId,
+          key:
+            chat.purpose === 'goal'
+              ? 'desktop.chat.namedGoal'
+              : chat.purpose === 'history'
+                ? 'desktop.chat.nativeChatHistory'
+                : 'desktop.chat.mainChat',
+          ...(chat.title !== undefined && { title: chat.title }),
+        });
+      },
+      () => {
+        if (current) setSource({ id: conversationId, key: 'desktop.chat.anotherChat' });
+      },
+    );
+    return () => {
+      current = false;
+    };
   }, [conversationId]);
-  if (!title) return null;
+  if (source?.id !== conversationId) return null;
+  const title = t(source.key, { title: source.title ?? '' });
   return runId ? (
     <button className="message-source" onClick={() => onOpen(runId, conversationId)}>
       {t('desktop.chat.messageSourceTitle', { title })}
@@ -3139,7 +3178,9 @@ export function ChatView({
                     }
                     onJump={(id) => void jumpToQuotedMessage(id)}
                   >
-                    {message.role === 'assistant' ? (
+                    {message.taskConfirmation ? (
+                      <TaskConfirmationHistory receipt={message.taskConfirmation} />
+                    ) : message.role === 'assistant' ? (
                       <MessageMarkdown
                         text={message.text}
                         conversationId={chat?.fileRoots?.length ? chat.conversationId : undefined}
@@ -3309,7 +3350,9 @@ export function ChatView({
               {computerUseApp ? (
                 <p>
                   {t('desktop.chat.oncePermissionHint')}
-                  {computerUseDetails?.persistable && t('desktop.chat.alwaysPermissionHint')}
+                  {computerUseDetails?.persistable && (
+                    <> {t('desktop.chat.alwaysPermissionHint')}</>
+                  )}
                 </p>
               ) : (
                 <ApprovalDetails kind={pending.kind} details={pending.details} />

@@ -1,8 +1,10 @@
+import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { ScrollLoader } from '../../ui/scroll-loader.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { desktopBridge, windowsHost } from '../../host/desktop-bridge.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import { useEffect, useRef, useState } from 'react';
 import { TextArea } from '@heroui/react/textarea';
 import type {
@@ -131,7 +133,7 @@ export function IngestionPanel({
   const [attentionGoalId, setAttentionGoalId] = useState('');
   const [attentionNote, setAttentionNote] = useState('');
   const [attentionBusy, setAttentionBusy] = useState(false);
-  const [attentionError, setAttentionError] = useState('');
+  const [attentionError, setAttentionError] = useState<MessageKey | ''>('');
   const attentionSubmission = useRef<{
     text: string;
     displayText: string;
@@ -158,7 +160,7 @@ export function IngestionPanel({
       if (!attentionSubmission.current) {
         const decisionBatchId = attentionEvent.evaluation?.batchId;
         if (!decisionBatchId) {
-          setAttentionError(t('settings.ingestion.thisDecisionHasNoSaved'));
+          setAttentionError('settings.ingestion.thisDecisionHasNoSaved');
           return;
         }
         const eventReference = {
@@ -168,6 +170,7 @@ export function IngestionPanel({
         };
         const draft = await client.goalAttentionDraft(goal.goalId, {
           note: attentionNote,
+          locale: desktopLanguage(),
           eventReference,
         });
         attentionSubmission.current = {
@@ -191,8 +194,8 @@ export function IngestionPanel({
     } catch {
       setAttentionError(
         attentionSubmission.current
-          ? t('settings.ingestion.deliveryIsUnconfirmedCheckMain')
-          : t('settings.ingestion.couldNotLoadTheDecision'),
+          ? 'settings.ingestion.deliveryIsUnconfirmedCheckMain'
+          : 'settings.ingestion.couldNotLoadTheDecision',
       );
       return;
     } finally {
@@ -317,7 +320,12 @@ export function IngestionPanel({
     }
     const names = Object.fromEntries(
       catalog.flatMap((item) =>
-        item.presentation.sources.map((source) => [source.id, source.name]),
+        localizeChannelPresentation(item.presentation, desktopLanguage()).sources.flatMap(
+          (source) => [
+            [source.id, source.name],
+            ...(source.eventApp ? [[source.eventApp, source.name]] : []),
+          ],
+        ),
       ),
     );
     return names[app] ?? (typeof detail?.app_name === 'string' ? detail.app_name : app);
@@ -569,7 +577,7 @@ export function IngestionPanel({
               <p className="event-attention-hint">
                 {t('settings.ingestion.hhUsesTheFullDecision')}
               </p>
-              {attentionError && <FeedbackToast tone="danger">{attentionError}</FeedbackToast>}
+              {attentionError && <FeedbackToast tone="danger">{t(attentionError)}</FeedbackToast>}
               <div className="event-attention-actions">
                 <button
                   className="pill primary"

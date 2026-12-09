@@ -51,8 +51,8 @@ export function GoalRules({
     adding?: boolean;
   }>();
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [saved, setSaved] = useState('');
+  const [error, setError] = useState<{ text: () => string }>();
+  const [saved, setSaved] = useState<{ text: () => string }>();
   const [confirmDelete, setConfirmDelete] = useState(false);
   async function submit(deleting = false) {
     if (!edit || saving || error || (!deleting && !edit.text.trim())) return;
@@ -65,17 +65,18 @@ export function GoalRules({
           : await save(goal.goalId, edit.index + 1, edit.text.trim(), edit.revision);
       onSaved(result);
       setEdit(undefined);
-      setSaved(
-        deliveryWarning(result) ||
+      setSaved({
+        text: () =>
+          deliveryWarning(result) ||
           t(deleting ? 'desktop.goal.ruleDeleted' : 'desktop.goal.ruleSaved'),
-      );
+      });
       setConfirmDelete(false);
     } catch (cause) {
-      setError(
+      const key =
         cause instanceof Error && cause.message === 'conflict'
-          ? t('desktop.goal.ruleChanged')
-          : t('desktop.goal.ruleSaveUnconfirmed'),
-      );
+          ? 'desktop.goal.ruleChanged'
+          : 'desktop.goal.ruleSaveUnconfirmed';
+      setError({ text: () => t(key) });
     } finally {
       setSaving(false);
     }
@@ -96,8 +97,8 @@ export function GoalRules({
               rules: [...goal.rules, ''],
               adding: true,
             });
-            setError('');
-            setSaved('');
+            setError(undefined);
+            setSaved(undefined);
             setConfirmDelete(false);
           }}
         >
@@ -130,7 +131,11 @@ export function GoalRules({
                   disabled={saving}
                   onChange={(event) => setEdit({ ...edit, text: event.target.value })}
                 />
-                {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+                {error && (
+                  <FeedbackToast event={error} tone="danger">
+                    {error.text()}
+                  </FeedbackToast>
+                )}
                 <div className="goal-rule-actions">
                   <button
                     type="button"
@@ -151,7 +156,7 @@ export function GoalRules({
                     disabled={saving}
                     onClick={() => {
                       setEdit(undefined);
-                      setError('');
+                      setError(undefined);
                     }}
                   >
                     {t('desktop.action.cancel')}
@@ -180,8 +185,8 @@ export function GoalRules({
                 })}
                 onClick={() => {
                   setEdit({ index, text: rule, revision: goal.revision, rules: goal.rules });
-                  setError('');
-                  setSaved('');
+                  setError(undefined);
+                  setSaved(undefined);
                   setConfirmDelete(false);
                 }}
               >
@@ -197,7 +202,14 @@ export function GoalRules({
           </li>
         ))}
       </ol>
-      <FeedbackToast>{saved}</FeedbackToast>
+      {saved && (
+        <FeedbackToast
+          event={saved}
+          onDismiss={() => setSaved((current) => (current === saved ? undefined : current))}
+        >
+          {saved.text()}
+        </FeedbackToast>
+      )}
     </section>
   );
 }
@@ -214,9 +226,9 @@ export function GoalTasks({
   onChanged(result?: import('./goal-task-editor.js').TaskSaveResult): void;
 }) {
   const [editing, setEditing] = useState<Task | 'new'>();
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useState<{ text: () => string }>();
   function changed(result: import('./goal-task-editor.js').TaskSaveResult) {
-    setFeedback(deliveryWarning(result) || t('desktop.goal.taskUpdated'));
+    setFeedback({ text: () => deliveryWarning(result) || t('desktop.goal.taskUpdated') });
     onChanged(result);
   }
   const rank = (task: Task) => taskStatusOrder.indexOf(taskDisplayState(task.state));
@@ -239,7 +251,7 @@ export function GoalTasks({
             disabled={!!editing}
             onClick={() => {
               setEditing('new');
-              setFeedback('');
+              setFeedback(undefined);
             }}
           >
             {t('desktop.task.add')}
@@ -259,7 +271,14 @@ export function GoalTasks({
           }}
         />
       )}
-      <FeedbackToast>{feedback}</FeedbackToast>
+      {feedback && (
+        <FeedbackToast
+          event={feedback}
+          onDismiss={() => setFeedback((current) => (current === feedback ? undefined : current))}
+        >
+          {feedback.text()}
+        </FeedbackToast>
+      )}
       {!tasks.length && <p className="goal-detail-empty">{t('desktop.task.empty')}</p>}
       <ul className="goal-task-list">
         {ordered.map((task) => {
@@ -324,7 +343,7 @@ export function GoalTasks({
                       key={task.confirmation?.confirmationId}
                       task={task}
                       onResolved={(key) => {
-                        setFeedback(t(key));
+                        setFeedback({ text: () => t(key) });
                         onChanged();
                       }}
                     />
@@ -355,7 +374,7 @@ export function GoalTasks({
                     disabled={!!editing}
                     onClick={() => {
                       setEditing(task);
-                      setFeedback('');
+                      setFeedback(undefined);
                     }}
                   >
                     {t('desktop.task.edit')}

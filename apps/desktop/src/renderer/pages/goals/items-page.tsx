@@ -257,10 +257,10 @@ export function ItemsPage({
   function compose(item: Task) {
     onCompose(
       [
-        '请协助处理下面这条任务，仍由我负责完成。',
-        '任务：' + item.title,
-        '任务编号：' + item.taskId,
-        ...(item.goalId ? ['目标编号：' + item.goalId] : []),
+        t('desktop.items.helpDraftIntro'),
+        t('desktop.items.helpDraftTitle', { value: item.title }),
+        t('desktop.items.helpDraftTaskId', { value: item.taskId }),
+        ...(item.goalId ? [t('desktop.items.helpDraftGoalId', { value: item.goalId })] : []),
         item.description,
         ...item.doneWhen.map((condition) => '- ' + condition),
       ].join('\n'),
@@ -296,7 +296,7 @@ export function ItemsPage({
                   {canComplete && (
                     <Checkbox
                       className="item-selection-control tab-card-body"
-                      aria-label={t('desktop.items.select') + item.title}
+                      aria-label={t('desktop.items.select', { title: item.title })}
                       isSelected={checkedIds.has(item.taskId)}
                       isDisabled={disableChanges}
                       onChange={(checked) => {

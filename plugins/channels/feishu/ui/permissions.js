@@ -33,7 +33,8 @@ export function mountPermissions(root, context, request) {
   retry.hidden = true;
   const rows = new Map();
   let enabled = [];
-  root.append(element('p', 'description', t('hint')));
+  const hint = element('p', 'description', t('hint'));
+  root.append(hint);
   for (const feature of ['docSearch', 'chatSend', 'mailRead', 'mailSend']) {
     const row = element('header');
     // Keep the desktop switch in the light DOM so it inherits the shared control styles.
@@ -48,8 +49,9 @@ export function mountPermissions(root, context, request) {
     input.onchange = () => update({ feature, enabled: input.checked });
     control.append(input);
     root.host.append(control);
-    row.append(element('span', '', t(feature)), slot);
-    rows.set(feature, { input, view: context.mountSwitch?.(input, t(feature)) });
+    const caption = element('span', '', t(feature));
+    row.append(caption, slot);
+    rows.set(feature, { caption, input, view: context.mountSwitch?.(input, t(feature)) });
     root.append(row);
   }
   const link = element('a', 'text-action', t('verify'));
@@ -59,8 +61,10 @@ export function mountPermissions(root, context, request) {
   const copy = button(t('copy'), 'text-action', async () => {
     try {
       await navigator.clipboard.writeText(link.href);
+      inlineStatus = 'copied';
       status.textContent = t('copied');
     } catch {
+      inlineStatus = undefined;
       status.textContent = link.href;
     }
   });
@@ -68,9 +72,13 @@ export function mountPermissions(root, context, request) {
   actions.hidden = true;
   root.append(actions, status, retry);
   let timer;
-  function error(message) {
-    if (context.showFeedback) context.showFeedback(status, message, 'danger', true);
-    else status.textContent = message;
+  let inlineStatus = 'loading';
+  function error(key) {
+    if (context.showFeedback) context.showFeedback(status, () => t(key), 'danger', true);
+    else {
+      inlineStatus = key;
+      status.textContent = t(key);
+    }
   }
   function render(disabled) {
     for (const [feature, { input, view }] of rows) {
@@ -85,6 +93,7 @@ export function mountPermissions(root, context, request) {
     try {
       const data = await request(change ? '/permissions/set' : '/permissions', change);
       if (context.signal.aborted) return;
+      inlineStatus = undefined;
       status.textContent = '';
       enabled = data.enabled;
       render(!!data.authorizationUrl);
@@ -93,17 +102,33 @@ export function mountPermissions(root, context, request) {
         link.href = data.authorizationUrl;
         timer = setTimeout(() => update(), 2000);
       }
-      if (data.failed) error(t('denied'));
-      else if (data.mailboxMissing) status.textContent = t('mailboxMissing');
+      if (data.failed) error('denied');
+      else if (data.mailboxMissing) {
+        inlineStatus = 'mailboxMissing';
+        status.textContent = t(inlineStatus);
+      }
     } catch {
       if (context.signal.aborted) return;
+      inlineStatus = undefined;
       status.textContent = '';
       retry.hidden = false;
-      error(t('error'));
+      error('error');
     }
   }
   void update();
   return {
+    updateLocale() {
+      hint.textContent = t('hint');
+      retry.textContent = t('retry');
+      link.textContent = t('verify');
+      copy.textContent = t('copy');
+      if (inlineStatus) status.textContent = t(inlineStatus);
+      for (const [feature, { input, caption, view }] of rows) {
+        caption.textContent = t(feature);
+        input.setAttribute('aria-label', t(feature));
+        view?.update();
+      }
+    },
     unmount() {
       clearTimeout(timer);
       for (const { view } of rows.values()) view?.unmount();

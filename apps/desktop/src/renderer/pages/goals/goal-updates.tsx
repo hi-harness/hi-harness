@@ -37,7 +37,7 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
   const [cursor, setCursor] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ text: () => string }>();
   const mounted = useRef(false);
   const morePending = useRef(false);
   const loadedOlder = useRef(false);
@@ -64,10 +64,10 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
         if (!stopped) {
           setItems((old) => mergeUpdates(old, page.items));
           if (!loadedOlder.current) setCursor(page.nextCursor);
-          setError('');
+          setError(undefined);
         }
       } catch {
-        if (!stopped) setError(t('desktop.goal.reconnecting'));
+        if (!stopped) setError({ text: () => t('desktop.goal.reconnecting') });
       } finally {
         if (!stopped) {
           setLoading(false);
@@ -92,10 +92,10 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
       if (mounted.current) {
         setItems((old) => mergeUpdates(old, page.items));
         setCursor(page.nextCursor);
-        setError('');
+        setError(undefined);
       }
     } catch {
-      if (mounted.current) setError(t('desktop.goal.olderUpdatesFailed'));
+      if (mounted.current) setError({ text: () => t('desktop.goal.olderUpdatesFailed') });
     } finally {
       morePending.current = false;
       if (mounted.current) setLoadingMore(false);
@@ -122,6 +122,7 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
     loading,
     loadingMore,
     error,
+    dismissError: () => setError((current) => (current === error ? undefined : current)),
     more,
     hasUnread: !isOpen && hasUnread,
   };
@@ -162,7 +163,11 @@ export function GoalUpdatesPanel({
   }
   return (
     <div className="updates-feed items-progress">
-      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      {error && (
+        <FeedbackToast event={error} tone="danger" onDismiss={feed.dismissError}>
+          {error.text()}
+        </FeedbackToast>
+      )}
       {loading && (
         <p role="status">
           <LoadingLabel>{t('desktop.goal.updatesLoading')}</LoadingLabel>

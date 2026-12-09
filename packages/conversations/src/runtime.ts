@@ -1,3 +1,4 @@
+import { taskConfirmationDisplay } from './task-confirmation-display.js';
 import { recoveryMessageLimit } from './recovery-history.js';
 import { observePreparation } from '@hh/observability';
 import { traceServiceObject } from './spans.js';
@@ -1402,6 +1403,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       .map((m) => {
         const extension =
           m.role === 'system' && m.sourceRef ? options.messageExtension?.(m.sourceRef) : undefined;
+        const taskConfirmation = taskConfirmationDisplay(m);
         let text = m.displayText ?? m.text;
         const reply = m.userInputReply;
         if (reply) {
@@ -1437,6 +1439,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               ? { origin: 'platform' as const }
               : {}),
           ...(extension && { extension }),
+          ...(taskConfirmation && { taskConfirmation }),
           ...messageSource(m.sourceRef),
           ...(m.steering ? { steering: m.steering, runId: m.steering.runId } : {}),
           ...(m.userInputRequest ? { userInputRequest: m.userInputRequest } : {}),

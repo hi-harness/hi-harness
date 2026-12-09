@@ -42,7 +42,7 @@ const messages: Record<IdeaLocale, FollowupCopy> = {
         .join(' '),
     confirmed:
       'Follow-up confirmed. Use the agreed goal, criteria, and sources to check progress. Record the initial findings and post an update when appropriate.',
-    trigger: 'Start following the goal using the agreed criteria',
+    trigger: 'Goal follow-up',
     scheduleUnavailable: 'Scheduled follow-up is unavailable. Please check again later.',
     planChanged: 'Wait for preparation to finish, then confirm the latest plan.',
     missingSources: 'Verify the available sources and agree on how to track progress first.',

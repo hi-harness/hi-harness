@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createConversationService } from '../../packages/conversations/dist/index.js';
+import { taskConfirmationDisplay } from '../../packages/conversations/dist/task-confirmation-display.js';
 import { createTaskConfirmationService } from '../../packages/goals/dist/index.js';
 import { createGoalToolService } from '../../packages/tools/dist/index.js';
 import { TaskConfirmationReplySchema } from '../../packages/contracts/dist/index.js';
@@ -159,5 +160,18 @@ test('lost delivery acknowledgement does not enqueue a second continuation after
   assert.equal(result.delivery, 'pending');
   await f.reopen();
   await createTaskConfirmationService(f.storage, f.conversations).flush(context);
-  assert.equal((await f.conversations.snapshot(context)).turns.length, 1);
+  const snapshot = await f.conversations.snapshot(context);
+  assert.equal(snapshot.turns.length, 1);
+  const saved = snapshot.messages.find(
+    (message) => message.sourceRef === 'task-confirmation:' + f.task.taskId,
+  );
+  assert.ok(saved, 'The original system message is persisted');
+  assert.equal(saved.displayText, `任务「${f.task.title}」：确认并继续`);
+  const copy = taskConfirmationDisplay(saved);
+  assert.deepEqual(copy, { taskTitle: f.task.title, decision: 'approve', feedback: '' });
+  assert.equal(taskConfirmationDisplay({ ...saved, role: 'user' }), undefined);
+  assert.equal(
+    taskConfirmationDisplay({ ...saved, text: 'older unstructured message' }),
+    undefined,
+  );
 });

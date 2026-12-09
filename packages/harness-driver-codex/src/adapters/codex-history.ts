@@ -18,7 +18,7 @@ const thread = z.object({
 });
 const summary = (item: z.infer<typeof thread>) => ({
   id: item.id,
-  title: item.name?.trim() || item.preview?.trim().slice(0, 160) || '未命名 Codex 会话',
+  title: item.name?.trim() || item.preview?.trim().slice(0, 160) || '',
   ...(item.cwd ? { cwd: item.cwd } : {}),
   ...(item.projectId ? { projectId: item.projectId } : {}),
   updatedAt: new Date(item.updatedAt * 1000).toISOString(),

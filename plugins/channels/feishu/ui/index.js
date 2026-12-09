@@ -78,7 +78,8 @@ export function mount(host, context) {
   nested.hidden = true;
   const checkbox = element('input', '');
   checkbox.type = 'checkbox';
-  nested.append(checkbox, t('descendants'));
+  const nestedCaption = document.createTextNode(t('descendants'));
+  nested.append(checkbox, nestedCaption);
   input.oninput = () => {
     const path = URL.canParse(input.value) ? new URL(input.value).pathname : '';
     nested.hidden = !/^\/(wiki|drive\/folder)\//.test(path);
@@ -97,11 +98,13 @@ export function mount(host, context) {
     add.disabled = false;
     add.focus();
   }
-  head.append(element('h3', '', t('title')), add);
+  const heading = element('h3', '', t('title'));
+  head.append(heading, add);
   const submit = element('button', 'primary', t('follow'));
   submit.type = 'submit';
   const actions = element('div', 'actions');
-  actions.append(button(t('cancel'), 'text-action', closeForm), submit);
+  const cancel = button(t('cancel'), 'text-action', closeForm);
+  actions.append(cancel, submit);
   form.append(input, nested, actions);
   const list = element('ul', 'items');
   const status = element('p', 'feedback');
@@ -109,6 +112,37 @@ export function mount(host, context) {
   const retry = button(t('reload'), 'text-action', () => void update('/watch'));
   retry.hidden = true;
   watch.append(head, form, list, status, retry);
+
+  let watchResult;
+  let refreshRows = [];
+  function renderRows() {
+    const result = watchResult;
+    list.replaceChildren();
+    refreshRows = [];
+    for (const item of result.roots) {
+      const row = element('li', '');
+      const title = external(item.url, '');
+      title.title = item.url;
+      const info = element('div', 'item-copy');
+      const captionNode = element('small', '', '');
+      info.append(title, captionNode);
+      const remove = button('×', 'remove', () => void update('/watch/remove', { id: item.id }));
+      const refresh = () => {
+        const name = item.title || t(item.kind) + ' / ' + item.token.slice(-8);
+        const caption = [item.title ? t(item.kind) : new URL(item.url).hostname];
+        if (item.descendants) caption.push(t('descendants'));
+        if (result.restricted?.includes(item.id)) caption.push(t('restricted'));
+        title.textContent = name;
+        captionNode.textContent = caption.join(' / ');
+        remove.title = t('remove');
+        remove.setAttribute('aria-label', t('remove') + ' ' + name);
+      };
+      refreshRows.push(refresh);
+      refresh();
+      row.append(info, remove);
+      list.append(row);
+    }
+  }
 
   async function update(path, params) {
     const controls = [...watch.querySelectorAll('input,button')];
@@ -118,28 +152,13 @@ export function mount(host, context) {
     try {
       const result = await request(path, params);
       if (context.signal.aborted) return;
-      list.replaceChildren();
-      for (const item of result.roots) {
-        const row = element('li', '');
-        const name = item.title || t(item.kind) + ' / ' + item.token.slice(-8);
-        const title = external(item.url, name);
-        title.title = item.url;
-        const info = element('div', 'item-copy');
-        const caption = [item.title ? t(item.kind) : new URL(item.url).hostname];
-        if (item.descendants) caption.push(t('descendants'));
-        if (result.restricted?.includes(item.id)) caption.push(t('restricted'));
-        info.append(title, element('small', '', caption.join(' / ')));
-        const remove = button('×', 'remove', () => void update('/watch/remove', { id: item.id }));
-        remove.title = t('remove');
-        remove.setAttribute('aria-label', t('remove') + ' ' + name);
-        row.append(info, remove);
-        list.append(row);
-      }
+      watchResult = result;
+      renderRows();
       if (result.inaccessibleDocuments?.length) {
         showFeedback(
           context,
           status,
-          t('denied') + ' (' + result.inaccessibleDocuments.length + ')',
+          () => t('denied') + ' (' + result.inaccessibleDocuments.length + ')',
           'danger',
         );
       } else status.textContent = result.roots.length ? '' : t('empty');
@@ -147,7 +166,12 @@ export function mount(host, context) {
       if (path === '/watch/add') closeForm();
     } catch {
       if (context.signal.aborted) return;
-      showFeedback(context, status, t(path === '/watch' ? 'readError' : 'saveError'), 'danger');
+      showFeedback(
+        context,
+        status,
+        () => t(path === '/watch' ? 'readError' : 'saveError'),
+        'danger',
+      );
       retry.hidden = false;
     } finally {
       controls.forEach((control) => {
@@ -167,7 +191,7 @@ export function mount(host, context) {
       url.password ||
       url.port
     ) {
-      showFeedback(context, status, t('invalid'), 'danger');
+      showFeedback(context, status, () => t('invalid'), 'danger');
       input.focus();
       return;
     }
@@ -177,7 +201,8 @@ export function mount(host, context) {
   const noticeHead = element('header', '');
   const badge = element('span', 'badge', t('checking'));
   badge.setAttribute('role', 'status');
-  noticeHead.append(element('h3', '', t('notices')), badge);
+  const noticeTitle = element('h3', '', t('notices'));
+  noticeHead.append(noticeTitle, badge);
   const description = element('p', 'description');
   const links = element('div', 'links');
   const refresh = button(t('reload'), 'text-action', refreshNotices);
@@ -188,6 +213,23 @@ export function mount(host, context) {
   notice.append(noticeHead, description, links);
   root.append(watch, notice);
   let timer;
+  let notices;
+  let setupLink;
+  let manualLink;
+  function renderNoticeCopy() {
+    const state = notices?.status ?? 'checking';
+    badge.textContent = t(state);
+    description.textContent =
+      state === 'ready'
+        ? t('readyDetail')
+        : state === 'blocked'
+          ? t(notices.consoleUrl ? 'setupDetail' : 'authDetail')
+          : '';
+    if (setupLink) setupLink.textContent = t('setup');
+    if (manualLink) manualLink.textContent = t('manual');
+    manage.textContent = t('manage');
+    refresh.textContent = t('reload');
+  }
   async function refreshNotices() {
     clearTimeout(timer);
     refresh.disabled = true;
@@ -200,25 +242,42 @@ export function mount(host, context) {
     if (context.signal.aborted) return;
     const state = data.status;
     badge.dataset.state = state;
-    badge.textContent = t(state);
-    description.textContent =
-      state === 'ready'
-        ? t('readyDetail')
-        : state === 'blocked'
-          ? t(data.consoleUrl ? 'setupDetail' : 'authDetail')
-          : '';
-    links.replaceChildren();
-    if (state === 'blocked' && data.configurationUrl)
-      links.append(external(data.configurationUrl, t('setup')));
-    if (state === 'blocked' && data.consoleUrl)
-      links.append(external(data.consoleUrl, t('manual')));
-    links.append(manage, refresh);
+    notices = data;
+    setupLink =
+      state === 'blocked' && data.configurationUrl
+        ? external(data.configurationUrl, t('setup'))
+        : undefined;
+    manualLink =
+      state === 'blocked' && data.consoleUrl ? external(data.consoleUrl, t('manual')) : undefined;
+    links.replaceChildren(...[setupLink, manualLink, manage, refresh].filter(Boolean));
+    renderNoticeCopy();
     refresh.disabled = false;
     if (state === 'checking') timer = setTimeout(refreshNotices, 2000);
   }
   void update('/watch');
   void refreshNotices();
   return {
+    updateLocale() {
+      heading.textContent = t('title');
+      noticeTitle.textContent = t('notices');
+      input.placeholder = t('url');
+      input.setAttribute('aria-label', t('url'));
+      nestedCaption.data = t('descendants');
+      add.textContent = t('add');
+      cancel.textContent = t('cancel');
+      submit.textContent = t('follow');
+      retry.textContent = t('reload');
+      if (
+        watchResult &&
+        !watchResult.roots.length &&
+        retry.hidden &&
+        !watchResult.inaccessibleDocuments?.length
+      ) {
+        status.textContent = t('empty');
+      }
+      for (const refreshRow of refreshRows) refreshRow();
+      renderNoticeCopy();
+    },
     unmount() {
       clearTimeout(timer);
       root.replaceChildren();

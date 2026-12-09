@@ -358,7 +358,7 @@ export function desktopAccounts(
                 );
           const goalDraftRoute =
             request.method === 'GET'
-              ? /^\/v1\/goals\/[a-zA-Z0-9_-]+\/edit-draft$/.test(target)
+              ? /^\/v1\/goals\/[a-zA-Z0-9_-]+\/edit-draft(?:\?locale=en)?$/.test(target)
               : /^\/v1\/goals\/[a-zA-Z0-9_-]+\/attention$/.test(target);
           const tasksRoute =
             request.method === 'GET'

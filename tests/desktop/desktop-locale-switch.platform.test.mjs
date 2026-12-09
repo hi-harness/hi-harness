@@ -15,7 +15,7 @@ const chrome =
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     : 'google-chrome');
 
-test('desktop Tasks, Runtime, and Skills resolve product copy in the active app language', async (t) => {
+test('desktop product copy follows App Locale and preserves pending state', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hh-locale-switch-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await build({
@@ -24,6 +24,7 @@ test('desktop Tasks, Runtime, and Skills resolve product copy in the active app 
     format: 'esm',
     outfile: join(dir, 'check.js'),
     jsx: 'automatic',
+    loader: { '.css': 'empty' },
     define: {
       'process.env.NODE_ENV': '"development"',
       __HH_DEFAULT_PET__: await readFile('apps/desktop/public/hh-default-pet/pet.json', 'utf8'),
@@ -34,6 +35,10 @@ test('desktop Tasks, Runtime, and Skills resolve product copy in the active app 
     `<!doctype html><meta charset="utf-8">
 <div id="root"></div><pre id="result"></pre><script>
 localStorage.setItem('hh.desktop.language', 'zh-CN');
+if (new URLSearchParams(location.search).get('screen') === 'activity') {
+  window.__hhWindowsHost = true;
+  window.chrome.webview = new EventTarget();
+}
 onerror = message => { document.querySelector('#result').textContent = message };
 onunhandledrejection = e => { document.querySelector('#result').textContent = String(e.reason) };
 </script><script type="module" src="check.js"></script>`,
@@ -46,6 +51,17 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
     ['runtime', 'error'],
     ['skills', 'skills'],
     ['skills', 'search'],
+    ['skills', 'error'],
+    ['schedules', 'intervals'],
+    ['storage', 'cleanup'],
+    ['activity', 'retry'],
+    ['auth', 'project'],
+    ['diagnostics', 'feedback'],
+    ['diagnostics', 'export'],
+    ['trigger', 'source'],
+    ['plugin', 'feishu'],
+    ['plugin', 'dingtalk'],
+    ['plugin', 'media'],
   ]) {
     await t.test(`${screen} (${mode})`, async (scenario) => {
       try {

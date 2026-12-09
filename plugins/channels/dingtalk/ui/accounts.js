@@ -135,28 +135,32 @@ export function accountsPanel(element, context) {
         const expiry = account?.authorizationExpiresAt;
         let message;
         if (!account)
-          message = text('此账号已不在连接列表中。', 'This account is no longer connected.');
+          message = () => text('此账号已不在连接列表中。', 'This account is no longer connected.');
         else if (account.authorizationExpired)
-          message = text('此账号的授权已过期。', 'Authorization has expired for this account.');
+          message = () =>
+            text('此账号的授权已过期。', 'Authorization has expired for this account.');
         else if (!expiry)
-          message = text('钉钉未提供到期时间。', 'DingTalk did not provide an expiry date.');
+          message = () => text('钉钉未提供到期时间。', 'DingTalk did not provide an expiry date.');
         else if (expiry === previousExpiry)
-          message = text(
-            '授权仍然有效，到期时间未变。',
-            'Authorization is still valid. The expiry date is unchanged.',
-          );
+          message = () =>
+            text(
+              '授权仍然有效，到期时间未变。',
+              'Authorization is still valid. The expiry date is unchanged.',
+            );
         else
-          message = text('授权有效期已更新。', 'The authorization expiry date has been updated.');
+          message = () =>
+            text('授权有效期已更新。', 'The authorization expiry date has been updated.');
         context.showFeedback?.(element, message, 'default');
       }
     } catch (e) {
       const message = String(e.message ?? e);
-      problem = failures[message]
-        ? text(...failures[message])
-        : text(
-            '暂时无法完成账号操作，请重试。',
-            'The account action could not be completed. Try again.',
-          );
+      problem = () =>
+        Object.hasOwn(failures, message)
+          ? text(...failures[message])
+          : text(
+              '暂时无法完成账号操作，请重试。',
+              'The account action could not be completed. Try again.',
+            );
       context.showFeedback?.(element, problem, 'danger');
       retry = () => run('status');
       if (action !== 'status') {
@@ -212,22 +216,20 @@ export function accountsPanel(element, context) {
               ? context.nativeAction('cancelInstall', { attemptId: progress.cancelId })
               : request('cancel', undefined, progress.cancelId)
             ).catch(() => {
-              problem = text(
-                '未能取消连接，请重试。',
-                'Could not cancel the connection. Try again.',
-              );
+              problem = () =>
+                text('未能取消连接，请重试。', 'Could not cancel the connection. Try again.');
               context.showFeedback?.(element, problem, 'danger');
               render();
             }),
           ),
         );
-      if (problem && !context.showFeedback) panel.append(paragraph(problem));
+      if (problem && !context.showFeedback) panel.append(paragraph(problem()));
       element.append(panel);
       return;
     }
     if (problem) {
       if (!context.showFeedback) {
-        const p = paragraph(problem);
+        const p = paragraph(problem());
         p.setAttribute('role', 'alert');
         element.append(p);
       }
@@ -341,7 +343,7 @@ export function accountsPanel(element, context) {
       if (changed) render();
     } catch {
       if (backgroundRead === read && !context.signal.aborted)
-        context.showFeedback?.(element, text(...failures.dingtalk_status_failed), 'danger');
+        context.showFeedback?.(element, () => text(...failures.dingtalk_status_failed), 'danger');
     } finally {
       if (backgroundRead === read) backgroundRead = undefined;
     }
@@ -349,6 +351,14 @@ export function accountsPanel(element, context) {
   window.addEventListener('focus', refresh, { signal: context.signal });
   void run('status');
   return {
+    updateLocale() {
+      // Account and authorization progress are owned by this instance, not the view.
+      const focus = document.activeElement;
+      const controls = [...element.querySelectorAll('button')];
+      const index = controls.indexOf(focus);
+      render();
+      if (index >= 0) element.querySelectorAll('button')[index]?.focus();
+    },
     unmount() {
       clearTimeout(timer);
       stop?.();
