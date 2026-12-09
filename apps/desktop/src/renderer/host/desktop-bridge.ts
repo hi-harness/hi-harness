@@ -17,6 +17,7 @@ type WindowsAction =
   | 'openLocalPetLink'
   | 'windowsUpdateStatus'
   | 'windowsCheckUpdates'
+  | 'windowsDownloadUpdate'
   | 'windowsOpenUpdate'
   | 'windowsCodex'
   | 'egoLiteStatus'
@@ -154,6 +155,8 @@ if (typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('hh-windows-codex-progress', { detail: message.codexProgress }),
       );
+    if (message?.updateStatus)
+      window.dispatchEvent(new CustomEvent('hh-update-status', { detail: message.updateStatus }));
     if (message?.codexReady === true) window.dispatchEvent(new Event('hh-codex-cli-applied'));
     if (message?.petOpen === true) window.dispatchEvent(new Event('hh-open-pets'));
     if (message?.petOpenMain === true) window.dispatchEvent(new Event('hh-pet-open-main'));

@@ -535,7 +535,7 @@ Windows 启动时在桌面中央显示当前桌宠的等待动画和「启动中
 
 Windows 安装版启动时优先使用已保存的 Codex CLI，然后在 PATH 的绝对目录中查找 codex.exe。仍未找到时，从当前用户注册的 OpenAI.Codex 应用中查找 CLI，应用更新后使用当前注册的安装位置。可在「设置 → Runtime → Codex → 高级选项 → 选择已安装的 Codex」中指定可执行文件。手动选择时会检查 CLI 版本、配套工具和 app-server。检测到可用路径时会显示待切换路径。
 
-「设置 → 通用 → 版本」显示当前 Windows 包的四段版本号。发行方可通过 `windowsReleaseURL` 提供 EXE 更新地址，已有的 `windowsAppInstallerURL` 继续支持 MSIX。发现新版时，用户在浏览器中下载并手动安装。未配置更新源时，客户端提示向分发者获取安装包。
+「设置 → 通用 → 版本」显示当前 Windows 包的四段版本号。公版桌面从 GitHub Release 检查新版并在本机下载、验证正式 EXE 或 MSIX。用户打开已验证的安装包完成安装。自定义发行仍可通过 `windowsReleaseURL` 或 `windowsAppInstallerURL` 提供更新源。
 
 在 Windows 客户端中点击聊天里的 HTTP 或 HTTPS 链接会使用系统默认浏览器打开。Windows 安装版支持在聊天中查看助手引用的本地图片，单击或从右键菜单放大，也可把图片复制到系统剪贴板。在消息或产物的文件菜单里可打开文件、在文件资源管理器中选中，或将副本添加到聊天草稿。引用从当前 PA 工作区及服务端为当前会话授权的项目目录解析，沿用附件的图片格式与 20 MiB 读取上限。
 

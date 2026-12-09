@@ -6,6 +6,7 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { distributionRoot, desktopConfigRoot } from '../dev/distribution.mjs';
 import { root, pnpmCommand } from '../dev/workspaces.mjs';
+import { desktopReleaseForPackage } from './desktop-release.mjs';
 
 const source = join(root, 'apps/desktop/native-windows');
 export function buildBridge(name, resources) {
@@ -55,7 +56,13 @@ export async function buildWindowsDesktop(destination, web) {
     join(root, 'apps/desktop/dev/windows-worker-gate.mjs'),
     join(resources, 'worker-gate.mjs'),
   );
-  await cp(join(desktopConfigRoot, 'desktop-release.json'), join(resources, 'release-config.json'));
+  const release = JSON.parse(
+    await readFile(join(desktopConfigRoot, 'desktop-release.json'), 'utf8'),
+  );
+  await writeFile(
+    join(resources, 'release-config.json'),
+    JSON.stringify(desktopReleaseForPackage(release, false)) + '\n',
+  );
   await cp(web, join(resources, 'web'), { recursive: true });
   await buildBridge('client-entry', resources);
   // The native Pet renderer uses sharp. It does not need a Memory model or Runtime.

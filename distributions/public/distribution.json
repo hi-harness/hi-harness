@@ -3,5 +3,5 @@
   "package": "@hh/distribution-public",
   "desktopConfigDirectory": "distributions/public/config",
   "macInstallGuide": "distributions/public/macos-install.md",
-  "updateOrigins": []
+  "updateOrigins": ["https://api.github.com", "https://github.com"]
 }

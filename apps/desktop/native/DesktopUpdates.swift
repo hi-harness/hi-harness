@@ -10,6 +10,7 @@ struct DesktopReleaseConfig: Decodable {
     var testVersion: String?
     var previewVersion: String?
     var manualUpdates: Bool?
+    var githubReleaseRepository: String?
 
     func validatedURL() throws -> URL {
         guard let manifestURL else { throw ReleaseCheckError.invalidConfiguration }
@@ -21,7 +22,7 @@ struct DesktopReleaseConfig: Decodable {
     }
 }
 
-private struct ReleaseVersion: Comparable {
+struct ReleaseVersion: Comparable {
     let parts: [Int]
     let isDevelopment: Bool
 
@@ -86,6 +87,13 @@ struct DesktopReleaseChecker {
     let config: DesktopReleaseConfig
 
     func check(session: URLSession = URLSession(configuration: .ephemeral)) async throws -> ReleaseCheckResult {
+        if let repository = config.githubReleaseRepository {
+            guard config.manifestURL == nil, config.manualUpdates != true,
+                  config.previewVersion == nil, config.testVersion == nil, config.build > 0 else {
+                throw ReleaseCheckError.invalidConfiguration
+            }
+            return try await GitHubReleaseUpdate(repository: repository, currentVersion: config.version).check(session: session)
+        }
         if config.manualUpdates == true {
             guard config.manifestURL == nil, config.previewVersion == nil, config.testVersion == nil,
                   ReleaseVersion(config.version) != nil, config.build > 0 else { throw ReleaseCheckError.invalidConfiguration }
@@ -217,10 +225,20 @@ struct DesktopReleaseChecker {
     private var updateError: String?
     private var pendingInstall: URL?
     // Controls button availability. The installer validates both apps before replacement.
-    private let canInstall = Bundle.main.object(forInfoDictionaryKey: "HHSupportsInAppUpdates") as? Bool == true
-    private var supportsAutoDownload: Bool { canInstall && DesktopEdition.autoDownloadPreference != nil }
+    private let inAppInstallEnabled = Bundle.main.object(forInfoDictionaryKey: "HHSupportsInAppUpdates") as? Bool == true
+    private let githubUpdate: GitHubReleaseUpdate?
+    private var usesGitHub: Bool { githubUpdate != nil }
+    private var manualVersion: String?
+    private lazy var canReplaceGitHubBuild = DesktopUpdateInstaller.canReplace(Bundle.main.bundleURL.resolvingSymlinksInPath())
+    private var canInstall: Bool {
+        guard inAppInstallEnabled else { return false }
+        guard usesGitHub else { return true }
+        guard let version = result?.latestVersion, manualVersion != version else { return false }
+        return canReplaceGitHubBuild
+    }
+    private var supportsAutoDownload: Bool { !usesGitHub && canInstall && DesktopEdition.autoDownloadPreference != nil }
     private var autoDownloadEnabled: Bool {
-        guard canInstall, let key = DesktopEdition.autoDownloadPreference else { return false }
+        guard supportsAutoDownload, let key = DesktopEdition.autoDownloadPreference else { return false }
         return UserDefaults.standard.object(forKey: key) as? Bool ?? true
     }
     var canNotify: () -> Bool = { true }
@@ -235,6 +253,11 @@ struct DesktopReleaseChecker {
     init(resources: URL, directory: URL? = nil, session: URLSession = URLSession(configuration: .ephemeral),
          showResult: (@MainActor (ReleaseCheckResult) -> Void)? = nil) {
         self.resources = resources
+        if let config = try? Self.releaseConfig(resources), let repository = config.githubReleaseRepository {
+            githubUpdate = GitHubReleaseUpdate(repository: repository, currentVersion: config.version)
+        } else {
+            githubUpdate = nil
+        }
         self.session = session
         self.showResult = showResult
         self.directory = (directory ?? resources).appendingPathComponent("desktop-update", isDirectory: true)
@@ -349,7 +372,7 @@ struct DesktopReleaseChecker {
     }
 
     func setAutoDownloadEnabled(_ enabled: Bool) throws {
-        guard canInstall, let autoDownloadPreference = DesktopEdition.autoDownloadPreference else { throw DesktopUpdateError(DesktopLanguage.text("当前版本不支持自动预下载。", "This build does not support automatic predownloads.")) }
+        guard supportsAutoDownload, let autoDownloadPreference = DesktopEdition.autoDownloadPreference else { throw DesktopUpdateError(DesktopLanguage.text("当前版本不支持自动预下载。", "This build does not support automatic predownloads.")) }
         UserDefaults.standard.set(enabled, forKey: autoDownloadPreference)
         onChange?()
         if enabled { Task { await downloadIfEnabled() } }
@@ -379,28 +402,31 @@ struct DesktopReleaseChecker {
                 let id = UUID()
                 downloadID = id; downloadPercent = 0
                 phase = "downloading"; onChange?()
-                var request = URLRequest(url: url, timeoutInterval: 60)
-                request.httpShouldHandleCookies = false
-                let temp = try DesktopTemporaryDirectory.resolve().appendingPathComponent("hh-update-" + id.uuidString)
+                let temp = directory.appendingPathComponent(".download-" + id.uuidString)
                 defer { try? FileManager.default.removeItem(at: temp) }
-                let delegate = UpdateDownload(size: size, destination: temp) { [weak self] percent in
+                let progress: @Sendable (Int) -> Void = { [weak self] percent in
                     Task { @MainActor [weak self] in
                         guard let self, self.downloadID == id, percent > (self.downloadPercent ?? 0) else { return }
                         self.downloadPercent = percent
                         self.onChange?()
                     }
                 }
-                let response = try await delegate.start(request, configuration: session.configuration)
-                downloadID = nil; downloadPercent = nil
-                phase = "verifying"; onChange?()
-                guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                      http.url?.scheme == "https" else {
-                    throw DesktopUpdateError(DesktopLanguage.text("下载地址返回了无效响应。", "The download server returned an invalid response."))
+                let verify: @MainActor () -> Void = {
+                    self.downloadID = nil; self.downloadPercent = nil
+                    self.phase = "verifying"; self.onChange?()
                 }
-                try await Task.detached { try DesktopUpdateInstaller.verifyDMG(temp, size: size, sha256: hash) }.value
-                for old in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                    where old.lastPathComponent.hasPrefix("update-") && old.pathExtension == "dmg" && old != file {
-                    try FileManager.default.removeItem(at: old)
+                if let githubUpdate {
+                    try await githubUpdate.download(url, to: temp, size: size, sha256: hash,
+                        session: session, onProgress: progress, onVerify: verify)
+                } else {
+                    try await DesktopUpdateDownload.save(url, to: temp, size: size, sha256: hash,
+                        session: session, onProgress: progress, onVerify: verify)
+                }
+                if !usesGitHub {
+                    for old in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                        where old.lastPathComponent.hasPrefix("update-") && old.pathExtension == "dmg" && old != file {
+                        try FileManager.default.removeItem(at: old)
+                    }
                 }
                 try FileManager.default.moveItem(at: temp, to: file)
             }
@@ -418,16 +444,26 @@ struct DesktopReleaseChecker {
             }.value
             try await onInstallReady()
         } catch {
+            if usesGitHub && phase == "preparing" { manualVersion = version }
             cancelInstall(error)
             updateError = DesktopUpdateError.display(error)
             NSLog("Desktop update failed: %@", error.localizedDescription)
         }
     }
 
-    func openDownloaded() {
-        guard let result, let file = cachedDMG(result), isDownloaded(result) else { return }
+    func openDownloaded() async {
+        guard !busy, !checking, let result, let file = cachedDMG(result), isDownloaded(result) else { return }
+        defer { busy = false; phase = nil; onChange?() }
+        if usesGitHub, let size = result.size, let hash = result.sha256 {
+            busy = true; phase = "verifying"; onChange?()
+            do { try await Task.detached { try DesktopUpdateInstaller.verifyDMG(file, size: size, sha256: hash) }.value }
+            catch {
+                try? FileManager.default.removeItem(at: file)
+                updateError = DesktopUpdateError.display(error)
+                return
+            }
+        }
         updateError = NSWorkspace.shared.open(file) ? nil : DesktopLanguage.text("无法打开已下载的安装包。", "Could not open the downloaded installer.")
-        onChange?()
     }
 
     func launchInstaller() throws {
@@ -447,16 +483,25 @@ struct DesktopReleaseChecker {
         onChange?()
     }
 
-    private func checker() throws -> DesktopReleaseChecker {
-        do { return DesktopReleaseChecker(config: try JSONDecoder().decode(DesktopReleaseConfig.self, from: Data(contentsOf: resources.appendingPathComponent("release-config.json")))) }
+    private static func releaseConfig(_ resources: URL) throws -> DesktopReleaseConfig {
+        do { return try JSONDecoder().decode(DesktopReleaseConfig.self, from: Data(contentsOf: resources.appendingPathComponent("release-config.json"))) }
         catch { throw ReleaseCheckError.invalidConfiguration }
+    }
+
+    private func checker() throws -> DesktopReleaseChecker {
+        try DesktopReleaseChecker(config: Self.releaseConfig(resources))
     }
     @objc func checkManually() {
         Task {
             guard await check() else { return }
             if let failure {
                 let alert = NSAlert(); alert.messageText = DesktopLanguage.text("暂时无法检查更新", "Could not check for updates")
-                alert.informativeText = failure == .networkFailure ? DesktopLanguage.text("请检查网络连接后重试。", "Check your network connection and try again.") : DesktopLanguage.text("更新信息暂时不可用，请稍后重试。", "Update information is unavailable. Try again later.")
+                switch failure {
+                case .networkFailure:
+                    alert.informativeText = DesktopLanguage.text("请检查网络连接后重试。", "Check your network connection and try again.")
+                default:
+                    alert.informativeText = DesktopLanguage.text("更新信息暂时不可用，请稍后重试。", "Update information is unavailable. Try again later.")
+                }
                 alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close")); alert.runModal()
             } else if let result { await present(result) }
         }
@@ -481,7 +526,7 @@ struct DesktopReleaseChecker {
         }
         await downloadIfEnabled()
         let downloaded = isDownloaded(next)
-        if notify, !Task.isCancelled, snoozedUntil == nil, next.state == "update_available",
+        if notify, !usesGitHub, !Task.isCancelled, snoozedUntil == nil, next.state == "update_available",
            let version = next.latestVersion, !notifiedVersions.contains(version),
            supportsAutoDownload ? (downloaded || !autoDownloadEnabled) : !downloaded {
             if canNotify() {
@@ -538,7 +583,7 @@ struct DesktopReleaseChecker {
                 notifiedVersions.remove(result.latestVersion!)
                 remindLater(until: until)
             } else if choice == .alertFirstButtonReturn && downloaded && !canInstall {
-                openDownloaded()
+                await openDownloaded()
             } else if choice == .alertFirstButtonReturn {
                 Task {
                     await perform(install: canInstall)
@@ -552,6 +597,10 @@ struct DesktopReleaseChecker {
                     }
                 }
             }
+        case "no_compatible_asset":
+            alert.messageText = DesktopLanguage.text("新版暂无适用于此设备的安装包", "The new version has no installer for this device")
+            alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
+            alert.runModal()
         case "no_release":
             alert.messageText = DesktopLanguage.text("暂无可用发布版本", "No release is available"); alert.informativeText = DesktopLanguage.text("当前版本为 \(result.currentVersion)。", "Current version: \(result.currentVersion).")
             alert.addButton(withTitle: DesktopLanguage.text("关闭", "Close"))
@@ -588,16 +637,35 @@ private struct DesktopUpdateError: LocalizedError {
     }
 }
 
+enum DesktopUpdateDownload {
+    @MainActor static func save(_ url: URL, to destination: URL, size: Int64, sha256: String,
+                                session: URLSession, allowedURL: ((URL) -> Bool)? = nil,
+                                onProgress: @escaping @Sendable (Int) -> Void, onVerify: @MainActor () -> Void) async throws {
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.httpShouldHandleCookies = false
+        let delegate = UpdateDownload(size: size, destination: destination, allowedURL: allowedURL, onProgress: onProgress)
+        let response = try await delegate.start(request, configuration: session.configuration)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let finalURL = http.url, finalURL.scheme == "https", allowedURL?(finalURL) != false else {
+            throw DesktopUpdateError(DesktopLanguage.text("下载地址返回了无效响应。", "The download server returned an invalid response."))
+        }
+        onVerify()
+        try await Task.detached { try DesktopUpdateInstaller.verifyDMG(destination, size: size, sha256: sha256) }.value
+    }
+}
+
 private final class UpdateDownload: NSObject, URLSessionDownloadDelegate {
     private let size: Int64
     private let destination: URL
     private let onProgress: @Sendable (Int) -> Void
+    private let allowedURL: ((URL) -> Bool)?
     private let response = AsyncThrowingStream<URLResponse, Error>.makeStream()
     private var result: Result<URLResponse, Error>?
 
-    init(size: Int64, destination: URL, onProgress: @escaping @Sendable (Int) -> Void) {
+    init(size: Int64, destination: URL, allowedURL: ((URL) -> Bool)?, onProgress: @escaping @Sendable (Int) -> Void) {
         self.size = size
         self.destination = destination
+        self.allowedURL = allowedURL
         self.onProgress = onProgress
     }
 
@@ -645,7 +713,8 @@ private final class UpdateDownload: NSObject, URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard request.url?.scheme == "https", request.url?.user == nil, request.url?.password == nil else {
+        guard let url = request.url, url.scheme == "https", url.user == nil, url.password == nil,
+              allowedURL?(url) != false else {
             completionHandler(nil)
             return
         }
@@ -682,6 +751,12 @@ enum DesktopUpdateInstaller {
         var requirement: SecRequirement?
         guard SecRequirementCreateWithString(developerID as CFString, [], &requirement) == errSecSuccess else { return false }
         return SecStaticCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }
+
+    static func canReplace(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        return !url.path.hasPrefix("/Volumes/") && fm.isWritableFile(atPath: url.path) &&
+            fm.isWritableFile(atPath: url.deletingLastPathComponent().path) && isDeveloperID(url)
     }
 
     private static func team(_ code: SecStaticCode) -> String? {

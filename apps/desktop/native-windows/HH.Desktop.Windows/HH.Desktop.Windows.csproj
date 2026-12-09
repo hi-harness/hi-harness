@@ -15,6 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <AssemblyMetadata Include="HHDesktopAnalyticsEndpoint" Value="$(HHDesktopAnalyticsEndpoint)" Condition="'$(HHDesktopAnalyticsEndpoint)' != ''" />
+    <Compile Include="../../../../plugins/desktop/update/GitHubReleaseUpdate.cs" Link="GitHubReleaseUpdate.cs" />
     <Resource Include="Assets/HH.ico" />
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4370.26" />
   </ItemGroup>

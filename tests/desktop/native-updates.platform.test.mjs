@@ -23,6 +23,7 @@ test(
         'swiftc',
         'apps/desktop/native/DesktopLanguage.swift',
         'apps/desktop/native/DesktopUpdates.swift',
+        'plugins/desktop/update/GitHubReleaseUpdate.swift',
         'apps/desktop/native/DesktopStorage.swift',
         'apps/desktop/native/RuntimeLog.swift',
         'apps/desktop/native/DesktopEdition.swift',

@@ -29,7 +29,9 @@ const binary = 'Contents/MacOS/HHCollector';
 const configFile = join(directory, 'desktop.json');
 const hashFile = join(directory, 'native-build.sha256');
 const tsc = join(root, 'node_modules/typescript/bin/tsc');
-const nativeDirectories = ['apps/desktop/native'].map((path) => join(root, path));
+const nativeDirectories = ['apps/desktop/native', 'plugins/desktop/update'].map((path) =>
+  join(root, path),
+);
 const brandingSources = ['apps/desktop/public/hh-app-icon.png'].map((path) => join(root, path));
 const nativeSources = [
   'apps/desktop/native/CollectorApp.swift',
@@ -55,6 +57,7 @@ const nativeSources = [
   'apps/desktop/native/DesktopStorage.swift',
   'apps/desktop/native/InstalledSetup.swift',
   'apps/desktop/native/DesktopUpdates.swift',
+  'plugins/desktop/update/GitHubReleaseUpdate.swift',
   'apps/desktop/native/EgoLiteInstaller.swift',
   'apps/desktop/native/NotificationSource.swift',
   'apps/desktop/native/NotificationSubscriptions.swift',

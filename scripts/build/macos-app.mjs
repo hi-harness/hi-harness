@@ -14,6 +14,7 @@ import {
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { desktopConfigRoot, distribution, distributionRoot } from '../dev/distribution.mjs';
+import { desktopReleaseForPackage } from './desktop-release.mjs';
 import { releasePolicy } from './release-policy.mjs';
 import { auditBundleCredentials } from './audit-bundle-credentials.mjs';
 import { root } from '../dev/workspaces.mjs';
@@ -41,7 +42,11 @@ if (identity !== '-' && !/^Developer ID Application: .+ \([A-Z0-9]{10}\)$/.test(
 const sourceConfig = resolve(args[2] ?? join(desktopConfigRoot, 'desktop-bundle.json'));
 const releaseFile = resolve(args[3] ?? join(desktopConfigRoot, 'desktop-release.json'));
 const releaseConfig = JSON.parse(await readFile(releaseFile, 'utf8'));
-const { version, build, testVersion, previewVersion } = releaseConfig;
+const packagedReleaseConfig = desktopReleaseForPackage(
+  releaseConfig,
+  process.env.HH_ENABLE_GITHUB_RELEASE_UPDATES === '1',
+);
+const { version, build, testVersion, previewVersion } = packagedReleaseConfig;
 if (
   previewVersion !== undefined &&
   (testVersion !== undefined ||
@@ -57,20 +62,47 @@ if (
     !testVersion.startsWith(version + '-sit.'))
 )
   throw new Error('Invalid SIT test version');
-const manualUpdates = releaseConfig.manualUpdates === true;
-if (manualUpdates && (releaseConfig.manifestURL !== undefined || testVersion || previewVersion))
+const manualUpdates = packagedReleaseConfig.manualUpdates === true;
+const githubRepository = packagedReleaseConfig.githubReleaseRepository;
+if (githubRepository !== undefined) {
+  if (
+    typeof githubRepository !== 'string' ||
+    !/^[A-Za-z0-9_-]+\/[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(githubRepository) ||
+    manualUpdates ||
+    packagedReleaseConfig.manifestURL !== undefined ||
+    testVersion ||
+    previewVersion
+  )
+    throw new Error('Invalid GitHub Release update configuration');
+  for (const origin of ['https://api.github.com', 'https://github.com']) {
+    if (
+      distribution.package === '@hh/distribution-public' &&
+      !distribution.updateOrigins?.includes(origin)
+    )
+      throw new Error(
+        'Public GitHub update origins must be in the distribution updateOrigins list',
+      );
+    (await releasePolicy())?.auditUpdate(origin);
+  }
+}
+if (
+  manualUpdates &&
+  (packagedReleaseConfig.manifestURL !== undefined || testVersion || previewVersion)
+)
   throw new Error('Manual updates require a standalone installer without an update manifest');
-if (distribution.package === '@hh/distribution-public' && releaseConfig.manifestURL) {
-  const { origin, protocol } = new URL(releaseConfig.manifestURL);
+if (distribution.package === '@hh/distribution-public' && packagedReleaseConfig.manifestURL) {
+  const { origin, protocol } = new URL(packagedReleaseConfig.manifestURL);
   if (protocol !== 'https:' || !distribution.updateOrigins?.includes(origin))
     throw new Error('Public update service must be in the distribution updateOrigins list');
-  (await releasePolicy())?.auditUpdate(releaseConfig.manifestURL);
+  (await releasePolicy())?.auditUpdate(packagedReleaseConfig.manifestURL);
 }
 if (
   !manualUpdates &&
+  !githubRepository &&
   !testVersion &&
   !previewVersion &&
-  (!releaseConfig.manifestURL || new URL(releaseConfig.manifestURL).protocol !== 'https:')
+  (!packagedReleaseConfig.manifestURL ||
+    new URL(packagedReleaseConfig.manifestURL).protocol !== 'https:')
 )
   throw new Error('Configure the HTTPS manifestURL before packaging hi harness');
 const { appName, bundleIdentifier, dataDirectoryName, artifactPrefix } = macOSAppIdentity(
@@ -146,7 +178,9 @@ run(process.execPath, ['scripts/build/desktop.mjs', app, '-', '--with-local-host
   env: { ...process.env, HH_PACKAGED_DESKTOP_VERSION: displayVersion },
 });
 const assembledRuntime = join(stage, 'runtime');
-run(process.execPath, ['scripts/build/runtime.mjs', assembledRuntime, releaseFile]);
+const packagedReleaseFile = join(stage, 'release-config.json');
+await writeFile(packagedReleaseFile, JSON.stringify(packagedReleaseConfig) + '\n');
+run(process.execPath, ['scripts/build/runtime.mjs', assembledRuntime, packagedReleaseFile]);
 for (const name of await readdir(assembledRuntime))
   await rename(join(assembledRuntime, name), join(resources, name));
 const runtimeProduct = join(resources, 'app');

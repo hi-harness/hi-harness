@@ -5,6 +5,7 @@ import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
 import { useDesktopUpdate } from './desktop-update.js';
 import { SettingsFormLabel, SettingsFormRow } from './settings-form-row.js';
+import { ReleaseNotes } from './release-notes.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
 
 declare const __HH_BUILD_INFO__: {
@@ -16,34 +17,22 @@ declare const __HH_BUILD_INFO__: {
 
 export function AutoDownloadUpdateSetting() {
   const labelId = useId();
-  const { update, actionPending, statusLoading, statusFailed, autoDownloadError, act } =
-    useDesktopUpdate();
+  const { update, actionPending, autoDownloadError, act } = useDesktopUpdate();
   const enabled = update?.autoDownloadEnabled;
+  if (typeof enabled !== 'boolean') return null;
 
   return (
     <SettingsFormRow
       label={t('settings.version.autoDownload')}
       labelId={labelId}
       action={
-        typeof enabled === 'boolean' ? (
-          <UiSwitch
-            as="input"
-            aria-labelledby={labelId}
-            checked={enabled}
-            disabled={actionPending}
-            onChange={(event) => void act('desktopSetAutoDownload', event.target.checked)}
-          />
-        ) : (
-          <small className="muted" role="status">
-            {statusFailed && !statusLoading ? (
-              <FeedbackToast tone="danger">{t('settings.version.statusFailed')}</FeedbackToast>
-            ) : statusLoading ? (
-              <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
-            ) : (
-              t('settings.version.autoDownloadUnavailable')
-            )}
-          </small>
-        )
+        <UiSwitch
+          as="input"
+          aria-labelledby={labelId}
+          checked={enabled}
+          disabled={actionPending}
+          onChange={(event) => void act('desktopSetAutoDownload', event.target.checked)}
+        />
       }
     >
       {autoDownloadError && <FeedbackToast tone="danger">{autoDownloadError}</FeedbackToast>}
@@ -79,6 +68,7 @@ export function BuildInfo() {
                 update_available: '',
                 up_to_date: t('settings.version.upToDate'),
                 no_release: t('settings.version.noRelease'),
+                no_compatible_asset: t('settings.version.noCompatibleAsset'),
                 manual_install: t('settings.version.separateInstaller'),
                 test_build: t('settings.version.separateInstaller'),
                 production_preview: t('settings.version.separateInstaller'),
@@ -222,9 +212,9 @@ export function BuildInfo() {
               </div>
             )}
             {showNotes && (
-              <p className="desktop-update-notes-body" id={notesId} hidden={!notesOpen}>
-                {notes?.trim() ? notes : t('settings.version.noNotes')}
-              </p>
+              <div className="desktop-update-notes-body" id={notesId} hidden={!notesOpen}>
+                {notes?.trim() ? <ReleaseNotes text={notes} /> : t('settings.version.noNotes')}
+              </div>
             )}
           </div>
         )}

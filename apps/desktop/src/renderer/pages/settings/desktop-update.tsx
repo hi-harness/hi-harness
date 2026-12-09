@@ -14,10 +14,12 @@ import {
 import { desktopIdentity } from '../../host/account-client.js';
 import { Icon } from '../../ui/components.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
+import { ReleaseNotes } from './release-notes.js';
 
 type DesktopUpdateStatus = {
   supported: boolean;
   manualWindows?: boolean;
+  provider?: 'github';
   packageVersion?: string;
   checking?: boolean;
   busy?: boolean;
@@ -35,6 +37,7 @@ type DesktopUpdateStatus = {
       | 'update_available'
       | 'up_to_date'
       | 'no_release'
+      | 'no_compatible_asset'
       | 'test_build'
       | 'production_preview'
       | 'manual_install';
@@ -61,13 +64,20 @@ const actionErrors: Record<UpdateAction, MessageKey> = {
 
 const windowsUpdateBridge = {
   async postMessage({ method }: { method: string }) {
-    if (method === 'desktopDownloadUpdate') return windowsRequest('windowsOpenUpdate');
-    if (method !== 'desktopUpdateStatus' && method !== 'desktopCheckUpdates')
-      throw new Error('unavailable');
-    const value = await windowsRequest(
-      method === 'desktopUpdateStatus' ? 'windowsUpdateStatus' : 'windowsCheckUpdates',
-    );
-    return JSON.parse(value!) as DesktopUpdateStatus;
+    const action = {
+      desktopDownloadUpdate: 'windowsDownloadUpdate',
+      desktopOpenUpdatePackage: 'windowsOpenUpdate',
+      desktopUpdateStatus: 'windowsUpdateStatus',
+      desktopCheckUpdates: 'windowsCheckUpdates',
+    }[method] as
+      | 'windowsDownloadUpdate'
+      | 'windowsOpenUpdate'
+      | 'windowsUpdateStatus'
+      | 'windowsCheckUpdates'
+      | undefined;
+    if (!action) throw new Error('unavailable');
+    const value = await windowsRequest(action);
+    return value === null ? undefined : (JSON.parse(value) as DesktopUpdateStatus);
   },
 };
 
@@ -122,26 +132,40 @@ function useNativeDesktopUpdate() {
         if (typeof preference === 'boolean') {
           setUpdate((previous) => previous && { ...previous, autoDownloadEnabled: preference });
         }
-      } else if (native === windowsUpdateBridge && method === 'desktopCheckUpdates') {
+      } else if (native === windowsUpdateBridge && result) {
         setUpdate(result as DesktopUpdateStatus);
       }
     } catch {
-      if (native === windowsUpdateBridge && method === 'desktopCheckUpdates')
-        setUpdate(
-          (previous) =>
-            previous && {
-              ...previous,
-              result: null,
-              checkedAt: null,
-              error: 'check_failed',
-            },
-        );
+      if (native === windowsUpdateBridge) {
+        const status = await windowsUpdateBridge
+          .postMessage({ method: 'desktopUpdateStatus' })
+          .catch(() => undefined);
+        if (status?.provider === 'github') setUpdate(status);
+        else if (method === 'desktopCheckUpdates') {
+          setUpdate(
+            (previous) =>
+              previous && { ...previous, result: null, checkedAt: null, error: 'check_failed' },
+          );
+        }
+      }
       setFailed(method);
     } finally {
       pendingAction.current = undefined;
       setPending(undefined);
     }
   }
+
+  const initialWindowsCheck = useRef(false);
+  useEffect(() => {
+    if (
+      native !== windowsUpdateBridge ||
+      update?.provider !== 'github' ||
+      initialWindowsCheck.current
+    )
+      return;
+    initialWindowsCheck.current = true;
+    if (!update.checkedAt) void act('desktopCheckUpdates');
+  }, [native, update, act]);
 
   const available = update?.result?.state === 'update_available';
   const checking = pending === 'desktopCheckUpdates' || Boolean(update?.checking);
@@ -171,8 +195,6 @@ function useNativeDesktopUpdate() {
     actionPending: pending !== undefined,
     progress,
     phaseLabel,
-    statusLoading: Boolean(native && !update && !statusFailed),
-    statusFailed,
     autoDownloadError: failed === 'desktopSetAutoDownload' ? error : '',
     error: failed === 'desktopSetAutoDownload' ? '' : error,
     act,
@@ -242,7 +264,7 @@ export function DesktopUpdateButton() {
         ) : busy && !checking ? (
           <LoadingSpinner />
         ) : (
-          <Icon name="arrow-down" />
+          <Icon name="import" />
         )}
       </button>
       <div className="rail-update-tooltip" id={tooltipId} role="tooltip">
@@ -252,7 +274,7 @@ export function DesktopUpdateButton() {
           ) : (
             <>
               <strong>{title}</strong>
-              {update.result?.notes && <p>{update.result.notes}</p>}
+              {update.result?.notes?.trim() && <ReleaseNotes text={update.result.notes} preview />}
               <small>
                 {checking ? (
                   <LoadingLabel>{t('settings.version.checkingUpdate')}</LoadingLabel>

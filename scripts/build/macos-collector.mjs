@@ -121,6 +121,7 @@ const sources = [
   'apps/desktop/native/DesktopStorage.swift',
   'apps/desktop/native/InstalledSetup.swift',
   'apps/desktop/native/DesktopUpdates.swift',
+  'plugins/desktop/update/GitHubReleaseUpdate.swift',
   'apps/desktop/native/EgoLiteInstaller.swift',
 ]
   .filter(

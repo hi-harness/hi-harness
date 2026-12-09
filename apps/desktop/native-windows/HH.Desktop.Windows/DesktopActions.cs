@@ -226,10 +226,14 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                 try { await runtime.RequireIdentity(value, default); result = owner.TakeLink(); }
                 catch (Exception) { error = "identity_changed"; }
                 break;
-            case "windowsUpdateStatus" or "windowsCheckUpdates" or "windowsOpenUpdate" when runtime != null:
+            case "windowsUpdateStatus" or "windowsCheckUpdates" or "windowsDownloadUpdate" or "windowsOpenUpdate" when runtime != null:
                 try {
-                    if (action == "windowsOpenUpdate") updates.Open();
-                    else result = await updates.Status(runtime.Resources, action == "windowsCheckUpdates");
+                    if (action == "windowsOpenUpdate") result = await updates.OpenUpdate();
+                    else if (action == "windowsDownloadUpdate") result = await updates.DownloadUpdate(status => {
+                        if (owner.IsLoaded && IsApplicationPage(core.Source, entry))
+                            core.PostWebMessageAsJson("{\"updateStatus\":" + status + "}");
+                    });
+                    else result = await updates.Status(runtime.Resources, action == "windowsCheckUpdates", runtime.Data);
                 } catch (Exception ex) { Console.Error.WriteLine("windows_update: " + ex.GetType().Name); error = "update_failed"; }
                 break;
             case "windowsCodex" when owner.Codex is { } codex && value != null:

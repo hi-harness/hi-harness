@@ -14,6 +14,7 @@ import {
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
+import { desktopReleaseForPackage } from './desktop-release.mjs';
 import { buildBridge } from './windows-desktop.mjs';
 import { auditBundleCredentials } from './audit-bundle-credentials.mjs';
 import { installLocalHost } from './local-host.mjs';
@@ -76,7 +77,10 @@ const app = join(resources, 'app');
 const node = join(resources, 'bin/node.exe');
 const windows = join(root, 'apps/desktop/native-windows');
 const releaseFile = join(desktopConfigRoot, 'desktop-release.json');
-const release = JSON.parse(await readFile(releaseFile, 'utf8'));
+const release = desktopReleaseForPackage(
+  JSON.parse(await readFile(releaseFile, 'utf8')),
+  (!stageOnly && !testSigning) || process.env.HH_DEV_GITHUB_RELEASE_UPDATES === '1',
+);
 if (release.testVersion || release.previewVersion)
   throw new Error('A production release configuration is required.');
 const productVersion = /^(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})\.(0|[1-9]\d{0,4})$/.exec(
@@ -109,7 +113,9 @@ if (
 run(process.execPath, ['scripts/build/desktop.mjs', payload]);
 await rm(join(payload, '.hh-desktop-product'));
 const assembledRuntime = join(stage, 'runtime');
-run(process.execPath, ['scripts/build/runtime.mjs', assembledRuntime, releaseFile]);
+const packagedReleaseFile = join(stage, 'release-config.json');
+await writeFile(packagedReleaseFile, JSON.stringify(release) + '\n');
+run(process.execPath, ['scripts/build/runtime.mjs', assembledRuntime, packagedReleaseFile]);
 await cp(assembledRuntime, resources, { recursive: true, verbatimSymlinks: true });
 run(process.execPath, [pnpm, 'exec', 'tsc', '-b', 'distributions/local-host']);
 const additionalPackages = await installLocalHost(app);

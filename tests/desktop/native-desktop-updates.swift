@@ -96,11 +96,54 @@ private final class ReleaseProtocol: URLProtocol {
         // The real distribution config must query its endpoint instead of entering a test/preview skip path.
         let packaged = try JSONDecoder().decode(DesktopReleaseConfig.self, from: Data(contentsOf: URL(fileURLWithPath: ProcessInfo.processInfo.environment["HH_TEST_RELEASE_CONFIG"] ?? "config/desktop-release.json")))
         precondition(packaged.testVersion == nil && packaged.previewVersion == nil)
-        ReleaseProtocol.respond = { request in
-            precondition(packaged.manualUpdates != true && request.url == packaged.manifestURL)
-            return (200, ["Content-Type": "application/json"], try data(nil))
+        if let repository = packaged.githubReleaseRepository {
+            let github = GitHubReleaseUpdate(repository: repository, currentVersion: "0.3.23")
+            let tag = "v0.3.24"
+            let name = "HH-Public-0.3.24-arm64.dmg"
+            let url = URL(string: "https://github.com/\(repository)/releases/download/\(tag)/\(name)")!
+            let asset: [String: Any] = ["name": name, "state": "uploaded", "browser_download_url": url.absoluteString,
+                "digest": "sha256:" + String(repeating: "a", count: 64), "size": 8]
+            func githubData(_ assets: [[String: Any]], prerelease: Bool = false) throws -> Data {
+                try JSONSerialization.data(withJSONObject: ["tag_name": tag, "draft": false, "prerelease": prerelease,
+                    "body": "Release notes", "assets": assets])
+            }
+            let fixture = try githubData([asset])
+            let matched = try github.evaluate(fixture, architectures: ["arm64", "universal"])
+            expect(matched.state == "update_available" && matched.downloadURL == url && matched.size == 8)
+            expect(try github.evaluate(fixture, architectures: ["universal"]).state == "no_compatible_asset")
+            let publicName = "hi-harness-0.3.24-universal.dmg"
+            let publicURL = URL(string: "https://github.com/\(repository)/releases/download/\(tag)/\(publicName)")!
+            var publicAsset = asset
+            publicAsset["name"] = publicName
+            publicAsset["browser_download_url"] = publicURL.absoluteString
+            let publicFixture = try githubData([publicAsset])
+            for architectures in [["arm64", "universal"], ["universal"]] {
+                let publicUpdate = try github.evaluate(publicFixture, architectures: architectures)
+                expect(publicUpdate.state == "update_available" && publicUpdate.downloadURL == publicURL)
+            }
+            expect(try GitHubReleaseUpdate(repository: repository, currentVersion: "0.3.25")
+                .evaluate(fixture, architectures: ["arm64"]).state == "up_to_date")
+            for invalid in [try githubData([asset], prerelease: true),
+                            try githubData([asset.merging(["digest": "bad"], uniquingKeysWith: { _, next in next })]),
+                            try githubData([asset.merging(["browser_download_url": "https://example.test/installer.dmg"], uniquingKeysWith: { _, next in next })])] {
+                do { _ = try github.evaluate(invalid, architectures: ["arm64"]); fatalError("Expected invalid release rejection") }
+                catch { expect(error as? ReleaseCheckError == .invalidResponse) }
+            }
+            expect(!GitHubReleaseUpdate.allowsDownload(URL(string: "https://github.com.example.test/file")!))
+            expect(GitHubReleaseUpdate.allowsDownload(URL(string: "https://release-assets.githubusercontent.com/file")!))
+            ReleaseProtocol.respond = { request in
+                precondition(request.url?.absoluteString == "https://api.github.com/repos/\(repository)/releases/latest")
+                precondition(request.value(forHTTPHeaderField: "Accept") == "application/vnd.github+json")
+                return (404, ["Content-Type": "application/json"], Data())
+            }
+            expect(try await DesktopReleaseChecker(config: packaged).check(session: session).state == "no_release")
+        } else {
+            ReleaseProtocol.respond = { request in
+                precondition(packaged.manualUpdates != true && request.url == packaged.manifestURL)
+                return (200, ["Content-Type": "application/json"], try data(nil))
+            }
+            expect(try await DesktopReleaseChecker(config: packaged).check(session: session).state == (packaged.manualUpdates == true ? "manual_install" : "no_release"))
         }
-        expect(try await DesktopReleaseChecker(config: packaged).check(session: session).state == (packaged.manualUpdates == true ? "manual_install" : "no_release"))
         for status in [401, 403, 404, 500] {
             ReleaseProtocol.respond = { _ in (status, ["Content-Type": "application/json"], Data("{}".utf8)) }
             do { _ = try await checker.check(session: session); fatalError("Expected HTTP failure") }
@@ -115,6 +158,40 @@ private final class ReleaseProtocol: URLProtocol {
         let resources = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: resources, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: resources) }
+        if let repository = packaged.githubReleaseRepository {
+            let githubResources = resources.appendingPathComponent("github")
+            try FileManager.default.createDirectory(at: githubResources, withIntermediateDirectories: false)
+            try JSONSerialization.data(withJSONObject: ["version": "0.3.23", "build": 1,
+                "githubReleaseRepository": repository]).write(to: githubResources.appendingPathComponent("release-config.json"))
+            let updates = DesktopUpdates(resources: githubResources, session: session)
+            var expectedHash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            var downloads = 0
+            ReleaseProtocol.respond = { request in
+                if request.url?.host == "github.com" {
+                    downloads += 1
+                    return (200, ["Content-Type": "application/octet-stream", "Content-Length": "3"], Data("abc".utf8))
+                }
+                let tag = "v0.3.24"
+                let name = "HH-Public-0.3.24-universal.dmg"
+                let payload: [String: Any] = ["tag_name": tag, "draft": false, "prerelease": false, "assets": [[
+                    "name": name, "state": "uploaded", "browser_download_url": "https://github.com/\(repository)/releases/download/\(tag)/\(name)",
+                    "digest": "sha256:" + expectedHash, "size": 3
+                ]]]
+                return (200, ["Content-Type": "application/json"], try JSONSerialization.data(withJSONObject: payload))
+            }
+            expect(await updates.check() && downloads == 0)
+            expect(try updates.status()["downloaded"] as? Bool == false)
+            await updates.perform(install: false)
+            expect(try updates.status()["downloaded"] as? Bool == true)
+            expect(downloads == 1)
+            expectedHash = String(repeating: "0", count: 64)
+            expect(await updates.check())
+            await updates.perform(install: false)
+            expect(try updates.status()["downloaded"] as? Bool == false)
+            expect(try updates.status()["updateError"] is String)
+            let cache = try FileManager.default.contentsOfDirectory(atPath: githubResources.appendingPathComponent("desktop-update").path)
+            expect(cache.count == 1 && !cache[0].hasPrefix(".download-"))
+        }
         try JSONSerialization.data(withJSONObject: ["version": config.version, "build": config.build,
             "manifestURL": config.manifestURL!.absoluteString]).write(to: resources.appendingPathComponent("release-config.json"))
         var presented: [String] = []

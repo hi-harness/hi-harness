@@ -534,7 +534,7 @@ svg:not(
   height: var(--hh-button-height-sm);
   padding: 0;
   border: 0;
-  border-radius: var(--hh-button-radius);
+  border-radius: 50%;
   color: var(--accent-foreground);
   background: var(--accent);
 }
@@ -576,12 +576,9 @@ svg:not(
   box-shadow: var(--hh-overlay-shadow);
   font-size: var(--hh-font-size-sm);
 }
-.rail-update-card p {
+.rail-update-card .release-notes-markdown {
   max-height: min(224px, 45vh);
-  margin: 0;
   overflow: auto;
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
 .rail-update-card small {
   opacity: 0.82;
@@ -5750,10 +5747,49 @@ button.processing-bubble > svg:last-child {
   transform: rotate(180deg);
 }
 .desktop-update-notes-body {
-  margin: 0;
   color: var(--muted);
   font-size: 13px;
-  white-space: pre-wrap;
+}
+.release-notes-markdown {
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.release-notes-markdown > * + * {
+  margin-top: 0.65em;
+}
+.release-notes-markdown :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1em;
+  font-weight: 650;
+}
+.release-notes-markdown :is(ul, ol) {
+  padding-inline-start: 1.4em;
+}
+.release-notes-markdown ul {
+  list-style: disc;
+}
+.release-notes-markdown ol {
+  list-style: decimal;
+}
+.release-notes-markdown blockquote {
+  padding-inline-start: 0.75em;
+  border-inline-start: 2px solid currentColor;
+}
+.release-notes-markdown pre,
+.release-notes-markdown table {
+  max-width: 100%;
+  overflow: auto;
+}
+.release-notes-markdown table {
+  display: block;
+}
+.release-notes-markdown :is(th, td) {
+  padding: 0.2em 0.45em;
+  border: 1px solid var(--separator);
+}
+.desktop-update-notes-body a {
+  color: var(--blue);
+  text-decoration: underline;
 }
 .desktop-build-info dl {
   display: grid;

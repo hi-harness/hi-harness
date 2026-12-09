@@ -1097,7 +1097,7 @@ private final class DesktopTitlebarDragView: NSView {
             return try updates.status()
         case "desktopOpenUpdatePackage":
             guard let updates else { throw BridgeError(code: "unavailable") }
-            updates.openDownloaded()
+            await updates.openDownloaded()
             return try updates.status()
         case "storageSpace", "cleanStorageSpace":
             return try await storageSpace(method, input)

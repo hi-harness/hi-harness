@@ -82,4 +82,4 @@ Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼�
 
 在 Apple 芯片的 Mac 上准备官方独立版 Node.js 22.x（22.22.3 或更高版本）、Xcode Command Line Tools，以及 PATH 中的 Swift 6.2 或更高版本。运行 `pnpm package:mac:unsigned` 构建本地验证包。DMG 和 SHA-256 校验文件位于 `.runtime/macos-dist/unsigned/`。安装包包含桌面端、运行服务、本地启动器和 Node.js。
 
-正式分发时，配置 Developer ID 签名身份，运行 `pnpm package:mac:signed` 并完成公证。默认手动更新，发行配置位于 `distributions/public/config/desktop-release.json`。
+正式分发时，配置 Developer ID 签名身份，运行 `pnpm package:mac:signed` 并完成公证。macOS 安装包默认关闭 GitHub 更新。打包时设置 `HH_ENABLE_GITHUB_RELEASE_UPDATES=1`，且发行配置中提供 `githubReleaseRepository`，才会启用 GitHub Release 检查。签名和无签名包均适用。用户在「设置 → 通用 → 版本」或左下角下载图标触发下载。下载校验通过后，支持原地替换的签名 macOS 应用可执行覆盖更新，其余安装包由用户打开。发行配置位于 `distributions/public/config/desktop-release.json`。
