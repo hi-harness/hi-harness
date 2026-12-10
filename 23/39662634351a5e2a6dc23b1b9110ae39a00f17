@@ -1,0 +1,33 @@
+README.md
+  s_fcffb9a51dbc20::t_e27ad93e4611f9 16,95-98
+README.zh-CN.md
+  s_fcffb9a51dbc20::t_dec3c9cfc3bbf6 16,95-98
+docs/assets/readme/links/wechat-en.svg
+  s_fcffb9a51dbc20::t_4bdae0a998736f 1
+docs/assets/readme/links/wechat-zh.svg
+  s_fcffb9a51dbc20::t_827f6a0f12ce4a 1
+website/assets/community.css
+  s_fcffb9a51dbc20::t_89c18d6e278414 1-293
+website/assets/community.js
+  s_fcffb9a51dbc20::t_26427cb7670e5a 1-42
+website/copy.json
+  s_fcffb9a51dbc20::t_f7d265910adabe 298-317
+website/index.html
+  s_fcffb9a51dbc20::t_a977d684b7321b 15,36-54,352-368,371-399,406
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "2339662634351a5e2a6dc23b1b9110ae39a00f17",
+  "prompts": {},
+  "sessions": {
+    "s_fcffb9a51dbc20": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25f02-dc56-7ea1-9dd9-d34aa8a40cb7",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
