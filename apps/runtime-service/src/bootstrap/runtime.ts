@@ -303,14 +303,6 @@ export async function assembleRuntime(
       },
     ];
   });
-  const installations = integration?.harnessInstallations;
-  const localKinds = ['codex', 'pi', 'dsh', 'antigravity'] as const;
-  const entries = await Promise.all(
-    localKinds
-      .filter((kind) => config.profiles.some((profile) => profile.kind === kind))
-      .map(async (kind) => [kind, await installations?.discover(kind)] as const),
-  );
-  const installed = new Map(entries);
   const profiles: RuntimeProfileConfiguration[] = [];
   for (const profile of config.profiles) {
     const common = {
@@ -323,9 +315,7 @@ export async function assembleRuntime(
         : { principalId: context.principalId, scope: context.scope }),
       ...(profile.scope ? { scope: profile.scope } : {}),
     };
-    if (profile.kind === 'codex') {
-      const entry = installed.get('codex');
-      if (!entry) continue;
+    if (profile.kind === 'codex')
       profiles.push({
         ...common,
         requireConnection: profile.requireConnection === true,
@@ -344,8 +334,8 @@ export async function assembleRuntime(
                 }
               : {}),
             ...(profile.model ? { model: profile.model } : {}),
-            command: profile.command ?? entry.command,
-            commandArgs: profile.commandArgs ?? (profile.command ? [] : entry.args),
+            ...(profile.command ? { command: profile.command } : {}),
+            ...(profile.commandArgs ? { commandArgs: profile.commandArgs } : {}),
             // Product sessions own a writable workspace for notes and artifacts.
             // Explicit read-only profiles still take precedence.
             sandbox: profile.sandbox ?? 'workspace-write',
@@ -365,39 +355,28 @@ export async function assembleRuntime(
           },
         },
       });
-    } else if (profile.kind === 'dsh') {
-      const entry = installed.get('dsh');
-      if (!entry) continue;
+    else if (profile.kind === 'dsh')
       profiles.push({
         ...common,
         driver: {
           kind: profile.kind,
           options: {
             cwd: profile.cwd,
-            command: profile.command ?? entry.command,
-            commandArgs: profile.commandArgs ?? (profile.command ? [] : entry.args),
+            ...(profile.command ? { command: profile.command } : {}),
+            ...(profile.commandArgs ? { commandArgs: profile.commandArgs } : {}),
           },
         },
       });
-    } else if (profile.kind === 'pi') {
-      const entry = installed.get('pi');
-      if (!entry) continue;
+    else if (profile.kind === 'pi')
       profiles.push({
         ...common,
         driver: {
           kind: 'pi',
-          options: {
-            cwd: profile.cwd,
-            customModels,
-            command: entry.command,
-            commandArgs: entry.args,
-          },
+          options: { cwd: profile.cwd, customModels },
           historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
         },
       });
-    } else if (profile.kind === 'antigravity') {
-      const entry = installed.get('antigravity');
-      if (!entry) continue;
+    else if (profile.kind === 'antigravity')
       profiles.push({
         ...common,
         driver: {
@@ -405,12 +384,12 @@ export async function assembleRuntime(
           options: {
             cwd: profile.cwd,
             ...(profile.model ? { model: profile.model } : {}),
-            command: profile.command ?? entry.command,
-            commandArgs: profile.commandArgs ?? (profile.command ? [] : entry.args),
+            ...(profile.command ? { command: profile.command } : {}),
+            ...(profile.commandArgs ? { commandArgs: profile.commandArgs } : {}),
           },
         },
       });
-    } else if (profile.kind === 'opencode') {
+    else if (profile.kind === 'opencode') {
       const password = profile.passwordFile
         ? (await readTextFile(profile.passwordFile)).trim()
         : undefined;

@@ -154,12 +154,7 @@ export function SidechatCreateMenu({
           }}
           onKeyDown={onMenuKeyDown}
         >
-          <button
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            onClick={() => choose(onCreateChat)}
-          >
+          <button type="button" role="menuitem" tabIndex={-1} onClick={() => choose(onCreateChat)}>
             <Icon name="chat" />
             {t('desktop.sidechats.newChat')}
           </button>

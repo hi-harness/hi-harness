@@ -17,15 +17,25 @@ import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import { sidechatEmptyCopy } from './sidechat-empty-copy.js';
 import { sidechatDisplayTitle } from './chat-timeline.js';
 import { SidechatCreateMenu } from './sidechat-create-menu.js';
-import { useHarnessSetup } from '../harnesses/harness-setup-progress.js';
 import { harnessLabels } from '../harnesses/harness-settings.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { t } from '../../i18n/locale.js';
+import {
+  createSidechatDraft,
+  readySidechatSources,
+  sidechatCreateSources,
+  type RuntimeStatus,
+} from './sidechat-create.js';
 import './sidechats.css';
 
 type Client = ReturnType<typeof createChatClient>;
 type Edit = (
-  | { kind: 'create'; id: string; unconfirmed?: true }
+  | {
+      kind: 'create';
+      id: string;
+      sources?: SidechatWorkspace['sources'];
+      unconfirmed?: true;
+    }
   | { kind: 'folder-create'; id: string }
   | { kind: 'folder'; folder: SidechatFolder }
   | { kind: 'session'; session: SidechatSummary }
@@ -70,7 +80,6 @@ export function Sidechats({
   onConfigureRuntime(): void;
   children: ReactNode;
 }) {
-  const { revision: setupRevision } = useHarnessSetup();
   const [workspace, setWorkspace] = useState<SidechatWorkspace>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<SidebarError>();
@@ -87,6 +96,7 @@ export function Sidechats({
   const dragHover = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | undefined>(
     undefined,
   );
+  const workspaceRequest = useRef<Promise<SidechatWorkspace | undefined> | undefined>(undefined);
   const version = useRef(0);
   const mounted = useRef(true);
 
@@ -99,21 +109,32 @@ export function Sidechats({
     };
   }, []);
 
-  async function refresh() {
+  function refresh(): Promise<SidechatWorkspace | undefined> {
+    if (workspaceRequest.current) return workspaceRequest.current;
     const request = ++version.current;
     setLoading(true);
-    try {
-      const next = await client.sidechats();
-      if (request !== version.current || !mounted.current) return;
-      setWorkspace(next);
-      setMoveUnconfirmed(false);
-      setError(undefined);
-    } catch {
-      if (request === version.current && mounted.current)
-        setError({ kind: 'load', message: t('desktop.sidechats.loadFailed') });
-    } finally {
-      if (request === version.current && mounted.current) setLoading(false);
-    }
+    const pending = Promise.resolve()
+      .then(() => client.sidechats())
+      .then(
+        (next) => {
+          if (request !== version.current || !mounted.current) return undefined;
+          setWorkspace(next);
+          setMoveUnconfirmed(false);
+          setError(undefined);
+          return next;
+        },
+        () => {
+          if (request === version.current && mounted.current)
+            setError({ kind: 'load', message: t('desktop.sidechats.loadFailed') });
+          return undefined;
+        },
+      )
+      .finally(() => {
+        if (workspaceRequest.current === pending) workspaceRequest.current = undefined;
+        if (request === version.current && mounted.current) setLoading(false);
+      });
+    workspaceRequest.current = pending;
+    return pending;
   }
 
   useEffect(() => {
@@ -123,9 +144,10 @@ export function Sidechats({
     window.addEventListener('hh-sidechats-changed', changed);
     return () => {
       version.current++;
+      workspaceRequest.current = undefined;
       window.removeEventListener('hh-sidechats-changed', changed);
     };
-  }, [visible, client, setupRevision]);
+  }, [visible, client]);
 
   async function open(id: string) {
     setOpening(true);
@@ -166,24 +188,46 @@ export function Sidechats({
     onOpen(chat);
   }
 
-  async function createChat(anchor: HTMLButtonElement) {
+  async function createChat(anchor: HTMLButtonElement, id: string = crypto.randomUUID()) {
     if (creatingRef.current) return;
-    const edit: Edit = { kind: 'create', id: crypto.randomUUID(), anchor };
-
-    if (workspace?.sources.length !== 1 || loading || error?.kind === 'load') {
-      setEdit(edit);
-      if ((!workspace?.sources.length || error?.kind === 'load') && !loading) void refresh();
-      return;
-    }
-
     creatingRef.current = true;
     setCreating(true);
-    setError(undefined);
+    const edit: Extract<Edit, { kind: 'create' }> = { kind: 'create', id, anchor };
+    setEdit((current) => (current?.kind === 'create' ? edit : current));
+
     try {
-      created(await client.createHistoryDraft(workspace.sources[0]!.profileId, edit.id));
-    } catch {
-      // Keep unknown writes non-retryable until the user has read back the catalog.
-      if (mounted.current) setEdit({ ...edit, unconfirmed: true });
+      let sources: SidechatWorkspace['sources'];
+      try {
+        const current = await (workspaceRequest.current ??
+          (workspace && error?.kind !== 'load' ? Promise.resolve(workspace) : refresh()));
+        if (!mounted.current) return;
+        if (!current) {
+          setEdit(edit);
+          return;
+        }
+        sources = await readySidechatSources(client, current.sources);
+      } catch {
+        if (mounted.current) setEdit(edit);
+        return;
+      }
+
+      if (!mounted.current) return;
+      setError(undefined);
+      if (sources.length !== 1) {
+        setEdit({ ...edit, sources });
+        return;
+      }
+
+      try {
+        const chat = await createSidechatDraft(client, sources[0]!.profileId, id);
+        if (mounted.current) {
+          setEdit(undefined);
+          created(chat);
+        }
+      } catch {
+        // An unknown write must be read back before the user can create another draft.
+        if (mounted.current) setEdit({ ...edit, sources, unconfirmed: true });
+      }
     } finally {
       creatingRef.current = false;
       if (mounted.current) setCreating(false);
@@ -270,14 +314,17 @@ export function Sidechats({
   const emptyCopy = sidechatEmptyCopy(emptyKind);
   const foldersById = new Map(folders.map((folder) => [folder.id, folder]));
   const visibleFolders = new Set<string>();
+
   for (const folder of folders)
     if (matches(folder.name))
       for (const ancestor of folderAncestors(foldersById, folder.id))
         visibleFolders.add(ancestor.id);
+
   for (const session of sessions)
     if (matches(session.title))
       for (const ancestor of folderAncestors(foldersById, session.folderId))
         visibleFolders.add(ancestor.id);
+
   const canDrag = !creating && !edit && !moving && !moveUnconfirmed;
   const createDisabled = !canDrag || Boolean(dragged);
 
@@ -606,13 +653,15 @@ export function Sidechats({
           edit={edit}
           workspace={workspace}
           runtimeStatus={
-            loading || (!workspace && error?.kind !== 'load')
+            creating
               ? 'loading'
-              : error?.kind === 'load'
+              : edit.kind === 'create' && edit.sources === undefined
                 ? 'error'
                 : 'loaded'
           }
-          onRetry={() => void refresh()}
+          onRetry={() => {
+            if (edit.kind === 'create') void createChat(edit.anchor, edit.id);
+          }}
           onConfigureRuntime={() => {
             setEdit(undefined);
             onConfigureRuntime();
@@ -643,7 +692,7 @@ function SidechatEditor({
 }: {
   edit: Edit;
   workspace: SidechatWorkspace | undefined;
-  runtimeStatus: 'loading' | 'error' | 'loaded';
+  runtimeStatus: RuntimeStatus;
   onRetry(): void;
   onConfigureRuntime(): void;
   client: Client;
@@ -654,15 +703,15 @@ function SidechatEditor({
   const [name, setName] = useState(
     edit.kind === 'folder' ? edit.folder.name : edit.kind === 'session' ? edit.session.title : '',
   );
-  const sources = [...(workspace?.sources ?? [])].sort(
-    (left, right) => Number(right.kind === 'codex') - Number(left.kind === 'codex'),
+  const initialSources = edit.kind === 'create' ? (edit.sources ?? []) : [];
+  const [chosenProfileId, setProfileId] = useState(
+    () => sidechatCreateSources(initialSources, 'loaded').profileId,
   );
-  const [chosenProfileId, setProfileId] = useState(sources[0]?.profileId ?? '');
-  const profileId = sources.some((source) => source.profileId === chosenProfileId)
-    ? chosenProfileId
-    : sources[0]?.profileId ?? '';
-  const canCreateChat = runtimeStatus === 'loaded' && Boolean(profileId);
-
+  const { sources, profileId, canCreateChat } = sidechatCreateSources(
+    initialSources,
+    runtimeStatus,
+    chosenProfileId,
+  );
   const [folderId, setFolderId] = useState(
     edit.kind === 'session'
       ? (edit.session.folderId ?? '')
@@ -687,9 +736,9 @@ function SidechatEditor({
     ];
   });
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState(
-    edit.kind === 'create' && edit.unconfirmed ? t('desktop.sidechats.saveUnconfirmed') : '',
-  );
+  const [error, setError] = useState('');
+  const saveError =
+    edit.kind === 'create' && edit.unconfirmed ? t('desktop.sidechats.saveUnconfirmed') : error;
   const mounted = useRef(true);
   const submitting = useRef(false);
 
@@ -727,10 +776,10 @@ function SidechatEditor({
   }
 
   async function save() {
-    if (pending || error || (edit.kind === 'create' && !canCreateChat)) return;
+    if (pending || saveError || (edit.kind === 'create' && !canCreateChat)) return;
     return run(async () => {
       if (edit.kind === 'create') {
-        onCreated(await client.createHistoryDraft(profileId, edit.id));
+        onCreated(await createSidechatDraft(client, profileId, edit.id));
       } else if (edit.kind === 'folder-create') {
         await manage({
           action: 'folder-create',
@@ -760,10 +809,10 @@ function SidechatEditor({
     });
   }
 
-  const locked = pending || Boolean(error);
+  const locked = pending || Boolean(saveError);
   const needsName = edit.kind !== 'session' || Boolean(edit.session.title);
   const submitDisabled =
-    Boolean(error) || (edit.kind === 'create' ? !canCreateChat : needsName && !name.trim());
+    Boolean(saveError) || (edit.kind === 'create' ? !canCreateChat : needsName && !name.trim());
 
   return (
     <SettingsFormDialog
@@ -901,7 +950,7 @@ function SidechatEditor({
       {edit.kind === 'folder' && (
         <p className="connection-hint">{t('desktop.sidechats.removeFolderHint')}</p>
       )}
-      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      {saveError && <FeedbackToast tone="danger">{saveError}</FeedbackToast>}
     </SettingsFormDialog>
   );
 }

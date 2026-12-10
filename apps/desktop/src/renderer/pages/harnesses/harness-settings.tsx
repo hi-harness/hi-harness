@@ -166,10 +166,6 @@ window.addEventListener('hh-identity-changed', () => {
   settingsCache = undefined;
 });
 
-function requiresLocalCli(kind: RuntimeKind): kind is 'codex' | 'pi' | 'dsh' | 'antigravity' {
-  return kind === 'codex' || kind === 'pi' || kind === 'dsh' || kind === 'antigravity';
-}
-
 export type RuntimeSelection = {
   currentProfileId: string;
   currentModel: RuntimeModelSelection | undefined;
@@ -544,12 +540,6 @@ export function HarnessSettingsPanel({
 
   function selectProfile(profile: ChatProfile) {
     selection.onSelectProfile(profile, async () => {
-      const kind = profile.kind;
-      if (requiresLocalCli(kind)) {
-        const identity = desktopIdentity();
-        const status = await client.harnessInstallation(kind);
-        if (identity !== desktopIdentity() || !status[kind]) return false;
-      }
       if (selection.desktopMain && profile.desktopDefaultConnection) {
         if (profile.availability === 'ready') return true;
         const identity = desktopIdentity();
@@ -563,6 +553,8 @@ export function HarnessSettingsPanel({
         }));
         return status.availability === 'ready';
       }
+      if (selection.desktopMain && profile.kind === 'pi') return profile.availability === 'ready';
+      const kind = profile.kind;
       const items = await refreshSettingsRead((cache.profiles[kind] ??= {}), () =>
         client.profiles(kind),
       ).catch((error: unknown) => {
@@ -662,7 +654,8 @@ export function HarnessSettingsPanel({
         throw new Error('harness_start_failed');
       report(
         'success',
-        requiresLocalCli(kind) && !items.some((item) => item.availability === 'ready')
+        (kind === 'dsh' || kind === 'antigravity') &&
+          !items.some((item) => item.availability === 'ready')
           ? 'settings.harnessSettings.cliInstalled'
           : 'settings.harnessSettings.connectedYouCanNowSelect',
       );
@@ -685,44 +678,28 @@ export function HarnessSettingsPanel({
     }
   }
 
-  function canUseCli(kind: RuntimeKind) {
-    return !requiresLocalCli(kind) || (!localError && !!localHarnesses?.[kind]);
-  }
-
-  const profilesLoaded = runtimeKinds.every((kind) => profiles[kind] != null && !profileErrors[kind]);
-  const readyCount = runtimeKinds.filter(
-    (kind) => canUseCli(kind) && profiles[kind]?.some((profile) => profile.availability === 'ready'),
-  ).length;
-  const showInstallHint =
-    profilesLoaded &&
-    !reconnecting &&
-    !localError &&
-    !!localHarnesses &&
-    readyCount === 0 &&
-    runtimeKinds.some((kind) => isInstallableHarnessKind(kind) && localHarnesses[kind] === false) &&
-    !runtimeKinds.some((kind) => isInstallableHarnessKind(kind) && localHarnesses[kind]);
-
   return (
     <section
       className="harness-settings"
       aria-label={t('settings.harnessSettings.runtimeConnections')}
     >
       {reconnecting && <p role="status">{t('desktop.chat.reconnecting')}</p>}
-      {showInstallHint && (
-        <p role="status">{t('settings.harnessSettings.installACompatibleCliThen')}</p>
-      )}
       {countSlot &&
-        profilesLoaded &&
-        createPortal(t('settings.harnessSettings.availableCount', { count: readyCount }), countSlot)}
+        runtimeKinds.every((kind) => profiles[kind] != null && !profileErrors[kind]) &&
+        createPortal(
+          t('settings.harnessSettings.availableCount', {
+            count: runtimeKinds.filter((kind) =>
+              profiles[kind]?.some((profile) => profile.availability === 'ready'),
+            ).length,
+          }),
+          countSlot,
+        )}
       <div className="settings-group connection-list">
         {runtimeKinds.map((kind) => {
           const result = profiles[kind];
           const configured = result ?? [];
           if (kind === 'claude-code' && !configured.length) return null;
-          const cliAvailable = canUseCli(kind);
-          const readyProfiles = cliAvailable
-            ? configured.filter((profile) => profile.availability === 'ready')
-            : [];
+          const readyProfiles = configured.filter((profile) => profile.availability === 'ready');
           const ready = readyProfiles.length > 0;
           const isDsh = kind === 'dsh';
           if (isDsh && result && !configured.length && localHarnesses && !(kind in localHarnesses))
@@ -747,7 +724,7 @@ export function HarnessSettingsPanel({
             </RuntimeModelCatalog>
           );
           const recovering = configured.some((profile) => profile.recovering);
-          const pendingDefault = selection.desktopMain && cliAvailable
+          const pendingDefault = selection.desktopMain
             ? configured.find(
                 (profile) => profile.desktopDefaultConnection && profile.availability !== 'ready',
               )
