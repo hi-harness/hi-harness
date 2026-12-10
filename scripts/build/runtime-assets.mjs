@@ -11,7 +11,14 @@ for (const prompt of promptManifest) {
   }
   await access(template);
 }
-await rm(path.join(directory, 'dist/templates'), { recursive: true, force: true });
+// Windows releases handles a moment after a build or an indexer scan finishes.
+// Without retries rmdir fails with ENOTEMPTY and leaves a half-removed copy.
+await rm(path.join(directory, 'dist/templates'), {
+  recursive: true,
+  force: true,
+  maxRetries: 10,
+  retryDelay: 100,
+});
 await cp(path.join(directory, 'templates'), path.join(directory, 'dist/templates'), {
   recursive: true,
 });
