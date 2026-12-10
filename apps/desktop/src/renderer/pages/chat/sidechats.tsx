@@ -17,6 +17,7 @@ import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import { sidechatEmptyCopy } from './sidechat-empty-copy.js';
 import { sidechatDisplayTitle } from './chat-timeline.js';
 import { SidechatCreateMenu } from './sidechat-create-menu.js';
+import { useHarnessSetup } from '../harnesses/harness-setup-progress.js';
 import { harnessLabels } from '../harnesses/harness-settings.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { t } from '../../i18n/locale.js';
@@ -30,7 +31,7 @@ type Edit = (
   | { kind: 'session'; session: SidechatSummary }
 ) & { anchor: HTMLButtonElement };
 type DragItem = { kind: 'session' | 'folder'; id: string };
-type SidebarError = { kind: 'load' | 'open' | 'runtime' | 'move'; message: string };
+type SidebarError = { kind: 'load' | 'open' | 'move'; message: string };
 
 function folderAncestors(folders: ReadonlyMap<string, SidechatFolder>, id: string | null) {
   const ancestors: SidechatFolder[] = [];
@@ -69,6 +70,7 @@ export function Sidechats({
   onConfigureRuntime(): void;
   children: ReactNode;
 }) {
+  const { revision: setupRevision } = useHarnessSetup();
   const [workspace, setWorkspace] = useState<SidechatWorkspace>();
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<SidebarError>();
@@ -87,6 +89,7 @@ export function Sidechats({
   );
   const version = useRef(0);
   const mounted = useRef(true);
+
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -95,6 +98,7 @@ export function Sidechats({
       clearTimeout(dragHover.current?.timer);
     };
   }, []);
+
   async function refresh() {
     const request = ++version.current;
     setLoading(true);
@@ -111,6 +115,7 @@ export function Sidechats({
       if (request === version.current && mounted.current) setLoading(false);
     }
   }
+
   useEffect(() => {
     if (!visible) return;
     void refresh();
@@ -120,7 +125,7 @@ export function Sidechats({
       version.current++;
       window.removeEventListener('hh-sidechats-changed', changed);
     };
-  }, [visible, client]);
+  }, [visible, client, setupRevision]);
 
   async function open(id: string) {
     setOpening(true);
@@ -134,6 +139,7 @@ export function Sidechats({
       if (mounted.current) setOpening(false);
     }
   }
+
   function created(chat: ChatSnapshot) {
     if (!mounted.current) return;
     version.current++;
@@ -159,17 +165,17 @@ export function Sidechats({
     setShowArchived(false);
     onOpen(chat);
   }
+
   async function createChat(anchor: HTMLButtonElement) {
     if (creatingRef.current) return;
-    if (!workspace?.sources.length) {
-      setError({ kind: 'runtime', message: t('desktop.sidechats.noRuntime') });
-      return;
-    }
     const edit: Edit = { kind: 'create', id: crypto.randomUUID(), anchor };
-    if (workspace.sources.length > 1) {
+
+    if (workspace?.sources.length !== 1 || loading || error?.kind === 'load') {
       setEdit(edit);
+      if ((!workspace?.sources.length || error?.kind === 'load') && !loading) void refresh();
       return;
     }
+
     creatingRef.current = true;
     setCreating(true);
     setError(undefined);
@@ -183,6 +189,7 @@ export function Sidechats({
       if (mounted.current) setCreating(false);
     }
   }
+
   async function manage(command: SidechatCommand) {
     await client.manageSidechats(command);
     if (!mounted.current) return;
@@ -242,6 +249,7 @@ export function Sidechats({
       await open(command.conversationId);
     if (command.action === 'archive' && command.archived) onArchived(command.conversationId);
   }
+
   const needle = query.trim().toLocaleLowerCase();
   const matches = (title: string) =>
     sidechatDisplayTitle(title).toLocaleLowerCase().includes(needle);
@@ -251,16 +259,14 @@ export function Sidechats({
     !sessions.some((session) => matches(session.title)) &&
     !folders.some((folder) => matches(folder.name));
   const noRuntime = Boolean(workspace && !workspace.sources.length);
-  // 配置缺失由占位入口承接，实际请求失败继续显示错误提示。
-  const runtimeMissingError = noRuntime && error?.kind === 'runtime';
-  const visibleError = !loading && !runtimeMissingError ? error : undefined;
+  const visibleError = loading ? undefined : error;
   const showPendingOrigins = Boolean(
     !loading && !visibleError && !noRuntime && workspace?.pendingOrigins,
   );
   const showEmptyStates = !loading && !creating && !moving && !visibleError && !showPendingOrigins;
   const emptyKind = needle ? 'search' : showArchived ? 'archived' : 'chats';
   const showRuntimePlaceholder = showEmptyStates && emptyKind === 'chats' && noRuntime;
-  const showListEmptyState = showEmptyStates && listEmpty && !showRuntimePlaceholder;
+  const showListEmptyState = showEmptyStates && listEmpty;
   const emptyCopy = sidechatEmptyCopy(emptyKind);
   const foldersById = new Map(folders.map((folder) => [folder.id, folder]));
   const visibleFolders = new Set<string>();
@@ -273,13 +279,15 @@ export function Sidechats({
       for (const ancestor of folderAncestors(foldersById, session.folderId))
         visibleFolders.add(ancestor.id);
   const canDrag = !creating && !edit && !moving && !moveUnconfirmed;
-  const createDisabled = !workspace || !canDrag || Boolean(dragged);
+  const createDisabled = !canDrag || Boolean(dragged);
+
   function finishDrag() {
     clearTimeout(dragHover.current?.timer);
     dragHover.current = undefined;
     setDragged(undefined);
     setDropTarget(undefined);
   }
+
   function canDrop(parentId: string | null) {
     if (!dragged || !canDrag) return false;
     if (dragged.kind === 'session') {
@@ -293,12 +301,14 @@ export function Sidechats({
         !folderAncestors(foldersById, parentId).some((folder) => folder.id === dragged.id),
     );
   }
+
   function startDrag(event: DragEvent, item: DragItem) {
     event.stopPropagation();
     event.dataTransfer.effectAllowed = 'move';
     event.dataTransfer.setData('application/x-hh-sidechat', `${item.kind}:${item.id}`);
     setDragged(item);
   }
+
   function dragOver(event: DragEvent, parentId: string | null) {
     if (!dragged) return;
     event.stopPropagation();
@@ -328,12 +338,14 @@ export function Sidechats({
       };
     }
   }
+
   function dragLeave(event: DragEvent) {
     if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
     clearTimeout(dragHover.current?.timer);
     dragHover.current = undefined;
     setDropTarget(undefined);
   }
+
   async function drop(event: DragEvent, parentId: string | null) {
     event.preventDefault();
     event.stopPropagation();
@@ -362,6 +374,7 @@ export function Sidechats({
       if (mounted.current) setMoving(false);
     }
   }
+
   const rows = (items: SidechatSummary[]) =>
     items.map((session) => (
       <div className="sidechat-row" key={session.conversationId}>
@@ -394,6 +407,7 @@ export function Sidechats({
         </button>
       </div>
     ));
+
   function folderRows(parentId: string | null, ancestorMatches = false): ReactNode[] {
     return folders
       .filter((folder) => folder.parentId === parentId)
@@ -462,6 +476,7 @@ export function Sidechats({
         ];
       });
   }
+
   return (
     <>
       <UiSearchField
@@ -486,7 +501,7 @@ export function Sidechats({
           )}
           <SidechatCreateMenu
             disabled={createDisabled}
-            chatDisabled={noRuntime}
+            folderDisabled={!workspace}
             onCreateChat={(anchor) => void createChat(anchor)}
             onCreateFolder={(anchor) =>
               setEdit({ kind: 'folder-create', id: crypto.randomUUID(), anchor })
@@ -543,9 +558,11 @@ export function Sidechats({
                   emptyKind === 'chats' ? t('desktop.sidechats.welcomeTitle') : emptyCopy.title
                 }
                 description={
-                  emptyKind === 'chats'
-                    ? t('desktop.sidechats.welcomeDescription')
-                    : emptyCopy.description
+                  showRuntimePlaceholder
+                    ? sidechatEmptyCopy('runtime').title
+                    : emptyKind === 'chats'
+                      ? t('desktop.sidechats.welcomeDescription')
+                      : emptyCopy.description
                 }
               >
                 {emptyKind === 'chats' && (
@@ -560,7 +577,7 @@ export function Sidechats({
                 )}
               </UiEmptyState>
             )}
-            {showRuntimePlaceholder && (
+            {showRuntimePlaceholder && !listEmpty && (
               <SidechatRuntimePlaceholder onConfigure={onConfigureRuntime} />
             )}
             {(showArchived || workspace.sessions.some((session) => session.archived)) && (
@@ -576,7 +593,7 @@ export function Sidechats({
           </>
         )}
       </section>
-      {edit && workspace && (
+      {edit && (
         <SidechatEditor
           key={
             edit.kind +
@@ -588,6 +605,18 @@ export function Sidechats({
           }
           edit={edit}
           workspace={workspace}
+          runtimeStatus={
+            loading || (!workspace && error?.kind !== 'load')
+              ? 'loading'
+              : error?.kind === 'load'
+                ? 'error'
+                : 'loaded'
+          }
+          onRetry={() => void refresh()}
+          onConfigureRuntime={() => {
+            setEdit(undefined);
+            onConfigureRuntime();
+          }}
           client={client}
           manage={manage}
           onClose={() => {
@@ -604,13 +633,19 @@ export function Sidechats({
 function SidechatEditor({
   edit,
   workspace,
+  runtimeStatus,
+  onRetry,
+  onConfigureRuntime,
   client,
   manage,
   onClose,
   onCreated,
 }: {
   edit: Edit;
-  workspace: SidechatWorkspace;
+  workspace: SidechatWorkspace | undefined;
+  runtimeStatus: 'loading' | 'error' | 'loaded';
+  onRetry(): void;
+  onConfigureRuntime(): void;
   client: Client;
   manage(command: SidechatCommand): Promise<void>;
   onClose(): void;
@@ -619,10 +654,15 @@ function SidechatEditor({
   const [name, setName] = useState(
     edit.kind === 'folder' ? edit.folder.name : edit.kind === 'session' ? edit.session.title : '',
   );
-  const sources = [...workspace.sources].sort(
+  const sources = [...(workspace?.sources ?? [])].sort(
     (left, right) => Number(right.kind === 'codex') - Number(left.kind === 'codex'),
   );
-  const [profileId, setProfileId] = useState(sources[0]?.profileId ?? '');
+  const [chosenProfileId, setProfileId] = useState(sources[0]?.profileId ?? '');
+  const profileId = sources.some((source) => source.profileId === chosenProfileId)
+    ? chosenProfileId
+    : sources[0]?.profileId ?? '';
+  const canCreateChat = runtimeStatus === 'loaded' && Boolean(profileId);
+
   const [folderId, setFolderId] = useState(
     edit.kind === 'session'
       ? (edit.session.folderId ?? '')
@@ -630,8 +670,9 @@ function SidechatEditor({
         ? (edit.folder.parentId ?? '')
         : '',
   );
-  const foldersById = new Map(workspace.folders.map((folder) => [folder.id, folder]));
-  const folderOptions = workspace.folders.flatMap((folder) => {
+  const folders = workspace?.folders ?? [];
+  const foldersById = new Map(folders.map((folder) => [folder.id, folder]));
+  const folderOptions = folders.flatMap((folder) => {
     const ancestors = folderAncestors(foldersById, folder.id);
     if (edit.kind === 'folder' && ancestors.some((ancestor) => ancestor.id === edit.folder.id))
       return [];
@@ -651,12 +692,14 @@ function SidechatEditor({
   );
   const mounted = useRef(true);
   const submitting = useRef(false);
+
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
     };
   }, []);
+
   const title = t(
     edit.kind === 'create'
       ? 'desktop.sidechats.newChat'
@@ -666,6 +709,7 @@ function SidechatEditor({
           ? 'desktop.sidechats.editFolder'
           : 'desktop.sidechats.editChat',
   );
+
   async function run(action: () => Promise<void>) {
     if (submitting.current) return;
     submitting.current = true;
@@ -681,7 +725,9 @@ function SidechatEditor({
       if (mounted.current) setPending(false);
     }
   }
-  function save() {
+
+  async function save() {
+    if (pending || error || (edit.kind === 'create' && !canCreateChat)) return;
     return run(async () => {
       if (edit.kind === 'create') {
         onCreated(await client.createHistoryDraft(profileId, edit.id));
@@ -713,10 +759,12 @@ function SidechatEditor({
       }
     });
   }
+
   const locked = pending || Boolean(error);
   const needsName = edit.kind !== 'session' || Boolean(edit.session.title);
   const submitDisabled =
-    Boolean(error) || (edit.kind === 'create' ? !profileId : needsName && !name.trim());
+    Boolean(error) || (edit.kind === 'create' ? !canCreateChat : needsName && !name.trim());
+
   return (
     <SettingsFormDialog
       className="sidechat-editor"
@@ -770,22 +818,54 @@ function SidechatEditor({
       }
     >
       {edit.kind === 'create' ? (
-        <UiSelect
-          label={t('desktop.sidechats.runtime')}
-          value={profileId}
-          onChange={setProfileId}
-          disabled={locked}
-          options={sources.map((source) => ({
-            value: source.profileId,
-            label:
-              (Object.hasOwn(harnessLabels, source.kind)
-                ? harnessLabels[source.kind as keyof typeof harnessLabels]
-                : source.kind) +
-              (workspace.sources.filter((item) => item.kind === source.kind).length > 1
-                ? ' · ' + source.profileId
-                : ''),
-          }))}
-        />
+        runtimeStatus === 'loaded' && sources.length > 0 ? (
+          <UiSelect
+            label={t('desktop.sidechats.runtime')}
+            value={profileId}
+            onChange={setProfileId}
+            disabled={locked}
+            options={sources.map((source) => ({
+              value: source.profileId,
+              label:
+                (Object.hasOwn(harnessLabels, source.kind)
+                  ? harnessLabels[source.kind as keyof typeof harnessLabels]
+                  : source.kind) +
+                (sources.filter((item) => item.kind === source.kind).length > 1
+                  ? ' · ' + source.profileId
+                  : ''),
+            }))}
+          />
+        ) : (
+          <>
+            <label className="settings-form-field">
+              {t('desktop.sidechats.runtime')}
+              <Input
+                variant="secondary"
+                disabled
+                value={t(
+                  runtimeStatus === 'loading'
+                    ? 'settings.harnessSettings.loading'
+                    : runtimeStatus === 'error'
+                      ? 'desktop.sidechats.loadFailed'
+                      : 'desktop.sidechats.noRuntime',
+                )}
+              />
+            </label>
+            {runtimeStatus === 'loaded' && (
+              <div className="connection-hint">
+                <p role="status">{t('settings.harnessSettings.installACompatibleCliThen')}</p>
+                <button type="button" className="pill" onClick={onConfigureRuntime}>
+                  {t('settings.harnessSettings.configure')}
+                </button>
+              </div>
+            )}
+            {runtimeStatus === 'error' && (
+              <button type="button" className="pill" onClick={onRetry}>
+                {t('first.retry')}
+              </button>
+            )}
+          </>
+        )
       ) : (
         <label className="settings-form-field">
           {t(
