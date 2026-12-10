@@ -1,13 +1,62 @@
 import { petAssetsMaxBytes, petZipMaxBytes } from '@hh/contracts';
+import { isVisibleDirectoryName } from '@hh/fs';
 import { windowsAttachment } from './windows-attachments.mjs';
 import { createHash } from 'node:crypto';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { Readable } from 'node:stream';
 
 const cookieName = 'hh_desktop_session';
 const loginCookieName = 'hh_desktop_login';
 const revision = (identity) => createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 const error = (code, status = 400) => Object.assign(new Error(code), { status });
 
+// Node fetch caps header wait at 5 minutes; CLI download, extraction, and probing can take longer.
+async function postCliInstall(url, options) {
+  const request = url.protocol === 'https:' ? httpsRequest : httpRequest;
+  const incoming = await new Promise((resolve, reject) => {
+    const outgoing = request(url, options, resolve);
+    outgoing.on('error', reject);
+    outgoing.end(options.body);
+  });
+  return new Response(Readable.toWeb(incoming), { status: incoming.statusCode });
+}
+
 /** Shared route and account checks for browser development and the Windows private pipe. */
+// Synced skill directories may use any visible directory name, not only lowercase kebab-case.
+function validEncodedSkillName(segment) {
+  if (!/^(?:[A-Za-z0-9._~!*'()-]|%[0-9A-Fa-f]{2})+$/.test(segment)) return false;
+  try {
+    return isVisibleDirectoryName(decodeURIComponent(segment));
+  } catch {
+    return false;
+  }
+}
+
+function isSkillRoute(method, target) {
+  if (target.length > 1024) return false;
+  if (target === '/v1/chat/skills') return method === 'GET' || method === 'POST';
+  if (!target.startsWith('/v1/chat/skills/')) return false;
+  const remainder = target.slice('/v1/chat/skills/'.length);
+  const queryIndex = remainder.indexOf('?');
+  const subpath = queryIndex === -1 ? remainder : remainder.slice(0, queryIndex);
+  const query = queryIndex === -1 ? undefined : remainder.slice(queryIndex + 1);
+  if (method === 'GET') {
+    if (query !== undefined && !/^source=[a-z0-9][a-z0-9-]{0,63}$/.test(query)) return false;
+    return validEncodedSkillName(subpath);
+  }
+  if (method !== 'POST' || query !== undefined) return false;
+  if (subpath.endsWith('-sync')) {
+    return /^[a-z0-9][a-z0-9-]{0,63}$/.test(subpath.slice(0, -'-sync'.length));
+  }
+  const segments = subpath.split('/');
+  return (
+    segments.length === 2 &&
+    (segments[1] === 'enabled' || segments[1] === 'delete') &&
+    validEncodedSkillName(segments[0])
+  );
+}
+
 export function desktopAccounts(
   connection,
   connectionFile,
@@ -62,11 +111,18 @@ export function desktopAccounts(
       return null;
     }
   }
-  async function upstream(identity, path, method = 'GET', body, signal) {
-    const response = await fetch(new URL(path, connection.url), {
+  async function upstream(identity, path, method = 'GET', body, signal, authorizeInstall = false) {
+    const pluginPackageRequest =
+      method === 'POST' && (path === '/v1/plugins/install' || path === '/v1/plugins/update');
+    const dshInstall = method === 'POST' && path === '/v1/harness-installations/dsh/install';
+    const antigravityInstall =
+      method === 'POST' && path === '/v1/harness-installations/antigravity/install';
+    const send = pluginPackageRequest || dshInstall || antigravityInstall ? postCliInstall : fetch;
+    const response = await send(new URL(path, connection.url), {
       method,
       headers: {
         'content-type': 'application/json',
+        ...(authorizeInstall ? { 'x-hh-install-credential': initial.token } : {}),
         ...(identity
           ? { authorization: 'Bearer ' + identity.token, 'x-agent-id': identity.agentId }
           : {}),
@@ -76,11 +132,15 @@ export function desktopAccounts(
       signal:
         signal ??
         AbortSignal.timeout(
-          method === 'POST' && path.startsWith('/v1/harness-installations/')
-            ? 1_200_000
-            : method === 'POST' && path.endsWith('/reconnect')
-              ? 600_000
-              : 120_000,
+          pluginPackageRequest
+            ? 1_900_000
+            : dshInstall
+              ? 50 * 60_000
+              : method === 'POST' && path.startsWith('/v1/harness-installations/')
+                ? 1_200_000
+                : method === 'POST' && path.endsWith('/reconnect')
+                  ? 600_000
+                  : 120_000,
         ),
     });
     const value = await response.json();
@@ -348,14 +408,7 @@ export function desktopAccounts(
               )) ||
             (request.method === 'POST' &&
               /^\/v1\/events\/[a-f0-9]{64}\/(?:retry|deliver)$/.test(target));
-          const skillsRoute =
-            request.method === 'GET'
-              ? /^\/v1\/chat\/skills(?:\/[a-z0-9][a-z0-9-]{0,63}(?:\?source=(?:builtin|workspace))?)?$/.test(
-                  target,
-                )
-              : /^\/v1\/chat\/skills(?:\/[a-z0-9][a-z0-9-]{0,63}\/(?:enabled|delete))?$/.test(
-                  target,
-                );
+          const skillsRoute = isSkillRoute(request.method, target);
           const goalDraftRoute =
             request.method === 'GET'
               ? /^\/v1\/goals\/[a-zA-Z0-9_-]+\/edit-draft$/.test(target)
@@ -373,6 +426,8 @@ export function desktopAccounts(
           const runtimeProfileRoute =
             (request.method === 'POST' &&
               [
+                '/v1/plugins/install',
+                '/v1/plugins/update',
                 '/v1/harness-installations/codex/select',
                 '/v1/harness-installations/codex/update',
               ].includes(target)) ||
@@ -382,12 +437,16 @@ export function desktopAccounts(
                 '/v1/harness-installations/codex',
                 '/v1/harness-installations/codex?view=selected',
               ].includes(target)) ||
+            (request.method === 'GET' &&
+              /^\/v1\/harness-installations\/(?:(?:pi|codex|openclaw|opencode|antigravity|claude-code|dsh)\/status|dsh\/setup)$/.test(
+                target,
+              )) ||
             (request.method === 'POST' &&
-              /^\/v1\/harness-installations\/(?:pi|codex|openclaw|opencode)\/(?:install|connect)$/.test(
+              /^\/v1\/harness-installations\/(?:(?:pi|codex|openclaw|opencode|antigravity|dsh)\/install|dsh\/configure(?:\/cancel)?|(?:openclaw|opencode)\/connect)$/.test(
                 target,
               )) ||
             (request.method === 'GET' &&
-              /^\/v1\/runtime-profiles(?:\?(?:kind=(?:pi|codex|openclaw|opencode|claude-code)(?:&view=(?:selection|main(?:&profileId=[a-zA-Z0-9_-]{1,100})?))?|view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?)|\/[a-zA-Z0-9_-]+\/(?:models|sidechat-permission))?$/.test(
+              /^\/v1\/runtime-profiles(?:\?(?:kind=(?:pi|codex|openclaw|opencode|antigravity|dsh|claude-code)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?|view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)|\/[a-zA-Z0-9_-]+\/(?:models|sidechat-permission))?$/.test(
                 target,
               )) ||
             (request.method === 'POST' &&
@@ -398,6 +457,7 @@ export function desktopAccounts(
             (request.method === 'GET' &&
               /^\/v1\/model-usage\/(?:prompt-settings|prompts\/[a-f0-9-]{36})$/.test(target));
           if (
+            target !== '/v1/sidechat-title/settings' &&
             !goalDraftRoute &&
             !tasksRoute &&
             !skillsRoute &&
@@ -405,27 +465,40 @@ export function desktopAccounts(
             !activityRoute &&
             !modelUsageRoute &&
             !runtimeProfileRoute &&
-            !/^\/v1\/(outputs\/(?:settings|review-models)|debug\/traces|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me(?:\/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions\/create|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
+            !/^\/v1\/(outputs\/(?:settings|review-models)|debug\/traces|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me(?:\/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions(?:\/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
               target,
             )
           )
             throw error('forbidden', 403);
           thisIdentity();
           let credential = identity;
+          const pluginPackageRequest =
+            request.method === 'POST' &&
+            (target === '/v1/plugins/install' || target === '/v1/plugins/update');
+          let authorizeInstall = false;
           if (
             ownsManagementTarget &&
             installedHost &&
             !identity.local &&
-            (target === '/v1/harness-installations' ||
+            (pluginPackageRequest ||
+              target === '/v1/harness-installations' ||
               target.startsWith('/v1/harness-installations/')) &&
             !target.endsWith('/connect')
           ) {
             await upstream(identity, '/v1/auth/session');
             thisIdentity();
             if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
-            credential = initial;
+            if (pluginPackageRequest) authorizeInstall = true;
+            else credential = initial;
           }
-          const value = await upstream(credential, target, request.method, body);
+          const value = await upstream(
+            credential,
+            target,
+            request.method,
+            body,
+            undefined,
+            authorizeInstall,
+          );
           if (retired.has(previous) || generation !== requestedGeneration)
             throw error('identity_changed', 409);
           send(200, value);
@@ -446,8 +519,13 @@ export function desktopAccounts(
             send(200, { session: null, revision: null });
             return;
           }
+          const verifyProvider =
+            new URL(request.url, origin).searchParams.get('verifyProvider') !== '0';
           try {
-            const session = await upstream(identity, '/v1/auth/session?verifyProvider=1');
+            const session = await upstream(
+              identity,
+              verifyProvider ? '/v1/auth/session?verifyProvider=1' : '/v1/auth/session',
+            );
             send(200, {
               session,
               revision: previous,

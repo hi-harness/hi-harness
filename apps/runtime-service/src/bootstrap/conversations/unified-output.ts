@@ -1,3 +1,4 @@
+import { inferenceModelCatalog } from './inference-model-catalog.js';
 import { z } from 'zod';
 import {
   ApplicationError,
@@ -5,8 +6,6 @@ import {
   type OutputGateObserver,
   goalContactDenial,
   type JsonValue,
-  type OutputReviewModel,
-  type OutputReviewModelOption,
   type RequestContext,
 } from '@hh/contracts';
 import { createOutputService, builtinOutputDeclarations } from '@hh/notifications';
@@ -51,41 +50,7 @@ export function createUnifiedOutput(options: {
       sources.push(
         runtimes.nativeInferenceModels(context, profileId).then((models) => [...models]),
       );
-    // Leave time for inference when catalog discovery shares the 15-second review deadline.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = automatic
-      ? new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('catalog_timeout')), 2500);
-        })
-      : undefined;
-    const results = await Promise.allSettled(
-      sources.map((source) => (timeout ? Promise.race([source, timeout]) : source)),
-    ).finally(() => clearTimeout(timer));
-    const choices: OutputReviewModelOption[] = [];
-    let incomplete = false;
-    for (const result of results) {
-      if (result.status === 'rejected') {
-        incomplete = true;
-        continue;
-      }
-      for (const m of result.value) {
-        if (m.available === false) continue;
-        let selection: OutputReviewModel;
-        if (m.configurationId) selection = { model: m.id, configurationId: m.configurationId };
-        else if (m.accountProviderId)
-          selection = { model: m.id, accountProviderId: m.accountProviderId };
-        else if (profileId)
-          selection = { model: m.id, profileId, ...(m.provider ? { provider: m.provider } : {}) };
-        else continue;
-        choices.push({
-          selection,
-          label: [m.name, m.sourceName ?? ('profileId' in selection ? profileId : undefined)]
-            .filter(Boolean)
-            .join(' · '),
-        });
-      }
-    }
-    return { options: choices, incomplete };
+    return inferenceModelCatalog(sources, profileId, automatic);
   }
   async function selectReviewer(context: RequestContext) {
     let mainProfileId: string | undefined;

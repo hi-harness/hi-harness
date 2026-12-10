@@ -28,9 +28,15 @@ _Check the model ID and protocol on the saved row. A saved row alone does not te
 
 ## Verify the selection
 
+For Antigravity and Claude Code, Models lists the options returned by the connected CLI on the Runtime Service host. Claude Code preserves its own local permission settings by default unless you choose an explicit session permission mode.
+
 If Models reports an unavailable assistant, check the connection or choose another assistant there. Closing Settings dismisses the warning from the chat view.
 
 Select the model for the conversation. In the main chat, send “Reply with the word ready.” After a reply, continue to [Track your first goal](first-goal.md). If it stalls, check [My assistant does not reply](../troubleshooting/no-reply.md) before changing connector permissions.
+
+A new side chat initially uses the beginning of your first message as its title. As soon as that message is saved, the harness that opened the chat makes one background attempt to name it in the language of your request. The title can appear while the first turn is waiting for approval.
+
+Under **Settings → Models → Side chat title model**, you can pick a lightweight model. Leave the setting at its default to use the first turn’s model. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In the default distribution, Codex and Pi support background title generation. DeepSeek Harness (DSH) keeps the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
 
 ## Check background usage
 

@@ -16,7 +16,7 @@ import {
 } from './generation-request.js';
 
 import { operationsSchema } from './generation-operations.js';
-export const memoryOrganizerVersion = '1.19.0';
+export const memoryOrganizerVersion = '1.20.0';
 export const fingerprint = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 

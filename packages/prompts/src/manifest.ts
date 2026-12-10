@@ -2,6 +2,13 @@ import type { PromptDescriptor } from './api.js';
 
 export const promptManifest = [
   {
+    id: 'conversation.sidechat-title',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/sidechat-title.v1.1.md',
+    variables: ['message'],
+  },
+  {
     id: 'conversation.reply-style',
     version: '1.0.0',
     status: 'draft',
@@ -108,9 +115,9 @@ export const promptManifest = [
   },
   {
     id: 'memory.organize',
-    version: '1.19.0',
+    version: '1.20.0',
     status: 'draft',
-    templatePath: 'templates/memory/organize.v1.19.md',
+    templatePath: 'templates/memory/organize.v1.20.md',
     variables: [],
   },
   {

@@ -8,6 +8,9 @@ export interface RuntimeProfile {
   profileId: string;
   kind: RuntimeKind;
   hostId: string;
+  /** Set to false when the native protocol has no hi harness tool bridge. */
+  hostTools?: boolean;
+
   modelProtocols?: readonly import('@hh/contracts').RuntimeModelProtocol[];
   /** Derived product default; omitted preserves an explicit native profile policy. */
   defaultPermission?: import('@hh/contracts').RuntimePermission;
@@ -66,10 +69,19 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   nativeSessionScope?: 'thread' | 'conversation-model';
   referenceSource?: import('@hh/contracts').SessionReferenceSource & {
     open(): import('@hh/harness-adapter').Harness | Promise<import('@hh/harness-adapter').Harness>;
+    provider?(
+      resource: () => Promise<import('@hh/harness-adapter').Harness>,
+    ): import('@hh/contracts').SessionReferenceProvider;
   };
   resourceEndpoint?: string;
   managedEntry?: boolean;
   artifactRoot?: string;
+  /** Isolated one-shot transport using this profile's native sidechat credentials. */
+  sidechatTitleInference?(
+    context: RequestContext,
+    input: Parameters<ConfiguredRuntimeHost['completeSidechatTitle']>[2],
+    customModel?: import('@hh/harness-adapter').CustomModel,
+  ): Promise<string>;
   nativeInference?: {
     check(): Promise<void>;
     complete(
@@ -97,6 +109,7 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   ): Promise<{
     harness: import('@hh/harness-adapter').Harness;
     entryPath?: string;
+    entryIdentity?: string;
     close(): Promise<void>;
   }>;
 }
@@ -138,6 +151,8 @@ export interface RuntimeHostOptions {
     origin: import('@hh/contracts').ToolOrigin | null,
   ): Promise<import('@hh/contracts').ToolResult>;
   systemPrompt: string;
+  /** Managed conversations may supply the product instructions per session. */
+  managedSystemPrompt?: string;
   computerUseAccess?: import('@hh/policy').ComputerUseAccess;
   onHook?: (
     context: RequestContext,
@@ -158,6 +173,16 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
       submit(value: import('@hh/contracts').EventDispatch): Promise<void>;
     },
   ): Promise<void>;
+  completeSidechatTitle(
+    context: RequestContext,
+    profileId: string,
+    input: {
+      conversationId: string;
+      model?: import('@hh/contracts').RuntimeModelSelection;
+      prompt: string;
+      signal: AbortSignal;
+    },
+  ): Promise<string>;
   nativeInferenceModels(
     context: RequestContext,
     profileId: string,
@@ -217,7 +242,10 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     childThreadId: string,
   ): Promise<import('@hh/harness-adapter').RunResult | null>;
   /** Register a trusted host-owned profile without restarting conversations. */
-  invalidateManagedEntry(kind: RuntimeProfile['kind']): Promise<void>;
+  invalidateManagedEntry(
+    kind: RuntimeProfile['kind'],
+    discoveredIdentity?: string | null,
+  ): Promise<void>;
   defaultEntryPath(context: RequestContext, kind: RuntimeProfile['kind']): string | undefined;
   registerProfile(profile: RuntimeProfileConfiguration): void;
   list(context: RequestContext): RuntimeProfile[];
@@ -281,7 +309,9 @@ export interface RuntimeModelRegistry {
     target: RuntimeModelTarget,
     selection: import('@hh/contracts').RuntimeModelSelection,
     conversationId: string,
+    lifetime?: 'one-shot',
   ): Promise<{
+    release?(): void;
     model: import('@hh/harness-adapter').CustomModel;
     beginRun?(runId: string, namespace?: 'direct' | 'side' | 'goal'): void;
   }>;

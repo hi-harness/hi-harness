@@ -17,7 +17,7 @@ import {
   type OutputChannel,
   type OutputChannelDeclaration,
   defaultOutputQuietHours,
-  outputReviewModelKey,
+  requireInferenceModel,
   type OutputSettings,
   type ToolOrigin,
   type JsonValue,
@@ -1537,13 +1537,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     },
     async settings(context, update) {
       if (update?.reviewModel) {
-        const { options, incomplete } = await service.reviewModels(context);
-        const key = outputReviewModelKey(update.reviewModel);
-        if (!options.some(({ selection }) => outputReviewModelKey(selection) === key))
-          throw new ApplicationError(
-            incomplete ? 'unavailable' : 'invalid_request',
-            'Output reviewer model unavailable',
-          );
+        requireInferenceModel(
+          await service.reviewModels(context),
+          update.reviewModel,
+          'Output reviewer model unavailable',
+        );
       }
       const pending: string[] = [];
       const value = await tx(context, async (t) => {

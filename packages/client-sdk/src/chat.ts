@@ -5,6 +5,8 @@ import type {
   SourceConversation,
   ChatProfile,
   RuntimeKind,
+  HarnessInstallationStatus,
+  InstallableHarnessKind,
   ComputerUseAppGrant,
   AgentView,
   ChatSnapshot,
@@ -255,6 +257,14 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     },
     outputReviewModels: () =>
       request<import('@hh/contracts').OutputReviewModelCatalog>('/v1/outputs/review-models'),
+    sidechatTitleSettings: () =>
+      request<import('@hh/contracts').SidechatTitleSettings>('/v1/sidechat-title/settings'),
+    saveSidechatTitleSettings: (input: import('@hh/contracts').SidechatTitleSettings) =>
+      request<import('@hh/contracts').SidechatTitleSettings>(
+        '/v1/sidechat-title/settings',
+        'POST',
+        input,
+      ),
     outputSettings: () => request<import('@hh/contracts').OutputSettings>('/v1/outputs/settings'),
     saveOutputSettings: (input: Partial<import('@hh/contracts').OutputSettings>) =>
       request<import('@hh/contracts').OutputSettings>('/v1/outputs/settings', 'POST', input),
@@ -364,11 +374,32 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     updateCodex: (version: string) =>
       request<void>('/v1/harness-installations/codex/update', 'POST', { value: version }),
     harnessInstallations: () =>
-      request<Record<'pi' | 'codex' | 'openclaw' | 'opencode' | 'canManage', boolean>>(
-        '/v1/harness-installations',
+      request<
+        HarnessInstallationStatus &
+          Record<'pi' | 'codex' | 'openclaw' | 'opencode' | 'canManage', boolean>
+      >('/v1/harness-installations'),
+    harnessInstallation: (kind?: InstallableHarnessKind) =>
+      request<HarnessInstallationStatus & { canManage: boolean }>(
+        '/v1/harness-installations' + (kind ? '/' + kind + '/status' : ''),
       ),
-    installHarness: (kind: 'pi' | 'codex' | 'openclaw' | 'opencode') =>
+    installHarness: (kind: InstallableHarnessKind) =>
       request<{ version: string }>('/v1/harness-installations/' + kind + '/install', 'POST', {}),
+    harnessSetupStatus: (kind: 'dsh') =>
+      request<import('@hh/contracts').NativeCliSetupStatus>(
+        '/v1/harness-installations/' + kind + '/setup',
+      ),
+    startDshConfigure: () =>
+      request<import('@hh/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/dsh/configure',
+        'POST',
+        {},
+      ),
+    cancelDshConfigure: () =>
+      request<import('@hh/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/dsh/configure/cancel',
+        'POST',
+        {},
+      ),
     connectHarness: (kind: 'openclaw' | 'opencode') =>
       request<{ profileId: string }>('/v1/harness-installations/' + kind + '/connect', 'POST', {}),
     startDesktopDefault: (retry: boolean) =>
@@ -381,6 +412,31 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       request<ChatSnapshot>('/v1/chat/history-sessions/create', 'POST', {
         profileId,
         clientConversationId,
+      }),
+    historySessions: (profileId: string, options?: import('@hh/contracts').RuntimeHistoryQuery) => {
+      const query = new URLSearchParams({ profileId });
+      if (options?.cursor) query.set('cursor', options.cursor);
+      if (options?.query) query.set('query', options.query);
+      if (options?.limit !== undefined) query.set('limit', String(options.limit));
+      return request<
+        import('@hh/contracts').RuntimeHistorySessionPage & { supportsTranscript: boolean }
+      >('/v1/chat/history-sessions?' + query);
+    },
+    resumeHistorySession: (
+      profileId: string,
+      input: {
+        nativeSessionId: string;
+        nativeSessionVersion?: string;
+        title?: string;
+        cwd?: string;
+      },
+    ) =>
+      request<ChatSnapshot>('/v1/chat/history-sessions/resume', 'POST', {
+        profileId,
+        nativeSessionId: input.nativeSessionId,
+        ...(input.nativeSessionVersion ? { nativeSessionVersion: input.nativeSessionVersion } : {}),
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.cwd ? { cwd: input.cwd } : {}),
       }),
     models: (profileId: string) =>
       request<import('@hh/contracts').RuntimeModel[]>(
@@ -402,6 +458,21 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       if (cursor) query.set('cursor', cursor);
       const search = query.toString();
       return request<Page<GoalUpdate>>('/v1/goal-updates' + (search ? '?' + search : ''));
+    },
+    installPlugin: (spec: string, allow?: string[]) =>
+      request<import('@hh/contracts').PluginInstallation>('/v1/plugins/install', 'POST', {
+        spec,
+        ...(allow && { allow }),
+      }),
+    updatePlugins: (options: import('@hh/contracts').PluginUpdateOptions = {}) =>
+      request<import('@hh/contracts').PluginUpdateResult[]>('/v1/plugins/update', 'POST', options),
+    async updatePluginsFromChat(conversationId: string, text: string, clientMessageId: string) {
+      await request('/v1/plugins/update', 'POST', { conversationId, text, clientMessageId });
+      return get(conversationId);
+    },
+    async installPluginFromChat(conversationId: string, text: string, clientMessageId: string) {
+      await request('/v1/plugins/install', 'POST', { conversationId, text, clientMessageId });
+      return get(conversationId);
     },
     pluginCatalog: () => request<readonly PluginCatalogEntry[]>('/v1/plugins/catalog'),
     pets: () => request<import('@hh/contracts').PetCatalog>('/v1/pets?petApiVersion=1'),

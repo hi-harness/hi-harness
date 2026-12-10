@@ -555,7 +555,21 @@ export function createMemoryService(
     });
     if (entries.some(({ text }) => text.includes(begin) || text.includes(end)))
       throw new Error('memory_invalid_managed_text');
-    const lines = entries.map(({ id, text, entry }) => {
+    const sectionOf = (entry: MemoryDocument) => {
+      if (!entry.global) return '';
+      const label = `${entry.title}\n${entry.description ?? ''}`;
+      if (/(?:邮箱|账号|账户|email|@)/iu.test(label) && !/(?:职责|责任|负责|跟进)/u.test(label))
+        return '## 常用账号';
+      if (
+        entry.type === 'observation' ||
+        /(?:职责|责任|负责|跟进|主R|仓库|\bPR\b|\bIssue\b)/iu.test(label)
+      )
+        return '## 身份与职责';
+      if (entry.type === 'user') return '## 沟通与工作偏好';
+      return '## 个人背景';
+    };
+    const sectionOrder = ['## 身份与职责', '## 常用账号', '## 沟通与工作偏好', '## 个人背景', ''];
+    const items = entries.map(({ id, text, entry }) => {
       const source = resolvePath(options.userFile!);
       const path = options.wikiDir
         ? relative(dirname(source), resolvePath(options.wikiDir, wikiFileName(id)))
@@ -564,17 +578,22 @@ export function createMemoryService(
             .join('/')
         : undefined;
       if (entry.global) {
-        const title = entry.title.replace(/[\[\]<>\r\n]/g, ' ');
-        const label = path ? `[${title}](<${path}>)` : title;
+        const title = entry.title.replace(/[\[\]<>\r\n*]/g, ' ').trim();
         const summary = (entry.description ?? text)
           .replace(/[\r\n<>]/g, ' ')
-          .replace(/[\[\]]/g, '');
-        return `- ${label} 置信度 ${entry.confidence?.toFixed(2) ?? '未评分'} ${entry.type === 'reflection' ? '（推断）' : ''}${summary}`;
+          .replace(/[\[\]]/g, '')
+          .trim();
+        const note = entry.type === 'reflection' ? '（推断）' : '';
+        const link = path ? `（[详情](<${path}>)）` : '';
+        return { id, section: sectionOf(entry), line: `- **${title}**：${summary}${note}${link}` };
       }
-      if (!path) return `- ${text}`;
+      if (!path) return { id, section: '', line: `- ${text}` };
       const summary = text.trim().split(/\r?\n/, 1)[0]!;
-      return `- ${summary} [偏好 Wiki](<${path}>)`;
+      return { id, section: '', line: `- ${summary} [偏好 Wiki](<${path}>)` };
     });
+    const orderedItems = sectionOrder.flatMap((section) =>
+      items.filter((item) => item.section === section),
+    );
     // Count delimiters, escaped wiki paths and separators. Never truncate a link or
     // reject an otherwise valid memory because the resident context is full.
     const prefix = baseUser && !baseUser.endsWith('\n') ? '\n' : '';
@@ -582,15 +601,22 @@ export function createMemoryService(
       ? 8000 - (baseUser.length - oldManaged.length)
       : 8000 - baseUser.length - prefix.length - 1;
     let managed = '';
+    let currentSection = '';
     next.residentIds = [];
-    for (const [i, line] of lines.entries()) {
+    for (const item of orderedItems) {
+      const heading =
+        item.section && item.section !== currentSection
+          ? `${managed ? '\n' : ''}${item.section}\n\n`
+          : '';
+      const addition = `${heading}${item.line}\n`;
       const candidate = managed
-        ? managed.slice(0, -end.length) + line + '\n' + end
-        : [begin, line, end].join('\n');
+        ? managed.slice(0, -end.length) + addition + end
+        : [begin, addition + end].join('\n');
       if (candidate.length > available || Array.from(candidate).length > managedCharacterBudget)
         continue;
       managed = candidate;
-      next.residentIds.push(entries[i]!.id);
+      if (item.section) currentSection = item.section;
+      next.residentIds.push(item.id);
     }
     const after = oldManaged
       ? baseUser.replace(oldManaged, () => managed)
@@ -1624,7 +1650,7 @@ export function createMemoryService(
               }
               if (options.userFile && (wasGlobal || doc.global)) {
                 globalChanged = true;
-                if (doc.global === false)
+                if (!doc.global)
                   next.promotedIds = next.promotedIds.filter((old) => old !== doc.memoryId);
                 else if (!wasGlobal) next.promotedIds.push(doc.memoryId);
               }

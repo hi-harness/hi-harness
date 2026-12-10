@@ -76,7 +76,7 @@ export async function describeProject(adapter: Harness) {
 
 `readConversation(id)` 返回的历史页可以携带原生会话已记录的模型标识和服务方。Codex 读取 thread 元数据，Pi 读取当前分支上的模型切换或最后回复。
 
-`searchReferences({ query?, cursor?, limit? })` 默认每页 10 项；`readReference(id)` 读取完整分页，返回原有角色文本 content 与 messages。两者复用历史协议并保留原生 metadata，Runtime 在输出前执行来源与权限过滤。引用结果的 updatedAt 是 ISO，历史 item/session 的 updatedAt 是毫秒。
+`searchReferences({ query?, cursor?, limit? })` 默认每页 10 项；`readReference(id)` 读取完整分页，返回原有角色文本 content 与 messages。驱动可以提供独立的只读正文读取接口，其他驱动沿用历史分页。两者均保留原生 metadata，Runtime 在输出前执行来源与权限过滤。引用结果的 updatedAt 是 ISO，历史 item/session 的 updatedAt 是毫秒。
 
 `reconnect()` 只调用 Driver 已实现的连接恢复，缺少重连接口时明确拒绝。它不恢复产品会话或重发执行。`listModels()` 的原生目录支持可从 `describe().capabilities.models` 判断，产品注册目录仍由 Runtime 合并。
 
@@ -93,7 +93,7 @@ export async function describeProject(adapter: Harness) {
 
 在隔离的原生环境完成：创建 → 执行 → 原生历史读取 → 跨实例续聊；工具返回仅在实际调用中生成的标记，并在后续轮次保留上下文。分支须保留源会话不变，迁移须核对范围与损失。两个业务消费者应能使用相同 Adapter，新增 Driver 不要求修改产品业务分支。
 
-从仓库根运行。包测试同时发现四个 Driver 的包内单元与集成用例。离线集成使用临时目录、本地协议对端、Pi SDK 或本地 OTLP 接收器。
+从仓库根运行。包测试同时发现各 Driver 的包内单元与集成用例。[DeepSeek Harness](../harness-driver-dsh/README.md) 的原生测试入口见其说明。离线集成使用临时目录、本地协议对端、Pi SDK 或本地 OTLP 接收器。
 
 ```sh
 pnpm --filter @hh/harness-adapter test

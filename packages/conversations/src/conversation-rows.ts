@@ -11,6 +11,7 @@ import type {
 import type { StorageTransaction, StoredRecord, ConversationRowQuery } from '@hh/storage';
 import { deleteWorkRequest } from './work-requests.js';
 import type { WorkRequestRef } from './work-requests.js';
+import type { SidechatTitleInput } from './ports.js';
 
 export interface Control {
   streamId: string;
@@ -50,6 +51,7 @@ export interface Work {
 }
 export type Values = {
   'conversation-messages': MessageView;
+  'sidechat-title-policy': 'suggest' | 'manual';
   'conversation-work': Work;
   'conversation-views': ConversationView;
   'conversation-bindings': ConversationBinding;
@@ -78,6 +80,8 @@ type Write = {
 
 /** Only rows read for mutation belong to this transaction. Range reads for history stay read-only. */
 export class ConversationRows {
+  /** Opening input frozen with the fallback title, submitted only after this transaction commits. */
+  sidechatTitle?: SidechatTitleInput;
   private readonly edits = new Map<string, Write>();
   private changed = false;
   private originalCursor: number;

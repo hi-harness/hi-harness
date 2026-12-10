@@ -18,6 +18,7 @@ import type {
   ConversationRunDetail,
   ConversationSession,
   RuntimeControlReceipt,
+  RuntimeModelSelection,
 } from '@hh/contracts';
 import type { StorageService } from '@hh/storage';
 
@@ -139,7 +140,18 @@ export interface ConversationContextPort {
     },
   ): Promise<ContextPack>;
 }
+export interface SidechatTitleInput {
+  conversationId: string;
+  profileId: string;
+  model: RuntimeModelSelection | undefined;
+  user: string;
+}
 export interface ConversationDependencies {
+  generateSidechatTitle?(
+    context: RequestContext,
+    input: SidechatTitleInput,
+    signal: AbortSignal,
+  ): Promise<string | undefined>;
   /** Host routes the final reply-repair fallback through the registered output channel. */
   deliverReplyFallback?(
     context: RequestContext,

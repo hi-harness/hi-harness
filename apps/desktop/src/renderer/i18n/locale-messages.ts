@@ -1,4 +1,28 @@
 export const zhCN = {
+  'desktop.speech.inputMode': '语音输入模式',
+  'desktop.speech.realtimeShort': '实时',
+  'desktop.speech.realtimeHint': '实时转写：说话时同步显示文字',
+  'desktop.speech.dictationHint': '听写：结束录音后一次性转为文字',
+  'desktop.speech.startingHint': '正在连接语音服务并准备麦克风，可取消',
+  'desktop.speech.finishingHint': '正在处理最后一段语音，请稍候',
+  'desktop.speech.recordingHint': '麦克风正在录音；停止可保留文字，箭头可完成并发送',
+  'desktop.speech.dictation': '听写',
+  'desktop.speech.realtime': '实时转写',
+  'desktop.speech.start': '开始语音输入',
+  'desktop.speech.cancel': '取消录音',
+  'desktop.speech.recording': '正在录音',
+  'desktop.speech.starting': '正在准备录音…',
+  'desktop.speech.finishing': '正在完成转写…',
+  'desktop.speech.stop': '停止录音并保留文字',
+  'desktop.speech.send': '完成转写并发送',
+  'desktop.speech.failed': '语音转写失败，已有文字已保留，请重试。',
+  'desktop.speech.permissionFailed': '无法开始录音，请检查麦克风权限和语音模型配置。',
+  'desktop.speech.noSpeech': '没有识别到语音，请重新录音。',
+  'desktop.speech.read': '朗读回答',
+  'desktop.speech.stopReading': '停止朗读',
+  'desktop.speech.preparingAudio': '正在生成朗读音频，点击可停止',
+  'desktop.speech.readFailed': '朗读失败，请检查语音模型、音色及服务权限。',
+
   'agentStyle.entryHint': '选择基础语气，微调回复方式',
   'agentStyle.characteristics': '表达细节',
   'agentStyle.levelHint.default': '沿用所选基础风格的设置',
@@ -489,6 +513,11 @@ export const zhCN = {
   'settings.output.scheduleGroup': '发送时间',
   'settings.output.remindersGroup': '主动提醒',
   'settings.models.conversationGroup': '对话',
+  'settings.models.sidechatTitle': '旁聊标题模型',
+  'settings.models.sidechatTitleHint': '用于生成新旁聊的标题。可选用轻量模型。',
+  'settings.models.firstTurnModel': '使用首轮对话的模型',
+  'settings.models.sidechatTitleLoadFailed': '旁聊标题模型设置加载失败。',
+  'settings.models.sidechatTitleSaveFailed': '未能确认旁聊标题模型是否已保存。',
   'settings.models.conversationHelp': '用于日常对话与任务执行。',
   'settings.models.manage': '管理',
   'settings.models.eventGroup': '事件处理',
@@ -854,11 +883,50 @@ export const zhCN = {
   'settings.codex.devRestartPending':
     'Codex 已安装，等待开发 Runtime 加载新版。如果没有自动切换，请重启开发 Runtime。',
   'settings.codex.lastKnownVersion': '上次检测到的版本：',
-  'settings.harnessSettings.usesYourConfiguredClaudeCode': '使用已配置的 Claude Code。',
+  'settings.harnessSettings.usesYourConfiguredClaudeCode':
+    '使用本机已安装的 Claude Code CLI（claude）及其账号模型与权限配置。',
+  'settings.harnessSettings.claudeCodeSignIn':
+    '首次对话前，请在服务主机终端运行 claude auth login 登录账号（或配置 ANTHROPIC_API_KEY），再点击「重新检查」。',
+  'settings.harnessSettings.claudeCodeInstallHint':
+    '服务主机上未检测到可用的 Claude Code CLI（claude）。请先在本机安装并完成登录，再点击「重新检查」。',
+  'settings.harnessSettings.usesYourConfiguredAntigravity':
+    '使用本机已安装的 Antigravity CLI（agy）及其账号模型。',
+  'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
+  'settings.harnessSettings.antigravitySignIn':
+    '首次对话前，请在服务主机终端运行 agy acp --login 登录 Antigravity 账号，再点击「重新检查」。',
   'settings.harnessSettings.startsADedicatedGatewayWith':
     '使用已安装的 OpenClaw CLI 启动独立的 Gateway。',
   'settings.harnessSettings.startsADedicatedServiceWith':
     '使用已安装的 OpenCode CLI 启动独立的服务。',
+  'settings.harnessSettings.cliInstalling':
+    '正在服务主机上下载并安装 {runtime}，安装后会自动检测。',
+  'settings.harnessSettings.cliSwitching': '正在检查 {runtime} 并切换当前会话。',
+  'settings.harnessSettings.cliCurrent': '当前会话的后续消息将由 {runtime} 处理。',
+  'settings.harnessSettings.cliReady': '已检测到 {runtime}，可将其设为当前会话的 Runtime。',
+  'settings.harnessSettings.cliMissing': '服务主机上未检测到可用的 {runtime}，可在这里安装。',
+  'settings.harnessSettings.cliNeedsAdmin':
+    '服务主机上未检测到可用的 {runtime}。请联系该主机的管理员安装。',
+  'settings.harnessSettings.cliProfileUnavailable':
+    '已检测到 {runtime}，但当前配置无法连接。请检查服务主机上的启动命令后重新检测。',
+  'settings.harnessSettings.cliNeedsProfile':
+    '已检测到 {runtime}。请在 Runtime 服务中为当前账号配置此执行器。',
+  'settings.harnessSettings.deepseekCredentials':
+    '模型访问凭据由服务主机上的 DeepSeek Harness 管理。',
+  'settings.harnessSettings.dshSetupHeading': 'DeepSeek 配置',
+  'settings.harnessSettings.dshCliInstalled': 'CLI 已安装',
+  'settings.harnessSettings.dshCliMissing': 'CLI 未安装',
+  'settings.harnessSettings.dshProviderConfigured': '模型提供方已配置',
+  'settings.harnessSettings.dshProviderUnconfigured': '尚未配置模型提供方',
+  'settings.harnessSettings.dshModelReady': '模型已就绪',
+  'settings.harnessSettings.dshModelUnavailable': '暂无可用模型',
+  'settings.harnessSettings.dshConfigureButton': '配置 DeepSeek',
+  'settings.harnessSettings.dshConfigureStop': '停止配置服务',
+  'settings.harnessSettings.dshConfigureStarted':
+    '已针对 {home} 启动 DeepSeek 配置界面。完成后返回此处会自动刷新状态与模型。',
+  'settings.harnessSettings.dshConfigureFailed': '无法在服务主机上启动 DeepSeek 配置，请稍后重试。',
+  'settings.harnessSettings.dshRemoteGuidance':
+    '请在主机 {host} 上以用户 {user} 运行 {command} 配置模型提供方与凭据，然后点击“重新检测”。',
+  'settings.harnessSettings.dshConfigHome': '配置目录：{home}',
   'settings.harnessSettings.checkingForCodexUpdates': '正在检查 Codex 更新…',
   'settings.harnessSettings.downloadingCodexCli': '正在下载 Codex CLI',
   'settings.harnessSettings.verifyingDownload': '正在校验下载文件…',
@@ -1189,7 +1257,7 @@ export const zhCN = {
   'settings.memorySettings.extractionModel': '抽取模型',
   'settings.memorySettings.currentModel': '当前使用 {model}。',
   'settings.memorySettings.recallModel': '召回评分模型',
-  'settings.memorySettings.recallModelHint': '判断检索到的记忆是否有助于回答主聊问题。',
+  'settings.memorySettings.recallModelHint': '判断检索到的记忆是否有助于当前对话。',
   'settings.memorySettings.recallFollow': '跟随事件判断',
   'settings.memorySettings.recallFollowModel': '跟随事件判断（{model}）',
   'settings.memorySettings.recallModelSaveFailed': '未能保存召回评分模型，请重试。',
@@ -2120,7 +2188,7 @@ export const zhCN = {
   'desktop.items.standalone': '独立任务',
   'desktop.task.linkedGoal': '关联目标',
   'desktop.items.select': '选择任务：',
-  'desktop.task.assistant': '小嗨负责',
+  'desktop.task.assistant': '{name}负责',
   'desktop.task.mine': '我负责',
   'desktop.items.askForHelp': '请{name}协助',
   'desktop.items.quickFilters': '快速筛选任务',
@@ -2391,6 +2459,8 @@ export const zhCN = {
   'desktop.chat.runFailed': '执行失败',
   'desktop.chat.stopped': '已停止',
   'desktop.chat.incompleteOutcome': '未收到执行器的完整结果',
+  'desktop.chat.imageInputUnsupported': '当前执行器或附件存储暂不支持图片输入',
+  'desktop.chat.historySummaryOnlyNotice': '正在续接原生会话；此前的历史聊天原文未导入。',
   'desktop.chat.quota': '模型额度已用完，请换一个可用模型',
   'desktop.chat.authorization': '模型授权失败，请检查模型凭据或访问权限',
   'desktop.chat.rateLimit': '模型请求受到限流，请稍后重试或换一个模型',
@@ -2540,6 +2610,16 @@ export const zhCN = {
   'desktop.modelPicker.more': '更多模型',
   'desktop.modelPicker.levels': '推理强度',
   'desktop.modelPicker.adjust': '选择 {name} 的推理强度',
+  'desktop.modelPicker.effort.default': '默认',
+  'desktop.modelPicker.effort.off': '关闭',
+  'desktop.modelPicker.effort.none': '关闭',
+  'desktop.modelPicker.effort.minimal': '极低',
+  'desktop.modelPicker.effort.low': '低',
+  'desktop.modelPicker.effort.medium': '中',
+  'desktop.modelPicker.effort.high': '高',
+  'desktop.modelPicker.effort.xhigh': '特高',
+  'desktop.modelPicker.effort.max': '最高',
+  'desktop.modelPicker.effort.ultra': '超高',
   'desktop.chat.modelSettingsMenu': '模型设置…',
   'desktop.chat.online': '在线',
   'desktop.chat.connecting': '连接中',
@@ -2976,6 +3056,34 @@ export function isMessageKey(key: string): key is MessageKey {
 }
 
 export const en = {
+  'desktop.speech.inputMode': 'Voice input mode',
+  'desktop.speech.realtimeShort': 'Live',
+  'desktop.speech.realtimeHint': 'Live transcription: text appears as you speak',
+  'desktop.speech.dictationHint': 'Dictation: transcribe after you stop recording',
+  'desktop.speech.startingHint':
+    'Connecting to speech service and preparing microphone. You can cancel.',
+  'desktop.speech.finishingHint': 'Processing the last part of your recording. Please wait.',
+  'desktop.speech.recordingHint':
+    'Microphone is recording. Stop to keep text, or use the arrow to finish and send.',
+  'desktop.speech.dictation': 'Dictation',
+  'desktop.speech.realtime': 'Live transcription',
+  'desktop.speech.start': 'Start voice input',
+  'desktop.speech.cancel': 'Cancel recording',
+  'desktop.speech.recording': 'Recording',
+  'desktop.speech.starting': 'Preparing microphone…',
+  'desktop.speech.finishing': 'Finishing transcription…',
+  'desktop.speech.stop': 'Stop and keep text',
+  'desktop.speech.send': 'Finish transcription and send',
+  'desktop.speech.failed': 'Transcription failed. Existing text was kept. Try again.',
+  'desktop.speech.permissionFailed':
+    'Could not start recording. Check microphone permission and the speech configuration.',
+  'desktop.speech.noSpeech': 'No speech was recognized. Try recording again.',
+  'desktop.speech.read': 'Read answer aloud',
+  'desktop.speech.stopReading': 'Stop reading',
+  'desktop.speech.preparingAudio': 'Preparing speech. Click to stop.',
+  'desktop.speech.readFailed':
+    'Could not read aloud. Check the speech model, voice and service access.',
+
   'agentStyle.entryHint': 'Choose a voice and fine-tune replies',
   'agentStyle.characteristics': 'Characteristics',
   'agentStyle.levelHint.default': 'Use the selected base style’s setting',
@@ -3494,6 +3602,12 @@ export const en = {
   'settings.output.scheduleGroup': 'Delivery schedule',
   'settings.output.remindersGroup': 'Proactive reminders',
   'settings.models.conversationGroup': 'Conversation',
+  'settings.models.sidechatTitle': 'Side chat title model',
+  'settings.models.sidechatTitleHint': 'Choose a lightweight model to name new side chats.',
+  'settings.models.firstTurnModel': 'Use the first-turn model',
+  'settings.models.sidechatTitleLoadFailed': 'Could not load the side chat title setting.',
+  'settings.models.sidechatTitleSaveFailed':
+    'Could not confirm the side chat title model was saved.',
   'settings.models.conversationHelp': 'Used for conversations and tasks.',
   'settings.models.manage': 'Manage',
   'settings.models.eventGroup': 'Event handling',
@@ -3898,9 +4012,52 @@ export const en = {
   'settings.codex.devRestartPending':
     'Codex is installed. If the development Runtime does not reload automatically, restart it to use the new version.',
   'settings.codex.lastKnownVersion': 'Last detected version:',
-  'settings.harnessSettings.usesYourConfiguredClaudeCode': 'Uses your configured Claude Code.',
+  'settings.harnessSettings.usesYourConfiguredClaudeCode':
+    'Uses your installed Claude Code CLI (claude), models, and permission settings.',
+  'settings.harnessSettings.claudeCodeSignIn':
+    'Before the first conversation, run claude auth login on the Runtime Service host (or configure ANTHROPIC_API_KEY), then click Check again.',
+  'settings.harnessSettings.claudeCodeInstallHint':
+    'No usable Claude Code CLI (claude) was found on the service host. Install and sign in locally, then click Check again.',
+  'settings.harnessSettings.usesYourConfiguredAntigravity':
+    'Uses your installed Antigravity CLI (agy) and account models.',
+  'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
+  'settings.harnessSettings.antigravitySignIn':
+    'Before the first conversation, run agy acp --login as the Runtime Service host user to sign in, then click Check again.',
   'settings.harnessSettings.startsADedicatedGatewayWith': 'Uses your installed OpenClaw CLI.',
   'settings.harnessSettings.startsADedicatedServiceWith': 'Uses your installed OpenCode CLI.',
+  'settings.harnessSettings.cliInstalling':
+    'Downloading and installing {runtime} on the service host. Verification follows automatically.',
+  'settings.harnessSettings.cliSwitching': 'Checking {runtime} and switching this conversation.',
+  'settings.harnessSettings.cliCurrent':
+    '{runtime} will handle the next messages in this conversation.',
+  'settings.harnessSettings.cliReady':
+    '{runtime} is available on the service host. You can select it for this conversation.',
+  'settings.harnessSettings.cliMissing':
+    'No usable {runtime} CLI was found on the service host. You can install it here.',
+  'settings.harnessSettings.cliNeedsAdmin':
+    'No usable {runtime} CLI was found. Ask the service host administrator to install it.',
+  'settings.harnessSettings.cliProfileUnavailable':
+    '{runtime} was found, but its configured profile could not connect. Check the launch command on the service host and try again.',
+  'settings.harnessSettings.cliNeedsProfile':
+    '{runtime} was found. Configure a Runtime Service profile for this account to use it.',
+  'settings.harnessSettings.deepseekCredentials':
+    'DeepSeek Harness manages model credentials on the service host.',
+  'settings.harnessSettings.dshSetupHeading': 'DeepSeek configuration',
+  'settings.harnessSettings.dshCliInstalled': 'CLI installed',
+  'settings.harnessSettings.dshCliMissing': 'CLI not installed',
+  'settings.harnessSettings.dshProviderConfigured': 'Provider configured',
+  'settings.harnessSettings.dshProviderUnconfigured': 'Provider not configured',
+  'settings.harnessSettings.dshModelReady': 'Models ready',
+  'settings.harnessSettings.dshModelUnavailable': 'Models unavailable',
+  'settings.harnessSettings.dshConfigureButton': 'Configure DeepSeek',
+  'settings.harnessSettings.dshConfigureStop': 'Stop configuration server',
+  'settings.harnessSettings.dshConfigureStarted':
+    'DeepSeek configuration started for {home}. Return here when finished to refresh status and models.',
+  'settings.harnessSettings.dshConfigureFailed':
+    'Could not start DeepSeek configuration on the service host. Try again.',
+  'settings.harnessSettings.dshRemoteGuidance':
+    'Configure provider and credentials on host {host} as {user} by running {command}, then select Check again.',
+  'settings.harnessSettings.dshConfigHome': 'Configuration directory: {home}',
   'settings.harnessSettings.checkingForCodexUpdates': 'Checking for Codex updates…',
   'settings.harnessSettings.downloadingCodexCli': 'Downloading Codex CLI',
   'settings.harnessSettings.verifyingDownload': 'Verifying download…',
@@ -4265,7 +4422,7 @@ export const en = {
   'settings.memorySettings.currentModel': 'Currently using {model}.',
   'settings.memorySettings.recallModel': 'Recall scoring model',
   'settings.memorySettings.recallModelHint':
-    'Judges whether retrieved memories can help answer the current chat.',
+    'Judges whether retrieved memories can help in the current conversation.',
   'settings.memorySettings.recallFollow': 'Use the event processing model',
   'settings.memorySettings.recallFollowModel': 'Use the event processing model ({model})',
   'settings.memorySettings.recallModelSaveFailed':
@@ -5302,7 +5459,7 @@ export const en = {
   'desktop.items.standalone': 'Standalone task',
   'desktop.task.linkedGoal': 'Linked goal',
   'desktop.items.select': 'Select task:',
-  'desktop.task.assistant': 'Assigned to the assistant',
+  'desktop.task.assistant': 'Assigned to {name}',
   'desktop.task.mine': 'Assigned to me',
   'desktop.items.askForHelp': 'Ask {name} for help',
   'desktop.items.quickFilters': 'Quick task filters',
@@ -5582,6 +5739,10 @@ export const en = {
   'desktop.chat.runFailed': 'Run failed',
   'desktop.chat.stopped': 'Stopped',
   'desktop.chat.incompleteOutcome': 'The runtime did not return a complete result',
+  'desktop.chat.imageInputUnsupported':
+    'The selected runtime or attachment storage does not support image input',
+  'desktop.chat.historySummaryOnlyNotice':
+    'Continuing the native session. Earlier transcript messages are not imported.',
   'desktop.chat.quota': 'Model quota reached. Select another available model.',
   'desktop.chat.authorization':
     'Model authentication failed. Check the model credentials and access.',
@@ -5755,6 +5916,16 @@ export const en = {
   'desktop.modelPicker.more': 'More models',
   'desktop.modelPicker.levels': 'Reasoning effort',
   'desktop.modelPicker.adjust': 'Choose reasoning effort for {name}',
+  'desktop.modelPicker.effort.default': 'Default',
+  'desktop.modelPicker.effort.off': 'Off',
+  'desktop.modelPicker.effort.none': 'None',
+  'desktop.modelPicker.effort.minimal': 'Minimal',
+  'desktop.modelPicker.effort.low': 'Low',
+  'desktop.modelPicker.effort.medium': 'Medium',
+  'desktop.modelPicker.effort.high': 'High',
+  'desktop.modelPicker.effort.xhigh': 'Extra high',
+  'desktop.modelPicker.effort.max': 'Max',
+  'desktop.modelPicker.effort.ultra': 'Ultra',
   'desktop.chat.modelSettingsMenu': 'Models…',
   'desktop.chat.online': 'Online',
   'desktop.chat.connecting': 'Connecting',

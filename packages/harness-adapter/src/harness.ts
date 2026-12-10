@@ -1,5 +1,6 @@
 import {
   WorkspaceError,
+  formatReferenceContent,
   type Workspace,
   type HistoryReference,
   type HistoryReferenceContent,
@@ -469,6 +470,27 @@ export class Harness {
   }
 
   async readReference(nativeId: string): Promise<HistoryReferenceContent> {
+    this.active();
+    return this.observer.async(
+      'api.history.readReference',
+      { 'hh.native_session.id': nativeId },
+      async () => {
+        let reference;
+        if (this.driver.readHistoryReference) {
+          await this.requireAction('searchHistory', { nativeSessionId: nativeId });
+          reference = await this.driver.readHistoryReference(nativeId);
+        } else {
+          reference = await this.readConversationReference(nativeId);
+        }
+        return {
+          ...reference,
+          content: formatReferenceContent(reference.messages),
+        };
+      },
+    );
+  }
+
+  private async readConversationReference(nativeId: string) {
     const page = await this.readConversation(nativeId);
     const messages = [...page.messages];
     let cursor = page.nextCursor;
@@ -487,9 +509,6 @@ export class Harness {
       ...optional('metadata', page.session.metadata),
       ...(page.session.metadata?.projectId ? { projectId: page.session.metadata.projectId } : {}),
       messages,
-      content: messages
-        .map((message) => (message.role === 'user' ? '用户：\n' : '助手：\n') + message.text)
-        .join('\n\n'),
     };
   }
 
@@ -503,7 +522,12 @@ export class Harness {
   unmount(id: string): void {
     return this.observer.sync('api.unmount', {}, () => this.unmountInternal(id));
   }
-  async searchHistory(input?: { query?: string; limit?: number; cursor?: string }) {
+  async searchHistory(input?: {
+    query?: string;
+    limit?: number;
+    cursor?: string;
+    allProjects?: boolean;
+  }) {
     if (input?.limit !== undefined && (!Number.isSafeInteger(input.limit) || input.limit < 1))
       throw new Error('Invalid history limit');
     await this.requireAction('searchHistory');
@@ -538,8 +562,8 @@ export class Harness {
       this.resumeSessionInternal(receipt, options),
     );
   }
-  /** Changes the next turn model locally; inference/entitlement errors belong to that Run. */
-  setSessionModel(id: string, model?: import('./api.js').ModelSelection): Session {
+  /** Changes the next turn model after native confirmation; preserves native history. */
+  async setSessionModel(id: string, model?: import('./api.js').ModelSelection): Promise<Session> {
     const binding = this.binding(id);
     const selected =
       model === undefined
@@ -549,12 +573,17 @@ export class Harness {
     if (binding.busy || binding.pendingTools) throw new Error('Session busy');
     if (binding.session.outcomeUnknown) throw new Error('Native execution reconciliation required');
     if (binding.session.closed) throw new Error('Session closed');
-    this.driver.setModel(binding.session.nativeId, selected);
-    if (selected) binding.snapshot.model = selected;
-    else delete binding.snapshot.model;
-    binding.snapshot.fingerprint = sessionFingerprint(binding.snapshot, binding.extensions);
-    binding.session.config = binding.snapshot.fingerprint;
-    return { ...binding.session };
+    binding.busy = true;
+    try {
+      await this.driver.setModel(binding.session.nativeId, selected);
+      if (selected) binding.snapshot.model = selected;
+      else delete binding.snapshot.model;
+      binding.snapshot.fingerprint = sessionFingerprint(binding.snapshot, binding.extensions);
+      binding.session.config = binding.snapshot.fingerprint;
+      return { ...binding.session };
+    } finally {
+      binding.busy = false;
+    }
   }
   /** Changes the next turn system instructions while preserving native history. */
   async setSessionSystemPrompt(id: string, systemPrompt: string): Promise<Session> {
@@ -1145,6 +1174,7 @@ export class Harness {
               }),
               options.signal,
               execution,
+              options.inputBlocks,
             );
             execution?.finishObservation(result);
             return result;

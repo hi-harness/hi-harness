@@ -116,11 +116,17 @@ export interface RuntimeServiceDependencies {
   harnessInstallations?: ReturnType<
     typeof import('./install/harness-tools.js').createHarnessInstallations
   >;
+  /** Optional distribution installer for trusted registry packages. */
+  installPluginPackage?(spec: string, target: string): Promise<void>;
+  /** A custom installer must supply its own registry lookup to enable plugin updates. */
+  latestPluginVersion?(name: string): Promise<string>;
   canManageHarnesses?(context: RequestContext): Promise<boolean>;
   connectManagedHarness?: ReturnType<
     typeof import('./launch/managed-harnesses.js').createManagedHarnesses
   >['connect'];
   backgroundSubagentRecovery?: boolean;
+  /** Defer slow external I/O (managed harness daemon boot and channel restore) off the startup critical path. */
+  deferBackgroundStartup?: boolean;
   embeddingTransport?: import('@hh/memory').EmbeddingTransport;
   embeddingSettings?: import('@hh/gateway').GatewayServices['embeddingSettings'];
   registerEmbeddingActivation?(
@@ -213,8 +219,15 @@ export interface RuntimeServiceDependencies {
   ignoreUnknownIngestionChannels?: boolean;
   /** Private installed-desktop tools made available to the built-in Codex profile. */
   localCodexTools?: { bin: string; skillWorkspace: string };
-  /** Restore owned desktop runtimes before conversations resume. */
-  startLocalRuntimes?(control: NonNullable<RuntimeServiceHandle['localRuntimes']>): Promise<void>;
+  /** Synchronously register saved local runtime profiles before conversations resume. */
+  registerLocalRuntimes?(
+    control: NonNullable<RuntimeServiceHandle['localRuntimes']>,
+  ): Promise<void>;
+  /** Start owned desktop runtimes (synchronously by default, or asynchronously when deferBackgroundStartup is set). */
+  startLocalRuntimes?(
+    control: NonNullable<RuntimeServiceHandle['localRuntimes']>,
+    signal?: AbortSignal,
+  ): Promise<void>;
   ingestion?: IngestionServiceOptions;
   execution?: ConversationExecutionPort;
   /** Optional backend adapter factory. Mutually exclusive with execution. */

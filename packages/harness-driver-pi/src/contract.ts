@@ -8,6 +8,8 @@ export interface PiOptions {
   env?: Readonly<Record<string, string | undefined>>;
   /** Maximum wait for a native reply or an inactive turn, excluding interactive approval waits. */
   timeoutMs?: number;
+  /** Disable built-in and extension tools for an isolated, unattended inference process. */
+  disableTools?: boolean;
   customModels?: readonly CustomModel[];
   /** Explicit native history directory. Omission keeps sessions in memory. */
   sessionDir?: string;

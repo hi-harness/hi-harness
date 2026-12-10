@@ -520,7 +520,7 @@ export function createMemoryProcessing(deps: {
               // 对话消息标记为 session 信源，事件消息保留 event，供 wiki 溯源 frontmatter 使用。
               origin: (m.origin ?? 'session') as 'event' | 'session' | 'platform',
               preferenceEligible:
-                m.role === 'user' && !m.origin && !m.quote && !m.cardResponse && !m.userInputReply,
+                m.role === 'user' && !m.origin && !m.cardResponse && !m.userInputReply,
               ...(m.sourceRef ? { sourceRef: m.sourceRef } : {}),
               ...(conversation.goalId ? { goalId: conversation.goalId } : {}),
             })),

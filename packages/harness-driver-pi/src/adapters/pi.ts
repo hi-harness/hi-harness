@@ -372,7 +372,9 @@ export class PiDriver implements DriverPort {
         throw new Error('Pi session working directory changed');
       args.push('--session', history.file);
     }
-    args.push('--tools', [...nativeTools, ...snapshot.tools.map((tool) => tool.name)].join(','));
+    if (this.options.disableTools) args.push('--no-tools');
+    else
+      args.push('--tools', [...nativeTools, ...snapshot.tools.map((tool) => tool.name)].join(','));
     const allowed = new Set<'command' | 'file-change'>();
     let state: PiSession;
     const host: HostCall = async (method, data) => {

@@ -448,6 +448,12 @@ export interface BackendRecentJsonlImportRow {
 
 /** Memory + RecentMemory + RecentJsonl reads & narrow pre-write checks for `memory-planner`. */
 export interface MemoryBackendReader {
+  /** Adjacent active, unscoped original messages in the same source conversation. */
+  originalNeighbors?(
+    scope: DataScope,
+    memoryId: string,
+    revision: number,
+  ): Promise<readonly { side: 'before' | 'after'; content: string; occurredAt: string }[]>;
   getDocument(scope: DataScope, memoryId: string): Promise<BackendMemoryDocument | null>;
   getDocumentContext?(scope: DataScope, memoryId: string): Promise<RequestContext | null>;
   listDocuments(
@@ -469,6 +475,8 @@ export interface MemoryBackendReader {
     profile: string,
     filter: BackendMemorySearchFilter,
     limit: number,
+    visit?: (hit: BackendMemoryVectorHit) => void,
+    now?: number,
   ): Promise<readonly BackendMemoryVectorHit[]>;
   graphCandidates(
     scope: DataScope,
@@ -539,6 +547,17 @@ export interface MemoryBackendReader {
     maxContentBytes: number,
     graphDefaultEnabled?: boolean,
   ): Promise<readonly BackendMemoryJobRow[]>;
+  expiredEventVectors(
+    now: number,
+    limit: number,
+  ): Promise<
+    readonly {
+      scope: DataScope;
+      memoryId: string;
+      context: RequestContext;
+      revision: number;
+    }[]
+  >;
   listActiveDocumentsNeedingProfile(
     kind: BackendMemoryIndexKind,
     profile: string | null,

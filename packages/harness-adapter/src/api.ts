@@ -1,4 +1,4 @@
-import type { HistoryMetadata, WorkspacePort } from './workspace.js';
+import type { HistoryMetadata, HistoryReferenceContent, WorkspacePort } from './workspace.js';
 export type {
   HistoryMetadata,
   HistoryReference,
@@ -100,6 +100,21 @@ export interface HarnessModel extends ModelSelection {
   isDefault?: boolean;
   source: 'native' | 'custom';
 }
+/**
+ * OpenAI-compatible reasoning compatibility hints for custom models.
+ * Consumed by `OpenClawDriver` and `Pi`; unsupported drivers (such as `CodexDriver`) ignore these fields.
+ */
+export interface CustomModelCompat {
+  supportsReasoningEffort?: boolean;
+  thinkingFormat?:
+    | 'openai'
+    | 'openrouter'
+    | 'deepseek'
+    | 'together'
+    | 'zai'
+    | 'qwen'
+    | 'qwen-chat-template';
+}
 /** Trusted backend configuration. Credentials never belong in a session snapshot or model catalog. */
 export interface CustomModel extends ModelSelection {
   provider: string;
@@ -109,6 +124,10 @@ export interface CustomModel extends ModelSelection {
   apiKey?: string;
   contextWindow?: number;
   maxOutputTokens?: number;
+  /** Whether the model supports reasoning output. Consumed by `OpenClawDriver` and `Pi`; ignored by unsupported drivers. */
+  reasoning?: boolean;
+  /** Provider-specific reasoning compatibility hints. Consumed by `OpenClawDriver` and `Pi`; ignored by unsupported drivers. */
+  compat?: CustomModelCompat;
 }
 // 126 起可能表示命令无法启动或被信号终止，执行器应保留这些故障。
 export function isOrdinaryCommandExit(exitCode: unknown): boolean {
@@ -144,7 +163,24 @@ export type RunFailureReason =
   | 'runtime_failed'
   | 'runtime_timeout'
   | 'runtime_wake_interrupted'
-  | 'runtime_connection_lost';
+  | 'runtime_connection_lost'
+  | 'image_input_unsupported';
+/** Structured prompt content forwarded to drivers that support rich input blocks. */
+export type PromptInputBlock =
+  | { type: 'text'; text: string }
+  | {
+      type: 'resource_link';
+      uri: string;
+      name: string;
+      mimeType?: string;
+      title?: string;
+    }
+  | {
+      type: 'image';
+      data: string;
+      mimeType: string;
+      uri?: string;
+    };
 /** Observed model usage; cache/reasoning counts are subsets, not extra tokens. */
 export interface TokenUsage {
   inputTokens: number;
@@ -285,7 +321,12 @@ export interface DriverPort {
   workspace?(): WorkspacePort;
   describeCapabilities(context?: CapabilityContext): Promise<DriverCapabilities>;
   isHistoryWriteLocked?(nativeId: string): Promise<boolean | undefined>;
-  listHistorySessions?(input?: { query?: string; limit?: number; cursor?: string }): Promise<{
+  listHistorySessions?(input?: {
+    query?: string;
+    limit?: number;
+    cursor?: string;
+    allProjects?: boolean;
+  }): Promise<{
     items: readonly {
       nativeSessionId: string;
       nativeSessionVersion: string;
@@ -296,6 +337,8 @@ export interface DriverPort {
     }[];
     nextCursor?: string;
   }>;
+  /** Read the visible text of a listed thread without acquiring a native session writer. */
+  readHistoryReference?(nativeId: string): Promise<Omit<HistoryReferenceContent, 'content'>>;
   readHistorySession?(
     nativeId: string,
     cursor?: string,
@@ -360,7 +403,7 @@ export interface DriverPort {
   /** Replace the system instructions of an idle native session in place. */
   setSystemPrompt?(nativeId: string, systemPrompt: string): Promise<void>;
   /** Select a model for subsequent turns without replacing native history. */
-  setModel?(nativeId: string, model?: ModelSelection): void;
+  setModel?(nativeId: string, model?: ModelSelection): void | Promise<void>;
   close(nativeId: string): Promise<void>;
   run(
     nativeId: string,
@@ -374,6 +417,7 @@ export interface DriverPort {
     ) => Promise<Json>,
     signal?: AbortSignal,
     execution?: DriverExecution,
+    inputBlocks?: readonly PromptInputBlock[],
   ): Promise<RunResult>;
   /** Read only. Missing/expired evidence remains unknown; never resubmit input. */
   reconcile?(nativeId: string, runId: string): Promise<RunResult>;
@@ -405,6 +449,10 @@ export interface HarnessInfo {
     resume: boolean;
     models?: boolean;
     modelSelection?: boolean;
+    resourceLinks?: boolean;
+    imageInput?: boolean;
+    /** Driver can inspect image attachments delivered as resource_link URIs (e.g. via read_image). */
+    imageResourceLinks?: boolean;
   };
 }
 export interface RunReceipt {
@@ -521,6 +569,8 @@ export interface RunOptions {
   /** Reject native user-input requests before exposing or waiting on them. */
   userInputDeniedReason?: string;
   signal?: AbortSignal;
+  /** Structured input blocks (text, resource links, images) when supported by the driver. */
+  inputBlocks?: readonly PromptInputBlock[];
   /** Host Policy authorizes SDK-owned tools. Absent means these tools are preauthorized. */
   authorizeTool?: (
     request: Readonly<{ name: string; input: Json; sessionId: string; callId: string }>,

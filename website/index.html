@@ -17,17 +17,7 @@
     {{icons}}
     <a class="skip" href="#intro">{{skipDemo}}</a>
     <header class="masthead">
-      <div class="wrap bar">
-        <a class="brand" href="#main" aria-label="{{homeLabel}}"
-          ><span class="hi-mark"></span>hi harness</a
-        >
-        <nav class="primary-nav" aria-label="{{mainNav}}">
-          <a href="#intro">{{product}}</a
-          ><a href="https://github.com/hi-harness/hi-harness">GitHub</a
-          ><a href="{{docsUrl}}">{{docs}}</a><a href="#faq">{{faq}}</a>
-        </nav>
-        {{controls}}
-      </div>
+      {{navigation}}
       <section class="hero" aria-labelledby="hero-title">
         <canvas class="wave wave-left" aria-hidden="true"></canvas>
         <canvas class="wave wave-right" aria-hidden="true"></canvas>
@@ -342,6 +332,7 @@
           <a href="{{docsUrl}}">{{docs}}</a>
         </div>
       </div>
+      {{icpNotice}}
     </footer>
     <script id="demo-copy" type="application/json">
       {{demoData}}
