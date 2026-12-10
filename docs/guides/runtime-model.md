@@ -12,13 +12,13 @@ A runtime executes the agent and its tools. A model supplies its responses. Both
 
 ## Add a custom model
 
-1. Open **Custom models**, choose **Add model**, and select a provider. Choose one of the built-in presets. Codex lists 18 presets that support the Responses API, and Pi lists all 29. To connect another OpenAI-compatible endpoint, choose **Custom compatible service** and enter its base URL and protocol if prompted.
-2. For providers with multiple sites, choose the one that issued your key. For Alibaba Cloud Model Studio, select Beijing, Singapore, or Virginia. Leave **Workspace ID** blank to use the shared endpoint, or enter it to use your workspace endpoint. For MiniMax Coding or Token Plan, choose **MiniMax** and enter your plan key.
+1. Open **Custom models**, choose **Add model**, and select a provider. All 28 built-in presets use the OpenAI Responses API. They are maintained for Codex CLI and also work with runtimes that support Responses, such as Pi. For a Chat Completions-only or privately hosted service, choose **Custom compatible service** at the bottom of the list. Enter the base URL and select the protocol if prompted.
+2. For providers with multiple sites, select the one that issued your key. For Alibaba Cloud Model Studio, select Beijing, Singapore, or Virginia. Leave **Workspace ID** blank to use the shared endpoint, or enter it to use your workspace endpoint.
 3. Enter your **API key**, choose **Verify key and get models**, select a model, and choose **Save model**.
 
-OpenRouter, Alibaba Cloud Coding Plan, NVIDIA NIM, Hugging Face, and Ollama Cloud have public model catalogs. An invalid key can still load the list and will return an error when you send a message. You can use Claude through OpenRouter or through **Custom compatible service** with a compatible endpoint that offers Claude.
+Use **Zhipu GLM / Z.AI (incl. Coding Plan)** with either a pay-as-you-go key or a GLM Coding Plan key. **MiniMax** also accepts both pay-as-you-go and Coding or Token Plan keys. Choose the dedicated preset for Alibaba Cloud Token Plan, Volcengine Ark Coding Plan, Kimi Code, Baidu Qianfan Token Plan, StepFun Step Plan, or Xiaomi Token Plan.
 
-GLM / Z.AI Coding Plan is available in both Codex (Responses API) and Pi (Chat Completions). The pay-as-you-go Zhipu GLM / Z.AI preset is currently available only in Pi.
+OpenRouter, Hugging Face, Ollama Cloud, and Baidu Qianfan's global site have public model catalogs. An invalid API key may still load the list and be rejected when you send a message. To use Claude or Gemini, select **OpenRouter** or **Vercel AI Gateway**, enter a key for that gateway, and choose the model from its catalog.
 
 The saved example below shows the model ID and protocol for a custom compatible service.
 

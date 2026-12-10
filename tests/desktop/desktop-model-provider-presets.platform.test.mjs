@@ -15,7 +15,7 @@ const chrome =
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     : 'google-chrome');
 
-test('Add model lists localized provider presets for discovery and save in Codex and Pi', async (t) => {
+test('Add model saves Responses presets in localized Codex and Pi, and supports manual Pi configuration', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hh-model-provider-presets-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await build({
@@ -49,5 +49,5 @@ test('Add model lists localized provider presets for discovery and save in Codex
     ],
     { timeout: 60000 },
   );
-  assert.match(stdout, /data-verification="passed"/);
+  assert.match(stdout, /data-verification="zh-CN\/codex zh-CN\/pi en\/codex en\/pi"/);
 });

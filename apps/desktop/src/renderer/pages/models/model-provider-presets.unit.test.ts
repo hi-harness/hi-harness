@@ -18,14 +18,13 @@ function provider(id: string) {
 const providerIds = [
   'openai',
   'xai',
-  'gemini',
+  'meta',
   'mistral',
   'groq',
   'together',
   'fireworks',
-  'cerebras',
+  'baseten',
   'deepinfra',
-  'nvidia-nim',
   'ollama-cloud',
   'deepseek',
   'zhipu-glm',
@@ -33,13 +32,13 @@ const providerIds = [
   'moonshot',
   'alibaba-model-studio',
   'volcengine-ark',
+  'baidu-qianfan',
   'stepfun',
   'xiaomi-mimo',
-  'tencent-hunyuan',
-  'siliconflow',
-  'glm-coding-plan',
-  'alibaba-coding-plan',
+  'alibaba-token-plan',
   'volcengine-coding-plan',
+  'kimi-coding',
+  'baidu-qianfan-token-plan',
   'stepfun-step-plan',
   'xiaomi-token-plan',
   'openrouter',
@@ -47,99 +46,28 @@ const providerIds = [
   'huggingface',
 ];
 
-test('the catalog contains 29 provider presets in display order', () => {
-  assert.equal(MODEL_PROVIDER_PRESETS.length, 29);
+test('the catalog contains 28 Responses-only provider presets in display order', () => {
   assert.deepEqual(
     MODEL_PROVIDER_PRESETS.map(({ id }) => id),
     providerIds,
   );
-});
-
-test('provider presets are ordered and limited to the protocols supported by the runtime', () => {
-  assert.deepEqual(
-    presetsForProtocols(['responses']).map(({ id }) => id),
-    [
-      'openai',
-      'xai',
-      'mistral',
-      'groq',
-      'together',
-      'fireworks',
-      'deepinfra',
-      'ollama-cloud',
-      'deepseek',
-      'minimax',
-      'moonshot',
-      'alibaba-model-studio',
-      'volcengine-ark',
-      'stepfun',
-      'glm-coding-plan',
-      'volcengine-coding-plan',
-      'openrouter',
-      'huggingface',
-    ],
-  );
-  const piProtocols = ['responses', 'chat-completions'] as const;
-  const piPresets = presetsForProtocols(piProtocols);
-  assert.deepEqual(
-    piPresets.map(({ id }) => id),
-    providerIds,
-  );
-  for (const preset of piPresets) {
-    const expected =
-      preset.id === 'openai' || preset.id === 'xai' ? 'responses' : 'chat-completions';
-    assert.equal(defaultProtocolForPreset(preset, piProtocols), expected, preset.id);
-  }
-  assert.equal(defaultProtocolForPreset(provider('glm-coding-plan'), ['responses']), 'responses');
-  const openRouter = provider('openrouter');
-  assert.equal(defaultProtocolForPreset(openRouter, ['responses']), 'responses');
-  assert.equal(
-    defaultProtocolForPreset(openRouter, ['responses', 'chat-completions']),
-    'chat-completions',
-  );
-  assert.equal(defaultProtocolForPreset(provider('gemini'), ['responses']), undefined);
-});
-
-test('catalog URLs resolve for a single endpoint and both Moonshot sites', () => {
-  assert.equal(
-    resolvePresetBaseUrl(provider('gemini')),
-    'https://generativelanguage.googleapis.com/v1beta/openai',
-  );
-  assert.equal(resolvePresetBaseUrl(provider('deepseek')), 'https://api.deepseek.com');
-  const moonshot = provider('moonshot');
-  assert.equal(resolvePresetBaseUrl(moonshot), 'https://api.moonshot.ai/v1');
-  assert.equal(resolvePresetBaseUrl(moonshot, 'global'), 'https://api.moonshot.ai/v1');
-  assert.equal(resolvePresetBaseUrl(moonshot, 'china'), 'https://api.moonshot.cn/v1');
-  assert.equal(resolvePresetBaseUrl(moonshot, 'unknown'), undefined);
-});
-
-test('GLM Coding Plan uses the base URL for the requested protocol and site', () => {
-  const preset = provider('glm-coding-plan');
-  for (const [site, completionsUrl, responsesUrl] of [
-    ['china', 'https://open.bigmodel.cn/api/coding/paas/v4', 'https://open.bigmodel.cn/api/v1'],
-    ['global', 'https://api.z.ai/api/coding/paas/v4', 'https://api.z.ai/api/v1'],
-  ] as const) {
-    assert.equal(resolvePresetBaseUrl(preset, site, '', 'responses'), responsesUrl);
-    assert.equal(resolvePresetBaseUrl(preset, site, '', 'chat-completions'), completionsUrl);
-    assert.equal(resolvePresetBaseUrl(preset, site), completionsUrl);
+  for (const preset of MODEL_PROVIDER_PRESETS) {
+    assert.deepEqual(preset.protocols, ['responses'], preset.id);
   }
 });
 
-test('site protocol URLs take precedence over preset protocol URLs', () => {
-  const preset = {
-    ...provider('glm-coding-plan'),
-    protocolBaseUrls: { responses: 'https://provider.example/responses' },
-  };
-  assert.equal(
-    resolvePresetBaseUrl(preset, 'china', '', 'responses'),
-    'https://open.bigmodel.cn/api/v1',
-  );
-  const singleSite = { ...provider('deepseek'), protocolBaseUrls: preset.protocolBaseUrls };
-  assert.equal(
-    resolvePresetBaseUrl(singleSite, undefined, '', 'responses'),
-    'https://provider.example/responses',
-  );
-  assert.equal(resolvePresetBaseUrl(singleSite), 'https://api.deepseek.com');
+test('Codex and Pi offer the same presets with Responses as the default protocol', () => {
+  for (const protocols of [['responses'], ['responses', 'chat-completions']] as const) {
+    const presets = presetsForProtocols(protocols);
+    assert.deepEqual(
+      presets.map(({ id }) => id),
+      providerIds,
+    );
+    for (const preset of presets) {
+      assert.equal(defaultProtocolForPreset(preset, protocols), 'responses', preset.id);
+    }
+  }
+  assert.deepEqual(presetsForProtocols(['chat-completions']), []);
 });
 
 test('Alibaba Cloud URLs resolve for every region and validate workspace host labels', () => {
@@ -176,47 +104,38 @@ test('Alibaba Cloud URLs resolve for every region and validate workspace host la
   }
 });
 
-test('API key links resolve for all providers and their sites or regions', () => {
-  const singleEndpointLinks = {
-    openai: 'https://platform.openai.com/api-keys',
-    xai: 'https://console.x.ai/',
-    deepseek: 'https://platform.deepseek.com/api_keys',
-    mistral: 'https://console.mistral.ai/api-keys',
-    groq: 'https://console.groq.com/keys',
-    together: 'https://api.together.ai/settings/api-keys',
-    fireworks: 'https://fireworks.ai/account/api-keys',
-    cerebras: 'https://cloud.cerebras.ai/',
-    deepinfra: 'https://deepinfra.com/dash/api_keys',
-    'nvidia-nim': 'https://build.nvidia.com/settings/api-keys',
-    'ollama-cloud': 'https://ollama.com/settings/keys',
-    'xiaomi-mimo': 'https://platform.xiaomimimo.com/#/console/api-keys',
-    'tencent-hunyuan': 'https://console.cloud.tencent.com/hunyuan/api-key',
-    'volcengine-coding-plan': 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
-    'vercel-ai-gateway': 'https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys',
-    huggingface: 'https://huggingface.co/settings/tokens',
-    siliconflow: 'https://cloud.siliconflow.cn/account/ak',
-    gemini: 'https://aistudio.google.com/apikey',
-    openrouter: 'https://openrouter.ai/keys',
+test('single-site providers resolve their base URLs and API key links', () => {
+  const endpoints = {
+    openai: ['https://api.openai.com/v1', 'https://platform.openai.com/api-keys'],
+    xai: ['https://api.x.ai/v1', 'https://console.x.ai/'],
+    meta: ['https://api.meta.ai/v1', 'https://dev.meta.ai/'],
+    mistral: ['https://api.mistral.ai/v1', 'https://console.mistral.ai/api-keys'],
+    groq: ['https://api.groq.com/openai/v1', 'https://console.groq.com/keys'],
+    together: ['https://api.together.ai/v1', 'https://api.together.ai/settings/api-keys'],
+    fireworks: ['https://api.fireworks.ai/inference/v1', 'https://fireworks.ai/account/api-keys'],
+    baseten: ['https://inference.baseten.co/v1', 'https://app.baseten.co/settings/api_keys'],
+    deepinfra: ['https://api.deepinfra.com/v1/openai', 'https://deepinfra.com/dash/api_keys'],
+    'ollama-cloud': ['https://ollama.com/v1', 'https://ollama.com/settings/keys'],
+    deepseek: ['https://api.deepseek.com', 'https://platform.deepseek.com/api_keys'],
+    'xiaomi-mimo': [
+      'https://api.xiaomimimo.com/v1',
+      'https://platform.xiaomimimo.com/#/console/api-keys',
+    ],
+    'baidu-qianfan-token-plan': [
+      'https://qianfan.baidubce.com/v2/tokenplan/personal',
+      'https://console.bce.baidu.com/qianfan/ais/console/applicationConsole/application',
+    ],
+    openrouter: ['https://openrouter.ai/api/v1', 'https://openrouter.ai/keys'],
+    'vercel-ai-gateway': [
+      'https://ai-gateway.vercel.sh/codex/v1',
+      'https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys',
+    ],
+    huggingface: ['https://router.huggingface.co/v1', 'https://huggingface.co/settings/tokens'],
   };
-  for (const [id, link] of Object.entries(singleEndpointLinks)) {
-    assert.equal(resolvePresetApiKeyUrl(provider(id)), link);
-  }
-  for (const site of ['global', 'china']) {
-    assert.equal(
-      resolvePresetApiKeyUrl(provider('moonshot'), site),
-      'https://platform.kimi.com/console/api-keys',
-    );
-  }
-  const alibaba = provider('alibaba-model-studio');
-  assert.equal(
-    resolvePresetApiKeyUrl(alibaba, 'beijing'),
-    'https://bailian.console.aliyun.com/?tab=model#/api-key',
-  );
-  for (const region of ['singapore', 'us-virginia']) {
-    assert.equal(
-      resolvePresetApiKeyUrl(alibaba, region),
-      'https://modelstudio.console.alibabacloud.com/model/settings/api-key',
-    );
+  for (const [id, [baseUrl, link]] of Object.entries(endpoints)) {
+    const preset = provider(id);
+    assert.equal(resolvePresetBaseUrl(preset), baseUrl, id);
+    assert.equal(resolvePresetApiKeyUrl(preset), link, id);
   }
 });
 
@@ -225,10 +144,10 @@ test('multi-site providers resolve the default site and each endpoint and key li
     'zhipu-glm': [
       [
         'china',
-        'https://open.bigmodel.cn/api/paas/v4',
+        'https://open.bigmodel.cn/api/v1',
         'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
       ],
-      ['global', 'https://api.z.ai/api/paas/v4', 'https://z.ai/manage-apikey/apikey-list'],
+      ['global', 'https://api.z.ai/api/v1', 'https://z.ai/manage-apikey/apikey-list'],
     ],
     minimax: [
       [
@@ -240,6 +159,27 @@ test('multi-site providers resolve the default site and each endpoint and key li
         'global',
         'https://api.minimax.io/v1',
         'https://platform.minimax.io/user-center/basic-information/interface-key',
+      ],
+    ],
+    moonshot: [
+      ['global', 'https://api.moonshot.ai/v1', 'https://platform.kimi.com/console/api-keys'],
+      ['china', 'https://api.moonshot.cn/v1', 'https://platform.kimi.com/console/api-keys'],
+    ],
+    'alibaba-model-studio': [
+      [
+        'beijing',
+        'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        'https://bailian.console.aliyun.com/?tab=model#/api-key',
+      ],
+      [
+        'singapore',
+        'https://dashscope-intl.aliyuncs.com/compatible-mode/v1',
+        'https://modelstudio.console.alibabacloud.com/model/settings/api-key',
+      ],
+      [
+        'us-virginia',
+        'https://dashscope-us.aliyuncs.com/compatible-mode/v1',
+        'https://modelstudio.console.alibabacloud.com/model/settings/api-key',
       ],
     ],
     'volcengine-ark': [
@@ -254,33 +194,49 @@ test('multi-site providers resolve the default site and each endpoint and key li
         'https://console.byteplus.com/ark/region:ark+ap-southeast-1/apiKey',
       ],
     ],
+    'baidu-qianfan': [
+      [
+        'china',
+        'https://qianfan.baidubce.com/v2',
+        'https://console.bce.baidu.com/iam/#/iam/apikey/list',
+      ],
+      [
+        'global',
+        'https://api.baiduqianfan.ai/v1',
+        'https://console.bce.baidu.com/iam/#/iam/apikey/list',
+      ],
+    ],
     stepfun: [
       ['china', 'https://api.stepfun.com/v1', 'https://platform.stepfun.com/interface-key'],
       ['global', 'https://api.stepfun.ai/v1', 'https://platform.stepfun.ai/interface-key'],
     ],
-    siliconflow: [
-      ['china', 'https://api.siliconflow.cn/v1', 'https://cloud.siliconflow.cn/account/ak'],
-      ['global', 'https://api.siliconflow.com/v1', 'https://cloud.siliconflow.com/account/ak'],
-    ],
-    'glm-coding-plan': [
+    'alibaba-token-plan': [
       [
-        'china',
-        'https://open.bigmodel.cn/api/coding/paas/v4',
-        'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
-      ],
-      ['global', 'https://api.z.ai/api/coding/paas/v4', 'https://z.ai/manage-apikey/apikey-list'],
-    ],
-    'alibaba-coding-plan': [
-      [
-        'china',
-        'https://coding.dashscope.aliyuncs.com/v1',
+        'beijing',
+        'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
         'https://bailian.console.aliyun.com/?tab=model#/api-key',
       ],
       [
-        'global',
-        'https://coding-intl.dashscope.aliyuncs.com/v1',
+        'singapore',
+        'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1',
         'https://modelstudio.console.alibabacloud.com/model/settings/api-key',
       ],
+    ],
+    'volcengine-coding-plan': [
+      [
+        'china',
+        'https://ark.cn-beijing.volces.com/api/coding/v3',
+        'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
+      ],
+      [
+        'global',
+        'https://ark.ap-southeast.bytepluses.com/api/coding/v3',
+        'https://console.byteplus.com/ark/region:ark+ap-southeast-1/apiKey',
+      ],
+    ],
+    'kimi-coding': [
+      ['china', 'https://api.kimi.com/coding/v1', 'https://www.kimi.com/code/console'],
+      ['global', 'https://api.kimi.ai/coding/v1', 'https://www.kimi.com/code/console'],
     ],
     'stepfun-step-plan': [
       [
@@ -320,6 +276,7 @@ test('multi-site providers resolve the default site and each endpoint and key li
       id,
     );
     assert.equal(resolvePresetBaseUrl(preset), sites[0][1], id);
+    assert.equal(resolvePresetBaseUrl(preset, 'unknown'), undefined, id);
     assert.equal(resolvePresetApiKeyUrl(preset), sites[0][2], id);
     for (const [site, url, link] of sites) {
       assert.equal(resolvePresetBaseUrl(preset, site), url, `${id} / ${site}`);
@@ -334,14 +291,12 @@ test('provider IDs and base URLs are unique and base URLs have no trailing slash
   for (const preset of MODEL_PROVIDER_PRESETS) {
     assert.equal(ids.has(preset.id), false, preset.id);
     ids.add(preset.id);
-    const baseUrls = preset.endpoints?.map((endpoint) => endpoint.baseUrl) ?? [preset.baseUrl];
-    const protocolBaseUrls = [
-      ...Object.values(preset.protocolBaseUrls ?? {}),
-      ...(preset.endpoints ?? []).flatMap((endpoint) =>
-        Object.values(endpoint.protocolBaseUrls ?? {}),
-      ),
-    ];
-    for (const url of [...baseUrls, ...protocolBaseUrls]) {
+    const urlsForPreset = preset.endpoints
+      ? preset.endpoints.flatMap(({ baseUrl, workspaceUrlTemplate }) =>
+          workspaceUrlTemplate ? [baseUrl, workspaceUrlTemplate] : [baseUrl],
+        )
+      : [preset.baseUrl];
+    for (const url of urlsForPreset) {
       assert.ok(url, preset.id);
       assert.equal(url.endsWith('/'), false, url);
       assert.equal(urls.has(url), false, url);

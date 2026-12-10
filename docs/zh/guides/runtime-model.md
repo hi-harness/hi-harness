@@ -12,13 +12,13 @@
 
 ## 添加自定义模型
 
-1. 打开「自定义模型」，选择「添加模型」，再选择供应商。选择一个内置预设。Codex 提供支持 Responses API 的 18 个预设，Pi 提供全部 29 个。接入其他兼容 OpenAI 的端点时，选择「自定义兼容服务」，填写服务地址，并在出现协议选项时选择相应协议。
-2. 供应商有多个站点时，选择创建 API Key 的站点。阿里云百炼可选择北京、新加坡或弗吉尼亚，填写「工作空间 ID」可使用工作空间专属端点，留空则使用共享端点。使用 MiniMax Coding 或 Token Plan 时，直接选择「MiniMax」并填写套餐 Key。
+1. 打开「自定义模型」，选择「添加模型」，再选择供应商。28 个内置预设均使用 OpenAI Responses API，面向 Codex CLI 维护，也可用于 Pi 等支持 Responses 的运行时。接入仅支持 Chat Completions 或私有部署的服务时，选择列表底部的「自定义兼容服务」，填写服务地址，并在出现协议选项时选择相应协议。
+2. 供应商有多个站点时，选择创建 API Key 的站点。阿里云百炼可选择北京、新加坡或弗吉尼亚。填写「工作空间 ID」可使用工作空间专属端点，留空则使用共享端点。
 3. 填写 API Key，点击「验证 Key 并获取模型」，选中模型后点击「保存模型」。
 
-OpenRouter、阿里云百炼 Coding Plan、NVIDIA NIM、Hugging Face 和 Ollama Cloud 的模型目录公开可读。即使 API Key 无效，也能加载模型列表，直到发送消息时才会报错。Claude 可以通过 OpenRouter 接入，也可以选择「自定义兼容服务」并填写提供 Claude 的兼容端点。
+「智谱 GLM / Z.AI（含 Coding Plan）」同时支持按量付费 Key 和 GLM Coding Plan Key。「MiniMax」同时支持按量付费 Key 和 Coding Plan 或 Token Plan Key。阿里云百炼 Token Plan、火山方舟 Coding Plan、Kimi Code、百度千帆 Token Plan、阶跃星辰 Step Plan 和小米 Token Plan 各有独立的套餐预设。
 
-GLM / Z.AI Coding Plan 同时支持 Codex（Responses API）和 Pi（Chat Completions）。按量付费的智谱 GLM / Z.AI 预设目前仅在 Pi 中提供。
+OpenRouter、Hugging Face、Ollama Cloud 和百度千帆国际站的模型目录公开可读。API Key 无效时，也可能成功加载模型列表，直到发送消息才报错。要使用 Claude 或 Gemini，可选择「OpenRouter」或「Vercel AI Gateway」，填写所选网关的 API Key，再从目录中选择模型。
 
 下图展示了保存自定义兼容服务后，列表中的模型标识符和协议。
 

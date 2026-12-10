@@ -108,6 +108,23 @@ test('discoverGptModels filters, deduplicates, and sorts Codex catalog slugs', a
   ]);
 });
 
+test('discoverGptModels preserves namespaced slugs from the Vercel Codex catalog', async (t) => {
+  const baseUrl = 'https://ai-gateway.vercel.sh/codex/v1';
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(url, baseUrl + '/models');
+    return Response.json({
+      models: [
+        { slug: 'openai/gpt-6.2-sol', supported_in_api: true, visibility: 'list' },
+        { slug: 'anthropic/claude-sonnet-4.6', supported_in_api: true, visibility: 'list' },
+      ],
+    });
+  });
+  assert.deepEqual(await settings.api.discoverGptModels(context, { baseUrl, apiKey }), [
+    'anthropic/claude-sonnet-4.6',
+    'openai/gpt-6.2-sol',
+  ]);
+});
+
 test('discoverGptModels prefers a valid standard catalog when both formats are present', async (t) => {
   const baseUrl = 'https://open.bigmodel.cn/api/v1';
   t.mock.method(globalThis, 'fetch', async () =>

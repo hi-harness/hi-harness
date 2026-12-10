@@ -118,59 +118,36 @@ async function verify(language, kind) {
     expect(link(), 'https://platform.openai.com/api-keys', 'Initial OpenAI key link');
     await fill(keyInput(), key);
     const providers = await options(providerLabel);
-    const expectedProviders =
-      kind === 'codex'
-        ? [
-            'OpenAI',
-            'xAI',
-            'Mistral AI',
-            'Groq',
-            'Together AI',
-            'Fireworks AI',
-            'DeepInfra',
-            'Ollama Cloud',
-            'DeepSeek',
-            'MiniMax',
-            'Moonshot AI (Kimi)',
-            alibaba,
-            message('providerVolcengineArk'),
-            message('providerStepfun'),
-            message('providerGlmCodingPlan'),
-            message('providerVolcengineCodingPlan'),
-            'OpenRouter',
-            'Hugging Face',
-          ]
-        : [
-            'OpenAI',
-            'xAI',
-            'Google Gemini',
-            'Mistral AI',
-            'Groq',
-            'Together AI',
-            'Fireworks AI',
-            'Cerebras',
-            'DeepInfra',
-            'NVIDIA NIM',
-            'Ollama Cloud',
-            'DeepSeek',
-            message('providerZhipuGlm'),
-            'MiniMax',
-            'Moonshot AI (Kimi)',
-            alibaba,
-            message('providerVolcengineArk'),
-            message('providerStepfun'),
-            message('providerXiaomiMimo'),
-            message('providerTencentHunyuan'),
-            'SiliconFlow',
-            message('providerGlmCodingPlan'),
-            message('providerAlibabaCodingPlan'),
-            message('providerVolcengineCodingPlan'),
-            message('providerStepfunPlan'),
-            message('providerXiaomiTokenPlan'),
-            'OpenRouter',
-            'Vercel AI Gateway',
-            'Hugging Face',
-          ];
+    const expectedProviders = [
+      'OpenAI',
+      'xAI',
+      'Meta Model API',
+      'Mistral AI',
+      'Groq',
+      'Together AI',
+      'Fireworks AI',
+      'Baseten',
+      'DeepInfra',
+      'Ollama Cloud',
+      'DeepSeek',
+      message('providerZhipuGlm'),
+      'MiniMax',
+      'Moonshot AI (Kimi)',
+      alibaba,
+      message('providerVolcengineArk'),
+      message('providerBaiduQianfan'),
+      message('providerStepfun'),
+      message('providerXiaomiMimo'),
+      message('providerAlibabaTokenPlan'),
+      message('providerVolcengineCodingPlan'),
+      'Kimi Code',
+      message('providerBaiduQianfanTokenPlan'),
+      message('providerStepfunPlan'),
+      message('providerXiaomiTokenPlan'),
+      'OpenRouter',
+      'Vercel AI Gateway',
+      'Hugging Face',
+    ];
     expect(
       providers.map((option) => option.textContent),
       [...expectedProviders, custom],
@@ -200,42 +177,112 @@ async function verify(language, kind) {
     expect(select(message('protocol')), null, 'Preset protocol picker is hidden');
     await fill(keyInput(), key);
     await verifyModels(openRouterUrl);
-    await save(openRouterUrl, kind === 'codex' ? 'responses' : 'chat-completions');
-    await startAdd();
-    await choose(providerLabel, 'DeepSeek');
-    await fill(keyInput(), key);
-    await verifyModels(deepSeekUrl);
-    await save(deepSeekUrl, kind === 'codex' ? 'responses' : 'chat-completions');
+    await save(openRouterUrl, 'responses');
 
-    const glmPlan = message('providerGlmCodingPlan');
-    const glmProtocol = kind === 'codex' ? 'responses' : 'chat-completions';
-    const glmPath = kind === 'codex' ? '/api/v1' : '/api/coding/paas/v4';
-    const glmChinaUrl = 'https://open.bigmodel.cn' + glmPath;
-    const glmGlobalUrl = 'https://api.z.ai' + glmPath;
-    await startAdd();
-    await choose(providerLabel, glmPlan);
-    expect(select(regionLabel).textContent, message('endpointZhipuChina'), 'Default GLM site');
-    expect(
-      link(),
-      'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
-      'China GLM Coding Plan key link',
-    );
-    await fill(keyInput(), key);
-    await verifyModels(glmChinaUrl);
-    await save(glmChinaUrl, glmProtocol);
+    const singleSiteProviders = [
+      ['DeepSeek', deepSeekUrl],
+      ['Vercel AI Gateway', 'https://ai-gateway.vercel.sh/codex/v1'],
+    ];
+    for (const [provider, baseUrl] of singleSiteProviders) {
+      await startAdd();
+      await choose(providerLabel, provider);
+      await fill(keyInput(), key);
+      await verifyModels(baseUrl);
+      await save(baseUrl, 'responses');
+    }
 
-    await startAdd();
-    await choose(providerLabel, glmPlan);
-    await fill(keyInput(), key);
-    await verifyModels(glmChinaUrl);
-    await choose(message('modelId'), model);
-    await choose(regionLabel, message('endpointZaiGlobal'));
-    expect(link(), 'https://z.ai/manage-apikey/apikey-list', 'Global GLM Coding Plan key link');
-    expect(keyInput().value, key, 'Changing GLM site preserves the key');
-    expect(select(message('modelId')), null, 'Changing GLM site clears a selected model');
-    await verifyModels(glmGlobalUrl);
-    await save(glmGlobalUrl, glmProtocol);
-    if (kind === 'codex') return;
+    const multiSiteProviders = [
+      [
+        message('providerZhipuGlm'),
+        [
+          'endpointZhipuChina',
+          'https://open.bigmodel.cn/api/v1',
+          'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
+        ],
+        ['endpointZaiGlobal', 'https://api.z.ai/api/v1', 'https://z.ai/manage-apikey/apikey-list'],
+      ],
+      [
+        message('providerBaiduQianfan'),
+        [
+          'endpointQianfanChina',
+          'https://qianfan.baidubce.com/v2',
+          'https://console.bce.baidu.com/iam/#/iam/apikey/list',
+        ],
+        [
+          'endpointQianfanGlobal',
+          'https://api.baiduqianfan.ai/v1',
+          'https://console.bce.baidu.com/iam/#/iam/apikey/list',
+        ],
+      ],
+      [
+        message('providerAlibabaTokenPlan'),
+        [
+          'endpointBeijing',
+          'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+          'https://bailian.console.aliyun.com/?tab=model#/api-key',
+        ],
+        [
+          'endpointSingapore',
+          'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1',
+          'https://modelstudio.console.alibabacloud.com/model/settings/api-key',
+        ],
+      ],
+      [
+        message('providerVolcengineCodingPlan'),
+        [
+          'endpointVolcengineChina',
+          'https://ark.cn-beijing.volces.com/api/coding/v3',
+          'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
+        ],
+        [
+          'endpointByteplusGlobal',
+          'https://ark.ap-southeast.bytepluses.com/api/coding/v3',
+          'https://console.byteplus.com/ark/region:ark+ap-southeast-1/apiKey',
+        ],
+      ],
+      [
+        'Kimi Code',
+        [
+          'endpointKimiCodeChina',
+          'https://api.kimi.com/coding/v1',
+          'https://www.kimi.com/code/console',
+        ],
+        [
+          'endpointKimiCodeGlobal',
+          'https://api.kimi.ai/coding/v1',
+          'https://www.kimi.com/code/console',
+        ],
+      ],
+    ];
+    for (const [
+      provider,
+      [firstSite, firstUrl, firstKeyLink],
+      [secondSite, secondUrl, secondKeyLink],
+    ] of multiSiteProviders) {
+      await startAdd();
+      await choose(providerLabel, provider);
+      expect(select(regionLabel).textContent, message(firstSite), `Default site for ${provider}`);
+      expect(link(), firstKeyLink, `Default site key link for ${provider}`);
+      await fill(keyInput(), key);
+      await verifyModels(firstUrl);
+      await save(firstUrl, 'responses');
+
+      await startAdd();
+      await choose(providerLabel, provider);
+      await fill(keyInput(), key);
+      await verifyModels(firstUrl);
+      await choose(message('modelId'), model);
+      await choose(regionLabel, message(secondSite));
+      expect(link(), secondKeyLink, `Alternate site key link for ${provider}`);
+      expect(keyInput().value, key, `Changing ${provider} site preserves the key`);
+      expect(
+        select(message('modelId')),
+        null,
+        `Changing ${provider} site clears the selected model`,
+      );
+      await verifyModels(secondUrl);
+      await save(secondUrl, 'responses');
+    }
 
     await startAdd();
     await choose(providerLabel, 'Moonshot AI (Kimi)');
@@ -291,7 +338,8 @@ async function verify(language, kind) {
     expect(workspace().hasAttribute('aria-invalid'), false, 'Valid workspace removes the error');
     const workspaceUrl = 'https://my-workspace.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1';
     await verifyModels(workspaceUrl);
-    await save(workspaceUrl, 'chat-completions');
+    await save(workspaceUrl, 'responses');
+    if (kind !== 'pi') return;
 
     await startAdd();
     await choose(providerLabel, custom);
@@ -321,10 +369,14 @@ async function verify(language, kind) {
 
 window.IS_REACT_ACT_ENVIRONMENT = true;
 try {
+  const verified = [];
   for (const language of ['zh-CN', 'en']) {
-    for (const kind of ['codex', 'pi']) await verify(language, kind);
+    for (const kind of ['codex', 'pi']) {
+      await verify(language, kind);
+      verified.push(`${language}/${kind}`);
+    }
   }
-  document.documentElement.dataset.verification = 'passed';
+  document.documentElement.dataset.verification = verified.join(' ');
 } catch (error) {
   document.body.textContent = error.stack ?? String(error);
   throw error;

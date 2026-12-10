@@ -5,7 +5,6 @@ export interface ModelProviderEndpoint {
   readonly id: string;
   readonly labelKey: MessageKey;
   readonly baseUrl: string;
-  readonly protocolBaseUrls?: Partial<Record<RuntimeModelProtocol, string>>;
   readonly apiKeyUrl?: string;
   readonly workspaceUrlTemplate?: string;
 }
@@ -16,11 +15,11 @@ export interface ModelProviderPreset {
   readonly labelKey?: MessageKey;
   readonly protocols: readonly RuntimeModelProtocol[];
   readonly baseUrl?: string;
-  readonly protocolBaseUrls?: Partial<Record<RuntimeModelProtocol, string>>;
   readonly endpoints?: readonly ModelProviderEndpoint[];
   readonly apiKeyUrl?: string;
 }
 
+const alibabaChinaApiKeyUrl = 'https://bailian.console.aliyun.com/?tab=model#/api-key';
 const alibabaInternationalApiKeyUrl =
   'https://modelstudio.console.alibabacloud.com/model/settings/api-key';
 
@@ -40,91 +39,84 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     apiKeyUrl: 'https://console.x.ai/',
   },
   {
-    id: 'gemini',
-    label: 'Google Gemini',
-    protocols: ['chat-completions'],
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    apiKeyUrl: 'https://aistudio.google.com/apikey',
+    id: 'meta',
+    label: 'Meta Model API',
+    protocols: ['responses'],
+    baseUrl: 'https://api.meta.ai/v1',
+    apiKeyUrl: 'https://dev.meta.ai/',
   },
   {
     id: 'mistral',
     label: 'Mistral AI',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     baseUrl: 'https://api.mistral.ai/v1',
     apiKeyUrl: 'https://console.mistral.ai/api-keys',
   },
   {
     id: 'groq',
     label: 'Groq',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     baseUrl: 'https://api.groq.com/openai/v1',
     apiKeyUrl: 'https://console.groq.com/keys',
   },
   {
     id: 'together',
     label: 'Together AI',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     baseUrl: 'https://api.together.ai/v1',
     apiKeyUrl: 'https://api.together.ai/settings/api-keys',
   },
   {
     id: 'fireworks',
     label: 'Fireworks AI',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     baseUrl: 'https://api.fireworks.ai/inference/v1',
     apiKeyUrl: 'https://fireworks.ai/account/api-keys',
   },
   {
-    id: 'cerebras',
-    label: 'Cerebras',
-    protocols: ['chat-completions'],
-    baseUrl: 'https://api.cerebras.ai/v1',
-    apiKeyUrl: 'https://cloud.cerebras.ai/',
+    id: 'baseten',
+    label: 'Baseten',
+    protocols: ['responses'],
+    baseUrl: 'https://inference.baseten.co/v1',
+    apiKeyUrl: 'https://app.baseten.co/settings/api_keys',
   },
   {
     id: 'deepinfra',
     label: 'DeepInfra',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     baseUrl: 'https://api.deepinfra.com/v1/openai',
     apiKeyUrl: 'https://deepinfra.com/dash/api_keys',
   },
   {
-    id: 'nvidia-nim',
-    label: 'NVIDIA NIM',
-    protocols: ['chat-completions'],
-    baseUrl: 'https://integrate.api.nvidia.com/v1',
-    apiKeyUrl: 'https://build.nvidia.com/settings/api-keys',
-  },
-  {
     id: 'ollama-cloud',
     label: 'Ollama Cloud',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     baseUrl: 'https://ollama.com/v1',
     apiKeyUrl: 'https://ollama.com/settings/keys',
   },
   {
     id: 'deepseek',
     label: 'DeepSeek',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     baseUrl: 'https://api.deepseek.com',
     apiKeyUrl: 'https://platform.deepseek.com/api_keys',
   },
   {
     id: 'zhipu-glm',
-    label: 'Zhipu GLM / Z.AI',
+    label: 'Zhipu GLM / Z.AI (incl. Coding Plan)',
     labelKey: 'settings.modelSettings.providerZhipuGlm',
-    protocols: ['chat-completions'],
+    protocols: ['responses'],
     endpoints: [
       {
         id: 'china',
         labelKey: 'settings.modelSettings.endpointZhipuChina',
-        baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+        baseUrl: 'https://open.bigmodel.cn/api/v1',
         apiKeyUrl: 'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
       },
       {
         id: 'global',
         labelKey: 'settings.modelSettings.endpointZaiGlobal',
-        baseUrl: 'https://api.z.ai/api/paas/v4',
+        baseUrl: 'https://api.z.ai/api/v1',
         apiKeyUrl: 'https://z.ai/manage-apikey/apikey-list',
       },
     ],
@@ -132,7 +124,7 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   {
     id: 'minimax',
     label: 'MiniMax',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     endpoints: [
       {
         id: 'china',
@@ -151,7 +143,7 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   {
     id: 'moonshot',
     label: 'Moonshot AI (Kimi)',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     apiKeyUrl: 'https://platform.kimi.com/console/api-keys',
     endpoints: [
       {
@@ -170,13 +162,13 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     id: 'alibaba-model-studio',
     label: 'Alibaba Cloud Model Studio (Qwen)',
     labelKey: 'settings.modelSettings.providerAlibabaModelStudio',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     endpoints: [
       {
         id: 'beijing',
         labelKey: 'settings.modelSettings.endpointBeijing',
         baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-        apiKeyUrl: 'https://bailian.console.aliyun.com/?tab=model#/api-key',
+        apiKeyUrl: alibabaChinaApiKeyUrl,
         workspaceUrlTemplate: 'https://{workspace}.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
       },
       {
@@ -200,7 +192,7 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     id: 'volcengine-ark',
     label: 'Volcengine Ark / BytePlus',
     labelKey: 'settings.modelSettings.providerVolcengineArk',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     endpoints: [
       {
         id: 'china',
@@ -217,10 +209,29 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     ],
   },
   {
+    id: 'baidu-qianfan',
+    label: 'Baidu Qianfan',
+    labelKey: 'settings.modelSettings.providerBaiduQianfan',
+    protocols: ['responses'],
+    apiKeyUrl: 'https://console.bce.baidu.com/iam/#/iam/apikey/list',
+    endpoints: [
+      {
+        id: 'china',
+        labelKey: 'settings.modelSettings.endpointQianfanChina',
+        baseUrl: 'https://qianfan.baidubce.com/v2',
+      },
+      {
+        id: 'global',
+        labelKey: 'settings.modelSettings.endpointQianfanGlobal',
+        baseUrl: 'https://api.baiduqianfan.ai/v1',
+      },
+    ],
+  },
+  {
     id: 'stepfun',
     label: 'StepFun',
     labelKey: 'settings.modelSettings.providerStepfun',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     endpoints: [
       {
         id: 'china',
@@ -240,75 +251,26 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     id: 'xiaomi-mimo',
     label: 'Xiaomi MiMo',
     labelKey: 'settings.modelSettings.providerXiaomiMimo',
-    protocols: ['chat-completions'],
+    protocols: ['responses'],
     baseUrl: 'https://api.xiaomimimo.com/v1',
     apiKeyUrl: 'https://platform.xiaomimimo.com/#/console/api-keys',
   },
   {
-    id: 'tencent-hunyuan',
-    label: 'Tencent Hunyuan',
-    labelKey: 'settings.modelSettings.providerTencentHunyuan',
-    protocols: ['chat-completions'],
-    baseUrl: 'https://api.hunyuan.cloud.tencent.com/v1',
-    apiKeyUrl: 'https://console.cloud.tencent.com/hunyuan/api-key',
-  },
-  {
-    id: 'siliconflow',
-    label: 'SiliconFlow',
-    protocols: ['chat-completions'],
+    id: 'alibaba-token-plan',
+    label: 'Alibaba Cloud Token Plan',
+    labelKey: 'settings.modelSettings.providerAlibabaTokenPlan',
+    protocols: ['responses'],
     endpoints: [
       {
-        id: 'china',
-        labelKey: 'settings.modelSettings.endpointSiliconFlowChina',
-        baseUrl: 'https://api.siliconflow.cn/v1',
-        apiKeyUrl: 'https://cloud.siliconflow.cn/account/ak',
+        id: 'beijing',
+        labelKey: 'settings.modelSettings.endpointBeijing',
+        baseUrl: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+        apiKeyUrl: alibabaChinaApiKeyUrl,
       },
       {
-        id: 'global',
-        labelKey: 'settings.modelSettings.endpointSiliconFlowGlobal',
-        baseUrl: 'https://api.siliconflow.com/v1',
-        apiKeyUrl: 'https://cloud.siliconflow.com/account/ak',
-      },
-    ],
-  },
-  {
-    id: 'glm-coding-plan',
-    label: 'GLM / Z.AI Coding Plan',
-    labelKey: 'settings.modelSettings.providerGlmCodingPlan',
-    protocols: ['chat-completions', 'responses'],
-    endpoints: [
-      {
-        id: 'china',
-        labelKey: 'settings.modelSettings.endpointZhipuChina',
-        baseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
-        protocolBaseUrls: { responses: 'https://open.bigmodel.cn/api/v1' },
-        apiKeyUrl: 'https://open.bigmodel.cn/usercenter/proj-mgmt/apikeys',
-      },
-      {
-        id: 'global',
-        labelKey: 'settings.modelSettings.endpointZaiGlobal',
-        baseUrl: 'https://api.z.ai/api/coding/paas/v4',
-        protocolBaseUrls: { responses: 'https://api.z.ai/api/v1' },
-        apiKeyUrl: 'https://z.ai/manage-apikey/apikey-list',
-      },
-    ],
-  },
-  {
-    id: 'alibaba-coding-plan',
-    label: 'Alibaba Cloud Coding Plan',
-    labelKey: 'settings.modelSettings.providerAlibabaCodingPlan',
-    protocols: ['chat-completions'],
-    endpoints: [
-      {
-        id: 'china',
-        labelKey: 'settings.modelSettings.endpointAlibabaCodingChina',
-        baseUrl: 'https://coding.dashscope.aliyuncs.com/v1',
-        apiKeyUrl: 'https://bailian.console.aliyun.com/?tab=model#/api-key',
-      },
-      {
-        id: 'global',
-        labelKey: 'settings.modelSettings.endpointAlibabaCodingGlobal',
-        baseUrl: 'https://coding-intl.dashscope.aliyuncs.com/v1',
+        id: 'singapore',
+        labelKey: 'settings.modelSettings.endpointSingapore',
+        baseUrl: 'https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1',
         apiKeyUrl: alibabaInternationalApiKeyUrl,
       },
     ],
@@ -317,15 +279,53 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     id: 'volcengine-coding-plan',
     label: 'Volcengine Ark Coding Plan',
     labelKey: 'settings.modelSettings.providerVolcengineCodingPlan',
-    protocols: ['chat-completions', 'responses'],
-    baseUrl: 'https://ark.cn-beijing.volces.com/api/coding/v3',
-    apiKeyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
+    protocols: ['responses'],
+    endpoints: [
+      {
+        id: 'china',
+        labelKey: 'settings.modelSettings.endpointVolcengineChina',
+        baseUrl: 'https://ark.cn-beijing.volces.com/api/coding/v3',
+        apiKeyUrl: 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
+      },
+      {
+        id: 'global',
+        labelKey: 'settings.modelSettings.endpointByteplusGlobal',
+        baseUrl: 'https://ark.ap-southeast.bytepluses.com/api/coding/v3',
+        apiKeyUrl: 'https://console.byteplus.com/ark/region:ark+ap-southeast-1/apiKey',
+      },
+    ],
+  },
+  {
+    id: 'kimi-coding',
+    label: 'Kimi Code',
+    protocols: ['responses'],
+    apiKeyUrl: 'https://www.kimi.com/code/console',
+    endpoints: [
+      {
+        id: 'china',
+        labelKey: 'settings.modelSettings.endpointKimiCodeChina',
+        baseUrl: 'https://api.kimi.com/coding/v1',
+      },
+      {
+        id: 'global',
+        labelKey: 'settings.modelSettings.endpointKimiCodeGlobal',
+        baseUrl: 'https://api.kimi.ai/coding/v1',
+      },
+    ],
+  },
+  {
+    id: 'baidu-qianfan-token-plan',
+    label: 'Baidu Qianfan Token Plan',
+    labelKey: 'settings.modelSettings.providerBaiduQianfanTokenPlan',
+    protocols: ['responses'],
+    baseUrl: 'https://qianfan.baidubce.com/v2/tokenplan/personal',
+    apiKeyUrl: 'https://console.bce.baidu.com/qianfan/ais/console/applicationConsole/application',
   },
   {
     id: 'stepfun-step-plan',
     label: 'StepFun Step Plan',
     labelKey: 'settings.modelSettings.providerStepfunPlan',
-    protocols: ['chat-completions'],
+    protocols: ['responses'],
     endpoints: [
       {
         id: 'china',
@@ -345,7 +345,7 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
     id: 'xiaomi-token-plan',
     label: 'Xiaomi Token Plan',
     labelKey: 'settings.modelSettings.providerXiaomiTokenPlan',
-    protocols: ['chat-completions'],
+    protocols: ['responses'],
     apiKeyUrl: 'https://platform.xiaomimimo.com/#/console/api-keys',
     endpoints: [
       {
@@ -368,21 +368,21 @@ export const MODEL_PROVIDER_PRESETS: readonly ModelProviderPreset[] = [
   {
     id: 'openrouter',
     label: 'OpenRouter',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     baseUrl: 'https://openrouter.ai/api/v1',
     apiKeyUrl: 'https://openrouter.ai/keys',
   },
   {
     id: 'vercel-ai-gateway',
     label: 'Vercel AI Gateway',
-    protocols: ['chat-completions'],
-    baseUrl: 'https://ai-gateway.vercel.sh/v1',
+    protocols: ['responses'],
+    baseUrl: 'https://ai-gateway.vercel.sh/codex/v1',
     apiKeyUrl: 'https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai%2Fapi-keys',
   },
   {
     id: 'huggingface',
     label: 'Hugging Face',
-    protocols: ['chat-completions', 'responses'],
+    protocols: ['responses'],
     baseUrl: 'https://router.huggingface.co/v1',
     apiKeyUrl: 'https://huggingface.co/settings/tokens',
   },
@@ -413,7 +413,6 @@ export function resolvePresetBaseUrl(
   preset: ModelProviderPreset,
   endpointId?: string,
   workspaceId = '',
-  protocol?: RuntimeModelProtocol,
 ) {
   const endpoint = presetEndpoint(preset, endpointId);
   if (endpoint?.workspaceUrlTemplate && workspaceId) {
@@ -421,9 +420,7 @@ export function resolvePresetBaseUrl(
       ? endpoint.workspaceUrlTemplate.replace('{workspace}', workspaceId)
       : undefined;
   }
-  const protocolBaseUrl =
-    protocol && (endpoint?.protocolBaseUrls?.[protocol] ?? preset.protocolBaseUrls?.[protocol]);
-  return protocolBaseUrl ?? endpoint?.baseUrl ?? preset.baseUrl;
+  return endpoint?.baseUrl ?? preset.baseUrl;
 }
 
 export function resolvePresetApiKeyUrl(preset: ModelProviderPreset, endpointId?: string) {
