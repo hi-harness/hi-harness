@@ -1327,6 +1327,14 @@ export const zhCN = {
     '暂停时，本周期已用 {used} / {limit} Token。下次重置为 {reset}（{timezone}）。',
   'budget.unavailable': '暂时无法读取后台预算，自动任务稍后重试。',
   'budget.scope': '仅限制后台任务，本机同账号的助理共享。',
+  'budget.agentPaused':
+    '本助理的自动工作已暂停，定时任务、事件与后台任务不会启动；你仍可发送消息。',
+  'budget.resumeAutomaticWork': '恢复自动工作',
+  'budget.resumeError': '恢复自动工作失败，请重试。',
+  'budget.agentPause': '暂停本助理的全部自动工作',
+  'budget.agentPauseHelp':
+    '停止本助理的定时任务、事件与后台任务启动新运行；其他助理不受影响，排队中的工作继续累积，恢复后不会丢失。',
+  'budget.agentPauseError': '保存暂停状态失败，请重试。',
   'budget.tokenAmount': '{amount} Token',
   'budget.unlimitedUnit': 'Token · 不限量',
   'budget.balance': '剩余 {remaining} / {limit} Token',
@@ -4442,6 +4450,14 @@ export const en = {
   'budget.unavailable': 'Background budget is unavailable. Automatic work will retry.',
   'budget.scope':
     'Applies to background work and is shared by all assistants on this account and device.',
+  'budget.agentPaused':
+    "This assistant's automatic work is paused. Schedules, events and background jobs will not start; you can still send messages.",
+  'budget.resumeAutomaticWork': 'Resume automatic work',
+  'budget.resumeError': 'Could not resume automatic work. Please try again.',
+  'budget.agentPause': 'Pause all automatic work for this assistant',
+  'budget.agentPauseHelp':
+    "Stops this assistant's schedules, events and background jobs from starting new runs. Other assistants keep working, and queued work keeps collecting so resuming loses nothing.",
+  'budget.agentPauseError': 'Could not save the pause state. Please try again.',
   'budget.tokenAmount': '{amount} tokens',
   'budget.unlimitedUnit': 'tokens · Unlimited',
   'budget.balance': '{remaining} of {limit} tokens remaining',

@@ -57,7 +57,8 @@ export type BackgroundBudgetDenialSnapshot = Pick<
 
 export type BackgroundPause =
   | { reason: 'background_budget_unavailable'; budget?: never }
-  | { reason: 'background_budget_exhausted'; budget?: BackgroundBudgetDenialSnapshot };
+  | { reason: 'background_budget_exhausted'; budget?: BackgroundBudgetDenialSnapshot }
+  | { reason: 'agent_paused'; budget?: never };
 export type BackgroundPauseReason = BackgroundPause['reason'];
 export type BackgroundAdmission = { allowed: true } | ({ allowed: false } & BackgroundPause);
 
@@ -89,7 +90,11 @@ export function backgroundPauseChanged(
 }
 
 export function isBackgroundPauseReason(reason: unknown): reason is BackgroundPauseReason {
-  return reason === 'background_budget_unavailable' || reason === 'background_budget_exhausted';
+  return (
+    reason === 'background_budget_unavailable' ||
+    reason === 'background_budget_exhausted' ||
+    reason === 'agent_paused'
+  );
 }
 
 export interface BackgroundBudgetService {

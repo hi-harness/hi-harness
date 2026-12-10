@@ -49,6 +49,7 @@ export * from './memory.js';
 export type * from './recent-memory.js';
 
 export * from './model-usage.js';
+export * from './automatic-work.js';
 export * from './background-budget.js';
 
 export * from './output.js';

@@ -275,7 +275,10 @@
   color: var(--muted);
   font-size: 12px;
 }
-.background-budget-notice a {
+.background-budget-notice a,
+.background-budget-notice button {
+  color: inherit;
+  font: inherit;
   text-decoration: underline;
 }
 .usage-toolbar {

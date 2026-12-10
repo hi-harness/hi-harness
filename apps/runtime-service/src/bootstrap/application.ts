@@ -21,6 +21,7 @@ import {
   createBackgroundBudgetService,
   observeForConversation,
 } from '@hh/model-usage';
+import { createAutomaticWorkService } from './automatic-work.js';
 import { transformConversationPrompt } from './conversations/conversation-prompts.js';
 import {
   assessRecallWithDecision,
@@ -699,8 +700,11 @@ async function startWithProvider(
     storage,
     usage: modelUsageStore,
   });
+  const automaticWork = createAutomaticWorkService({ storage });
   const canStartBackground = async (context: RequestContext): Promise<BackgroundAdmission> => {
     try {
+      // The person's own switch outranks the budget: a paused agent reports a pause, not a quota.
+      if (await automaticWork.paused(context)) return { allowed: false, reason: 'agent_paused' };
       return await backgroundBudget.checkAdmission(context);
     } catch {
       return { allowed: false, reason: 'background_budget_unavailable' };
@@ -2660,6 +2664,7 @@ async function startWithProvider(
               models: modelSettings.api,
               modelUsage,
               backgroundBudget,
+              automaticWork,
               modelObservation: modelUsage,
               decisions: decisionSettings.api,
               ...(nativeRuntime
@@ -2747,6 +2752,7 @@ async function startWithProvider(
               models: modelSettings.api,
               modelUsage,
               backgroundBudget,
+              automaticWork,
               modelObservation: modelUsage,
               decisions: decisionSettings.api,
               diagnostics,

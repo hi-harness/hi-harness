@@ -135,6 +135,8 @@ test('Windows client bridge forwards Runtime, grouped task and Goal draft reques
     ['GET', '/v1/tasks/task-id'],
     ['GET', '/v1/goals/goal-id/edit-draft'],
     ['POST', '/v1/goals/goal-id/attention'],
+    ['GET', '/v1/automatic-work'],
+    ['POST', '/v1/automatic-work'],
   ]) {
     const response = await fetch(origin + '/hh-api' + route, {
       method,

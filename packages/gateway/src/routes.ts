@@ -211,6 +211,20 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
         });
         return;
       }
+      if (url.pathname === '/v1/automatic-work' && ['GET', 'POST'].includes(request.method ?? '')) {
+        if (!services.automaticWork)
+          throw new ApplicationError('unavailable', 'Automatic work unavailable');
+        send(
+          200,
+          request.method === 'POST'
+            ? await services.automaticWork.update(
+                context,
+                (await body(request)) as unknown as import('@hh/contracts').AutomaticWorkUpdate,
+              )
+            : await services.automaticWork.snapshot(context),
+        );
+        return;
+      }
       if (request.method === 'GET' && url.pathname === '/v1/model-usage') {
         if (!services.modelUsage)
           throw new ApplicationError('unavailable', 'Model usage unavailable');

@@ -80,6 +80,7 @@ export interface GatewayServices {
   desktopGoals?(context: RequestContext): DesktopGoals;
   modelUsage?: import('@hh/contracts').ModelUsageReader;
   backgroundBudget?: import('@hh/contracts').BackgroundBudgetService;
+  automaticWork?: import('@hh/contracts').AutomaticWorkService;
   modelObservation?: import('@hh/contracts').ModelObservationReader;
   debugTraces?: { list(context: RequestContext): Promise<unknown> };
   onHttpError?: import('./api.js').GatewayDependencies['onHttpError'];

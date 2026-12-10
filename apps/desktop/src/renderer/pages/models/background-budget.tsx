@@ -7,6 +7,7 @@ import { I18nProvider } from '@heroui/react/rac';
 import { Select } from '@heroui/react/select';
 import {
   backgroundBudgetLimits,
+  type AutomaticWorkSnapshot,
   type BackgroundBudgetSnapshot,
   type BackgroundBudgetUpdate,
   type BackgroundPause,
@@ -35,10 +36,35 @@ function formatBudgetReset(cycleEnd: string, timezone: string, compact = false) 
 export function BackgroundBudgetNotice({
   onOpen,
   pause,
+  resume,
 }: {
   onOpen?: () => void;
   pause: BackgroundPause;
+  resume?: () => Promise<AutomaticWorkSnapshot>;
 }) {
+  const [resuming, setResuming] = useState(false);
+  const [resumeFailed, setResumeFailed] = useState(false);
+  if (pause.reason === 'agent_paused')
+    return (
+      <p className="background-budget-notice" role="status">
+        {t('budget.agentPaused')}{' '}
+        <button
+          type="button"
+          disabled={resuming}
+          onClick={() => {
+            setResuming(true);
+            setResumeFailed(false);
+            const resumeAutomaticWork = resume ?? (() => client.setAutomaticWork(false));
+            void resumeAutomaticWork()
+              .catch(() => setResumeFailed(true))
+              .finally(() => setResuming(false));
+          }}
+        >
+          {t('budget.resumeAutomaticWork')}
+        </button>
+        {resumeFailed && ' ' + t('budget.resumeError')}
+      </p>
+    );
   if (pause.reason !== 'background_budget_exhausted')
     return <FeedbackToast tone="danger">{t('budget.unavailable')}</FeedbackToast>;
   const budget = pause.budget;
@@ -77,6 +103,62 @@ function writeBudget(save: typeof client.saveBackgroundBudget, change: Backgroun
   };
   void request.then(clear, clear);
   return request;
+}
+
+/** One switch for every automatic source; the runtime serves it as the agent_paused pause. */
+export function AutomaticWorkRow({
+  load = client.automaticWork,
+  save = client.setAutomaticWork,
+}: {
+  load?: typeof client.automaticWork;
+  save?: typeof client.setAutomaticWork;
+}) {
+  const [paused, setPaused] = useState<boolean>();
+  const [pending, setPending] = useState<boolean>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let closed = false;
+    void load()
+      .then((value) => {
+        if (!closed) setPaused(value.paused);
+      })
+      .catch(() => {
+        if (!closed) setFailed(true);
+      });
+    return () => {
+      closed = true;
+    };
+  }, [load]);
+  return (
+    <>
+      <SettingsFormRow
+        className="budget-setting-row"
+        label={t('budget.agentPause')}
+        labelId="automatic-work-label"
+        description={<span id="automatic-work-help">{t('budget.agentPauseHelp')}</span>}
+        action={
+          <UiSwitch
+            as="input"
+            id="automatic-work"
+            aria-labelledby="automatic-work-label"
+            aria-describedby="automatic-work-help"
+            checked={pending ?? paused ?? false}
+            disabled={paused === undefined || pending !== undefined}
+            onChange={(event) => {
+              const next = event.target.checked;
+              setPending(next);
+              setFailed(false);
+              void save(next)
+                .then((value) => setPaused(value.paused))
+                .catch(() => setFailed(true))
+                .finally(() => setPending(undefined));
+            }}
+          />
+        }
+      />
+      {failed && <FeedbackToast tone="danger">{t('budget.agentPauseError')}</FeedbackToast>}
+    </>
+  );
 }
 
 export function BackgroundBudgetCard({
@@ -422,6 +504,7 @@ export function BackgroundBudgetCard({
           </details>
         </>
       )}
+      <AutomaticWorkRow />
     </section>
   );
 }

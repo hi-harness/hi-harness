@@ -3,6 +3,7 @@ const routes: Record<string, readonly string[]> = {
   GET: [
     '/v1/browser/pairing',
     '/v1/background-budget',
+    '/v1/automatic-work',
     '/v1/model-usage',
     '/v1/model-usage/prompt-settings',
     '/v1/model-usage/prompts/:promptId',
@@ -65,6 +66,7 @@ const routes: Record<string, readonly string[]> = {
     '/v1/browser/pairing',
     '/v1/browser/revoke',
     '/v1/background-budget',
+    '/v1/automatic-work',
     '/v1/model-usage/operations',
     '/v1/model-usage/prompt-settings',
     '/v1/memory-store/graph/retry',

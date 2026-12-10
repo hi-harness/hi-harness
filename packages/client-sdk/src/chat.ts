@@ -196,6 +196,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         'POST',
         input,
       ),
+    automaticWork: () =>
+      request<import('@hh/contracts').AutomaticWorkSnapshot>('/v1/automatic-work'),
+    setAutomaticWork: (paused: boolean) =>
+      request<import('@hh/contracts').AutomaticWorkSnapshot>('/v1/automatic-work', 'POST', {
+        paused,
+      }),
     modelUsage: (query: import('@hh/contracts').ModelUsageQuery) =>
       request<import('@hh/contracts').ModelUsageReport>(
         '/v1/model-usage?' +
