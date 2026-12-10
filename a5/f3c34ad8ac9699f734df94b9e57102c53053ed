@@ -1,0 +1,48 @@
+website/blog/open-source/en.md
+  s_cd61e22966c2f6::t_023c40814da21f 19
+  s_cd61e22966c2f6::t_c71dc9f53f4217 1,9,35,53,65,75,87
+  s_cd61e22966c2f6::t_10bf7cbd3eb764 2-8,10-18,20-34,36-52,54-64,66-74,76-86,88-109
+website/blog/user-guide/en.md
+  s_cd61e22966c2f6::t_10bf7cbd3eb764 2-19,21-31,33,35-42,44-54,56-58,60-66,68-72,74-88,90-104,106,108-110,112,114,116,118-120,122-123,125-179,181-183,185-203,205-207,209,211-213,215,217-223,225-226,228-249,251-261,263-291,293-303,305-311,313-335
+  s_cd61e22966c2f6::t_9451b7b98757e6 1,20,32,34,43,55,59,67,73,89,105,107,111,113,115,117,121,124,180,184,204,208,210,214,216,224,227,250,262,292,304,312,336
+website/blog/build.mjs
+  s_cd61e22966c2f6::t_c71dc9f53f4217 40-49
+  s_cd61e22966c2f6::t_779f578065c0d6 1-39,50-58
+website/blog/posts.json
+  s_cd61e22966c2f6::t_c71dc9f53f4217 7,18-19
+  s_cd61e22966c2f6::t_ccd5b4c6ed1fe0 1-6,8-17,20-26
+website/README.md
+  s_cd61e22966c2f6::t_86aafdd7a1e487 5-8
+website/assets/blog.css
+  s_cd61e22966c2f6::t_4c9b93b2a7eac2 1-132
+website/blog/layout.html
+  s_cd61e22966c2f6::t_a5972dda2c8280 1-21
+website/blog/open-source/zh.md
+  s_cd61e22966c2f6::t_159a9e8f3f8f63 1-121
+website/blog/user-guide/zh.md
+  s_cd61e22966c2f6::t_b65c07804475a8 1-354
+website/build.mjs
+  s_cd61e22966c2f6::t_5aa8fde9b6c97b 4,15,18,29-30,47-48,56
+website/copy.json
+  s_cd61e22966c2f6::t_63359438c36cac 30-33
+website/index.html
+  s_cd61e22966c2f6::t_b1c1e1069cbc3b 20
+website/navigation.html
+  s_cd61e22966c2f6::t_88f873dabda292 1-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "a5f3c34ad8ac9699f734df94b9e57102c53053ed",
+  "prompts": {},
+  "sessions": {
+    "s_cd61e22966c2f6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25db2-c82f-7ea1-8823-52d97eac105e",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
