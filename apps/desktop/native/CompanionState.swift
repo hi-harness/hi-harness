@@ -53,6 +53,11 @@ struct CompanionItem: Codable, Identifiable, Equatable {
         default: return summary
         }
     }
+    var bubblePreview: String {
+        let text = displaySummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        let content = text.isEmpty ? displayTitle : text
+        return content.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
     var id: String { key }
     var systemKey: String { "system:" + key }
     var canDismiss: Bool { kind == "failed" || kind == "unknown" }
@@ -92,23 +97,12 @@ struct CompanionSpeech: Equatable {
         if items.isEmpty { return nil }
     }
     var title: String {
-        if items.count > 1 { return DesktopLanguage.text("有 \(items.count) 条新消息，想请你看看", "You have \(items.count) new messages") }
+        if items.count > 1 { return DesktopLanguage.text("\(items.count) 条新消息", "\(items.count) new messages") }
         switch items[0].kind {
         case "approval": return DesktopLanguage.text("有件事，想请你确认一下", "Something needs your approval")
         case "unknown": return DesktopLanguage.text("有个执行结果，需要一起核对", "An outcome needs your review")
         case "result": return DesktopLanguage.text("有个新结果，准备好啦", "A new result is ready")
         default: return DesktopLanguage.text("有件事没能完成，想告诉你", "A task could not be completed")
-        }
-    }
-    func body(previews: Bool) -> String? {
-        if items.count > 1 { return nil }
-        let item = items[0]
-        if previews { return String(item.displaySummary.prefix(120)) }
-        switch item.kind {
-        case "approval": return DesktopLanguage.text("请求正在等你确认。你来决定，我再接着做。", "This request needs your approval. I’ll continue once you decide.")
-        case "unknown": return DesktopLanguage.text("结果还没有确认，核对前我不会重复执行。", "The outcome is unconfirmed. I’ll wait for verification before trying again.")
-        case "result": return DesktopLanguage.text("结果已留在会话里，方便时来看看。", "The result is in the conversation. Open it when you’re ready.")
-        default: return DesktopLanguage.text("这次请求未能完成，详细情况留在会话里。", "The request could not be completed. Details are in the conversation.")
         }
     }
     func retaining(_ live: [CompanionItem], seen: Set<String>) -> CompanionSpeech? {

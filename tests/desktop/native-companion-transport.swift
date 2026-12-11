@@ -75,6 +75,10 @@ enum CollectorApp {
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.count == 2 }
                 precondition(model.speech!.items.allSatisfy { $0.kind == "result" })
+                precondition(model.showBubblePreviews && !model.showNotificationPreviews)
+                precondition(model.bubblePreviewItems.map(\.bubblePreview) == ["周报草稿 已经完成", "明天的评审会已改到 10:30。"])
+                model.setBubblePreviews(false)
+                precondition(model.bubblePreviewItems.isEmpty)
                 model.openSpeech()
                 precondition(model.speech == nil && model.resultCount == 2 && model.unreadCount == 2)
                 precondition(opened == "approval")
@@ -128,6 +132,7 @@ enum CollectorApp {
                 _ = try await accounts.request("/fixture/advance", post: true)
                 try await until { model.speech?.items.first?.key == "second-quick-result" }
                 precondition(model.speech!.items[0].systemNotification == false)
+                precondition(model.bubblePreviewItems.map(\.bubblePreview) == ["Release checklist is ready"])
                 foreground = true; model.viewingDidChange()
                 precondition(model.speech == nil && model.resultCount == 1)
                 foreground = false
@@ -157,9 +162,8 @@ enum CollectorApp {
                 openedConversation = "goal-b-chat"; model.viewingDidChange()
                 precondition(model.unread == CompanionUnread(main: false, goalIds: []))
                 precondition(model.unreadCount == 1 && model.pendingCount == 3)
-                let updates = unreadChanges.count
                 _ = try await accounts.request("/fixture/advance", post: true)
-                try await until { unreadChanges.count > updates }
+                try await until { model.queuedCount == 1 }
                 precondition(model.unreadCount == 1 && model.resultCount == 1)
                 precondition(model.items.contains { $0.key == "side-chat-result" })
                 openedConversation = "side-chat"; model.viewingDidChange()
@@ -184,6 +188,7 @@ enum CollectorApp {
                 _ = try await accounts.perform(["action": "selectAgent", "identity": accounts.identity.revision, "input": ["agentId": "first"]])
                 model.resetIdentity()
                 try await until { model.items.filter(\.canDismiss).count == 2 }
+                precondition(!model.showBubblePreviews && !model.showNotificationPreviews)
                 _ = try await accounts.perform(["action": "selectAgent", "identity": accounts.identity.revision, "input": ["agentId": "second"]])
                 model.resetIdentity()
                 try await until { model.connection == "connected" && model.pendingCount == 3 }

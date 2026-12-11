@@ -54,7 +54,9 @@ test(
           }),
         );
       else if (req.url === '/v1/outputs/quick-output/claim')
-        res.end(JSON.stringify({ deliveryId: 'quick-delivery' }));
+        res.end(
+          JSON.stringify({ deliveryId: 'quick-delivery', preview: 'Release checklist is ready' }),
+        );
       else if (req.url === '/v1/outputs/quick-output/receipt') {
         let body = '';
         req.on('data', (chunk) => (body += chunk));
@@ -78,7 +80,7 @@ test(
           JSON.stringify({
             cursor: 'fixture-cursor',
             runningCount: req.headers['x-agent-id'] === 'second' ? 0 : 1,
-            queuedCount: 0,
+            queuedCount: phase >= 9 ? 1 : 0,
             activeWork:
               req.headers['x-agent-id'] === 'second'
                 ? []
@@ -124,7 +126,12 @@ test(
                     item('history'),
                     ...errors('first-chat'),
                     ...(phase >= 1 ? [item('fresh'), item('approval', true)] : []),
-                    ...(phase >= 2 ? [item('result-a'), item('result-b')] : []),
+                    ...(phase >= 2
+                      ? [
+                          { ...item('result-a'), summary: '周报草稿\n已经完成' },
+                          { ...item('result-b'), summary: '明天的评审会已改到 10:30。' },
+                        ]
+                      : []),
                     ...(phase >= 3 ? [item('result-c'), item('another-approval', true)] : []),
                   ],
           }),

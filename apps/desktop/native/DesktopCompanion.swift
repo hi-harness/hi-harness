@@ -62,9 +62,14 @@ private final class CompanionSpeechPanel: NSPanel {
     @Published var notificationError = ""
     @Published var noticeExpired = false
     @Published var resultNotificationsEnabled = true
+    @Published var showBubblePreviews = true
     @Published var showNotificationPreviews = false
     @Published var mutedUntil: Date?
     @Published private(set) var speech: CompanionSpeech?
+    var bubblePreviewItems: ArraySlice<CompanionItem> {
+        guard showBubblePreviews, let speech else { return [] }
+        return speech.items.prefix(2)
+    }
     @Published private(set) var speechBelowPet = false
     let pets: DesktopPets
     var onManagePets: (() -> Void)?
@@ -235,7 +240,7 @@ private final class CompanionSpeechPanel: NSPanel {
         refreshTask = nil; reconnectTask = nil; resultTask = nil; socketOpen = false; cursor = nil; retry = 0
         allItems = []; items = []; runningCount = 0; queuedCount = 0; activeWork = []; noticeExpired = false
         ledger = CompanionLedger(); scopeKey = ""; agentName = DesktopLanguage.defaultAgentName; mutedUntil = nil
-        notificationsEnabled = false; resultNotificationsEnabled = true; showNotificationPreviews = false; notificationError = ""; dismissPanel()
+        notificationsEnabled = false; resultNotificationsEnabled = true; showBubblePreviews = true; showNotificationPreviews = false; notificationError = ""; dismissPanel()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         refresh()
@@ -267,7 +272,9 @@ private final class CompanionSpeechPanel: NSPanel {
                     self.ledger = CompanionLedger(seen: self.defaults.stringArray(forKey: self.scopeKey + ".seen") ?? [], attempted: self.defaults.stringArray(forKey: self.scopeKey + ".attempted") ?? [], delivered: self.defaults.stringArray(forKey: self.scopeKey + ".delivered") ?? [], dismissed: self.defaults.stringArray(forKey: self.scopeKey + ".dismissed") ?? [])
                     self.notificationsEnabled = self.defaults.bool(forKey: self.scopeKey + ".enabled")
                     self.resultNotificationsEnabled = self.defaults.object(forKey: self.scopeKey + ".results") as? Bool ?? true
-                    self.showNotificationPreviews = self.defaults.bool(forKey: self.scopeKey + ".previews")
+                    let previousPreviews = self.defaults.object(forKey: self.scopeKey + ".previews") as? Bool
+                    self.showBubblePreviews = self.defaults.object(forKey: self.scopeKey + ".bubblePreviews") as? Bool ?? previousPreviews ?? true
+                    self.showNotificationPreviews = self.defaults.object(forKey: self.scopeKey + ".systemPreviews") as? Bool ?? previousPreviews ?? false
                     self.mutedUntil = self.defaults.object(forKey: self.scopeKey + ".muted") as? Date
                 }
                 let raw = try await accounts.request("/v1/notifications")
@@ -412,9 +419,13 @@ private final class CompanionSpeechPanel: NSPanel {
         resultNotificationsEnabled = enabled
         if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".results") }
     }
+    func setBubblePreviews(_ enabled: Bool) {
+        showBubblePreviews = enabled
+        if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".bubblePreviews") }
+    }
     func setNotificationPreviews(_ enabled: Bool) {
         showNotificationPreviews = enabled
-        if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".previews") }
+        if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".systemPreviews") }
     }
     private func queueResults(_ candidates: [CompanionItem]) {
         guard !candidates.isEmpty, !isMuted, isForeground?() != true else { return }
@@ -687,7 +698,7 @@ private final class CompanionSpeechPanel: NSPanel {
               let next = CompanionSpeech((speech?.items ?? []) + candidates) else { return false }
         speech = next
         if speechPanel == nil {
-            let bubble = CompanionSpeechPanel(contentRect: NSRect(x: 0, y: 0, width: 248, height: 148), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            let bubble = CompanionSpeechPanel(contentRect: NSRect(origin: .zero, size: CompanionSpeechView.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             bubble.title = DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder")
             bubble.isOpaque = false; bubble.backgroundColor = .clear; bubble.hasShadow = false
             bubble.level = .floating; bubble.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -699,8 +710,7 @@ private final class CompanionSpeechPanel: NSPanel {
         return true
     }
     private func positionSpeech() {
-        guard let pet, let bubble = speechPanel, let speech else { return }
-        bubble.setContentSize(NSSize(width: 248, height: speech.items.count > 1 ? 116 : 148))
+        guard let pet, let bubble = speechPanel, speech != nil else { return }
         let frame = (pet.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
         speechBelowPet = pet.frame.maxY + bubble.frame.height + 8 > frame.maxY - 12
         let x = min(max(pet.frame.midX - bubble.frame.width + 48, frame.minX + 12), frame.maxX - bubble.frame.width - 12)
