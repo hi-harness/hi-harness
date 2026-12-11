@@ -1,0 +1,40 @@
+.gitignore
+  h_294d6cfcde7f02 49-50
+apps/mobile/modules/hh-direct-tls/ios/HhDirectTlsModule.swift
+  h_294d6cfcde7f02 110-124,142,145-160,175,182,189,196,212-214,419-420,425-426,428-430,497,499
+apps/mobile/src/App.tsx
+  h_294d6cfcde7f02 2,9,12,52-54,62,64,66,68-73,75-79,99-107,109,123-157,165-169,184-219,241,244-251,258-259,267-277
+apps/mobile/src/features/connection/ConnectionFlowScreen.tsx
+  h_294d6cfcde7f02 1-966
+apps/mobile/src/i18n/locale.tsx
+  h_294d6cfcde7f02 1-2,9-18,26-73,80-81,85-86,90-97,107-108,116-126,133,135-136,140-238,261-270,278-322,329-330,334-335,339-345,355-356,364-374,381,383-384,388-485,517,523-532,548
+apps/mobile/src/session/connection-manager.tsx
+  h_294d6cfcde7f02 1-797
+apps/mobile/src/storage/credentials.ts
+  h_294d6cfcde7f02 1-37
+apps/mobile/src/storage/profiles.ts
+  h_294d6cfcde7f02 1-224
+apps/mobile/src/theme/theme.tsx
+  h_294d6cfcde7f02 1,4,32,39-50,63
+apps/mobile/src/transport/direct-tls-core.ts
+  h_294d6cfcde7f02 1-670
+apps/mobile/src/transport/direct-tls.ts
+  h_294d6cfcde7f02 1-76
+apps/mobile/src/ui/Button.tsx
+  h_294d6cfcde7f02 3,10,19-20,31-33,44-46,51-52,57,62,64,66,70,73,83,86-96,101-108
+apps/mobile/src/ui/Icon.tsx
+  h_294d6cfcde7f02 37-57,329-504
+apps/mobile/tests/direct-tls.unit.test.mjs
+  h_294d6cfcde7f02 1-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "e1b0d0663d8541f1b85a94b5f168b859837943a6",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
