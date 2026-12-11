@@ -1,13 +1,14 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../host/desktop-bridge.js';
-import { t } from '../../i18n/locale.js';
+import { desktopLanguage, t } from '../../i18n/locale.js';
 import { useEffect, useState } from 'react';
-import type { DiagnosticUploadStatus } from '@hh/contracts';
+import type { DiagnosticRange, DiagnosticUploadStatus } from '@hh/contracts';
 import { IconButton, Drawer } from '../../ui/components.js';
 import { desktopIdentity } from '../../host/account-client.js';
 import { client } from '../../host/chat-client.js';
 import { UiSelect } from '../../ui/ui-select.js';
 import { DateInput } from '../../ui/date-input.js';
+import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const hours = Array.from({ length: 24 }, (_, n) => ({ value: pad(n), label: pad(n) }));
@@ -71,11 +72,12 @@ function TimeField({
   );
 }
 
-export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
+export function DiagnosticsDialog({ agentName, onClose }: { agentName: string; onClose(): void }) {
   const [end] = useState(() => Math.ceil(Date.now() / 60000) * 60000);
   const [from, setFrom] = useState(() => localTime(new Date(end - 3600_000)));
   const [to, setTo] = useState(() => localTime(new Date(end)));
   const [submitting, setBusy] = useState(false);
+  const [pendingUpload, setPendingUpload] = useState<DiagnosticRange>();
   const [status, setStatus] = useState<DiagnosticUploadStatus>();
   const [refresh, setRefresh] = useState(0);
   const upload = status?.upload;
@@ -107,7 +109,8 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
       clearTimeout(timer);
     };
   }, [refresh]);
-  async function exportArchive(saveLocally = false) {
+  function requestArchive(saveLocally = false) {
+    if (busy || pendingUpload) return;
     const start = new Date(from).getTime(),
       stop = new Date(to).getTime();
     setError('');
@@ -117,10 +120,14 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
       setError(t('settings.diagnostics.selectAValidStartAnd'));
       return;
     }
+    const input = { from: localIso(start), to: localIso(stop) };
+    if (status?.available && !saveLocally) setPendingUpload(input);
+    else void exportArchive(input, 'local');
+  }
+  async function exportArchive(input: DiagnosticRange, destination: 'local' | 'upload') {
     setBusy(true);
     try {
-      const input = { from: localIso(start), to: localIso(stop) };
-      if (status?.available && !saveLocally) {
+      if (destination === 'upload') {
         const current = await client.uploadDiagnostics(input);
         setStatus({ available: true, upload: current });
         setRefresh((value) => value + 1);
@@ -216,7 +223,7 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
         className="diagnostics-form"
         onSubmit={(event) => {
           event.preventDefault();
-          void exportArchive();
+          requestArchive();
         }}
       >
         <TimeField
@@ -248,7 +255,7 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
                 className="pill"
                 type="button"
                 disabled={busy}
-                onClick={() => void exportArchive(true)}
+                onClick={() => requestArchive(true)}
               >
                 {t('settings.diagnostics.exportArchive')}
               </button>
@@ -330,6 +337,25 @@ export function DiagnosticsDialog({ onClose }: { onClose(): void }) {
           <FeedbackToast key={warning}>{warning}</FeedbackToast>
         ))}
       </form>
+      {pendingUpload && (
+        <SettingsFormDialog
+          title={t('settings.diagnostics.confirmUploadTitle')}
+          description={t('settings.diagnostics.confirmUploadDescription', { agent: agentName })}
+          submitLabel={t('settings.diagnostics.confirmUpload')}
+          onClose={() => setPendingUpload(undefined)}
+          onSubmit={() => {
+            setPendingUpload(undefined);
+            return exportArchive(pendingUpload, 'upload');
+          }}
+        >
+          <p>
+            {new Intl.DateTimeFormat(desktopLanguage(), {
+              dateStyle: 'medium',
+              timeStyle: 'short',
+            }).formatRange(new Date(pendingUpload.from), new Date(pendingUpload.to))}
+          </p>
+        </SettingsFormDialog>
+      )}
     </Drawer>
   );
 }

@@ -486,7 +486,7 @@ function GeneralSettingsAccount(
   );
 }
 
-function GeneralSettingsFeedback() {
+function GeneralSettingsFeedback({ agentName }: { agentName: string }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -495,7 +495,7 @@ function GeneralSettingsFeedback() {
         <Icon name="chevron" />
       </button>
       <OverlayPresence>
-        {open && <DiagnosticsDialog onClose={() => setOpen(false)} />}
+        {open && <DiagnosticsDialog agentName={agentName} onClose={() => setOpen(false)} />}
       </OverlayPresence>
     </>
   );
@@ -1606,7 +1606,7 @@ function PersonalAgentApp({
             <AppearanceSettings />
             <LanguageSettings />
             <AssistantStyleSettings key={connectionScope} />
-            <GeneralSettingsFeedback />
+            <GeneralSettingsFeedback agentName={agentName} />
             <AutoDownloadUpdateSetting />
             <BuildInfo />
           </SettingsFormGroup>

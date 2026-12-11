@@ -1801,6 +1801,10 @@ export const zhCN = {
   'settings.diagnostics.working': '正在处理…',
   'settings.diagnostics.workingInTheBackground': '正在后台处理…',
   'settings.diagnostics.uploadFeedback': '上传反馈',
+  'settings.diagnostics.confirmUploadTitle': '确认上传问题反馈？',
+  'settings.diagnostics.confirmUploadDescription':
+    '将上传所选时间段内的日志，其中可能包含你与{agent}的对话原文，以及{agent}执行任务的详细过程。',
+  'settings.diagnostics.confirmUpload': '确认上传',
   'settings.diagnostics.openLogs': '打开日志目录',
   'settings.diagnostics.couldNotOpenLogs': '无法打开日志目录。',
   'settings.diagnostics.exportArchive': '导出压缩包',
@@ -5020,6 +5024,10 @@ export const en = {
   'settings.diagnostics.working': 'Working…',
   'settings.diagnostics.workingInTheBackground': 'Working in the background…',
   'settings.diagnostics.uploadFeedback': 'Upload feedback',
+  'settings.diagnostics.confirmUploadTitle': 'Upload this feedback?',
+  'settings.diagnostics.confirmUploadDescription':
+    'Logs from the selected time range may include your conversations with {agent} and details of how {agent} carried out your tasks.',
+  'settings.diagnostics.confirmUpload': 'Confirm upload',
   'settings.diagnostics.openLogs': 'Open log folder',
   'settings.diagnostics.couldNotOpenLogs': 'Could not open the log folder.',
   'settings.diagnostics.exportArchive': 'Export archive',
