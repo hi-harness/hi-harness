@@ -27,7 +27,7 @@ export interface AcpInitializeResult {
     loadSession?: boolean;
     mcpCapabilities?: { http?: boolean };
     sessionCapabilities?: Record<string, unknown>;
-    _meta?: { antigravity?: { systemPrompt?: { append?: boolean } } };
+    _meta?: { antigravity?: { systemPrompt?: { append?: boolean }; steer?: boolean } };
   };
 }
 
