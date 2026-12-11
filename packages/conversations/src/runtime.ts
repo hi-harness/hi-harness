@@ -374,6 +374,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   };
   const live = new Map<string, LiveSession>();
   const openings = new Map<string, Promise<ConversationSession>>();
+  let selectionSeq = 0;
+  const activeSelections = new Map<string, number>();
   const modelCatalogCacheTtlMs = Math.max(0, options.modelCatalogCacheTtlMs ?? 30_000);
   const modelCatalogCache = new Map<
     string,
@@ -1906,191 +1908,195 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         : (resolvedModel ?? undefined);
     if (model && !(await hasAvailableModel(context, profileId, model)))
       throw new ApplicationError('invalid_request', 'Model is unavailable for this Runtime');
-    const existingLive = live.get(identity(context, id));
-    let confirmedLiveUpdate:
-      | {
-          entry: LiveSession;
-          previousRuntime: ContextPack['runtime'];
-          nextRuntime: NonNullable<ContextPack['runtime']>;
-          view: ConversationSession;
-        }
-      | undefined;
-    if (
-      selectedProfile.kind === 'dsh' &&
-      existingLive &&
-      existingLive.view.profileId === profileId &&
-      existingLive.adapter.isCurrent?.() !== false &&
-      existingLive.principalId === context.principalId &&
-      !existingLive.unconfirmedRunId &&
-      !existingLive.promptUpdateUnconfirmed &&
-      existingLive.adapter.updateSessionModel
-    ) {
-      const candidateModel =
-        effectiveModel && options.modelSelection
-          ? await options.modelSelection(context, effectiveModel)
-          : effectiveModel;
-      const modelChanged =
-        existingLive.view.model?.id !== candidateModel?.id ||
-        existingLive.view.model?.provider !== candidateModel?.provider ||
-        existingLive.view.model?.reasoningEffort !== candidateModel?.reasoningEffort;
-      if (modelChanged && existingLive.view.model?.provider === candidateModel?.provider) {
-        const nextRuntime: NonNullable<ContextPack['runtime']> = {
-          ...(existingLive.runtimeConfig ?? {}),
-        };
-        if (candidateModel) nextRuntime.model = candidateModel;
-        else delete nextRuntime.model;
-        const nextPack: ContextPack = {
-          scope: existingLive.scope,
-          owner: existingLive.owner,
-          contextId: randomUUID(),
-          checkpointVersion: 0,
-          promptRef: { id: 'session.model-update', version: '1.0.0' },
-          instruction: '',
-          sourceRefs: [],
-          inputVersions: {},
-          tokenBudget: 0,
-          runtime: nextRuntime,
-        };
-        try {
-          await existingLive.adapter.updateSessionModel(existingLive.session, nextPack);
-        } catch (error) {
-          reportError(context, selectedProfile.kind, 'conversation.model_update', error);
-          throw new ApplicationError(
-            'unavailable',
-            error instanceof Error ? error.message : 'Runtime rejected model update',
-          );
-        }
-        const nextView = { ...existingLive.view };
-        if (candidateModel) nextView.model = candidateModel;
-        else delete nextView.model;
-        confirmedLiveUpdate = {
-          entry: existingLive,
-          previousRuntime: existingLive.runtimeConfig,
-          nextRuntime,
-          view: nextView,
-        };
-      }
-    }
+    const key = identity(context, id);
+    const mySelectionSeq = ++selectionSeq;
+    activeSelections.set(key, mySelectionSeq);
     try {
-      await conversations.selectProfile(
-        context,
-        id,
-        profileId,
-        resolvedModel,
-        ['codex', 'pi', 'claude-code'].includes(selectedProfile.kind) ? permission : null,
-        sidechatDefault,
-      );
-      if (confirmedLiveUpdate) {
-        await options.storage.transaction(context, async (tx) => {
-          const stored = await tx.get<ConversationSession[]>(sessionsCollection, id);
-          if (!stored) return;
-          await tx.put(sessionsCollection, {
-            id,
-            expectedRevision: stored.revision,
-            value: stored.value.map((item) =>
-              item.sessionId === confirmedLiveUpdate.view.sessionId
-                ? confirmedLiveUpdate.view
-                : item,
-            ),
-          });
-        });
-        confirmedLiveUpdate.entry.view = confirmedLiveUpdate.view;
-        confirmedLiveUpdate.entry.runtimeConfig = confirmedLiveUpdate.nextRuntime;
-        confirmedLiveUpdate.entry.configuration = runtimeSessionConfigurationKey(
-          confirmedLiveUpdate.nextRuntime,
-        );
-        confirmedLiveUpdate.entry.configurationWithoutSystemPrompt = runtimeSessionConfigurationKey(
-          confirmedLiveUpdate.nextRuntime,
-          true,
-          false,
-        );
-      }
-    } catch (error) {
-      if (confirmedLiveUpdate) {
-        await confirmedLiveUpdate.entry.adapter
-          .updateSessionModel?.(confirmedLiveUpdate.entry.session, {
-            scope: confirmedLiveUpdate.entry.scope,
-            owner: confirmedLiveUpdate.entry.owner,
+      const existingLive = live.get(key);
+      let confirmedLiveUpdate:
+        | {
+            entry: LiveSession;
+            previousRuntime: ContextPack['runtime'];
+            nextRuntime: NonNullable<ContextPack['runtime']>;
+            view: ConversationSession;
+          }
+        | undefined;
+      if (
+        selectedProfile.kind === 'dsh' &&
+        existingLive &&
+        existingLive.view.profileId === profileId &&
+        existingLive.adapter.isCurrent?.() !== false &&
+        existingLive.principalId === context.principalId &&
+        !existingLive.unconfirmedRunId &&
+        !existingLive.promptUpdateUnconfirmed &&
+        existingLive.adapter.updateSessionModel
+      ) {
+        const candidateModel =
+          effectiveModel && options.modelSelection
+            ? await options.modelSelection(context, effectiveModel)
+            : effectiveModel;
+        const modelChanged =
+          existingLive.view.model?.id !== candidateModel?.id ||
+          existingLive.view.model?.provider !== candidateModel?.provider ||
+          existingLive.view.model?.reasoningEffort !== candidateModel?.reasoningEffort;
+        if (modelChanged && existingLive.view.model?.provider === candidateModel?.provider) {
+          const nextRuntime: NonNullable<ContextPack['runtime']> = {
+            ...(existingLive.runtimeConfig ?? {}),
+          };
+          if (candidateModel) nextRuntime.model = candidateModel;
+          else delete nextRuntime.model;
+          const nextPack: ContextPack = {
+            scope: existingLive.scope,
+            owner: existingLive.owner,
             contextId: randomUUID(),
             checkpointVersion: 0,
-            promptRef: { id: 'session.model-update-rollback', version: '1.0.0' },
+            promptRef: { id: 'session.model-update', version: '1.0.0' },
             instruction: '',
             sourceRefs: [],
             inputVersions: {},
             tokenBudget: 0,
-            ...(confirmedLiveUpdate.previousRuntime
-              ? { runtime: confirmedLiveUpdate.previousRuntime }
-              : {}),
-          })
-          .catch(() => {});
+            runtime: nextRuntime,
+          };
+          try {
+            await existingLive.adapter.updateSessionModel(existingLive.session, nextPack);
+          } catch (error) {
+            reportError(context, selectedProfile.kind, 'conversation.model_update', error);
+            throw new ApplicationError(
+              'unavailable',
+              error instanceof Error ? error.message : 'Runtime rejected model update',
+            );
+          }
+          const nextView = { ...existingLive.view };
+          if (candidateModel) nextView.model = candidateModel;
+          else delete nextView.model;
+          confirmedLiveUpdate = {
+            entry: existingLive,
+            previousRuntime: existingLive.runtimeConfig,
+            nextRuntime,
+            view: nextView,
+          };
+        }
       }
-      throw error;
-    }
-    if (previous.purpose === 'history') return (await snapshot(context, id))!;
-    reportRuntimeSelection(context, profileId);
-    if (
-      (selectedProfile.kind === 'pi' && !effectiveModel) ||
-      (selectedProfile.kind === 'codex' && model === null)
-    )
-      return (await snapshot(context, id))!;
-    await conversations.resume(context);
-    const selected = await conversations.get(context, id);
-    const current = live.get(identity(context, id));
-    const sameSelection =
-      current?.view.profileId === profileId &&
-      current.adapter.isCurrent?.() !== false &&
-      current.principalId === context.principalId &&
-      current.view.model?.id === selected.runtimeModel?.id &&
-      current.view.model?.provider === selected.runtimeModel?.provider &&
-      current.view.model?.reasoningEffort === selected.runtimeModel?.reasoningEffort &&
-      current.view.permission === (selected.runtimePermission ?? selectedProfile.defaultPermission);
-    // ACP session creation can require CLI credentials or spawn an external process.
-    // Open the session on the first turn, retiring any idle prewarm session from a previous profile.
-    if (sameSelection) return (await snapshot(context, id))!;
-    const state = await conversations.runtimeState(context, id);
-    if (selectedProfile.kind === 'dsh' || selectedProfile.kind === 'antigravity') {
-      const key = identity(context, id);
-      const latestProfileId = state.conversations[0]?.runtimeProfileId;
-      const stale = live.get(key);
-      if (
-        !state.turns.length &&
-        latestProfileId === profileId &&
-        stale &&
-        stale.view.profileId !== profileId &&
-        !stale.unconfirmedRunId &&
-        !openings.has(key)
-      ) {
-        live.delete(key);
-        await stale.adapter.closeSession(stale.session).catch(() => {});
-      }
-      return (await snapshot(context, id))!;
-    }
-    if (!state.turns.length) {
-      const conversation = state.conversations[0]!;
       try {
-        // Session initialization only needs runtime settings (model, permission, system prompt,
-        // tools). Passing history without a binding reclassifies all past non-user messages as
-        // pending queued inputs and can exceed prompt transform size limits.
-        const pack = await compiler.compile(context, {
-          conversation,
-          messages: [],
-          continuationOnly: true,
-          trigger: {
-            messageId: randomUUID(),
-            conversationId: id,
-            seq: 0,
-            text: '',
-            role: 'system',
-            createdAt: now(),
-          },
-        });
-        await open(context, id, profileId, pack);
+        await conversations.selectProfile(
+          context,
+          id,
+          profileId,
+          resolvedModel,
+          ['codex', 'pi', 'claude-code'].includes(selectedProfile.kind) ? permission : null,
+          sidechatDefault,
+        );
+        if (confirmedLiveUpdate) {
+          await options.storage.transaction(context, async (tx) => {
+            const stored = await tx.get<ConversationSession[]>(sessionsCollection, id);
+            if (!stored) return;
+            await tx.put(sessionsCollection, {
+              id,
+              expectedRevision: stored.revision,
+              value: stored.value.map((item) =>
+                item.sessionId === confirmedLiveUpdate.view.sessionId
+                  ? confirmedLiveUpdate.view
+                  : item,
+              ),
+            });
+          });
+          confirmedLiveUpdate.entry.view = confirmedLiveUpdate.view;
+          confirmedLiveUpdate.entry.runtimeConfig = confirmedLiveUpdate.nextRuntime;
+          confirmedLiveUpdate.entry.configuration = runtimeSessionConfigurationKey(
+            confirmedLiveUpdate.nextRuntime,
+          );
+          confirmedLiveUpdate.entry.configurationWithoutSystemPrompt =
+            runtimeSessionConfigurationKey(confirmedLiveUpdate.nextRuntime, true, false);
+        }
       } catch (error) {
-        reportError(context, selectedProfile.kind, 'conversation.initialize', error);
+        if (confirmedLiveUpdate) {
+          await confirmedLiveUpdate.entry.adapter
+            .updateSessionModel?.(confirmedLiveUpdate.entry.session, {
+              scope: confirmedLiveUpdate.entry.scope,
+              owner: confirmedLiveUpdate.entry.owner,
+              contextId: randomUUID(),
+              checkpointVersion: 0,
+              promptRef: { id: 'session.model-update-rollback', version: '1.0.0' },
+              instruction: '',
+              sourceRefs: [],
+              inputVersions: {},
+              tokenBudget: 0,
+              ...(confirmedLiveUpdate.previousRuntime
+                ? { runtime: confirmedLiveUpdate.previousRuntime }
+                : {}),
+            })
+            .catch(() => {});
+        }
         throw error;
       }
+      if (previous.purpose === 'history') return (await snapshot(context, id))!;
+      reportRuntimeSelection(context, profileId);
+      if (
+        (selectedProfile.kind === 'pi' && !effectiveModel) ||
+        (selectedProfile.kind === 'codex' && model === null)
+      )
+        return (await snapshot(context, id))!;
+      await conversations.resume(context);
+      const selected = await conversations.get(context, id);
+      const current = live.get(key);
+      const sameSelection =
+        current?.view.profileId === profileId &&
+        current.adapter.isCurrent?.() !== false &&
+        current.principalId === context.principalId &&
+        current.view.model?.id === selected.runtimeModel?.id &&
+        current.view.model?.provider === selected.runtimeModel?.provider &&
+        current.view.model?.reasoningEffort === selected.runtimeModel?.reasoningEffort &&
+        current.view.permission ===
+          (selected.runtimePermission ?? selectedProfile.defaultPermission);
+      // ACP session creation can require CLI credentials or spawn an external process.
+      // Open the session on the first turn, retiring any idle prewarm session from a previous profile.
+      if (sameSelection) return (await snapshot(context, id))!;
+      const state = await conversations.runtimeState(context, id);
+      if (selectedProfile.kind === 'dsh' || selectedProfile.kind === 'antigravity') {
+        if (
+          !state.turns.length &&
+          state.conversations[0]?.runtimeProfileId === profileId &&
+          activeSelections.get(key) === mySelectionSeq &&
+          existingLive &&
+          existingLive.view.profileId !== profileId &&
+          !existingLive.unconfirmedRunId &&
+          !openings.has(key) &&
+          live.get(key) === existingLive
+        ) {
+          live.delete(key);
+          await existingLive.adapter.closeSession(existingLive.session).catch(() => {});
+        }
+        return (await snapshot(context, id))!;
+      }
+      if (!state.turns.length) {
+        const conversation = state.conversations[0]!;
+        try {
+          // Session initialization only needs runtime settings (model, permission, system prompt,
+          // tools). Passing history without a binding reclassifies all past non-user messages as
+          // pending queued inputs and can exceed prompt transform size limits.
+          const pack = await compiler.compile(context, {
+            conversation,
+            messages: [],
+            continuationOnly: true,
+            trigger: {
+              messageId: randomUUID(),
+              conversationId: id,
+              seq: 0,
+              text: '',
+              role: 'system',
+              createdAt: now(),
+            },
+          });
+          await open(context, id, profileId, pack);
+        } catch (error) {
+          reportError(context, selectedProfile.kind, 'conversation.initialize', error);
+          throw error;
+        }
+      }
+      return (await snapshot(context, id))!;
+    } finally {
+      if (activeSelections.get(key) === mySelectionSeq) activeSelections.delete(key);
     }
-    return (await snapshot(context, id))!;
   }
   async function quotedInput(
     context: RequestContext,
@@ -2553,6 +2559,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     async close() {
       modelCatalogCache.clear();
       modelCatalogActive.clear();
+      activeSelections.clear();
       await conversations.close();
       await execution.close();
     },

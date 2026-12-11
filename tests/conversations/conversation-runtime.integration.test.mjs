@@ -941,3 +941,87 @@ test('selectRuntime defers antigravity session init, clears stale nativeSessionI
   assert.equal(runtimes.sessions.at(-1)?.context.runtime?.model?.id, 'gemini-4-neon-high');
   assert.ok(afterTurn?.nativeSessionId && afterTurn.nativeSessionId !== codexMain.nativeSessionId);
 });
+
+test('stale lazy switch cannot retire a newer concurrent runtime session', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const closedSessions = [];
+  const baseList = runtimes.list.bind(runtimes);
+  const baseAcquire = runtimes.acquire.bind(runtimes);
+  runtimes.list = (context) => [
+    ...baseList(context),
+    { profileId: 'antigravity', kind: 'antigravity', hostId: 'local', defaultPermission: 'ask' },
+    { profileId: 'pi', kind: 'pi', hostId: 'local', defaultPermission: 'ask' },
+  ];
+  runtimes.acquire = async (context, selectedProfile, opts) => {
+    const adapter = await baseAcquire(context, selectedProfile, opts);
+    return {
+      ...adapter,
+      async createSession(input) {
+        const created = await adapter.createSession(input);
+        return { ...created, kind: selectedProfile.kind };
+      },
+      async closeSession(session) {
+        closedSessions.push(session);
+        await adapter.closeSession(session);
+      },
+    };
+  };
+  runtimes.models = async (_context, profileId) =>
+    profileId === 'antigravity'
+      ? [{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }]
+      : [{ id: 'model-a', name: 'Model A' }];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+
+  const codexMain = await bundle.chat.main(owner, 'codex');
+  assert.equal(runtimes.sessions.length, 1);
+
+  // Pause the first lazy switch right after runtimeState returns its stale antigravity snapshot,
+  // while a newer switch to Pi commits and opens a brand-new Pi live session.
+  const origRuntimeState = bundle.conversations.runtimeState.bind(bundle.conversations);
+  const paused = Promise.withResolvers();
+  const resumeStale = Promise.withResolvers();
+  let intercepted = false;
+  bundle.conversations.runtimeState = async (...args) => {
+    const state = await origRuntimeState(...args);
+    if (!intercepted && state.conversations[0]?.runtimeProfileId === 'antigravity') {
+      intercepted = true;
+      paused.resolve();
+      await resumeStale.promise;
+    }
+    return state;
+  };
+
+  const staleAntigravitySwitch = bundle.chat.selectRuntime(owner, codexMain.conversationId, {
+    profileId: 'antigravity',
+    model: { id: 'gemini-4-neon-high' },
+  });
+  await paused.promise;
+
+  // Newer switch commits Pi and opens a Pi session (which closes the original Codex session once).
+  const piSnap = await bundle.chat.selectRuntime(owner, codexMain.conversationId, {
+    profileId: 'pi',
+    model: { id: 'model-a' },
+  });
+  assert.equal(piSnap.profileId, 'pi');
+  assert.equal(runtimes.sessions.length, 2);
+  assert.equal(closedSessions.length, 1);
+  assert.equal(closedSessions[0].kind, 'codex');
+
+  // Resume the stale antigravity switch: it must NOT retire or close the newly opened Pi session.
+  resumeStale.resolve();
+  await staleAntigravitySwitch;
+  assert.equal(closedSessions.length, 1);
+  assert.equal(
+    closedSessions.some((session) => session.kind === 'pi'),
+    false,
+  );
+});
