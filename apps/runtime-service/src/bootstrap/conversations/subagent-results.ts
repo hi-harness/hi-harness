@@ -19,7 +19,7 @@ type RecordValue = {
 };
 const collection = 'runtime-subagent-results';
 const contextKey = (context: RequestContext) =>
-  JSON.stringify([dataScopeKey(context.scope), context.principalId, context.delegationRef ?? null]);
+  JSON.stringify([dataScopeKey(context.scope), context.principalId]);
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
 /** 读写共用宿主身份分区，保持已有结果文件路径不变。 */
@@ -40,6 +40,17 @@ export function createSubagentResults(options: {
   const draining = new Map<string, Promise<void>>();
   let closed = false;
   const { storage, runtimes, conversations } = options;
+  async function markNotPending(origin: RequestContext, id: string, activityId: string) {
+    await storage.transaction(origin, async (tx) => {
+      const current = await tx.get<RecordValue>(collection, id);
+      if (current?.value.activity.activityId === activityId && current.value.pending)
+        await tx.put(collection, {
+          id,
+          expectedRevision: current.revision,
+          value: { ...current.value, pending: false },
+        });
+    });
+  }
   async function drain(context: RequestContext) {
     const key = contextKey(context);
     const generation = contexts.get(key);
@@ -66,26 +77,27 @@ export function createSubagentResults(options: {
             if (!parent) continue;
             const result =
               record.result ??
-              (await runtimes.readSubagentResult(
-                origin,
-                record.activity.profileId,
-                record.activity.childThreadId,
-              ));
-            if (!result || result.status === 'unknown') {
+              (await runtimes
+                .readSubagentResult(
+                  origin,
+                  record.activity.profileId,
+                  record.activity.childThreadId,
+                )
+                .catch(async (error: unknown) => {
+                  if (error instanceof ApplicationError && error.code === 'not_found') {
+                    await markNotPending(origin, row.id, record.activity.activityId);
+                    return null;
+                  }
+                  throw error;
+                }));
+            if (!result) continue;
+            if (result.status === 'unknown') {
               outstanding = true;
               continue;
             }
             if (result.nativeId === record.lastDeliveredRunId) {
               if (record.activity.kind === 'completed' || record.activity.kind === 'interrupted')
-                await storage.transaction(origin, async (tx) => {
-                  const current = await tx.get<RecordValue>(collection, row.id);
-                  if (current?.value.activity.activityId === record.activity.activityId)
-                    await tx.put(collection, {
-                      id: row.id,
-                      expectedRevision: current.revision,
-                      value: { ...current.value, pending: false },
-                    });
-                });
+                await markNotPending(origin, row.id, record.activity.activityId);
               if (record.activity.kind !== 'completed' && record.activity.kind !== 'interrupted')
                 outstanding = true;
               continue;

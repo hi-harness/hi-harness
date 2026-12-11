@@ -346,7 +346,7 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                     catch let error as CollectorError where error == .unauthenticated { throw error }
                     catch { if !enabled { throw error } }
                     try Task.checkCancellation()
-                    guard enabled else { status(config, "paused"); try await Task.sleep(nanoseconds: 2_000_000_000); continue }
+                    guard enabled else { status(config, "paused"); try await Task.sleep(nanoseconds: 10_000_000_000); continue }
                     let cursor = try queue.cursor()
                     let source = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Group Containers/group.com.apple.usernoted/db2/db").path
                     let page = try await readNotificationsAsync(path: source, afterTime: cursor.0, afterSequence: cursor.1, subscriptions: subscriptions.enabledSince)
@@ -355,10 +355,12 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                     try Task.checkCancellation()
                     if !items.isEmpty { try await upload(config, items); try queue.acknowledge(items) }
                     status(config, "running", captured: page.rows.count, uploaded: items.count)
+                    try await Task.sleep(nanoseconds: page.rows.isEmpty && items.isEmpty ? 5_000_000_000 : 2_000_000_000)
+                    continue
                 } catch is CancellationError { throw CancellationError() }
                 catch let error as CollectorError where error == .unauthenticated { throw error }
                 catch { status(config, (error as? CollectorError)?.rawValue ?? "unavailable") }
-                try await Task.sleep(nanoseconds: 2_000_000_000)
+                try await Task.sleep(nanoseconds: 5_000_000_000)
             }
         } catch is CancellationError {
             // The owning desktop is closing or restarting its Runtime.
@@ -399,7 +401,17 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         let receipts = try JSONDecoder().decode([Receipt].self, from: data)
         guard receipts.count == items.count, receipts.allSatisfy({ ["persisted", "duplicate"].contains($0.status) && !$0.eventId.isEmpty }) else { throw CollectorError.uploadFailed }
     }
+    private static let statusLock = NSLock()
+    private static var lastStatus: [String: (state: String, captured: Int, uploaded: Int)] = [:]
     static func status(_ config: CollectorConfig, _ state: String, captured: Int = 0, uploaded: Int = 0) {
+        statusLock.lock()
+        let unchanged = lastStatus[config.statusPath].map { $0.state == state && $0.captured == captured && $0.uploaded == uploaded } ?? false
+        if unchanged {
+            statusLock.unlock()
+            return
+        }
+        lastStatus[config.statusPath] = (state, captured, uploaded)
+        statusLock.unlock()
         let value: [String: Any] = ["state": state, "captured": captured, "uploaded": uploaded, "timestamp": ISO8601DateFormatter().string(from: Date())]
         if let data = try? JSONSerialization.data(withJSONObject: value) { try? data.write(to: URL(fileURLWithPath: config.statusPath), options: .atomic) }
     }

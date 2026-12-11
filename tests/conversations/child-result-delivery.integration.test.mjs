@@ -131,3 +131,23 @@ test('a child receipt without a current parent stays untouched when recovery res
   assert.equal(f.bridge.isIdle(), true);
   assert.deepEqual(await receipts(), before);
 });
+
+test('marks missing child result (not_found) as not pending and stops retrying', async (t) => {
+  const { ApplicationError } = await import('@hh/contracts');
+  const f = await fixture(t);
+  t.mock.method(f.options.runtimes, 'readSubagentResult', async () => {
+    throw new ApplicationError('not_found', 'Missing local child thread');
+  });
+  const errors = t.mock.method(f.options, 'onError');
+  await f.bridge.observe(
+    { ...context, delegationRef: 'req-1' },
+    { ...f.activity, kind: 'completed', activityId: 'done' },
+  );
+  assert.equal(errors.mock.callCount(), 0);
+  assert.equal(f.bridge.isIdle(), true);
+  const rows = await f.storage.transaction(context, (tx) =>
+    tx.list('runtime-subagent-results', { limit: 100 }),
+  );
+  assert.equal(rows.items.length, 1);
+  assert.equal(rows.items[0].value.pending, false);
+});
