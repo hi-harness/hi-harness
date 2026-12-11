@@ -87,6 +87,15 @@ export function Sidechats({
   const [creating, setCreating] = useState(false);
   const creatingRef = useRef(0);
   const createWrite = useRef(0);
+  // The write belongs to the sidebar, not to the dismissible editor.
+  const pendingDraft = useRef<
+    | {
+        id: string;
+        profileId: string;
+        sources: SidechatWorkspace['sources'];
+      }
+    | undefined
+  >(undefined);
   const createVersion = useRef(0);
   const [edit, setEdit] = useState<Edit>();
   const [collapsed, setCollapsed] = useState(new Set<string>());
@@ -200,29 +209,35 @@ export function Sidechats({
     onOpen(chat);
   }
 
-  async function createChat(anchor: HTMLButtonElement, id: string = crypto.randomUUID()) {
+  async function createChat(anchor: HTMLButtonElement, id?: string) {
     if (creatingRef.current) return;
     const request = ++createVersion.current;
     const currentRequest = () => mounted.current && request === createVersion.current;
     creatingRef.current = request;
     setCreating(true);
-    const edit: Extract<Edit, { kind: 'create' }> = { kind: 'create', id, anchor };
+    const edit: Extract<Edit, { kind: 'create' }> = {
+      kind: 'create',
+      id: pendingDraft.current?.id ?? id ?? crypto.randomUUID(),
+      anchor,
+    };
     setEdit((current) => (current?.kind === 'create' ? edit : current));
 
     try {
-      let sources: SidechatWorkspace['sources'];
-      try {
-        const current = await (workspaceRequest.current ??
-          (workspace && error?.kind !== 'load' ? Promise.resolve(workspace) : refresh()));
-        if (!currentRequest()) return;
-        if (!current) {
-          setEdit(edit);
+      let sources = pendingDraft.current?.sources;
+      if (!sources) {
+        try {
+          const current = await (workspaceRequest.current ??
+            (workspace && error?.kind !== 'load' ? Promise.resolve(workspace) : refresh()));
+          if (!currentRequest()) return;
+          if (!current) {
+            setEdit(edit);
+            return;
+          }
+          sources = await readySidechatSources(client, current.sources);
+        } catch {
+          if (currentRequest()) setEdit(edit);
           return;
         }
-        sources = await readySidechatSources(client, current.sources);
-      } catch {
-        if (currentRequest()) setEdit(edit);
-        return;
       }
 
       if (!currentRequest()) return;
@@ -234,13 +249,23 @@ export function Sidechats({
 
       try {
         createWrite.current = request;
-        const chat = await createSidechatDraft(client, sources[0]!.profileId, id);
+        // Reuse both keys until confirmed: the service deduplicates clientConversationId.
+        // A sidebar refresh cannot resolve this key to its server-generated conversation ID.
+        const draft = (pendingDraft.current ??= {
+          id: edit.id,
+          profileId: sources[0]!.profileId,
+          sources,
+        });
+        const chat = await createSidechatDraft(client, draft.profileId, draft.id);
+        pendingDraft.current = undefined;
         if (currentRequest()) {
           setEdit(undefined);
           created(chat);
+        } else if (mounted.current) {
+          void refresh(true);
         }
       } catch {
-        // An unknown write must be read back before the user can create another draft.
+        // Keep the pending identity even if closing the editor invalidated this request.
         if (currentRequest()) setEdit({ ...edit, sources, unconfirmed: true });
       }
     } finally {
@@ -767,7 +792,7 @@ function SidechatEditor({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const saveError =
-    edit.kind === 'create' && edit.unconfirmed ? t('desktop.sidechats.saveUnconfirmed') : error;
+    edit.kind === 'create' && edit.unconfirmed ? t('desktop.sidechats.createUnconfirmed') : error;
   const mounted = useRef(true);
   const submitting = useRef(false);
 
@@ -933,7 +958,7 @@ function SidechatEditor({
               <div className="connection-hint">
                 <p role="status">{t('settings.harnessSettings.installACompatibleCliThen')}</p>
                 <button type="button" className="pill" onClick={onConfigureRuntime}>
-                  {t('settings.harnessSettings.configure')}
+                  {t('desktop.sidechats.configureRuntime')}
                 </button>
               </div>
             )}
@@ -980,6 +1005,11 @@ function SidechatEditor({
         <p className="connection-hint">{t('desktop.sidechats.removeFolderHint')}</p>
       )}
       {saveError && <FeedbackToast tone="danger">{saveError}</FeedbackToast>}
+      {edit.kind === 'create' && edit.unconfirmed && runtimeStatus !== 'loading' && (
+        <button type="button" className="pill" onClick={onRetry}>
+          {t('first.retry')}
+        </button>
+      )}
     </SettingsFormDialog>
   );
 }

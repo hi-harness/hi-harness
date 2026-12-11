@@ -325,3 +325,88 @@ test('closing after a draft write starts keeps creation locked until the respons
   assert.deepEqual(ui.opened, []);
   assert.equal(ui.editor(), undefined);
 });
+
+for (const closeBeforeFailure of [true, false]) {
+  for (const committed of [true, false]) {
+    test(
+      'unknown draft survives closing ' +
+        (closeBeforeFailure ? 'before' : 'after') +
+        ' failure, with the write ' +
+        (committed ? 'committed' : 'not committed'),
+      async (t) => {
+        const write = deferred(),
+          recovery = deferred();
+        const writes = [],
+          drafts = new Map();
+        let attempts = 0;
+        const ui = sidebar(t, {
+          // A successful list read need not contain the pending draft.
+          sidechats: async () => workspace(),
+          profiles: async () => {
+            if (++attempts === 1) throw Error('offline');
+            return [{ profileId: attempts === 2 ? 'codex' : 'changed', availability: 'ready' }];
+          },
+          createHistoryDraft: (profileId, id) => {
+            writes.push({ profileId, id });
+            const draft = drafts.get(id) ?? {
+              conversationId: 'server-' + id,
+              profileId,
+              model: { id: 'default' },
+            };
+            if (writes.length === 1) {
+              if (committed) drafts.set(id, draft);
+              return write.promise;
+            }
+            if (writes.length === 2) return Promise.reject(Error('still offline'));
+            drafts.set(id, draft);
+            return recovery.promise.then(() => draft);
+          },
+        });
+        ui.render();
+        await tick();
+        ui.render();
+        ui.menu().onCreateChat({});
+        await tick();
+        ui.render();
+        const originalId = ui.editor().edit.id;
+        ui.editor().onRetry();
+        await tick();
+        ui.render();
+        assert.deepEqual(writes, [{ profileId: 'codex', id: originalId }]);
+        if (closeBeforeFailure) ui.editor().onClose();
+        write.reject(Error('response lost'));
+        await tick();
+        ui.render();
+        if (!closeBeforeFailure) {
+          assert.equal(ui.editor().edit.unconfirmed, true);
+          ui.editor().onClose();
+        }
+        await tick();
+        ui.render();
+        assert.equal(ui.editor(), undefined);
+        assert.deepEqual(ui.opened, []);
+        ui.menu().onCreateChat({});
+        await tick();
+        ui.render();
+        assert.equal(ui.editor().edit.id, originalId);
+        assert.equal(ui.editor().edit.unconfirmed, true);
+        assert.deepEqual(writes, Array(2).fill({ profileId: 'codex', id: originalId }));
+        ui.editor().onRetry();
+        ui.editor().onRetry();
+        await tick();
+        ui.render();
+        assert.equal(ui.menu().disabled, true);
+        assert.deepEqual(writes, Array(3).fill({ profileId: 'codex', id: originalId }));
+        recovery.resolve();
+        await tick();
+        ui.render();
+        assert.equal(ui.editor(), undefined);
+        assert.equal(ui.menu().disabled, false);
+        assert.equal(drafts.size, 1);
+        assert.equal(ui.opened.length, 1);
+        assert.equal(ui.opened[0].conversationId, 'server-' + originalId);
+        assert.equal(attempts, 2, 'recovery must retain the original profile');
+      },
+    );
+  }
+}

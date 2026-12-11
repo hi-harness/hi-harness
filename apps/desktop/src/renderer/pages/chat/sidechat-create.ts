@@ -14,7 +14,7 @@ export async function readySidechatSources(
   sources: SidechatWorkspace['sources'],
 ) {
   const kinds = [...new Set(sources.map((source) => source.kind))];
-  const profiles = await Promise.all(
+  const results = await Promise.allSettled(
     kinds.map(async (kind) => {
       if (kind === 'pi') {
         // A cached connection can outlive the Pi CLI. Older hosts may omit this API.
@@ -27,13 +27,22 @@ export async function readySidechatSources(
       return client.profiles(kind);
     }),
   );
+
+  // Keep every runtime whose lookup succeeded, even when a sibling lookup failed.
+  const profiles = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
   const readyIds = new Set(
     profiles
-      .flat()
       .filter((profile) => profile.availability === 'ready')
       .map((profile) => profile.profileId),
   );
-  return sources.filter((source) => readyIds.has(source.profileId));
+  const ready = sources.filter((source) => readyIds.has(source.profileId));
+
+  // With no ready runtime, a failed lookup means the result is unknown, so surface it for
+  // Retry. Only when every check succeeded do we know nothing is ready, so show Configure.
+  const failed = results.find((result) => result.status === 'rejected');
+  if (ready.length === 0 && failed) throw failed.reason;
+
+  return ready;
 }
 
 /** Only the writes a new sidechat draft needs. */

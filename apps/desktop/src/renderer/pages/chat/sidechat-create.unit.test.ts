@@ -123,6 +123,30 @@ test('a failed lookup rejects so the editor can retry', async () => {
   assert.equal(sidechatCreateSources([], 'loading').canCreateChat, false);
 });
 
+test('a Pi installation timeout keeps a ready Codex available', async () => {
+  const codex = source('codex', 'codex');
+  const pi = source('pi', 'pi');
+  const client: ReadinessClient = {
+    ...fake({ codex: [profiles('codex', 'ready')], pi: [profiles('pi', 'ready')] }),
+    harnessInstallation: async () => {
+      throw new Error('Pi installation timeout');
+    },
+  };
+  assert.deepEqual(await readySidechatSources(client, [codex, pi]), [codex]);
+
+  // A successful lookup with only unavailable profiles still leaves the outcome unknown.
+  await assert.rejects(
+    readySidechatSources(
+      {
+        ...fake({ codex: [profiles('codex', 'missing')] }),
+        harnessInstallation: client.harnessInstallation,
+      },
+      [codex, pi],
+    ),
+    /Pi installation timeout/,
+  );
+});
+
 type Draft = { conversationId: string; profileId: string; model?: { id: string } };
 
 function draftClient(draft: Draft, selection?: Draft | Error) {
