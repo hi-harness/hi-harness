@@ -379,7 +379,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     string,
     { models: readonly import('@hh/contracts').RuntimeModel[]; expiresAt: number }
   >();
-  const modelCatalogEpoch = new Map<string, number>();
+  let modelCatalogSeq = 0;
+  const modelCatalogActive = new Map<string, number>();
   const modelCatalogKey = (context: RequestContext, profileId: string) =>
     JSON.stringify([dataScopeKey(context.scope), context.principalId, profileId]);
   const isAvailableModel = (
@@ -400,7 +401,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     profileId: string,
     candidate: import('@hh/contracts').RuntimeModelSelection,
   ) {
-    if (modelCatalogCacheTtlMs > 0) {
+    // Saved custom configurations can be deleted or edited locally and are dereferenced
+    // synchronously by snapshot(); always validate them against the authoritative catalog.
+    if (modelCatalogCacheTtlMs > 0 && candidate.configurationId === undefined) {
       const key = modelCatalogKey(context, profileId);
       const cached = modelCatalogCache.get(key);
       if (cached) {
@@ -1451,8 +1454,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ? (conversation.runtimePermission ??
         (codexSidechat ? undefined : configuredProfile?.defaultPermission))
       : undefined;
+    const matchingSession = session?.profileId === profileId ? session : undefined;
     const nativeSessionId =
-      conversation.historySession?.nativeSessionId ?? session?.nativeSessionId ?? '';
+      conversation.historySession?.nativeSessionId ?? matchingSession?.nativeSessionId ?? '';
     const fileRoots = conversation.historySession?.cwd
       ? [conversation.historySession.cwd]
       : undefined;
@@ -2038,10 +2042,23 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       current.view.model?.reasoningEffort === selected.runtimeModel?.reasoningEffort &&
       current.view.permission === (selected.runtimePermission ?? selectedProfile.defaultPermission);
     // ACP session creation can require CLI credentials or spawn an external process.
-    // Open the session on the first turn.
-    if (sameSelection || selectedProfile.kind === 'dsh' || selectedProfile.kind === 'antigravity')
-      return (await snapshot(context, id))!;
+    // Open the session on the first turn, retiring any idle prewarm session from a previous profile.
+    if (sameSelection) return (await snapshot(context, id))!;
     const state = await conversations.runtimeState(context, id);
+    if (selectedProfile.kind === 'dsh' || selectedProfile.kind === 'antigravity') {
+      const key = identity(context, id);
+      if (
+        !state.turns.length &&
+        current &&
+        current.view.profileId !== profileId &&
+        !current.unconfirmedRunId &&
+        !openings.has(key)
+      ) {
+        live.delete(key);
+        await current.adapter.closeSession(current.session).catch(() => {});
+      }
+      return (await snapshot(context, id))!;
+    }
     if (!state.turns.length) {
       const conversation = state.conversations[0]!;
       try {
@@ -2269,15 +2286,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       profile(context, profileId);
       if (!options.runtimes.models)
         throw new ApplicationError('invalid_request', 'Model discovery is unavailable');
+      if (modelCatalogCacheTtlMs <= 0) return options.runtimes.models(context, profileId);
       const key = modelCatalogKey(context, profileId);
-      const epoch = (modelCatalogEpoch.get(key) ?? 0) + 1;
-      modelCatalogEpoch.set(key, epoch);
+      const seq = ++modelCatalogSeq;
+      modelCatalogActive.set(key, seq);
       try {
         const models = await options.runtimes.models(context, profileId);
-        if (modelCatalogCacheTtlMs > 0 && modelCatalogEpoch.get(key) === epoch) {
+        if (modelCatalogActive.get(key) === seq) {
           const nowMs = Date.now();
           modelCatalogCache.delete(key);
-          modelCatalogCache.set(key, { models, expiresAt: nowMs + modelCatalogCacheTtlMs });
+          modelCatalogCache.set(key, {
+            models: structuredClone(models),
+            expiresAt: nowMs + modelCatalogCacheTtlMs,
+          });
           if (modelCatalogCache.size > 64) {
             for (const [entryKey, entry] of modelCatalogCache) {
               if (entry.expiresAt <= nowMs) modelCatalogCache.delete(entryKey);
@@ -2290,8 +2311,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         }
         return models;
       } catch (error) {
-        if (modelCatalogEpoch.get(key) === epoch) modelCatalogCache.delete(key);
+        if (modelCatalogActive.get(key) === seq) modelCatalogCache.delete(key);
         throw error;
+      } finally {
+        if (modelCatalogActive.get(key) === seq) modelCatalogActive.delete(key);
       }
     },
     selectRuntime: (context, id, input) =>
@@ -2523,7 +2546,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     },
     async close() {
       modelCatalogCache.clear();
-      modelCatalogEpoch.clear();
+      modelCatalogActive.clear();
       await conversations.close();
       await execution.close();
     },

@@ -1131,7 +1131,6 @@ export function ChatView({
     if (runtimeSwitch) setPendingRuntime(runtimeSwitch.target);
     setSwitchingPermission(permission !== undefined);
     reportError('');
-    let needsRefresh = false;
     try {
       if (runtimeSwitch) {
         const ready = await withinSwitchLimit(runtimeSwitch.checkReady());
@@ -1176,7 +1175,6 @@ export function ChatView({
         setProfiles([{ ...runtimeSwitch.target, availability: 'ready' }]);
       return next;
     } catch (error) {
-      needsRefresh = true;
       if (version === viewVersion.current) {
         reportError(
           error instanceof SwitchTimeout
@@ -1190,8 +1188,8 @@ export function ChatView({
         setSwitching(false);
         setPendingRuntime(null);
         setSwitchingPermission(false);
-        // Re-read the committed state only when the switch outcome is uncertain.
-        if (needsRefresh) subscription.current?.refresh();
+        // Re-read the committed state: a timed-out switch may still have applied.
+        subscription.current?.refresh();
       }
     }
   }

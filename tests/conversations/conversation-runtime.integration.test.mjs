@@ -724,25 +724,45 @@ test('selectRuntime session initialization does not compile historical non-user 
   assert.equal(runtimes.sessions.at(-1)?.context.runtime?.model?.id, 'model-b');
 });
 
-test('selectRuntime reuses fresh model catalog cache, refreshes on miss/expiry, and evicts on error', async (t) => {
+test('selectRuntime reuses fresh model catalog cache with isolation, concurrency guard, and custom config bypass', async (t) => {
+  let nowMs = 1_000_000;
+  t.mock.method(Date, 'now', () => nowMs);
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();
+  const other = {
+    ...owner,
+    scope: { ...owner.scope, accountId: 'bob' },
+    principalId: 'bob',
+  };
   let modelCalls = 0;
-  let catalog = [
-    { id: 'model-a', name: 'Model A', reasoningEfforts: ['low', 'high'] },
-    { id: 'model-b', name: 'Model B' },
-  ];
+  let catalogByPrincipal = {
+    alice: [
+      { id: 'model-a', name: 'Model A', reasoningEfforts: ['low', 'high'] },
+      { id: 'model-b', name: 'Model B' },
+      { id: 'custom-1', name: 'Custom 1', configurationId: 'cfg-1', provider: 'managed-1' },
+    ],
+    bob: [{ id: 'model-bob', name: 'Model Bob' }],
+  };
   let failModels = false;
-  runtimes.models = async () => {
+  let gateFirstCall;
+  let firstCallStarted;
+  runtimes.models = async (context) => {
     modelCalls++;
+    if (gateFirstCall) {
+      const wait = gateFirstCall;
+      gateFirstCall = undefined;
+      firstCallStarted?.();
+      await wait.promise;
+      return [{ id: 'stale-model', name: 'Stale Model' }];
+    }
     if (failModels) throw new ChannelError('unavailable');
-    return catalog;
+    return catalogByPrincipal[context.principalId] ?? [];
   };
   const bundle = createRuntimeConversationService({
     storage,
     runtimes,
     runtimeProfileId: 'codex',
-    modelCatalogCacheTtlMs: 40,
+    modelCatalogCacheTtlMs: 30_000,
   });
   t.after(async () => {
     await bundle.close();
@@ -750,7 +770,9 @@ test('selectRuntime reuses fresh model catalog cache, refreshes on miss/expiry, 
   });
 
   const main = await bundle.chat.main(owner, 'codex');
-  await bundle.chat.models(owner, 'codex');
+  const fetched = await bundle.chat.models(owner, 'codex');
+  // Mutating the returned array must not corrupt the cached snapshot.
+  fetched.push({ id: 'injected', name: 'Injected' });
   assert.equal(modelCalls, 1);
 
   // Within TTL: selecting a cached available model skips re-querying runtimes.models().
@@ -762,34 +784,77 @@ test('selectRuntime reuses fresh model catalog cache, refreshes on miss/expiry, 
   assert.equal(first.model?.reasoningEffort, 'high');
   assert.equal(modelCalls, 1);
 
-  // Cache miss on a newly added model falls back to a fresh lookup and refreshes cache.
-  catalog = [...catalog, { id: 'model-c', name: 'Model C' }];
-  const second = await bundle.chat.selectRuntime(owner, main.conversationId, {
-    profileId: 'codex',
-    model: { id: 'model-c' },
-  });
-  assert.equal(second.model?.id, 'model-c');
-  assert.equal(modelCalls, 2);
-
-  // Explicit chat.models() failure evicts any stale positive cache entry.
-  failModels = true;
-  await assert.rejects(() => bundle.chat.models(owner, 'codex'), { code: 'unavailable' });
-  assert.equal(modelCalls, 3);
-  failModels = false;
-  catalog = [{ id: 'model-b', name: 'Model B' }];
+  // Scope/principal isolation: bob cannot reuse alice's cached catalog.
+  const bobMain = await bundle.chat.main(other, 'codex');
   await assert.rejects(
     () =>
-      bundle.chat.selectRuntime(owner, main.conversationId, {
+      bundle.chat.selectRuntime(other, bobMain.conversationId, {
         profileId: 'codex',
         model: { id: 'model-a' },
       }),
     { code: 'invalid_request' },
   );
+  assert.equal(modelCalls, 2);
+
+  // Saved custom configurations (configurationId) bypass cache so deletions fail immediately.
+  catalogByPrincipal.alice = catalogByPrincipal.alice.filter((m) => m.configurationId !== 'cfg-1');
+  await assert.rejects(
+    () =>
+      bundle.chat.selectRuntime(owner, main.conversationId, {
+        profileId: 'codex',
+        model: { id: 'custom-1', configurationId: 'cfg-1', provider: 'managed-1' },
+      }),
+    { code: 'invalid_request' },
+  );
+  assert.equal(modelCalls, 3);
+
+  // Cache miss on a newly added model falls back to a fresh lookup and refreshes cache.
+  catalogByPrincipal.alice = [...catalogByPrincipal.alice, { id: 'model-c', name: 'Model C' }];
+  const second = await bundle.chat.selectRuntime(owner, main.conversationId, {
+    profileId: 'codex',
+    model: { id: 'model-c' },
+  });
+  assert.equal(second.model?.id, 'model-c');
   assert.equal(modelCalls, 4);
 
+  // Concurrent out-of-order models() calls: an older slow lookup cannot overwrite a newer result.
+  const firstGate = Promise.withResolvers();
+  gateFirstCall = firstGate;
+  const started = Promise.withResolvers();
+  firstCallStarted = () => started.resolve();
+  const slowLookup = bundle.chat.models(owner, 'codex');
+  await started.promise;
+  catalogByPrincipal.alice = [{ id: 'fresh-model', name: 'Fresh Model' }];
+  await bundle.chat.models(owner, 'codex');
+  firstGate.resolve();
+  await slowLookup;
+  assert.equal(modelCalls, 6);
+  const afterRace = await bundle.chat.selectRuntime(owner, main.conversationId, {
+    profileId: 'codex',
+    model: { id: 'fresh-model' },
+  });
+  assert.equal(afterRace.model?.id, 'fresh-model');
+  assert.equal(modelCalls, 6);
+
+  // Explicit chat.models() failure evicts any stale positive cache entry.
+  failModels = true;
+  await assert.rejects(() => bundle.chat.models(owner, 'codex'), { code: 'unavailable' });
+  assert.equal(modelCalls, 7);
+  failModels = false;
+  catalogByPrincipal.alice = [{ id: 'model-b', name: 'Model B' }];
+  await assert.rejects(
+    () =>
+      bundle.chat.selectRuntime(owner, main.conversationId, {
+        profileId: 'codex',
+        model: { id: 'fresh-model' },
+      }),
+    { code: 'invalid_request' },
+  );
+  assert.equal(modelCalls, 8);
+
   // After TTL expires, selectRuntime re-validates against fresh catalog.
-  await new Promise((resolve) => setTimeout(resolve, 60));
-  catalog = [{ id: 'model-d', name: 'Model D' }];
+  nowMs += 31_000;
+  catalogByPrincipal.alice = [{ id: 'model-d', name: 'Model D' }];
   await assert.rejects(
     () =>
       bundle.chat.selectRuntime(owner, main.conversationId, {
@@ -798,17 +863,33 @@ test('selectRuntime reuses fresh model catalog cache, refreshes on miss/expiry, 
       }),
     { code: 'invalid_request' },
   );
-  assert.equal(modelCalls, 5);
+  assert.equal(modelCalls, 9);
 });
 
-test('selectRuntime defers empty-conversation session initialization for antigravity until the first turn', async (t) => {
+test('selectRuntime defers antigravity session init, clears stale nativeSessionId, and opens on first turn', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();
+  const closedSessions = [];
   const baseList = runtimes.list.bind(runtimes);
+  const baseAcquire = runtimes.acquire.bind(runtimes);
   runtimes.list = (context) => [
     ...baseList(context),
     { profileId: 'antigravity', kind: 'antigravity', hostId: 'local', defaultPermission: 'ask' },
   ];
+  runtimes.acquire = async (context, selectedProfile, opts) => {
+    const adapter = await baseAcquire(context, selectedProfile, opts);
+    return {
+      ...adapter,
+      async createSession(input) {
+        const created = await adapter.createSession(input);
+        return { ...created, kind: selectedProfile.kind };
+      },
+      async closeSession(session) {
+        closedSessions.push(session);
+        await adapter.closeSession(session);
+      },
+    };
+  };
   runtimes.models = async (_context, profileId) =>
     profileId === 'antigravity'
       ? [{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }]
@@ -816,21 +897,47 @@ test('selectRuntime defers empty-conversation session initialization for antigra
   const bundle = createRuntimeConversationService({
     storage,
     runtimes,
-    runtimeProfileId: 'antigravity',
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
   });
   t.after(async () => {
     await bundle.close();
     await storage.close();
   });
 
-  const main = await bundle.chat.main(owner, 'antigravity');
-  assert.equal(runtimes.sessions.length, 0);
+  // Start on Codex so an empty conversation has an initialized Codex session first.
+  const codexMain = await bundle.chat.main(owner, 'codex');
+  assert.equal(runtimes.sessions.length, 1);
+  assert.ok(codexMain.nativeSessionId);
 
-  const updated = await bundle.chat.selectRuntime(owner, main.conversationId, {
+  // Switch to Antigravity: no Antigravity session yet, stale Codex nativeSessionId cleared, old session closed.
+  const updated = await bundle.chat.selectRuntime(owner, codexMain.conversationId, {
     profileId: 'antigravity',
     model: { id: 'gemini-4-neon-high' },
   });
   assert.equal(updated.profileId, 'antigravity');
+  assert.equal(updated.kind, 'antigravity');
   assert.equal(updated.model?.id, 'gemini-4-neon-high');
-  assert.equal(runtimes.sessions.length, 0);
+  assert.equal(updated.nativeSessionId, '');
+  assert.equal(runtimes.sessions.length, 1);
+  assert.equal(closedSessions.length, 1);
+
+  // Sending the first turn lazily opens the Antigravity session with the selected model and completes.
+  await bundle.chat.append(owner, {
+    conversationId: codexMain.conversationId,
+    clientMessageId: 'msg-antigravity-1',
+    text: 'hello antigravity',
+  });
+  await eventually(async () => {
+    const snap = await bundle.chat.get(owner, codexMain.conversationId);
+    return (
+      snap?.status === 'succeeded' &&
+      snap.runs?.length === 1 &&
+      snap.runs[0]?.status === 'succeeded'
+    );
+  });
+  const afterTurn = await bundle.chat.get(owner, codexMain.conversationId);
+  assert.equal(runtimes.sessions.length, 2);
+  assert.equal(runtimes.sessions.at(-1)?.context.runtime?.model?.id, 'gemini-4-neon-high');
+  assert.ok(afterTurn?.nativeSessionId && afterTurn.nativeSessionId !== codexMain.nativeSessionId);
 });
