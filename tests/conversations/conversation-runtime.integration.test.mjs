@@ -723,3 +723,114 @@ test('selectRuntime session initialization does not compile historical non-user 
   assert.equal(compileInputs[0].continuationOnly, true);
   assert.equal(runtimes.sessions.at(-1)?.context.runtime?.model?.id, 'model-b');
 });
+
+test('selectRuntime reuses fresh model catalog cache, refreshes on miss/expiry, and evicts on error', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  let modelCalls = 0;
+  let catalog = [
+    { id: 'model-a', name: 'Model A', reasoningEfforts: ['low', 'high'] },
+    { id: 'model-b', name: 'Model B' },
+  ];
+  let failModels = false;
+  runtimes.models = async () => {
+    modelCalls++;
+    if (failModels) throw new ChannelError('unavailable');
+    return catalog;
+  };
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    modelCatalogCacheTtlMs: 40,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+
+  const main = await bundle.chat.main(owner, 'codex');
+  await bundle.chat.models(owner, 'codex');
+  assert.equal(modelCalls, 1);
+
+  // Within TTL: selecting a cached available model skips re-querying runtimes.models().
+  const first = await bundle.chat.selectRuntime(owner, main.conversationId, {
+    profileId: 'codex',
+    model: { id: 'model-a', reasoningEffort: 'high' },
+  });
+  assert.equal(first.model?.id, 'model-a');
+  assert.equal(first.model?.reasoningEffort, 'high');
+  assert.equal(modelCalls, 1);
+
+  // Cache miss on a newly added model falls back to a fresh lookup and refreshes cache.
+  catalog = [...catalog, { id: 'model-c', name: 'Model C' }];
+  const second = await bundle.chat.selectRuntime(owner, main.conversationId, {
+    profileId: 'codex',
+    model: { id: 'model-c' },
+  });
+  assert.equal(second.model?.id, 'model-c');
+  assert.equal(modelCalls, 2);
+
+  // Explicit chat.models() failure evicts any stale positive cache entry.
+  failModels = true;
+  await assert.rejects(() => bundle.chat.models(owner, 'codex'), { code: 'unavailable' });
+  assert.equal(modelCalls, 3);
+  failModels = false;
+  catalog = [{ id: 'model-b', name: 'Model B' }];
+  await assert.rejects(
+    () =>
+      bundle.chat.selectRuntime(owner, main.conversationId, {
+        profileId: 'codex',
+        model: { id: 'model-a' },
+      }),
+    { code: 'invalid_request' },
+  );
+  assert.equal(modelCalls, 4);
+
+  // After TTL expires, selectRuntime re-validates against fresh catalog.
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  catalog = [{ id: 'model-d', name: 'Model D' }];
+  await assert.rejects(
+    () =>
+      bundle.chat.selectRuntime(owner, main.conversationId, {
+        profileId: 'codex',
+        model: { id: 'model-b' },
+      }),
+    { code: 'invalid_request' },
+  );
+  assert.equal(modelCalls, 5);
+});
+
+test('selectRuntime defers empty-conversation session initialization for antigravity until the first turn', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const baseList = runtimes.list.bind(runtimes);
+  runtimes.list = (context) => [
+    ...baseList(context),
+    { profileId: 'antigravity', kind: 'antigravity', hostId: 'local', defaultPermission: 'ask' },
+  ];
+  runtimes.models = async (_context, profileId) =>
+    profileId === 'antigravity'
+      ? [{ id: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' }]
+      : [{ id: 'model-a', name: 'Model A' }];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'antigravity',
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+
+  const main = await bundle.chat.main(owner, 'antigravity');
+  assert.equal(runtimes.sessions.length, 0);
+
+  const updated = await bundle.chat.selectRuntime(owner, main.conversationId, {
+    profileId: 'antigravity',
+    model: { id: 'gemini-4-neon-high' },
+  });
+  assert.equal(updated.profileId, 'antigravity');
+  assert.equal(updated.model?.id, 'gemini-4-neon-high');
+  assert.equal(runtimes.sessions.length, 0);
+});

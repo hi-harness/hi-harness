@@ -374,6 +374,45 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   };
   const live = new Map<string, LiveSession>();
   const openings = new Map<string, Promise<ConversationSession>>();
+  const modelCatalogCacheTtlMs = Math.max(0, options.modelCatalogCacheTtlMs ?? 30_000);
+  const modelCatalogCache = new Map<
+    string,
+    { models: readonly import('@hh/contracts').RuntimeModel[]; expiresAt: number }
+  >();
+  const modelCatalogEpoch = new Map<string, number>();
+  const modelCatalogKey = (context: RequestContext, profileId: string) =>
+    JSON.stringify([dataScopeKey(context.scope), context.principalId, profileId]);
+  const isAvailableModel = (
+    catalog: readonly import('@hh/contracts').RuntimeModel[],
+    candidate: import('@hh/contracts').RuntimeModelSelection,
+  ) =>
+    catalog.some(
+      (m) =>
+        m.id === candidate.id &&
+        m.provider === candidate.provider &&
+        m.configurationId === candidate.configurationId &&
+        m.accountProviderId === candidate.accountProviderId &&
+        (!candidate.reasoningEffort || m.reasoningEfforts?.includes(candidate.reasoningEffort)) &&
+        m.available !== false,
+    );
+  async function hasAvailableModel(
+    context: RequestContext,
+    profileId: string,
+    candidate: import('@hh/contracts').RuntimeModelSelection,
+  ) {
+    if (modelCatalogCacheTtlMs > 0) {
+      const key = modelCatalogKey(context, profileId);
+      const cached = modelCatalogCache.get(key);
+      if (cached) {
+        if (Date.now() < cached.expiresAt) {
+          if (isAvailableModel(cached.models, candidate)) return true;
+        } else {
+          modelCatalogCache.delete(key);
+        }
+      }
+    }
+    return isAvailableModel(await chat.models(context, profileId), candidate);
+  }
   const identity = (context: RequestContext, id: string) =>
     JSON.stringify([dataScopeKey(context.scope), id]);
   const backgroundKey = (context: RequestContext, runId: string) =>
@@ -1858,18 +1897,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       resolvedModel === undefined && previous.runtimeProfileId === profileId
         ? previous.runtimeModel
         : (resolvedModel ?? undefined);
-    if (
-      model &&
-      !(await chat.models(context, profileId)).some(
-        (m) =>
-          m.id === model.id &&
-          m.provider === model.provider &&
-          m.configurationId === model.configurationId &&
-          m.accountProviderId === model.accountProviderId &&
-          (!model.reasoningEffort || m.reasoningEfforts?.includes(model.reasoningEffort)) &&
-          m.available !== false,
-      )
-    )
+    if (model && !(await hasAvailableModel(context, profileId, model)))
       throw new ApplicationError('invalid_request', 'Model is unavailable for this Runtime');
     const existingLive = live.get(identity(context, id));
     let confirmedLiveUpdate:
@@ -2009,8 +2037,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       current.view.model?.provider === selected.runtimeModel?.provider &&
       current.view.model?.reasoningEffort === selected.runtimeModel?.reasoningEffort &&
       current.view.permission === (selected.runtimePermission ?? selectedProfile.defaultPermission);
-    // ACP session creation can require CLI credentials. Open the session on the first turn.
-    if (sameSelection || selectedProfile.kind === 'dsh') return (await snapshot(context, id))!;
+    // ACP session creation can require CLI credentials or spawn an external process.
+    // Open the session on the first turn.
+    if (sameSelection || selectedProfile.kind === 'dsh' || selectedProfile.kind === 'antigravity')
+      return (await snapshot(context, id))!;
     const state = await conversations.runtimeState(context, id);
     if (!state.turns.length) {
       const conversation = state.conversations[0]!;
@@ -2239,7 +2269,30 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       profile(context, profileId);
       if (!options.runtimes.models)
         throw new ApplicationError('invalid_request', 'Model discovery is unavailable');
-      return options.runtimes.models(context, profileId);
+      const key = modelCatalogKey(context, profileId);
+      const epoch = (modelCatalogEpoch.get(key) ?? 0) + 1;
+      modelCatalogEpoch.set(key, epoch);
+      try {
+        const models = await options.runtimes.models(context, profileId);
+        if (modelCatalogCacheTtlMs > 0 && modelCatalogEpoch.get(key) === epoch) {
+          const nowMs = Date.now();
+          modelCatalogCache.delete(key);
+          modelCatalogCache.set(key, { models, expiresAt: nowMs + modelCatalogCacheTtlMs });
+          if (modelCatalogCache.size > 64) {
+            for (const [entryKey, entry] of modelCatalogCache) {
+              if (entry.expiresAt <= nowMs) modelCatalogCache.delete(entryKey);
+            }
+            if (modelCatalogCache.size > 64) {
+              const oldest = modelCatalogCache.keys().next().value;
+              if (oldest !== undefined) modelCatalogCache.delete(oldest);
+            }
+          }
+        }
+        return models;
+      } catch (error) {
+        if (modelCatalogEpoch.get(key) === epoch) modelCatalogCache.delete(key);
+        throw error;
+      }
     },
     selectRuntime: (context, id, input) =>
       choose(context, id, input.profileId, input.model, input.permission),
@@ -2469,6 +2522,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       await port.respondApproval!(context, turn.runId, approvalId, decision);
     },
     async close() {
+      modelCatalogCache.clear();
+      modelCatalogEpoch.clear();
       await conversations.close();
       await execution.close();
     },

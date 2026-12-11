@@ -213,5 +213,6 @@ export interface RuntimeConversationOptions {
   ): Promise<import('@hh/contracts').RuntimeModelSelection | undefined>;
   pollIntervalMs?: number;
   preparationTimeoutMs?: number;
+  modelCatalogCacheTtlMs?: number;
   onPreparationAborted?(context: RequestContext, conversationId: string): void | Promise<void>;
 }
