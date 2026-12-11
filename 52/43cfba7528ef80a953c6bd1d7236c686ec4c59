@@ -1,0 +1,60 @@
+apps/mobile/src/App.tsx
+  h_294d6cfcde7f02 1,4-5,9-19,21,25-28,43-52,73-74,80-81,84,99-101,107-185,189,192-197,201-205,210-224,228-302,306,315,319,331,369,392-398,417,441-455,457,468,490-491,497-498
+apps/mobile/src/features/activity/ActivityScreen.tsx
+  h_294d6cfcde7f02 1-362
+apps/mobile/src/features/artifacts/ArtifactPreviewScreen.tsx
+  h_294d6cfcde7f02 1-271
+apps/mobile/src/features/chat/AttachmentView.tsx
+  h_294d6cfcde7f02 1-188
+apps/mobile/src/features/chat/LiveChatScreen.tsx
+  h_294d6cfcde7f02 38,410-420
+apps/mobile/src/features/notifications/NotificationsScreen.tsx
+  h_294d6cfcde7f02 1-372
+apps/mobile/src/features/schedules/SchedulesScreen.tsx
+  h_294d6cfcde7f02 1-295
+apps/mobile/src/features/settings/SettingsScreen.tsx
+  h_294d6cfcde7f02 1-775
+apps/mobile/src/features/work/WorkScreen.tsx
+  h_294d6cfcde7f02 1-1035
+apps/mobile/src/session/chat-coordinator.tsx
+  h_294d6cfcde7f02 595-604
+apps/runtime-service/src/bootstrap/application.ts
+  h_294d6cfcde7f02 99,1118-1121,2772,2872
+apps/runtime-service/src/bootstrap/chat-attachments.ts
+  h_294d6cfcde7f02 1-432
+packages/client-sdk/src/chat.ts
+  h_294d6cfcde7f02 160-167,627,636
+packages/client-sdk/src/index.ts
+  h_294d6cfcde7f02 8-9
+packages/contracts/src/chat-attachment.ts
+  h_294d6cfcde7f02 7-52
+packages/contracts/src/chat.ts
+  h_294d6cfcde7f02 54
+packages/contracts/src/index.ts
+  h_294d6cfcde7f02 37-42
+packages/conversations/src/runtime.ts
+  h_294d6cfcde7f02 2,1473-1475,1481
+packages/gateway/src/ports.ts
+  h_294d6cfcde7f02 88,211-232
+packages/gateway/src/route-template.ts
+  h_294d6cfcde7f02 17,92
+packages/gateway/src/routes.ts
+  h_294d6cfcde7f02 22-26,332-337,571-574
+packages/gateway/src/runtime-routes.ts
+  h_294d6cfcde7f02 15-16,21,26,29-78,86,88-91,183-207,1343-1347,1361-1401,1406-1407
+packages/gateway/src/server.ts
+  h_294d6cfcde7f02 38,43,101-103,282-283
+tests/conversations/chat-attachments.e2e.test.mjs
+  h_294d6cfcde7f02 1-373
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "5243cfba7528ef80a953c6bd1d7236c686ec4c59",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
