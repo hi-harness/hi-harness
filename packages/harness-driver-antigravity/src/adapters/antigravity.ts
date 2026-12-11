@@ -53,6 +53,33 @@ interface AntigravitySession {
 
 const MCP_SERVER_NAME = 'hh';
 
+type PromptInputBlocks = Parameters<DriverPort['run']>[5];
+
+function buildPromptBlocks(
+  input: string,
+  inputBlocks?: PromptInputBlocks,
+): Record<string, unknown>[] {
+  if (!inputBlocks?.length) return [{ type: 'text', text: input }];
+  return inputBlocks.map((block) => {
+    if (block.type === 'text') return { type: 'text', text: block.text };
+    if (block.type === 'resource_link') {
+      return {
+        type: 'resource_link',
+        uri: block.uri,
+        name: block.name,
+        ...(block.mimeType ? { mimeType: block.mimeType } : {}),
+        ...(block.title ? { title: block.title } : {}),
+      };
+    }
+    return {
+      type: 'image',
+      data: block.data,
+      mimeType: block.mimeType,
+      ...(block.uri ? { uri: block.uri } : {}),
+    };
+  });
+}
+
 function mapPermissionMode(permission: Snapshot['permission']): string {
   if (permission === 'auto') throw new Error('Antigravity supports ask or full permission');
   if (permission === 'full') return 'auto';
@@ -302,13 +329,14 @@ export class AntigravityDriver implements DriverPort {
             delete this.probing;
           }));
     const caps = active?.capabilities ?? this.lastCapabilities;
+    const available = Boolean(version);
     const supportsResume = caps
       ? Boolean(caps.sessionCapabilities?.resume || caps.loadSession)
       : true;
     return {
       name: this.name,
       version: version ?? null,
-      availability: version ? 'ready' : 'unavailable',
+      availability: available ? 'ready' : 'unavailable',
       capabilities: {
         ...this.capabilities,
         resume: supportsResume,
@@ -316,6 +344,8 @@ export class AntigravityDriver implements DriverPort {
         steer: false,
         currentRunSteer: false,
         nativeApprovals: 'run',
+        resourceLinks: true,
+        imageInput: available && Boolean(caps?.promptCapabilities?.image),
       },
     };
   }
@@ -396,7 +426,8 @@ export class AntigravityDriver implements DriverPort {
     if (this.cachedModels?.length) return this.cachedModels;
     return this.track(
       (this.modelDiscovering ??= (async () => {
-        const { client } = await this.startClient(this.options.cwd);
+        const { client, info } = await this.startClient(this.options.cwd);
+        this.lastCapabilities = info.agentCapabilities;
         try {
           const created = await client.request<AcpSessionResult>(
             'session/new',
@@ -578,6 +609,7 @@ export class AntigravityDriver implements DriverPort {
     callTool: Parameters<DriverPort['run']>[2],
     signal?: AbortSignal,
     execution?: DriverExecution,
+    inputBlocks?: PromptInputBlocks,
   ): Promise<RunResult> {
     const session = this.sessions.get(nativeId);
     if (!session) throw new Error('Native session not bound');
@@ -585,6 +617,17 @@ export class AntigravityDriver implements DriverPort {
     if (session.run) throw new Error('Antigravity session busy');
     if (!session.client.alive) throw new AcpTransportError('runtime_connection_lost');
     signal?.throwIfAborted();
+    if (
+      inputBlocks?.some((block) => block.type === 'image') &&
+      !session.capabilities?.promptCapabilities?.image
+    ) {
+      return {
+        nativeId: randomUUID(),
+        status: 'failed',
+        text: '',
+        failureReason: 'image_input_unsupported',
+      };
+    }
 
     const idleTimeoutMs = this.options.timeoutMs ?? 180_000;
     const cancelTimeoutMs = Math.min(this.options.timeoutMs ?? 15_000, 15_000);
@@ -796,7 +839,7 @@ export class AntigravityDriver implements DriverPort {
         usage?: unknown;
       }>('session/prompt', {
         sessionId: nativeId,
-        prompt: [{ type: 'text', text: input }],
+        prompt: buildPromptBlocks(input, inputBlocks),
       });
 
       const finalUsage = mapUsage(promptResult?.usage);

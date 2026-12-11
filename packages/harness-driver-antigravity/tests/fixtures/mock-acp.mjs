@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const configOnly = process.env.MOCK_ACP_CONFIG_ONLY === '1';
 const noHttpMcp = process.env.MOCK_ACP_NO_HTTP_MCP === '1';
+const noImage = process.env.MOCK_ACP_NO_IMAGE === '1';
 const hasProcessPerSession = process.argv.includes('--process-per-session');
 let currentModel = 'gemini-4-neon-high';
 let currentMode = 'default';
@@ -33,6 +34,7 @@ rl.on('line', async (line) => {
             agentCapabilities: {
               loadSession: true,
               mcpCapabilities: { http: !noHttpMcp },
+              promptCapabilities: { image: !noImage },
               sessionCapabilities: { resume: {}, close: {} },
               _meta: { antigravity: { systemPrompt: { append: true } } },
             },
@@ -131,10 +133,35 @@ rl.on('line', async (line) => {
         break;
       case 'session/prompt': {
         const sid = msg.params?.sessionId;
-        const text = msg.params?.prompt?.[0]?.text ?? '';
+        const blocks = Array.isArray(msg.params?.prompt) ? msg.params.prompt : [];
+        const text = blocks.find((b) => b?.type === 'text')?.text ?? '';
         const session = sessions.get(sid);
         activePromptId = msg.id;
         activePromptText = text;
+
+        if (text === 'INSPECT_BLOCKS') {
+          send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: sid,
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'text', text: JSON.stringify(blocks) },
+              },
+            },
+          });
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              stopReason: 'end_turn',
+              usage: { inputTokens: 6, outputTokens: 4, totalTokens: 10 },
+            },
+          });
+          activePromptId = null;
+          return;
+        }
 
         if (text === 'STUCK_CANCEL') {
           return;

@@ -24,6 +24,8 @@ test('Antigravity driver discovers version, models, runs turns with systemPrompt
   assert.equal(info.name, 'antigravity');
   assert.equal(info.availability, 'ready');
   assert.equal(info.version, '1.5.27');
+  assert.equal(info.capabilities.resourceLinks, true);
+  assert.equal(info.capabilities.imageInput, true);
 
   const models = await harness.listModels();
   assert.equal(models.length, 2);
@@ -239,4 +241,86 @@ test('Antigravity driver applies setSystemPrompt across turns while preserving n
   assert.doesNotMatch(second.text, /SYS_A/);
 
   await harness.closeSession(session.id);
+});
+
+test('Antigravity driver forwards resource_link and image prompt blocks and gates images on promptCapabilities', async (t) => {
+  const withImages = createScriptedHarness();
+  t.after(() => withImages.dispose());
+
+  // Calling listModels before describe should still preserve advertised promptCapabilities.
+  await withImages.listModels();
+  const readyInfo = await withImages.describe();
+  assert.equal(readyInfo.capabilities.resourceLinks, true);
+  assert.equal(readyInfo.capabilities.imageInput, true);
+
+  const session = await withImages.createConversation();
+  const blocks = [
+    { type: 'text', text: 'INSPECT_BLOCKS' },
+    {
+      type: 'image',
+      data: 'iVBORw0KGgo=',
+      mimeType: 'image/png',
+      uri: 'file:///tmp/.hh-attachments/a1/shot.png',
+    },
+    {
+      type: 'resource_link',
+      uri: 'file:///tmp/.hh-attachments/a1/spec.md',
+      name: 'spec.md',
+      mimeType: 'text/markdown',
+      title: 'Design Spec',
+    },
+  ];
+  const delivered = await withImages.run(session.id, 'INSPECT_BLOCKS', { inputBlocks: blocks });
+  assert.equal(delivered.status, 'completed');
+  assert.deepEqual(JSON.parse(delivered.text), blocks);
+  await withImages.closeSession(session.id);
+
+  const withoutImages = createScriptedHarness({
+    env: { ...process.env, MOCK_ACP_NO_IMAGE: '1' },
+  });
+  t.after(() => withoutImages.dispose());
+  const noImageInfo = await withoutImages.describe();
+  assert.equal(noImageInfo.capabilities.resourceLinks, true);
+  assert.equal(noImageInfo.capabilities.imageInput, false);
+
+  const restrictedSession = await withoutImages.createConversation();
+  const linkOnly = [
+    { type: 'text', text: 'INSPECT_BLOCKS' },
+    {
+      type: 'resource_link',
+      uri: 'file:///tmp/notes.txt',
+      name: 'notes.txt',
+      mimeType: 'text/plain',
+    },
+  ];
+  const linkRes = await withoutImages.run(restrictedSession.id, 'INSPECT_BLOCKS', {
+    inputBlocks: linkOnly,
+  });
+  assert.equal(linkRes.status, 'completed');
+  assert.deepEqual(JSON.parse(linkRes.text), linkOnly);
+
+  const rejectedImage = await withoutImages.run(restrictedSession.id, 'INSPECT_BLOCKS', {
+    inputBlocks: [
+      { type: 'text', text: 'INSPECT_BLOCKS' },
+      { type: 'image', data: 'iVBORw0KGgo=', mimeType: 'image/png' },
+    ],
+  });
+  assert.equal(rejectedImage.status, 'failed');
+  assert.equal(rejectedImage.failureReason, 'image_input_unsupported');
+  assert.equal(rejectedImage.text, '');
+  assert.equal(withoutImages.getSession(restrictedSession.id).outcomeUnknown, false);
+
+  // Rejecting an unsupported image before dispatch must keep the session usable for subsequent turns.
+  const followUp = await withoutImages.run(restrictedSession.id, 'STILL_USABLE');
+  assert.equal(followUp.status, 'completed');
+  assert.match(followUp.text, /msg=STILL_USABLE/);
+  await withoutImages.closeSession(restrictedSession.id);
+
+  const unavailable = createScriptedHarness({
+    command: join(process.cwd(), 'nonexistent-agy-binary'),
+  });
+  t.after(() => unavailable.dispose());
+  const unavailableInfo = await unavailable.describe();
+  assert.equal(unavailableInfo.availability, 'unavailable');
+  assert.equal(unavailableInfo.capabilities.imageInput, false);
 });
