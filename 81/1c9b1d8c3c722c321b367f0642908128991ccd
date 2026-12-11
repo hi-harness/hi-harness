@@ -1,0 +1,24 @@
+apps/mobile/src/App.tsx
+  h_294d6cfcde7f02 32,373,376-379,388-391,412,417,420
+apps/mobile/src/features/chat/AttachmentView.tsx
+  h_294d6cfcde7f02 24-27
+apps/mobile/src/features/chat/LiveChatScreen.tsx
+  h_294d6cfcde7f02 75,106-107,291,294,297-306,322-361,363-367,369-379,381-382,384-440,442-443,445,447-504,507,509,511-518,520-557,559,561-574,576-614,620-627,630,632-647,650,652-664,666-674,676-677,679-697,699,1315-1338
+apps/mobile/src/session/chat-coordinator.tsx
+  h_294d6cfcde7f02 119,124,127,133,142,149-156,206-213,338,352-354,360-364,371,373,532-543,550-556
+apps/mobile/src/session/connection-manager.tsx
+  h_294d6cfcde7f02 11-12,118-119,203-204,750-809,831-832,854-855
+apps/mobile/tests/stability.unit.test.mjs
+  h_294d6cfcde7f02 1-77
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "811c9b1d8c3c722c321b367f0642908128991ccd",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
