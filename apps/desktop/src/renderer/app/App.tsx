@@ -50,7 +50,7 @@ import { DesktopUpdateButton, DesktopUpdateProvider } from '../pages/settings/de
 import { appendDraftText, ConversationDrafts } from '../pages/chat/composer-draft.js';
 import { ChatView, type AttentionNavigation, type MainDraftRequest } from '../pages/chat/chat.js';
 import { SchedulesPanel } from '../pages/schedules/schedules.js';
-import type { IdeaView } from '@hh/contracts';
+import type { IdeaView } from '@hi-harness/contracts';
 import {
   IdeaChoice,
   IdeaDialog,
@@ -62,7 +62,7 @@ import {
   ideaOpensDialog,
 } from '../pages/ideas/ideas.js';
 import { GoalUpdatesPanel, useGoalUpdates } from '../pages/goals/goal-updates.js';
-import { dataScopeKey } from '@hh/contracts';
+import { dataScopeKey } from '@hi-harness/contracts';
 import { GoalRules, GoalTasks } from '../pages/goals/goal-detail.js';
 import { ItemsPage } from '../pages/goals/items-page.js';
 import { GoalActions, GoalPage } from '../pages/goals/goal-page.js';
@@ -78,7 +78,7 @@ import type {
   GoalSummary,
   AccountSessionView,
   ChatSnapshot,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Drawer, Icon, SettingsDetailContext } from '../ui/components.js';
@@ -1041,11 +1041,7 @@ function PersonalAgentApp({
     openGoalChat({ goalId, title }, text);
   }
   function featureOptions(target: string) {
-    const plugins =
-      target === 'settings.models'
-        ? ui.items.filter(({ pluginId }) => pluginId !== 'openai-tts' && pluginId !== 'openai-asr')
-        : ui.items;
-    const { items, errors } = composePluginUi(target, 'slot', [], plugins, desktopLanguage());
+    const { items, errors } = composePluginUi(target, 'slot', [], ui.items, desktopLanguage());
     return (
       <>
         {errors.map((error) => (
@@ -1405,12 +1401,6 @@ function PersonalAgentApp({
             onProfilesChanged={() => setHarnessRevision((v) => v + 1)}
             defaultConnectionRevision={defaultConnectionRevision}
             onDefaultConnectionChanged={() => setDefaultConnectionRevision((v) => v + 1)}
-            onOpenResumedSession={(snapshot) => {
-              setChatTarget({ kind: 'history', snapshot });
-              closeSettings();
-              show('chat');
-              window.dispatchEvent(new Event('hh-sidechats-changed'));
-            }}
           />
         </SettingsDetailContext.Provider>
       )}
@@ -1690,6 +1680,14 @@ function PersonalAgentApp({
   return (
     <div
       className="desktop-app"
+      // WebKit can report keyboard-visible focus when a pointer-dismissed dialog restores it.
+      onPointerDownCapture={({ currentTarget }) =>
+        currentTarget.setAttribute('data-pointer-navigation', '')
+      }
+      onKeyDownCapture={({ currentTarget, key }) => {
+        if (['Tab', 'Enter', ' ', 'Escape'].includes(key) || key.startsWith('Arrow'))
+          currentTarget.removeAttribute('data-pointer-navigation');
+      }}
       data-hh-releasable={
         page === 'chat' &&
         chatTarget.kind === 'main' &&

@@ -1,4 +1,28 @@
 export const zhCN = {
+  'desktop.speech.inputMode': '语音输入模式',
+  'desktop.speech.realtimeShort': '实时',
+  'desktop.speech.realtimeHint': '实时转写：说话时同步显示文字',
+  'desktop.speech.dictationHint': '听写：结束录音后一次性转为文字',
+  'desktop.speech.startingHint': '正在连接语音服务并准备麦克风，可取消',
+  'desktop.speech.finishingHint': '正在处理最后一段语音，请稍候',
+  'desktop.speech.recordingHint': '麦克风正在录音；停止可保留文字，箭头可完成并发送',
+  'desktop.speech.dictation': '听写',
+  'desktop.speech.realtime': '实时转写',
+  'desktop.speech.start': '开始语音输入',
+  'desktop.speech.cancel': '取消录音',
+  'desktop.speech.recording': '正在录音',
+  'desktop.speech.starting': '正在准备录音…',
+  'desktop.speech.finishing': '正在完成转写…',
+  'desktop.speech.stop': '停止录音并保留文字',
+  'desktop.speech.send': '完成转写并发送',
+  'desktop.speech.failed': '语音转写失败，已有文字已保留，请重试。',
+  'desktop.speech.permissionFailed': '无法开始录音，请检查麦克风权限和语音模型配置。',
+  'desktop.speech.noSpeech': '没有识别到语音，请重新录音。',
+  'desktop.speech.read': '朗读回答',
+  'desktop.speech.stopReading': '停止朗读',
+  'desktop.speech.preparingAudio': '正在生成朗读音频，点击可停止',
+  'desktop.speech.readFailed': '朗读失败，请检查语音模型、音色及服务权限。',
+
   'agentStyle.entryHint': '选择基础语气，微调回复方式',
   'agentStyle.characteristics': '表达细节',
   'agentStyle.levelHint.default': '沿用所选基础风格的设置',
@@ -662,6 +686,28 @@ export const zhCN = {
   'plugins.configLabel': '插件配置',
   'plugins.credentialsHelp': '凭据请使用引用，不要在此保存原始密钥。',
   'plugins.saveConfig': '保存配置',
+  'plugins.uninstall': '卸载',
+  'plugins.uninstallName': '卸载 {name}',
+  'plugins.uninstallConfirm':
+    '卸载后将从当前助手移除该插件并停止其界面与后台任务，之后可通过 hh install 重新安装。',
+  'plugins.confirmUninstall': '确认卸载',
+  'plugins.update': '更新',
+  'plugins.upToDate': '{name} 已是最新版本（{version}）。',
+  'plugins.updatedTo': '已将 {name} 更新至 {version}。',
+  'plugins.updatePermissionsRequired':
+    '更新需要新权限，请在主聊执行：hh update {package} --allow={permissions}',
+  'plugins.updateFailed': '更新 {name} 失败，已保留当前版本。',
+  'plugins.install': '安装插件',
+  'plugins.installTitle': '安装 npm 插件',
+  'plugins.installPackageLabel': 'npm 包名（可选 @版本号）',
+  'plugins.installPlaceholder': '@scope/package 或 package@version',
+  'plugins.installSubmit': '安装',
+  'plugins.installGrantSubmit': '授权并安装',
+  'plugins.installPermissionsPrompt': '该插件申请以下权限，请核对后授权安装：',
+  'plugins.installInvalidSpec': '请输入有效的 npm 包名（可带 @版本号）。',
+  'plugins.installSuccess': '已安装并启用 {name}（{version}）。',
+  'plugins.installFailed': '安装插件失败，请检查包名或网络后重试。',
+  'plugins.uninstallSuccess': '已卸载 {name}。',
   'settings.pets.couldNotLoadThePet': '暂时无法读取宠物目录，请重试。',
   'settings.pets.theSelectedPetChangedCheck': '当前选择已变化，请核对后重试。',
   'settings.pets.yourCurrentPetIsStill': '切换未完成，已保留当前宠物。请核对后重试。',
@@ -797,6 +843,7 @@ export const zhCN = {
   'settings.connections.informationReceived': '接收的信息',
   'settings.connections.sourceMac': '来源 Mac',
   'connection.authorizationRejected': '无法完成此连接的授权。请检查账号或重新连接。',
+  'connection.managedAuthorizationRejected': '此连接需要重新授权。账号有效期来自本地记录。',
   'desktop.goal.deliveryConversation': '目标会话',
   'desktop.goal.updateDeliveryDestinations':
     '变更已保存。请到{destinations}核对送达状态，勿重复提交。',
@@ -861,7 +908,12 @@ export const zhCN = {
   'settings.codex.devRestartPending':
     'Codex 已安装，等待开发 Runtime 加载新版。如果没有自动切换，请重启开发 Runtime。',
   'settings.codex.lastKnownVersion': '上次检测到的版本：',
-  'settings.harnessSettings.usesYourConfiguredClaudeCode': '使用已配置的 Claude Code。',
+  'settings.harnessSettings.usesYourConfiguredClaudeCode':
+    '使用本机已安装的 Claude Code CLI（claude）及其账号模型与权限配置。',
+  'settings.harnessSettings.claudeCodeSignIn':
+    '首次对话前，请在服务主机终端运行 claude auth login 登录账号（或配置 ANTHROPIC_API_KEY），再点击「重新检查」。',
+  'settings.harnessSettings.claudeCodeInstallHint':
+    '服务主机上未检测到可用的 Claude Code CLI（claude）。请先在本机安装并完成登录，再点击「重新检查」。',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
     '使用本机已安装的 Antigravity CLI（agy）及其账号模型。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
@@ -900,13 +952,6 @@ export const zhCN = {
   'settings.harnessSettings.dshRemoteGuidance':
     '请在主机 {host} 上以用户 {user} 运行 {command} 配置模型提供方与凭据，然后点击“重新检测”。',
   'settings.harnessSettings.dshConfigHome': '配置目录：{home}',
-  'settings.harnessSettings.historySessionsHeading': '已有会话',
-  'settings.harnessSettings.historySessionsSummaryOnly':
-    '仅显示此配置下的只读会话摘要。继续会话会沿用原原生会话，不会导入此前的完整聊天记录。',
-  'settings.harnessSettings.historySessionsEmpty': '未找到已有会话。',
-  'settings.harnessSettings.historySessionsLoadMore': '加载更多',
-  'settings.harnessSettings.historySessionsResume': '继续会话',
-  'settings.harnessSettings.historySessionsLoadFailed': '无法加载已有会话列表。',
   'settings.harnessSettings.checkingForCodexUpdates': '正在检查 Codex 更新…',
   'settings.harnessSettings.downloadingCodexCli': '正在下载 Codex CLI',
   'settings.harnessSettings.verifyingDownload': '正在校验下载文件…',
@@ -982,9 +1027,6 @@ export const zhCN = {
   'settings.harnessSettings.connect': '连接',
   'settings.harnessSettings.connecting2': '连接中…',
   'settings.harnessSettings.couldNotOpenLocalConfiguration': '暂时无法打开本机配置，请重试。',
-  'settings.harnessSettings.configureLocalRuntime': '配置本机执行器',
-  'settings.harnessSettings.localSettings': '本机执行器',
-  'settings.harnessSettings.configure': '配置',
   'settings.modelSettings.theConfigurationChangedOrThe':
     '配置已变化，或当前个人助理仍在使用。请重新打开模型设置核对；删除前先切换模型并等待相关任务结束。',
   'settings.modelSettings.signInAgainToConfigure': '请重新登录后再配置模型。',
@@ -1200,7 +1242,7 @@ export const zhCN = {
   'settings.memorySettings.extractionModel': '抽取模型',
   'settings.memorySettings.currentModel': '当前使用 {model}。',
   'settings.memorySettings.recallModel': '召回评分模型',
-  'settings.memorySettings.recallModelHint': '判断检索到的记忆是否有助于回答主聊问题。',
+  'settings.memorySettings.recallModelHint': '判断检索到的记忆是否有助于当前对话。',
   'settings.memorySettings.recallFollow': '跟随事件判断',
   'settings.memorySettings.recallFollowModel': '跟随事件判断（{model}）',
   'settings.memorySettings.recallModelSaveFailed': '未能保存召回评分模型，请重试。',
@@ -1333,6 +1375,11 @@ export const zhCN = {
   'budget.pauseDetails':
     '暂停时，本周期已用 {used} / {limit} Token。下次重置为 {reset}（{timezone}）。',
   'budget.unavailable': '暂时无法读取后台预算，自动任务稍后重试。',
+  'budget.userPaused': '自动工作已暂停，恢复后继续；你仍可发送消息。',
+  'budget.resume': '前往恢复',
+  'budget.pauseAll': '暂停自动工作',
+  'budget.pauseAllHelp':
+    '定时任务、事件处理和后台记忆整理会等到恢复后再继续；新消息照常接收，你发的消息不受影响。正在运行的任务不会被中断。',
   'budget.scope': '仅限制后台任务，本机同账号的助理共享。',
   'budget.tokenAmount': '{amount} Token',
   'budget.unlimitedUnit': 'Token · 不限量',
@@ -1384,6 +1431,7 @@ export const zhCN = {
   'budget.level.restrained': '节制',
   'budget.level.conservative': '保守',
   'budget.level.exhausted': '后台任务已暂停',
+  'budget.level.userPaused': '自动工作已暂停',
   'budget.reason.unlimited': '不限量，不按预算降频',
   'budget.reason.within_budget': '消耗进度正常',
   'budget.reason.ahead_of_time': '消耗领先时间进度',
@@ -1419,6 +1467,8 @@ export const zhCN = {
   'settings.skills.builtIn': '内置',
   'settings.skills.goalSkillDescription':
     '创建、推进、调整和汇报目标。处理持续托付、工作事件、协作请求及本人待办时，按当前场景加载相关指南。查询和临时协作不要求创建目标。',
+  'settings.skills.troubleshootSkillDescription':
+    '排查 hi harness 使用、配置与运行问题，对照官方仓库源码与文档答疑，并在完成隐私审计与人工确认后整理 GitHub Issue 或邮件反馈。',
   'settings.skills.mine': '我的',
   'settings.skills.delete': '删除',
   'settings.skills.close': '关闭',
@@ -1517,6 +1567,9 @@ export const zhCN = {
   'settings.storageInstances.switchingPrimary': '切换中…',
   'settings.storageInstances.switchedPrimary': '已切换为主存储。',
   'settings.storageInstances.restartingForPrimary': '已发起切换，本地服务正在重启…',
+  'settings.storageInstances.restartCompleted': '本地服务已重启，存储实例状态已更新。',
+  'settings.storageInstances.restartRecoveredError':
+    '存储切换超时，本地服务已恢复到之前的存储配置。',
   'settings.storageInstances.adjustSchedule': '调整双写与清理时间',
   'settings.storageInstances.adjustCleanupSchedule': '调整清理时间',
   'settings.storageInstances.scheduleDialogTitle': '调整双写与清理时间',
@@ -2390,6 +2443,9 @@ export const zhCN = {
   'desktop.chat.accessScope': '授权范围',
   'desktop.chat.requestApproval': '请求批准',
   'desktop.chat.requestApprovalHint': '编辑外部文件和使用互联网时始终询问',
+  'desktop.chat.antigravityAskHint': '对运行时提交审批的操作由你决定是否批准',
+  'desktop.chat.antigravityFullHint': '自动允许运行时请求的操作，实际访问范围由运行环境决定',
+  'desktop.chat.antigravityFullConfirmHint': '确认自动允许运行时请求的操作？',
   'desktop.chat.approveForMe': '替我审批',
   'desktop.chat.approveForMeHint': '由运行时自动审核审批请求',
   'desktop.chat.fullAccess': '完全访问权限',
@@ -2645,6 +2701,22 @@ export const zhCN = {
   'desktop.chat.goalComposePlaceholder': '聊聊这个目标，或告诉我需要调整什么。',
   'desktop.chat.loadingCard': '正在加载卡片…',
   'desktop.chat.viewTrace': '查看过程',
+  'desktop.chat.recalledMemories.one': '本轮记忆 · 1 条',
+  'desktop.chat.recalledMemories.many': '本轮记忆 · {count} 条',
+  'desktop.chat.recalledMemories.listLabel': '本轮对话的记忆',
+  'desktop.chat.recalledMemories.sourceLocal': '本地记忆',
+  'desktop.chat.recalledMemories.sourceRemote': '远端记忆',
+  'desktop.chat.recalledMemories.open': '查看记忆：{title}',
+  'desktop.chat.recalledMemories.retry': '重试',
+  'desktop.chat.recalledMemories.today': '今天',
+  'desktop.chat.recalledMemories.yesterday': '昨天',
+  'desktop.chat.recalledMemories.daysAgo': '{count} 天前',
+  'desktop.chat.recalledMemories.weekAgo': '约 1 周前',
+  'desktop.chat.recalledMemories.weeksAgo': '约 {count} 周前',
+  'desktop.chat.recalledMemories.monthAgo': '约 1 个月前',
+  'desktop.chat.recalledMemories.monthsAgo': '约 {count} 个月前',
+  'desktop.chat.recalledMemories.yearAgo': '1 年多前',
+  'desktop.chat.recalledMemories.yearsAgo': '{count} 年多前',
   'desktop.chat.cardSkipped': '已跳过卡片',
   'desktop.chat.cardSubmitted': '已提交卡片',
   'desktop.chat.answered': '已回答',
@@ -2999,6 +3071,34 @@ export function isMessageKey(key: string): key is MessageKey {
 }
 
 export const en = {
+  'desktop.speech.inputMode': 'Voice input mode',
+  'desktop.speech.realtimeShort': 'Live',
+  'desktop.speech.realtimeHint': 'Live transcription: text appears as you speak',
+  'desktop.speech.dictationHint': 'Dictation: transcribe after you stop recording',
+  'desktop.speech.startingHint':
+    'Connecting to speech service and preparing microphone. You can cancel.',
+  'desktop.speech.finishingHint': 'Processing the last part of your recording. Please wait.',
+  'desktop.speech.recordingHint':
+    'Microphone is recording. Stop to keep text, or use the arrow to finish and send.',
+  'desktop.speech.dictation': 'Dictation',
+  'desktop.speech.realtime': 'Live transcription',
+  'desktop.speech.start': 'Start voice input',
+  'desktop.speech.cancel': 'Cancel recording',
+  'desktop.speech.recording': 'Recording',
+  'desktop.speech.starting': 'Preparing microphone…',
+  'desktop.speech.finishing': 'Finishing transcription…',
+  'desktop.speech.stop': 'Stop and keep text',
+  'desktop.speech.send': 'Finish transcription and send',
+  'desktop.speech.failed': 'Transcription failed. Existing text was kept. Try again.',
+  'desktop.speech.permissionFailed':
+    'Could not start recording. Check microphone permission and the speech configuration.',
+  'desktop.speech.noSpeech': 'No speech was recognized. Try recording again.',
+  'desktop.speech.read': 'Read answer aloud',
+  'desktop.speech.stopReading': 'Stop reading',
+  'desktop.speech.preparingAudio': 'Preparing speech. Click to stop.',
+  'desktop.speech.readFailed':
+    'Could not read aloud. Check the speech model, voice and service access.',
+
   'agentStyle.entryHint': 'Choose a voice and fine-tune replies',
   'agentStyle.characteristics': 'Characteristics',
   'agentStyle.levelHint.default': 'Use the selected base style’s setting',
@@ -3705,6 +3805,30 @@ export const en = {
   'plugins.credentialsHelp':
     'Use credential references here and keep raw secrets out of this form.',
   'plugins.saveConfig': 'Save configuration',
+  'plugins.uninstall': 'Uninstall',
+  'plugins.uninstallName': 'Uninstall {name}',
+  'plugins.uninstallConfirm':
+    'Uninstalling removes this plugin from the current assistant and stops its UI and background tasks. You can reinstall it later with hh install.',
+  'plugins.confirmUninstall': 'Uninstall plugin',
+  'plugins.update': 'Update',
+  'plugins.upToDate': '{name} is up to date ({version}).',
+  'plugins.updatedTo': 'Updated {name} to {version}.',
+  'plugins.updatePermissionsRequired':
+    'New permissions are required. Run in chat: hh update {package} --allow={permissions}',
+  'plugins.updateFailed': 'Could not update {name}. The current version was kept.',
+  'plugins.install': 'Install plugin',
+  'plugins.installTitle': 'Install npm plugin',
+  'plugins.installPackageLabel': 'npm package (optional @version)',
+  'plugins.installPlaceholder': '@scope/package or package@version',
+  'plugins.installSubmit': 'Install',
+  'plugins.installGrantSubmit': 'Grant & install',
+  'plugins.installPermissionsPrompt':
+    'Review the permissions requested by this plugin before installing:',
+  'plugins.installInvalidSpec': 'Enter a valid npm package name (with optional @version).',
+  'plugins.installSuccess': 'Installed and enabled {name} ({version}).',
+  'plugins.installFailed':
+    'Could not install the plugin. Check the package name or network and try again.',
+  'plugins.uninstallSuccess': 'Uninstalled {name}.',
   'settings.pets.couldNotLoadThePet': 'Could not load the pet catalog. Try again.',
   'settings.pets.theSelectedPetChangedCheck':
     'The selected pet changed. Check the current selection and try again.',
@@ -3861,6 +3985,8 @@ export const en = {
   'settings.connections.sourceMac': 'Source Mac',
   'connection.authorizationRejected':
     'Could not authorize this connection. Check your account or try connecting again.',
+  'connection.managedAuthorizationRejected':
+    'This connection needs to be reauthorized. Account expiry dates reflect locally saved records.',
   'desktop.goal.deliveryConversation': 'the goal chat',
   'desktop.goal.updateDeliveryDestinations':
     'Changes saved. Couldn’t confirm delivery. Check {destinations} for the update. Don’t submit the changes again.',
@@ -3930,7 +4056,12 @@ export const en = {
   'settings.codex.devRestartPending':
     'Codex is installed. If the development Runtime does not reload automatically, restart it to use the new version.',
   'settings.codex.lastKnownVersion': 'Last detected version:',
-  'settings.harnessSettings.usesYourConfiguredClaudeCode': 'Uses your configured Claude Code.',
+  'settings.harnessSettings.usesYourConfiguredClaudeCode':
+    'Uses your installed Claude Code CLI (claude), models, and permission settings.',
+  'settings.harnessSettings.claudeCodeSignIn':
+    'Before the first conversation, run claude auth login on the Runtime Service host (or configure ANTHROPIC_API_KEY), then click Check again.',
+  'settings.harnessSettings.claudeCodeInstallHint':
+    'No usable Claude Code CLI (claude) was found on the service host. Install and sign in locally, then click Check again.',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
     'Uses your installed Antigravity CLI (agy) and account models.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
@@ -3971,13 +4102,6 @@ export const en = {
   'settings.harnessSettings.dshRemoteGuidance':
     'Configure provider and credentials on host {host} as {user} by running {command}, then select Check again.',
   'settings.harnessSettings.dshConfigHome': 'Configuration directory: {home}',
-  'settings.harnessSettings.historySessionsHeading': 'Existing sessions',
-  'settings.harnessSettings.historySessionsSummaryOnly':
-    'Lists read-only session summaries for this profile. Resuming continues the native session without importing earlier transcript messages.',
-  'settings.harnessSettings.historySessionsEmpty': 'No existing sessions found.',
-  'settings.harnessSettings.historySessionsLoadMore': 'Load more',
-  'settings.harnessSettings.historySessionsResume': 'Resume',
-  'settings.harnessSettings.historySessionsLoadFailed': 'Could not load existing sessions.',
   'settings.harnessSettings.checkingForCodexUpdates': 'Checking for Codex updates…',
   'settings.harnessSettings.downloadingCodexCli': 'Downloading Codex CLI',
   'settings.harnessSettings.verifyingDownload': 'Verifying download…',
@@ -4065,9 +4189,6 @@ export const en = {
   'settings.harnessSettings.connecting2': 'Connecting…',
   'settings.harnessSettings.couldNotOpenLocalConfiguration':
     'Could not open local configuration. Try again.',
-  'settings.harnessSettings.configureLocalRuntime': 'Configure local runtime',
-  'settings.harnessSettings.localSettings': 'Local runtime',
-  'settings.harnessSettings.configure': 'Configure',
   'settings.modelSettings.theConfigurationChangedOrThe':
     'The configuration changed or the current personal agent still uses this model. Reopen Models to check. Switch models and wait for active tasks before deleting.',
   'settings.modelSettings.signInAgainToConfigure': 'Sign in again to configure models.',
@@ -4305,7 +4426,7 @@ export const en = {
   'settings.memorySettings.currentModel': 'Currently using {model}.',
   'settings.memorySettings.recallModel': 'Recall scoring model',
   'settings.memorySettings.recallModelHint':
-    'Judges whether retrieved memories can help answer the current chat.',
+    'Judges whether retrieved memories can help in the current conversation.',
   'settings.memorySettings.recallFollow': 'Use the event processing model',
   'settings.memorySettings.recallFollowModel': 'Use the event processing model ({model})',
   'settings.memorySettings.recallModelSaveFailed':
@@ -4456,6 +4577,12 @@ export const en = {
   'budget.pauseDetails':
     'Usage when new automatic work paused: {used} of {limit} tokens. Next reset: {reset} ({timezone}).',
   'budget.unavailable': 'Background budget is unavailable. Automatic work will retry.',
+  'budget.userPaused':
+    'Automatic work is paused and continues when you resume. You can still send messages.',
+  'budget.resume': 'Resume',
+  'budget.pauseAll': 'Pause automatic work',
+  'budget.pauseAllHelp':
+    'Schedules, event handling and background memory work wait until you resume. New messages are still received, and your own messages work as usual. Work already running is not interrupted.',
   'budget.scope':
     'Applies to background work and is shared by all assistants on this account and device.',
   'budget.tokenAmount': '{amount} tokens',
@@ -4509,6 +4636,7 @@ export const en = {
   'budget.level.restrained': 'Restrained',
   'budget.level.conservative': 'Conservative',
   'budget.level.exhausted': 'New background work paused',
+  'budget.level.userPaused': 'Automatic work paused',
   'budget.reason.unlimited': 'Unlimited, no budget throttling',
   'budget.reason.within_budget': 'Usage is on pace',
   'budget.reason.ahead_of_time': 'Usage ahead of time progress',
@@ -4545,6 +4673,8 @@ export const en = {
   'settings.skills.builtIn': 'Built-in',
   'settings.skills.goalSkillDescription':
     'Queries and one-off collaboration do not require creating a goal. Create, advance, update, and report on goals. Use the relevant guide for ongoing delegations, work events, collaboration requests, and your own to-dos.',
+  'settings.skills.troubleshootSkillDescription':
+    'Troubleshoot hi harness usage, setup, and runtime issues using the official repository as the source of truth, and prepare privacy-audited GitHub Issue or email feedback with explicit user approval.',
   'settings.skills.mine': 'Mine',
   'settings.skills.delete': 'Delete',
   'settings.skills.close': 'Close',
@@ -4649,6 +4779,10 @@ export const en = {
   'settings.storageInstances.switchedPrimary': 'Switched primary storage.',
   'settings.storageInstances.restartingForPrimary':
     'Switch requested. The local service is restarting…',
+  'settings.storageInstances.restartCompleted':
+    'Local service restarted. Storage instances refreshed.',
+  'settings.storageInstances.restartRecoveredError':
+    'Storage switch timed out. The local service recovered the previous storage layout.',
   'settings.storageInstances.adjustSchedule': 'Adjust schedule',
   'settings.storageInstances.adjustCleanupSchedule': 'Adjust cleanup schedule',
   'settings.storageInstances.scheduleDialogTitle': 'Adjust dual-write & cleanup schedule',
@@ -5609,6 +5743,11 @@ export const en = {
   'desktop.chat.requestApproval': 'Request approval',
   'desktop.chat.requestApprovalHint':
     'Always ask before editing external files or using the internet',
+  'desktop.chat.antigravityAskHint':
+    'Decide whether to approve operations submitted for approval by the runtime.',
+  'desktop.chat.antigravityFullHint':
+    'Automatically allow runtime requests; access depends on the execution environment.',
+  'desktop.chat.antigravityFullConfirmHint': 'Confirm automatic approval of runtime requests?',
   'desktop.chat.approveForMe': 'Automatic review',
   'desktop.chat.approveForMeHint': 'Let the runtime review permission requests automatically.',
   'desktop.chat.fullAccess': 'Full access',
@@ -5895,6 +6034,22 @@ export const en = {
   'desktop.chat.goalComposePlaceholder': 'Talk about this goal or tell me what should change.',
   'desktop.chat.loadingCard': 'Loading card…',
   'desktop.chat.viewTrace': 'View run details',
+  'desktop.chat.recalledMemories.one': '1 memory in context',
+  'desktop.chat.recalledMemories.many': '{count} memories in context',
+  'desktop.chat.recalledMemories.listLabel': 'Memories in context for this turn',
+  'desktop.chat.recalledMemories.sourceLocal': 'Local memory',
+  'desktop.chat.recalledMemories.sourceRemote': 'Remote memory',
+  'desktop.chat.recalledMemories.open': 'View memory: {title}',
+  'desktop.chat.recalledMemories.retry': 'Retry',
+  'desktop.chat.recalledMemories.today': 'Today',
+  'desktop.chat.recalledMemories.yesterday': 'Yesterday',
+  'desktop.chat.recalledMemories.daysAgo': '{count} days ago',
+  'desktop.chat.recalledMemories.weekAgo': '~1 week ago',
+  'desktop.chat.recalledMemories.weeksAgo': '~{count} weeks ago',
+  'desktop.chat.recalledMemories.monthAgo': '~1 month ago',
+  'desktop.chat.recalledMemories.monthsAgo': '~{count} months ago',
+  'desktop.chat.recalledMemories.yearAgo': '1+ year ago',
+  'desktop.chat.recalledMemories.yearsAgo': '{count}+ years ago',
   'desktop.chat.cardSkipped': 'Card skipped',
   'desktop.chat.cardSubmitted': 'Card submitted',
   'desktop.chat.answered': 'Answered',

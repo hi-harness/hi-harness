@@ -1,22 +1,22 @@
-import { withModelUsageSource } from '@hh/model-usage';
-import { dataScopeKey, modelUsageSourceForTrigger } from '@hh/contracts';
-import { createGoalTaskService, type GoalTaskService } from '@hh/goals';
+import { withModelUsageSource } from '@hi-harness/model-usage';
+import { dataScopeKey, modelUsageSourceForTrigger } from '@hi-harness/contracts';
+import { createGoalTaskService, type GoalTaskService } from '@hi-harness/goals';
 import { createDesktopGoals } from './goals/desktop-goals.js';
-import { selectedHarnesses } from '@hh/harness-adapter';
-import { createHarnessRuntime, runHarnessInference } from '@hh/execution';
+import { selectedHarnesses } from '@hi-harness/harness-adapter';
+import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution';
 import { renderDeviceEnvironment } from './device-environment.js';
-import { observePreparation } from '@hh/observability';
+import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
 import { previewArtifactFile } from './artifacts.js';
-import { createComputerUseAccess } from '@hh/policy';
-import { prepareLocalCodexLogin } from '@hh/credentials';
+import { createComputerUseAccess } from '@hi-harness/policy';
+import { prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
 import { delimiter, join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { z } from 'zod';
-import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hh/fs';
-import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hh/skills';
-import { createLogger } from '@hh/observability';
+import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hi-harness/fs';
+import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hi-harness/skills';
+import { createLogger } from '@hi-harness/observability';
 import { createRuntimeHost, type RuntimeProfileConfiguration } from '../harnesses.js';
 import {
   createOutputToolService,
@@ -25,25 +25,25 @@ import {
   combineToolServices,
   type GoalToolServiceOptions,
   type ToolService,
-} from '@hh/tools';
-import { advanceGoal, createGoalWorkspace, goalWorkspaceDirectory } from '@hh/goals';
-import { notifyGoal, createGoalUpdateService } from '@hh/notifications';
-import { createRuntimeConversationService } from '@hh/conversations';
-import { createPromptService } from '@hh/prompts';
-import type { SqliteStorageHandle } from '@hh/storage';
+} from '@hi-harness/tools';
+import { advanceGoal, createGoalWorkspace, goalWorkspaceDirectory } from '@hi-harness/goals';
+import { notifyGoal, createGoalUpdateService } from '@hi-harness/notifications';
+import { createRuntimeConversationService } from '@hi-harness/conversations';
+import { createPromptService } from '@hi-harness/prompts';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
 import type {
   RequestContext,
   RuntimeSessionConfiguration,
   ToolInvocation,
   ToolOrigin,
-} from '@hh/contracts';
-import { ApplicationError, allowsFreshBackgroundTool } from '@hh/contracts';
+} from '@hi-harness/contracts';
+import { ApplicationError, allowsFreshBackgroundTool } from '@hi-harness/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
 import { withGoalWorkspace } from './goals/goal-workspace.js';
-import { compileConversationContext, readCommunicationLanguage } from '@hh/context';
+import { compileConversationContext, readCommunicationLanguage } from '@hi-harness/context';
 import { resolveConfigPath, resolveCommand } from '../config-paths.js';
 
 /** Where each native Runtime looks for project skills, relative to the session cwd. */
@@ -93,6 +93,15 @@ const schema = z.strictObject({
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('antigravity'),
+        scope: scope.optional(),
+        cwd: filePath,
+        model: z.string().optional(),
+        command: z.string().optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('claude-code'),
         scope: scope.optional(),
         cwd: filePath,
         model: z.string().optional(),
@@ -160,22 +169,22 @@ export async function assembleRuntime(
   context: RequestContext,
   configurationPath: string,
   integration?: {
-    storage: import('@hh/storage').StorageService;
+    storage: import('@hi-harness/storage').StorageService;
     goalTasks?: GoalTaskService;
     deviceEnvironmentFile?: string;
-    modelUsage?: import('@hh/model-usage').ModelUsageService;
-    canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
-    context?: import('@hh/conversations').ConversationContextPort;
-    transformPrompt?: import('@hh/plugin-sdk').PluginHost['transformPrompt'];
+    modelUsage?: import('@hi-harness/model-usage').ModelUsageService;
+    canStartBackground?: import('@hi-harness/contracts').BackgroundAdmissionCheck;
+    context?: import('@hi-harness/conversations').ConversationContextPort;
+    transformPrompt?: import('@hi-harness/plugin-sdk').PluginHost['transformPrompt'];
     authorizeDispatch?(context: RequestContext): Promise<void>;
     onGoalCreated?: NonNullable<GoalToolServiceOptions['onGoalCreated']>;
     onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
     sidechatBrowserTool?: string;
     taskReceiptKey?: (
       context: RequestContext,
-      task: import('@hh/contracts').Task,
+      task: import('@hi-harness/contracts').Task,
     ) => Promise<string | undefined>;
-    onTaskChanged?: NonNullable<import('@hh/goals').GoalMutationHooks['onTaskChanged']>;
+    onTaskChanged?: NonNullable<import('@hi-harness/goals').GoalMutationHooks['onTaskChanged']>;
     memoryEvidence?: import('./memory/memory-read.js').IssuedMemoryEvidence;
     sharedProfiles?: boolean;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
@@ -183,30 +192,30 @@ export async function assembleRuntime(
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
     createConversationIntegration?: import('../api.js').RuntimeServiceDependencies['createConversationIntegration'];
-    onRunEvent?: import('@hh/conversations').RuntimeConversationOptions['onRunEvent'];
-    onRuntimeSelection?: import('@hh/conversations').RuntimeConversationOptions['onRuntimeSelection'];
-    onQuery?: import('@hh/conversations').RuntimeConversationOptions['onQuery'];
-    onRuntimeError?: import('@hh/conversations').RuntimeConversationOptions['onRuntimeError'];
+    onRunEvent?: import('@hi-harness/conversations').RuntimeConversationOptions['onRunEvent'];
+    onRuntimeSelection?: import('@hi-harness/conversations').RuntimeConversationOptions['onRuntimeSelection'];
+    onQuery?: import('@hi-harness/conversations').RuntimeConversationOptions['onQuery'];
+    onRuntimeError?: import('@hi-harness/conversations').RuntimeConversationOptions['onRuntimeError'];
     models?: import('../api.js').RuntimeServiceConfig['models'];
-    defaultInference?: import('@hh/runtime').RuntimeHostOptions['defaultInference'];
+    defaultInference?: import('@hi-harness/runtime').RuntimeHostOptions['defaultInference'];
     reviewModelPriority?: readonly string[];
-    onOutputGate?: import('@hh/contracts').OutputGateObserver;
+    onOutputGate?: import('@hi-harness/contracts').OutputGateObserver;
     prepareProfileMigration?: import('../api.js').RuntimeServiceDependencies['prepareProfileMigration'];
     conversationModelUpgrade?: import('../api.js').RuntimeServiceDependencies['conversationModelUpgrade'];
     defaultAccountModel?: import('../api.js').RuntimeServiceDependencies['defaultAccountModel'];
-    modelSettings?: ReturnType<typeof import('@hh/runtime').createRuntimeModelSettings>;
+    modelSettings?: ReturnType<typeof import('@hi-harness/runtime').createRuntimeModelSettings>;
     tools?(): readonly ToolService[];
-    messageExtension?: import('@hh/conversations').RuntimeConversationOptions['messageExtension'];
+    messageExtension?: import('@hi-harness/conversations').RuntimeConversationOptions['messageExtension'];
     createFollowups?: (
       ports: Omit<
         Parameters<typeof import('./conversations/followups.js').createRuntimeFollowups>[0],
         'scheduler' | 'extensionEnabled' | 'legacy'
       >,
     ) => ReturnType<typeof import('./conversations/followups.js').createRuntimeFollowups>;
-    readOutputReplies?: import('@hh/channel-host').ChannelHost['readOutputReplies'];
-    outputChannels?: import('@hh/plugin-sdk').PluginHost['outputs'];
-    scheduler?(): import('@hh/scheduler').SchedulerService | undefined;
-    registry?: import('@hh/plugin-sdk').PluginRegistry;
+    readOutputReplies?: import('@hi-harness/channel-host').ChannelHost['readOutputReplies'];
+    outputChannels?: import('@hi-harness/plugin-sdk').PluginHost['outputs'];
+    scheduler?(): import('@hi-harness/scheduler').SchedulerService | undefined;
+    registry?: import('@hi-harness/plugin-sdk').PluginRegistry;
   },
 ) {
   let config: z.infer<typeof schema>;
@@ -223,7 +232,12 @@ export async function assembleRuntime(
       if (raw.profiles.length === 0 && integration?.harnessInstallations)
         raw.profiles = selected
           .filter(
-            (kind) => kind === 'pi' || kind === 'codex' || kind === 'antigravity' || kind === 'dsh',
+            (kind) =>
+              kind === 'pi' ||
+              kind === 'codex' ||
+              kind === 'antigravity' ||
+              kind === 'claude-code' ||
+              kind === 'dsh',
           )
           .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
       const configuredProfiles = raw.profiles as unknown[];
@@ -258,6 +272,9 @@ export async function assembleRuntime(
       } else if (profile.kind === 'pi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
       } else if (profile.kind === 'antigravity') {
+        profile.cwd = resolveConfigPath(profile.cwd, base);
+        if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
+      } else if (profile.kind === 'claude-code') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'opencode') {
@@ -381,6 +398,19 @@ export async function assembleRuntime(
         ...common,
         driver: {
           kind: 'antigravity',
+          options: {
+            cwd: profile.cwd,
+            ...(profile.model ? { model: profile.model } : {}),
+            ...(profile.command ? { command: profile.command } : {}),
+            ...(profile.commandArgs ? { commandArgs: profile.commandArgs } : {}),
+          },
+        },
+      });
+    else if (profile.kind === 'claude-code')
+      profiles.push({
+        ...common,
+        driver: {
+          kind: 'claude-code',
           options: {
             cwd: profile.cwd,
             ...(profile.model ? { model: profile.model } : {}),
@@ -648,6 +678,7 @@ export async function assembleRuntime(
     get sidechatToolNames() {
       return [
         'manage_config_variable',
+        'runtime_environment_info',
         'memory_get',
         'memory_search_local',
         'memory_modify',
@@ -892,6 +923,7 @@ export async function assembleRuntime(
           (profile?.driver.kind === 'codex' ||
           profile?.driver.kind === 'pi' ||
           profile?.driver.kind === 'antigravity' ||
+          profile?.driver.kind === 'claude-code' ||
           profile?.driver.kind === 'dsh'
             ? profile.driver.options.cwd
             : profile?.driver.kind === 'opencode'
@@ -969,6 +1001,7 @@ export async function assembleRuntime(
         const profile = runtimes.list(context).find((item) => item.profileId === profileId);
         if (!profile) return;
         return modelUpgrade.select(profile.kind, async () => {
+          if (runtimes.isProfileStarting?.(profileId)) throw waitingForDesktopDefault;
           const status = runtimes.desktopDefaultStatus?.(context, profileId);
           if (status && status.availability !== 'ready') throw waitingForDesktopDefault;
           return runtimes.models!(context, profileId);
@@ -977,7 +1010,7 @@ export async function assembleRuntime(
       .catch((error: unknown) => {
         if (error === waitingForDesktopDefault) {
           // The account can resume while this optional migration waits for the
-          // desktop connection. Leave the stored migration eligible for a later read.
+          // desktop connection or background-starting local harness. Leave it eligible for a later read.
           modelUpgrades.delete(scope);
           return;
         }

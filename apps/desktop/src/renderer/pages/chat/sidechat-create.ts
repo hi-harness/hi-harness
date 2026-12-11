@@ -1,5 +1,5 @@
-import type { createChatClient } from '@hh/client-sdk';
-import type { SidechatWorkspace } from '@hh/contracts';
+import type { createChatClient } from '@hi-harness/client-sdk';
+import type { SidechatWorkspace } from '@hi-harness/contracts';
 
 /** Only the lookups a create-time readiness check needs. */
 export type ReadinessClient = Pick<

@@ -1,9 +1,8 @@
 import { sidechatTitleGenerator } from './sidechat-title.js';
-import { recoveryMessageLimit } from './recovery-history.js';
-import { observePreparation } from '@hh/observability';
+import { observePreparation } from '@hi-harness/observability';
 import { traceServiceObject } from './spans.js';
-import { parseCardResult } from '@hh/contracts';
-import { createPromptService } from '@hh/prompts';
+import { parseCardResult } from '@hi-harness/contracts';
+import { createPromptService } from '@hi-harness/prompts';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ApplicationError,
@@ -29,10 +28,10 @@ import {
   type RuntimeAdapter,
   type RuntimeSession,
   type RunTrigger,
-} from '@hh/contracts';
-import type { StorageTransaction } from '@hh/storage';
-import { createExecutionService, executionRunId } from '@hh/execution';
-import { compileConversationContext } from '@hh/context';
+} from '@hi-harness/contracts';
+import type { StorageTransaction } from '@hi-harness/storage';
+import { createExecutionService, executionRunId } from '@hi-harness/execution';
+import { compileConversationContext } from '@hi-harness/context';
 import type { RuntimeConversationOptions, ChatService } from './chat-api.js';
 import type {
   ConversationContextPort,
@@ -324,14 +323,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ));
 
       const userPermission =
-        selectedProfile && ['codex', 'pi'].includes(selectedProfile.kind)
+        selectedProfile &&
+        ['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
           ? input.conversation.runtimePermission
           : undefined;
       // 后台任务显式要求审批时，即使用户选了完全访问，也须保留该约束。
-      const runtimePermission =
+      const requestedPermission =
         pack.runtime?.permission === 'ask'
           ? 'ask'
           : (userPermission ?? pack.runtime?.permission ?? selectedProfile?.defaultPermission);
+      const runtimePermission =
+        selectedProfile?.kind === 'antigravity' && requestedPermission === 'auto'
+          ? 'ask'
+          : requestedPermission;
       if (runtimeModel || runtimePermission) {
         pack.runtime = {
           ...pack.runtime,
@@ -1025,6 +1029,18 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const runTrigger = structuredClone<RunTrigger>(
         request.trigger ?? { kind: 'human', messageId: request.triggerMessageId },
       );
+      const entry = retained ?? live.get(sessionKey);
+      const continued =
+        request.historyMode === 'continuation' ||
+        (request.historyMode !== 'restore' &&
+          !fresh &&
+          request.binding?.bindingId === session.sessionId &&
+          (Boolean(request.background) ||
+            (request.context.continuationKey !== undefined &&
+              entry?.continuationKey === request.context.continuationKey)));
+      const recalledMemories = continued
+        ? request.context.recalledMemories
+        : (request.context.initialRecalledMemories ?? request.context.recalledMemories);
       const record: ConversationRunDetail = {
         session,
         events: [],
@@ -1035,6 +1051,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           trigger: runTrigger,
           status: 'starting',
           startedAt: now(),
+          ...(recalledMemories?.length
+            ? { recalledMemories: structuredClone([...recalledMemories]) }
+            : {}),
           messages: [
             {
               id: request.triggerMessageId,
@@ -1087,6 +1106,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         followupDrafts: _drafts,
         freshBackground: _compilerFresh,
         backgroundTask: _compilerTask,
+        recalledMemories: _recalledMemories,
+        initialRecalledMemories: _initialRecalledMemories,
         ...compiled
       } = request.context;
       // The queue owns the Run's provenance; a compiler cannot turn a background Run into human input.
@@ -1108,14 +1129,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             : {}),
         ...(fresh ? { freshBackground: true as const } : {}),
       };
-      const entry = retained ?? live.get(sessionKey);
-      const continued =
-        request.historyMode === 'continuation' ||
-        (request.historyMode !== 'restore' &&
-          !fresh &&
-          request.binding?.bindingId === session.sessionId &&
-          (Boolean(request.background) ||
-            (continuationKey !== undefined && entry?.continuationKey === continuationKey)));
       if (entry && continuationKey !== undefined && !request.background)
         entry.continuationKey = continuationKey;
       const memoryContext = continued
@@ -1367,7 +1380,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     context: RequestContext,
     id: string,
     messageWindow: number | { messageId: string } = 200,
-    historyPage?: import('@hh/contracts').RuntimeHistoryPage,
+    historyPage?: import('@hi-harness/contracts').RuntimeHistoryPage,
     before?: { beforeSeq: number } | { beforeMessageId: string },
     nativePage?: { cursor?: string; limit?: number; localOnly?: boolean; nativeOnly?: boolean },
   ): Promise<ChatSnapshot | null> {
@@ -1409,10 +1422,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const configuredProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
     const kind = configuredProfile?.kind ?? session?.kind ?? profile(context, profileId).kind;
     const codexSidechat = conversation.purpose === 'history' && kind === 'codex';
-    const permission = ['codex', 'pi'].includes(kind)
+    const selectedPermission = ['codex', 'pi', 'claude-code', 'antigravity'].includes(kind)
       ? (conversation.runtimePermission ??
         (codexSidechat ? undefined : configuredProfile?.defaultPermission))
       : undefined;
+    const permission =
+      kind === 'antigravity' && selectedPermission === 'auto' ? 'ask' : selectedPermission;
     const nativeSessionId =
       conversation.historySession?.nativeSessionId ?? session?.nativeSessionId ?? '';
     const fileRoots = conversation.historySession?.cwd
@@ -1550,8 +1565,33 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
     }
     messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if ((conversation.purpose ?? 'main') === 'main') {
+      const recalledByRun = new Map<string, NonNullable<ConversationRun['recalledMemories']>>();
+      for (const detail of details) {
+        if (detail.run.recalledMemories?.length)
+          recalledByRun.set(detail.run.runId, detail.run.recalledMemories);
+      }
+      if (recalledByRun.size) {
+        const lastReplyByRun = new Map<string, ChatMessage>();
+        for (const message of messages) {
+          if (
+            message.role !== 'assistant' ||
+            message.card ||
+            message.userInputRequest ||
+            message.source?.kind === 'goal'
+          )
+            continue;
+          const runId =
+            message.runId ?? (message.source?.kind === 'speak' ? message.source.runId : undefined);
+          if (runId && recalledByRun.has(runId)) lastReplyByRun.set(runId, message);
+        }
+        for (const [runId, message] of lastReplyByRun) {
+          message.recalledMemories = structuredClone(recalledByRun.get(runId)!);
+        }
+      }
+    }
     const latestRun = details.find((detail) => detail.run.runId === latest?.runId);
-    const questions = new Map<string, import('@hh/contracts').RuntimeUserInputRequest>();
+    const questions = new Map<string, import('@hi-harness/contracts').RuntimeUserInputRequest>();
     if (latestRun && ['running', 'awaiting_approval'].includes(latestRun.run.status)) {
       for (const event of latestRun.events) {
         if (event.type === 'user_input_required') questions.set(event.request.id, event.request);
@@ -1816,17 +1856,23 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     context: RequestContext,
     id: string,
     profileId: string,
-    model?: import('@hh/contracts').RuntimeModelSelection | null,
-    permission?: import('@hh/contracts').RuntimePermission | null,
+    model?: import('@hi-harness/contracts').RuntimeModelSelection | null,
+    permission?: import('@hi-harness/contracts').RuntimePermission | null,
   ) {
     const selectedProfile = profile(context, profileId);
-    if (permission != null && !['codex', 'pi'].includes(selectedProfile.kind))
+    if (
+      permission != null &&
+      !['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
+    )
       throw new ApplicationError(
         'invalid_request',
-        'Session permissions require a Codex or Pi profile',
+        'Session permissions require a Codex, Pi, Claude Code, or Antigravity profile',
       );
-    if (selectedProfile.kind === 'pi' && permission === 'auto')
-      throw new ApplicationError('invalid_request', 'Pi supports ask or full permission');
+    if (
+      (selectedProfile.kind === 'pi' || selectedProfile.kind === 'antigravity') &&
+      permission === 'auto'
+    )
+      throw new ApplicationError('invalid_request', 'This profile supports ask or full permission');
     const previous = await conversations.get(context, id);
     let resolvedModel = model;
     const sidechatDefault =
@@ -1943,7 +1989,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         id,
         profileId,
         resolvedModel,
-        ['codex', 'pi'].includes(selectedProfile.kind) ? permission : null,
+        ['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
+          ? permission
+          : null,
         sidechatDefault,
       );
       if (confirmedLiveUpdate) {
@@ -2012,20 +2060,21 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       current.view.permission === (selected.runtimePermission ?? selectedProfile.defaultPermission);
     // ACP session creation can require CLI credentials. Open the session on the first turn.
     if (sameSelection || selectedProfile.kind === 'dsh') return (await snapshot(context, id))!;
-    const state = await conversations.runtimeState(context, id, {
-      messageLimitIfIdle: recoveryMessageLimit,
-    });
+    const state = await conversations.runtimeState(context, id);
     if (!state.turns.length) {
       const conversation = state.conversations[0]!;
-      const messages = state.messages;
       try {
+        // Session initialization only needs runtime settings (model, permission, system prompt,
+        // tools). Passing history without a binding reclassifies all past non-user messages as
+        // pending queued inputs and can exceed prompt transform size limits.
         const pack = await compiler.compile(context, {
           conversation,
-          messages,
+          messages: [],
+          continuationOnly: true,
           trigger: {
             messageId: randomUUID(),
             conversationId: id,
-            seq: messages.at(-1)?.seq ?? 0,
+            seq: 0,
             text: '',
             role: 'system',
             createdAt: now(),
@@ -2042,7 +2091,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   async function quotedInput(
     context: RequestContext,
     input: import('./chat-api.js').AppendMessageInput,
-  ): Promise<import('@hh/contracts').SendMessageInput> {
+  ): Promise<import('@hi-harness/contracts').SendMessageInput> {
     const { quote: requested, ...message } = input;
     if (requested === undefined) return message;
     const parsed = MessageQuoteInputSchema.safeParse(requested);
@@ -2092,7 +2141,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         conversations.sidechatConversations(context, page && { ...page, limit: page.limit + 1 }),
         page ? [] : conversations.sidechatFolders(context),
       ]);
-      const sessions: import('@hh/contracts').SidechatSummary[] = [];
+      const sessions: import('@hi-harness/contracts').SidechatSummary[] = [];
       let pendingOrigins = 0;
       const nextCursor =
         page && views.length > page.limit ? views[page.limit - 1]!.conversationId : undefined;
@@ -2450,7 +2499,21 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     },
     async respondApproval(context, id, approvalId, decision) {
       const { turns } = await conversations.runtimeState(context, id);
-      const turn = turns.find((item) => item.state === 'awaiting_approval');
+      let turn = turns.find((item) => item.state === 'awaiting_approval');
+      // Narrow race-window fix: if a live run has already entered awaiting_approval before the turn
+      // projection catches up, verify persisted run status instead of rejecting with conflict.
+      // Intentionally kept standalone without runtime/session prewarm lifecycle changes.
+      if (!turn?.runId) {
+        const active = turns.find(
+          (item) => item.runId && (item.state === 'starting' || item.state === 'running'),
+        );
+        if (active?.runId) {
+          const found = await options.storage.transaction(context, (tx) =>
+            readRun(tx, context, active.runId!),
+          );
+          if (found?.detail.run.status === 'awaiting_approval') turn = active;
+        }
+      }
       if (!turn?.runId) throw new ApplicationError('conflict', 'No pending approval');
       await port.respondApproval!(context, turn.runId, approvalId, decision);
     },

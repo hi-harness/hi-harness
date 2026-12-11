@@ -19,8 +19,10 @@ test('organizer keeps single actions as observations without a suggested batch q
   const examples = JSON.parse(systemPrompt.split('```json')[1].split('```')[0]);
   assert.deepEqual(
     examples.map((op) => op.type),
-    ['add', 'edit', 'delete'],
+    ['add', 'add', 'edit', 'delete'],
   );
+  assert.equal(examples[1].memory_type, 'observation');
+  assert.equal(examples[1].global, true);
   const { operationsSchema } = await import('../dist/generation-operations.js');
   assert.deepEqual(operationsSchema.parse(examples), examples);
   assert.equal(batches[0].request.outputSchema.items.anyOf[1].properties.type.const, 'delete');

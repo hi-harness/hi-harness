@@ -1,16 +1,23 @@
-import { isLocalExecutableFile } from '@hh/fs';
+import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
-import { acpEntryIdentity, harnessKinds } from '../install/harness-tools.js';
+import {
+  acpEntryIdentity,
+  harnessKinds,
+  installPluginPackage,
+  latestPluginVersion,
+} from '../install/harness-tools.js';
+import { runPluginCommandFromChat } from '../plugins/install-command.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
-import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
-import { createGoalTaskService } from '@hh/goals';
+import { runtimeEnvironmentTool } from './conversations/runtime-environment.js';
+import { currentModelUsageSource, withModelUsageSource } from '@hi-harness/model-usage';
+import { createGoalTaskService } from '@hi-harness/goals';
 import { createDesktopGoals } from './goals/desktop-goals.js';
-import { createGoalWorkspace, type GoalMutationHooks } from '@hh/goals';
-import { runHarnessInference } from '@hh/execution';
-import { createAttentionReader, createAttentionReadReceipts } from '@hh/notifications';
+import { createGoalWorkspace, type GoalMutationHooks } from '@hi-harness/goals';
+import { runHarnessInference } from '@hi-harness/execution';
+import { createAttentionReader, createAttentionReadReceipts } from '@hi-harness/notifications';
 import {
   createIssuedMemoryEvidence,
   withMemoryRead,
@@ -21,18 +28,18 @@ import {
   createModelUsageService,
   createBackgroundBudgetService,
   observeForConversation,
-} from '@hh/model-usage';
+} from '@hi-harness/model-usage';
 import { transformConversationPrompt } from './conversations/conversation-prompts.js';
 import {
   assessRecallWithDecision,
   codexRecallProvider,
-  createMainMemoryAssessor,
+  createChatMemoryAssessor,
 } from './memory/memory-recall-decision.js';
 import type { MemoryContextAssessor } from './memory/memory-context.js';
 import { createDecisionModelSettings } from './decisions/decision-settings.js';
-import { createManagedPets } from '@hh/plugin-sdk';
+import { createManagedPets } from '@hi-harness/plugin-sdk';
 import { join, resolve } from 'node:path';
-import { createSessionReferenceService } from '@hh/context';
+import { createSessionReferenceService } from '@hi-harness/context';
 import {
   createMemoryService,
   createRecentMemoryService,
@@ -40,30 +47,34 @@ import {
   createGraphExtractor,
   requestModelJson,
   type EmbeddingProvider,
-} from '@hh/memory';
-import { createDiagnosticService } from '@hh/diagnostics';
+} from '@hi-harness/memory';
+import { createDiagnosticService } from '@hi-harness/diagnostics';
 import { createDesktopDiagnosticReports } from './desktop-diagnostic-reports.js';
-import { localDirectoryHasEntries, readLocalConfigText, writePrivateTextFile } from '@hh/fs';
+import {
+  localDirectoryHasEntries,
+  readLocalConfigText,
+  writePrivateTextFile,
+} from '@hi-harness/fs';
 import { assembleRuntime, runtimeToken } from './runtime.js';
-import { createRuntimeModelSettings } from '@hh/runtime';
+import { createRuntimeModelSettings } from '@hi-harness/runtime';
 import {
   createScopedSecretStore,
   createRuntimeSecretStore,
   prepareIsolatedCodexLogin,
-} from '@hh/credentials';
+} from '@hi-harness/credentials';
 import { prepareMainReplyStyle } from './conversations/reply-style.js';
 import { configVariableTool } from './conversations/config-variable.js';
 import { createLocalCodexInference } from '../native-inference.js';
-import { upgradeEventStorage } from '@hh/events';
+import { upgradeEventStorage } from '@hi-harness/events';
 import {
   createScheduledConversationRouting,
   startEventProcessing,
   startLoop,
 } from './events/event-processing.js';
 import { createConfiguredDecisionProvider } from './decisions/decision.js';
-import { readAppDisplayLanguage } from './device-environment.js';
+import { readAppDisplayLanguage, renderCurrentTime } from './device-environment.js';
 import { createDefaultSchedules, defaultScheduleIds } from './schedules/default-schedules.js';
-import { createTaskConfirmationService } from '@hh/goals';
+import { createTaskConfirmationService } from '@hi-harness/goals';
 import {
   createGoalDefaultSchedules,
   type GoalDefaultSchedules,
@@ -80,13 +91,13 @@ import {
   type MemoryModel,
   type MemoryGenerationModelRef,
   type MemoryGenerationProfileModel,
-} from '@hh/memory/generation';
+} from '@hi-harness/memory/generation';
 import {
   createSkillToolService,
   createSourceToolService,
   createWorkspaceReadToolService,
   type ToolService,
-} from '@hh/tools';
+} from '@hi-harness/tools';
 import { createWorkspaceReader } from './workspace-read.js';
 import {
   deleteSkill,
@@ -97,7 +108,7 @@ import {
   SkillError,
   skillSummaries,
   prewarmSkillCatalog,
-} from '@hh/skills';
+} from '@hi-harness/skills';
 import { assembleIngestion } from './events/ingestion.js';
 import { withGoalContext } from './goals/goal-context.js';
 import {
@@ -113,13 +124,13 @@ import {
   readEnterpriseContext,
   readMemory,
   writeMemory,
-} from '@hh/context';
+} from '@hi-harness/context';
 import {
   startGateway,
   type GatewayHandle,
   type GatewayMemory,
   type GatewayMemoryWiki,
-} from '@hh/gateway';
+} from '@hi-harness/gateway';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   ApplicationError,
@@ -134,31 +145,35 @@ import {
   type AgentDefineProvider,
   type MemoryGenerationModelSelection,
   type MemoryServiceStatus,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import {
   createConversationService,
   type ConversationContextPort,
   type ConversationExecutionPort,
   type ConversationService,
-} from '@hh/conversations';
-import { createDebugExecution, debugContext } from '@hh/conversations/debug';
+} from '@hi-harness/conversations';
+import { createDebugExecution, debugContext } from '@hi-harness/conversations/debug';
 import type {
   PlannedMemoryStores,
   PlannedStatsStores,
   SqliteStorageHandle,
   StandaloneStorageHandle,
   StorageManager,
-} from '@hh/storage';
-import type { StorageInstancesController } from '@hh/contracts';
-import { createPluginHost, createAgentDefineProvider, createPluginRegistry } from '@hh/plugin-sdk';
-import { createPromptService } from '@hh/prompts';
+} from '@hi-harness/storage';
+import type { StorageInstancesController } from '@hi-harness/contracts';
+import {
+  createPluginHost,
+  createAgentDefineProvider,
+  createPluginRegistry,
+} from '@hi-harness/plugin-sdk';
+import { createPromptService } from '@hi-harness/prompts';
 import {
   configureLogging,
   createLogger,
   observePreparation,
   registerDebugTracing,
-} from '@hh/observability';
-import { createAgentDirectory, createAccountAuthentication } from '@hh/identity';
+} from '@hi-harness/observability';
+import { createAgentDirectory, createAccountAuthentication } from '@hi-harness/identity';
 import type {
   RuntimeServiceConfig,
   RuntimeServiceDependencies,
@@ -564,6 +579,8 @@ async function startWithProvider(
   const defaultSkillSync = dependencies.syncDefaultSkills;
   const defaultSkillSyncReadyAfter = new Map<string, number>();
   const defaultSkillSyncStop = new AbortController();
+  const backgroundLocalStop = new AbortController();
+  let backgroundLocalStart: Promise<void> | undefined;
   function scheduleDefaultSkills(
     context: RequestContext,
     workspace: string,
@@ -630,7 +647,20 @@ async function startWithProvider(
   const pluginSecrets = createRuntimeSecretStore(
     join(config.storage.dataRoot, 'auth', 'plugin-secrets.json'),
   );
+  // A custom installer may use private package names. Never send them to npm by default.
+  const lookupVersion =
+    dependencies.latestPluginVersion ??
+    (dependencies.installPluginPackage ? undefined : latestPluginVersion);
   const plugins = createPluginHost({
+    packages: {
+      root: resolve(config.storage.dataRoot, 'plugins', 'npm'),
+      install: dependencies.installPluginPackage ?? installPluginPackage,
+      ...(lookupVersion && { latestVersion: lookupVersion }),
+    },
+    mountChannel(context, plugin, restore) {
+      if (!ingestion) throw new ApplicationError('unavailable', 'Channel host is not ready');
+      return ingestion.channels.mountPackage(context, plugin, restore);
+    },
     displayLanguage: () => readAppDisplayLanguage(deviceEnvironmentFile),
     secrets: (context, pluginId) =>
       createScopedSecretStore(pluginSecrets, context, 'plugin', pluginId),
@@ -760,7 +790,7 @@ async function startWithProvider(
     },
   });
   let ingestion: Awaited<ReturnType<typeof assembleIngestion>> | undefined;
-  const discoveredDeployments: import('@hh/plugin-sdk').ChannelDeployment[] = [];
+  const discoveredDeployments: import('@hi-harness/plugin-sdk').ChannelDeployment[] = [];
   const closeDiscoveredDeployments = () => Promise.all(discoveredDeployments.map((d) => d.close()));
   let processing: ReturnType<typeof startEventProcessing> | undefined;
   let decisionEnabled: ((context: RequestContext) => Promise<boolean>) | undefined;
@@ -771,7 +801,7 @@ async function startWithProvider(
   let memoryProcessing: ReturnType<typeof createMemoryProcessing> | undefined;
   let localMemoryReader: LocalMemoryReader | undefined;
   let memoryWriter:
-    | ((context: RequestContext) => Promise<import('@hh/memory/generation').MemoryService>)
+    | ((context: RequestContext) => Promise<import('@hi-harness/memory/generation').MemoryService>)
     | undefined;
   let sourceTools: ToolService | undefined;
   const memoryModifyTools = createMemoryModifyTools({
@@ -818,7 +848,7 @@ async function startWithProvider(
         ...dependencies.memoryReranker,
         assess: (
           context: RequestContext,
-          input: Parameters<NonNullable<import('@hh/memory').MemoryReranker['assess']>>[1],
+          input: Parameters<NonNullable<import('@hi-harness/memory').MemoryReranker['assess']>>[1],
         ) =>
           modelUsage.observe(
             context,
@@ -833,7 +863,7 @@ async function startWithProvider(
           ),
       }
     : dependencies.memoryReranker;
-  let mainMemoryAssessor: MemoryContextAssessor | undefined;
+  let chatMemoryAssessor: MemoryContextAssessor | undefined;
   const baseCompiler: ConversationContextPort | undefined =
     dependencies.context ??
     (config.runtimeConfigPath
@@ -871,11 +901,11 @@ async function startWithProvider(
               const isMain = (input.conversation.purpose ?? 'main') === 'main';
               const recall = recallLocalMemory;
               const memoryRecall =
-                input.background || input.conversation.purpose === 'history' || !recall
+                input.background || !recall
                   ? undefined
                   : observePreparation('context.recall_memory', () => recall(context, input));
               const compileAndTransform = async () => {
-                const [agentDefinition, identity, scopedPreferences, replyStyleText] =
+                const [agentDefinition, identity, scopedPreferences, replyStyleText, currentTime] =
                   await Promise.all([
                     observePreparation('context.read_agent', () => agents.getDefinition(context)),
                     observePreparation('context.read_account', async () => {
@@ -903,6 +933,7 @@ async function startWithProvider(
                     isMain
                       ? prepareMainReplyStyle((signal) => agents.readReplyStyle(context, signal))
                       : undefined,
+                    renderCurrentTime(deviceEnvironmentFile),
                   ]);
                 const {
                   replyStyleText: _suppliedReplyStyle,
@@ -936,11 +967,10 @@ async function startWithProvider(
                       ? undefined
                       : {
                           local: memoryRecall,
-                          assessor: isMain
-                            ? (mainMemoryAssessor ?? memoryAssessor)
-                            : memoryAssessor,
+                          assessor: chatMemoryAssessor ?? memoryAssessor,
                         },
                     backgroundBudget.executionPolicy,
+                    currentTime,
                   ),
                 );
               };
@@ -997,6 +1027,19 @@ async function startWithProvider(
       ),
   });
   const configTool = configVariableTool(agents, () => conversations);
+  const environmentTool = runtimeEnvironmentTool({
+    ...(dependencies.diagnostics?.build !== undefined
+      ? { build: dependencies.diagnostics.build }
+      : {}),
+    deviceEnvironmentFile,
+    ...(config.gateway.publicUrl ? { publicUrl: config.gateway.publicUrl } : {}),
+    ...(config.models.defaultProvider
+      ? { defaultModelProvider: config.models.defaultProvider }
+      : {}),
+    decisionEnabled: config.decision?.enabled === true,
+    ...(config.decision?.enabled ? { decisionProvider: config.decision.provider } : {}),
+    conversations: () => conversations,
+  });
   const workspaceTools = createWorkspaceReadToolService({
     read: createWorkspaceReader({
       workspace: async (context) => (await agents.getDefinition(context)).workspace,
@@ -1073,7 +1116,9 @@ async function startWithProvider(
           ...(dependencies.harnessInstallations
             ? { harnessInstallations: dependencies.harnessInstallations }
             : {}),
-          backgroundSubagentRecovery: dependencies.backgroundSubagentRecovery === true,
+          backgroundSubagentRecovery:
+            dependencies.backgroundSubagentRecovery === true ||
+            dependencies.deferBackgroundStartup === true,
           ...(dependencies.createConversationIntegration
             ? { createConversationIntegration: dependencies.createConversationIntegration }
             : {}),
@@ -1135,6 +1180,7 @@ async function startWithProvider(
             skillTools,
             workspaceTools,
             configTool,
+            environmentTool,
           ],
           ...(browser && { sidechatBrowserTool: browser.toolName }),
           ...(browserConnection && { taskReceiptKey: browserConnection.taskReceiptKey }),
@@ -1208,7 +1254,7 @@ async function startWithProvider(
             goalId: string,
             input: {
               note: string;
-              eventReference: import('@hh/contracts').MessageEventReference;
+              eventReference: import('@hi-harness/contracts').MessageEventReference;
             },
           ) {
             const goal = await scopedGoal(context, goalId);
@@ -1467,6 +1513,7 @@ async function startWithProvider(
         dependencies.ingestion,
         processing.events,
         registry,
+        Boolean(dependencies.deferBackgroundStartup),
       );
     } else {
       // Installations without a static ingestion file still contribute their application catalogs.
@@ -1504,19 +1551,17 @@ async function startWithProvider(
           });
         }
       }
-      if (discoveredDeployments.length)
-        ingestion = assembleIngestion(
-          hookedStorage,
-          {
-            dataDirectory: config.storage.dataRoot,
-            deployments: discoveredDeployments,
-            channels: discoveredDeployments.flatMap((d) =>
-              d.registration ? [d.registration] : [],
-            ),
-          },
-          processing.events,
-          registry,
-        );
+      ingestion = assembleIngestion(
+        hookedStorage,
+        {
+          dataDirectory: config.storage.dataRoot,
+          deployments: discoveredDeployments,
+          channels: discoveredDeployments.flatMap((d) => (d.registration ? [d.registration] : [])),
+        },
+        processing.events,
+        registry,
+        Boolean(dependencies.deferBackgroundStartup),
+      );
     }
     sourceTools = createSourceToolService(processing.events, ingestion?.channels);
     const taskConfirmations = createTaskConfirmationService(storage, conversations, {
@@ -1632,7 +1677,7 @@ async function startWithProvider(
       },
     });
     if (decisionReranker) {
-      const assessMainRecall = createMainMemoryAssessor({
+      const assessChatRecall = createChatMemoryAssessor({
         selection: generationSettings.recallProvider,
         runtimes: nativeRuntime?.runtimes,
         async assessConfigured(context, input, selection) {
@@ -1647,7 +1692,7 @@ async function startWithProvider(
           );
         },
       });
-      mainMemoryAssessor = {
+      chatMemoryAssessor = {
         async assess(context, input, signal) {
           return modelUsage.observe(
             context,
@@ -1658,7 +1703,7 @@ async function startWithProvider(
               sessionId: 'memory-recall',
               title: '记忆召回判断',
             },
-            () => assessMainRecall(context, input, signal),
+            () => assessChatRecall(context, input, signal),
           );
         },
       };
@@ -2227,7 +2272,12 @@ async function startWithProvider(
     });
     if (publishedMemoryStore && projection) {
       memoryWriter = memoryWikiService;
-      localMemoryReader = { store: publishedMemoryStore, projection, generated: memoryWikiReader };
+      localMemoryReader = {
+        store: publishedMemoryStore,
+        projection,
+        generated: memoryWikiReader,
+        originalNeighbors: memoryStorage.memory.originalNeighbors,
+      };
     }
     scopedPreferenceRules = memoryWikiReader.scopedPreferences;
     const ideaPlugins = config.memory?.enabled
@@ -2365,7 +2415,6 @@ async function startWithProvider(
           rerank: false,
           maxContentChars: 4_000,
           now: memorySourceTimeInZone(input.trigger.createdAt, hostTimezone()),
-          ...(input.conversation.goalId ? { goalId: input.conversation.goalId } : {}),
         });
         const items = projection
           ? await projection.filterForConversation(context, result.items, input.conversation)
@@ -2447,6 +2496,7 @@ async function startWithProvider(
     if (dependencies.ingestion) {
       await authorizeLocal(dependencies.ingestion.context);
       await upgradeEventStorage(hookedStorage, dependencies.ingestion.context);
+      await plugins.initialize(dependencies.ingestion.context);
       await ingestion!.resume(dependencies.ingestion.context);
       memoryProcessing.resume(dependencies.ingestion.context);
     }
@@ -2530,6 +2580,15 @@ async function startWithProvider(
         nativeRuntime!.runtimes.registerHarnessProfile(profile);
       },
     };
+    async function canManageInstallations(context: RequestContext, bearer: string) {
+      if (dependencies.canManageHarnesses) return dependencies.canManageHarnesses(context);
+      return (
+        !dependencies.authenticate &&
+        config.accounts.some(
+          (account) => account.manageHarnesses === true && sameToken(account.token, bearer),
+        )
+      );
+    }
     const installs = dependencies.harnessInstallations;
     const localGatewayHost =
       !config.gateway.host ||
@@ -2542,17 +2601,9 @@ async function startWithProvider(
         discover: (kind) => installs.discover(kind),
         localRuntime: localGatewayHost,
       });
-    const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
+    const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
       installs && {
-        async canManage(context, bearer) {
-          if (dependencies.canManageHarnesses) return dependencies.canManageHarnesses(context);
-          return (
-            !dependencies.authenticate &&
-            config.accounts.some(
-              (account) => account.manageHarnesses === true && sameToken(account.token, bearer),
-            )
-          );
-        },
+        canManage: canManageInstallations,
         async codexStatus(context, selectedOnly) {
           const status = await installs.codexStatus(selectedOnly);
           const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
@@ -2574,7 +2625,7 @@ async function startWithProvider(
           const rows = await Promise.all(
             kinds.map(async (kind) => {
               const entry = await installs.discover(kind, true);
-              if (requestedKind && kind === 'dsh')
+              if (requestedKind && (kind === 'dsh' || kind === 'claude-code'))
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
                   await acpEntryIdentity(entry),
@@ -2830,6 +2881,17 @@ async function startWithProvider(
           }
         : {}),
       plugins: ideaPlugins,
+      canManageInstallations,
+      async runPluginCommandFromChat(context, input, action) {
+        await runPluginCommandFromChat(
+          context,
+          input,
+          action,
+          conversations,
+          plugins,
+          await readAppDisplayLanguage(deviceEnvironmentFile),
+        );
+      },
       async verifyAccountSession(context, providerId) {
         const provider = dependencies.accountLoginProviders?.find((item) => item.id === providerId);
         return (await provider?.verifySession?.(context)) ?? 'unavailable';
@@ -2861,7 +2923,12 @@ async function startWithProvider(
       }),
     );
     startupPhase(dependencies, 'gateway_listening');
-    if (localRuntimes) await dependencies.startLocalRuntimes?.(localRuntimes);
+    if (localRuntimes) {
+      await dependencies.registerLocalRuntimes?.(localRuntimes);
+      if (!dependencies.deferBackgroundStartup) {
+        await dependencies.startLocalRuntimes?.(localRuntimes);
+      }
+    }
     if (!dependencies.authenticate) {
       enterpriseContextRefresh = startLoop(
         async () => {
@@ -2902,12 +2969,25 @@ async function startWithProvider(
     }
     if (nativeRuntime || dependencies.ingestion)
       await writeRuntimeState(config.storage.dataRoot, gateway.url);
+    if (dependencies.deferBackgroundStartup && localRuntimes && dependencies.startLocalRuntimes) {
+      const startLocalRuntimes = dependencies.startLocalRuntimes;
+      backgroundLocalStart = Promise.resolve()
+        .then(() => startLocalRuntimes(localRuntimes, backgroundLocalStop.signal))
+        .catch((error) => {
+          if (!backgroundLocalStop.signal.aborted) {
+            log.warn('local_runtimes.background_start_failed', {
+              errorType: error instanceof Error ? error.name : 'Unknown',
+            });
+          }
+        });
+    }
     return {
       url: gateway.url,
       ...(localRuntimes ? { localRuntimes } : {}),
       ...(nativeRuntime ? { tryPauseForRestart: nativeRuntime.tryPauseForRestart } : {}),
       beginStorageRestart() {
         defaultSkillSyncStop.abort();
+        backgroundLocalStop.abort();
       },
       storage: {
         databasePath: storage.databasePath,
@@ -2917,12 +2997,14 @@ async function startWithProvider(
       stop() {
         stopping ??= (async () => {
           defaultSkillSyncStop.abort();
+          backgroundLocalStop.abort();
           const failures: unknown[] = [];
           for (const [stage, close] of [
             ['external_login', () => externalLogin?.close()],
             ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['gateway', () => gateway!.close()],
+            ['background_local_runtimes', () => backgroundLocalStart ?? Promise.resolve()],
             ['diagnostic_reports', () => diagnosticReports?.close()],
             ['ingestion', () => ingestion?.close()],
             ['channel_deployments', closeDiscoveredDeployments],
@@ -2966,10 +3048,12 @@ async function startWithProvider(
     };
   } catch (error) {
     defaultSkillSyncStop.abort();
+    backgroundLocalStop.abort();
     externalLogin?.close();
     for (const close of [
       () => browserConnection?.close() ?? Promise.resolve(),
       () => gateway?.close(),
+      () => backgroundLocalStart ?? Promise.resolve(),
       () => diagnosticReports?.close(),
       () => ingestion?.close(),
       closeDiscoveredDeployments,

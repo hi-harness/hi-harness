@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { SidechatWorkspace } from '@hh/contracts';
+import type { SidechatWorkspace } from '@hi-harness/contracts';
 import {
   createSidechatDraft,
   readySidechatSources,
