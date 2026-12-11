@@ -1,0 +1,32 @@
+apps/mobile/src/App.tsx
+  h_294d6cfcde7f02 7,9-10,14,44,48,53,57-70,72,76-77,80-84,93,98-102,108-112,118-121,124-158,174-190,214,254-363
+apps/mobile/src/features/chat/LiveApprovalCard.tsx
+  h_294d6cfcde7f02 1-461
+apps/mobile/src/features/chat/LiveChatScreen.tsx
+  h_294d6cfcde7f02 1-1562
+apps/mobile/src/features/chat/SidechatSheets.tsx
+  h_294d6cfcde7f02 1-382
+apps/mobile/src/features/chat/chat-projection.ts
+  h_294d6cfcde7f02 1-313
+apps/mobile/src/features/drawer/NavigationDrawer.tsx
+  h_294d6cfcde7f02 1,11,15,22-25,28-31,35-38,41-44,47,58-59,93-97,147-150,170,179-206,215,217,219-222,224-230,232-242,244,248-343,348-358,360-362,365,369,381-382,388,402-410,412-415
+apps/mobile/src/session/chat-coordinator.tsx
+  h_294d6cfcde7f02 1-967
+apps/mobile/src/ui/MarkdownView.tsx
+  h_294d6cfcde7f02 1-501
+apps/mobile/tests/chat-projection.unit.test.mjs
+  h_294d6cfcde7f02 1-215
+packages/gateway/src/server.ts
+  h_294d6cfcde7f02 38,43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "ceedd95a2d4c4329f21e71fc2176db1094c4d149",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
