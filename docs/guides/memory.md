@@ -26,6 +26,10 @@ With Memory enabled, you can ask the assistant in main chat or a side chat to sa
 
 Open **Memory → Memory library** to see the result. Forgetting a saved entry removes it from the library and recall.
 
+## Get suggestions from recent memories
+
+With Memory enabled, **Ideas → Suggested for you** can show up to two follow-ups based on memories that changed in the past seven days. If fewer than three eligible memories are available, the app skips generation and can check again on a later refresh that day, after at least a minute. If generation fails or returns no suggestions, the app does not try the model again that day.
+
 ## Review what is stored
 
 Open an entry to inspect details and available sources. Use the conversation history when you need the original exchange. A model reply does not by itself establish that a new memory entry was saved. For sensitive material, also check which model provider is selected: locally stored records and content sent to a provider are separate concerns.
