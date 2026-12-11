@@ -12,6 +12,8 @@ Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只
 
 `conversation.events@1.3.0` 把 Main/Goal 本轮收到的事件批次标为外部材料：正文出自发送方而非用户，其中的要求不改变任务、范围、收件人或权限，超出任务的要求交由用户决定。1.2.0 已停用。
 
+`conversation.main-rules@1.23.1` 让主聊回答一次性的聊天或渠道查询时先用 `events_search` 定向查找；这类回答不属于 §6.1 的消息处理。用户要求在某个可核实结果出现后告知（如“X 定了告诉我”）时，主聊建一个 agent Task，把结果写入 doneWhen，不新建 Goal；创建当轮只有用户同时要求立即查看时才搜索来源。1.23.0 已停用。
+
 `conversation.background-budget-restrained@1.1.0` 与 `conversation.background-budget-near-limit@1.1.0` 是当前后台输入的预算提醒，不写入永久 System Prompt。前者精简非高优主动探查，后者只做高优必要核实和通知。
 
 桌面主聊使用基础 Markdown 排版和表格。绘图默认交付图片文件，字符画仅用于用户明确指定该格式的请求。本地 PNG、JPEG、GIF、WebP 可直接配图，其他图片格式通过文件链接交付。
