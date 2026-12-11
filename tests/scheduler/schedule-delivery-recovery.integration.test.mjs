@@ -126,6 +126,44 @@ test('unknown delivery freezes target, policy, version and body across edit and 
   assert.equal((await restarted.get(context, plan.scheduleId)).instruction, 'Replacement');
 });
 
+for (const { name, expression, createdAt, resumedAt, expected } of [
+  {
+    name: 'runs the spring-forward occurrence at its scheduled instant',
+    expression: '30 2 * * *',
+    createdAt: '2026-03-06T12:00:00Z',
+    resumedAt: '2026-03-08T07:30:00Z',
+    expected: ['2026-03-08T07:30:00.000Z'],
+  },
+  {
+    name: 'skips the expired fall-back occurrence during the repeated hour',
+    expression: '30 1 * * *',
+    createdAt: '2026-10-30T12:00:00Z',
+    resumedAt: '2026-11-01T06:30:00Z',
+    expected: [],
+  },
+]) {
+  test(name, async (t) => {
+    const f = await fixture(t);
+    f.advance(Date.parse(createdAt) - f.now());
+    await f.scheduler.create(context, {
+      ...fields,
+      operationId: 'dst-transition',
+      timezone: 'America/New_York',
+      rule: { kind: 'cron', expression },
+      target: { type: 'main_session', id: 'main' },
+      startWindowSeconds: 300,
+    });
+
+    f.advance(Date.parse(resumedAt) - f.now());
+    await f.scheduler.processDue(context);
+
+    assert.deepEqual(
+      f.deliveries.map(({ plannedAt }) => plannedAt),
+      expected,
+    );
+  });
+}
+
 test('deferred Goal parks without reads and only matching wake resumes it; expiry skips one occurrence', async (t) => {
   let paused = true;
   let calls = 0;
