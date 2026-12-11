@@ -9,6 +9,8 @@ export type ErrorCode =
   | 'codex_thread_busy'
   | 'sidechat_running'
   | 'cursor_expired'
+  | 'harness_cli_missing'
+  | 'harness_startup_failed'
   | 'unavailable'
   | 'unknown_outcome'
   | 'too_large'

@@ -3,7 +3,9 @@ import test from 'node:test';
 import {
   createReferenceSessionReader,
   loadReferencePages,
+  loadReferenceLibrary,
   referenceGroups,
+  referenceMenuState,
 } from './session-reference-pages.js';
 const sources = [
   { id: 'codex', label: 'Codex', iconUrl: '/codex.png' },
@@ -16,7 +18,7 @@ test('an unavailable source cannot hide successful sources, and failed next page
     return { items: [{ id: 'one', title: 'available' }], nextCursor: 'cursor' };
   });
   assert.equal(referenceGroups(pages).flatMap((group) => group.items).length, 1);
-  assert.equal(pages[1]!.failed, true);
+  assert.equal(pages[1]!.failure, 'not_connected');
   const next = await loadReferencePages(
     sources,
     '',
@@ -30,6 +32,7 @@ test('an unavailable source cannot hide successful sources, and failed next page
     referenceGroups(pages).map((group) => group.items),
   );
   assert.equal(next[0]!.nextCursor, 'cursor');
+  assert.equal(next[0]!.failure, 'unknown');
 });
 
 test('warmed first pages deduplicate opening, expire and never cross identity or cache searches', async (t) => {
@@ -67,4 +70,35 @@ test('warmed first pages deduplicate opening, expire and never cross identity or
   now += 30_001;
   await read(input);
   assert.equal(calls, 6, 'expired history is refreshed');
+});
+
+test('flat sources offer More chats after a successful page, including an empty page', async () => {
+  const pages = await loadReferencePages(sources, '', async ({ sourceId }) => {
+    if (sourceId === 'codex') throw Error('harness_cli_missing');
+    return { items: [] };
+  });
+  assert.equal(referenceMenuState(pages, ['archive']).action, 'settings');
+  assert.equal(referenceMenuState(pages, []).action, 'more');
+  assert.equal(referenceMenuState([pages[1]!], ['archive']).action, undefined);
+  const denied = await loadReferencePages(sources, '', async () => {
+    throw Error('forbidden');
+  });
+  assert.deepEqual(referenceMenuState(denied, []).failures, ['forbidden']);
+  assert.equal(referenceMenuState(denied, []).action, undefined);
+});
+
+test('a failed menu query leaves an independent project library reachable', async () => {
+  const source = { id: 'project-search', label: 'Projects', hasProjects: true };
+  const read = async () => {
+    throw Error('not_found');
+  };
+  const pages = await loadReferencePages([source], '', read);
+  const library = await loadReferenceLibrary([source], '', read, async () => [
+    {
+      project: { id: 'work', name: 'Work' },
+      items: [{ id: 'session', title: 'Available in project' }],
+    },
+  ]);
+  assert.equal(library.sections[0]?.items[0]?.id, 'session');
+  assert.equal(referenceMenuState(pages, []).action, 'more');
 });

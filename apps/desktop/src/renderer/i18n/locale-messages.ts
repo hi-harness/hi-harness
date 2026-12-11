@@ -2873,8 +2873,14 @@ export const zhCN = {
   'desktop.sessionReferences.upload': '上传文件',
   'desktop.sessionReferences.searching': '搜索中…',
   'desktop.sessionReferences.loading': '读取中…',
-  'desktop.sessionReferences.partialFailure': '部分会话读取失败。',
-  'desktop.sessionReferences.unavailable': '暂时无法读取会话。',
+  'desktop.sessionReferences.failure.harness_cli_missing': '未找到 {source} 的可用安装。',
+  'desktop.sessionReferences.failure.harness_startup_failed': '{source} 执行器未能启动。',
+  'desktop.sessionReferences.failure.rate_limited': '请求过于频繁，请稍后重试。',
+  'desktop.sessionReferences.failure.not_found': '找不到请求的会话来源或会话。',
+  'desktop.sessionReferences.failure.unavailable': '会话服务暂时不可用，请稍后重试。',
+  'desktop.sessionReferences.failure.not_connected': '请检查会话来源的登录或连接状态。',
+  'desktop.sessionReferences.failure.forbidden': '当前账号没有读取此来源的权限。',
+  'desktop.sessionReferences.failure.unknown': '暂时无法读取会话。',
   'desktop.sessionReferences.noMatches': '没有匹配的会话',
   'desktop.sessionReferences.moreSource': '更多 {source} 会话',
   'desktop.sessionReferences.moreChats': '更多会话',
@@ -6180,8 +6186,19 @@ export const en = {
   'desktop.sessionReferences.upload': 'Upload file',
   'desktop.sessionReferences.searching': 'Searching…',
   'desktop.sessionReferences.loading': 'Loading…',
-  'desktop.sessionReferences.partialFailure': 'Some chats could not be loaded.',
-  'desktop.sessionReferences.unavailable': 'Could not load chats.',
+  'desktop.sessionReferences.failure.harness_cli_missing':
+    'No usable {source} installation was found.',
+  'desktop.sessionReferences.failure.harness_startup_failed':
+    'The {source} runtime could not start.',
+  'desktop.sessionReferences.failure.rate_limited': 'Too many requests. Try again later.',
+  'desktop.sessionReferences.failure.not_found': 'The requested chat or source could not be found.',
+  'desktop.sessionReferences.failure.unavailable':
+    'The chat service is temporarily unavailable. Try again later.',
+  'desktop.sessionReferences.failure.not_connected':
+    'Check the sign-in or connection for this chat source.',
+  'desktop.sessionReferences.failure.forbidden':
+    'This account does not have permission to read the source.',
+  'desktop.sessionReferences.failure.unknown': 'Could not load chats.',
   'desktop.sessionReferences.noMatches': 'No matching chats',
   'desktop.sessionReferences.moreSource': 'More {source} chats',
   'desktop.sessionReferences.moreChats': 'More chats',

@@ -566,6 +566,8 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
                     : code === 'unavailable' ||
                         code === 'unknown_outcome' ||
                         code === 'cli_install_failed' ||
+                        code === 'harness_cli_missing' ||
+                        code === 'harness_startup_failed' ||
                         code === 'temp_dir_unavailable'
                       ? 503
                       : 409,
