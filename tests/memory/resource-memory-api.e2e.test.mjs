@@ -247,7 +247,8 @@ test('main chat, sidechat and Goals inject the same account-scoped local memory'
           .map(({ content }) =>
             Array.isArray(content) ? content.map(({ text }) => text).join('\n') : content,
           )
-          .find((content) => content.includes(question));
+          // The sidechat title request quotes the question, while the chat turn uses its own line.
+          .find((content) => content.split('\n').includes(question));
         if (!userInput) {
           const { status, turns } = await chat.get(conversation.conversationId);
           assert.fail(

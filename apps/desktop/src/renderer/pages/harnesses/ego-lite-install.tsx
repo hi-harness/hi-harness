@@ -1,3 +1,4 @@
+import { ProgressBar } from '@heroui/react/progress-bar';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../host/desktop-bridge.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
@@ -12,7 +13,7 @@ type Method = 'egoLiteStatus' | 'egoLiteInstall' | 'egoLiteOpen';
 type State = 'notInstalled' | 'needsSetup' | 'needsOpen' | 'ready';
 type Snapshot =
   | { state: State }
-  | { state: 'installing'; phase: 'downloading' | 'installing'; percent?: number };
+  | { state: 'installing'; phase: 'downloading' | 'installing'; percent?: number | null };
 
 export type EgoLiteStatusCache = { egoLite?: { state: State } };
 
@@ -55,7 +56,7 @@ const actions = {
     return t('settings.egoLiteInstall.installEgoLite');
   },
   get needsSetup() {
-    return t('settings.egoLiteInstall.openAndFinishSetup');
+    return t('settings.egoLiteInstall.openBrowserToFinishSetup');
   },
   get needsOpen() {
     return t('settings.egoLiteInstall.openBrowser');
@@ -74,9 +75,7 @@ const statuses = {
   get needsOpen() {
     return t('settings.egoLiteInstall.installedOpenTheBrowserTo');
   },
-  get ready() {
-    return t('settings.egoLiteInstall.ready');
-  },
+  ready: '',
 };
 
 export function WindowsEgoLiteNotice({
@@ -211,8 +210,13 @@ export function EgoLiteInstall({
       setPending(undefined);
     }
   }
-  const phase = snapshot?.state === 'installing' ? snapshot.phase : 'downloading';
-  const percent = snapshot?.state === 'installing' ? snapshot.percent : undefined;
+  const progress = snapshot?.state === 'installing' ? snapshot : undefined;
+  const phase = progress?.phase ?? 'downloading';
+  const percent = progress?.percent;
+  const stage =
+    phase === 'downloading'
+      ? t('settings.egoLiteInstall.downloading')
+      : t('settings.egoLiteInstall.installing');
   const status =
     pending === 'egoLiteOpen' && state === 'needsSetup'
       ? t('settings.egoLiteInstall.selectOpenIfMacosAsks')
@@ -225,19 +229,25 @@ export function EgoLiteInstall({
         : '';
   const name = t('settings.egoLiteInstall.egoLiteBrowser');
   const description = t('settings.egoLiteInstall.letHhBrowseFindInformation');
-  const installed = state !== undefined && state !== 'notInstalled';
   const actionNeeded = error && (error.method !== 'egoLiteStatus' || !state);
+  const ready = state === 'ready' && !pending && !actionNeeded;
+  const stateLabels = {
+    notInstalled: t('settings.harnessSettings.notInstalled'),
+    needsSetup: t('settings.egoLiteInstall.setupRequired'),
+    needsOpen: installedWindows()
+      ? t('settings.egoLiteInstall.installed')
+      : t('settings.egoLiteInstall.openRequired'),
+    ready: t('settings.egoLiteInstall.available'),
+  };
   const statusText = actionNeeded
     ? t('settings.harnessSettings.actionNeeded')
     : installing
-      ? t('settings.egoLiteInstall.installing')
+      ? stage
       : pending
         ? labels[pending]
-        : installed
-          ? t('settings.egoLiteInstall.installed')
-          : state
-            ? t('settings.harnessSettings.notInstalled')
-            : t('settings.harnessSettings.unknown');
+        : state
+          ? stateLabels[state]
+          : t('settings.harnessSettings.unknown');
   return (
     <>
       <SettingsListRow
@@ -261,66 +271,54 @@ export function EgoLiteInstall({
             </button>
           )
         }
-        ready={installed && !pending && !actionNeeded}
+        ready={ready}
         onOpen={() => setOpen(true)}
       />
       <OverlayPresence>
         {open && (
           <Drawer className="channel-drawer" title={name} onClose={() => setOpen(false)}>
             <div className="channel-detail-scroll">
-              <div className="channel-detail-identity">
-                <span className="channel-logo">
-                  <img src="./ego-lite.png" alt="" />
-                </span>
-                <div>
-                  <h2>{name}</h2>
-                  <span
-                    className={
-                      'settings-list-status' +
-                      (installed && !pending && !actionNeeded ? ' ready' : '')
-                    }
-                  >
-                    {statusText}
-                  </span>
-                </div>
-              </div>
-              {installing && (
-                <span className="ego-lite-progress">
-                  <progress
-                    aria-label={
-                      phase === 'installing'
-                        ? t('settings.egoLiteInstall.installationProgress')
-                        : t('settings.egoLiteInstall.downloadProgress')
-                    }
-                    max={100}
-                    value={percent}
-                  />
-                  {percent !== undefined && <span>{percent}%</span>}
-                </span>
+              {installing ? (
+                <ProgressBar
+                  className="ego-lite-progress"
+                  size="sm"
+                  aria-label={
+                    phase === 'installing'
+                      ? t('settings.egoLiteInstall.installationProgress')
+                      : t('settings.egoLiteInstall.downloadProgress')
+                  }
+                  isIndeterminate={percent == null}
+                  value={percent ?? 0}
+                >
+                  <div className="ego-lite-progress-label">
+                    <span>{stage}</span>
+                    {percent != null && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <ProgressBar.Output />
+                      </>
+                    )}
+                  </div>
+                  <ProgressBar.Track>
+                    <ProgressBar.Fill />
+                  </ProgressBar.Track>
+                </ProgressBar>
+              ) : (
+                <p className={'settings-list-status' + (ready ? ' ready' : '')} role="status">
+                  {statusText}
+                </p>
               )}
               <p className="channel-description">{description}</p>
-              <p className="channel-description" role="status">
-                {status}
-              </p>
+              {status && <p className="channel-description">{status}</p>}
               {error && <FeedbackToast tone="danger">{error.message}</FeedbackToast>}
             </div>
-            <footer className="channel-detail-footer">
-              <button
-                className="ego-lite-action"
-                disabled={pending !== undefined || installing}
-                onClick={() => void run()}
-              >
-                {installing
-                  ? phase === 'installing'
-                    ? t('settings.egoLiteInstall.installing')
-                    : t('settings.egoLiteInstall.downloading')
-                  : pending
-                    ? labels[pending]
-                    : state
-                      ? actions[state]
-                      : t('settings.egoLiteInstall.checkAgain')}
-              </button>
-            </footer>
+            {!pending && !installing && (
+              <footer className="channel-detail-footer">
+                <button type="button" className="ego-lite-action" onClick={() => void run()}>
+                  {state ? actions[state] : t('settings.egoLiteInstall.checkAgain')}
+                </button>
+              </footer>
+            )}
           </Drawer>
         )}
       </OverlayPresence>

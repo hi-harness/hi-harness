@@ -150,7 +150,7 @@ macOS 原生开发（需要 Xcode Command Line Tools）：配置好本地 Runtim
 
 原生 dev 允许 Web Inspector；开发启动失败不会降级为生产包或连接其他服务。只有以 `--development --dev-server` 编译的二进制接受 `--dev-url http://127.0.0.1:4318`，导航和桥接均限制在该 origin，正式包仍只信任 hh://app。更换 Xcode 工具链后可删除开发缓存再启动。
 
-macOS 原生端在「设置 → 通用 → 本机工具与权限」提供 ego lite 安装入口，同组列出本机应用授权数量和撤销操作。浏览器入口整行可点击，悬停或键盘聚焦时高亮。安装器识别 `/Applications` 和 `~/Applications` 的已有安装。下载时显示进度，校验和安装期间显示安装状态，打开按钮与浏览器名称同行。Codex 推荐版本查不到时显示上一次成功查到的版本，安装时重新确认发布信息。安装版的操作步骤见 [macOS 安装说明](../../distributions/public/macos-install.md)。
+macOS 原生端在「设置 → 通用 → 本机工具与权限」提供 ego lite 安装入口，同组列出本机应用授权数量和撤销操作。浏览器入口整行可点击，悬停或键盘聚焦时高亮。安装器识别 `/Applications` 和 `~/Applications` 的已有安装。安装详情把当前阶段、百分比和进度条放在一起。浏览器安装后需要首次设置时，状态显示「已安装 · 需要设置」，可从同一页打开浏览器。完成设置后，页面在再次获得焦点时刷新状态。Codex 推荐版本查不到时显示上一次成功查到的版本，安装时重新确认发布信息。安装版的操作步骤见 [macOS 安装说明](../../distributions/public/macos-install.md)。
 
 Apple Silicon DMG 随包提供 Node 与 Runtime Service。首次启动和更新方式见[安装说明](../../distributions/public/macos-install.md)，发行构建入口见[构建说明](../../distributions/public/BUILD.md)。退出时仅停止应用自有服务。
 
