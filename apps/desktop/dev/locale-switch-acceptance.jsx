@@ -5,6 +5,7 @@ import {
 } from './dsh-reference-acceptance.jsx';
 import { configureAntigravity, verifyAntigravity } from './antigravity-acceptance.js';
 import { configureOpenCodeChat, verifyOpenCodeModelPicker } from './opencode-model-acceptance.js';
+import { verifyStorageFeedback } from './storage-feedback-acceptance.jsx';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, runtimeConnection } from '../src/renderer/host/chat-client.js';
@@ -351,7 +352,7 @@ function App() {
   );
 }
 
-createRoot(root).render(<App />);
+if (screen !== 'storage') createRoot(root).render(<App />);
 
 const text = () => document.body.innerText;
 const match = (value, expected) => {
@@ -514,6 +515,7 @@ async function verify() {
   }
   if (mode === 'antigravity') return verifyAntigravity(screen, waitFor, changeLanguage);
   if (screen === 'opencode-chat') return verifyOpenCodeModelPicker(waitFor, changeLanguage);
+  if (screen === 'storage') return verifyStorageFeedback(root);
   if (screen === 'references') return verifyDshReferences(waitFor, changeLanguage, mode);
   await waitFor(() =>
     screen === 'tasks'
