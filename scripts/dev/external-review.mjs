@@ -71,7 +71,7 @@ async function rotate(api, repo, available) {
   return [...remaining][0];
 }
 
-export async function requestReview(repository, number, api = github) {
+export async function requestReview(repository, number, api = github, preview = false) {
   if (!Number.isSafeInteger(number) || number < 1) throw Error('Invalid pull request number');
   const repo = 'repos/' + repository;
   const path = repo + '/pulls/' + number;
@@ -112,6 +112,7 @@ export async function requestReview(repository, number, api = github) {
       repo,
       data.nodes.filter(available).map((user) => user.login),
     ));
+  if (preview) return { reviewer, issue: issue?.number };
   const { requested_reviewers } = await api(path + '/requested_reviewers', {
     reviewers: [reviewer],
   });
@@ -122,10 +123,13 @@ export async function requestReview(repository, number, api = github) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { GITHUB_REPOSITORY, PR_NUMBER } = process.env;
-  const result = await requestReview(GITHUB_REPOSITORY, Number(PR_NUMBER));
+  const preview = process.env.PREVIEW === 'true';
+  const result = await requestReview(GITHUB_REPOSITORY, Number(PR_NUMBER), github, preview);
   if (result) {
     const reason = result.issue ? 'issue #' + result.issue : 'round robin';
-    console.log(`PR #${PR_NUMBER}: requested @${result.reviewer} (${reason})`);
+    console.log(
+      `PR #${PR_NUMBER}: ${preview ? 'would request' : 'requested'} @${result.reviewer} (${reason})`,
+    );
   } else {
     console.log(`PR #${PR_NUMBER}: no review request needed`);
   }

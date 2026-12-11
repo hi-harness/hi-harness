@@ -54,7 +54,7 @@ function fixture({ pr = {}, issues = [], busy = [], events = [] } = {}) {
     }
     assert.fail('Unexpected API call: ' + url);
   }
-  return { requests, run: () => requestReview(repo, 42, api) };
+  return { requests, run: (preview) => requestReview(repo, 42, api, preview) };
 }
 
 test('a same-repository Member reporting a closing issue takes precedence over the pool', async () => {
@@ -69,6 +69,12 @@ test('a same-repository Member reporting a closing issue takes precedence over t
   });
   assert.deepEqual(await run(), { reviewer: 'reporter', issue: 12 });
   assert.deepEqual(requests, [{ reviewers: ['reporter'] }]);
+});
+
+test('manual previews select the same reviewer without posting a request', async () => {
+  const { run, requests } = fixture({ issues: [issue('reporter')] });
+  assert.deepEqual(await run(true), { reviewer: 'reporter', issue: 12 });
+  assert.deepEqual(requests, []);
 });
 
 test('round robin skips Busy users and accounts for earlier requests across pages', async () => {
