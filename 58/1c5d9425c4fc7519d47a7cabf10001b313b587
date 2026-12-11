@@ -1,0 +1,25 @@
+apps/desktop/src/renderer/i18n/locale-messages.ts
+  s_c7142ec713b556::t_88a8a4dd38e0c8 1804-1807,5027-5030
+apps/desktop/README.md
+  s_c7142ec713b556::t_1329c655ea6b26 55
+apps/desktop/src/renderer/app/App.tsx
+  s_c7142ec713b556::t_88a8a4dd38e0c8 489,498,1609
+apps/desktop/src/renderer/pages/diagnostics/diagnostics.tsx
+  s_c7142ec713b556::t_88a8a4dd38e0c8 3,5,11,75,80,112-113,123-127,130,226,258,340-358
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "581c5d9425c4fc7519d47a7cabf10001b313b587",
+  "prompts": {},
+  "sessions": {
+    "s_c7142ec713b556": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25dd9-ec51-7761-a609-dcc69124a02a",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
