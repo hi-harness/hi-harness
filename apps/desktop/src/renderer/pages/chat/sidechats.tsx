@@ -85,7 +85,9 @@ export function Sidechats({
   const [error, setError] = useState<SidebarError>();
   const [opening, setOpening] = useState(false);
   const [creating, setCreating] = useState(false);
-  const creatingRef = useRef(false);
+  const creatingRef = useRef(0);
+  const createWrite = useRef(0);
+  const createVersion = useRef(0);
   const [edit, setEdit] = useState<Edit>();
   const [collapsed, setCollapsed] = useState(new Set<string>());
   const [showArchived, setShowArchived] = useState(false);
@@ -97,6 +99,7 @@ export function Sidechats({
     undefined,
   );
   const workspaceRequest = useRef<Promise<SidechatWorkspace | undefined> | undefined>(undefined);
+  const workspaceRefreshPending = useRef(false);
   const version = useRef(0);
   const mounted = useRef(true);
 
@@ -104,13 +107,18 @@ export function Sidechats({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      createVersion.current++;
       version.current++;
       clearTimeout(dragHover.current?.timer);
     };
   }, []);
 
-  function refresh(): Promise<SidechatWorkspace | undefined> {
-    if (workspaceRequest.current) return workspaceRequest.current;
+  function refresh(invalidate = false): Promise<SidechatWorkspace | undefined> {
+    if (workspaceRequest.current) {
+      if (invalidate) workspaceRefreshPending.current = true;
+      return workspaceRequest.current;
+    }
+    workspaceRefreshPending.current = false;
     const request = ++version.current;
     setLoading(true);
     const pending = Promise.resolve()
@@ -130,8 +138,11 @@ export function Sidechats({
         },
       )
       .finally(() => {
-        if (workspaceRequest.current === pending) workspaceRequest.current = undefined;
+        if (workspaceRequest.current !== pending) return;
+        workspaceRequest.current = undefined;
         if (request === version.current && mounted.current) setLoading(false);
+        // A change event may describe data newer than this request's snapshot.
+        if (workspaceRefreshPending.current && mounted.current) void refresh();
       });
     workspaceRequest.current = pending;
     return pending;
@@ -140,11 +151,12 @@ export function Sidechats({
   useEffect(() => {
     if (!visible) return;
     void refresh();
-    const changed = () => void refresh();
+    const changed = () => void refresh(true);
     window.addEventListener('hh-sidechats-changed', changed);
     return () => {
       version.current++;
       workspaceRequest.current = undefined;
+      workspaceRefreshPending.current = false;
       window.removeEventListener('hh-sidechats-changed', changed);
     };
   }, [visible, client]);
@@ -190,7 +202,9 @@ export function Sidechats({
 
   async function createChat(anchor: HTMLButtonElement, id: string = crypto.randomUUID()) {
     if (creatingRef.current) return;
-    creatingRef.current = true;
+    const request = ++createVersion.current;
+    const currentRequest = () => mounted.current && request === createVersion.current;
+    creatingRef.current = request;
     setCreating(true);
     const edit: Extract<Edit, { kind: 'create' }> = { kind: 'create', id, anchor };
     setEdit((current) => (current?.kind === 'create' ? edit : current));
@@ -200,18 +214,18 @@ export function Sidechats({
       try {
         const current = await (workspaceRequest.current ??
           (workspace && error?.kind !== 'load' ? Promise.resolve(workspace) : refresh()));
-        if (!mounted.current) return;
+        if (!currentRequest()) return;
         if (!current) {
           setEdit(edit);
           return;
         }
         sources = await readySidechatSources(client, current.sources);
       } catch {
-        if (mounted.current) setEdit(edit);
+        if (currentRequest()) setEdit(edit);
         return;
       }
 
-      if (!mounted.current) return;
+      if (!currentRequest()) return;
       setError(undefined);
       if (sources.length !== 1) {
         setEdit({ ...edit, sources });
@@ -219,19 +233,34 @@ export function Sidechats({
       }
 
       try {
+        createWrite.current = request;
         const chat = await createSidechatDraft(client, sources[0]!.profileId, id);
-        if (mounted.current) {
+        if (currentRequest()) {
           setEdit(undefined);
           created(chat);
         }
       } catch {
         // An unknown write must be read back before the user can create another draft.
-        if (mounted.current) setEdit({ ...edit, sources, unconfirmed: true });
+        if (currentRequest()) setEdit({ ...edit, sources, unconfirmed: true });
       }
     } finally {
-      creatingRef.current = false;
-      if (mounted.current) setCreating(false);
+      if (creatingRef.current === request) {
+        creatingRef.current = 0;
+        createWrite.current = 0;
+        if (mounted.current) setCreating(false);
+      }
     }
+  }
+
+  function closeEditor() {
+    // Closing the dialog also cancels pending readiness checks, including retries.
+    createVersion.current++;
+    // A write already sent still owns the lock until its outcome is known.
+    if (!createWrite.current) {
+      creatingRef.current = 0;
+      setCreating(false);
+    }
+    setEdit(undefined);
   }
 
   async function manage(command: SidechatCommand) {
@@ -663,13 +692,13 @@ export function Sidechats({
             if (edit.kind === 'create') void createChat(edit.anchor, edit.id);
           }}
           onConfigureRuntime={() => {
-            setEdit(undefined);
+            closeEditor();
             onConfigureRuntime();
           }}
           client={client}
           manage={manage}
           onClose={() => {
-            setEdit(undefined);
+            closeEditor();
             void refresh();
           }}
           onCreated={created}
