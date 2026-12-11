@@ -403,6 +403,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   ) {
     // Saved custom configurations can be deleted or edited locally and are dereferenced
     // synchronously by snapshot(); always validate them against the authoritative catalog.
+    // Native and remote account catalogs use a short bounded TTL (like native driver caches)
+    // to avoid blocking every switch on ~1s remote HTTP / RPC discovery; execution-time
+    // modelRegistry.resolve() still enforces authoritative account availability & auth.
     if (modelCatalogCacheTtlMs > 0 && candidate.configurationId === undefined) {
       const key = modelCatalogKey(context, profileId);
       const cached = modelCatalogCache.get(key);
@@ -2047,15 +2050,18 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const state = await conversations.runtimeState(context, id);
     if (selectedProfile.kind === 'dsh' || selectedProfile.kind === 'antigravity') {
       const key = identity(context, id);
+      const latestProfileId = state.conversations[0]?.runtimeProfileId;
+      const stale = live.get(key);
       if (
         !state.turns.length &&
-        current &&
-        current.view.profileId !== profileId &&
-        !current.unconfirmedRunId &&
+        latestProfileId === profileId &&
+        stale &&
+        stale.view.profileId !== profileId &&
+        !stale.unconfirmedRunId &&
         !openings.has(key)
       ) {
         live.delete(key);
-        await current.adapter.closeSession(current.session).catch(() => {});
+        await stale.adapter.closeSession(stale.session).catch(() => {});
       }
       return (await snapshot(context, id))!;
     }
