@@ -5,6 +5,7 @@ import {
   windowsHost,
   windowsRequest,
 } from './desktop-bridge.js';
+import { browserRequest } from './web-access.js';
 import type { AccountSessionView } from '@hh/contracts';
 import type { AccountLoginProvider } from '../pages/accounts/account-form.js';
 
@@ -115,7 +116,7 @@ async function browserAccountRequest(action: string, input?: unknown) {
     (input as { verifyProvider?: unknown }).verifyProvider === false
       ? '?verifyProvider=0'
       : '';
-  const response = await fetch('/hh-account/' + action + query, {
+  const response = await browserRequest('/hh-account/' + action + query, {
     method: action === 'session' || action === 'providers' ? 'GET' : 'POST',
     headers: {
       'content-type': 'application/json',

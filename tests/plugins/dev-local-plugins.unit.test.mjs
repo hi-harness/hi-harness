@@ -1,0 +1,252 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import {
+  assertReusedRuntimeLocalPlugins,
+  createDevStack,
+  runtimeReady,
+} from '../../scripts/dev/dev-stack.mjs';
+import {
+  createDevPluginCatalog,
+  parseLocalPluginArgs,
+  resolveLocalPluginIds,
+} from '../../scripts/dev/local-plugins.mjs';
+
+const exec = promisify(execFile);
+const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
+
+test('parseLocalPluginArgs separates --local-plugin flags and env entries from desktop args', () => {
+  const parsed = parseLocalPluginArgs(
+    ['--chat-only', '--local-plugin', '/tmp/plugin-a', '--local-plugin=/tmp/plugin-b'],
+    { HH_DEV_LOCAL_PLUGINS: '/tmp/plugin-a' },
+  );
+  assert.deepEqual(parsed.remainingArgs, ['--chat-only']);
+  assert.equal(parsed.directories.length, 2);
+});
+
+test('createDevPluginCatalog computes UI asset SHA-256 and production entrypoints reject local dev plugins', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hh-dev-local-plugin-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  // Create a temp local plugin with UI assets to verify dev catalog generation.
+  const fixtureDir = join(dir, 'fixture-plugin');
+  await mkdir(join(fixtureDir, 'ui'), { recursive: true });
+  await writeFile(join(fixtureDir, 'ui', 'index.js'), 'export function mount() {}\n');
+  await writeFile(join(fixtureDir, 'ui', 'style.css'), ':host { display: block; }\n');
+  await writeFile(
+    join(fixtureDir, 'extension.mjs'),
+    `export const fixture = {
+      manifest: {
+        id: 'fixture-dev-local',
+        kind: 'extension',
+        version: '0.1.0',
+        contractVersion: 1,
+        implementation: 'experimental',
+        capabilities: ['http:register'],
+      },
+      async create() {},
+    };\n`,
+  );
+  await writeFile(
+    join(fixtureDir, 'package.json'),
+    JSON.stringify({
+      name: 'fixture-dev-local',
+      type: 'module',
+      hhPlugin: {
+        kind: 'extension',
+        entry: 'extension.mjs',
+        export: 'fixture',
+        ui: {
+          contractVersion: 1,
+          defaultLocale: 'en',
+          entries: { desktop: 'index.js' },
+          files: [
+            { path: 'index.js', sha256: '0'.repeat(64) },
+            { path: 'style.css', sha256: '0'.repeat(64) },
+          ],
+          contributions: [
+            {
+              id: 'fixture',
+              label: 'Fixture',
+              kind: 'page',
+              target: 'app.navigation',
+              mode: 'append',
+              icon: 'link',
+            },
+          ],
+        },
+      },
+    }),
+  );
+
+  const baseCatalog = join(repoRoot, 'distributions/public/dist/plugin-catalog.json');
+  const { catalogPath, cleanup } = await createDevPluginCatalog(baseCatalog, [fixtureDir]);
+  t.after(cleanup);
+
+  const merged = JSON.parse(await readFile(catalogPath, 'utf8'));
+  const entry = merged.plugins.find((item) => item.manifest.id === 'fixture-dev-local');
+  assert.ok(entry);
+  assert.deepEqual(
+    entry.manifest.ui.files.map((f) => f.path),
+    ['index.js', 'style.css'],
+  );
+  assert.ok(
+    entry.manifest.ui.files.every(
+      (f) => /^[a-f0-9]{64}$/.test(f.sha256) && f.sha256 !== '0'.repeat(64),
+    ),
+  );
+
+  // Sentinel plugin writes a marker file if imported by production entrypoints.
+  const sentinelDir = join(dir, 'sentinel-plugin');
+  const markerFile = join(dir, 'sentinel-executed.txt');
+  await mkdir(sentinelDir);
+  await writeFile(
+    join(sentinelDir, 'index.mjs'),
+    `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(markerFile)}, 'executed'); export const sentinel = { manifest: { id: 'sentinel-dev', kind: 'extension', version: '0.1.0', contractVersion: 1, implementation: 'experimental' }, async create() {} };\n`,
+  );
+  await writeFile(
+    join(sentinelDir, 'package.json'),
+    JSON.stringify({
+      name: 'sentinel-dev',
+      type: 'module',
+      hhPlugin: { kind: 'extension', entry: 'index.mjs', export: 'sentinel' },
+    }),
+  );
+
+  for (const prodEntry of [
+    join(repoRoot, 'distributions/public/dist/runtime.js'),
+    join(repoRoot, 'distributions/public/dist/desktop.js'),
+  ]) {
+    await assert.rejects(
+      () =>
+        exec(process.execPath, [prodEntry], {
+          env: { ...process.env, HH_DEV_LOCAL_PLUGINS: sentinelDir },
+        }),
+      (err) => err.code === 1 && err.stderr.includes('local_dev_plugins_not_allowed'),
+    );
+    await assert.rejects(
+      () =>
+        exec(process.execPath, [prodEntry, '--local-plugin', sentinelDir], {
+          env: { ...process.env, HH_DEV_LOCAL_PLUGINS: '' },
+        }),
+      (err) => err.code === 1 && err.stderr.includes('local_dev_plugins_not_allowed'),
+    );
+  }
+  await assert.rejects(() => access(markerFile), { code: 'ENOENT' });
+});
+
+test('createDevStack verifies requested local plugins when reusing an already-ready Runtime', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hh-dev-reuse-local-plugin-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+
+  const fixtureDir = join(dir, 'fixture-plugin');
+  await mkdir(fixtureDir, { recursive: true });
+  await writeFile(
+    join(fixtureDir, 'extension.mjs'),
+    `export const fixture = {
+      manifest: {
+        id: 'fixture-reuse-local',
+        kind: 'extension',
+        version: '0.1.0',
+        contractVersion: 1,
+        implementation: 'experimental',
+      },
+      async create() {},
+    };\n`,
+  );
+  await writeFile(
+    join(fixtureDir, 'package.json'),
+    JSON.stringify({
+      name: 'fixture-reuse-local',
+      type: 'module',
+      hhPlugin: { kind: 'extension', entry: 'extension.mjs', export: 'fixture' },
+    }),
+  );
+
+  const requestedIds = await resolveLocalPluginIds([fixtureDir]);
+  assert.deepEqual(requestedIds, ['fixture-reuse-local']);
+
+  let loadedPluginIds = [];
+  const server = createServer((req, res) => {
+    if (req.headers.authorization !== 'Bearer dev-fixture-token') {
+      res.writeHead(401).end('{}');
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (req.url === '/v1/status') {
+      res.end(JSON.stringify({ protocolVersion: 1, persistence: 'sqlite' }));
+      return;
+    }
+    if (req.url === '/v1/plugins') {
+      res.end(JSON.stringify({ items: loadedPluginIds.map((id) => ({ manifest: { id } })) }));
+      return;
+    }
+    res.writeHead(404).end('{}');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+
+  const port = server.address().port;
+  const connectionFile = join(dir, 'desktop-connection.json');
+  await writeFile(
+    connectionFile,
+    JSON.stringify({ url: `http://127.0.0.1:${port}`, token: 'dev-fixture-token' }),
+  );
+  const settings = { connectionFile, gateway: { host: '127.0.0.1', port } };
+
+  // 1. Already-ready Runtime missing the requested local plugin must fail with actionable guidance.
+  let runtimeStarts = 0;
+  let desktopStarts = 0;
+  const rejectedStack = createDevStack({
+    ready: () => runtimeReady(settings),
+    verifyReused: () => assertReusedRuntimeLocalPlugins(settings, requestedIds, [fixtureDir]),
+    startRuntime: () => {
+      runtimeStarts++;
+      throw new Error('unexpected startRuntime');
+    },
+    startDesktop: () => {
+      desktopStarts++;
+      throw new Error('unexpected startDesktop');
+    },
+    log: () => {},
+  });
+  await assert.rejects(
+    () => rejectedStack.started,
+    (error) =>
+      error.message.includes('fixture-reuse-local') && error.message.includes('--local-plugin'),
+  );
+  await rejectedStack.close();
+  assert.equal(runtimeStarts, 0);
+  assert.equal(desktopStarts, 0);
+
+  // 2. Already-ready Runtime with the requested local plugin is reused and starts Desktop.
+  loadedPluginIds = ['fixture-reuse-local'];
+  const desktopDeferred = Promise.withResolvers();
+  const acceptedStack = createDevStack({
+    ready: () => runtimeReady(settings),
+    verifyReused: () => assertReusedRuntimeLocalPlugins(settings, requestedIds, [fixtureDir]),
+    startRuntime: () => {
+      runtimeStarts++;
+      throw new Error('unexpected startRuntime');
+    },
+    startDesktop: () => {
+      desktopStarts++;
+      return {
+        child: { pid: null, exitCode: null, signalCode: null, kill() {} },
+        exited: desktopDeferred.promise,
+      };
+    },
+    log: () => {},
+  });
+  assert.equal(await acceptedStack.started, true);
+  assert.equal(runtimeStarts, 0);
+  assert.equal(desktopStarts, 1);
+  desktopDeferred.resolve({ code: 0, signal: null });
+  await acceptedStack.close();
+});

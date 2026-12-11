@@ -11,18 +11,20 @@ import {
   type SyncState,
 } from '@hh/client-sdk';
 import { nativeSyncTransport } from './native-sync.js';
+import { browserRequest, browserSyncTransport } from './web-access.js';
 import { desktopIdentity } from './account-client.js';
 
 function openSync(options: SyncOptions) {
   const native = desktopBridge() ?? installedWindowsSync();
   const transport = native
     ? nativeSyncTransport(native, window, desktopIdentity() ?? undefined)
-    : webSocketTransport(
+    : (browserSyncTransport() ??
+      webSocketTransport(
         location.origin.replace(/^http/, 'ws') +
           '/hh-sync?identity=' +
           encodeURIComponent(desktopIdentity() ?? ''),
         {},
-      );
+      ));
   return createSyncConnection(transport, options);
 }
 
@@ -105,7 +107,7 @@ const transport: ChatTransport = {
         throw error;
       }
     }
-    const response = await fetch('/hh-api' + path, {
+    const response = await browserRequest('/hh-api' + path, {
       method,
       headers: { 'content-type': 'application/json', 'x-hh-identity': desktopIdentity() ?? '' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import {
   buildRuntime,
   createRestartLoop,
@@ -13,15 +13,20 @@ import {
   watchSources,
 } from './watch.mjs';
 import { desktopConfigRoot, distribution, distributionFile } from './distribution.mjs';
+import { parseLocalPluginArgs } from './local-plugins.mjs';
 import { root } from './workspaces.mjs';
 import { prepareLocalConfig } from './local-config.mjs';
 
 await prepareLocalConfig();
 
 const log = (message) => console.info(`[runtime:dev] ${message}`);
+const { directories: localPlugins } = parseLocalPluginArgs(process.argv.slice(2), process.env);
+const localPluginsList = localPlugins.join(process.platform === 'win32' ? ';' : ':');
 const tsc = join(root, 'node_modules/typescript/bin/tsc');
 let initialBuild = true;
 let energyPidFile;
+let connectionFile;
+let dataRoot;
 let closeConfigWatch = () => {};
 let closeSourceWatch = () => {};
 const selection = join(root, distribution.directory, 'harness.build.json');
@@ -55,10 +60,19 @@ const loop = createRestartLoop({
     // Keep the previous watch set if the configuration is temporarily invalid.
     const settings = await devSettings();
     energyPidFile = settings.runtimeStateFile + '.energy-pid';
+    connectionFile = settings.connectionFile;
+    dataRoot = dirname(settings.runtimeStateFile);
     closeConfigWatch();
     closeConfigWatch = watchFiles([...fixedFiles, ...settings.files], () => loop.request());
     closeSourceWatch();
-    closeSourceWatch = watchSources(await watchedPackages(), () => loop.request(), runtimeSource);
+    closeSourceWatch = watchSources(
+      [...(await watchedPackages()), ...localPlugins],
+      () => loop.request(),
+      (file) =>
+        runtimeSource(file) ||
+        (localPlugins.some((dir) => file.startsWith(dir + sep)) &&
+          /\.(?:mjs|js|css|html|json)$/.test(file)),
+    );
     log(
       initialBuild
         ? '首次启动，重新编译 Runtime Service 及依赖…'
@@ -84,21 +98,29 @@ const loop = createRestartLoop({
   },
   start() {
     if (process.connected) process.send?.({ event: 'runtime.dev.starting' });
-    log('启动 Runtime Service；修改源码、Prompt 或配置后自动重启。');
-    return startProcess(
-      process.execPath,
-      ['--enable-source-maps', join(distribution.directory, 'dist/runtime.js')],
-      {
-        env: {
-          ...process.env,
-          HH_DEV_HARNESS_RESOURCES: resources,
-          HH_ENERGY_DESKTOP_PID_FILE: energyPidFile,
-        },
-        ...(process.platform === 'win32'
-          ? { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] }
-          : {}),
-      },
+    const entry = localPlugins.length
+      ? join(root, 'scripts/dev/runtime-local-plugins.mjs')
+      : join(distribution.directory, 'dist/runtime.js');
+    log(
+      localPlugins.length
+        ? `启动 Runtime Service（显式加载本地开发插件：${localPlugins.join(', ')}）；修改源码、Prompt 或配置后自动重启。`
+        : '启动 Runtime Service；修改源码、Prompt 或配置后自动重启。',
     );
+    return startProcess(process.execPath, ['--enable-source-maps', entry], {
+      env: {
+        ...process.env,
+        ...(localPlugins.length
+          ? {
+              HH_DEV_LOCAL_PLUGINS: localPluginsList,
+              HH_DEV_CONNECTION_FILE: connectionFile,
+              HH_DEV_DATA_ROOT: dataRoot,
+            }
+          : {}),
+        HH_DEV_HARNESS_RESOURCES: resources,
+        HH_ENERGY_DESKTOP_PID_FILE: energyPidFile,
+      },
+      ...(process.platform === 'win32' ? { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] } : {}),
+    });
   },
 });
 // Install baseline watches even if the first configuration is malformed.

@@ -56,6 +56,7 @@ test(
       'watch.mjs',
       'workspaces.mjs',
       'local-config.mjs',
+      'local-plugins.mjs',
       'distribution.mjs',
     ])
       await cp(join(root, 'scripts/dev', name), join(directory, 'scripts/dev', name));

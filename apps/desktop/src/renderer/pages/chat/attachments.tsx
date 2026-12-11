@@ -9,6 +9,7 @@ import { t } from '../../i18n/locale.js';
 import { Drawer } from '../../ui/components.js';
 import { LoadingSpinner } from '../../ui/loading.js';
 import { useEffect, useState } from 'react';
+import { browserRequest } from '../../host/web-access.js';
 import { desktopIdentity } from '../../host/account-client.js';
 
 export interface Attachment {
@@ -103,6 +104,20 @@ export function attachmentSummary(text: string): string {
 const imagePreviews = new Map<string, string>();
 const imageRequests = new Map<string, Promise<string>>();
 let previewBytes = 0;
+async function readBrowserImage(
+  path: string,
+  identity: string,
+  conversationId: string | undefined,
+) {
+  const response = await browserRequest('/hh-attachments/image', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-hh-identity': identity },
+    body: JSON.stringify({ path, conversationId }),
+  });
+  if (!response.ok) throw new Error('image_unavailable');
+  return (await response.json()) as string;
+}
+
 function readImagePreview(
   key: string,
   path: string,
@@ -113,26 +128,28 @@ function readImagePreview(
   const pending = imageRequests.get(key);
   if (pending) return pending;
   const request = (
-    windowsHost() && identity
-      ? fetch(
-          '/hh-attachments/image?' +
-            new URLSearchParams({
-              path,
-              ...(messageImage && { message: 'true' }),
-              ...(conversationId && { conversationId }),
-            }),
-          {
-            headers: { 'x-hh-identity': identity },
-          },
-        ).then(async (response) => {
-          if (!response.ok) throw new Error('image_unavailable');
-          return (await response.json()) as string;
-        })
-      : attachmentRequest<string>(
-          messageImage ? 'readMessageImage' : 'readImage',
-          { path, ...(conversationId ? { conversationId } : {}) },
-          identity,
-        )
+    window.__hhWebAccess && identity
+      ? readBrowserImage(path, identity, conversationId)
+      : windowsHost() && identity
+        ? fetch(
+            '/hh-attachments/image?' +
+              new URLSearchParams({
+                path,
+                ...(messageImage && { message: 'true' }),
+                ...(conversationId && { conversationId }),
+              }),
+            {
+              headers: { 'x-hh-identity': identity },
+            },
+          ).then(async (response) => {
+            if (!response.ok) throw new Error('image_unavailable');
+            return (await response.json()) as string;
+          })
+        : attachmentRequest<string>(
+            messageImage ? 'readMessageImage' : 'readImage',
+            { path, ...(conversationId ? { conversationId } : {}) },
+            identity,
+          )
   )
     .then((source) => {
       if (identity !== desktopIdentity()) throw new Error('identity_changed');
@@ -207,7 +224,7 @@ export function ChatImage({
           aria-label={t('desktop.attachments.openImagePreview', { name })}
           disabled={!source}
           onClick={() =>
-            windowsHost()
+            windowsHost() || window.__hhWebAccess
               ? setExpanded(true)
               : void attachmentRequest(messageImage ? 'previewMessageImage' : 'previewImage', {
                   path,

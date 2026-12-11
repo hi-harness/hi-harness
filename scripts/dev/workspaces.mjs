@@ -15,7 +15,8 @@ export function pnpmCommand(args) {
 export async function findWorkspaces() {
   const result = [];
   async function walk(directory) {
-    if (directory === 'apps/native') return;
+    // Standalone development extensions use their own dependency graph.
+    if (directory === 'apps/native' || directory === 'plugins/extensions/dev') return;
     const entries = await readdir(path.join(root, directory), { withFileTypes: true });
     if (entries.some((entry) => entry.name === 'package.json')) {
       const manifest = JSON.parse(
