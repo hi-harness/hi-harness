@@ -1,0 +1,18 @@
+apps/mobile/babel.config.cjs
+  h_294d6cfcde7f02 1-2,5-8,10
+apps/mobile/src/features/chat/LiveChatScreen.tsx
+  h_294d6cfcde7f02 291
+apps/mobile/src/session/connection-manager.tsx
+  h_294d6cfcde7f02 763-765
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "54cce1fc7300372723b1e7947bfd8db55ba46161",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
