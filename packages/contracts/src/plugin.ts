@@ -204,9 +204,19 @@ export interface PluginInstallation {
   state: 'enabled';
 }
 
+/** The desktop can review a grant before retrying this exact package version. */
+export interface PluginInstallApproval {
+  state: 'approval_required';
+  version: string;
+  requiredPermissions: string[];
+}
+
 // Installation grants are scoped to one package. Collection access is never a wildcard.
 export class PluginPermissionError extends ApplicationError {
-  constructor(readonly permissions: string[]) {
+  constructor(
+    readonly permissions: string[],
+    readonly version?: string,
+  ) {
     super(
       'forbidden',
       'Required permissions: ' +
@@ -266,6 +276,8 @@ export interface PluginUpdateOptions {
   allow?: string[];
   name?: string;
   checkOnly?: boolean;
+  /** Apply a named grant only to the version the user reviewed. */
+  version?: string;
 }
 
 /** The installed version is the version observed before this command. */

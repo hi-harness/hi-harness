@@ -730,7 +730,7 @@ async function packageDefinition(
   const permissions =
     metadata.hhPlugin.permissions ?? (kind === 'channel' ? ['channel:register'] : []);
   const missing = permissions.filter((p) => !allowed.includes(p));
-  if (missing.length) throw new PluginPermissionError(missing);
+  if (missing.length) throw new PluginPermissionError(missing, metadata.version);
   const policy = {
     ...(permissions.length && { permissions }),
     ...(schemaVersion !== undefined && { schemaVersion }),
@@ -791,7 +791,7 @@ export async function prepareExtension(
         !previous.manifest.capabilities?.some((old) => old === c) &&
         !allowed.includes(c),
     );
-    if (missing.length) throw new PluginPermissionError(missing);
+    if (missing.length) throw new PluginPermissionError(missing, source.version);
   }
   return { source, registration };
 }

@@ -56,7 +56,9 @@ export default {
 
 After installation, ask the assistant to use the clock. Even existing sessions can use `plugins_discover` and `plugins_execute` with `pluginId: "example-clock"`, `name: "utc_now"` and `arguments: {}`. The basic extension grants are `tools:register`, `http:register`, `prompt:transform`, `storage:read` and `storage:write` for private plugin data. You can also install channel plugins. Other plugin kinds still use distribution packaging.
 
-The first unpinned install resolves the latest version. Success enables the plugin for the selected assistant and persists the resolved version across restarts. Installing it again reuses that version and re-enables it if needed. A different version or conflicting ID is rejected. Disable it in plugin settings. If activation fails, the new registration stays unpublished and the Runtime removes the staged files.
+The first unpinned install resolves the latest version. Installing the same package again reuses the installed version and enables it for the selected assistant. To switch versions, run `hh install @example/clock@1.2.3` with the exact version you want. The Runtime keeps the configuration and activates the requested version before replacing the installed copy. If activation fails while switching a disabled plugin, the old version and its disabled state survive the failure and a Runtime restart. Conflicting plugin IDs and downgrades of the plugin’s private data schema are rejected.
+
+In **Settings → Plugins**, use **Install plugin** or **Update**. When the package requests additional permissions, the dialog lists the exact package version and permissions. Select **Grant & install** or **Grant & update** to approve that version, or cancel to leave the plugin as it was. Updating a disabled plugin keeps it disabled.
 
 ### Check for and apply updates
 

@@ -36,7 +36,12 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
   const [uninstalling, setUninstalling] = useState<{ id: string; name: string }>();
   const [installing, setInstalling] = useState(false);
   const [installSpec, setInstallSpec] = useState('');
-  const [installPermissions, setInstallPermissions] = useState<string[]>();
+  const [review, setReview] = useState<{
+    action: 'install' | 'update';
+    name: string;
+    version: string;
+    permissions: string[];
+  }>();
   const [draft, setDraft] = useState('');
   const detailsFor = useRowPopover();
   async function refresh() {
@@ -83,11 +88,10 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
   function closeInstall() {
     setInstalling(false);
     setInstallSpec('');
-    setInstallPermissions(undefined);
   }
-  async function submitInstall() {
-    const spec = installSpec.trim();
-    if (!pluginPackageSpec(spec)) {
+  async function submitInstall(spec: string, allow?: string[]) {
+    const pkg = pluginPackageSpec(spec);
+    if (!pkg) {
       setError(t('plugins.installInvalidSpec'));
       return;
     }
@@ -95,23 +99,60 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
     setError('');
     setNotice('');
     try {
-      const installed = await client.installPlugin(spec, installPermissions);
+      const installed = await client.installPluginWithReview(spec, allow);
+      if (installed.state === 'approval_required') {
+        closeInstall();
+        setReview({
+          action: 'install',
+          name: pkg.name,
+          version: installed.version,
+          permissions: installed.requiredPermissions,
+        });
+        return;
+      }
+      setReview(undefined);
       await refresh();
       window.dispatchEvent(new Event('hh-plugins-changed'));
       window.dispatchEvent(new Event('hh-speech-settings-changed'));
       closeInstall();
       setNotice(t('plugins.installSuccess', { name: installed.name, version: installed.version }));
-    } catch (err) {
-      const message = err instanceof Error ? err.message : '';
-      const match = /Required permissions:\s*([^\s.]+)/.exec(message);
-      if (match?.[1]) {
-        setInstallPermissions(match[1].split(',').filter(Boolean));
-      } else {
-        setError(t('plugins.installFailed'));
-      }
+    } catch {
+      setReview(undefined);
+      setError(t('plugins.installFailed'));
     } finally {
       setBusy('');
     }
+  }
+  function updatePlugin(name: string, version?: string, allow?: string[]) {
+    return action(name, async () => {
+      setReview(undefined);
+      const [result] = await client.updatePlugins({
+        name,
+        ...(version && { version }),
+        ...(allow && { allow }),
+      });
+      if (
+        result?.error === 'approval_required' &&
+        result.latestVersion &&
+        result.requiredPermissions?.length
+      ) {
+        setReview({
+          action: 'update',
+          name,
+          version: result.latestVersion,
+          permissions: result.requiredPermissions,
+        });
+      } else if (result?.status === 'updated') {
+        window.dispatchEvent(new Event('hh-speech-settings-changed'));
+        setNotice(
+          t('plugins.updatedTo', { name, version: result.latestVersion ?? result.currentVersion }),
+        );
+      } else if (result?.status === 'current') {
+        setNotice(t('plugins.upToDate', { name, version: result.currentVersion }));
+      } else {
+        setError(t('plugins.updateFailed', { name }));
+      }
+    });
   }
   function closeEditor() {
     setEditing('');
@@ -148,7 +189,6 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
           onClick={() => {
             setError('');
             setNotice('');
-            setInstallPermissions(undefined);
             setInstalling(true);
           }}
         >
@@ -170,10 +210,8 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
               closeInstall();
             }
           }}
-          onSubmit={submitInstall}
-          submitLabel={
-            installPermissions ? t('plugins.installGrantSubmit') : t('plugins.installSubmit')
-          }
+          onSubmit={() => submitInstall(installSpec.trim())}
+          submitLabel={t('plugins.installSubmit')}
           busy={Boolean(busy)}
         >
           <label className="settings-form-field">
@@ -185,19 +223,45 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
               placeholder={t('plugins.installPlaceholder')}
               onChange={(event) => {
                 setInstallSpec(event.target.value);
-                setInstallPermissions(undefined);
                 setError('');
               }}
               disabled={Boolean(busy)}
               spellCheck={false}
             />
           </label>
-          {installPermissions && (
-            <p className="plugin-note">
-              {t('plugins.installPermissionsPrompt')} {installPermissions.join(', ')}
-            </p>
-          )}
+          <p className="plugin-note">{t('plugins.trustedCode')}</p>
           {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+        </SettingsFormDialog>
+      )}
+      {review && (
+        <SettingsFormDialog
+          title={t('plugins.reviewPermissions')}
+          description={t('plugins.reviewPackage', { name: review.name, version: review.version })}
+          onClose={() => {
+            if (!busy) setReview(undefined);
+          }}
+          onSubmit={async () => {
+            if (review.action === 'install') {
+              await submitInstall(review.name + '@' + review.version, review.permissions);
+            } else {
+              await updatePlugin(review.name, review.version, review.permissions);
+            }
+          }}
+          submitLabel={t(
+            review.action === 'install'
+              ? 'plugins.installGrantSubmit'
+              : 'plugins.updateGrantSubmit',
+          )}
+          busy={Boolean(busy)}
+        >
+          <ul>
+            {review.permissions.map((permission) => (
+              <li key={permission}>
+                <code>{permission}</code>
+              </li>
+            ))}
+          </ul>
+          <p className="plugin-note">{t('plugins.trustedCode')}</p>
         </SettingsFormDialog>
       )}
       {!catalog && !error && (
@@ -327,37 +391,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                         type="button"
                         className="settings-row-action"
                         disabled={Boolean(busy)}
-                        onClick={() =>
-                          void action(manifest.id, async () => {
-                            const [result] = await client.updatePlugins({ name: packageName });
-                            window.dispatchEvent(new Event('hh-speech-settings-changed'));
-                            if (!result) return;
-                            if (result.status === 'updated') {
-                              setNotice(
-                                t('plugins.updatedTo', {
-                                  name,
-                                  version: result.latestVersion ?? result.currentVersion,
-                                }),
-                              );
-                            } else if (result.status === 'current') {
-                              setNotice(
-                                t('plugins.upToDate', {
-                                  name,
-                                  version: result.currentVersion,
-                                }),
-                              );
-                            } else if (result.error === 'approval_required') {
-                              setError(
-                                t('plugins.updatePermissionsRequired', {
-                                  package: result.name,
-                                  permissions: (result.requiredPermissions ?? []).join(','),
-                                }),
-                              );
-                            } else {
-                              setError(t('plugins.updateFailed', { name }));
-                            }
-                          })
-                        }
+                        onClick={() => void updatePlugin(packageName)}
                       >
                         {t('plugins.update')}
                       </button>

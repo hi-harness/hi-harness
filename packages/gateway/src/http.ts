@@ -1,4 +1,6 @@
 import {
+  PluginPermissionError,
+  type PluginInstallApproval,
   pluginPermissionsSchema,
   ReplyStyleChangeSchema,
   OutputSettingsUpdateSchema,
@@ -914,18 +916,20 @@ export class PluginController {
       throw new ApplicationError('invalid_request', 'Invalid plugin grants');
     if (
       action === 'update' &&
-      Object.keys(input).every((key) => key === 'name' || key === 'checkOnly' || key === 'allow')
+      Object.keys(input).every((key) => ['name', 'checkOnly', 'allow', 'version'].includes(key))
     ) {
-      const { name, checkOnly } = input;
+      const { name, checkOnly, version } = input;
       if (
         (name !== undefined && typeof name !== 'string') ||
-        (checkOnly !== undefined && typeof checkOnly !== 'boolean')
+        (checkOnly !== undefined && typeof checkOnly !== 'boolean') ||
+        (version !== undefined && typeof version !== 'string')
       )
         throw new ApplicationError(
           'invalid_request',
           'Expected a package name and optional checkOnly flag',
         );
       return host.update(request.context, {
+        ...(version !== undefined && { version }),
         ...(allow && { allow }),
         ...(name !== undefined && { name }),
         ...(checkOnly !== undefined && { checkOnly }),
@@ -933,10 +937,22 @@ export class PluginController {
     }
     if (
       action === 'install' &&
-      Object.keys(input).every((k) => k === 'allow' || k === 'spec') &&
+      Object.keys(input).every((k) => ['allow', 'spec', 'reviewPermissions'].includes(k)) &&
+      (input.reviewPermissions === undefined || input.reviewPermissions === true) &&
       typeof spec === 'string'
-    )
-      return host.install(request.context, spec, allow);
+    ) {
+      try {
+        return await host.install(request.context, spec, allow);
+      } catch (error) {
+        if (!input.reviewPermissions || !(error instanceof PluginPermissionError) || !error.version)
+          throw error;
+        return {
+          state: 'approval_required',
+          version: error.version,
+          requiredPermissions: error.permissions,
+        } satisfies PluginInstallApproval;
+      }
+    }
     if (
       action === 'uninstall' &&
       Object.keys(input).every((k) => k === 'target') &&

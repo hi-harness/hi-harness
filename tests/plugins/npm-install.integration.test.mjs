@@ -507,4 +507,26 @@ test('updates respect scope, skip downgrades, preserve disabled configuration an
   await submit();
   assert.equal(installs.length, count + 1);
   assert.deepEqual(await current('clock'), { release: '1.0.2', config: { format: 'utc' } });
+
+  // An explicit install enables its target. Keep a disabled source intact until that succeeds.
+  await chat.setPluginEnabled('broken', false);
+  await chat.configurePlugin('broken', { format: 'local' });
+  const directories = await readdir(join(f.root, 'plugins/npm'));
+  await assert.rejects(chat.installPlugin('broken@2.0.0'), { status: 503 });
+  async function checkDisabledSource() {
+    const old = (await chat.plugins()).items.find((view) => view.manifest.id === 'broken');
+    assert.equal(old.manifest.version, '1.0.0');
+    assert.equal(old.state, 'registered');
+    assert.equal(old.desiredEnabled, false);
+    assert.deepEqual(old.config, { format: 'local' });
+    assert.deepEqual((await readdir(join(f.root, 'plugins/npm'))).sort(), directories.sort());
+  }
+  await checkDisabledSource();
+  await f.restart();
+  await checkDisabledSource();
+  await chat.setPluginEnabled('broken', true);
+  assert.deepEqual(await current('broken'), { release: '1.0.0', config: { format: 'local' } });
+  await chat.setPluginEnabled('broken', false);
+  assert.equal((await chat.installPlugin('broken@2.0.1')).state, 'enabled');
+  assert.deepEqual(await current('broken'), { release: '2.0.1', config: { format: 'local' } });
 });

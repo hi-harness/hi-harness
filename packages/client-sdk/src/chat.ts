@@ -36,6 +36,8 @@ import type {
   ChannelConnectResult,
   AuthorizationStatus,
   PluginCatalogEntry,
+  PluginInstallApproval,
+  PluginInstallation,
   PluginView,
   PluginUiSnapshot,
   PluginPlatform,
@@ -488,8 +490,14 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       return request<Page<GoalUpdate>>('/v1/goal-updates' + (search ? '?' + search : ''));
     },
     installPlugin: (spec: string, allow?: string[]) =>
-      request<import('@hi-harness/contracts').PluginInstallation>('/v1/plugins/install', 'POST', {
+      request<PluginInstallation>('/v1/plugins/install', 'POST', {
         spec,
+        ...(allow && { allow }),
+      }),
+    installPluginWithReview: (spec: string, allow?: string[]) =>
+      request<PluginInstallation | PluginInstallApproval>('/v1/plugins/install', 'POST', {
+        spec,
+        reviewPermissions: true,
         ...(allow && { allow }),
       }),
     updatePlugins: (options: import('@hi-harness/contracts').PluginUpdateOptions = {}) =>
