@@ -8,13 +8,13 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./connection": {
+      "types": "./dist/connection.d.ts",
+      "import": "./dist/connection.js"
+    },
     "./local": {
       "types": "./dist/local.d.ts",
       "import": "./dist/local.js"
-    },
-    "./task-receipts": {
-      "types": "./dist/actions.d.ts",
-      "import": "./dist/actions.js"
     }
   },
   "files": [
@@ -27,7 +27,6 @@
   "dependencies": {
     "@hi-harness/client-sdk": "workspace:*",
     "@hi-harness/contracts": "workspace:*",
-    "@hi-harness/events": "workspace:*",
     "@hi-harness/fs": "workspace:*",
     "@hi-harness/plugin-sdk": "workspace:*",
     "@hi-harness/prompts": "workspace:*",

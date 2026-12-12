@@ -1009,15 +1009,22 @@ async function startWithProvider(
     },
     selectionTurns: (ctx, id) => conversations.activeTurns(ctx, id),
     mainConversation: (ctx) => conversations.main(ctx),
-    deliverMessage: (ctx, message) => conversations.deliver(ctx, { ...message, wake: 'now' }),
+    async appendToolMessage(ctx, message) {
+      if (nativeRuntime) {
+        await nativeRuntime.conversations.append(ctx, message, 'receipt');
+        return;
+      }
+      await conversations.deliver(ctx, { ...message, wake: 'now' });
+    },
     markViewed: attentionReads.mark,
     previewRuntimeImage: (root, filename, snapshot) =>
       nativeRuntime?.previewRuntimeFile(root, filename, snapshot),
     url: () => gateway!.nativeUrl,
     authenticate,
     workspace: async (context) => (await agents.getDefinition(context)).workspace,
-    events: () => processing?.events,
+    channels: () => ingestion?.channels,
     conversation: (ctx, id) => conversations.get(ctx, id),
+    ...(dependencies.bundledResources ? { resourcesDir: dependencies.bundledResources } : {}),
     hasPendingWork: (ctx) =>
       storage.transaction(
         ctx,
@@ -1089,10 +1096,8 @@ async function startWithProvider(
         throw error;
       }
     },
-    async onTaskChanged(context, taskId, edit) {
+    async onTaskChanged(context, taskId) {
       try {
-        if (edit && nativeRuntime)
-          browserConnection?.taskEdited(context, edit, nativeRuntime.outputs);
         await taskNudge?.changed(context, taskId);
       } catch (error) {
         log.error('trigger.registration_failed', {
@@ -1197,7 +1202,6 @@ async function startWithProvider(
             environmentTool,
           ],
           ...(browser && { sidechatBrowserTool: browser.toolName }),
-          ...(browserConnection && { taskReceiptKey: browserConnection.taskReceiptKey }),
           registry,
           authorizeDispatch: dependencies.authorizeDispatch ?? authorizeLocal,
         },
@@ -1547,21 +1551,34 @@ async function startWithProvider(
         )
           continue;
         try {
-          discoveredDeployments.push(
-            await factory.configure(
-              {},
-              {
-                baseDirectory: config.agent.baseDirectory,
-                dataDirectory: config.storage.dataRoot,
-                request: {
-                  scope,
-                  principalId: scope.accountId,
-                  requestId: randomUUID(),
-                  traceId: randomUUID(),
-                },
+          const deployment = await factory.configure(
+            {},
+            {
+              baseDirectory: config.agent.baseDirectory,
+              dataDirectory: config.storage.dataRoot,
+              request: {
+                scope,
+                principalId: scope.accountId,
+                requestId: randomUUID(),
+                traceId: randomUUID(),
               },
-            ),
+            },
           );
+          const registration = deployment.registration;
+          if (
+            registration &&
+            discoveredDeployments.some(
+              (entry) => entry.registration?.connectionId === registration.connectionId,
+            )
+          ) {
+            await deployment.close();
+            log.warn('channel.installation.connection_id_in_use', {
+              pluginId: factory.pluginId ?? factory.id,
+              connectionId: registration.connectionId,
+            });
+            continue;
+          }
+          discoveredDeployments.push(deployment);
         } catch {
           log.warn('channel.installation.unavailable', {
             pluginId: factory.pluginId ?? factory.id,

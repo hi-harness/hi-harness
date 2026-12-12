@@ -9,6 +9,7 @@ import type {
   InstallableHarnessKind,
   ComputerUseAppGrant,
   AgentView,
+  ChatSendReceipt,
   ChatSnapshot,
   ConversationRun,
   ConversationView,
@@ -66,6 +67,10 @@ export interface ChatTransport {
     options?: { signal?: AbortSignal },
   ): Promise<unknown>;
   connect?(options: SyncOptions): SyncConnection;
+}
+export interface ChatSendReceiptOptions {
+  response: 'receipt';
+  displayText?: string;
 }
 /** updatedAt 缺省表示文件尚未写入，text 为默认模板。 */
 export interface MemoryDocument {
@@ -198,6 +203,48 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     }
     return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
   };
+  function send(
+    id: string,
+    text: string,
+    clientMessageId: string,
+    options: ChatSendReceiptOptions,
+    references?: import('@hi-harness/contracts').MessageReference[],
+    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    eventReference?: import('@hi-harness/contracts').MessageEventReference,
+  ): Promise<ChatSendReceipt>;
+  function send(
+    id: string,
+    text: string,
+    clientMessageId: string,
+    displayText?: string,
+    references?: import('@hi-harness/contracts').MessageReference[],
+    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    eventReference?: import('@hi-harness/contracts').MessageEventReference,
+  ): Promise<ChatSnapshot>;
+  function send(
+    id: string,
+    text: string,
+    clientMessageId: string,
+    display?: string | ChatSendReceiptOptions,
+    references?: import('@hi-harness/contracts').MessageReference[],
+    quote?: import('@hi-harness/contracts').MessageQuoteInput,
+    eventReference?: import('@hi-harness/contracts').MessageEventReference,
+  ) {
+    const receipt = display !== null && typeof display === 'object';
+    const displayText = receipt ? display.displayText : display;
+    return request<ChatSnapshot | ChatSendReceipt>(
+      path(id) + '/messages' + (receipt ? '?response=receipt' : ''),
+      'POST',
+      {
+        text,
+        clientMessageId,
+        ...(displayText == null ? {} : { displayText }),
+        ...(eventReference === undefined ? {} : { eventReference }),
+        ...(references === undefined ? {} : { references }),
+        ...(quote ? { quote } : {}),
+      },
+    );
+  }
   return {
     goalDraft: (id: string) => request<{ text: string }>(goalPath(id) + '/edit-draft'),
     goalAttentionDraft: (
@@ -692,6 +739,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         connected: boolean;
         authorized?: boolean;
         ready: boolean;
+        extensionPath?: string;
       }>('/v1/browser/pairing'),
     pairBrowser: (language: 'en' | 'zh-CN') =>
       request<{ state: 'connected' | 'ready' }>('/v1/browser/pairing', 'POST', { language }),
@@ -713,23 +761,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     get,
     run: (id: string, runId: string) =>
       request<ConversationRun>(path(id) + '/runs/' + encodeURIComponent(runId)),
-    send: (
-      id: string,
-      text: string,
-      clientMessageId: string,
-      displayText?: string,
-      references?: import('@hi-harness/contracts').MessageReference[],
-      quote?: import('@hi-harness/contracts').MessageQuoteInput,
-      eventReference?: import('@hi-harness/contracts').MessageEventReference,
-    ) =>
-      request<ChatSnapshot>(path(id) + '/messages', 'POST', {
-        text,
-        clientMessageId,
-        ...(displayText === undefined ? {} : { displayText }),
-        ...(eventReference === undefined ? {} : { eventReference }),
-        ...(references === undefined ? {} : { references }),
-        ...(quote ? { quote } : {}),
-      }),
+    send,
     submitCard: (id: string, response: import('@hi-harness/contracts').CardResponse) =>
       request<ChatSnapshot>(path(id) + '/card-response', 'POST', response),
     respondUserInput: (

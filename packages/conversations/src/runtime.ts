@@ -2153,6 +2153,32 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   }
   const sidechatSources = (context: RequestContext) =>
     options.runtimes.sidechatSources?.(context) ?? options.runtimes.historySources(context);
+  async function append(
+    context: RequestContext,
+    input: import('./chat-api.js').AppendMessageInput,
+  ): Promise<ChatSnapshot>;
+  async function append(
+    context: RequestContext,
+    input: import('./chat-api.js').AppendMessageInput,
+    response: 'receipt',
+  ): Promise<import('@hi-harness/contracts').ChatSendReceipt>;
+  async function append(
+    context: RequestContext,
+    input: import('./chat-api.js').AppendMessageInput,
+    response?: 'receipt',
+  ) {
+    const { message } = await conversations.deliver(context, {
+      ...(await quotedInput(context, input)),
+      wake: 'now',
+    });
+    if (response === 'receipt') {
+      return {
+        messageId: message.messageId,
+        ...(message.steering ? { steering: message.steering } : {}),
+      };
+    }
+    return (await snapshot(context, input.conversationId))!;
+  }
   const chat: ChatService = traceServiceObject<ChatService>('conversation.chat', {
     async sidechats(context, page) {
       const sources = await chat.historySources(context);
@@ -2472,10 +2498,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         'Choose a history source to load earlier native records',
       );
     },
-    async append(context, input) {
-      await conversations.deliver(context, { ...(await quotedInput(context, input)), wake: 'now' });
-      return (await snapshot(context, input.conversationId))!;
-    },
+    append,
     async submitCard(context, input) {
       await conversations.submitCard(context, input);
       return (await snapshot(context, input.conversationId))!;

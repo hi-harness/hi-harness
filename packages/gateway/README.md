@@ -24,6 +24,8 @@ GET /v1/diagnostics/upload 返回当前身份的上传能力和最近任务；PO
 
 GET /v1/chat/conversations/main 返回主聊元数据及已选 Runtime，POST 同路径打开指定 Runtime 的主聊；完整应用与独立采集服务共用这组桌面接口。
 
+`POST /v1/chat/conversations/:id/messages?response=receipt` 与默认发送接口共用身份、请求体和交付语义，仅返回 `messageId` 和可选的 `steering`；省略该查询参数时返回 ChatSnapshot。
+
 POST /v1/chat/conversations/:id/reconcile 请求核对该会话结果未知的执行并返回当前 ChatSnapshot；受理不代表结果已确定，最终状态沿已有同步更新。没有未知执行时返回 409，不创建新消息或执行。
 
 POST /v1/chat/conversations/:id/steer 接受 runId/clientMessageId/text，沿可信身份调用会话服务及 Execution，返回含持久交付回执的 ChatSnapshot；原执行已结束或身份不匹配拒绝，不降级到 messages。该路由与现有聊天 API 共用认证、日志模板及同步。

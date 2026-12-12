@@ -46,6 +46,8 @@ After a restart, an unfinished user turn first checks the original run. If the r
 
 `chat.steer(context, { conversationId, runId, clientMessageId, text })` 校验原会话、执行及主体，经 Execution 公共入口追加要求。消息先持久保存 unknown，再按真实回执更新；重复键只返回原记录，内容或 Run 不一致拒绝。返回 ChatSnapshot，消息的 steering 保留原 Run 与 receipt；不创建 Turn、不排队或重新派发，执行已结束返回 conflict。message.updated 沿现有游标同步；重启后的未确认追加保持 unknown。相关回归见[steering-idempotency.integration.test.mjs](../../tests/conversations/steering-idempotency.integration.test.mjs)。
 
+`chat.append` 复用同一次消息交付。调用方可请求 `receipt`，只读该条消息的持久化 ID 和追加回执，省去会话投影。
+
 调度器从已提交状态维护待处理会话集合，只轮询未结清且未阻塞的会话；空闲 Agent 不读取历史。入队、取消、核对和回执提交后更新集合，重启由 resume 从持久状态重建，暂停 Goal 的排队工作仍检查恢复条件。只读查询不做整份状态的序列化比对；写入仍使用原事务和 revision 校验。
 
 resume 在存储事务内核对会话控制行的修订号。首次恢复或修订号变化时，调度器按索引读取未完成的轮次，提交成功后更新待调度会话。

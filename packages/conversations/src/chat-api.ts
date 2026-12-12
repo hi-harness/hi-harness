@@ -113,6 +113,11 @@ export interface ChatService {
     window?: import('@hi-harness/contracts').ChatHistoryWindow,
   ): Promise<ChatSnapshot | null>;
   append(context: RequestContext, input: AppendMessageInput): Promise<ChatSnapshot>;
+  append(
+    context: RequestContext,
+    input: AppendMessageInput,
+    response: 'receipt',
+  ): Promise<import('@hi-harness/contracts').ChatSendReceipt>;
   submitCard(
     context: RequestContext,
     input: import('@hi-harness/contracts').CardResponse & { conversationId: string },

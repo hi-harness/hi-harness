@@ -620,6 +620,12 @@ export function desktopAccounts(
         }
         if (path.startsWith('/hh-api/')) {
           const target = request.url.slice('/hh-api'.length);
+          const browserRoute =
+            (target === '/v1/browser/pairing' && ['GET', 'POST'].includes(request.method)) ||
+            (request.method === 'POST' && target === '/v1/browser/revoke');
+          const receiptRoute =
+            request.method === 'POST' &&
+            /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/messages\?response=receipt$/.test(target);
           const activityRoute =
             (request.method === 'GET' &&
               /^\/v1\/(?:delivery|events\?limit=50(?:&cursor=[A-Za-z0-9_-]+)?|events\/[a-f0-9]{64}(?:\/request(?:\?batchId=[A-Za-z0-9_-]{1,200})?)?)$/.test(
@@ -679,6 +685,8 @@ export function desktopAccounts(
               /^\/v1\/model-usage\/(?:prompt-settings|prompts\/[a-f0-9-]{36})$/.test(target));
           if (
             target !== '/v1/sidechat-title/settings' &&
+            !browserRoute &&
+            !receiptRoute &&
             !goalDraftRoute &&
             !tasksRoute &&
             !skillsRoute &&

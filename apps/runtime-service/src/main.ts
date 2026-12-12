@@ -310,12 +310,9 @@ async function main(
     await provisionBundledCodex(directory, resources).catch(() =>
       log.warn('runtime.codex_bundle_unavailable'),
     );
+    const bundledResources = launch?.resources ?? env['HH_DEV_HARNESS_RESOURCES'] ?? resources;
     const installations = createHarnessInstallations(directory, resources, launch?.codexLogin);
-    harnesses = createManagedHarnesses(
-      directory,
-      launch?.resources ?? env['HH_DEV_HARNESS_RESOURCES'] ?? resources,
-      installations,
-    );
+    harnesses = createManagedHarnesses(directory, bundledResources, installations);
     startupPhase('codex_provision');
     monitoring = supervised ? startRuntimeMonitoring() : undefined;
     const migrationReporter =
@@ -333,6 +330,7 @@ async function main(
           ignoreUnknownIngestionChannels: true,
         }),
         deferBackgroundStartup,
+        bundledResources,
         harnessInstallations: installations,
         connectManagedHarness: harnesses.connect,
         ...dependencies,

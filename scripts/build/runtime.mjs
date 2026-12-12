@@ -18,6 +18,7 @@ import { pathToFileURL } from 'node:url';
 import { desktopConfigRoot, distributionRoot, distribution } from '../dev/distribution.mjs';
 import { root, findWorkspaces, pnpmCommand } from '../dev/workspaces.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
+import { buildBundledChromeExtension } from './browser-extension.mjs';
 import { detachRuntimeFileLinks } from './runtime-file-links.mjs';
 
 const output = resolve(process.argv[2] ?? join(root, '.runtime/products/runtime'));
@@ -197,6 +198,15 @@ try {
     join(product, 'harness-plugins'),
     '--entries-only',
   ]);
+  await buildBundledChromeExtension({
+    root,
+    distributionRoot,
+    outputDirectory: join(product, 'browser-extension'),
+    runStep(program, args) {
+      run(program, args);
+      return true;
+    },
+  });
   const selfLink = join(deployed, 'node_modules/.pnpm/node_modules', distribution.package);
   if (process.platform !== 'win32' && (await lstat(selfLink)).isSymbolicLink()) {
     await unlink(selfLink);
