@@ -142,6 +142,21 @@ const messageSource = (ref: string | undefined): Pick<ChatMessage, 'source'> => 
   return {};
 };
 
+/** Two model selections address the same native configuration. */
+function sameModelSelection(
+  left: import('@hi-harness/contracts').RuntimeModelSelection | null | undefined,
+  right: import('@hi-harness/contracts').RuntimeModelSelection | null | undefined,
+): boolean {
+  if (!left || !right) return !left && !right;
+  return (
+    left.id === right.id &&
+    left.provider === right.provider &&
+    left.configurationId === right.configurationId &&
+    left.accountProviderId === right.accountProviderId &&
+    left.reasoningEffort === right.reasoningEffort
+  );
+}
+
 /** One queue and one execution ledger. Desktop snapshots are projections of that queue. */
 export function createRuntimeConversationService(options: RuntimeConversationOptions) {
   function normalizePermission(
@@ -1891,6 +1906,21 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     )
       throw new ApplicationError('invalid_request', 'This profile supports ask or full permission');
     const previous = await conversations.get(context, id);
+    // OpenClaw has no in-place model update, and its native session label embeds a configuration
+    // fingerprint that includes the model, so resuming a bound side chat with a different model
+    // fails the label check before the model can be patched. Reject the switch here instead of
+    // failing on the next turn.
+    if (
+      selectedProfile.kind === 'openclaw' &&
+      previous.purpose === 'history' &&
+      previous.historySession?.nativeSessionId &&
+      model !== undefined &&
+      !sameModelSelection(model, previous.runtimeModel)
+    )
+      throw new ApplicationError(
+        'invalid_request',
+        'OpenClaw side chats cannot switch models after the first turn',
+      );
     let resolvedModel = model;
     const sidechatDefault =
       previous.purpose === 'history' &&

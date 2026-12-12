@@ -269,6 +269,7 @@ export function createManagedHarnesses(
       }
       profile = {
         ...common,
+        sidechat: true,
         kind: 'openclaw',
         driver: {
           kind: 'openclaw',

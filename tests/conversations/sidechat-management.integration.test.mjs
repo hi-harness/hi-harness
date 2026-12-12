@@ -293,3 +293,34 @@ test('decouples sidechat creation from native history browsing for antigravity, 
     );
   }
 });
+
+test('rejects a model switch on a bound OpenClaw side chat', async (t) => {
+  const openclaw = { profileId: 'openclaw', kind: 'openclaw', hostId: 'test' };
+  const f = await fixture(t, {
+    listProfiles: [openclaw],
+    sidechatProfiles: [openclaw],
+    historyProfiles: [],
+  });
+  const bound = (
+    await f.bundle.conversations.bindConversation(owner, {
+      nativeSessionId: 'native-openclaw',
+      nativeSessionVersion: 'native-openclaw',
+      profileId: 'openclaw',
+      title: 'history',
+    })
+  ).conversationId;
+
+  // OpenClaw cannot update a bound session's model in place, and resuming with a different model
+  // fails the native label/fingerprint check, so the switch is rejected up front (issue #312).
+  await assert.rejects(
+    f.bundle.chat.selectRuntime(owner, bound, {
+      profileId: 'openclaw',
+      model: { id: 'other-model', provider: 'other-provider' },
+    }),
+    (error) => {
+      assert.equal(error.code, 'invalid_request');
+      assert.match(error.message, /cannot switch models/i);
+      return true;
+    },
+  );
+});
