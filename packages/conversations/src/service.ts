@@ -143,6 +143,37 @@ async function selectDispatchWork(state: ConversationRows, conversationId: strin
 async function withRuntimeSelection(state: ConversationRows, view: ConversationView) {
   return readSelectedRuntime(state.tx, view, (await state.views({ main: true, limit: 1 }))[0]);
 }
+async function activeRunMatchesSelection(
+  state: ConversationRows,
+  work: Work,
+  conversationId: string,
+): Promise<boolean> {
+  if (!work.requestRef) return true;
+  const activeRequest = await getWorkRequest(state.tx, work.view.turnId, work.requestRef);
+  const conversation = await withRuntimeSelection(
+    state,
+    await requireConversation(state, conversationId),
+  );
+  if (
+    conversation.runtimeProfileId &&
+    activeRequest.runtimeProfileId !== conversation.runtimeProfileId
+  )
+    return false;
+  const targetModel = conversation.runtimeModel;
+  if (!targetModel) return true;
+  const activeModel = activeRequest.context.runtime?.model;
+  if (!activeModel || activeModel.id !== targetModel.id) return false;
+  if (targetModel.reasoningEffort !== activeModel.reasoningEffort) return false;
+  if (targetModel.provider && activeModel.provider !== targetModel.provider) return false;
+  if (targetModel.configurationId && activeModel.configurationId !== targetModel.configurationId)
+    return false;
+  if (
+    targetModel.accountProviderId &&
+    activeModel.accountProviderId !== targetModel.accountProviderId
+  )
+    return false;
+  return true;
+}
 type Payload<T> = T extends { cursor: string } ? Omit<T, 'cursor'> : never;
 /** Preparation failed before the execution port could dispatch a native Run. */
 export class ContinuationUnavailable extends Error {}
@@ -2184,7 +2215,8 @@ export function createConversationService(deps: ConversationDependencies): Conve
           active.background ||
           active.phase !== 'submitted' ||
           !['running', 'awaiting_approval'].includes(active.view.state) ||
-          !active.view.runId
+          !active.view.runId ||
+          !(await activeRunMatchesSelection(state, active, conversationId))
         )
           return { status: 'deferred' as const };
         return { status: 'ready' as const, runId: active.view.runId };
@@ -2353,7 +2385,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
               : input.eventAdmission.runId === null);
           if (!eligible) throw new ApplicationError('conflict', 'event_target_busy');
         }
-        const runId =
+        const candidateRunId =
           input.steer !== false &&
           backgroundAllowed &&
           (!backgroundTrigger(input.trigger) || backgroundTrigger(work?.trigger)) &&
@@ -2361,6 +2393,12 @@ export function createConversationService(deps: ConversationDependencies): Conve
           work?.phase === 'submitted' &&
           ['running', 'awaiting_approval'].includes(work.view.state)
             ? work.view.runId
+            : undefined;
+        const runId =
+          candidateRunId &&
+          (input.cardResponse ||
+            (await activeRunMatchesSelection(state, work!, input.conversationId)))
+            ? candidateRunId
             : undefined;
         const origin =
           input.trigger && input.trigger.kind !== 'human' ? input.trigger.kind : undefined;
@@ -2434,45 +2472,62 @@ export function createConversationService(deps: ConversationDependencies): Conve
               receipt = { status: 'not_supported', reason: 'current_run_steer_unavailable' };
             } else {
               stage = '准备追加上下文';
-              const payload = await read(context, async (state) => {
+              const steerInput = await read(context, async (state) => {
                 const trigger = (await state.message(input.conversationId, admitted.messageId!))!;
                 const binding = await state.get('conversation-bindings', input.conversationId);
+                const activeWork = input.cardResponse
+                  ? undefined
+                  : (
+                      await state.work({ conversationId: input.conversationId, unfinished: true })
+                    ).find((item) => item.view.runId === runId);
+                const runtimeCompatible =
+                  input.cardResponse ||
+                  !activeWork ||
+                  (await activeRunMatchesSelection(state, activeWork, input.conversationId));
                 return {
-                  conversation: await withRuntimeSelection(
-                    state,
-                    await requireConversation(state, input.conversationId),
-                  ),
-                  trigger,
-                  messages: [trigger],
-                  runTrigger: admitted.runTrigger!,
-                  inputTrigger: input.trigger ?? { kind: 'human', messageId: trigger.messageId },
-                  activeRequest: admitted.activeRequest!,
-                  ...(binding ? { binding } : {}),
+                  runtimeCompatible,
+                  payload: {
+                    conversation: await withRuntimeSelection(
+                      state,
+                      await requireConversation(state, input.conversationId),
+                    ),
+                    trigger,
+                    messages: [trigger],
+                    runTrigger: admitted.runTrigger!,
+                    inputTrigger: input.trigger ?? { kind: 'human', messageId: trigger.messageId },
+                    activeRequest: admitted.activeRequest!,
+                    ...(binding ? { binding } : {}),
+                  },
                 };
               });
-              // Use the same Context compiler as a new loop, but send only its increment.
-              const pack = deps.context
-                ? await withModelUsageSource(
-                    context,
-                    modelUsageSourceForTrigger(payload.inputTrigger),
-                    () => deps.context!.compile(context, payload),
-                  )
-                : undefined;
-              if (
-                pack &&
-                (dataScopeKey(pack.scope) !== dataScopeKey(context.scope) ||
-                  pack.owner.kind !== 'conversation' ||
-                  pack.owner.conversationId !== input.conversationId)
-              )
-                throw new ApplicationError('conflict', 'Context owner mismatch');
-              dispatched = true;
-              stage = '调用执行控制';
-              receipt = await execution.steer(
-                context,
-                runId,
-                pack?.continuation ?? input.text,
-                pack,
-              );
+              if (!steerInput.runtimeCompatible) {
+                receipt = { status: 'not_supported', reason: 'runtime_selection_changed' };
+              } else {
+                const { payload } = steerInput;
+                // Use the same Context compiler as a new loop, but send only its increment.
+                const pack = deps.context
+                  ? await withModelUsageSource(
+                      context,
+                      modelUsageSourceForTrigger(payload.inputTrigger),
+                      () => deps.context!.compile(context, payload),
+                    )
+                  : undefined;
+                if (
+                  pack &&
+                  (dataScopeKey(pack.scope) !== dataScopeKey(context.scope) ||
+                    pack.owner.kind !== 'conversation' ||
+                    pack.owner.conversationId !== input.conversationId)
+                )
+                  throw new ApplicationError('conflict', 'Context owner mismatch');
+                dispatched = true;
+                stage = '调用执行控制';
+                receipt = await execution.steer(
+                  context,
+                  runId,
+                  pack?.continuation ?? input.text,
+                  pack,
+                );
+              }
             }
           } catch (error) {
             // 准备失败可确认未发送；调用执行控制后的异常仍沿用保守的未知回执。
