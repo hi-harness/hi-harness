@@ -314,7 +314,16 @@ test('only verified device keys resolve key-bound sessions, with one pairing slo
     auth.exchangeKeyPairing({ pairingCode, device, key: { ...key, hostId: 'other' } }),
     { code: 'pairing_invalid' },
   );
-  const paired = await auth.exchangeKeyPairing({ pairingCode, device, key });
+  await assert.rejects(
+    auth.exchangeKeyPairing({
+      pairingCode,
+      device,
+      key,
+      scope: { ...owner.scope, accountId: 'other' },
+    }),
+    { code: 'pairing_invalid' },
+  );
+  const paired = await auth.exchangeKeyPairing({ pairingCode, device, key, scope: owner.scope });
   const session = { ...key, sessionId: paired.sessionId };
   await assert.rejects(auth.exchangeKeyPairing({ pairingCode, device, key }), {
     code: 'pairing_invalid',

@@ -75,10 +75,13 @@ export interface AccountAuthentication {
     pairingCode: string;
     device: Omit<DeviceClientMetadata, 'deviceId'>;
     key: Omit<DeviceKeySession, 'sessionId'>;
+    /** Supplied by the server for an account-scoped connector. */
+    scope?: AccountRequestContext['scope'];
+    clientKey?: string;
   }): Promise<{ owner: AccountRequestContext; device: DeviceGrantView; sessionId: string }>;
   authenticateDeviceKey(key: DeviceKeySession): Promise<AuthenticatedSession>;
   logoutDeviceKey(key: DeviceKeySession): Promise<void>;
-  clearPairing(context: AccountRequestContext): Promise<void>;
+  clearPairing(context: AccountRequestContext): Promise<number>;
   exchangePairing(input: {
     pairingCode: string;
     device: DeviceClientMetadata;

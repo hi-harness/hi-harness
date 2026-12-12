@@ -22,13 +22,24 @@ export async function createTestHost(options, dir) {
     devices.set(device.deviceId, device);
     await save('trusted-devices.json', [...devices.values()]);
   }
+  let pending;
   const host = await createSecureHost({
     ...options,
     hostIdentity: identity,
     authority: options.authority ?? {
       getDevice: (id) => devices.get(id),
       devices: () => [...devices.values()],
-      pair: (_, device) => update(device),
+      async pair(code, device) {
+        if (
+          !pending ||
+          code !== pending.pairingCode ||
+          Date.parse(pending.expiresAt) <= (options.now ?? Date.now)()
+        )
+          return false;
+        pending = undefined;
+        await update(device);
+        return true;
+      },
       async authorize(device) {
         if (!device || devices.get(device.deviceId) !== device) throw new Error('revoked');
       },
@@ -46,13 +57,14 @@ export async function createTestHost(options, dir) {
   });
   return {
     ...host,
-    createPairInvite(input, group = '', issued) {
+    createPairInvite(input, issued) {
       if (!issued && !options.authority)
         issued = {
           pairingCode: randomBytes(24).toString('base64url'),
           expiresAt: new Date((options.now ?? Date.now)() + 180000).toISOString(),
         };
-      return host.createPairInvite(input, group, issued);
+      pending = issued;
+      return host.createPairInvite(input, issued);
     },
     async revokeDevice(id) {
       const existed = devices.delete(id);

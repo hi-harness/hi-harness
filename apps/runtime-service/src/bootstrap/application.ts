@@ -2975,10 +2975,6 @@ async function startWithProvider(
                 await hubAccessManager?.forget(owner, id);
                 return revoked;
               },
-              async clearPairing(owner) {
-                await accounts.clearPairing(owner);
-                await hubAccessManager?.clear(owner);
-              },
               async account(context) {
                 const account = await resolveAccount(context);
                 if (!account?.providerId || account.avatarDataUrl) return account;

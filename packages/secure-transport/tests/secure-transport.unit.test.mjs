@@ -53,7 +53,6 @@ async function setup(now = Date.now, authority) {
   };
   const invite = host.createPairInvite(
     { relayUrl: 'wss://relay.example', hostName: 'Laptop' },
-    '',
     authority ? issued() : undefined,
   );
   return {
@@ -434,6 +433,7 @@ test('managed host rejects failed enrollment and gates existing sessions, profil
     async pair(code, device) {
       if (!allowed) throw new Error('storage unavailable');
       registered = device;
+      return true;
     },
     async authorize() {
       if (!allowed) throw Object.assign(new Error('revoked'), { status: 401 });
@@ -448,7 +448,7 @@ test('managed host rejects failed enrollment and gates existing sessions, profil
   assert.deepEqual(host.listDevices(), []);
   allowed = true;
   assert.throws(() => host.createPairInvite({}), /identity_pairing_required/);
-  await pairDevice({ ...options, ...host.createPairInvite({}, '', issued()) });
+  await pairDevice({ ...options, ...host.createPairInvite({}, issued()) });
   const client = await createSecureTransport(options);
   t.after(() => client.close());
   await client.chat.request('/v1/me');

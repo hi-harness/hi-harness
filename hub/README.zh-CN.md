@@ -2,26 +2,26 @@
 
 [English](README.md) · **简体中文**
 
-如果客户端无法直接访问主机，但主机可以主动连接中继，请使用 **Hub**。如果客户端能通过你的 HTTPS 地址访问插件，请使用**自部署直连**。两种方式都在客户端与主机之间对业务数据进行端到端加密。
+客户端无法直接访问 Runtime 时，可由 Runtime 主动连接公网 **Hub**。客户端可以通过 HTTPS 访问 Runtime 时，可选**直连**。两种路径都支持设备与 Runtime 之间的端到端加密。
 
-| 连接方式 | 主机端 | 客户端配对方式 |
+| 连接方式 | Runtime 入口 | 客户端配对方式 |
 | --- | --- | --- |
-| Hub 中继，HTTPS/WSS | [公网 Hub 接入插件](plugin/README.md) | iOS 或 [Web](../apps/web/README.md) 使用 `hhpair://` 邀请 |
-| 自部署直连，HTTPS/WSS | [自部署直连插件](direct-plugin/README.md) | iOS 或 Web 使用 `hhpair://` 邀请 |
+| Hub 中继，HTTPS/WSS | 内置 Hub 或[公网 Hub 接入插件](plugin/README.md) | iOS、Android 或 [Web](../apps/web/README.md) 使用 `hhpair://` 邀请 |
+| 加密直连，HTTPS/WSS | 内置 HTTPS 或[自部署直连插件](direct-plugin/README.md) | iOS、Android 或 Web 使用 `hhpair://` 邀请 |
 | 原有移动端 Direct TLS | 内置的多设备访问 | [移动端](../apps/mobile/README.md) 使用 `hhpair://` 邀请 |
 
-## 升级与重新配对
+## 内置入口与插件升级
 
-本源码使用 **0.3.0-dev.0** 开发版连接器，统一签发 `hhpair://v1?d=…`。已发布的 0.2.0 无法编码这种邀请。请使用同一开发版本的桌面端、Runtime、已安装的连接器和移动端或 Web。中继服务无需改动。
+独立 Runtime 可提供两条路径。配置 `HH_HUB_RELAY_URL` 和 `HH_HUB_RELAY_TOKEN` 开启出站 Hub。开启 HTTPS 直连后，有主机权限的设备管理客户端可调用 `createPairing({ transport: 'direct-e2ee' })` 签发加密直连邀请，或调用 `createHubPairing()` 签发 Hub 邀请。原有 Phase 1 TLS 直连设备可继续使用已有凭据。
 
-配对要求桌面端支持**使用主机凭证管理连接器**，Runtime 支持**按请求提供 `remoteTransport` 接口**、账号绑定的设备会话和受限设备网关。仅满足 Node.js 22 版本要求还不够。
+如选用插件，请使用匹配的桌面端、Runtime 和 0.3.0-dev.0 开发版插件。早期加密试验版使用不同的主机密钥或会话凭据，请使用独立测试目录并重新配对试验设备。主机注册通过 Authorization 请求头认证，请同时更新中继与主机。
 
 1. 先在每台主机上断开并禁用两个旧版连接器，停止仍在运行旧插件的 Runtime。0.1.x 插件可读取本机桌面凭证。
 2. 同步升级桌面端和 Runtime，把已安装的连接器都换成配套开发版后再启用。仅升级一端不足以完成迁移。新版 Runtime 会阻止旧连接器启用。
 3. 在拥有主机管理权限的桌面端登录注册账号或外部账号。连接器已连接或运行中时，访客仍无法发码。点击插件页的「注册或登录正式账号」，即可打开与「设置 → 多端连接」相同的桌面弹窗。取消后留在原页，是否转入本机数据由你选择。登录成功后桌面端返回原插件，重新检查当前账号的配对资格。如有提示，请为当前账号安装或启用插件并重新连接。若提示缺少主机管理权限，请使用管理此 Runtime 的桌面端。核对保留的配置，重新连接，给每台设备分别生成新二维码。旧版传输信任记录不会自动获得授权。
 4. 在客户端核对账号和主会话。可从连接器或桌面端的多设备设置撤销授权，在线同步会断开，设备无法凭旧记录重连。退出登录或会话过期后请重新扫码。
 
-两个连接器可同时运行，使用不同主机密钥。内置 Hub 和两款插件共用 Runtime 的配对资格、设备授权、会话及撤销规则。同一账号一次只有一个有效配对码，包括原有 Direct TLS。切换账号不会改变已配对设备的归属。平台仅供显示。旧客户端未上报平台时，`iPhone` 和 `Android Device` 分别显示为 iOS 和 Android，其他名称按旧 Web 客户端显示。
+两个插件共享 Runtime 主机密钥。Hub 配置相同时会复用内置连接，内置连接运行期间会拒绝冲突的配置。内置 Hub 和两款插件共用 Runtime 的配对资格、设备授权、会话及撤销规则。同一账号一次只有一个有效配对码，包括原有 Direct TLS。切换账号不会改变已配对设备的归属。平台仅供显示。旧客户端未上报平台时，`iPhone` 和 `Android Device` 分别显示为 iOS 和 Android，其他名称按旧 Web 客户端显示。
 
 ## 1. 启动 Hub 中继服务
 
@@ -67,7 +67,7 @@ npx -y @justfeng/hi-harness-hub-service@0.1.1 \
 
 ## 2. 在桌面端连接主机
 
-在 Runtime 插件管理器中安装并启用对应的包。
+如果选用插件方式，请在 Runtime 插件管理器中安装并启用对应的包。
 
 - **公网 Hub** — 安装配套开发版 `@justfeng/hi-harness-hub-plugin`。打开「公网 Hub 接入」，填写中继的公网 HTTPS 地址和主机令牌，点击「连接 Hub」，等待状态变为「已连接」。注册返回 HTTP 401 时，核对主机令牌是否与中继的环境变量一致。
 - **自部署直连** — 安装配套开发版 `@justfeng/hi-harness-direct-plugin`。打开「自部署直连」，填写客户端实际访问的 HTTPS 地址（例如 `https://direct.example.com`，不带路径），另行选择监听地址和端口（默认 `7444`）。选择以下一种模式后点击「启动服务」。
@@ -102,6 +102,6 @@ pnpm build
 
 ## 开发组件
 
-- [安全传输包](../packages/secure-transport/src/index.ts)负责配对、会话认证、请求加密和同步。[Hub 中继包](../packages/hub-relay/src/index.ts)导出工作区中的中继实现。独立服务还提供管理页面和用量统计。
-- [Runtime Hub 接入模块](../apps/runtime-service/src/bootstrap/hub-access.ts)按需启用，使用受限回环 Gateway。启动时自动连接，可在多设备设置中选择「通过内置 Hub 配对」。嵌入 Runtime 时可配置 `HH_HUB_RELAY_URL` 和 `HH_HUB_RELAY_TOKEN`。上文的桌面端插件独立配置连接。
+- [安全传输包](../packages/secure-transport/src/index.ts)验证密钥持有者，加密请求及同步内容。Runtime Identity 管理配对和设备授权。[Hub 中继](service/server.mjs)是唯一中继实现，也提供运维页面和统计。
+- [Runtime Hub 接入模块](../apps/runtime-service/src/bootstrap/hub-access.ts)按需启用，使用受限回环 Gateway。启动时自动连接，可在多设备设置中选择「通过内置 Hub 配对」。嵌入 Runtime 时可配置 `HH_HUB_RELAY_URL` 和 `HH_HUB_RELAY_TOKEN`。
 - `hub/` 内的服务、两个插件以及 `apps/web/` 各有独立锁文件。先在根目录执行 `pnpm typecheck`，再分别在服务和插件目录执行 `npm ci && npm test`。在 `apps/web/` 安装依赖后执行 `pnpm typecheck && pnpm test`。在仓库根目录执行 `pnpm check` 和 `pnpm mobile:check`。

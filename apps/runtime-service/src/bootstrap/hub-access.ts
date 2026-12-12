@@ -188,7 +188,7 @@ export function createHubAccessManager(
         }
         plugins.set(key, (plugins.get(key) ?? 0) + 1);
         const { host } = remote;
-        const group = remote.groupOf(owner.scope);
+        const { scope } = owner;
         const streams = new Set<() => void>();
         let closed = false;
         return {
@@ -202,14 +202,14 @@ export function createHubAccessManager(
             return host.handleRpcEnvelope(
               frame as Parameters<typeof host.handleRpcEnvelope>[0],
               address(ip),
-              group,
+              scope,
             );
           },
           attachSyncStream({ clientIp, send, close }) {
             if (closed || stopped)
               throw new ApplicationError('unavailable', 'Connector is inactive');
             const stream = host.attachSyncStream({
-              group,
+              scope,
               clientIp: address(clientIp),
               send,
               close() {
@@ -279,7 +279,6 @@ export function createHubAccessManager(
       hostId: builtin?.host.hostId,
     }),
     forget: (owner: AccountRequestContext, id: string) => builtin?.forget(owner, id),
-    clear: (owner: AccountRequestContext) => builtin?.clear(owner),
     async close() {
       stopped = true;
       agent?.close();

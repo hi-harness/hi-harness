@@ -20,7 +20,44 @@ Started 2026-12-13 on `codex/phase3`. The branch starts at PR #323
 - [x] Share the restricted Gateway, Runtime-owned Direct and outbound Hub in headless mode.
 - [x] Consolidate the relay and verify the standalone entry point.
 - [x] Use Runtime + account profiles with multiple routes. Check native and browser crypto feasibility.
-- [ ] Record verification and remaining risks, then pause for joint architecture review.
+- [x] Record verification and remaining risks, then pause for joint architecture review.
+
+**Status on 2026-12-13** · Stage 1 ready for joint review. Local commits only.
+No product release, branch push, PR or merge.
+
+### Open these files for review
+
+1. [Identity](packages/identity/src/accounts.ts) owns one pending invitation per account,
+   including Phase 1 TLS. Key-bound sessions use the existing session and grant lifecycle.
+   [Runtime host](apps/runtime-service/src/bootstrap/remote-host.ts) owns a host key and
+   authenticated device metadata. Restoring metadata cannot restore a revoked grant.
+2. [Runtime access](apps/runtime-service/src/bootstrap/hub-access.ts) connects outbound to
+   [the relay](hub/service/server.mjs) and accepts encrypted Direct on the HTTPS listener.
+   Both use [one cryptographic endpoint](packages/secure-transport/src/server.ts). After
+   proof of possession the existing private loopback bridge resolves a memory-only handle
+   through the same restricted Gateway policy used for Direct TLS. The local administrative
+   Gateway stays separate. Plugin management is owner-scoped. Matching Hub settings reuse
+   the built-in connection.
+3. [Mobile](apps/mobile/src/session/connection-manager.tsx) stores a profile by verified
+   Runtime and account. Direct and Hub can reach the same device grant. The
+   [channel](packages/secure-transport/src/wire-channel.ts) can select a different route
+   during a handshake. Retrying a write with unknown outcome needs business semantics.
+   The browser probe uses the shared SDK. Shipping the Web UI on that SDK is Stage 2.
+
+### Decisions and remaining risks
+
+- Keep the restricted loopback bridge for now. It preserves the existing HTTP, WSS and
+  authorization behavior. Credentials for the Desktop and the host never cross the bridge.
+- Keep the two optional connector entry points for the development build. They no longer
+  create independent transport authorities. Prefer the built-in paths for the product.
+- The original Phase 1 TLS flow passed regression. An installation running an older
+  **unreleased #323 encrypted prototype** has a different binding format or host key.
+  This branch cannot restore those prototype bindings. Use isolated data for review.
+  Decide how to retire those development grants before testing an in-place upgrade.
+- Native checks used emulators and app links. The browser check ran a real SDK session in
+  Chromium, without the product Web UI. No physical device, public relay, external network,
+  release build, complete approval workflow or independent cryptography audit is claimed.
+  Verify route changes during an active run and secure-store write failure recovery in Stage 2.
 
 ## Stage 2 · after review
 
@@ -79,3 +116,18 @@ Open an independent draft PR. Do not merge.
   handle. Different Hub settings are rejected. The native test now checks all three invitations
   against the Runtime host key and verifies that the Hub stays connected. All 4 desktop
   platform checks then passed, including Chinese and English pairing controls.
+- Removed the last transport-side invitation cache. Identity now checks client limits and
+  the optional connector owner before consuming the code. 28 focused checks passed.
+- Final revision passed `pnpm check`, `pnpm mobile:check` (29 tests and both platform
+  bundles) and a separate 78-test run with no skips. The suites overlap. The latter includes
+  Swift DesktopAccounts, browser pairing controls, SDK, Identity, Direct, Hub, connector,
+  relay and attachment checks. `pnpm docs:build` built 21 pages per language. Opened both
+  request guides in Chromium and checked 31 local link references per page.
+- Final live check after Runtime restart restored the previous conversations on both
+  simulators. Paired both with a third test account. The Runtime reported Android, iOS
+  and Web online simultaneously. Chromium sent a prompt through a local relay with
+  loopback HTTP explicitly enabled. Real Codex returned `PHASE3-d4e229`. Both apps
+  displayed that answer via pinned HTTPS/WSS Direct E2EE. See `browser-final.json`,
+  `live-devices.json`, `android-final.png` and `ios-final.png` in the local evidence folder.
+  Shut down the isolated Runtime, relay, Metro and both test devices. Rechecked #323 at
+  `c0e62463`. Pause here for architecture review.

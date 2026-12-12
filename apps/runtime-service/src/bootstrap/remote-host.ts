@@ -139,11 +139,6 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
   function sessionOf(binding: Binding) {
     return { ...keyOf(binding.device), sessionId: binding.sessionId };
   }
-  const groupOf = (owner: AccountRequestContext['scope']) =>
-    JSON.stringify([owner.tenantId, owner.accountId]);
-  function clear(owner: AccountRequestContext) {
-    return host.clearPairInvites(groupOf(owner.scope));
-  }
   let stopped = false;
   let writes = Promise.resolve();
   function serialize<T>(operation: () => Promise<T>) {
@@ -221,9 +216,10 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     hostIdentity: store.identity,
     ...bridge(gateway.url, (id) => handles.get(id) ?? denied()),
     authority: {
-      getDevice(id, group) {
+      getDevice(id, scope) {
         const binding = bindings.get(id);
-        return binding && (group === undefined || group === groupOf(binding))
+        return binding &&
+          (!scope || (binding.tenantId === scope.tenantId && binding.accountId === scope.accountId))
           ? binding.device
           : undefined;
       },
@@ -244,16 +240,25 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
         )
           denied();
       },
-      pair(code, device) {
+      pair(code, device, clientIp, scope) {
         return serialize(async () => {
           if (stopped) denied();
           const previous = bindings.get(device.deviceId);
-          if (previous && (await activeBinding(previous))) denied();
-          const result = await accounts.exchangeKeyPairing({
-            pairingCode: code,
-            device: { deviceName: device.deviceName, platform: displayPlatform(device) },
-            key: keyOf(device),
-          });
+          if (previous && (await activeBinding(previous))) return false;
+          const result = await accounts
+            .exchangeKeyPairing({
+              pairingCode: code,
+              device: { deviceName: device.deviceName, platform: displayPlatform(device) },
+              key: keyOf(device),
+              clientKey: clientIp,
+              ...(scope ? { scope } : {}),
+            })
+            .catch((error) => {
+              if (error instanceof ApplicationError && error.code === 'pairing_invalid')
+                return null;
+              throw error;
+            });
+          if (!result) return false;
           const { owner } = result;
           const binding: Binding = {
             tenantId: owner.scope.tenantId,
@@ -276,6 +281,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
             await store.save(next);
             if (stopped) denied();
             bind(binding);
+            return true;
           } catch (error) {
             await accounts.revokeDevice(owner, binding.grantId);
             throw error;
@@ -314,13 +320,12 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
       return serialize(async () => {
         if (stopped) denied();
         const issued = await accounts.createPairing(owner, host.hostId);
-        return host.createPairInvite(input, groupOf(owner.scope), issued);
+        return host.createPairInvite(input, issued);
       });
     },
     clear(owner: AccountRequestContext) {
-      return serialize(async () => clear(owner));
+      return serialize(() => accounts.clearPairing(owner));
     },
-    groupOf,
     list(owner: RequestContext, useKeyId = false) {
       return host.listDevices().flatMap((item) => {
         const binding = bindings.get(item.deviceId);

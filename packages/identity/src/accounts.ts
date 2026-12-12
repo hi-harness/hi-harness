@@ -254,6 +254,7 @@ export function createAccountAuthentication(
       pairingsByHash.delete(existingHash);
       pairingHashByAccount.delete(key);
     }
+    return existingHash ? 1 : 0;
   }
   async function issue(account: StoredAccount, passwordHash?: string, deviceId?: string | null) {
     const token = randomBytes(32).toString('base64url');
@@ -343,6 +344,7 @@ export function createAccountAuthentication(
   async function exchange(
     input: Parameters<AccountAuthentication['exchangePairing']>[0],
     key?: Omit<DeviceKeySession, 'sessionId'>,
+    scope?: AccountRequestContext['scope'],
   ) {
     const device = validateDeviceMetadata(input.device);
     const rateLimitKey = normalizeClientKey(input.clientKey);
@@ -358,7 +360,12 @@ export function createAccountAuthentication(
       const pairingCode = typeof input.pairingCode === 'string' ? input.pairingCode.trim() : '';
       const codeHash = /^[A-Za-z0-9_-]{24,64}$/.test(pairingCode) ? hash(pairingCode) : '';
       const pending = codeHash ? pairingsByHash.get(codeHash) : undefined;
-      if (!pending || pending.keyHostId !== key?.hostId || pending.expiresAtMs <= nowMs) {
+      if (
+        !pending ||
+        pending.keyHostId !== key?.hostId ||
+        pending.expiresAtMs <= nowMs ||
+        (scope && (scope.tenantId !== pending.tenantId || scope.accountId !== pending.accountId))
+      ) {
         pairingLimiter.recordFailure(rateLimitKey);
         throw new ApplicationError('pairing_invalid', 'Invalid or expired pairing code');
       }
@@ -594,17 +601,18 @@ export function createAccountAuthentication(
     async clearPairing(owner) {
       if (owner.principalId !== owner.scope.accountId)
         throw new ApplicationError('forbidden', 'Account owner required');
-      clearAccountPairing(owner.scope.tenantId, owner.scope.accountId);
+      return clearAccountPairing(owner.scope.tenantId, owner.scope.accountId);
     },
     exchangePairing: (input) => exchange(input),
-    async exchangeKeyPairing({ pairingCode, device, key }) {
+    async exchangeKeyPairing({ pairingCode, device, key, clientKey, scope }) {
       const issued = await exchange(
         {
           pairingCode,
           device: { deviceName: device.deviceName, platform: device.platform },
-          clientKey: key.hostId,
+          clientKey: 'e2ee:' + (clientKey || 'unknown'),
         },
         key,
+        scope,
       );
       return { owner: context(issued.account), device: issued.device, sessionId: issued.token };
     },
