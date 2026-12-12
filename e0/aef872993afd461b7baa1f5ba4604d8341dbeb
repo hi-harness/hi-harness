@@ -1,0 +1,56 @@
+.github/workflows/ci.yml
+  h_294d6cfcde7f02 63-105,158
+apps/runtime-service/src/bootstrap/application.ts
+  h_294d6cfcde7f02 838,3071-3092,3180,3231
+apps/runtime-service/src/bootstrap/chat-attachments.ts
+  h_294d6cfcde7f02 48-52,173,177,204,227-228,230-242,245-258,321-381
+apps/runtime-service/src/bootstrap/runtime.ts
+  h_294d6cfcde7f02 10,22,587-590,602,688,856-861
+packages/client-sdk/src/chat.ts
+  h_294d6cfcde7f02 377,383,389-393
+packages/client-sdk/src/client.ts
+  h_294d6cfcde7f02 100-104
+packages/conversations/src/api.ts
+  h_294d6cfcde7f02 70
+packages/conversations/src/chat-api.ts
+  h_294d6cfcde7f02 40
+packages/conversations/src/runtime.ts
+  h_294d6cfcde7f02 2147
+packages/conversations/src/service.ts
+  h_294d6cfcde7f02 1789
+packages/gateway/src/api.ts
+  h_294d6cfcde7f02 50
+packages/gateway/src/http.ts
+  h_294d6cfcde7f02 515-534
+packages/gateway/src/ports.ts
+  h_294d6cfcde7f02 221-225
+packages/gateway/src/runtime-routes.ts
+  h_294d6cfcde7f02 1053-1054,1058-1060,1068-1073,1369-1375,1389-1396,1420-1432
+packages/gateway/src/server.ts
+  h_294d6cfcde7f02 43
+packages/sqlite-store-shared/src/readers/records-reader.ts
+  h_294d6cfcde7f02 130,132-134
+packages/storage/src/api.ts
+  h_294d6cfcde7f02 183-187
+packages/storage/src/planners/transaction-recorder.ts
+  h_294d6cfcde7f02 173-174,177
+scripts/dev/ci-scope.unit.test.mjs
+  h_294d6cfcde7f02 22-38
+tests/accounts/direct-access.e2e.test.mjs
+  h_294d6cfcde7f02 1494-1672
+tests/conversations/chat-attachments.e2e.test.mjs
+  h_294d6cfcde7f02 279-314,329-354,436-516
+tests/conversations/sidechat-management.integration.test.mjs
+  h_294d6cfcde7f02 114-141
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "e0aef872993afd461b7baa1f5ba4604d8341dbeb",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
