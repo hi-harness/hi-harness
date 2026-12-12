@@ -30,7 +30,9 @@ Open **Memory → Memory library** to see the result. Forgetting a saved entry r
 
 With local Memory and event processing enabled, a new message from a connected source can help Main answer an earlier question or suggest a next step for a meeting decision. For example, if your interview plan was waiting for an interpreter, a confirmed time slot can make a shorter pilot possible. You do not need a new Goal.
 
-Main checks a limited set of recent direct questions and confirmed event notes from the last two weeks. Matching context may go to the configured model for routing and a private reply. A shared topic alone is insufficient. The usual notification review still applies. This feature does not poll for news, book a slot, create a document or post to a group.
+You can also tell Main how you check a recurring report. For example, “For Harbor bids, always include required first-year fees.” If a new Harbor quote reverses which supplier costs less, Main can privately show the comparison. A routine result or a quote with missing figures should stay quiet.
+
+Main checks a limited set of direct questions, saved checks and confirmed event notes from the last two weeks. Matching context may go to the configured model for routing and a private reply. A shared topic alone is insufficient. The usual notification review still applies. This feature does not poll for news, book a slot, create a document or post to a group.
 
 ## See which memories were recalled
 

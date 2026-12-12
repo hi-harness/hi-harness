@@ -36,6 +36,40 @@ async function setup(t) {
   return { storage, conversations, conversation: await conversations.main(context) };
 }
 
+function updatePreview({ storage, conversations, conversation }, memory, received) {
+  const snapshot = async () => {
+    const { routing_rules } = await liveDecisionSnapshot(
+      storage,
+      conversations,
+      context,
+      undefined,
+      {},
+      {
+        read: memory.recentFollowupSources,
+        events: [received],
+      },
+    );
+    return JSON.parse(routing_rules[0].progress).relatedInputs;
+  };
+  const turn = {
+    conversation,
+    eventBatch: {
+      batch_id: received.event.request_id,
+      events: [
+        {
+          ...received,
+          decision_result: {
+            tag: 'do',
+            target: { type: 'main_session', id: conversation.conversationId },
+          },
+        },
+      ],
+    },
+  };
+  const prepare = () => mainEventFollowup(memory.recentFollowupSources, context, turn);
+  return { snapshot, prepare };
+}
+
 test('a past Main question without a saved memory reaches both routing modes and a do turn', async (t) => {
   const { storage, conversations, conversation } = await setup(t);
   const memory = createMemoryService(storage, {
@@ -187,41 +221,101 @@ test('a confirmed meeting fact can surface an update without a Main question unt
     event: { request_id: 'update', timestamp: now, client, body: 'RX42 interpreter confirmed.' },
     receive_timestamp: now,
   };
-  const snapshot = async () => {
-    const { routing_rules } = await liveDecisionSnapshot(
-      storage,
-      conversations,
-      context,
-      undefined,
-      {},
-      {
-        read: memory.recentFollowupSources,
-        events: [received],
-      },
-    );
-    return JSON.parse(routing_rules[0].progress).relatedInputs;
-  };
+  const { snapshot, prepare } = updatePreview(
+    { storage, conversations, conversation },
+    memory,
+    received,
+  );
   assert.deepEqual(await snapshot(), [
     { request_id: 'update', createdAt, text, memoryId: fact.memoryId },
   ]);
-  const turn = {
-    conversation,
-    eventBatch: {
-      batch_id: 'update',
-      events: [
-        {
-          ...received,
-          decision_result: {
-            tag: 'do',
-            target: { type: 'main_session', id: conversation.conversationId },
-          },
-        },
-      ],
-    },
-  };
-  const prepare = () => mainEventFollowup(memory.recentFollowupSources, context, turn);
   assert.ok((await prepare()).reminder.includes(fact.memoryId));
   await memory.remove(context, fact.memoryId, null);
+  assert.equal(await snapshot(), undefined);
+  assert.equal(await prepare(), undefined);
+});
+
+test('Main reuses only the current personal check, including after its messages leave the cache', async (t) => {
+  const env = await setup(t);
+  const { conversationId } = env.conversation;
+  const now = new Date().toISOString();
+  const past = (days) => new Date(Date.now() - days * 86400000).toISOString();
+  const message = (id, text, sourceTime) => ({
+    sourceId: 'message:' + id,
+    sourceTime,
+    receivedAt: sourceTime,
+    timezone: 'UTC',
+    role: 'user',
+    origin: 'session',
+    preferenceEligible: true,
+    text,
+  });
+  const check = ({ sourceId, text, sourceTime }, content, edit_target = null) => ({
+    type: edit_target ? 'edit' : 'add',
+    memory_type: 'user',
+    check_scope: 'RX42',
+    title: 'RX42 conversion',
+    description: 'How to compare RX42 cohorts',
+    content,
+    confidence: 0.9,
+    global: false,
+    edit_target,
+    target: edit_target ? [{ memory_path: edit_target, type: 'merge', global: false }] : [],
+    occur_date: null,
+    valid_to: null,
+    update_time: sourceTime.slice(0, 19).replace('T', ' '),
+    evidence: [{ sourceId, quote: text }],
+  });
+  let output;
+  const memory = createMemoryService(env.storage, {
+    model: 'fixture',
+    contextWindow: 128000,
+    generate: async () => ({ output }),
+  });
+  const generate = (messages, operations, id = conversationId) => {
+    output = operations;
+    return memory.generate(context, {
+      environment: { now, timezone: 'UTC', user: 'Test', goals: [] },
+      events: [],
+      sessions: [{ conversationId: id, messages }],
+    });
+  };
+
+  const old = message('old', 'Always compare RX42 conversion across all accounts.', past(3));
+  const goal = { ...message('goal', 'Check RX42 renewal costs.', past(3)), goalId: 'renewals' };
+  await generate([old, goal], [check(old, old.text), check(goal, goal.text)]);
+  const [{ memoryId }] = await memory.bySource(context, old.sourceId);
+  const createdAt = past(2);
+  const correction = message('correction', 'For RX42 always exclude trials instead.', createdAt);
+  const text = 'Compare RX42 conversion for paid accounts only.';
+  await generate([correction], [check(correction, text, memoryId.replaceAll(':', '-') + '.md')]);
+  const read = memory.recentFollowupSources;
+  const expected = [
+    { sourceId: correction.sourceId, memoryId, createdAt, text, checkScope: 'RX42' },
+  ];
+  assert.deepEqual(await read(context, conversationId), expected);
+  assert.deepEqual(await read(context, 'other'), []);
+
+  const filler = Array.from({ length: 40 }, (_, i) => message('other-' + i, 'Thanks', past(1)));
+  await generate(filler, [], 'other');
+  assert.deepEqual(await read(context, conversationId), expected);
+  const { snapshot, prepare } = updatePreview(env, memory, {
+    event: {
+      request_id: 'update',
+      timestamp: now,
+      client: { app: 'messenger', os: 'macos', detail: {} },
+      body: 'RX42 conversion: all 12%, paid 8%, previously 10% and 9% respectively.',
+    },
+    receive_timestamp: now,
+  });
+  assert.deepEqual(await snapshot(), [
+    { request_id: 'update', createdAt, text, messageId: 'correction', checkScope: 'RX42' },
+  ]);
+  const { reminder } = await prepare();
+  assert.ok(reminder.includes(text));
+  assert.ok(reminder.includes('"messageId":"correction"'));
+  assert.ok(reminder.includes('"checkScope":"RX42"'));
+  await memory.remove(context, memoryId, null);
   assert.equal(await snapshot(), undefined);
   assert.equal(await prepare(), undefined);
 });

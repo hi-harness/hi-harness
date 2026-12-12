@@ -96,7 +96,8 @@ export async function liveDecisionSnapshot(
     );
     cursor = page.nextCursor;
   } while (cursor);
-  const mainRouting = await createPromptService().render({
+  const prompts = createPromptService();
+  const mainRouting = await prompts.render({
     id: 'decision.main-routing',
     version: '1.2.0',
     variables: {},
@@ -104,11 +105,14 @@ export async function liveDecisionSnapshot(
   const relatedInputs = followups
     ? await relatedMainInputs(followups.read, context, main.conversationId, followups.events)
     : [];
+  const checks = relatedInputs.some((item) => item.checkScope)
+    ? await prompts.render({ id: 'decision.main-checks', version: '1.0.0', variables: {} })
+    : undefined;
   const guidance = relatedInputs.length
-    ? await createPromptService().render({
+    ? await prompts.render({
         id: 'decision.main-followups',
-        version: '1.0.0',
-        variables: {},
+        version: '1.1.0',
+        variables: { checks: checks?.text.trim() ?? '' },
       })
     : undefined;
   return {

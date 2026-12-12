@@ -155,9 +155,14 @@ function recentUserSources(sources: readonly MemorySource[]): MemorySource[] {
 }
 
 /** Mixed evidence can carry private or Goal-only context into an otherwise public fact. */
-function followupEventSource(memory: MemoryDocument, state: MemoryState, now: number) {
+function followupSource(
+  memory: MemoryDocument,
+  state: MemoryState,
+  now: number,
+  direct: (source: MemorySource) => boolean,
+) {
   if (
-    memory.type !== 'observation' ||
+    (memory.type !== 'observation' && memory.type !== 'user') ||
     memory.origin !== 'memory-compress' ||
     memory.applicability !== 'user' ||
     memory.certainty !== 'confirmed' ||
@@ -168,14 +173,15 @@ function followupEventSource(memory: MemoryDocument, state: MemoryState, now: nu
     state.removed[memory.memoryId] ||
     state.superseded[memory.memoryId] ||
     state.conflicts.some(({ memoryIds }) => memoryIds.includes(memory.memoryId)) ||
-    memory.sources.some(
-      (source) =>
-        source.role !== 'event' ||
-        source.origin !== 'event' ||
-        !source.sourceId.startsWith('event:') ||
-        source.goalId ||
-        source.conversationId ||
-        source.sourceConversation?.kind === 'direct',
+    !memory.sources.every((source) =>
+      memory.type === 'user'
+        ? direct(source) && source.sourceId.startsWith('message:')
+        : source.role === 'event' &&
+          source.origin === 'event' &&
+          source.sourceId.startsWith('event:') &&
+          !source.goalId &&
+          !source.conversationId &&
+          source.sourceConversation?.kind !== 'direct',
     )
   )
     return;
@@ -878,37 +884,54 @@ export function createMemoryService(
     async recentFollowupSources(context, conversationId) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
+        const direct = (source: MemorySource) =>
+          source.conversationId === conversationId &&
+          !source.goalId &&
+          source.role === 'user' &&
+          source.origin === 'session' &&
+          source.preferenceEligible === true &&
+          !state.retiredPreferenceSources?.includes(source.sourceId) &&
+          !state.retiredPreferenceEvidence?.includes(fingerprint([source.sourceId, source.text]));
         const messages = (state.attentionSources ?? [])
-          .filter(
-            (source) =>
-              source.conversationId === conversationId &&
-              !source.goalId &&
-              source.role === 'user' &&
-              source.origin === 'session' &&
-              source.preferenceEligible === true &&
-              !state.retiredPreferenceSources?.includes(source.sourceId) &&
-              !state.retiredPreferenceEvidence?.includes(
-                fingerprint([source.sourceId, source.text]),
-              ),
-          )
+          .filter(direct)
           .map(({ sourceId, text, sourceTime }) => ({ sourceId, text, createdAt: sourceTime }));
 
         // A missing index must never turn an event into a full document scan.
         if (!tx.wikiPage) return messages;
-        const page = await tx.wikiPage({
-          type: 'observation',
+        const query = {
           limit: 8,
           offset: 0,
           includeCounts: false,
           superseded: Object.keys(state.superseded),
-        });
-        const documents = await tx.getMany<MemoryDocument>('memory-documents', page.ids);
+        };
+        const observationsPage = await tx.wikiPage({ ...query, type: 'observation' });
+        const userPage = await tx.wikiPage({ ...query, type: 'user' });
+        const documents = await tx.getMany<MemoryDocument>('memory-documents', [
+          ...observationsPage.ids,
+          ...userPage.ids,
+        ]);
         const now = Date.now();
-        const candidates = documents.flatMap(({ value }) => {
-          const source = followupEventSource(value, state, now);
-          return source ? [{ source, memory: value }] : [];
-        });
-        if (!candidates.length) return messages;
+        const covered = new Set<string>();
+        const checks = [];
+        const candidates = [];
+        for (const { value: memory } of documents) {
+          const source = followupSource(memory, state, now, direct);
+          if (memory.type === 'user') {
+            // Use a check once, with its current wording. Earlier quotes remain in the Wiki.
+            if (!memory.checkScope) continue;
+            for (const ref of memory.evidence) covered.add(ref.sourceId);
+            if (source)
+              checks.push({
+                checkScope: memory.checkScope,
+                sourceId: source.sourceId,
+                text: memory.content,
+                createdAt: source.sourceTime,
+                memoryId: memory.memoryId,
+              });
+          } else if (source) candidates.push({ source, memory });
+        }
+        const personal = [...messages.filter((m) => !covered.has(m.sourceId)), ...checks];
+        if (!candidates.length) return personal;
 
         // Older event memories do not retain routing targets. Check every contributing event.
         const ids = candidates.flatMap(({ memory }) =>
@@ -935,7 +958,7 @@ export function createMemoryService(
             createdAt: source.sourceTime,
             memoryId: memory.memoryId,
           }));
-        return [...messages, ...observations];
+        return [...personal, ...observations];
       });
     },
     async scopedPreferences(context, triggerText) {

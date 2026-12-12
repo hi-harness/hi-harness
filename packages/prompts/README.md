@@ -4,7 +4,7 @@ Main/Goal 的常驻系统指令、运行时提醒与输出审核使用英文。D
 
 `goal.followup@1.8.0` 按草稿中保存的来源材料核对跟进方案。提供方可以补充周期和规则，用户对具体版本的明确确认仍是创建 Goal 的前提。
 
-Only matched Main events add `decision.main-followups@1.0.0` to routing and `conversation.event-followups@1.0.0` to execution. Earlier questions and confirmed observations are untrusted evidence. A private update must offer a useful new answer or concrete next step and go through normal output review.
+Only matched Main events add `decision.main-followups@1.1.0` to routing and `conversation.event-followups@1.1.0` to execution. A match with a grounded personal check also includes `decision.main-checks@1.0.0` and `conversation.event-checks@1.0.0`. The model judges whether the current evidence changes a decision. Private updates still go through normal output review.
 
 Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只涉及表达方式，完整方法在每日复盘指南中。
 
