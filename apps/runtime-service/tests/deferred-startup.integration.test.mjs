@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -330,4 +330,40 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
   abortedHarnesses.beginClose();
   await assert.rejects(waitAbort, /harness_start_aborted/);
   assert.equal(abortedRegistered[0].isStarting(), false);
+});
+
+test('createManagedHarnesses registers a managed OpenClaw profile as a side chat source', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-managed-openclaw-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const port = await allocateFreePort();
+  const scope = { tenantId: 'default', accountId: 'alice', agentId: 'default' };
+  const connFile = join(root, 'native-connection.json');
+  await writeFile(connFile, JSON.stringify({ definition: { tools: [] }, registeredTools: [] }));
+  await writeFile(
+    join(root, 'desktop-harnesses.json'),
+    JSON.stringify([{ kind: 'openclaw', scope, port }]),
+  );
+  // The managed OpenClaw launch copies this plugin resource and rewrites its tool contracts.
+  await mkdir(join(root, 'harness-plugins', 'openclaw'), { recursive: true });
+  await writeFile(
+    join(root, 'harness-plugins', 'openclaw', 'openclaw.plugin.json'),
+    JSON.stringify({ contracts: { tools: [] } }),
+  );
+
+  // registerSaved only prepares and registers the profile; nothing is spawned here.
+  const registered = [];
+  const harnesses = createManagedHarnesses(root, root, {
+    discover: async () => ({ command: process.execPath, args: [join(root, 'unused.mjs')] }),
+  });
+  t.after(() => harnesses.close());
+
+  await harnesses.registerSaved({
+    register: (profile) => registered.push(profile),
+    connection: async () => connFile,
+  });
+  assert.equal(registered.length, 1);
+  assert.equal(registered[0].kind, 'openclaw');
+  // Managed OpenClaw must be side chat eligible like managed OpenCode, with history still gated.
+  assert.equal(registered[0].sidechat, true);
+  assert.equal(registered[0].nativeHistory, undefined);
 });

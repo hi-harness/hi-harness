@@ -1,5 +1,5 @@
 import type { createChatClient } from '@hi-harness/client-sdk';
-import type { SidechatWorkspace } from '@hi-harness/contracts';
+import type { ChatProfile, SidechatWorkspace } from '@hi-harness/contracts';
 
 /** Only the lookups a create-time readiness check needs. */
 export type ReadinessClient = Pick<
@@ -9,10 +9,38 @@ export type ReadinessClient = Pick<
 
 export type RuntimeStatus = 'loading' | 'error' | 'loaded';
 
+/**
+ * OpenClaw side chats depend on the live Gateway: creating a session needs `sessions.create`
+ * with `operator.write`, continuing needs session resume, and the first turn needs `chat.send`
+ * with observable `chat` events. A connected (ready) Gateway can still lack any of these, so
+ * readiness alone must not offer it. The other runtimes report these as supported whenever they
+ * are ready in their side chat configuration.
+ */
+function sidechatCapable(profile: ChatProfile): boolean {
+  if (profile.kind !== 'openclaw') return true;
+  const capabilities = profile.capabilities;
+  const actions = capabilities?.actions;
+  return (
+    actions?.createConversation?.available === true &&
+    actions?.continueConversation?.available === true &&
+    capabilities?.supportsTurnStart === true
+  );
+}
+
+export type ReadySidechatSources = {
+  sources: SidechatWorkspace['sources'];
+  /**
+   * Some registered profile is installed/connected (availability ready), whether or not it can
+   * start a side chat. Separates "nothing is installed" from "installed but unusable for side
+   * chats" when the picker is empty; pre-registered default profiles alone must not count.
+   */
+  anyAvailable: boolean;
+};
+
 export async function readySidechatSources(
   client: ReadinessClient,
   sources: SidechatWorkspace['sources'],
-) {
+): Promise<ReadySidechatSources> {
   const kinds = [...new Set(sources.map((source) => source.kind))];
   const results = await Promise.allSettled(
     kinds.map(async (kind) => {
@@ -30,9 +58,10 @@ export async function readySidechatSources(
 
   // Keep every runtime whose lookup succeeded, even when a sibling lookup failed.
   const profiles = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
+  const anyAvailable = profiles.some((profile) => profile.availability === 'ready');
   const readyIds = new Set(
     profiles
-      .filter((profile) => profile.availability === 'ready')
+      .filter((profile) => profile.availability === 'ready' && sidechatCapable(profile))
       .map((profile) => profile.profileId),
   );
   const ready = sources.filter((source) => readyIds.has(source.profileId));
@@ -42,7 +71,7 @@ export async function readySidechatSources(
   const failed = results.find((result) => result.status === 'rejected');
   if (ready.length === 0 && failed) throw failed.reason;
 
-  return ready;
+  return { sources: ready, anyAvailable };
 }
 
 /** Only the writes a new sidechat draft needs. */

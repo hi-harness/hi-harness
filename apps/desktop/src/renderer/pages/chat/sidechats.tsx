@@ -34,6 +34,8 @@ type Edit = (
       kind: 'create';
       id: string;
       sources?: SidechatWorkspace['sources'];
+      /** Some registered profile is installed/connected, even when none can start a side chat. */
+      anyAvailable?: boolean;
       unconfirmed?: true;
     }
   | { kind: 'folder-create'; id: string }
@@ -93,6 +95,7 @@ export function Sidechats({
         id: string;
         profileId: string;
         sources: SidechatWorkspace['sources'];
+        anyAvailable: boolean;
       }
     | undefined
   >(undefined);
@@ -224,6 +227,7 @@ export function Sidechats({
 
     try {
       let sources = pendingDraft.current?.sources;
+      let anyAvailable = pendingDraft.current?.anyAvailable ?? false;
       if (!sources) {
         try {
           const current = await (workspaceRequest.current ??
@@ -233,7 +237,9 @@ export function Sidechats({
             setEdit(edit);
             return;
           }
-          sources = await readySidechatSources(client, current.sources);
+          const ready = await readySidechatSources(client, current.sources);
+          sources = ready.sources;
+          anyAvailable = ready.anyAvailable;
         } catch {
           if (currentRequest()) setEdit(edit);
           return;
@@ -243,7 +249,7 @@ export function Sidechats({
       if (!currentRequest()) return;
       setError(undefined);
       if (sources.length !== 1) {
-        setEdit({ ...edit, sources });
+        setEdit({ ...edit, sources, anyAvailable });
         return;
       }
 
@@ -255,6 +261,7 @@ export function Sidechats({
           id: edit.id,
           profileId: sources[0]!.profileId,
           sources,
+          anyAvailable,
         });
         const chat = await createSidechatDraft(client, draft.profileId, draft.id);
         pendingDraft.current = undefined;
@@ -266,7 +273,7 @@ export function Sidechats({
         }
       } catch {
         // Keep the pending identity even if closing the editor invalidated this request.
-        if (currentRequest()) setEdit({ ...edit, sources, unconfirmed: true });
+        if (currentRequest()) setEdit({ ...edit, sources, anyAvailable, unconfirmed: true });
       }
     } finally {
       if (creatingRef.current === request) {
@@ -766,6 +773,9 @@ function SidechatEditor({
     runtimeStatus,
     chosenProfileId,
   );
+  // A connected runtime that cannot start a side chat still exists, so reserve the
+  // "install a CLI" guidance for when nothing is installed or connected at all.
+  const anyAvailable = edit.kind === 'create' && edit.anyAvailable === true;
   const [folderId, setFolderId] = useState(
     edit.kind === 'session'
       ? (edit.session.folderId ?? '')
@@ -950,13 +960,21 @@ function SidechatEditor({
                     ? 'settings.harnessSettings.loading'
                     : runtimeStatus === 'error'
                       ? 'desktop.sidechats.loadFailed'
-                      : 'desktop.sidechats.noRuntime',
+                      : anyAvailable
+                        ? 'desktop.sidechats.runtimeNotSidechatReady'
+                        : 'desktop.sidechats.noRuntime',
                 )}
               />
             </label>
             {runtimeStatus === 'loaded' && (
               <div className="connection-hint">
-                <p role="status">{t('settings.harnessSettings.installACompatibleCliThen')}</p>
+                <p role="status">
+                  {t(
+                    anyAvailable
+                      ? 'desktop.sidechats.runtimeNotSidechatReadyHint'
+                      : 'settings.harnessSettings.installACompatibleCliThen',
+                  )}
+                </p>
                 <button type="button" className="pill" onClick={onConfigureRuntime}>
                   {t('desktop.sidechats.configureRuntime')}
                 </button>

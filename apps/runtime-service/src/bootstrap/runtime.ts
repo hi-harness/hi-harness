@@ -325,7 +325,8 @@ export async function assembleRuntime(
         profile.kind === 'dsh' ||
         profile.kind === 'antigravity' ||
         profile.kind === 'claude-code' ||
-        profile.kind === 'opencode',
+        profile.kind === 'opencode' ||
+        profile.kind === 'openclaw',
       nativeHistory: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
       profileId: profile.profileId,
       kind: profile.kind,

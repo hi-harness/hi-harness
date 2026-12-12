@@ -5,6 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+// `ws` is a driver dependency, not a root one; resolve it from the OpenClaw driver package.
+const driverRequire = createRequire(
+  new URL('../../packages/harness-driver-openclaw/package.json', import.meta.url),
+);
+const { WebSocketServer } = driverRequire('ws');
 import { eventDispatchTools } from '../../packages/contracts/dist/index.js';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 import { createChatClient } from '../../packages/client-sdk/dist/index.js';
@@ -398,4 +405,143 @@ test('Runtime Service supports creating and continuing multi-turn sidechats on A
     },
     { timeout: 12_000, interval: 60 },
   );
+});
+
+// A mock OpenClaw Gateway that runs a full side chat turn. It rejects any RPC the driver was not
+// expected to call, so an untested protocol path fails loudly instead of silently succeeding.
+async function startMockOpenClawGateway(
+  t,
+  {
+    scopes = ['operator.read', 'operator.write'],
+    methods = ['sessions.create', 'sessions.list', 'chat.send', 'chat.abort'],
+  } = {},
+) {
+  const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+  await new Promise((resolve) => server.once('listening', resolve));
+  const sessions = new Map();
+  let seq = 0;
+  let turns = 0;
+  server.on('connection', (socket) => {
+    const send = (value) => socket.send(JSON.stringify(value));
+    const ok = (id, payload) => send({ type: 'res', id, ok: true, payload });
+    const fail = (id, message) =>
+      send({ type: 'res', id, ok: false, error: { code: 'INVALID_REQUEST', message } });
+    send({
+      type: 'event',
+      event: 'connect.challenge',
+      payload: { nonce: 'mock_nonce', ts: Date.now() },
+    });
+    socket.on('message', (bytes) => {
+      const request = JSON.parse(bytes.toString());
+      const { id, method, params } = request;
+      if (method === 'connect') {
+        ok(id, {
+          type: 'hello-ok',
+          protocol: 3,
+          server: { version: '2026.10.9', connId: 'mock' },
+          features: { methods, events: ['chat', 'agent'] },
+          auth: { scopes },
+          snapshot: {},
+          policy: { maxPayload: 524288, maxBufferedBytes: 524288, tickIntervalMs: 30000 },
+        });
+      } else if (method === 'sessions.create') {
+        const sessionId = 'oc-native-' + ++seq;
+        sessions.set(sessionId, { key: params.key, label: params.label });
+        ok(id, { key: params.key, sessionId });
+      } else if (method === 'sessions.resolve') {
+        const session = sessions.get(params.sessionId);
+        if (!session) return fail(id, 'unknown session ' + params.sessionId);
+        ok(id, { key: session.key });
+      } else if (method === 'sessions.list') {
+        const rows = [...sessions.entries()]
+          .filter(([, session]) => session.key === params.search)
+          .map(([sessionId, session]) => ({ key: session.key, sessionId, label: session.label }));
+        ok(id, { sessions: rows });
+      } else if (method === 'sessions.patch') {
+        ok(id, {});
+      } else if (method === 'chat.send') {
+        const runId = params.idempotencyKey;
+        ok(id, { runId });
+        send({
+          type: 'event',
+          event: 'chat',
+          payload: {
+            runId,
+            sessionKey: params.sessionKey,
+            state: 'final',
+            message: { content: `openclaw turn=${++turns} sessionKey=${params.sessionKey}` },
+          },
+        });
+      } else {
+        fail(id, 'unexpected method ' + method);
+      }
+    });
+  });
+  t.after(() => {
+    for (const client of server.clients) client.terminate();
+    return new Promise((resolve) => server.close(resolve));
+  });
+  return { url: 'ws://127.0.0.1:' + server.address().port };
+}
+
+async function startOpenClawService(t, gateway) {
+  const root = await mkdtemp(join(tmpdir(), 'hh-sidechat-openclaw-e2e-'));
+  const tokenFile = join(root, 'openclaw-token');
+  await writeFile(tokenFile, 'mock-openclaw-token');
+  const profiles = [
+    {
+      profileId: 'openclaw',
+      kind: 'openclaw',
+      scope: { tenantId: 'test', accountId: 'owner', agentId: 'default' },
+      nativeAgentId: 'main',
+      url: gateway.url,
+      tokenFile,
+    },
+  ];
+  return startService(t, root, profiles);
+}
+
+test('Runtime Service offers OpenClaw side chats and reports the capabilities the picker gates on, keeping native history gated', async (t) => {
+  const gateway = await startMockOpenClawGateway(t);
+  const env = await startOpenClawService(t, gateway);
+  const { client } = env;
+
+  // Issue #312: OpenClaw is now a side chat source, while native history browsing stays gated.
+  assert.deepEqual(
+    (await client.historySources()).map((item) => item.profileId),
+    ['openclaw'],
+  );
+  assert.deepEqual(
+    (await client.sidechats()).sources.map((item) => item.profileId),
+    ['openclaw'],
+  );
+  await assert.rejects(client.historySessions('openclaw'), (error) => {
+    assert.equal(error.status, 400);
+    assert.equal(error.value?.error, 'invalid_request');
+    return true;
+  });
+
+  // The capability signal the desktop picker gates on: create, continue and turn start available.
+  const [profile] = await client.profiles('openclaw');
+  assert.equal(profile.availability, 'ready');
+  assert.equal(profile.capabilities.actions.createConversation.available, true);
+  assert.equal(profile.capabilities.actions.continueConversation.available, true);
+  assert.equal(profile.capabilities.supportsTurnStart, true);
+
+  // Draft creation no longer rejects OpenClaw with "Runtime does not support native sidechats".
+  const draft = await client.createHistoryDraft('openclaw', 'oc-sidechat-1');
+  assert.equal(draft.purpose, 'history');
+  assert.equal(draft.kind, 'openclaw');
+});
+
+test('a read-only OpenClaw gateway is connected but cannot create or start side chats', async (t) => {
+  const gateway = await startMockOpenClawGateway(t, { scopes: ['operator.read'] });
+  const env = await startOpenClawService(t, gateway);
+  const { client } = env;
+
+  const [profile] = await client.profiles('openclaw');
+  assert.equal(profile.availability, 'ready');
+  // operator.write is missing, so the desktop picker must not offer this ready runtime.
+  assert.equal(profile.capabilities.actions.createConversation.available, false);
+  assert.equal(profile.capabilities.supportsTurnStart, false);
 });
