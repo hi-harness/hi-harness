@@ -1,0 +1,26 @@
+apps/desktop/src/renderer/pages/settings/multi-device-access.tsx
+  h_294d6cfcde7f02 280-283,312-315,333-336
+apps/runtime-service/src/bootstrap/direct-access.ts
+  h_294d6cfcde7f02 516-517,524,529-539,541
+packages/gateway/src/http.ts
+  h_294d6cfcde7f02 801,805
+packages/identity/src/accounts.ts
+  h_294d6cfcde7f02 67-75,79,86,88-96,105-133,147,149-152,232-233,535-536,549,555,564,567
+packages/identity/src/api.ts
+  h_294d6cfcde7f02 63-67
+packages/identity/tests/device-access.unit.test.mjs
+  h_294d6cfcde7f02 235-296
+tests/accounts/direct-access.e2e.test.mjs
+  h_294d6cfcde7f02 1232-1342
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "db2fb0e1724b7ddf7b834d77e156f6dfb3d03ec7",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
