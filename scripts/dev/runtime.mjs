@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
@@ -12,8 +13,12 @@ import {
   watchFiles,
   watchSources,
 } from './watch.mjs';
-import { desktopConfigRoot, distribution, distributionFile } from './distribution.mjs';
-import { buildBundledChromeExtension } from '../build/browser-extension.mjs';
+import {
+  desktopConfigRoot,
+  distribution,
+  distributionFile,
+  distributionRoot,
+} from './distribution.mjs';
 import { root } from './workspaces.mjs';
 import { prepareLocalConfig } from './local-config.mjs';
 
@@ -27,7 +32,8 @@ let closeConfigWatch = () => {};
 let closeSourceWatch = () => {};
 const selection = join(root, distribution.directory, 'harness.build.json');
 const buildPlugins = join(root, 'apps/runtime-service/scripts/build-plugins.mjs');
-const resources = join(root, distribution.directory, 'dist');
+const resources = join(distributionRoot, 'dist');
+const pluginPackages = join(distributionRoot, 'plugin-packages.json');
 const fixedFiles = [
   buildPlugins,
   selection,
@@ -36,7 +42,7 @@ const fixedFiles = [
   join(root, 'tsconfig.base.json'),
   join(root, 'scripts/build/copy-assets.mjs'),
   join(root, 'scripts/build/plugin-catalog.mjs'),
-  join(root, distribution.directory, 'plugin-packages.json'),
+  pluginPackages,
   distributionFile,
 ];
 async function watchedPackages() {
@@ -80,16 +86,17 @@ const loop = createRestartLoop({
       ]))
     )
       return false;
-    if (
-      !(await buildBundledChromeExtension({
+    if (existsSync(pluginPackages)) {
+      const { buildBundledChromeExtension } = await import('../build/browser-extension.mjs');
+      const built = await buildBundledChromeExtension({
         root,
-        distributionRoot: join(root, distribution.directory),
+        distributionRoot,
         outputDirectory: join(resources, 'browser-extension'),
         runStep: runCommand,
         skipIfPresent: !initialBuild,
-      }))
-    )
-      return false;
+      });
+      if (!built) return false;
+    }
     initialBuild = false;
     return true;
   },
