@@ -122,6 +122,39 @@ test('discovery reuses an earlier managed CLI and keeps Runtime credentials out 
   assert.deepEqual(await manager.install('opencode'), entry);
 });
 
+test('OpenCode discovery reads a v-prefixed version and skips a CLI that serves the 2.x API', async (t) => {
+  const dir = await temporary(t);
+  async function opencode(version) {
+    const bin = join(
+      dir,
+      'harnesses',
+      'tools',
+      'opencode-' + version + '-managed',
+      'node_modules',
+      'opencode-ai',
+      'bin',
+    );
+    await mkdir(bin, { recursive: true });
+    const command = join(bin, 'opencode.exe');
+    await writeFile(
+      command,
+      await cliFixture(
+        `console.log(process.argv.includes('--version') ? 'opencode v${version}' : 'serve')`,
+      ),
+      { mode: 0o700 },
+    );
+    return command;
+  }
+  // Discovery tries the newer directory first.
+  const unsupported = await opencode('2.4.6');
+  const supported = await opencode('1.19.4');
+  assert.equal(await probeHarnessVersion({ command: unsupported, args: [] }), '2.4.6');
+  const manager = createHarnessInstallations(dir, dir);
+  const expected = { command: supported, args: [], version: '1.19.4' };
+  assert.deepEqual(await manager.discover('opencode'), expected);
+  assert.deepEqual(await manager.discover('opencode', true), expected);
+});
+
 test('a failed bundled installation preserves the old CLI and a later corrected install succeeds', async (t) => {
   const dir = await temporary(t);
   const resources = join(dir, 'resources');
