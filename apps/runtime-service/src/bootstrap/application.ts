@@ -117,6 +117,7 @@ import {
   liveDecisionSnapshot,
   withEventContext,
 } from './events/event-routing.js';
+import { mainEventFollowup, type ReadFollowupSources } from './events/main-followups.js';
 import { startConfiguredIngestionService } from './events/local-ingestion.js';
 import {
   compileConversationContext,
@@ -886,10 +887,12 @@ async function startWithProvider(
         }
       : undefined);
   type ConversationCompileInput = Parameters<ConversationContextPort['compile']>[1];
+  let readFollowupSources: ReadFollowupSources | undefined;
   let recallLocalMemory:
     | ((
         context: RequestContext,
         input: ConversationCompileInput,
+        eventQuery?: string,
       ) => Promise<PromptMemoryRecall | undefined>)
     | undefined;
   let scopedPreferenceRules:
@@ -903,11 +906,17 @@ async function startWithProvider(
           async compile(context, input) {
             return observeForConversation(context, input.conversation, async () => {
               const isMain = (input.conversation.purpose ?? 'main') === 'main';
+              const followup =
+                readFollowupSources && input.eventBatch
+                  ? await mainEventFollowup(readFollowupSources, context, input)
+                  : undefined;
               const recall = recallLocalMemory;
               const memoryRecall =
                 input.background || !recall
                   ? undefined
-                  : observePreparation('context.recall_memory', () => recall(context, input));
+                  : observePreparation('context.recall_memory', () =>
+                      recall(context, input, followup?.query),
+                    );
               const compileAndTransform = async () => {
                 const [agentDefinition, identity, scopedPreferences, replyStyleText, currentTime] =
                   await Promise.all([
@@ -971,6 +980,7 @@ async function startWithProvider(
                       ? undefined
                       : {
                           local: memoryRecall,
+                          followup,
                           assessor: chatMemoryAssessor ?? memoryAssessor,
                         },
                     backgroundBudget.executionPolicy,
@@ -1475,7 +1485,7 @@ async function startWithProvider(
           return `<memory source="USER.md">${escape(user.text)}</memory>\n<enterprise>${escape(enterprise)}</enterprise>`;
         },
 
-        snapshot: async (context) => {
+        snapshot: async (context, received, mainEvents) => {
           const source = dependencies.ingestion?.context;
           const sameOwner =
             source &&
@@ -1496,6 +1506,9 @@ async function startWithProvider(
               user_profile: [configured?.user_profile, user.text].filter(Boolean).join('\n\n'),
             },
             await defaultScheduleIds(hookedStorage, context),
+            readFollowupSources
+              ? { read: readFollowupSources, events: mainEvents ?? [received] }
+              : undefined,
           );
         },
         receiver:
@@ -2275,6 +2288,16 @@ async function startWithProvider(
       ...(projection ? { recallProjection: projection } : {}),
     });
     if (publishedMemoryStore && projection) {
+      readFollowupSources = async (context, conversationId) => {
+        try {
+          return await memoryWikiReader.recentFollowupSources(context, conversationId);
+        } catch (error) {
+          log.warn('memory.followup_read_failed', {
+            errorType: error instanceof Error ? error.name : 'Unknown',
+          });
+          return [];
+        }
+      };
       memoryWriter = memoryWikiService;
       localMemoryReader = {
         store: publishedMemoryStore,
@@ -2399,8 +2422,10 @@ async function startWithProvider(
         return describeGenerationConfig(context, saved);
       },
     };
-    recallLocalMemory = async (context, input) => {
-      const query = Array.from(input.trigger.text.trim()).slice(0, 4096).join('');
+    recallLocalMemory = async (context, input, eventQuery) => {
+      const query = Array.from((eventQuery ?? input.trigger.text).trim())
+        .slice(0, 4096)
+        .join('');
       if (!query || !publishedMemoryStore) return undefined;
       const mode = embedding ? 'hybrid' : 'keyword';
       try {
