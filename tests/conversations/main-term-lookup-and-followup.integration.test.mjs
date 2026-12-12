@@ -9,6 +9,7 @@ import { createChatClient, createGatewayClient } from '../../packages/client-sdk
 import { localAgentDefinePlugin } from '../../plugins/agent-definitions/local/dist/index.js';
 import { piInstallations } from '../fixtures/pi-cli.mjs';
 import { testDirectory } from '../support/test-directory.mjs';
+import { gradeFollowup } from './followup-trace.mjs';
 
 async function writeCatalog(catalogPath, pluginIds) {
   const installedPath = process.env.HH_PLUGIN_CATALOG;
@@ -237,7 +238,10 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   const toolsSeen = new Set();
   let createdTaskId;
   let createdTaskRevision;
-  let turn = 0;
+  const trace = [];
+  const confirmation = 'Finance finalized GMV_NET: gross GMV minus cancellations and refunds.';
+  const distractor = 'Finance finalized GMV_GROSS only. GMV_NET is still pending.';
+  let completedByTool = false;
 
   const harness = await startMainHarness(t, {
     name: 'hh-main-followup-agent-task-',
@@ -246,8 +250,7 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
       for (const tool of tools ?? []) toolsSeen.add(tool.function.name);
       const latest = messages.at(-1);
       if (latest?.role === 'user') {
-        turn++;
-        if (turn === 1) {
+        if (!createdTaskId) {
           return writeSseTurn(res, model, [
             'create-followup-task',
             'tasks_create',
@@ -262,6 +265,22 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
             },
           ]);
         }
+        // A recovery reminder also has role=user. Only act on the matching finance update.
+        const input = messageText(latest);
+        if (input.includes(distractor) || (completedByTool && input.includes(confirmation))) {
+          return writeSseTurn(res, model, [
+            completedByTool ? 'ack-replay' : 'ack-distractor',
+            'request_output',
+            {
+              reason: 'direct_reply',
+              content: {
+                type: 'text',
+                text: completedByTool ? 'Already reported.' : 'Still tracking GMV_NET.',
+              },
+            },
+          ]);
+        }
+        if (!input.includes(confirmation)) return writeSseTurn(res, model);
         return writeSseTurn(res, model, [
           'complete-followup-task',
           'tasks_edit',
@@ -289,6 +308,8 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
         ]);
       }
       if (latest?.tool_call_id === 'complete-followup-task') {
+        completedByTool = JSON.parse(messageText(latest)).state === 'done';
+        if (!completedByTool) return writeSseTurn(res, model);
         return writeSseTurn(res, model, [
           'deliver-followup-result',
           'request_output',
@@ -305,6 +326,19 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
     },
   });
 
+  async function record(phase) {
+    const [{ items }, { messages }] = await Promise.all([
+      harness.gateway.request('GET', '/v1/tasks?limit=100'),
+      harness.chat.get(harness.conversationId),
+    ]);
+    trace.push({
+      phase,
+      tasks: items.map(({ taskId, state }) => ({ taskId, state })),
+      replies: messages.filter((m) => m.role === 'assistant').map(({ id, text }) => ({ id, text })),
+    });
+    return { items, messages };
+  }
+
   await harness.sendAndWait(
     'Tell me once the GMV_NET metric definition is decided.',
     'ask-followup-gmv-net',
@@ -316,7 +350,7 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   assert.ok(toolsSeen.has('request_output'), [...toolsSeen].join(','));
   assert.ok(createdTaskId);
 
-  const taskList = await harness.gateway.request('GET', '/v1/tasks?limit=100');
+  const taskList = await record('request');
   const created = taskList.items.find((item) => item.taskId === createdTaskId);
   assert.ok(created, 'agent follow-up task should be persisted');
   assert.equal(created.worker, 'agent');
@@ -333,16 +367,20 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   const goals = await harness.gateway.request('GET', '/v1/goals');
   assert.equal(goals.items.length, 0);
 
-  await harness.sendAndWait(
-    'Finance finalized GMV_NET: gross GMV minus cancellations and refunds.',
-    'resolve-followup-gmv-net',
-  );
+  await harness.sendAndWait(distractor, 'unrelated-finance-update');
+  await record('distractor');
+  await harness.sendAndWait(confirmation, 'resolve-followup-gmv-net');
+  const snapshot = await record('confirmation');
 
   const completed = await harness.chat.task(createdTaskId);
   assert.equal(completed.state, 'done');
-  const snapshot = await harness.chat.get(harness.conversationId);
   const finalReply = snapshot.messages.filter((m) => m.role === 'assistant').at(-1);
   assert.match(finalReply?.text ?? '', /gross GMV minus cancellations and refunds/);
+
+  // A second client message with the same evidence must not produce a second result.
+  await harness.sendAndWait(confirmation, 'repeat-finance-update');
+  await record('replay');
+  assert.deepEqual(gradeFollowup(trace), []);
 
   await t.waitFor(async () => assert.equal(await harness.service.tryPauseForRestart(), true), {
     timeout: 10_000,
