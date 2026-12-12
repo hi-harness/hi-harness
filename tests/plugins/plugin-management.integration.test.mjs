@@ -1,0 +1,178 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { pluginPackageSpec } from '@hi-harness/contracts';
+import { runtime, token, other } from '../support/npm-runtime.mjs';
+
+const id = 'example-permissions';
+const name = '@fixture/permissions';
+const view = async (chat) => (await chat.plugins()).items.find((item) => item.manifest.id === id);
+const basic = ['http:register', 'storage:read'];
+function plugin(version = '1.0.0', fail = false) {
+  const permissions =
+    version === '1.0.0' ? ['secrets:manage'] : ['hooks:listen', 'storage:intercept:demo'];
+  const manifest = {
+    id,
+    kind: 'extension',
+    version,
+    contractVersion: 1,
+    implementation: 'implemented',
+    capabilities: [
+      ...basic,
+      ...permissions.map((p) => (p.startsWith('storage:intercept:') ? 'storage:intercept' : p)),
+    ],
+  };
+  return {
+    'package.json': JSON.stringify({
+      name,
+      version,
+      author: 'Fixture Author <fixture@example.org>',
+      files: ['index.mjs'],
+      hhPlugin: {
+        entry: 'index.mjs',
+        kind: 'extension',
+        runtimeApi: '^1.0.0',
+        permissions,
+        schemaVersion: version === '3.0.0' ? 2 : 1,
+      },
+    }),
+    'index.mjs':
+      'export default {manifest:' +
+      JSON.stringify(manifest) +
+      ',migrate(value){return value;},async create(api){' +
+      (fail ? 'throw Error("do not expose private output");' : '') +
+      "api.http.register({method:'GET',path:'/failure',async handle(){throw Error('fixture private data')}});" +
+      "api.http.register({method:'GET',path:'/state',async handle(){return {body:{config:api.config}}}})}}",
+  };
+}
+async function fixtures(t) {
+  const registry = { latest: '2.0.0', fail: false, calls: [] };
+  const service = await runtime(
+    t,
+    async (spec, target) => {
+      registry.calls.push(spec);
+      const { version } = pluginPackageSpec(spec);
+      const folder = join(target, 'node_modules', name);
+      await mkdir(folder, { recursive: true });
+      for (const [filename, data] of Object.entries(plugin(version, registry.fail)))
+        await writeFile(join(folder, filename), data);
+    },
+    async () => registry.latest,
+  );
+  return { service, registry, chat: service.chat() };
+}
+
+test('details and rollback use only successful assistant-local releases, require lost grants and preserve disabled state', async (t) => {
+  const { service, registry, chat } = await fixtures(t);
+  const original = ['secrets:manage'];
+  await chat.installPlugin(name, original);
+  let details = (await view(chat)).details;
+  assert.equal(details.author, 'Fixture Author');
+  assert.equal(details.runtimeApi, '^1.0.0');
+  assert.deepEqual(details.history, []);
+  assert.ok(details.activationMs >= 0);
+  assert.equal(details.diagnostics[0].event, 'activate');
+  for (let i = 0; i < 21; i++) await assert.rejects(chat.pluginRequest(id, 'GET', '/failure'));
+  const events = (await view(chat)).details.diagnostics;
+  assert.equal(events.length, 20);
+  assert.ok(events.every((event) => event.code === 'http_failed'));
+  assert.doesNotMatch(JSON.stringify(events), /fixture private data/);
+  assert.deepEqual(await chat.rollbackPlugin(name, '5.5.5'), {
+    state: 'failed',
+    error: 'conflict',
+  });
+  assert.equal(registry.calls.length, 1);
+  await chat.setPluginEnabled(id, false);
+  await chat.configurePlugin(id, { example: 'saved' });
+  const allow = ['hooks:listen', 'storage:intercept:demo'];
+  assert.equal((await chat.updatePlugins({ name, allow }))[0].status, 'updated');
+  await service.restart();
+  details = (await view(chat)).details;
+  assert.deepEqual(details.history, ['1.0.0']);
+  assert.deepEqual(details.removedPermissions, original);
+  assert.deepEqual(details.addedPermissions, allow);
+  const second = service.chat(token, (await service.gateway().createAgent('Second')).agentId);
+  assert.equal((await second.rollbackPlugin(name, '1.0.0', original)).error, 'conflict');
+  await assert.rejects(service.chat(other).rollbackPlugin(name, '1.0.0', original), {
+    status: 403,
+  });
+  assert.deepEqual(await chat.rollbackPlugin(name, '1.0.0'), {
+    state: 'approval_required',
+    version: '1.0.0',
+    requiredPermissions: original,
+  });
+  assert.equal((await view(chat)).manifest.version, '2.0.0');
+  assert.equal((await chat.rollbackPlugin(name, '1.0.0', original)).state, 'disabled');
+  const restored = await view(chat);
+  assert.equal(restored.desiredEnabled, false);
+  assert.deepEqual(restored.config, { example: 'saved' });
+  assert.deepEqual(restored.details.history, ['2.0.0']);
+  assert.equal(restored.details.diagnostics[0].event, 'rollback');
+  await chat.setPluginEnabled(id, true);
+  registry.fail = true;
+  assert.deepEqual(await chat.rollbackPlugin(name, '2.0.0', allow), {
+    state: 'failed',
+    error: 'activation_failed',
+  });
+  assert.deepEqual((await chat.pluginRequest(id, 'GET', '/state')).config, { example: 'saved' });
+  assert.deepEqual((await view(chat)).details.history, ['2.0.0']);
+  registry.fail = false;
+  registry.latest = '3.0.0';
+  assert.equal((await chat.updatePlugins({ name, allow }))[0].status, 'updated');
+  assert.equal((await chat.rollbackPlugin(name, '1.0.0', original)).error, 'conflict');
+  assert.equal((await view(chat)).manifest.version, '3.0.0');
+});
+
+test('revocation drains the plugin, survives restart and cannot be bypassed by enabling or replacing versions', async (t) => {
+  const { service, chat } = await fixtures(t);
+  const allow = ['secrets:manage'];
+  await chat.installPlugin(name, allow);
+  await assert.rejects(service.chat(other).revokePluginPermissions(id, allow), { status: 403 });
+  for (const permissions of [[], ['channel:register'], ['*'], ['secrets:manage', 'secrets:manage']])
+    await assert.rejects(chat.revokePluginPermissions(id, permissions), { status: 400 });
+  assert.equal((await view(chat)).state, 'enabled');
+  const revoked = await chat.revokePluginPermissions(id, ['storage:read', 'secrets:manage']);
+  assert.equal(revoked.desiredEnabled, false);
+  assert.deepEqual(revoked.grants, ['http:register']);
+  assert.deepEqual(revoked.details.revoked, ['storage:read', 'secrets:manage']);
+  assert.equal(revoked.details.diagnostics[0].event, 'revoke');
+  await assert.rejects(chat.pluginRequest(id, 'GET', '/state'), { status: 404 });
+  await service.restart();
+  await assert.rejects(chat.setPluginEnabled(id, true), { status: 403 });
+  assert.equal((await chat.installPluginWithReview(name)).state, 'approval_required');
+  const partial = await chat.installPluginWithReview(name, allow);
+  assert.equal(partial.state, 'approval_required');
+  assert.deepEqual(partial.requiredPermissions, ['storage:read', 'secrets:manage']);
+  const grants = ['hooks:listen', 'storage:intercept:demo'];
+  const [denied] = await chat.updatePlugins({ name, allow: grants });
+  assert.equal(denied.error, 'approval_required');
+  assert.ok(denied.requiredPermissions.includes('storage:read'));
+  assert.equal((await view(chat)).manifest.version, '1.0.0');
+  assert.equal(
+    (await chat.installPluginWithReview(name + '@1.0.0', partial.requiredPermissions)).state,
+    'enabled',
+  );
+  assert.deepEqual((await view(chat)).details.revoked, []);
+  await chat.updatePlugins({ name, allow: grants });
+  const reduced = await chat.revokePluginPermissions(id, ['storage:intercept:demo']);
+  assert.deepEqual(reduced.storageCollections, []);
+  assert.ok(!reduced.grants.includes('storage:intercept'));
+  await service.restart();
+  assert.deepEqual((await view(chat)).details.revoked, ['storage:intercept:demo']);
+});
+
+test('a desktop trial cannot replace or remove an installed package with the same ID', async (t) => {
+  const { chat, registry } = await fixtures(t);
+  const files = Object.entries(plugin()).map(([path, contents]) => ({
+    path,
+    data: Buffer.from(contents).toString('base64'),
+  }));
+  await chat.installPlugin(name, ['secrets:manage']);
+  const original = await view(chat);
+  assert.equal((await chat.inspectPluginTrial({ files })).pluginId, id);
+  await assert.rejects(chat.startPluginTrial({ files }), { status: 409 });
+  await assert.rejects(chat.stopPluginTrial(id), { status: 403 });
+  assert.deepEqual(await view(chat), original);
+  assert.deepEqual(registry.calls, [name]);
+});

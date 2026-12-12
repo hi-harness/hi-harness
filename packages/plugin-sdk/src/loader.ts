@@ -766,6 +766,33 @@ export function inspectServerManifest(
   return parsed;
 }
 
+// Display the author's name only. npm author strings may contain contact details.
+function packageInfo(raw: Record<string, unknown>) {
+  const author = raw.author;
+  const name =
+    typeof author === 'string'
+      ? author
+      : author && typeof author === 'object'
+        ? Reflect.get(author, 'name')
+        : undefined;
+  const label =
+    typeof name === 'string' ? name.split(/[<(]/, 1)[0]?.trim().slice(0, 160) : undefined;
+  const runtimeApi = (raw.hhPlugin as { runtimeApi?: unknown })?.runtimeApi;
+  return {
+    ...(label && { author: label }),
+    ...(typeof runtimeApi === 'string' && { runtimeApi: runtimeApi.slice(0, 256) }),
+  };
+}
+
+// Installations from older releases do not have the display fields in their settings.
+export async function installedPackageInfo(root: string, source: ExtensionSource) {
+  const bytes = await readPackageAsset(
+    resolve(root, source.directory, 'node_modules', source.name),
+    'package.json',
+  );
+  return packageInfo(JSON.parse(new TextDecoder().decode(bytes)));
+}
+
 async function packageDefinition(
   root: string,
   source: Pick<ExtensionSource, 'name' | 'directory'>,
@@ -773,7 +800,7 @@ async function packageDefinition(
   allowed: readonly string[] = [],
 ) {
   const directory = resolve(root, source.directory, 'node_modules', source.name);
-  const { metadata, policy } = await inspectPluginPackage(
+  const { raw, metadata, policy } = await inspectPluginPackage(
     (path) => readPackageAsset(directory, path),
     { name: source.name, version, allowed },
   );
@@ -798,6 +825,7 @@ async function packageDefinition(
   }
   return {
     definition,
+    metadata: packageInfo(raw),
     source: {
       ...source,
       ...policy,
@@ -828,7 +856,7 @@ export async function prepareExtension(
     );
     if (missing.length) throw new PluginPermissionError(missing, source.version);
   }
-  return { source, registration };
+  return { source, registration, metadata: loaded.metadata };
 }
 
 export function packageRegistration(

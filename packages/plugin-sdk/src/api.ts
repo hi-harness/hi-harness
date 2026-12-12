@@ -288,7 +288,7 @@ export interface PluginRegistration {
   /** npm packages expose tools through plugins_discover and plugins_execute. */
   toolExposure?: 'discovery';
   /** A dev launch owns these settings only for its lifetime. */
-  developmentTrial?: { sourceFingerprint: string };
+  developmentTrial?: { sourceFingerprint: string; removable?: boolean };
   loadChannel?(): Promise<PackageChannel>;
   migrate?: PluginMigration;
   definition: PluginDefinition;
@@ -330,6 +330,22 @@ export interface PluginHost {
     target: string,
     options?: import('@hi-harness/contracts').PluginUninstallOptions,
   ): Promise<import('@hi-harness/contracts').PluginUninstallResult>;
+  rollback(
+    context: RequestContext,
+    name: string,
+    version: string,
+    allow?: readonly string[],
+  ): Promise<import('@hi-harness/contracts').PluginVersionSwitch>;
+  revokePermissions(
+    context: RequestContext,
+    id: string,
+    permissions: readonly string[],
+  ): Promise<PluginView>;
+  startTrial(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').PluginTrialInput,
+  ): Promise<import('@hi-harness/contracts').PluginInstallation>;
+  stopTrial(context: RequestContext, id: string): Promise<void>;
   register(registration: PluginRegistration): void;
   initialize(context: RequestContext): Promise<void>;
   list(context: RequestContext): Promise<readonly PluginView[]>;

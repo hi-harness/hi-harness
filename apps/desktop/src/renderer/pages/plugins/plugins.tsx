@@ -17,6 +17,9 @@ import type {
   PluginView,
 } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
+import { PluginDetailsDialog } from './plugin-details.js';
+import { LocalPluginTrial } from './local-plugin-trial.js';
+import type { usePluginUpdates } from './plugin-updates.js';
 
 const stateNames = {
   registered: 'plugins.state.registered',
@@ -54,6 +57,13 @@ function packageError(name: string, result: PluginInstallFailure | PluginUpdateR
   return installing ? t('plugins.installFailed') : t('plugins.updateFailed', { name });
 }
 
+const grantLabels = {
+  install: 'plugins.installGrantSubmit',
+  update: 'plugins.updateGrantSubmit',
+  rollback: 'plugins.rollbackGrantSubmit',
+  reapprove: 'plugins.reapproveGrantSubmit',
+} as const;
+
 const kinds = {
   pet: 'plugins.kind.pet',
   extension: 'plugins.kind.extension',
@@ -63,12 +73,20 @@ const kinds = {
   'agent-definition': 'plugins.kind.agentDefinition',
   storage: 'plugins.kind.storage',
 } as const;
-export function PluginsPanel({ onConnections }: { onConnections(): void }) {
+export function PluginsPanel({
+  onConnections,
+  pluginUpdates,
+}: {
+  onConnections(): void;
+  pluginUpdates: ReturnType<typeof usePluginUpdates>;
+}) {
   const [catalog, setCatalog] = useState<readonly PluginCatalogEntry[]>();
   const [instances, setInstances] = useState<readonly PluginView[]>([]);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState<{ message: string; blocking?: boolean }>();
   const [notice, setNotice] = useState('');
+  const [inspecting, setInspecting] = useState('');
+  const [stopping, setStopping] = useState('');
   const [editing, setEditing] = useState('');
   const [uninstalling, setUninstalling] = useState<{ id: string; name: string; purge: boolean }>();
   const [stale, setStale] = useState(false);
@@ -76,13 +94,18 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
   const [installing, setInstalling] = useState(false);
   const [installSpec, setInstallSpec] = useState('');
   const [review, setReview] = useState<{
-    action: 'install' | 'update';
+    action: keyof typeof grantLabels;
     name: string;
     version: string;
     permissions: string[];
   }>();
   const [draft, setDraft] = useState('');
   const detailsFor = useRowPopover();
+  const updates = stale ? undefined : pluginUpdates.snapshot;
+  const observe = pluginUpdates.observe;
+  useEffect(() => {
+    if (catalog && !stale) observe(instances);
+  }, [catalog, stale, instances, observe]);
   const errorToast = error && (
     <FeedbackToast
       tone="danger"
@@ -119,6 +142,15 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
       active = false;
     };
   }, []);
+  async function refreshList() {
+    setBusy('__refresh__');
+    await refresh();
+    setBusy('');
+  }
+  async function changed() {
+    await refresh();
+    window.dispatchEvent(new Event('hh-plugins-changed'));
+  }
   async function action(id: string, run: () => Promise<void | 'unchanged'>) {
     setBusy(id);
     setError(undefined);
@@ -139,10 +171,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
       );
       return false;
     } finally {
-      if (refreshNeeded) {
-        await refresh();
-        window.dispatchEvent(new Event('hh-plugins-changed'));
-      }
+      if (refreshNeeded) await changed();
       setBusy('');
     }
   }
@@ -150,19 +179,26 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
     setInstalling(false);
     setInstallSpec('');
   }
-  async function submitInstall(spec: string, allow?: string[]) {
+  async function submitInstall(
+    spec: string,
+    allow?: string[],
+    operation: 'install' | 'rollback' | 'reapprove' = 'install',
+  ) {
     const pkg = pluginPackageSpec(spec);
-    if (!pkg) {
+    if (!pkg || (operation !== 'install' && !pkg.version)) {
       setError({ message: t('plugins.installInvalidSpec') });
       return;
     }
     await action('__install__', async () => {
       setReview(undefined);
-      const installed = await client.installPluginWithReview(spec, allow);
+      const installed =
+        operation === 'rollback'
+          ? await client.rollbackPlugin(pkg.name, pkg.version!, allow)
+          : await client.installPluginWithReview(spec, allow);
       if (installed.state === 'approval_required') {
         closeInstall();
         setReview({
-          action: 'install',
+          action: operation,
           name: pkg.name,
           version: installed.version,
           permissions: installed.requiredPermissions,
@@ -171,13 +207,24 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
       }
       if (installed.state === 'failed') {
         setError({ message: packageError(pkg.name, installed) });
-        if (installed.error !== 'restore_failed') return 'unchanged';
+        if (installed.error !== 'restore_failed' && installing) return 'unchanged';
         closeInstall();
         return;
       }
       window.dispatchEvent(new Event('hh-speech-settings-changed'));
       closeInstall();
-      setNotice(t('plugins.installSuccess', { name: installed.name, version: installed.version }));
+      setNotice(
+        t(
+          operation === 'rollback'
+            ? installed.state === 'disabled'
+              ? 'plugins.rollbackDisabled'
+              : 'plugins.rollbackSuccess'
+            : operation === 'reapprove'
+              ? 'plugins.reapproved'
+              : 'plugins.installSuccess',
+          { name: installed.name, version: installed.version },
+        ),
+      );
     });
   }
   function updatePlugin(name: string, version?: string, allow?: string[]) {
@@ -247,15 +294,20 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
             type="button"
             className="settings-row-action"
             disabled={Boolean(busy)}
-            onClick={async () => {
-              setBusy('__refresh__');
-              await refresh();
-              setBusy('');
-            }}
+            onClick={() => void refreshList()}
           >
             {t('plugins.retryRefresh')}
           </button>
         )}
+        <LocalPluginTrial
+          disabled={disabled || !catalog}
+          onChanged={async () => {
+            setBusy('__trial__');
+            await changed();
+            window.dispatchEvent(new Event('hh-speech-settings-changed'));
+            setBusy('');
+          }}
+        />
         <button
           type="button"
           className="settings-row-action"
@@ -269,6 +321,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
           {t('plugins.install')}
         </button>
       </div>
+      {updates?.unavailable && <p className="plugin-note">{t('plugins.autoCheckFailed')}</p>}
       {stale && (
         <FeedbackToast blocking>
           {t(catalog ? 'plugins.refreshError' : 'plugins.loadError')}
@@ -318,17 +371,16 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
             if (!busy) setReview(undefined);
           }}
           onSubmit={async () => {
-            if (review.action === 'install') {
-              await submitInstall(review.name + '@' + review.version, review.permissions);
-            } else {
+            if (review.action === 'update')
               await updatePlugin(review.name, review.version, review.permissions);
-            }
+            else
+              await submitInstall(
+                review.name + '@' + review.version,
+                review.permissions,
+                review.action,
+              );
           }}
-          submitLabel={t(
-            review.action === 'install'
-              ? 'plugins.installGrantSubmit'
-              : 'plugins.updateGrantSubmit',
-          )}
+          submitLabel={t(grantLabels[review.action])}
           busy={Boolean(busy)}
         >
           <ul>
@@ -354,7 +406,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
             kind === 'extension' ||
             entries.some((entry) => {
               const view = instances.find((item) => item.manifest.id === entry.manifest.id);
-              return Boolean(entry.removable || view?.removable);
+              return Boolean(entry.removable || view?.removable || view?.developmentTrial);
             })
           }
         >
@@ -369,9 +421,29 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
               const manifest = localizePluginDisplay(entry.manifest, desktopLanguage());
               const view = instances.find((item) => item.manifest.id === manifest.id);
               const locked = view?.configurationSource === 'file';
-              const removable = Boolean(entry.removable || view?.removable) && !locked;
+              const removable =
+                Boolean(entry.removable || view?.removable) && !locked && !view?.developmentTrial;
               const packageName = entry.packageName ?? view?.packageName;
+              const hint =
+                removable &&
+                updates?.results.find(
+                  (item) =>
+                    item.pluginId === manifest.id &&
+                    item.name === packageName &&
+                    item.currentVersion === manifest.version,
+                );
               const enabled = view?.desiredEnabled || view?.state === 'enabled';
+              const revoked = Boolean(removable && packageName && view?.details?.revoked.length);
+              const state = view
+                ? t(stateNames[view.state])
+                : entry.installation?.state === 'error'
+                  ? t('plugins.state.unavailable')
+                  : t('plugins.state.installed');
+              const requestReview = async () => {
+                setInspecting('');
+                if (packageName)
+                  await submitInstall(packageName + '@' + manifest.version, undefined, 'reapprove');
+              };
               const name = manifest.name ?? manifest.id;
               const issue = Boolean(view?.error || entry.installation?.error);
               const note = locked
@@ -393,7 +465,16 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                         <small>
                           {manifest.version}
                           {manifest.ui && <> · {t('plugins.hasInterface')}</>}
+                          {view?.developmentTrial && <> · {t('plugins.sourceTrial')}</>}
                         </small>
+                        {hint && hint.status === 'available' && hint.latestVersion && (
+                          <small role="status" className="plugin-update-hint">
+                            {t('plugins.updateAvailable', { version: hint.latestVersion })}
+                          </small>
+                        )}
+                        {hint && hint.status === 'failed' && (
+                          <small>{packageError(hint.name, hint)}</small>
+                        )}
                       </button>
                     }
                   >
@@ -410,12 +491,21 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                           : '')
                       }
                     >
-                      {view
-                        ? t(stateNames[view.state])
-                        : entry.installation?.state === 'error'
-                          ? t('plugins.state.unavailable')
-                          : t('plugins.state.installed')}
+                      {state}
                     </span>
+                    <button
+                      type="button"
+                      className="settings-row-action"
+                      aria-label={t('plugins.inspect', { name })}
+                      disabled={Boolean(busy)}
+                      onClick={() => {
+                        setError(undefined);
+                        setNotice('');
+                        setInspecting(manifest.id);
+                      }}
+                    >
+                      {t('plugins.details')}
+                    </button>
                     {view ? (
                       <>
                         <button
@@ -423,16 +513,24 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                           className="settings-row-action"
                           disabled={disabled || locked || manifest.implementation === 'scaffold'}
                           onClick={() =>
-                            void action(manifest.id, async () => {
-                              await client.setPluginEnabled(manifest.id, !enabled);
-                              window.dispatchEvent(new Event('hh-speech-settings-changed'));
-                            })
+                            revoked
+                              ? void requestReview()
+                              : void action(manifest.id, async () => {
+                                  await client.setPluginEnabled(manifest.id, !enabled);
+                                  window.dispatchEvent(new Event('hh-speech-settings-changed'));
+                                })
                           }
                         >
                           {busy === manifest.id ? (
                             <LoadingLabel>{t('plugins.working')}</LoadingLabel>
                           ) : (
-                            t(enabled ? 'plugins.disable' : 'plugins.enable')
+                            t(
+                              revoked
+                                ? 'plugins.reapprove'
+                                : enabled
+                                  ? 'plugins.disable'
+                                  : 'plugins.enable',
+                            )
                           )}
                         </button>
                         <button
@@ -460,6 +558,20 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                         </button>
                       )
                     )}
+                    {view?.developmentTrial?.removable && (
+                      <button
+                        type="button"
+                        className="settings-row-action danger"
+                        disabled={disabled}
+                        onClick={() => {
+                          setError(undefined);
+                          setNotice('');
+                          setStopping(manifest.id);
+                        }}
+                      >
+                        {t('plugins.stopTrial')}
+                      </button>
+                    )}
                     {removable && packageName && (
                       <button
                         type="button"
@@ -485,6 +597,52 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                       </button>
                     )}
                   </div>
+                  {inspecting === manifest.id && (
+                    <PluginDetailsDialog
+                      name={name}
+                      entry={{ ...entry, manifest }}
+                      view={view}
+                      state={state}
+                      note={issue ? t('plugins.issue') : note}
+                      busy={Boolean(busy)}
+                      stale={stale}
+                      onClose={() => setInspecting('')}
+                      onRefresh={refreshList}
+                      onReview={requestReview}
+                      onRevoke={async (permission) => {
+                        setInspecting('');
+                        await action(manifest.id, async () => {
+                          await client.revokePluginPermissions(manifest.id, [permission]);
+                          window.dispatchEvent(new Event('hh-speech-settings-changed'));
+                          setNotice(t('plugins.revokedNotice', { name, permission }));
+                        });
+                      }}
+                      onRollback={async (version) => {
+                        setInspecting('');
+                        if (packageName)
+                          await submitInstall(packageName + '@' + version, undefined, 'rollback');
+                      }}
+                    />
+                  )}
+                  {stopping === manifest.id && (
+                    <SettingsFormDialog
+                      title={t('plugins.stopTrialTitle', { name })}
+                      submitLabel={t('plugins.stopTrial')}
+                      busy={Boolean(busy)}
+                      submitDisabled={stale}
+                      onClose={() => setStopping('')}
+                      onSubmit={async () => {
+                        setStopping('');
+                        await action(manifest.id, async () => {
+                          await client.stopPluginTrial(manifest.id);
+                          window.dispatchEvent(new Event('hh-speech-settings-changed'));
+                          setNotice(t('plugins.stoppedTrial', { name }));
+                        });
+                      }}
+                    >
+                      <p>{t('plugins.stopTrialHelp')}</p>
+                    </SettingsFormDialog>
+                  )}
                   {editing === manifest.id && view && (
                     <SettingsFormDialog
                       title={t('plugins.configureName', { name })}

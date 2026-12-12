@@ -1,5 +1,7 @@
 # @hi-harness/contracts
 
+`PluginView.details` 提供可选的包信息、历史版本、权限变化、已撤权限和本次会话的诊断事件。`PluginTrialInput` 接受单个压缩包或相对路径文件集，`PluginTrialReview` 描述执行前可核对的声明。`developmentTrial.removable` 标识可在桌面结束的试装。
+
 `PluginInstallFailure` 描述可展示的安装失败原因，`PluginUpdateResult.reason` 细分更新失败。`pluginUninstallOptions` 在终端和主聊共用目标选择与数据清理参数。
 
 [DesktopAnalytics](src/desktop-analytics.ts) 定义桌面启动、页面展示和用户主动发送的通知。发行层通过 `DesktopAnalyticsFactory` 接收平台与启动标识并创建适配器。页面标识只允许语义名称，消息正文、账号、目标和会话 ID 留在宿主内。

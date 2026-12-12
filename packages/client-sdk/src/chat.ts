@@ -40,6 +40,9 @@ import type {
   PluginInstallApproval,
   PluginInstallation,
   PluginInstallFailure,
+  PluginTrialInput,
+  PluginTrialReview,
+  PluginVersionSwitch,
   PluginUninstallOptions,
   PluginView,
   PluginUiSnapshot,
@@ -610,6 +613,26 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         'POST',
         {
           spec,
+          reviewPermissions: true,
+          ...(allow && { allow }),
+        },
+      ),
+    inspectPluginTrial: (trial: PluginTrialInput) =>
+      request<PluginTrialReview>('/v1/plugins/install', 'POST', { trial, inspect: true }),
+    startPluginTrial: (trial: PluginTrialInput) =>
+      request<PluginInstallation>('/v1/plugins/install', 'POST', { trial }),
+    stopPluginTrial: async (trialId: string) => {
+      await request('/v1/plugins/uninstall', 'POST', { trialId });
+    },
+    revokePluginPermissions: (id: string, permissions: string[]) =>
+      request<PluginView>('/v1/plugins/update', 'POST', { revoke: id, permissions }),
+    rollbackPlugin: (name: string, version: string, allow?: string[]) =>
+      request<PluginVersionSwitch | PluginInstallApproval | PluginInstallFailure>(
+        '/v1/plugins/install',
+        'POST',
+        {
+          spec: name + '@' + version,
+          rollback: true,
           reviewPermissions: true,
           ...(allow && { allow }),
         },

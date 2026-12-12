@@ -4,6 +4,7 @@ export type * from './api.js';
 export { registerMediaModelSettings } from './media-model-settings.js';
 export type * from './ports.js';
 export type { PluginTrial } from './trial.js';
+export { parsePluginTrialInput, inspectPluginTrial } from './local-trial.js';
 export { createPluginHost } from './host.js';
 export { createAgentDefineProvider } from './agent-definitions.js';
 export type * from './authorization.js';

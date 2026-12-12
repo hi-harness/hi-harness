@@ -13,7 +13,21 @@ import {
   type Observer,
 } from './plugin-lifecycle.js';
 import { removeDirectory } from '@hi-harness/fs';
-import { packageRegistration, prepareExtension, type ExtensionSource } from './loader.js';
+import {
+  installedPackageInfo,
+  packageRegistration,
+  prepareExtension,
+  type ExtensionSource,
+} from './loader.js';
+import {
+  nextPackageState,
+  packagePermissions,
+  packageView,
+  recordEvent,
+  type PackageState,
+  type PluginMetrics,
+} from './package-management.js';
+import { preparePluginTrial } from './local-trial.js';
 import { discoverPackages, executePackage, packageTools } from './package-tools.js';
 import {
   ideaDefinitionSchema,
@@ -90,8 +104,7 @@ const promptTransformResult = z.strictObject({
     .optional(),
 });
 
-type Settings = {
-  source?: ExtensionSource;
+type Settings = PackageState & {
   /** Older installations shared the manifest ID with their private records. */
   dataId?: string;
   schemaVersion?: number;
@@ -102,6 +115,8 @@ type Settings = {
 type Route = Parameters<PluginHostContext['http']['register']>[0];
 interface Instance {
   trial?: PluginTrial;
+  temporary?: { name: string; cleanup: () => Promise<void> };
+  metrics: PluginMetrics;
   activationId: string;
   registration: PluginRegistration;
   context: RequestContext;
@@ -207,10 +222,10 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       configurationSource: entry.registration.staticConfiguration ? 'file' : 'runtime',
       removable: Boolean(entry.settings.source),
       ...(entry.settings.source ? { packageName: entry.settings.source.name } : {}),
+      ...(entry.temporary && { packageName: entry.temporary.name }),
       // Static parameters may contain deployment secrets. Only setup receives them.
       config: entry.registration.staticConfiguration ? {} : entry.settings.config,
-      grants: entry.registration.grants,
-      storageCollections: entry.registration.storageCollections ?? [],
+      ...packageView(entry.registration, entry.settings, entry.metrics),
       routes:
         entry.state === 'enabled' ? entry.routes.map(({ method, path }) => ({ method, path })) : [],
       ...(entry.error ? { error: entry.error } : {}),
@@ -337,6 +352,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     try {
       return await operation();
     } catch (error) {
+      recordEvent(entry.metrics, 'error', 'hook_failed');
       deps.onError?.(error, entry.registration.definition.manifest.id);
       throw new ApplicationError(
         'unavailable',
@@ -369,9 +385,22 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         errors.push(error);
       }
     }
-    if (errors.length) throw new AggregateError(errors, 'Plugin cleanup failed');
+    if (errors.length) {
+      recordEvent(entry.metrics, 'error', 'cleanup_failed');
+      throw new AggregateError(errors, 'Plugin cleanup failed');
+    }
   }
-  async function activate(entry: Instance, persist: boolean, restoring = false) {
+  async function activate(
+    entry: Instance,
+    persist: boolean,
+    restoring = false,
+    allow: readonly string[] = [],
+  ) {
+    const revoked = entry.settings.revoked ?? [];
+    // Every approval attempt is independent, so return the complete set to confirm.
+    if (revoked.some((grant) => !allow.includes(grant)))
+      throw new PluginPermissionError([...revoked], entry.settings.version);
+    const start = performance.now();
     entry.state = 'enabling';
     delete entry.error;
     entry.abort = new AbortController();
@@ -647,12 +676,18 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       } else lifecycle = await entry.registration.definition.create(api);
       if (lifecycle) entry.lifecycle = lifecycle;
       await lifecycle?.start?.();
-      if (persist)
-        await save(entry, { ...entry.settings, version: manifest.version, enabled: true }, true);
+      if (persist) {
+        const settings = { ...entry.settings, version: manifest.version, enabled: true };
+        delete settings.revoked;
+        await save(entry, settings, true);
+      }
       entry.state = 'enabled';
+      entry.metrics.activationMs = Math.round(performance.now() - start);
+      recordEvent(entry.metrics, 'activate');
     } catch (error) {
       entry.state = 'error';
       entry.error = 'Plugin enable failed; inspect host logs';
+      recordEvent(entry.metrics, 'error', 'activation_failed');
       await dispose(entry).catch((cleanupError) => deps.onError?.(cleanupError, manifest.id));
       deps.onError?.(error, manifest.id);
       throw error;
@@ -666,6 +701,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     return {
       registration,
       ...(registration.developmentTrial && { trial: createTrialState() }),
+      metrics: { diagnostics: [] },
       context: structuredClone(context),
       settings: structuredClone(
         registration.staticConfiguration
@@ -742,6 +778,13 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                 saved.version !== registration.definition.manifest.version
               )
                 throw new Error('Invalid stored extension identity');
+              if (!saved.metadata)
+                saved.metadata = await installedPackageInfo(deps.packages.root, saved.source).catch(
+                  (error) => {
+                    deps.onError?.(error, id);
+                    return {};
+                  },
+                );
               const entry = newInstance(context, registration, saved);
               entries.set(id, entry);
               if (saved.enabled) await activate(entry, false, true).catch(() => undefined);
@@ -823,6 +866,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     previous?: Instance,
     allow: readonly string[] = [],
     enable = previous?.settings.enabled ?? true,
+    operation: 'update' | 'rollback' = 'update',
   ) {
     const entries = scopes.get(key(context))!;
     const directory = randomUUID();
@@ -844,7 +888,12 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         directory,
         name,
         version,
-        [...(previous?.settings.source?.permissions ?? []), ...allow],
+        [
+          ...(previous?.settings.source?.permissions ?? []).filter(
+            (p) => !previous?.settings.revoked?.includes(p),
+          ),
+          ...allow,
+        ],
         previous?.settings.source,
       ).catch((error) => {
         if (error instanceof PluginRuntimeCompatibilityError) throw error;
@@ -865,6 +914,14 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       if (reserved(id) || entries.get(id) !== previous)
         throw new ApplicationError('conflict', 'Unexpected or already registered plugin ID');
       const oldSource = previous?.settings.source;
+      if (previous?.settings.revoked?.length) {
+        const required = packagePermissions(source);
+        const missing = previous.settings.revoked.filter(
+          (p) => required.includes(p) && !allow.includes(p),
+        );
+        if (missing.length)
+          throw new PluginPermissionError([...new Set([...allow, ...missing])], source.version);
+      }
       if (oldSource && source.manifest.kind !== oldSource.manifest.kind)
         throw new ApplicationError('conflict', 'Plugin family cannot change');
       const retained = previous
@@ -888,8 +945,10 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         version: source.manifest.version,
         enabled: enable,
         config: previous?.settings.config ?? {},
-        source,
+        ...nextPackageState(source, previous?.settings),
+        metadata: prepared.metadata,
       });
+      if (previous) next.metrics.diagnostics = [...previous.metrics.diagnostics];
       if (
         previous?.state === 'enabled' &&
         (oldSource?.exclusive ||
@@ -918,6 +977,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
           });
         });
       else await save(next, next.settings, true);
+      if (previous) recordEvent(next.metrics, operation);
       entries.set(id, next);
     } catch (error) {
       await removeDirectory(target).catch((cleanup) => deps.onError?.(cleanup, name));
@@ -930,6 +990,19 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             'Could not restore the previous plugin activation',
           );
         }
+      }
+      if (previous && !(error instanceof PluginPermissionError)) {
+        recordEvent(
+          previous.metrics,
+          'error',
+          error instanceof PluginInstallError
+            ? error.failure.error
+            : error instanceof ApplicationError && error.code === 'unknown_outcome'
+              ? 'restore_failed'
+              : error instanceof ApplicationError && error.code === 'conflict'
+                ? 'conflict'
+                : 'invalid_package',
+        );
       }
       if (error instanceof ApplicationError) throw error;
       throw new ApplicationError('unavailable', 'Could not install npm package');
@@ -944,18 +1017,32 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     }
     return source;
   }
+  async function stopInstance(entry: Instance) {
+    entry.state = 'disabling';
+    try {
+      await dispose(entry);
+      entry.state = 'registered';
+      delete entry.error;
+    } catch (error) {
+      entry.state = 'error';
+      entry.error = 'Plugin disabled; cleanup failed';
+      deps.onError?.(error, entry.registration.definition.manifest.id);
+      throw new ApplicationError('unavailable', entry.error);
+    }
+  }
+
   const host: PluginHost = {
     catalog(context) {
       const result = [...catalog.list()];
       if (context)
         for (const entry of scopes.get(key(context))?.values() ?? []) {
-          if (entry.settings.source)
+          if (entry.settings.source || entry.temporary)
             result.push({
               manifest: structuredClone(entry.registration.definition.manifest),
               configurationSource: 'host',
               enabledByConfiguration: true,
-              removable: true,
-              packageName: entry.settings.source.name,
+              removable: Boolean(entry.settings.source),
+              ...(entry.settings.source && { packageName: entry.settings.source.name }),
               installation: {
                 state:
                   entry.state === 'enabled'
@@ -967,6 +1054,107 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             });
         }
       return result;
+    },
+    async startTrial(context, input) {
+      return mutate<PluginInstallation>(context, async () => {
+        const entries = scopes.get(key(context))!;
+        const checkId = (id: string) => {
+          if (reserved(id) || entries.has(id))
+            throw new ApplicationError('conflict', 'A plugin with this ID is already registered');
+        };
+        const prepared = await preparePluginTrial(input, (review) => {
+          if (review.pluginId) checkId(review.pluginId);
+        }).catch((error) => {
+          if (error instanceof ApplicationError) throw error;
+          throw new ApplicationError('invalid_request', 'Could not load the local trial');
+        });
+        const { registration, cleanup, name, version } = prepared;
+        const pluginId = registration.definition.manifest.id;
+        try {
+          available();
+          checkId(pluginId);
+          const entry = newInstance(context, registration);
+          entry.settings.metadata = prepared.metadata;
+          entry.temporary = { name, cleanup };
+          await activate(entry, true).catch(() => {
+            throw new ApplicationError('unavailable', 'Trial activation failed');
+          });
+          entries.set(pluginId, entry);
+          return { name, version, pluginId, state: 'enabled' };
+        } catch (error) {
+          await cleanup().catch((e) => deps.onError?.(e, pluginId));
+          throw error;
+        }
+      });
+    },
+    async stopTrial(context, id) {
+      await mutate(context, async () => {
+        const entry = instance(context, id);
+        if (!entry.temporary)
+          throw new ApplicationError('forbidden', 'Only a desktop trial can be stopped here');
+        await stopInstance(entry);
+        await entry.temporary.cleanup();
+        scopes.get(key(context))!.delete(id);
+      });
+    },
+    async revokePermissions(context, id, permissions) {
+      if (!pluginPermissionsSchema.safeParse(permissions).success)
+        throw new ApplicationError('invalid_request', 'Invalid permissions');
+      return mutate(context, async () => {
+        const entry = instance(context, id);
+        const source = entry.settings.source;
+        if (!source)
+          throw new ApplicationError('forbidden', 'Only installed npm plugins support revocation');
+        const required = packagePermissions(source);
+        if (permissions.some((p) => !required.includes(p)))
+          throw new ApplicationError(
+            'invalid_request',
+            'Permission is not required by this plugin',
+          );
+        const revoked = [...new Set([...(entry.settings.revoked ?? []), ...permissions])];
+        // Commit the denial before cleanup so a restart cannot restore the old grant.
+        await save(entry, { ...entry.settings, revoked, enabled: false });
+        recordEvent(entry.metrics, 'revoke');
+        await stopInstance(entry);
+        return view(entry);
+      });
+    },
+    async rollback(context, name, version, allow) {
+      const packages = deps.packages;
+      if (!packages)
+        throw new ApplicationError('not_implemented', 'Package management unavailable');
+      if (
+        pluginPackageSpec(name + '@' + version)?.version !== version ||
+        (allow !== undefined && !pluginPermissionsSchema.safeParse(allow).success)
+      )
+        throw new ApplicationError('invalid_request', 'Invalid package version or permissions');
+      return mutate<import('@hi-harness/contracts').PluginVersionSwitch>(context, async () => {
+        const entry = [...scopes.get(key(context))!.values()].find(
+          (item) => item.settings.source?.name === name,
+        );
+        if (!entry?.settings.history?.includes(version))
+          throw new ApplicationError(
+            'conflict',
+            'Version is not in this assistant’s installation history',
+          );
+        const enabled = entry.settings.enabled;
+        const source = await deployPackage(
+          context,
+          packages,
+          name,
+          version,
+          entry,
+          allow,
+          enabled,
+          'rollback',
+        );
+        return {
+          name,
+          version,
+          pluginId: source.manifest.id,
+          state: enabled ? 'enabled' : 'disabled',
+        };
+      });
     },
     async install(context, spec, allow) {
       if (allow !== undefined && !pluginPermissionsSchema.safeParse(allow).success)
@@ -1003,7 +1191,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             };
           }
           if (entry.state !== 'enabled')
-            await activate(entry, true).catch(() => {
+            await activate(entry, true, false, allow).catch((error) => {
+              if (error instanceof PluginPermissionError) throw error;
               throw new PluginInstallError('unavailable', 'Extension activation failed', {
                 error: 'activation_failed',
               });
@@ -1109,6 +1298,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
               } else if (error.code === 'conflict') result.reason = 'conflict';
               else if (error.code === 'invalid_request') result.reason = 'invalid_package';
             }
+            if (result.error === 'check_failed')
+              recordEvent(entry.metrics, 'error', 'check_failed');
             deps.onError?.(error, source.manifest.id);
           }
         }
@@ -1358,6 +1549,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
                 output: json(await tool.handle(freeze(structuredClone(call)))),
               };
             } catch (error) {
+              recordEvent(entry.metrics, 'error', 'tool_failed');
               if (!(error instanceof ApplicationError || error instanceof ChannelError))
                 throw error;
               return {
@@ -1492,17 +1684,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         const entry = instance(context, id);
         requireRuntimeManaged(entry);
         await save(entry, { ...entry.settings, enabled: false });
-        entry.state = 'disabling';
-        try {
-          await dispose(entry);
-          entry.state = 'registered';
-          delete entry.error;
-        } catch (error) {
-          entry.state = 'error';
-          entry.error = 'Plugin disabled; cleanup failed';
-          deps.onError?.(error, id);
-          throw new ApplicationError('unavailable', entry.error);
-        }
+        await stopInstance(entry);
+        recordEvent(entry.metrics, 'disable');
         return view(entry);
       });
     },
@@ -1515,15 +1698,20 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       if (!route) throw new ApplicationError('not_found', 'Enabled plugin route not found');
       return invoke(context, () =>
         tracked(entry, async () => {
-          const response = await route.handle({
-            ...structuredClone(input),
-            context: freeze(structuredClone(context)),
-            signal: entry.abort.signal,
-          });
-          const status = response.status ?? 200;
-          if (!Number.isInteger(status) || status < 200 || status > 599)
-            throw new ApplicationError('invalid_request', 'Invalid plugin response status');
-          return { status, body: json(response.body) };
+          try {
+            const response = await route.handle({
+              ...structuredClone(input),
+              context: freeze(structuredClone(context)),
+              signal: entry.abort.signal,
+            });
+            const status = response.status ?? 200;
+            if (!Number.isInteger(status) || status < 200 || status > 599)
+              throw new ApplicationError('invalid_request', 'Invalid plugin response status');
+            return { status, body: json(response.body) };
+          } catch (error) {
+            recordEvent(entry.metrics, 'error', 'http_failed');
+            throw error;
+          }
         }),
       );
     },
@@ -1911,6 +2099,9 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             await dispose(entry).catch((error) =>
               deps.onError?.(error, entry.registration.definition.manifest.id),
             );
+            await entry.temporary
+              ?.cleanup()
+              .catch((error) => deps.onError?.(error, entry.registration.definition.manifest.id));
             entry.state = 'registered';
           }),
         );

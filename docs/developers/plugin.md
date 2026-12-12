@@ -78,6 +78,21 @@ In **Settings → Plugins**, follow the message for the step that failed.
 - For an invalid package, check the entry and manifest with `hh plugin validate`. For a conflict, check the plugin ID and the private data schema version. For activation or recovery failures, check the plugin state and Runtime logs before retrying.
 - If the list fails to refresh after a confirmed install or update, the confirmation still stands. Changes are paused while the list is stale. Reconnect and select **Refresh list** to reload the status without repeating the operation. If the original request lost its reply, check the installed version and state before submitting it again.
 
+### Create a plugin with a settings page
+
+Run the following in an empty working directory. The generator refuses to overwrite an existing project. It creates a configurable greeting, an English and Chinese settings page and a test. The project needs no dependency installation or Runtime connection.
+
+```sh
+hh plugin create @example/hello-harness
+cd hello-harness
+npm test
+hh plugin validate .
+npm pack --ignore-scripts
+hh plugin validate example-hello-harness-0.1.0.tgz
+```
+
+After editing `ui/index.js`, run `npm run build` to refresh its digest before validating and packing again. Use the steps below to try the archive.
+
 ### Validate a plugin before publishing
 
 Run `hh plugin validate [directory|file.tgz]` on the machine that holds the built files. Omitting the path checks the current directory. In a built host checkout, try the bundled fixture.
@@ -96,7 +111,11 @@ A successful check prints JSON. Review `warnings` for computed imports or defini
 
 ### Try a local directory or packed archive
 
-From the host checkout, start a development Runtime with one of these commands. The clock fixture works without an npm publication.
+**Try the build in the desktop app.** In **Settings → Plugins → Try local plugin**, choose a built folder or an npm `.tgz`. **Review files** sends the selected content to the connected Runtime, which checks the package without running it. A folder sends only `package.json`, the entry script and declared UI files. Bundle the entry first or use a packed archive for relative imports. An archive sends the whole file. Keep the selection and unpacked contents within 8 MiB and 512 files. No dependencies or install scripts run during setup.
+
+Check the Runtime, package identity and permissions before confirming trust and selecting **Start trial**. A trial cannot replace an existing ID. **End trial** or restart the Runtime to discard trial settings, private records and credentials. Disabling alone keeps that data. Use test accounts because the plugin can still access the host and external services.
+
+**Start a development Runtime.** From the host checkout, start a development Runtime with one of these commands. The clock fixture works without an npm publication.
 
 ```sh
 pnpm runtime:dev --local-plugin ./tests/fixtures/clock
@@ -124,9 +143,19 @@ Run these commands in a terminal or submit them directly in Main Chat. Use `./hh
 - `hh update` checks and updates all npm plugins installed for the selected assistant.
 - `hh update @example/clock` limits the update to one installed package. Add `--check` to preview it.
 
-The command queries npm’s `latest` tag only when requested. It skips bundled plugins and only installs higher versions according to SemVer. This includes major releases and extensions originally installed at an exact version. Review updates with `--check` before running new code. Configuration and enabled or disabled state are preserved. A failed check or activation leaves the previous version in place and other updates continue. Successful updates persist across restarts.
+After you open **Settings → Plugins** with installed npm plugins, an authorized desktop session checks for updates and repeats the check every 24 hours, even with Settings closed. A hint appears in Settings. You decide whether to install the update. Run `hh update --check` for a fresh result at any time.
+
+The command queries npm’s `latest` tag. It skips bundled plugins and only installs higher versions according to SemVer. This includes major releases and extensions originally installed at an exact version. Review updates with `--check` before running new code. Configuration and enabled or disabled state are preserved. A failed check or activation leaves the previous version in place and other updates continue. Successful updates persist across restarts.
 
 The CLI prints a JSON array with a status for each package. `current` means no newer version was found, `available` means a newer version was found during a check, and `updated` means the new version was installed. A `failed` result sets the exit code to 1.
+
+### Inspect, disable or roll back a plugin
+
+Run `hh plugin list` for the selected assistant, then use the manifest ID with `hh plugin info hello-harness`, `hh plugin disable hello-harness` or `hh plugin enable hello-harness`. These commands use your Runtime connection and omit configuration values from their output.
+
+- In **Settings → Plugins → Details**, check the package, source, version, author and Runtime API range when supplied. Compare permissions with the previous version. The latest activation time and up to 20 recent events are kept in memory. Diagnostics use host event codes and omit raw exceptions and command output.
+- For an installed npm plugin, choose **Revoke** to withdraw a permission. This stops the plugin and keeps it disabled across restarts. Use **Review permissions** to approve all required permissions again. Enabling alone cannot restore them.
+- **Roll back** downloads an exact version from the registry. The history keeps up to ten other versions successfully installed for this assistant. Check any permissions requested again. Successful changes keep the current configuration and enabled or disabled state. Rollback does not restore an earlier data snapshot. If the package is unavailable, incompatible or requires downgrading the data schema, the current version stays installed.
 
 ### Uninstall and manage local data
 

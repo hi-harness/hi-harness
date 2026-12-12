@@ -728,7 +728,13 @@ test('review and update report only safe failure details and keep the active ver
     assert.equal(result.error, 'update_failed');
     assert.equal(result.reason, reason);
     assert.doesNotMatch(JSON.stringify(result), /private/);
-    assert.deepEqual(await current(), before);
+    const after = await current();
+    assert.equal(after.details.diagnostics[0].code, reason);
+    assert.doesNotMatch(JSON.stringify(after.details.diagnostics), /private/);
+    assert.deepEqual(
+      { ...after, details: { ...after.details, diagnostics: before.details.diagnostics } },
+      before,
+    );
   }
   await chat.setPluginEnabled('reports', false);
   await assert.rejects(chat.installPlugin('reports@2.0.0'), { status: 400 });

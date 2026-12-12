@@ -6,6 +6,8 @@ import { checkPermissions, inspectPluginPackage, inspectServerManifest } from '.
 import { pluginRuntimeApiVersion } from './runtime-compatibility.js';
 import { parseModule, staticManifest } from './static-entry.js';
 
+export { createPluginProject } from './create.js';
+
 function checkFiles(files: unknown, path: string) {
   if (files === undefined) return;
   if (!Array.isArray(files) || files.some((pattern) => typeof pattern !== 'string'))
@@ -24,10 +26,21 @@ function checkFiles(files: unknown, path: string) {
 export async function validatePluginPackage(input: string) {
   const root = resolve(input);
   const archive = root.endsWith('.tgz') ? await readNpmArchive(root) : undefined;
+  return validatePluginFiles(
+    (path) => (archive ? Promise.resolve(archive.get(path)) : readPackageAsset(root, path)),
+    { directory: !archive },
+  );
+}
+
+/** The desktop shares the offline CLI checks and executes only self-contained, reviewed files. */
+export async function validatePluginFiles(
+  load: (path: string) => Promise<Uint8Array | undefined>,
+  options: { directory: boolean; trial?: boolean },
+) {
   const checked = new Set<string>();
   const warnings = new Set<string>();
   async function read(path: string) {
-    const bytes = archive ? archive.get(path) : await readPackageAsset(root, path);
+    const bytes = await load(path);
     if (!bytes) throw new Error('Missing npm archive file: ' + path);
     checked.add(path);
     return bytes;
@@ -39,7 +52,7 @@ export async function validatePluginPackage(input: string) {
     version,
     hhPlugin: { entry, export: key, ui, kind, runtimeApi },
   } = metadata;
-  const permissions = policy.permissions ?? [];
+  const permissions = [...(policy.permissions ?? [])];
   if (
     kind === 'channel' &&
     (permissions.length !== 1 || permissions[0] !== 'channel:register' || policy.schemaVersion)
@@ -79,6 +92,8 @@ export async function validatePluginPackage(input: string) {
           throw new Error('Undeclared UI import: ' + target);
         pending.add(target);
       } else if (!isBuiltin(specifier)) {
+        if (options.trial)
+          throw new Error('Bundle runtime dependencies before starting a local trial');
         const dependency = specifier
           .split('/')
           .slice(0, specifier.startsWith('@') ? 2 : 1)
@@ -93,10 +108,14 @@ export async function validatePluginPackage(input: string) {
     } else {
       const manifest = inspectServerManifest(value, kind, version);
       checkPermissions({ manifest, ...policy });
+      if (options.trial)
+        for (const capability of manifest.capabilities ?? [])
+          if (capability !== 'storage:intercept' && !permissions.includes(capability))
+            permissions.push(capability);
       pluginId = manifest.id;
     }
   }
-  if (!archive) {
+  if (options.directory) {
     for (const file of checked) if (file !== 'package.json') checkFiles(raw.files, file);
   }
   return {

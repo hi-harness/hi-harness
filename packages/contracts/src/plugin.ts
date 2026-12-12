@@ -116,9 +116,45 @@ export interface PluginUiSnapshot {
   items: readonly PluginUiView[];
 }
 
+export interface PluginDiagnosticsEvent {
+  at: string;
+  event: 'activate' | 'disable' | 'update' | 'rollback' | 'revoke' | 'error';
+  code?:
+    | PluginInstallFailure['error']
+    | 'hook_failed'
+    | 'cleanup_failed'
+    | 'check_failed'
+    | 'http_failed'
+    | 'tool_failed';
+}
+export interface PluginDetails {
+  author?: string;
+  runtimeApi?: string;
+  history: readonly string[];
+  permissions: readonly string[];
+  revoked: readonly string[];
+  addedPermissions: readonly string[];
+  removedPermissions: readonly string[];
+  activationMs?: number;
+  diagnostics: readonly PluginDiagnosticsEvent[];
+}
+
+export type PluginTrialInput =
+  | { archive: string }
+  | { files: readonly { path: string; data: string }[] };
+export interface PluginTrialReview {
+  name: string;
+  version: string;
+  kind: 'extension' | 'channel';
+  permissions: readonly string[];
+  runtimeApi?: string;
+  pluginId?: string;
+}
+
 export interface PluginView {
+  details?: PluginDetails;
   /** Present only for an explicit, nonpersistent development trial. */
-  developmentTrial?: { sourceFingerprint: string };
+  developmentTrial?: { sourceFingerprint: string; removable?: boolean };
   manifest: PluginManifest;
   state: 'registered' | 'enabling' | 'enabled' | 'disabling' | 'error';
   desiredEnabled: boolean;
@@ -198,6 +234,10 @@ export function pluginInstallCommand(text: string) {
     );
   return match && pluginPackageSpec(match[1]!) ? match[1] : undefined;
 }
+
+export type PluginVersionSwitch = Omit<PluginInstallation, 'state'> & {
+  state: 'enabled' | 'disabled';
+};
 
 export interface PluginInstallation {
   name: string;

@@ -125,6 +125,10 @@ ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，�
 
 ## 运行中安装扩展和渠道
 
+`hh plugin create @example/hello-harness` 生成带配置、双语页面与测试的独立扩展。`hh plugin validate` 可离线校验目录或 npm 压缩包。桌面试装只加载通过检查的入口、相对依赖和 UI 文件，使用临时目录和独立的会话内数据。插件仍拥有 Runtime 进程的系统权限。
+
+宿主按助手保存最近 10 个可供回退的历史版本号。回退复用安装、权限审核及数据版本保护，不保存数据快照。撤销权限会停用插件，重新授权前不能直接启用。激活耗时和最近 20 条诊断事件仅保存在实例内存中。回归见[管理测试](../../tests/plugins/plugin-management.integration.test.mjs)。
+
 配置 `PluginHostDependencies.packages` 后，`install(context, spec)` 为当前作用域安装并启用可信 npm 扩展。发行目录保持静态，作用域目录由 `initialize(context)` 后的 `catalog(context)` 读取。新实例在启动和设置提交成功后发布。已停用的扩展恢复时不导入模块。工具通过稳定的 `plugins_discover` 和 `plugins_execute` 按插件 ID 路由，继续沿用可用性检查、调用排空和撤销。兼容范围及示例见[插件指南](../../docs/zh/developers/plugin.md)。
 
 `update(context, { name, checkOnly })` 通过 `packages.latestVersion` 查询已安装扩展，按 SemVer 判断是否有更新。检查模式只查询版本。更新时在独立目录安装精确版本，核对插件 ID，保留配置和启停状态。普通扩展先启动并提交新实例，再排空旧调用并释放资源。独占扩展、渠道和数据版本变化先停止旧实例，失败时尝试恢复，恢复失败单独报告。失败按包返回，其他插件继续更新。

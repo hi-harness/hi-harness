@@ -2,7 +2,16 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { initializeLanguage, t } from '../src/renderer/i18n/locale.js';
 import { PluginsPanel } from '../src/renderer/pages/plugins/plugins.js';
+import { usePluginUpdates } from '../src/renderer/pages/plugins/plugin-updates.js';
 import { DesktopToastLayer } from '../src/renderer/ui/result-toast.js';
+import { verifyLocalTrial } from './local-plugin-trial-acceptance.jsx';
+
+function Session({ open = true, scope = 'test' }) {
+  const pluginUpdates = usePluginUpdates(scope);
+  return open ? (
+    <PluginsPanel key={scope} pluginUpdates={pluginUpdates} onConnections={() => {}} />
+  ) : null;
+}
 
 function findButton(key, container = document) {
   return [...container.querySelectorAll('button')].find((b) => b.textContent === t(key));
@@ -24,6 +33,22 @@ function expectToast(key, params, variant = 'danger') {
     throw new Error(
       'Expected safe localized feedback for ' + key + ', received ' + titles.join(', '),
     );
+}
+
+function installBridge() {
+  window.webkit = {
+    messageHandlers: {
+      hh: {
+        async postMessage({ method, path, body }) {
+          if (method !== 'chatRequest') throw new Error('Unexpected bridge method: ' + method);
+          const response = await window.fetch('/hh-api' + path, { body: JSON.stringify(body) });
+          const payload = await response.json();
+          if (!response.ok) throw payload.error;
+          return payload;
+        },
+      },
+    },
+  };
 }
 
 async function verify(language, nativeBridge) {
@@ -100,21 +125,7 @@ async function verify(language, nativeBridge) {
     }
     throw new Error('Unexpected request: ' + url);
   };
-  if (nativeBridge) {
-    window.webkit = {
-      messageHandlers: {
-        hh: {
-          async postMessage({ method, path, body }) {
-            if (method !== 'chatRequest') throw new Error('Unexpected bridge method: ' + method);
-            const response = await window.fetch('/hh-api' + path, { body: JSON.stringify(body) });
-            const payload = await response.json();
-            if (!response.ok) throw payload.error;
-            return payload;
-          },
-        },
-      },
-    };
-  }
+  if (nativeBridge) installBridge();
   const root = createRoot(document.querySelector('#root'));
   async function requestInstall() {
     await click('plugins.install');
@@ -184,7 +195,7 @@ async function verify(language, nativeBridge) {
     await act(async () =>
       root.render(
         <>
-          <PluginsPanel onConnections={() => {}} />
+          <Session />
           <DesktopToastLayer />
         </>,
       ),
@@ -280,9 +291,254 @@ async function verify(language, nativeBridge) {
   }
 }
 
+async function verifyManagement(nativeBridge) {
+  const ok = (payload) => ({ ok: true, json: async () => structuredClone(payload) });
+  const name = '@fixture/sample';
+  const permission = 'storage:intercept:events';
+  const sample = {
+    manifest: { id: 'sample', name: 'Sample', kind: 'extension', version: '2.0.0' },
+    packageName: name,
+    removable: true,
+    configurationSource: 'runtime',
+    state: 'enabled',
+    desiredEnabled: true,
+    details: {
+      author: 'Fixture Author',
+      runtimeApi: '^1.0.0',
+      history: ['1.0.0'],
+      permissions: [permission, 'hooks:listen'],
+      revoked: [],
+      addedPermissions: [permission],
+      removedPermissions: ['channel:register'],
+      activationMs: 0,
+      diagnostics: [
+        { at: '2026-12-12T00:00:00Z', event: 'error', code: 'hook_failed', message: privateDetail },
+      ],
+    },
+  };
+  const builtin = {
+    manifest: {
+      id: 'bundled',
+      kind: 'extension',
+      version: '1.0.0',
+      capabilities: ['hooks:listen'],
+    },
+  };
+  const trial = {
+    manifest: { id: 'trial', kind: 'extension', version: '3.0.0' },
+    configurationSource: 'runtime',
+    state: 'enabled',
+    developmentTrial: { removable: true },
+  };
+  let items = [sample, trial];
+  const writes = [];
+  let checks = 0,
+    canManage = true,
+    failRefresh = false,
+    loseReply = false;
+  window.fetch = async (url, options) => {
+    if (url === '/hh-api/v1/plugins') return ok({ items });
+    if (url === '/hh-api/v1/plugins/catalog') {
+      if (failRefresh) throw new Error(privateDetail);
+      return ok([...items, builtin]);
+    }
+    // The plugin API also works on a Runtime without the optional harness installer.
+    if (url === '/hh-api/v1/harness-installations')
+      return Response.json({ error: 'not_found' }, { status: 404 });
+    const body = JSON.parse(options.body);
+    if (
+      url === '/hh-api/v1/plugins/update' &&
+      body.checkOnly === true &&
+      Object.keys(body).length === 1
+    ) {
+      if (!canManage) return Response.json({ error: 'forbidden' }, { status: 403 });
+      checks++;
+      return ok([
+        {
+          name,
+          pluginId: 'sample',
+          currentVersion: sample.manifest.version,
+          latestVersion: '2.1.0',
+          status: 'available',
+        },
+      ]);
+    }
+    writes.push(body);
+    if (url === '/hh-api/v1/plugins/update' && body.revoke === 'sample') {
+      sample.details.revoked = body.permissions;
+      sample.state = 'registered';
+      sample.desiredEnabled = false;
+      return ok(sample);
+    }
+    if (url === '/hh-api/v1/plugins/install' && body.reviewPermissions) {
+      const version = body.rollback ? '1.0.0' : '2.0.0';
+      if (body.spec !== name + '@' + version) throw new Error('Unexpected package');
+      if (!body.allow)
+        return ok({ state: 'approval_required', version, requiredPermissions: [permission] });
+      if (body.allow.length !== 1 || body.allow[0] !== permission)
+        throw new Error('Unexpected grant');
+      sample.manifest.version = version;
+      sample.details.revoked = [];
+      if (loseReply) throw new Error(privateDetail);
+      return ok({
+        name,
+        pluginId: 'sample',
+        version,
+        state: body.rollback ? 'disabled' : 'enabled',
+      });
+    }
+    if (url === '/hh-api/v1/plugins/uninstall' && body.trialId === 'trial') {
+      items = [sample];
+      return ok({});
+    }
+    throw new Error('Unexpected request: ' + url);
+  };
+  if (nativeBridge) installBridge();
+  const root = createRoot(document.querySelector('#root'));
+  const dialog = () => document.querySelector('dialog[open]');
+  const rows = () => document.querySelectorAll('.plugin-list > li');
+  const hint = () => document.querySelector('.plugin-update-hint');
+  const render = (open = true, scope = 'target') =>
+    act(async () =>
+      root.render(
+        <>
+          <Session open={open} scope={scope} />
+          <DesktopToastLayer />
+        </>,
+      ),
+    );
+  const close = () =>
+    act(async () => dialog().dispatchEvent(new Event('cancel', { cancelable: true })));
+  let timer;
+  const originalSetTimeout = window.setTimeout;
+  window.setTimeout = (fn, delay, ...args) => {
+    if (delay === 86400000) timer = fn;
+    return originalSetTimeout(fn, delay, ...args);
+  };
+  try {
+    await render();
+    if (
+      checks !== 1 ||
+      writes.length ||
+      hint()?.textContent !== t('plugins.updateAvailable', { version: '2.1.0' })
+    )
+      throw new Error('Check for updates without installing');
+    await render(false);
+    await act(async () => timer());
+    await render();
+    if (checks !== 2 || writes.length || !hint())
+      throw new Error('Daily checks continue across panel close and reopen');
+    await click('plugins.details', rows()[2]);
+    if (
+      !dialog().textContent.includes(t('plugins.sourceBundled')) ||
+      findButton('plugins.revoke', dialog()) ||
+      findButton('plugins.rollback', dialog())
+    )
+      throw new Error('Built-in plugins have read-only details');
+    await close();
+    await click('plugins.details', rows()[0]);
+    for (const text of [
+      name,
+      'Fixture Author',
+      '^1.0.0',
+      '2.0.0',
+      t('plugins.milliseconds', { value: 0 }),
+      t('plugins.log.hook'),
+      t('plugins.permissionsAdded', { values: permission }),
+      t('plugins.permissionsRemoved', { values: 'channel:register' }),
+    ]) {
+      if (
+        !dialog()?.textContent.includes(text) ||
+        document.body.textContent.includes(privateDetail)
+      )
+        throw new Error('Missing or unsafe details for ' + text);
+    }
+    await click('plugins.revoke', dialog());
+    if (!dialog().textContent.includes(permission)) throw new Error('Review scoped permission');
+    await click('desktop.action.cancel', dialog());
+    await click('plugins.rollback', dialog());
+    if (!dialog().textContent.includes('1.0.0')) throw new Error('Identify rollback target');
+    await click('desktop.action.cancel', dialog());
+    if (writes.length) throw new Error('Do not mutate on cancel');
+    await click('plugins.revoke', dialog());
+    failRefresh = true;
+    await click('plugins.confirmRevoke', dialog());
+    if (!findButton('plugins.update').disabled || writes.length !== 1)
+      throw new Error('Block writes after failed refresh');
+    failRefresh = false;
+    await click('plugins.retryRefresh');
+    if (
+      writes.length !== 1 ||
+      findButton('plugins.enable', rows()[0]) ||
+      !findButton('plugins.reapprove', rows()[0])
+    )
+      throw new Error('Refresh must not replay revoke or allow enabling with revoked access');
+    await click('plugins.details', rows()[0]);
+    if (!dialog().textContent.includes(t('plugins.permissionRevoked')))
+      throw new Error('Show revoked permission');
+    await click('plugins.reapprove', dialog());
+    if (writes.at(-1).allow || !dialog().textContent.includes(permission))
+      throw new Error('Reapprove the current version explicitly');
+    loseReply = true;
+    await click('plugins.reapproveGrantSubmit', dialog());
+    expectToast('plugins.actionUnconfirmed');
+    loseReply = false;
+    if (writes.length !== 3 || sample.details.revoked.length)
+      throw new Error('Reconcile lost reapproval without retry');
+    await click('plugins.details', rows()[0]);
+    await click('plugins.rollback', dialog());
+    await click('plugins.confirmRollback', dialog());
+    if (
+      !writes.at(-1).rollback ||
+      writes.at(-1).allow ||
+      !dialog().textContent.includes(name + '@1.0.0')
+    )
+      throw new Error('Review version-specific rollback grants');
+    await click('plugins.rollbackGrantSubmit', dialog());
+    expectToast('plugins.rollbackDisabled', { name, version: '1.0.0' }, 'default');
+    if (
+      writes.length !== 5 ||
+      !writes.at(-1).rollback ||
+      hint() ||
+      !rows()[0].textContent.includes('1.0.0')
+    )
+      throw new Error('Clear obsolete update hint and refresh after rollback');
+    await click('plugins.stopTrial', rows()[1]);
+    await click('plugins.stopTrial', dialog());
+    if (writes.length !== 6 || writes.at(-1).trialId !== 'trial' || findButton('plugins.stopTrial'))
+      throw new Error('Stop only the selected local trial');
+    canManage = false;
+    await render(true, 'unauthorized');
+    if (checks !== 2 || hint() || document.body.textContent.includes(t('plugins.autoCheckFailed')))
+      throw new Error('Do not show stale hints or network warnings on a denied check');
+    canManage = true;
+    await render(true, 'new');
+    if (checks !== 3 || !hint()) throw new Error('New account needs its own update check');
+    items = [];
+    await render(false, 'new');
+    await render(true, 'new');
+    items = [sample];
+    await render(false, 'new');
+    await render(true, 'new');
+    if (checks !== 3 || hint())
+      throw new Error('A reinstallation must not inherit an obsolete update hint');
+    items = [];
+    await render(true, 'empty');
+    if (checks !== 3 || writes.length !== 6)
+      throw new Error('Skip update checks for empty profiles');
+  } finally {
+    window.setTimeout = originalSetTimeout;
+    await act(async () => root.unmount());
+    if (nativeBridge) delete window.webkit;
+  }
+}
+
 window.IS_REACT_ACT_ENVIRONMENT = true;
 for (const language of ['zh-CN', 'en']) {
   await verify(language, false);
+  await verifyLocalTrial();
+  await verifyManagement(false);
   await verify(language, true);
+  await verifyManagement(true);
 }
 document.documentElement.dataset.verification = 'passed';

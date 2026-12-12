@@ -243,10 +243,13 @@ async function withPrivateFileLock<T>(path: string, work: () => Promise<T>): Pro
   }
 }
 
-/** Create a private directory (and missing parents) with mode 0700. */
-export async function createPrivateDirectory(directory: string): Promise<void> {
+/** Exclusive creation requires an existing parent and refuses any existing directory, file or link. */
+export async function createPrivateDirectory(
+  directory: string,
+  options: { exclusive?: boolean } = {},
+): Promise<void> {
   if (!isAbsolute(directory)) throw new Error('Private directory path must be absolute');
-  await mkdir(directory, { recursive: true, mode: 0o700 });
+  await mkdir(directory, { recursive: !options.exclusive, mode: 0o700 });
 }
 
 export const DIRECTORY_MIGRATION_LOCK_PREFIX = '.migrate-lock-';

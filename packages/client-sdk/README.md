@@ -1,5 +1,19 @@
 # @hi-harness/client-sdk
 
+`hh plugin create @example/hello-harness` 在当前目录新建 `hello-harness/`。也可省略 npm 作用域。目录名和插件 ID 相同，支持小写字母开头、最多 64 位的小写字母、数字和连字符。路径已存在时拒绝写入。生成的扩展包含可配置的问候语、双语设置页和测试，无需安装依赖或连接 Runtime。
+
+```sh
+cd hello-harness
+npm test
+hh plugin validate .
+npm pack
+hh plugin validate example-hello-harness-0.1.0.tgz
+```
+
+修改 `ui/index.js` 后运行 `npm run build` 重算 UI 文件摘要，再验证和打包。修改版本时同步更新 `package.json` 和 `index.js`。
+
+`hh plugin list` 列出当前助手的插件实例。`hh plugin info <id>` 显示身份、授权、兼容性和诊断等信息。`hh plugin disable <id>` 和 `hh plugin enable <id>` 按清单 ID 停用和启用插件。四个命令使用 `HH_URL`、`HH_API_TOKEN` 和可选的 `HH_AGENT_ID`，输出不包含插件配置。
+
 `hh plugin validate [directory|file.tgz]` 在 CLI 所在机器上离线检查编译目录或 npm 压缩包。省略路径时检查当前目录，无需 Gateway 凭据。成功输出 JSON，失败返回非零退出码。详见[插件开发指南](../../docs/zh/developers/plugin.md)。
 
 `createIngestionClient` 支持本机 Gateway 连接参数，也可使用桌面宿主已有的请求通道，在当前账号和 PA 范围内查询活动记录及投递状态。

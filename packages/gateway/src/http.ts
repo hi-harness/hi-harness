@@ -1,6 +1,7 @@
 import {
   PluginPermissionError,
   PluginInstallError,
+  pluginPackageSpec,
   type PluginInstallFailure,
   type PluginInstallApproval,
   pluginPermissionsSchema,
@@ -11,6 +12,7 @@ import {
   type OutputSettings,
 } from '@hi-harness/contracts';
 import { randomUUID } from 'node:crypto';
+import { inspectPluginTrial, parsePluginTrialInput } from '@hi-harness/plugin-sdk';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   All,
@@ -910,7 +912,34 @@ export class PluginController {
         'forbidden',
         'Installing code requires Runtime installation privileges',
       );
-    const input = await body(request, 4096);
+    const input = await body(request, action === 'install' ? 12 * 1024 * 1024 : 4096);
+    if (
+      action === 'install' &&
+      input.trial !== undefined &&
+      (input.inspect === undefined || input.inspect === true) &&
+      Object.keys(input).every((k) => k === 'trial' || k === 'inspect')
+    ) {
+      const trial = parsePluginTrialInput(input.trial);
+      return input.inspect ? inspectPluginTrial(trial) : host.startTrial(request.context, trial);
+    }
+    if (
+      action === 'uninstall' &&
+      typeof input.trialId === 'string' &&
+      Object.keys(input).length === 1
+    ) {
+      await host.stopTrial(request.context, input.trialId);
+      return { stopped: true };
+    }
+    if (
+      action === 'update' &&
+      typeof input.revoke === 'string' &&
+      Object.keys(input).length === 2
+    ) {
+      const permissions = pluginPermissionsSchema.safeParse(input.permissions);
+      if (!permissions.success)
+        throw new ApplicationError('invalid_request', 'Invalid plugin grants');
+      return host.revokePermissions(request.context, input.revoke, permissions.data);
+    }
     const { spec, conversationId, clientMessageId, text } = input;
     const allow =
       input.allow === undefined ? undefined : pluginPermissionsSchema.safeParse(input.allow).data;
@@ -939,11 +968,23 @@ export class PluginController {
     }
     if (
       action === 'install' &&
-      Object.keys(input).every((k) => ['allow', 'spec', 'reviewPermissions'].includes(k)) &&
+      Object.keys(input).every((k) =>
+        ['allow', 'spec', 'reviewPermissions', 'rollback'].includes(k),
+      ) &&
+      (input.rollback === undefined || input.rollback === true) &&
       (input.reviewPermissions === undefined || input.reviewPermissions === true) &&
       typeof spec === 'string'
     ) {
       try {
+        if (input.rollback) {
+          const pkg = pluginPackageSpec(spec);
+          if (!pkg?.version)
+            throw new ApplicationError(
+              'invalid_request',
+              'Expected a previously installed package version',
+            );
+          return await host.rollback(request.context, pkg.name, pkg.version, allow);
+        }
         return await host.install(request.context, spec, allow);
       } catch (error) {
         if (!input.reviewPermissions) throw error;
