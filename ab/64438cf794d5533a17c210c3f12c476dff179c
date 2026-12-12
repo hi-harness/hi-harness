@@ -1,0 +1,31 @@
+apps/mobile/src/features/connection/ConnectionFlowScreen.tsx
+  s_d040bfccbcf61d::t_153e39663bf107 28,412-413,424,426,432-433,444,446,452-462,464-467,469-476,478-481,483,513-514,521,750-751,753-757
+apps/mobile/src/features/work/WorkScreen.tsx
+  s_d040bfccbcf61d::t_153e39663bf107 33,697-699,702-710
+apps/mobile/src/features/settings/SettingsScreen.tsx
+  s_d040bfccbcf61d::t_153e39663bf107 653-655
+apps/mobile/src/workbench/UiWorkbenchScreen.tsx
+  s_d040bfccbcf61d::t_153e39663bf107 2,28,52,303-306,308-310,312-316,318-323,325-326,328-336,338
+apps/mobile/src/features/chat/MessageList.tsx
+  s_d040bfccbcf61d::t_153e39663bf107 109-110
+apps/mobile/src/i18n/locale.tsx
+  s_d040bfccbcf61d::t_153e39663bf107 64-65,361-362
+apps/mobile/src/ui/TextField.tsx
+  s_d040bfccbcf61d::t_153e39663bf107 11,27,44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "ab64438cf794d5533a17c210c3f12c476dff179c",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
