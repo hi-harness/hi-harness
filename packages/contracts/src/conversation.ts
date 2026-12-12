@@ -42,6 +42,8 @@ export interface MessageView {
   text: string;
   /** Optional UI label; text remains the complete model input. */
   displayText?: string;
+  /** Host-handled command or receipt, visible in chat but excluded from model context. */
+  transcriptOnly?: true;
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
   eventReference?: import('./event.js').MessageEventReference;

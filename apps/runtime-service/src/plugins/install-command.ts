@@ -62,8 +62,13 @@ export async function runPluginCommandFromChat(
     (await conversations.main(context)).conversationId !== input.conversationId
   )
     throw new ApplicationError('invalid_request', 'Expected a plugin command in main chat');
-  // Record the command with the ordinary client id, without starting or steering a model turn.
-  const receipt = await conversations.deliver(context, { ...input, wake: 'next', steer: false });
+  // Keep the chat bubble and idempotency key without queuing input for a later model turn.
+  const receipt = await conversations.deliver(context, {
+    ...input,
+    wake: 'next',
+    steer: false,
+    transcriptOnly: true,
+  });
   if (receipt.duplicate) return;
   const zh = language === 'zh-CN';
   let text;
@@ -121,5 +126,6 @@ export async function runPluginCommandFromChat(
     messageKey: action + '-' + receipt.message.messageId,
     text,
     sourceRef: 'plugin-' + action + ':' + receipt.message.messageId,
+    transcriptOnly: true,
   });
 }

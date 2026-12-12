@@ -16,6 +16,8 @@ Set `HH_URL` and `HH_API_TOKEN` as described in [Run from source](source-dev.md)
 
 Run `./hh install @example/clock@1.2.3` from the Runtime product directory, `hh.cmd install @example/clock@1.2.3` on Windows, or `pnpm hh install @example/clock@1.2.3` in a built checkout. You can also type `hh install @example/clock@1.2.3` or `install plugin @example/clock` directly into Main Chat. The example name is a placeholder. Use your own published package. Only an explicit command is handled locally, without asking a model to run a shell.
 
+Main Chat shows a spinner under the command while the Runtime installs a plugin, checks for updates or applies them. The command and its result stay visible in chat. The Runtime excludes both from later model input. In **Settings → Plugins**, the Install or Update button shows progress while the operation runs.
+
 **Install only packages you trust.** The Runtime uses the public npm registry with install scripts disabled. The extension and its dependencies run as Node code with the Runtime's OS privileges. SDK grants do not sandbox that code. File paths, URLs, aliases and version ranges are rejected.
 
 For TypeScript plugins, install `@hi-harness/plugin-sdk` with npm. Wrap the default export below in `defineExtension({ ... })` from that package to type-check the manifest and get completion on `ctx`. For a channel, use `defineChannel`. A UI can import `PluginUiModule` with `import type` from `@hi-harness/plugin-sdk/browser`. Plain JavaScript plugins can export the same object directly.

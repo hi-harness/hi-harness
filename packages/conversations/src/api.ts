@@ -24,8 +24,11 @@ export interface ExternalMessageInput {
   messageKey: string;
   text: string;
   sourceRef: string;
+  transcriptOnly?: true;
 }
 export interface DeliverMessageInput {
+  /** Trusted host operations that neither wake nor steer the model. */
+  transcriptOnly?: true;
   /** Trusted Event receiver's admission token, revalidated atomically before enqueuing. */
   eventAdmission?: { runId: string | null };
   /** 仅控制聊天展示：省略显示 text，非空替换文案，空串隐藏无引用消息；模型仍使用 text。 */

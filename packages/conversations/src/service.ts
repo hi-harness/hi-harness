@@ -1008,6 +1008,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
                   }))
                     if (!owners.has(d.messageId)) owners.set(d.messageId, d.origin);
                   return rows.filter((m) => {
+                    if (m.transcriptOnly) return false;
                     const owner = owners.get(m.messageId);
                     return !owner || sameAuthority(owner, work.origin);
                   });
@@ -2237,6 +2238,11 @@ export function createConversationService(deps: ConversationDependencies): Conve
       }
       if (input.wake !== 'now' && input.wake !== 'next')
         throw new ApplicationError('invalid_request', 'Invalid wake policy');
+      if (input.transcriptOnly && (input.wake !== 'next' || input.steer !== false))
+        throw new ApplicationError(
+          'invalid_request',
+          'Transcript-only messages cannot wake or steer',
+        );
       if (input.sourceRef !== undefined) textInput(input.sourceRef, 1000);
       await deps.authorizeDispatch(context);
       const requestKey = digest([input.conversationId, input.clientMessageId]);
@@ -2249,6 +2255,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
             : []),
         input.wake,
         ...(input.steer === false ? [false] : []),
+        ...(input.transcriptOnly ? ['transcriptOnly'] : []),
         input.trigger ?? null,
         input.sourceRef ?? null,
         ...(input.cardResponse ? [input.cardResponse] : []),
@@ -2394,6 +2401,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           ...(input.eventReference ? { eventReference: input.eventReference } : {}),
           ...(input.quote ? { quote: input.quote } : {}),
           role: origin || input.sourceRef ? 'system' : 'user',
+          ...(input.transcriptOnly && { transcriptOnly: true }),
           ...(origin ? { origin } : {}),
           ...(input.sourceRef ? { sourceRef: input.sourceRef } : {}),
           ...(input.cardResponse ? { cardResponse: input.cardResponse } : {}),
@@ -2751,12 +2759,14 @@ export function createConversationService(deps: ConversationDependencies): Conve
         const goalConversations = (await state.views()).flatMap((c) =>
           c.goalId ? [{ goalId: c.goalId, conversationId: c.conversationId }] : [],
         );
-        const recent = await state.messages({
-          conversationId: mainConversationId,
-          eventDecision: true,
-          latest: true,
-          limit: 20,
-        });
+        const recent = (
+          await state.messages({
+            conversationId: mainConversationId,
+            eventDecision: true,
+            latest: true,
+            limit: 20,
+          })
+        ).filter((message) => !message.transcriptOnly);
         const turns = recent.length
           ? await state.work({
               conversationId: mainConversationId,
@@ -3116,6 +3126,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
             role: 'system',
             text: input.text,
             sourceRef: input.sourceRef,
+            ...(input.transcriptOnly && { transcriptOnly: true }),
           });
           await state.insert('conversation-external', externalKey, {
             digest: digest(input),

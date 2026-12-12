@@ -16,6 +16,8 @@
 
 在 Runtime 产物目录执行 `./hh install @example/clock@1.2.3`，Windows 使用 `hh.cmd install @example/clock@1.2.3`。已编译的源码仓可以运行 `pnpm hh install @example/clock@1.2.3`。也可以在主聊直接输入 `hh install @example/clock@1.2.3` 或 `帮我安装插件 @example/clock`。示例包名是占位符，请换成已发布的实际包名。主聊直接处理整条安装命令，无需模型执行 Shell。
 
+安装插件、检查更新或执行更新时，主聊会在命令下方显示加载动画。命令和结果会保留在聊天记录中，后续对话不会自动把它们发给模型。在**设置 → 插件**中操作时，安装或更新按钮会显示加载状态。
+
 **只安装可信的包。** Runtime 从公共 npm 仓库安装，禁用安装脚本。插件及其依赖以 Runtime 的系统权限执行 Node 代码，SDK 授权不提供沙箱隔离。安装入口拒绝文件路径、URL、别名和版本范围。
 
 TypeScript 插件可以用 npm 安装 `@hi-harness/plugin-sdk`，从中导入 `defineExtension`，用 `defineExtension({ ... })` 包住下方示例的默认导出，即可检查清单并获得 `ctx` 的类型提示。渠道插件使用 `defineChannel`。插件 UI 可通过 `import type` 从 `@hi-harness/plugin-sdk/browser` 引入 `PluginUiModule`。纯 JavaScript 插件仍可直接导出同一个对象。

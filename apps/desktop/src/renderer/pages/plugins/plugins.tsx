@@ -4,11 +4,15 @@ import { localizePluginDisplay } from '@hi-harness/plugin-sdk/browser';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { HoverPopover, useRowPopover } from '../../ui/hover-popover.js';
-import { LoadingLabel } from '../../ui/loading.js';
+import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
 import { useEffect, useState } from 'react';
 import { pluginPackageSpec } from '@hi-harness/contracts/plugin';
 import type { JsonValue, PluginCatalogEntry, PluginView } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
+
+type PluginAction =
+  | { kind: 'install' }
+  | { kind: 'toggle' | 'update' | 'configure' | 'uninstall'; id: string };
 
 const stateNames = {
   registered: 'plugins.state.registered',
@@ -29,7 +33,7 @@ const kinds = {
 export function PluginsPanel({ onConnections }: { onConnections(): void }) {
   const [catalog, setCatalog] = useState<readonly PluginCatalogEntry[]>();
   const [instances, setInstances] = useState<readonly PluginView[]>([]);
-  const [busy, setBusy] = useState('');
+  const [busy, setBusy] = useState<PluginAction>();
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [editing, setEditing] = useState('');
@@ -60,8 +64,8 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
       active = false;
     };
   }, []);
-  async function action(id: string, run: () => Promise<unknown>) {
-    setBusy(id);
+  async function action(operation: PluginAction, run: () => Promise<unknown>) {
+    setBusy(operation);
     setError('');
     setNotice('');
     try {
@@ -77,7 +81,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
         setError(t('plugins.refreshError'));
       }
       window.dispatchEvent(new Event('hh-plugins-changed'));
-      setBusy('');
+      setBusy(undefined);
     }
   }
   function closeInstall() {
@@ -91,7 +95,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
       setError(t('plugins.installInvalidSpec'));
       return;
     }
-    setBusy('__install__');
+    setBusy({ kind: 'install' });
     setError('');
     setNotice('');
     try {
@@ -110,7 +114,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
         setError(t('plugins.installFailed'));
       }
     } finally {
-      setBusy('');
+      setBusy(undefined);
     }
   }
   function closeEditor() {
@@ -126,7 +130,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
       setError(t('plugins.invalidConfig'));
       return;
     }
-    const saved = await action(editing, () =>
+    const saved = await action({ kind: 'configure', id: editing }, () =>
       client.configurePlugin(editing, config as Record<string, JsonValue>),
     );
     if (saved) closeEditor();
@@ -172,7 +176,11 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
           }}
           onSubmit={submitInstall}
           submitLabel={
-            installPermissions ? t('plugins.installGrantSubmit') : t('plugins.installSubmit')
+            busy?.kind === 'install' ? (
+              <LoadingLabel>{t('plugins.installing')}</LoadingLabel>
+            ) : (
+              t(installPermissions ? 'plugins.installGrantSubmit' : 'plugins.installSubmit')
+            )
           }
           busy={Boolean(busy)}
         >
@@ -230,6 +238,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
               const locked = view?.configurationSource === 'file';
               const removable = Boolean(entry.removable || view?.removable) && !locked;
               const packageName = entry.packageName ?? view?.packageName;
+              const updating = busy?.kind === 'update' && busy.id === manifest.id;
               const enabled = view?.desiredEnabled || view?.state === 'enabled';
               const name = manifest.name ?? manifest.id;
               const issue = Boolean(view?.error || entry.installation?.error);
@@ -284,7 +293,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                             Boolean(busy) || locked || manifest.implementation === 'scaffold'
                           }
                           onClick={() =>
-                            void action(manifest.id, () =>
+                            void action({ kind: 'toggle', id: manifest.id }, () =>
                               client.setPluginEnabled(manifest.id, !enabled).then((value) => {
                                 window.dispatchEvent(new Event('hh-speech-settings-changed'));
                                 return value;
@@ -292,7 +301,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                             )
                           }
                         >
-                          {busy === manifest.id ? (
+                          {busy?.kind === 'toggle' && busy.id === manifest.id ? (
                             <LoadingLabel>{t('plugins.working')}</LoadingLabel>
                           ) : (
                             t(enabled ? 'plugins.disable' : 'plugins.enable')
@@ -326,9 +335,11 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                       <button
                         type="button"
                         className="settings-row-action"
+                        aria-busy={updating}
+                        aria-label={updating ? t('plugins.updating') : undefined}
                         disabled={Boolean(busy)}
                         onClick={() =>
-                          void action(manifest.id, async () => {
+                          void action({ kind: 'update', id: manifest.id }, async () => {
                             const [result] = await client.updatePlugins({ name: packageName });
                             window.dispatchEvent(new Event('hh-speech-settings-changed'));
                             if (!result) return;
@@ -359,7 +370,8 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                           })
                         }
                       >
-                        {t('plugins.update')}
+                        <span className="plugin-update-label">{t('plugins.update')}</span>
+                        {updating && <LoadingSpinner />}
                       </button>
                     )}
                     {removable && (
@@ -417,7 +429,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                       }}
                       onSubmit={() => {
                         const targetName = uninstalling.name;
-                        void action(uninstalling.id, () =>
+                        void action({ kind: 'uninstall', id: uninstalling.id }, () =>
                           client.uninstallPlugin(uninstalling.id).then((value) => {
                             window.dispatchEvent(new Event('hh-speech-settings-changed'));
                             return value;
