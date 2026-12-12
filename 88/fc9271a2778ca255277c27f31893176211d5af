@@ -1,0 +1,44 @@
+hub/README.md
+  s_d040bfccbcf61d::t_2f5c099bddf32e 7,9-10,13,15,17,24,70,105-106
+  s_d040bfccbcf61d::t_025ff7c0303e6f 5
+docs/zh/developers/request.md
+  s_d040bfccbcf61d::t_2f5c099bddf32e 5-12
+docs/developers/request.md
+  s_d040bfccbcf61d::t_2f5c099bddf32e 5-12
+hub/README.zh-CN.md
+  s_d040bfccbcf61d::t_2f5c099bddf32e 5,7,9-10,13,15,17,24,70,105-106
+PHASE3_PROGRESS.md
+  s_d040bfccbcf61d::t_3d32206ebf30a9 23-60,119-133
+apps/runtime-service/src/bootstrap/hub-access.ts
+  s_d040bfccbcf61d::t_7e25bde53b0ab2 191,205,212
+apps/runtime-service/src/bootstrap/remote-host.ts
+  s_d040bfccbcf61d::t_51cbcf6b4b9aa2 219,221-222,243,247-261,284,323,327
+hub/transport-fixture.mjs
+  s_d040bfccbcf61d::t_68dd6380f4db68 25,32-42,60,66-67
+packages/identity/src/accounts.ts
+  s_d040bfccbcf61d::t_dde213542d0be6 257,347,363-368,604,607,612,615
+packages/identity/src/api.ts
+  s_d040bfccbcf61d::t_6a93758e20296b 78-80,84
+packages/identity/tests/device-access.unit.test.mjs
+  s_d040bfccbcf61d::t_7d6ebd8365beeb 317-326
+packages/secure-transport/src/server.ts
+  s_d040bfccbcf61d::t_2f54db9885f6b5 1,33,35-40,147-148,205,222,233-246,256,288,317,355,360,415,470
+packages/secure-transport/tests/secure-transport.unit.test.mjs
+  s_d040bfccbcf61d::t_d6adc804b6f285 436,451
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "88fc9271a2778ca255277c27f31893176211d5af",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
