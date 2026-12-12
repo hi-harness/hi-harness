@@ -1,0 +1,14 @@
+apps/mobile/src/ui/Screen.tsx
+  h_294d6cfcde7f02 3,11-15,29,50,52-53,57,67-69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "2e2222de76df93ae6cacf16e30013d94609d0e2b",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
