@@ -850,3 +850,50 @@ test('DSH setup status distinguishes installed CLI vs configured provider', asyn
   assert.equal(dshReady.providerConfigured, true);
   assert.equal(dshReady.modelReady, true);
 });
+
+test('OpenCode ACP configuration resolves scoped homes and rechecks only the managed CLI', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-opencode-profile-'));
+  const scope = { tenantId: 'test', accountId: 'owner', agentId: 'default' };
+  const native = { kind: 'opencode', transport: 'acp', directory: root, scope };
+  const installed = { command: process.execPath, args: [peer, 'OpenCode'], version: '2.4.6' };
+  let entry = installed;
+  const client = await startClient(
+    t,
+    root,
+    [
+      { ...native, profileId: 'managed-acp', home: './managed' },
+      {
+        ...native,
+        profileId: 'pinned-acp',
+        home: './pinned',
+        command: process.execPath,
+        commandArgs: installed.args,
+      },
+      {
+        ...native,
+        profileId: 'other-account',
+        home: './other',
+        scope: { ...scope, accountId: 'other' },
+      },
+    ],
+    { discover: async (kind) => (kind === 'opencode' ? entry : undefined) },
+  );
+  const availability = async () =>
+    Object.fromEntries(
+      (await client.profiles('opencode')).map((p) => [p.profileId, p.availability]),
+    );
+  assert.deepEqual(await availability(), { 'managed-acp': 'ready', 'pinned-acp': 'ready' });
+  const sources = await client.referenceSources();
+  assert.ok(!sources.some((source) => source.profileId === 'other-account'));
+  assert.ok(sources.some((source) => source.profileId === 'pinned-acp'));
+  const history = await client.historySessions('pinned-acp');
+  assert.equal(history.items[0].nativeSessionId, 'history-page-1-session');
+  const draft = await client.createHistoryDraft('pinned-acp', 'opencode-sidechat');
+  assert.equal(draft.permission, 'ask');
+  entry = undefined;
+  assert.equal((await client.harnessInstallation('opencode')).opencode, false);
+  assert.deepEqual(await availability(), { 'managed-acp': 'unavailable', 'pinned-acp': 'ready' });
+  entry = installed;
+  assert.equal((await client.harnessInstallation('opencode')).openCodeAcpVersion, '2.4.6');
+  assert.deepEqual(await availability(), { 'managed-acp': 'ready', 'pinned-acp': 'ready' });
+});
