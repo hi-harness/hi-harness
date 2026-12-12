@@ -1,0 +1,18 @@
+apps/runtime-service/src/bootstrap/artifacts.ts
+  h_294d6cfcde7f02 120-132
+apps/runtime-service/src/bootstrap/runtime.ts
+  h_294d6cfcde7f02 910-911,913
+apps/runtime-service/tests/artifact-preview.unit.test.mjs
+  h_294d6cfcde7f02 4,48-66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "4b808b9b25f223e813f901a16feafa35d59fdf19",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
