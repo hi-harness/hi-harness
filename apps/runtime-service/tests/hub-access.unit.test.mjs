@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readConfig, startRuntimeService } from '../dist/index.js';
-import { startHubRelayServer } from '../../../packages/hub-relay/dist/index.js';
+import { startHubRelayServer } from '../../../hub/service/server.mjs';
 import { createDebugExecution, debugContext } from '../../../packages/conversations/dist/debug.js';
 import {
   createSecureTransport,

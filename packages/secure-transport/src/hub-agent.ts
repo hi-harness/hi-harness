@@ -1,16 +1,12 @@
+import { WebSocket as Socket } from 'ws';
 import type { SecureHost } from './server.js';
 import { relayOrigin, type RelayPolicy } from './pairing.js';
 export type HubState = 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
-interface Socket extends WebSocket {
-  ping?(): void;
-  terminate?(): void;
-  on?(event: 'pong', callback: () => void): void;
-}
 interface HubOptions extends RelayPolicy {
   relayUrl: string;
   secureHost: SecureHost;
   relayAuthToken?: string;
-  WebSocketImpl?: new (url: string) => Socket;
+  WebSocketImpl?: typeof Socket;
   reconnectDelayMs?: number;
   maxReconnectDelayMs?: number;
   heartbeatMs?: number;
@@ -34,7 +30,7 @@ export function connectHostToHub({
   relayUrl,
   secureHost,
   relayAuthToken,
-  WebSocketImpl = globalThis.WebSocket,
+  WebSocketImpl = Socket,
   reconnectDelayMs = 1500,
   maxReconnectDelayMs = 10_000,
   heartbeatMs = 15_000,
@@ -46,7 +42,6 @@ export function connectHostToHub({
 }: HubOptions) {
   const wsBase = relayOrigin(relayUrl, policy).replace(/^http/, 'ws');
   const qs = new URLSearchParams({ role: 'host', hostId: secureHost.hostId });
-  if (relayAuthToken) qs.set('token', relayAuthToken);
   const targetUrl = `${wsBase}/v1/relay/host?${qs.toString()}`;
 
   let socket: Socket | null = null;
@@ -119,7 +114,10 @@ export function connectHostToHub({
 
     let ws: Socket;
     try {
-      ws = new WebSocketImpl(targetUrl);
+      ws = new WebSocketImpl(targetUrl, {
+        headers: relayAuthToken ? { authorization: 'Bearer ' + relayAuthToken } : {},
+        maxPayload: 40 * 1024 * 1024,
+      });
     } catch {
       onError?.(new Error('Hub WebSocket creation failed'));
       scheduleReconnect();
@@ -197,7 +195,7 @@ export function connectHostToHub({
       }
     };
 
-    const onMessage = async (raw: MessageEvent) => {
+    const onMessage = async (raw: Socket.MessageEvent) => {
       if (stopped || closedThisSocket) return;
       alive = true;
       let packet;

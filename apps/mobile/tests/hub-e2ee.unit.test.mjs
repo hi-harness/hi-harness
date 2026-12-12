@@ -5,7 +5,7 @@ import { ensureHubCryptoProvider, detectQrFromImageUri } from '../dist/transport
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { createRequire, registerHooks } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
-import { startHubRelayServer } from '../../../packages/hub-relay/dist/index.js';
+import { startHubRelayServer } from '../../../hub/service/server.mjs';
 import {
   createSecureHost,
   connectHostToHub,

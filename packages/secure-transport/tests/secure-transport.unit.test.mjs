@@ -18,6 +18,12 @@ import {
   isPairingLink,
 } from '../dist/index.js';
 
+function issued() {
+  return {
+    pairingCode: crypto.randomBytes(24).toString('base64url'),
+    expiresAt: new Date(Date.now() + 60000).toISOString(),
+  };
+}
 async function setup(now = Date.now, authority) {
   const frames = [];
   const host = await createSecureHost({
@@ -45,7 +51,11 @@ async function setup(now = Date.now, authority) {
       return { send: stream.onFrame, close: stream.close };
     },
   };
-  const invite = host.createPairInvite({ relayUrl: 'wss://relay.example', hostName: 'Laptop' });
+  const invite = host.createPairInvite(
+    { relayUrl: 'wss://relay.example', hostName: 'Laptop' },
+    '',
+    authority ? issued() : undefined,
+  );
   return {
     host,
     invite,
@@ -434,7 +444,8 @@ test('managed host rejects failed enrollment and gates existing sessions, profil
   await assert.rejects(pairDevice(options));
   assert.deepEqual(host.listDevices(), []);
   allowed = true;
-  await pairDevice({ ...options, ...host.createPairInvite({}) });
+  assert.throws(() => host.createPairInvite({}), /identity_pairing_required/);
+  await pairDevice({ ...options, ...host.createPairInvite({}, '', issued()) });
   const client = await createSecureTransport(options);
   t.after(() => client.close());
   await client.chat.request('/v1/me');

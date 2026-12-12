@@ -11,6 +11,12 @@ const MAX_BODY_BYTES = 40 * 1024 * 1024;
 const RATE_WINDOW_MS = 60_000;
 const rootDir = dirname(fileURLToPath(import.meta.url));
 
+function send(ws, text) {
+  if (ws.readyState !== ws.OPEN) return;
+  if (ws.bufferedAmount > MAX_BODY_BYTES) return ws.terminate();
+  ws.send(text);
+}
+
 function tokenMatch(provided, expected) {
   if (typeof provided !== 'string' || !provided) return false;
   const a = createHash('sha256').update(provided).digest();
@@ -18,13 +24,12 @@ function tokenMatch(provided, expected) {
   return timingSafeEqual(a, b);
 }
 
-function extractToken(req, reqUrl) {
+function extractToken(req) {
   const header = req.headers.authorization;
   if (typeof header === 'string' && header.startsWith('Bearer ')) {
     return header.slice('Bearer '.length).trim();
   }
-  // Compatibility with v1 agents that cannot set WebSocket headers.
-  return reqUrl.pathname === '/v1/relay/host' ? (reqUrl.searchParams.get('token') ?? '') : '';
+  return '';
 }
 
 /**
@@ -50,9 +55,11 @@ export async function startHubRelayServer({
   dataDir,
   statsFile,
 } = {}) {
-  const effectiveHostToken = hostToken || randomBytes(24).toString('base64url');
-  const effectiveAdminToken = adminToken || randomBytes(24).toString('base64url');
+  const effectiveHostToken = hostToken ?? randomBytes(24).toString('base64url');
+  const effectiveAdminToken = adminToken ?? randomBytes(24).toString('base64url');
   if (
+    !effectiveHostToken ||
+    !effectiveAdminToken ||
     typeof effectiveHostToken !== 'string' ||
     typeof effectiveAdminToken !== 'string' ||
     effectiveHostToken.trim() !== effectiveHostToken ||
@@ -105,8 +112,8 @@ export async function startHubRelayServer({
     return true;
   }
 
-  function checkRole(req, reqUrl, role) {
-    const provided = extractToken(req, reqUrl);
+  function checkRole(req, role) {
+    const provided = extractToken(req);
     if (role === 'host') return tokenMatch(provided, effectiveHostToken);
     if (role === 'admin') return tokenMatch(provided, effectiveAdminToken);
     return false;
@@ -242,7 +249,7 @@ export async function startHubRelayServer({
     // Admin routes strictly require adminToken
     const report = /^\/api\/analytics\/(hourly|recent|summary)$/.exec(reqUrl.pathname);
     if (req.method === 'GET' && (reqUrl.pathname === '/api/stats' || report)) {
-      if (!checkRole(req, reqUrl, 'admin')) {
+      if (!checkRole(req, 'admin')) {
         totals.authRejectedCount++;
         res.writeHead(401, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: 'admin_unauthorized' }));
@@ -263,7 +270,7 @@ export async function startHubRelayServer({
 
     const kickMatch = /^\/api\/hosts\/([a-f0-9]{16,64})\/disconnect$/i.exec(reqUrl.pathname);
     if (req.method === 'POST' && kickMatch) {
-      if (!checkRole(req, reqUrl, 'admin')) {
+      if (!checkRole(req, 'admin')) {
         totals.authRejectedCount++;
         res.writeHead(401, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: 'admin_unauthorized' }));
@@ -350,7 +357,8 @@ export async function startHubRelayServer({
             reject(Object.assign(new Error('relay_timeout'), { status: 504 }));
           }, 20_000);
           pendingRpcs.set(reqId, { resolve, reject, timer, host: hostEntry.ws });
-          hostEntry.ws.send(
+          send(
+            hostEntry.ws,
             JSON.stringify({
               kind: 'rpc_req',
               reqId,
@@ -393,7 +401,7 @@ export async function startHubRelayServer({
     if (!reqUrl) return socket.destroy();
     if (!allowRate(clientIpFrom(req))) return socket.end('HTTP/1.1 429 Too Many Requests\r\n\r\n');
     if (reqUrl.pathname === '/v1/relay/host') {
-      if (!checkRole(req, reqUrl, 'host')) {
+      if (!checkRole(req, 'host')) {
         totals.authRejectedCount++;
         socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
         socket.destroy();
@@ -479,7 +487,7 @@ export async function startHubRelayServer({
               entry.bytesRelayed += outBytes;
               analytics.record(null, hostId, client.deviceId, outBytes);
               onWireFrame?.('h2c_stream', outText);
-              client.ws.send(outText);
+              send(client.ws, outText);
             }
             return;
           }
@@ -530,10 +538,14 @@ export async function startHubRelayServer({
       wss.handleUpgrade(req, socket, head, (ws) => {
         const streamId = randomUUID();
         ws.on('error', () => ws.terminate());
-        clientStreams.set(streamId, { ws, hostId, deviceId, host: hostEntry.ws });
+        const stream = { ws, hostId, deviceId, host: hostEntry.ws, alive: true };
+        clientStreams.set(streamId, stream);
+        ws.on('pong', () => {
+          stream.alive = true;
+        });
         touchDevice(deviceId, hostId, { streamDelta: 1 });
         analytics.record('stream_open', hostId, deviceId, 0, uaHint(req.headers['user-agent']));
-        hostEntry.ws.send(JSON.stringify({ kind: 'stream_open', streamId, clientIp: ip }));
+        send(hostEntry.ws, JSON.stringify({ kind: 'stream_open', streamId, clientIp: ip }));
 
         ws.on('message', (raw) => {
           const text = String(raw);
@@ -548,7 +560,8 @@ export async function startHubRelayServer({
           try {
             const packet = JSON.parse(text);
             if (hostEntry.ws.readyState === hostEntry.ws.OPEN) {
-              hostEntry.ws.send(
+              send(
+                hostEntry.ws,
                 JSON.stringify({ kind: 'stream_frame', streamId, envelope: packet.envelope }),
               );
             }
@@ -558,7 +571,7 @@ export async function startHubRelayServer({
           if (clientStreams.delete(streamId)) {
             touchDevice(deviceId, hostId, { streamDelta: -1 });
             if (hostEntry.ws.readyState === hostEntry.ws.OPEN) {
-              hostEntry.ws.send(JSON.stringify({ kind: 'stream_close', streamId }));
+              send(hostEntry.ws, JSON.stringify({ kind: 'stream_close', streamId }));
             }
           }
         });
@@ -572,6 +585,13 @@ export async function startHubRelayServer({
   const heartbeatTimer =
     heartbeatMs > 0
       ? setInterval(() => {
+          for (const stream of clientStreams.values()) {
+            if (!stream.alive) stream.ws.terminate();
+            else if (stream.ws.readyState === stream.ws.OPEN) {
+              stream.alive = false;
+              stream.ws.ping();
+            }
+          }
           for (const [hostId, entry] of [...hostEntries.entries()]) {
             if (!entry.alive) {
               hostEntries.delete(hostId);

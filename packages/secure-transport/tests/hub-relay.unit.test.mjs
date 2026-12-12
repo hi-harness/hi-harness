@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { startHubRelayServer } from '../dist/index.js';
+import { startHubRelayServer } from '../../../hub/service/server.mjs';
 import {
   generateIdentity,
   createSecureTransport,
@@ -10,7 +10,7 @@ import {
   connectHostToHub,
   createHubRelayChannel,
   pairDevice,
-} from '../../secure-transport/dist/index.js';
+} from '../dist/index.js';
 
 test(
   'role isolation, opaque RPC, binary transfer, live sync and revocation',
@@ -59,21 +59,23 @@ test(
     assert.equal((await api('/healthz', '')).status, 200);
     assert.equal((await api('/api/stats', relay.hostToken)).status, 401);
     assert.equal((await api(kick, relay.hostToken, 'POST')).status, 401);
-    const rejected = await new Promise((resolve, reject) => {
-      const socket = new WebSocket(
-        relay.url.replace('http', 'ws') +
-          '/v1/relay/host?hostId=' +
-          host.hostId +
-          '&token=' +
-          relay.adminToken,
-      );
-      socket.on('unexpected-response', (_, response) => {
-        response.resume();
-        resolve(response.statusCode);
+    const rejected = (token) =>
+      new Promise((resolve, reject) => {
+        const socket = new WebSocket(
+          relay.url.replace('http', 'ws') +
+            '/v1/relay/host?hostId=' +
+            host.hostId +
+            '&token=' +
+            token,
+        );
+        socket.on('unexpected-response', (_, response) => {
+          response.resume();
+          resolve(response.statusCode);
+        });
+        socket.on('error', reject);
       });
-      socket.on('error', reject);
-    });
-    assert.equal(rejected, 401);
+    assert.equal(await rejected(relay.adminToken), 401);
+    assert.equal(await rejected(relay.hostToken), 401);
     const connected = Promise.withResolvers(),
       reconnected = Promise.withResolvers();
     let connections = 0;

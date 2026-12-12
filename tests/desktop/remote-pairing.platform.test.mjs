@@ -10,7 +10,7 @@ import { resolve, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
-import { startHubRelayServer } from '../../packages/hub-relay/dist/index.js';
+import { startHubRelayServer } from '../../hub/service/server.mjs';
 import { connectorPackage } from '../support/remote-connector.mjs';
 const browser =
   process.env.CHROME_BIN ??

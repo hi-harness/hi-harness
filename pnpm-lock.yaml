@@ -940,19 +940,6 @@ importers:
         specifier: 22.20.5
         version: 22.20.5
 
-  packages/hub-relay:
-    dependencies:
-      ws:
-        specifier: 8.22.0
-        version: 8.22.0
-    devDependencies:
-      '@types/node':
-        specifier: 22.20.5
-        version: 22.20.5
-      '@types/ws':
-        specifier: 8.18.2
-        version: 8.18.2
-
   packages/identity:
     dependencies:
       '@hi-harness/contracts':
@@ -1256,10 +1243,16 @@ importers:
       '@hi-harness/contracts':
         specifier: workspace:*
         version: link:../contracts
+      ws:
+        specifier: 8.22.0
+        version: 8.22.0
     devDependencies:
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
 
   packages/skills:
     dependencies:

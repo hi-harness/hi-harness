@@ -197,9 +197,6 @@
       "path": "./plugins/storage/sqlite"
     },
     {
-      "path": "./packages/hub-relay"
-    },
-    {
       "path": "./packages/secure-transport"
     }
   ]

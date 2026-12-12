@@ -14,7 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { connectorPackage } from '../support/remote-connector.mjs';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
-import { startHubRelayServer } from '../../packages/hub-relay/dist/index.js';
+import { startHubRelayServer } from '../../hub/service/server.mjs';
 import { createChatClient, createDeviceClient } from '../../packages/client-sdk/dist/index.js';
 import {
   pairHubWithUri,

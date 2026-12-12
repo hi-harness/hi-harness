@@ -13,7 +13,7 @@ import { pairWithTicket, parsePairingUri } from '../../packages/client-sdk/dist/
 import { createDebugExecution, debugContext } from '../../packages/conversations/dist/debug.js';
 
 import { connectorPackage } from '../support/remote-connector.mjs';
-import { startHubRelayServer } from '../../packages/hub-relay/dist/index.js';
+import { startHubRelayServer } from '../../hub/service/server.mjs';
 import { parseHubPairingUri } from '../../packages/secure-transport/dist/index.js';
 const exec = promisify(execFile);
 

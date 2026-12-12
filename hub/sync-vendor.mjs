@@ -15,6 +15,7 @@ for (const connector of ['plugin', 'direct-plugin']) {
     },
     outfile: fileURLToPath(new URL('./' + connector + '/vendor/transport.js', import.meta.url)),
     bundle: true,
+    external: ['ws'],
     platform: 'node',
     target: 'node22',
     format: 'esm',

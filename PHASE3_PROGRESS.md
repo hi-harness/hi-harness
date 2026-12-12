@@ -18,7 +18,7 @@ Started 2026-12-13 on `codex/phase3`. The branch starts at PR #323
 - [x] Pin source and attach isolated worktree.
 - [x] Bind encrypted clients to Identity and exercise revocation and restart.
 - [ ] Share the restricted Gateway, Runtime-owned Direct and outbound Hub in headless mode.
-- [ ] Consolidate the relay and verify the standalone entry point.
+- [x] Consolidate the relay and verify the standalone entry point.
 - [ ] Use Runtime + account profiles with multiple routes. Check native and browser crypto feasibility.
 - [ ] Record verification and remaining risks, then pause for joint architecture review.
 
@@ -38,3 +38,8 @@ Open an independent draft PR. Do not merge.
   8 Direct tests. The first Direct invocation lacked the distribution catalog. Re-running with
   `node --import ./scripts/dev/distribution.mjs --test` passed all 8. Hub Runtime tests
   use debug execution. No real Harness or Internet result is implied.
+- The independent `hub/service` process is now the sole relay, including admin and analytics.
+  All transport tests use its actual server. The Runtime and legacy connector share the header-based
+  host handshake. URL credentials are rejected. Node-side `ws` was already pinned in the workspace.
+- Passed 40 transport, relay, Runtime and connector tests, plus standalone CLI process startup,
+  health, admin versus host role isolation and SIGTERM shutdown on loopback. Workspace boundaries passed.

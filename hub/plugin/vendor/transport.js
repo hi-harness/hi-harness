@@ -1,3 +1,6 @@
+// hub-agent.js
+import { WebSocket as Socket } from "ws";
+
 // crypto.js
 var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 function toBase64Url(bytes) {
@@ -96,11 +99,9 @@ function formatHubPairingUri(input, policy = {}) {
 }
 
 // hub-agent.js
-function connectHostToHub({ relayUrl, secureHost, relayAuthToken, WebSocketImpl = globalThis.WebSocket, reconnectDelayMs = 1500, maxReconnectDelayMs = 1e4, heartbeatMs = 15e3, connectTimeoutMs = 1e4, wakeCheckMs = 5e3, onState, onError, ...policy }) {
+function connectHostToHub({ relayUrl, secureHost, relayAuthToken, WebSocketImpl = Socket, reconnectDelayMs = 1500, maxReconnectDelayMs = 1e4, heartbeatMs = 15e3, connectTimeoutMs = 1e4, wakeCheckMs = 5e3, onState, onError, ...policy }) {
   const wsBase = relayOrigin(relayUrl, policy).replace(/^http/, "ws");
   const qs = new URLSearchParams({ role: "host", hostId: secureHost.hostId });
-  if (relayAuthToken)
-    qs.set("token", relayAuthToken);
   const targetUrl = `${wsBase}/v1/relay/host?${qs.toString()}`;
   let socket = null;
   let stopped = false;
@@ -172,7 +173,10 @@ function connectHostToHub({ relayUrl, secureHost, relayAuthToken, WebSocketImpl 
     onState?.(retryAttempt > 0 ? "reconnecting" : "connecting");
     let ws;
     try {
-      ws = new WebSocketImpl(targetUrl);
+      ws = new WebSocketImpl(targetUrl, {
+        headers: relayAuthToken ? { authorization: "Bearer " + relayAuthToken } : {},
+        maxPayload: 40 * 1024 * 1024
+      });
     } catch {
       onError?.(new Error("Hub WebSocket creation failed"));
       scheduleReconnect();

@@ -85,13 +85,10 @@ export async function startHubConnector({
     relayUrl,
     allowInsecureLoopbackHttp: true,
     secureHost,
-    // ws supports headers, keeping the host credential out of access-log URLs.
+    relayAuthToken: effectiveHostToken,
     WebSocketImpl: class extends WebSocket {
-      constructor(url) {
-        super(url, {
-          headers: effectiveHostToken ? { authorization: 'Bearer ' + effectiveHostToken } : {},
-          maxPayload: 40 * 1024 * 1024,
-        });
+      constructor(url, options) {
+        super(url, options);
         this.on('unexpected-response', (_req, res) => {
           const code = res?.statusCode;
           lastError =
