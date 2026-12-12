@@ -1,0 +1,19 @@
+apps/desktop/src/renderer/pages/settings/multi-device-access.tsx
+  s_d040bfccbcf61d::t_3887dbe7756da8 379-380
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "5b3946da472372f9361b0119ee1b942e67e31207",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
