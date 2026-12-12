@@ -1,34 +1,29 @@
 # hi harness Web
 
-Use Node 22.19+ and pnpm 10 in this directory. The client bundles its own UI and design tokens.
+From the repository root, run the following with the workspace Node.js and pnpm versions.
 
 ```sh
-pnpm install
-pnpm typecheck
-pnpm test
-pnpm dev
+pnpm install --frozen-lockfile
+pnpm build:web
+pnpm --filter @hi-harness/web dev
 ```
 
-For deployment run `pnpm build` and upload **the contents of apps/web/dist/**, preserving the assets directory. Serve index.html at the root or a directory URL ending in a slash. No SSR, app server, rewrite rule or runtime environment file is required.
+Deploy the contents of `apps/web/dist/site/` to a trusted HTTPS origin. Serve the directory with a trailing slash and keep its assets together. The browser must support WebCrypto Ed25519 and X25519, IndexedDB and non-exportable signing keys. Serve the Web application from an origin you trust to deliver the client code. Never put Hub credentials in the bundle. Image previews need `blob:` in `img-src`.
 
-Use a dedicated trusted HTTPS origin and a browser with Ed25519, X25519, WebCrypto and IndexedDB support. The Relay must accept browser POST /v1/relay/rpc and WebSocket /v1/relay/stream connections. Use HTTPS/WSS for the Relay in production. Local development can use localhost or 127.0.0.1.
+## Pair and reconnect
 
-Paste a fresh `hhpair://v1?d=…` link from your Runtime, or open the deployed URL with `#/pair?d=…` appended. The fragment is removed before pairing. Only open links from a trusted host. Offline Demo Mode uses in-memory examples.
+Sign in to the managing desktop and open Settings → Multi-device. Generate an encrypted Direct or Hub invitation per browser. Paste the fresh `hhpair://v1?d=…` link or open the Web URL with `#/pair?d=…` appended. The client removes the fragment before connecting. Demo Mode uses only in-memory examples.
 
-Each saved host has its own non-exportable signing key in IndexedDB. Disconnect keeps saved hosts. Unpair removes the selected local profile and key. Sign out removes all local profiles and keys for this origin. To revoke a device on the host, use Runtime device management.
+Direct requires a certificate chain trusted by the browser. Add the exact Web origin to `gateway.allowedOrigins` on the Runtime. Native SPKI pinning does not change browser trust. The shared secure transport authenticates the same Runtime signing key on both paths. Use HTTPS/WSS for the Relay. HTTP is available for local loopback development.
 
-Run `pnpm test` for the local HTTP/WebSocket peer tests and runtime request tests. They require no existing host, credentials or external network.
+Only the Runtime identifies the account and grant. IndexedDB keys profiles by Runtime and account. Disconnect keeps the profile. Remove deletes one profile. Sign out clears local profiles and keys. Revoke the device on the managing desktop to invalidate both paths. Pre-integration Web trial records do not carry verified account bindings and require a new invitation.
 
-For Self-Hosted Direct, use the plugin’s `hhpair://` link or Web QR. The browser still requires a trusted certificate chain even when the invitation includes an App public-key pin. For a generated certificate, verify the local CA fingerprint in the plugin before trusting it. The browser connects to HTTPS /v1/e2ee/rpc and WSS /v1/e2ee/stream. Invitations with both transports are rejected. Online indicators use /healthz for direct hosts and /v1/relay/host-status for relay hosts.
+After a root `pnpm build`, run `pnpm --filter @hi-harness/web test`. The integration tests use the workspace Relay and an isolated Runtime.
 
-Edit This Device Name before pairing or use Save & Sync in Settings. The local nickname is saved under hh_web_device_name. Device names and detected models are sent over the encrypted channel. A Desktop alias takes precedence on that host. Chat images, file downloads and uploads use the same channel. Allow blob: in img-src when supplying additional content security headers.
+## 配对与重连
 
-## Pairing with this build / 此版本配对
+从仓库根目录执行上面的命令。部署时仅发布 `apps/web/dist/site/` 里的静态文件，使用可信的 HTTPS 站点。Web 代码所在站点可以决定浏览器执行的内容，务必保护好发布权限。不要把 Hub 令牌打进前端。
 
-This source tree uses **0.3.0-dev.0** connectors with `hhpair://v1?d=…`. The published 0.2.0 packages cannot encode these invitations. Use matching development builds of Desktop, Runtime, the installed connectors and Mobile or Web. The relay service needs no protocol change.
+在管理桌面端登录后打开「设置 → 多端连接」，为每台浏览器生成独立的 Hub 或加密直连邀请。粘贴 `hhpair://v1?d=…`，也可在站点地址后附上 `#/pair?d=…`。浏览器会在连接前清除片段。直连证书链必须受浏览器信任，Runtime 的 `gateway.allowedOrigins` 应包含 Web 站点的完整来源。两种路径都会核验同一 Runtime 的签名公钥。
 
-Web accepts Hub (`relayUrl`) or Direct E2EE (`directUrl`) only. Choose **Settings → Multi-device → Sign in or create account** on the managing desktop, then issue a new code for each browser. Keep the invitation in the HTTPS fragment.
-
-本源码使用 **0.3.0-dev.0** 开发版连接器，统一签发 `hhpair://v1?d=…`。已发布的 0.2.0 无法编码这种邀请。请使用同一开发版本的桌面端、Runtime、已安装的连接器和移动端或 Web。中继服务无需改动。
-
-Web 仅接受 Hub（`relayUrl`）或自部署加密直连（`directUrl`）邀请。请先在管理主机的桌面端打开「设置 → 多端连接 → 注册或登录账号」，再为每台浏览器生成新码。部署时保留 HTTPS 链接的 `#/pair?d=…` 片段。浏览器必须信任直连证书链。
+客户端按 Runtime 和账号隔离保存不可导出的签名密钥。断开连接会保留档案，移除只删除选中的本地档案，退出登录清除本地档案和密钥。在管理端撤销授权会同时切断两条路径。早期 Web 试验版档案缺少已核实的账号信息，需使用新的邀请。

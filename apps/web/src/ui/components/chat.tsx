@@ -18,7 +18,7 @@ export interface MessageBubbleProps {
   text: string;
   attachments?: ReactNode;
   quote?: string;
-  timestamp?: string;
+  timestamp?: string | undefined;
   actions?: readonly IconButtonProps[];
   author?: string;
 }

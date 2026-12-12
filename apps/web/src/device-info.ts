@@ -1,5 +1,6 @@
-import { cleanLabel } from './crypto.ts';
-import type { Hub } from './hub-e2ee.ts';
+import { cleanLabel } from '@hi-harness/secure-transport/client';
+import { createDeviceClient } from '@hi-harness/client-sdk';
+import type { Connection } from './browser.js';
 
 type Agent = {
   userAgent?: string;
@@ -75,9 +76,9 @@ export function rememberName(name: string) {
     /* Pairing also works without storage. */
   }
 }
-export async function syncProfile(hub: Hub, name: string) {
+export async function syncProfile(connection: Connection, name: string) {
   const profile = deviceProfile(name);
-  await hub.request('/v1/client/device-profile', profile);
+  await createDeviceClient(connection).updateProfile(profile);
   rememberName(profile.deviceName);
   return profile.deviceName;
 }

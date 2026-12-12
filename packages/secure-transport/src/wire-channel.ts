@@ -12,6 +12,7 @@ export interface WireStream {
 }
 export interface WireChannel {
   readonly kind: string;
+  readonly multiple?: boolean;
   exchange(envelope: Frame, signal?: AbortSignal): Promise<Frame>;
   openStream(handlers: StreamHandlers): WireStream;
 }
@@ -111,23 +112,38 @@ export function createHubRelayChannel({
  * Select a path during handshake or stream setup. Only a caller that knows the
  * operation can decide whether to repeat it after losing a response.
  */
-export function createAutoChannel(channels: readonly WireChannel[]): WireChannel {
+export function createAutoChannel(
+  channels: readonly WireChannel[],
+): WireChannel & { readonly activeIndex: number } {
   if (channels.length === 0) {
     throw new Error('createAutoChannel requires at least one channel');
   }
   let activeIndex = 0;
 
   return {
+    get activeIndex() {
+      return activeIndex;
+    },
+    get multiple() {
+      return channels.length > 1;
+    },
     get kind() {
       return channels[activeIndex]!.kind;
     },
     async exchange(envelope, signal) {
       let lastError;
+      const start = activeIndex;
       for (let offset = 0; offset < channels.length; offset++) {
-        const idx = (activeIndex + offset) % channels.length;
+        const idx = (start + offset) % channels.length;
+        if (signal?.aborted) throw new Error('Request aborted');
+        // Bound each attempt so an unreachable LAN address cannot stall the Hub fallback.
+        const attempt = new AbortController();
+        const abort = () => attempt.abort();
+        signal?.addEventListener('abort', abort);
+        const timeout = setTimeout(abort, envelope.type === 'client_hello' ? 8000 : 60000);
         try {
-          const result = await channels[idx]!.exchange(envelope, signal);
-          activeIndex = idx;
+          const result = await channels[idx]!.exchange(envelope, attempt.signal);
+          if (envelope.type === 'client_hello') activeIndex = idx;
           return result;
         } catch (err) {
           lastError = err;
@@ -138,6 +154,9 @@ export function createAutoChannel(channels: readonly WireChannel[]): WireChannel
           if (signal?.aborted || (status && status >= 400 && status < 500 && status !== 408)) {
             throw err;
           }
+        } finally {
+          clearTimeout(timeout);
+          signal?.removeEventListener('abort', abort);
         }
       }
       throw lastError;
@@ -194,4 +213,33 @@ export function createAutoChannel(channels: readonly WireChannel[]): WireChannel
       };
     },
   };
+}
+
+export async function probeHost(
+  { hostId, directUrl, relayUrl }: { hostId: string; directUrl?: string; relayUrl?: string },
+  signal?: AbortSignal,
+): Promise<'online' | 'offline' | 'disconnected'> {
+  try {
+    const base = relayOrigin(directUrl ?? relayUrl ?? '', {
+      allowInsecureLoopbackHttp: !directUrl,
+    }).replace(/^ws/, 'http');
+    const path = directUrl
+      ? '/v1/e2ee/rpc'
+      : '/v1/relay/host-status?hostId=' + encodeURIComponent(hostId);
+    const response = await fetch(base + path, {
+      // The restricted Direct Gateway does not expose its host health endpoint.
+      method: directUrl ? 'OPTIONS' : 'GET',
+      cache: 'no-store',
+      credentials: 'omit',
+      redirect: 'error',
+      ...(signal ? { signal } : {}),
+    });
+    if (!response.ok) return 'disconnected';
+    if (directUrl) return 'online';
+    const result = await response.json();
+    if (!result.ok || (result.hostId && result.hostId !== hostId)) return 'disconnected';
+    return result.online === true ? 'online' : 'offline';
+  } catch {
+    return 'disconnected';
+  }
 }

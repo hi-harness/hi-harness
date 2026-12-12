@@ -14,9 +14,9 @@ import {
   setCryptoProvider,
 } from '@hi-harness/secure-transport/client';
 import {
-  createHubAuthenticatedTransport,
-  pairHubWithUri,
-} from '../dist/transport/hub-e2ee-core.js';
+  createMobileEncryptedTransport,
+  pairEncryptedMobileDevice,
+} from '../dist/transport/encrypted-core.js';
 
 function localTls(t) {
   const forge = createRequire(new URL('../../runtime-service/package.json', import.meta.url))(
@@ -105,20 +105,22 @@ test(
     });
     await ready.promise;
     const invite = host.createPairInvite({ relayUrl: relay.url.replace('https:', 'wss:') });
-    const paired = await pairHubWithUri(formatHubPairingUri(invite), {
+    const paired = await pairEncryptedMobileDevice(formatHubPairingUri(invite), {
       deviceName: 'Private phone',
     });
-    assert.equal(host.listDevices()[0].deviceId, paired.deviceIdentity.id);
+    assert.equal(host.registered(paired.deviceIdentity.id).deviceId, paired.deviceIdentity.id);
     const webInvite = host.createPairInvite({ relayUrl: relay.url });
     const webUri = formatHubPairingUri(webInvite).replace(
       'hhpair://v1?',
       'https://app.example/#/pair?',
     );
-    const webPair = await pairHubWithUri(webUri, { deviceIdentity: paired.deviceIdentity });
+    const webPair = await pairEncryptedMobileDevice(webUri, {
+      deviceIdentity: paired.deviceIdentity,
+    });
     assert.equal(webPair.deviceId, paired.deviceId);
     const content = randomBytes(4096).toString('base64');
     const files = new Map([['file://source', content]]);
-    transport = await createHubAuthenticatedTransport(
+    transport = await createMobileEncryptedTransport(
       { ...paired, agentId: 'second' },
       {
         async readBase64(uri) {
@@ -196,7 +198,7 @@ test('Direct QR pairing and reconnect use the same endpoint, host identity and p
   const pin = 'A'.repeat(43);
   const invite = host.createPairInvite({ directUrl, tlsFingerprintSha256: pin });
   const uri = formatHubPairingUri(invite);
-  await assert.rejects(pairHubWithUri(uri), /pinning unavailable/);
+  await assert.rejects(pairEncryptedMobileDevice(uri), /pinning unavailable/);
   const endpoints = [];
   const directChannel = (...args) => {
     endpoints.push(args);
@@ -206,19 +208,19 @@ test('Direct QR pairing and reconnect use the same endpoint, host identity and p
       openStream: assert.fail,
     };
   };
-  const paired = await pairHubWithUri(uri, { directChannel });
+  const paired = await pairEncryptedMobileDevice(uri, { directChannel });
   assert.equal(paired.directUrl, directUrl);
   assert.equal(paired.relayUrl, undefined);
   assert.equal(paired.tlsFingerprintSha256, pin);
   assert.equal(paired.pairCode, undefined);
   await assert.rejects(
-    createHubAuthenticatedTransport(
+    createMobileEncryptedTransport(
       { ...paired, relayUrl: 'https://relay.example', directChannel },
       {},
     ),
     /invalid_direct_origin/,
   );
-  const transport = await createHubAuthenticatedTransport({ ...paired, directChannel }, {});
+  const transport = await createMobileEncryptedTransport({ ...paired, directChannel }, {});
   t.after(() => transport.close());
   assert.equal(transport.transportKind, 'direct-e2ee');
   assert.deepEqual(await transport.request('/v1/me'), { path: '/v1/me' });

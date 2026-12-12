@@ -62,7 +62,7 @@ export interface GoalTaskRowProps {
   pending?: boolean;
   owner?: string;
   due?: string;
-  onPress?: () => void;
+  onPress?: (() => void) | undefined;
 }
 export function GoalTaskRow({ title, status, pending, owner, due, onPress }: GoalTaskRowProps) {
   const t = useCopy();
@@ -93,7 +93,7 @@ export interface NotificationRowProps {
   time: string;
   icon: IconName;
   unread?: boolean;
-  action?: string;
+  action?: string | undefined;
   onPress: () => void;
 }
 export function NotificationRow({

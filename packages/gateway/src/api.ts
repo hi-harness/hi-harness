@@ -97,9 +97,18 @@ export interface GatewayDependencies {
         { deviceName: string; online: boolean; alias?: string; deviceModel?: string }
       >
     >;
-    rename(owner: RequestContext, id: string, alias: string): Promise<unknown>;
+    rename(
+      owner: RequestContext,
+      id: string,
+      alias: string,
+    ): Promise<
+      false | Pick<DeviceGrantView, 'deviceId' | 'deviceName' | 'alias' | 'deviceModel' | 'online'>
+    >;
   };
-  updateDeviceProfile?(token: string, body: unknown): Promise<unknown>;
+  updateDeviceProfile?(
+    token: string,
+    profile: { deviceName: string; deviceModel?: string },
+  ): Promise<{ ok: true }>;
   runPluginCommandFromChat?(
     context: RequestContext,
     input: { conversationId: string; clientMessageId: string; text: string },

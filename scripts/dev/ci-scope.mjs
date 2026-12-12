@@ -83,6 +83,9 @@ export function checksFor(paths) {
     if (
       matches(
         'apps/mobile/**',
+        'apps/hub/**',
+        'packages/secure-transport/**',
+        'tests/support/{transport-fixture,direct-channel}.mjs',
         'apps/desktop/branding/hi-harness-logo-source.png',
         'packages/{contracts,client-sdk,design-tokens}/**',
       )

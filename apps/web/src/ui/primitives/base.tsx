@@ -97,7 +97,7 @@ export function IconButton({
 }
 export interface AppBarProps {
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   left?: ReactNode;
   actions?: ReactNode;
   align?: 'center' | 'leading';
@@ -137,7 +137,7 @@ export interface ButtonProps {
   disabled?: boolean;
   fullWidth?: boolean;
   icon?: IconName;
-  onPress?: () => void;
+  onPress?: (() => void) | undefined;
 }
 export function Button({
   label,
@@ -294,13 +294,13 @@ export function Badge({ label, tone }: StatusProps) {
 }
 export interface ListRowProps {
   title: string;
-  subtitle?: string;
+  subtitle?: string | undefined;
   leading?: ReactNode;
   trailing?: ReactNode;
   value?: string;
   chevron?: boolean;
   danger?: boolean;
-  onPress?: () => void;
+  onPress?: (() => void) | undefined;
   style?: ViewStyle;
 }
 export function ListRow({
@@ -367,7 +367,7 @@ export function SectionHeader({ title, action }: { title: string; action?: React
   );
 }
 export interface BannerProps extends StatusProps {
-  action?: ButtonProps;
+  action?: ButtonProps | undefined;
   trailing?: ReactNode;
   icon?: IconName;
 }
@@ -387,7 +387,7 @@ export function Banner({ label, tone, icon, action, trailing }: BannerProps) {
 export interface StateProps {
   title?: string;
   description?: string;
-  action?: ButtonProps;
+  action?: ButtonProps | undefined;
   icon?: IconName;
 }
 function State({

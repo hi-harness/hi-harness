@@ -10,9 +10,10 @@ import { startHubLoopbackGateway, type GatewayDependencies } from '@hi-harness/g
 import type { AccountAuthentication, AuthenticatedSession } from '@hi-harness/identity';
 import {
   createSecureHost,
+  cleanLabel,
   generateIdentity,
   type Identity,
-  type TrustedDevice,
+  type DeviceRegistration,
 } from '@hi-harness/secure-transport';
 import { bridge } from './remote-bridge.js';
 
@@ -21,7 +22,7 @@ interface Binding {
   accountId: string;
   grantId: string;
   sessionId: string;
-  device: TrustedDevice;
+  device: DeviceRegistration & { alias?: string };
 }
 
 export interface RemoteHostOptions {
@@ -36,7 +37,7 @@ export interface RemoteHostOptions {
 }
 
 // Legacy mobile clients used fixed names. This hint is display-only and never grants access.
-function displayPlatform(device: TrustedDevice) {
+function displayPlatform(device: DeviceRegistration) {
   return (
     device.platform ??
     (device.deviceName === 'iPhone'
@@ -132,7 +133,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     byHandle.delete(handles.get(id)!);
     handles.delete(id);
   }
-  function keyOf(device: TrustedDevice) {
+  function keyOf(device: DeviceRegistration) {
     return { hostId: store.identity.id, signPublic: device.signPublic, dhPublic: device.dhPublic };
   }
   function sessionOf(binding: Binding) {
@@ -177,7 +178,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     bind(binding);
   }
   if (records.length !== bindings.size) await store.save(bindings);
-  function lookup(device: TrustedDevice) {
+  function lookup(device: DeviceRegistration) {
     const binding = bindings.get(device.deviceId);
     if (
       !binding ||
@@ -191,6 +192,20 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     const binding = bindings.get(byHandle.get(handle) ?? '');
     if (stopped || !binding) denied();
     return binding;
+  }
+  async function updateProfile(
+    binding: Binding,
+    changes: Partial<Pick<Binding['device'], 'alias' | 'deviceName' | 'deviceModel'>>,
+  ) {
+    return serialize(async () => {
+      const current = lookup(binding.device);
+      if (current.sessionId !== binding.sessionId) denied();
+      await verify(current);
+      const updated = { ...current, device: { ...current.device, ...changes } };
+      await store.save(new Map(bindings).set(current.device.deviceId, updated));
+      bindings.set(current.device.deviceId, updated);
+      return updated;
+    });
   }
   const deps = options.createDirectGatewayDependencies((handle) => verify(fromHandle(handle)));
   const gateway = await startHubLoopbackGateway(
@@ -206,7 +221,11 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
       },
       async updateDeviceProfile(token, body) {
         const binding = fromHandle(token);
-        return host.updateProfile(binding.device.deviceId, body);
+        await updateProfile(binding, {
+          deviceName: cleanLabel(body.deviceName) || 'Unknown Device',
+          ...(body.deviceModel !== undefined ? { deviceModel: cleanLabel(body.deviceModel) } : {}),
+        });
+        return { ok: true };
       },
     },
     options.syncIntervalMs,
@@ -216,7 +235,6 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     ...bridge(gateway.url, (id) => handles.get(id) ?? denied()),
     authority: {
       getDevice: (id) => bindings.get(id)?.device,
-      devices: () => [...bindings.values()].map((record) => record.device),
       async authorize(device) {
         const binding = lookup(device);
         const session = await verify(binding)
@@ -280,20 +298,21 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
           }
         });
       },
-      update(device) {
-        return serialize(async () => {
-          const binding = lookup(device);
-          await verify(binding);
-          const updated = { ...binding, device: { ...binding.device, ...device } };
-          await store.save(new Map(bindings).set(device.deviceId, updated));
-          bindings.set(device.deviceId, updated);
-        });
-      },
     },
   }).catch(async (error) => {
     await gateway.close();
     throw error;
   });
+  function deviceProfile(binding: Binding) {
+    const { deviceName, deviceId, alias, deviceModel } = binding.device;
+    return {
+      deviceId: binding.grantId,
+      deviceName,
+      online: host.isOnline(deviceId),
+      ...(alias !== undefined ? { alias } : {}),
+      ...(deviceModel ? { deviceModel } : {}),
+    };
+  }
   async function forget(owner: AccountRequestContext, grantId: string) {
     return serialize(async () => {
       const entry = [...bindings.values()].find(
@@ -316,19 +335,9 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
       });
     },
     profiles(owner: RequestContext) {
-      const profiles = new Map<
-        string,
-        { deviceName: string; online: boolean; alias?: string; deviceModel?: string }
-      >();
-      for (const { deviceId, deviceName, online, alias, deviceModel } of host.listDevices()) {
-        const binding = bindings.get(deviceId);
-        if (binding && sameOwner(binding, owner))
-          profiles.set(binding.grantId, {
-            deviceName,
-            online,
-            ...(alias ? { alias } : {}),
-            ...(deviceModel ? { deviceModel } : {}),
-          });
+      const profiles = new Map<string, ReturnType<typeof deviceProfile>>();
+      for (const binding of bindings.values()) {
+        if (sameOwner(binding, owner)) profiles.set(binding.grantId, deviceProfile(binding));
       }
       return profiles;
     },
@@ -337,8 +346,8 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
         (item) => item.grantId === id && sameOwner(item, owner),
       );
       if (!binding) return false;
-      const result = await host.renameDevice(binding.device.deviceId, alias);
-      return result && { ...result, deviceId: id };
+      const updated = await updateProfile(binding, { alias: cleanLabel(alias) });
+      return deviceProfile(updated);
     },
     async close() {
       stopped = true;

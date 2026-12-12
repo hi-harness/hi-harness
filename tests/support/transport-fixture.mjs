@@ -28,7 +28,6 @@ export async function createTestHost(options, dir) {
     hostIdentity: identity,
     authority: options.authority ?? {
       getDevice: (id) => devices.get(id),
-      devices: () => [...devices.values()],
       async pair(code, device) {
         if (
           !pending ||
@@ -43,20 +42,11 @@ export async function createTestHost(options, dir) {
       async authorize(device) {
         if (!device || devices.get(device.deviceId) !== device) throw new Error('revoked');
       },
-      update,
-    },
-    dispatchRpc(input) {
-      if (
-        !options.authority &&
-        input.method === 'POST' &&
-        input.path === '/v1/client/device-profile'
-      )
-        return host.updateProfile(input.deviceId, input.body);
-      return options.dispatchRpc(input);
     },
   });
   return {
     ...host,
+    registered: (id) => devices.get(id),
     createPairInvite(input, issued) {
       if (!issued && !options.authority)
         issued = {

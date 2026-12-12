@@ -1,23 +1,26 @@
 import { useEffect, useState } from 'react';
-import type { Host } from './hub-e2ee';
+import type { Host } from './browser';
 import { watchHost, type Status } from './availability';
 import { useCopy } from './ui/index';
 import { detectDeviceInfo } from './device-info';
-export function StatusPill({ host, sync }: { host: Host; sync?: string }) {
+export function StatusPill({
+  host,
+  sync,
+  route,
+}: {
+  host: Host;
+  sync?: string;
+  route?: 'hub' | 'direct-e2ee';
+}) {
   const t = useCopy();
   const [probe, setProbe] = useState<Status>('connecting');
-  useEffect(() => watchHost(host, setProbe), [host]);
+  useEffect(() => (sync ? undefined : watchHost(host, setProbe)), [host, sync]);
   const state =
-    sync === 'unauthorized'
-      ? 'disconnected'
-      : probe === 'offline' || probe === 'disconnected'
-        ? probe
-        : sync === 'connected'
-          ? 'online'
-          : (sync ?? probe);
+    sync === 'connected' ? 'online' : sync === 'unauthorized' ? 'disconnected' : (sync ?? probe);
+  const direct = route ? route === 'direct-e2ee' : !!host.directUrl;
   const label =
     state === 'online'
-      ? t('在线', 'Online') + ' · ' + (host.directUrl ? 'Direct E2EE' : 'Hub E2EE')
+      ? t('在线', 'Online') + ' · ' + (direct ? 'Direct E2EE' : 'Hub E2EE')
       : state === 'offline'
         ? t('主机离线', 'Host Offline')
         : state === 'connecting'

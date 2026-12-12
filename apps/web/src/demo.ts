@@ -23,30 +23,55 @@ export function demo(t: (zh: string, en: string) => string): Runtime {
         profileId: 'demo',
         permission: 'ask',
         status: 'idle',
+        canSend: true,
+        events: [],
         messages: [
-          { role: 'user', id: 'a', text: prompt },
-          { role: 'assistant', id: 'b', text: '### ' + c.title + '\n' + answer },
+          { createdAt: new Date().toISOString(), role: 'user', id: 'a', text: prompt },
+          {
+            createdAt: new Date().toISOString(),
+            role: 'assistant',
+            id: 'b',
+            text: '### ' + c.title + '\n' + answer,
+          },
         ],
       },
     ]),
   );
   const main = chats.get('main')!;
   main.status = 'awaiting_approval';
-  main.events = ['tool_completed', 'approval_required'].map((type) => ({
-    runId: 'demo',
-    event: {
-      type,
-      name: 'Read notes.md',
-      callId: 'read',
-      failed: false,
-      request: { id: '1', kind: 'command', details: { command: 'pnpm test' } },
-      approvalRef: '1',
+  main.events = [
+    {
+      runId: 'demo',
+      event: {
+        sequence: 1,
+        nativeRunId: null,
+        type: 'tool_completed',
+        name: 'Read notes.md',
+        callId: 'read',
+        failed: false,
+      },
     },
-  }));
+    {
+      runId: 'demo',
+      event: {
+        sequence: 2,
+        nativeRunId: null,
+        type: 'approval_required',
+        request: {
+          id: '1',
+          kind: 'command',
+          source: 'native',
+          scope: 'run',
+          continuation: 'same-run',
+          details: { command: 'pnpm test' },
+        },
+        approvalRef: '1',
+      },
+    },
+  ];
   const save = (id: string, patch: Partial<Snapshot>) =>
     chats.set(id, { ...chats.get(id)!, ...patch });
   return {
-    attachments: undefined,
     async conversations() {
       return conversations;
     },
@@ -58,8 +83,9 @@ export function demo(t: (zh: string, en: string) => string): Runtime {
       save(id, {
         messages: [
           ...chat.messages,
-          { role: 'user', id: clientMessageId, text },
+          { createdAt: new Date().toISOString(), role: 'user', id: clientMessageId, text },
           {
+            createdAt: new Date().toISOString(),
             role: 'assistant',
             id: clientMessageId + '-reply',
             text: t('已收到。这是离线演示回复。', 'Received. This is an offline demo reply.'),
@@ -72,7 +98,12 @@ export function demo(t: (zh: string, en: string) => string): Runtime {
         status: 'idle',
         messages: [
           ...chats.get(id)!.messages,
-          { role: 'assistant', id: 'decision', text: decisions[decision] },
+          {
+            createdAt: new Date().toISOString(),
+            role: 'assistant',
+            id: 'decision',
+            text: decisions[decision],
+          },
         ],
       });
     },

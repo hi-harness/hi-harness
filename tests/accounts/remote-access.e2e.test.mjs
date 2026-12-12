@@ -15,9 +15,9 @@ import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist
 import { startHubRelayServer } from '../../apps/hub/dist/index.js';
 import { createChatClient, createDeviceClient } from '../../packages/client-sdk/dist/index.js';
 import {
-  pairHubWithUri,
-  createHubAuthenticatedTransport,
-} from '../../apps/mobile/dist/transport/hub-e2ee-core.js';
+  pairEncryptedMobileDevice,
+  createMobileEncryptedTransport,
+} from '../../apps/mobile/dist/transport/encrypted-core.js';
 import {
   createSecureTransport,
   createHubRelayChannel,
@@ -277,7 +277,7 @@ for (const direct of [false, true]) {
         assert.equal((await api('devices/pairing/clear', {})).ok, true);
         const policy = direct ? { directChannel } : { allowInsecureLoopbackHttp: true };
         await assert.rejects(
-          pairHubWithUri(cleared.pairingUri, policy),
+          pairEncryptedMobileDevice(cleared.pairingUri, policy),
           /invalid_or_expired_pair_code/,
         );
         const { pairingUri } = await ticket();
@@ -287,25 +287,25 @@ for (const direct of [false, true]) {
         assert.equal(Boolean(invite.directUrl), direct);
         assert.equal(Boolean(invite.relayUrl), !direct);
         if (direct) {
-          await assert.rejects(pairHubWithUri(pairingUri), /pinning unavailable/);
+          await assert.rejects(pairEncryptedMobileDevice(pairingUri), /pinning unavailable/);
           const wrongPin = {
             ...invite,
             tlsFingerprintSha256: randomBytes(32).toString('base64url'),
           };
           await assert.rejects(
-            pairHubWithUri(
+            pairEncryptedMobileDevice(
               'hhpair://v1?d=' + Buffer.from(JSON.stringify(wrongPin)).toString('base64url'),
               policy,
             ),
             /SPKI mismatch/,
           );
         }
-        const mobile = await pairHubWithUri(pairingUri, {
+        const mobile = await pairEncryptedMobileDevice(pairingUri, {
           ...policy,
           deviceName: upgrade ? 'Android Device' : 'phone',
           ...(!upgrade ? { platform: 'ios' } : {}),
         });
-        const phone = await createHubAuthenticatedTransport({ ...mobile, ...policy }, {});
+        const phone = await createMobileEncryptedTransport({ ...mobile, ...policy }, {});
         t.after(() => phone.close());
         const [session, me, agents] = await Promise.all([
           createDeviceClient(phone).session(),
@@ -349,7 +349,7 @@ for (const direct of [false, true]) {
         const first = await open(invite.directUrl ?? invite.relayUrl);
         const duplicate = await ticket();
         await assert.rejects(
-          pairHubWithUri(duplicate.pairingUri, {
+          pairEncryptedMobileDevice(duplicate.pairingUri, {
             ...policy,
             deviceIdentity: mobile.deviceIdentity,
           }),
@@ -392,7 +392,7 @@ for (const direct of [false, true]) {
         await assert.rejects(open(address), /untrusted_device/);
         const issue = async () => (await ticket()).pairingUri;
         const scan = (uri) =>
-          pairHubWithUri(uri, {
+          pairEncryptedMobileDevice(uri, {
             ...policy,
             deviceIdentity: mobile.deviceIdentity,
             deviceName: 'iPhone',

@@ -363,7 +363,10 @@ export class ConversationController {
       (profile['deviceModel'] !== undefined && typeof profile['deviceModel'] !== 'string')
     )
       throw new ApplicationError('invalid_request', 'Invalid device profile');
-    return this.deps.updateDeviceProfile(request.headers.authorization!.slice(7), profile);
+    return this.deps.updateDeviceProfile(request.headers.authorization!.slice(7), {
+      deviceName: profile['deviceName'],
+      ...(profile['deviceModel'] !== undefined ? { deviceModel: profile['deviceModel'] } : {}),
+    });
   }
   @Get('status') status(@Req() request: GatewayRequest) {
     return { ...this.deps.status, scope: request.context.scope };

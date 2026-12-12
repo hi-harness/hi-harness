@@ -1,4 +1,8 @@
-import { encryptedRoutes } from '@hi-harness/secure-transport/client';
+import {
+  bindEncryptedProfile as bindProfile,
+  profileIdFor,
+  encryptedRoutes,
+} from '@hi-harness/secure-transport/client';
 import type { AccountSessionView } from '@hi-harness/contracts';
 import * as SQLite from 'expo-sqlite';
 import type { ProfileSecurity } from '../state/app-state';
@@ -148,42 +152,25 @@ function rowToProfile(row: ProfileRow): SavedRuntimeProfile {
   };
 }
 
-export function profileIdFor(runtimeId: string, accountId: string): string {
-  return `${runtimeId}::${accountId}`;
-}
+export { profileIdFor };
 
 // Pairing invitations do not identify an account. Only the authenticated response can select a profile.
 export function bindEncryptedProfile(
   profile: Extract<SavedRuntimeProfile, { hostId: string }>,
   session: AccountSessionView,
 ): SavedRuntimeProfile {
-  const { runtimeId, account, device } = session;
-  if (
-    !runtimeId ||
-    !account.accountId ||
-    !device?.deviceId ||
-    (profile.accountId && profile.accountId !== account.accountId) ||
-    (profile.keyId && (profile.runtimeId !== runtimeId || profile.deviceId !== device.deviceId))
-  )
-    throw new Error('Encrypted session identity changed');
-  const profileId = profileIdFor(runtimeId, account.accountId);
-  const existing = listSavedProfiles().find((item) => item.profileId === profileId);
-  if (
-    existing &&
-    'hostId' in existing &&
-    (existing.hostSignPublic !== profile.hostSignPublic ||
-      existing.hostDhPublic !== profile.hostDhPublic)
-  )
-    throw new Error('Runtime key changed');
+  const existing = listSavedProfiles().find(
+    (p) => p.profileId === profileIdFor(session.runtimeId ?? '', session.account.accountId),
+  );
+  const verified = bindProfile(
+    profile,
+    session,
+    existing && 'hostId' in existing ? existing : undefined,
+  );
   return {
     ...profile,
-    profileId,
-    runtimeId,
-    accountId: account.accountId,
-    keyId: profile.keyId ?? profile.deviceId,
-    deviceId: device.deviceId,
+    ...verified,
     ...(existing?.activeAgentId ? { activeAgentId: existing.activeAgentId } : {}),
-    encryptedRoutes: encryptedRoutes(session.encryptedRoutes),
   };
 }
 

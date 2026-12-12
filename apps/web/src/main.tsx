@@ -9,7 +9,7 @@ import {
   useCopy,
   type Locale,
 } from './ui/index';
-import { connect, pair, type Host, type Hub } from './hub-e2ee';
+import { openConnection, type Host } from './browser';
 import { profiles } from './storage';
 import { Brand, Shell } from './Shell';
 import './style.css';
@@ -19,10 +19,7 @@ import { DeviceField, StatusPill } from './Connection';
 let invite = /^#\/pair\?d=/.test(location.hash) ? location.hash : '';
 if (invite) history.replaceState(history.state, '', location.pathname + location.search);
 
-export interface Session {
-  host: Host;
-  hub: Hub;
-}
+export type Session = Awaited<ReturnType<typeof openConnection>>;
 function App() {
   const [locale, setLocale] = useState<Locale>('zh-CN'),
     [mode, setMode] = useState<ColorMode>('light');
@@ -47,14 +44,16 @@ function App() {
     setBusy(true);
     setError('');
     try {
-      let host: Host;
-      if (typeof value === 'string') {
-        setHosts(await profiles());
-        host = await pair(value, name);
-        setHosts(await profiles(host));
-      } else host = value;
-      const hub = await connect(host);
-      setSession({ host, hub });
+      const saved = await profiles();
+      setHosts(saved);
+      const opened = await openConnection(value, saved, name);
+      try {
+        setHosts(await profiles(opened.host));
+      } catch (error) {
+        opened.connection.close();
+        throw error;
+      }
+      setSession(opened);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -62,7 +61,7 @@ function App() {
     }
   }
   async function leave(id?: string | null) {
-    if (session && session !== 'demo') session.hub.close();
+    if (session && session !== 'demo') session.connection.close();
     setSession(undefined);
     setError('');
     if (id !== undefined) {
@@ -197,10 +196,10 @@ function Connect({
           <section>
             <h3>{t('已保存的主机', 'Saved hosts')}</h3>
             {hosts.map((host) => (
-              <div key={host.hostId} className="row saved">
+              <div key={host.profileId} className="row saved">
                 <button disabled={busy} onClick={() => open(host)}>
                   {host.hostName}
-                  <small>{host.hostId}</small>
+                  <small>{host.accountId}</small>
                   <StatusPill host={host} />
                 </button>
                 <button
@@ -208,7 +207,7 @@ function Connect({
                   disabled={busy}
                   onClick={() => {
                     if (confirm(t('移除此主机和本机密钥？', 'Remove this host and its local key?')))
-                      remove(host.hostId);
+                      remove(host.profileId);
                   }}
                 >
                   {t('移除', 'Remove')}

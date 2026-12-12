@@ -15,7 +15,7 @@ import {
   type SyncSocket,
 } from '@hi-harness/client-sdk';
 import type { SyncServerMessage } from '@hi-harness/contracts';
-import type { Frame, Identity, Session } from './crypto.js';
+import type { Frame, DeviceIdentity, Session } from './crypto.js';
 import type { WireChannel } from './wire-channel.js';
 export interface RawRequest {
   method: 'GET' | 'POST';
@@ -34,7 +34,7 @@ export interface RawResponse {
 interface ClientOptions {
   hostId: string;
   hostSignPublic: string;
-  deviceIdentity: Identity;
+  deviceIdentity: DeviceIdentity;
   channel: WireChannel;
 }
 
@@ -155,7 +155,10 @@ export async function createSecureTransport({
     try {
       response = await channel.exchange(envelope, signal);
     } catch (error) {
-      if (retry && input.method === 'GET' && (error as { status?: number })?.status === 401) {
+      const { status, code } = (error ?? {}) as { status?: number; code?: string };
+      const expired = status === 401 && code === 'session_unknown';
+      const unavailable = channel.multiple && (!status || status === 408 || status >= 500);
+      if (retry && !signal.aborted && input.method === 'GET' && (expired || unavailable)) {
         if (session === current) await handshake();
         return rpc(input, signal, false);
       }
@@ -181,156 +184,173 @@ export async function createSecureTransport({
     return res.body;
   }
   /** @hi-harness/client-sdk SyncTransport implementation over E2EE stream frames. */
-  const sync: SyncTransport = (cursor, receiver) => {
-    if (closed) throw new Error('transport_closed');
-    let streamClosed = false;
-    let streamSessionId = '';
-    let streamKeys: Session['keys'] | undefined;
-    let streamSendSeq = 0;
-    const streamReplay = new ReplayWindow(1); // Strict monotonic on ordered sync stream
-    let clientState: Awaited<ReturnType<typeof createClientHello>>['state'] | undefined;
+  const connections = new Set<ReturnType<typeof createSyncConnection>>();
+  function forAgent(agentId?: string) {
+    const sync: SyncTransport = (cursor, receiver) => {
+      if (closed) throw new Error('transport_closed');
+      let streamClosed = false;
+      let waitingForPong = false;
+      let heartbeat: ReturnType<typeof setInterval> | undefined;
+      let streamSessionId = '';
+      let streamKeys: Session['keys'] | undefined;
+      let streamSendSeq = 0;
+      const streamReplay = new ReplayWindow(1); // Strict monotonic on ordered sync stream
+      let clientState: Awaited<ReturnType<typeof createClientHello>>['state'] | undefined;
 
-    function fail(err: unknown) {
-      if (streamClosed) return;
-      handle.close();
-      receiver.error(err instanceof Error ? err : new Error('sync_failed'));
-      receiver.close();
-    }
-    let sendQueue = Promise.resolve();
-    const sendEncrypted = (payload: unknown) => {
-      sendQueue = sendQueue
-        .then(async () => {
-          if (streamClosed || !streamKeys) return;
-          const seq = ++streamSendSeq;
-          const env = await sealEnvelope({
-            key: streamKeys.c2sKey,
-            type: 'sync_frame',
-            sessionId: streamSessionId,
-            hostId,
-            deviceId: deviceIdentity.id,
-            direction: 'c2s',
-            seq,
-            payload,
-          });
-          if (!streamClosed) rawStream.send(env);
-        })
-        .catch(fail);
-      return sendQueue;
-    };
-
-    let recvQueue = Promise.resolve();
-    const handleStreamFrame = async (frame: Frame) => {
-      if (streamClosed) return;
-      try {
-        if (clientState && !streamKeys && frame?.type === 'server_hello') {
-          const established = await finishClientHandshake({
-            hostId,
-            hostSignPublic,
-            deviceIdentity,
-            clientState,
-            serverHello: frame,
-          });
-          clientState = undefined;
-          streamSessionId = established.sessionId;
-          streamKeys = established.keys;
-          await sendEncrypted({
-            type: 'auth',
-            ...(agentId ? { agentId } : {}),
-            ...(syncMode ? { mode: syncMode } : {}),
-            ...(cursor ? { cursor } : {}),
-          });
-          return;
-        }
-        if (!streamKeys && frame.type === 'error') {
-          receiver.message({
-            type: 'error',
-            code: frame.code === 'untrusted_device' ? 'device_revoked' : 'unauthenticated',
-            message: 'Sync authentication failed',
-            requestId: deviceIdentity.id,
-          });
-          handle.close();
-          receiver.close();
-          return;
-        }
-        if (!streamKeys || frame.type !== 'sync_frame') throw new Error('sync_auth_failed');
-        const event = await openEnvelope({
-          key: streamKeys.s2cKey,
-          envelope: frame,
-          expectedType: 'sync_frame',
-          expectedSessionId: streamSessionId,
-          expectedHostId: hostId,
-          expectedDeviceId: deviceIdentity.id,
-          expectedDirection: 's2c',
-          replayWindow: streamReplay,
-        });
-        if (!streamClosed) receiver.message(event as SyncServerMessage);
-      } catch (err) {
-        fail(err);
+      function fail(err: unknown) {
+        if (streamClosed) return;
+        handle.close();
+        receiver.error(err instanceof Error ? err : new Error('sync_failed'));
+        receiver.close();
       }
-    };
+      let sendQueue = Promise.resolve();
+      const sendEncrypted = (payload: unknown) => {
+        sendQueue = sendQueue
+          .then(async () => {
+            if (streamClosed || !streamKeys) return;
+            const seq = ++streamSendSeq;
+            const env = await sealEnvelope({
+              key: streamKeys.c2sKey,
+              type: 'sync_frame',
+              sessionId: streamSessionId,
+              hostId,
+              deviceId: deviceIdentity.id,
+              direction: 'c2s',
+              seq,
+              payload,
+            });
+            if (!streamClosed) rawStream.send(env);
+          })
+          .catch(fail);
+        return sendQueue;
+      };
 
-    const rawStream = channel.openStream({
-      async onOpen() {
+      let recvQueue = Promise.resolve();
+      const handleStreamFrame = async (frame: Frame) => {
+        if (streamClosed) return;
         try {
-          const hello = await createClientHello({ deviceIdentity, hostId });
-          clientState = hello.state;
-          if (!streamClosed) rawStream.send(hello.message);
+          if (clientState && !streamKeys && frame?.type === 'server_hello') {
+            const established = await finishClientHandshake({
+              hostId,
+              hostSignPublic,
+              deviceIdentity,
+              clientState,
+              serverHello: frame,
+            });
+            clientState = undefined;
+            streamSessionId = established.sessionId;
+            streamKeys = established.keys;
+            await sendEncrypted({
+              type: 'auth',
+              ...(agentId ? { agentId } : {}),
+              ...(syncMode ? { mode: syncMode } : {}),
+              ...(cursor ? { cursor } : {}),
+            });
+            return;
+          }
+          if (!streamKeys && frame.type === 'error') {
+            receiver.message({
+              type: 'error',
+              code: frame.code === 'untrusted_device' ? 'device_revoked' : 'unauthenticated',
+              message: 'Sync authentication failed',
+              requestId: deviceIdentity.id,
+            });
+            handle.close();
+            receiver.close();
+            return;
+          }
+          if (!streamKeys || frame.type !== 'sync_frame') throw new Error('sync_auth_failed');
+          const event = await openEnvelope({
+            key: streamKeys.s2cKey,
+            envelope: frame,
+            expectedType: 'sync_frame',
+            expectedSessionId: streamSessionId,
+            expectedHostId: hostId,
+            expectedDeviceId: deviceIdentity.id,
+            expectedDirection: 's2c',
+            replayWindow: streamReplay,
+          });
+          if (streamClosed) return;
+          const message = event as SyncServerMessage;
+          if (message.type === 'pong') waitingForPong = false;
+          receiver.message(message);
         } catch (err) {
           fail(err);
         }
-      },
-      onFrame(frame) {
-        recvQueue = recvQueue.then(() => handleStreamFrame(frame));
-      },
-      onError(err) {
-        fail(err);
-      },
-      onClose() {
-        void recvQueue.then(() => {
-          if (!streamClosed) {
-            streamClosed = true;
-            activeStreams.delete(handle);
-            receiver.close();
+      };
+
+      const rawStream = channel.openStream({
+        async onOpen() {
+          try {
+            const hello = await createClientHello({ deviceIdentity, hostId });
+            clientState = hello.state;
+            if (!streamClosed) rawStream.send(hello.message);
+          } catch (err) {
+            fail(err);
           }
-        });
-      },
-    });
-
-    const handle = {
-      ping() {
-        void sendEncrypted({ type: 'ping' });
-      },
-      close() {
-        if (streamClosed) return;
-        streamClosed = true;
-        activeStreams.delete(handle);
-        rawStream.close();
-      },
-    };
-    activeStreams.add(handle);
-    return handle;
-  };
-
-  const connections = new Set<ReturnType<typeof createSyncConnection>>();
-  const chat: ChatTransport = {
-    request: (path, method = 'GET', body) =>
-      rpc({ path, method, body, ...(agentId ? { headers: { 'X-Agent-Id': agentId } } : {}) }),
-    connect(options) {
-      if (closed) throw new Error('transport_closed');
-      const connection = createSyncConnection(sync, {
-        ...options,
-        onState(state) {
-          if (state === 'disconnected') connections.delete(connection);
-          options.onState(state);
+        },
+        onFrame(frame) {
+          recvQueue = recvQueue.then(() => handleStreamFrame(frame));
+        },
+        onError(err) {
+          fail(err);
+        },
+        onClose() {
+          void recvQueue.then(() => {
+            if (!streamClosed) {
+              streamClosed = true;
+              clearInterval(heartbeat);
+              activeStreams.delete(handle);
+              receiver.close();
+            }
+          });
         },
       });
-      connections.add(connection);
-      return connection;
-    },
-  };
+
+      const handle = {
+        ping() {
+          void sendEncrypted({ type: 'ping' });
+        },
+        close() {
+          if (streamClosed) return;
+          streamClosed = true;
+          clearInterval(heartbeat);
+          activeStreams.delete(handle);
+          rawStream.close();
+        },
+      };
+      heartbeat = setInterval(() => {
+        if (!streamKeys || waitingForPong) return fail(new Error('sync_timeout'));
+        waitingForPong = true;
+        handle.ping();
+      }, 15000);
+      activeStreams.add(handle);
+      return handle;
+    };
+
+    const chat: ChatTransport = {
+      request: (path, method = 'GET', body) =>
+        rpc({ path, method, body, ...(agentId ? { headers: { 'X-Agent-Id': agentId } } : {}) }),
+      connect(options) {
+        if (closed) throw new Error('transport_closed');
+        const connection = createSyncConnection(sync, {
+          ...options,
+          onState(state) {
+            if (state === 'disconnected') connections.delete(connection);
+            options.onState(state);
+          },
+        });
+        connections.add(connection);
+        return connection;
+      },
+    };
+    return { chat, sync };
+  }
+  const { chat, sync } = forAgent(agentId);
   return {
     hostId,
     deviceId: deviceIdentity.id,
+    forAgent,
     async requestRaw(input: RawRequest, signal?: AbortSignal): Promise<RawResponse> {
       if (!signal) return rpc({ ...input, raw: true }) as Promise<RawResponse>;
       const request = new AbortController();

@@ -27,7 +27,7 @@ import {
   type MobileAuthenticatedTransport,
 } from '../transport/direct-tls';
 import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transport/client';
-import { createHubAuthenticatedTransport, pairHubWithUri } from '../transport/hub-e2ee';
+import { createMobileEncryptedTransport, pairEncryptedMobileDevice } from '../transport/encrypted';
 import {
   deleteDeviceToken,
   loadDeviceToken,
@@ -180,7 +180,7 @@ function scopedTransportFor(
   if ('hostId' in profile) {
     if (typeof credential === 'string' || (profile.keyId ?? profile.deviceId) !== credential.id)
       throw new Error('Invalid E2EE identity');
-    return createHubAuthenticatedTransport({
+    return createMobileEncryptedTransport({
       ...(profile.transportKind === 'direct-e2ee'
         ? {
             directUrl: profile.endpoint,
@@ -499,7 +499,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           setConnectingHostLabel(invite.hostName);
           const transportKind = invite.transport;
           const deviceName = defaultDeviceName();
-          const paired = await pairHubWithUri(rawUri, {
+          const paired = await pairEncryptedMobileDevice(rawUri, {
             platform: detectDevicePlatform(),
             deviceName,
             signal: controller.signal,

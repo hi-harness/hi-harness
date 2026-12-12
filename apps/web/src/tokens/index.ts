@@ -142,7 +142,12 @@ export const radius = {
 } as const;
 
 export const typography = {
-  editorialHeading: { fontSize: 24, lineHeight: 32, fontWeight: '700' as const, letterSpacing: -0.3 },
+  editorialHeading: {
+    fontSize: 24,
+    lineHeight: 32,
+    fontWeight: '700' as const,
+    letterSpacing: -0.3,
+  },
   title: { fontSize: 17, lineHeight: 22, fontWeight: '600' as const, letterSpacing: -0.2 },
   sheetTitle: { fontSize: 18, lineHeight: 24, fontWeight: '600' as const, letterSpacing: -0.2 },
   brandTitle: { fontSize: 21, lineHeight: 26, fontWeight: '700' as const, letterSpacing: -0.4 },

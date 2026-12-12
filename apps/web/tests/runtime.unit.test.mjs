@@ -1,22 +1,24 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runtime, runDetails } from '../src/runtime.ts';
+import { runtime, runDetails } from '../dist/runtime.js';
 
 test('reference gateway selects scoped chat actions, agent and approval decisions', async () => {
   const calls = [];
   const api = runtime(
     {
-      async request(path, body, agent) {
-        calls.push([path, body, agent]);
-        if (path === '/v1/chat/conversations')
-          throw Object.assign(new Error('gateway_http_404'), { status: 404 });
-        if (path === '/v1/conversations')
-          return {
-            items: [
-              { conversationId: 's', purpose: 'history' },
-              { conversationId: 'a', purpose: 'main' },
-            ],
-          };
+      forAgent(agent) {
+        return {
+          async request(path, method, body) {
+            calls.push([path, body, agent, method]);
+            if (path === '/v1/conversations')
+              return {
+                items: [
+                  { conversationId: 's', purpose: 'history' },
+                  { conversationId: 'a', purpose: 'main' },
+                ],
+              };
+          },
+        };
       },
     },
     'blue',
@@ -30,9 +32,9 @@ test('reference gateway selects scoped chat actions, agent and approval decision
   assert.ok(calls.every((c) => c[2] === 'blue'));
   const path = '/v1/chat/conversations/a';
   assert.deepEqual(
-    calls.slice(2).map((c) => c.slice(0, 2)),
+    calls.slice(1).map((c) => c.slice(0, 2)),
     [
-      [path, undefined],
+      [path + '?limit=40&paged=1', undefined],
       [path + '/messages', { text: 'hello', clientMessageId: '123' }],
       [path + '/interrupt', {}],
       [path + '/runtime', { profileId: 'codex', permission: 'ask' }],
@@ -42,22 +44,6 @@ test('reference gateway selects scoped chat actions, agent and approval decision
       ]),
     ],
   );
-});
-test('compact gateway uses flat messages endpoint with idempotency key', async () => {
-  const api = runtime(
-    {
-      async request(path, body) {
-        if (path.endsWith('conversations')) return [];
-        return { path, body };
-      },
-    },
-    'blue',
-  );
-  await api.conversations();
-  assert.deepEqual(await api.send('a', 'hello', '123'), {
-    path: '/v1/chat/messages',
-    body: { conversationId: 'a', text: 'hello', clientMessageId: '123' },
-  });
 });
 test('only current unresolved approvals and final tool state are projected', () => {
   const events = ['approval_required', 'approval_resolved', 'tool_started', 'tool_completed'].map(

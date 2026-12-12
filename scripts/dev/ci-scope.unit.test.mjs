@@ -17,6 +17,12 @@ test('CI selects the union of checks for the changed paths', () => {
   assert.deepEqual(flags(['apps/desktop/native/Client.swift']), ['core', 'macos']);
   assert.deepEqual(flags(['apps/desktop/native-windows/Client.cs']), ['core', 'windows']);
   assert.deepEqual(flags(['apps/desktop/src/renderer/main.ts']), ['core', 'macos', 'windows']);
+  for (const dependency of [
+    'apps/hub/src/server.js',
+    'packages/secure-transport/src/client.ts',
+    'tests/support/transport-fixture.mjs',
+  ])
+    assert.ok(flags([dependency]).includes('mobile'));
   assert.deepEqual(flags(['apps/mobile/src/App.tsx']), ['core', 'mobile']);
   assert.ok(flags(['apps/desktop/branding/hi-harness-logo-source.png']).includes('mobile'));
   assert.deepEqual(flags(['apps/mobile/modules/hh-direct-tls/ios/Tls.swift']), ['core', 'mobile']);

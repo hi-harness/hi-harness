@@ -19,6 +19,8 @@ export interface Identity extends PublicIdentity {
   signPrivateJwk: JsonWebKey;
   dhPrivateJwk: JsonWebKey;
 }
+export type BrowserIdentity = PublicIdentity & { v: 1; signingKey: CryptoKey };
+export type DeviceIdentity = Identity | BrowserIdentity;
 export interface PairRequest {
   v: 1;
   type: 'pair_req';
@@ -234,11 +236,20 @@ export async function generateIdentity(): Promise<Identity> {
   return { v: 1, id, signPublic, dhPublic, signPrivateJwk, dhPrivateJwk };
 }
 
-export function publicIdentity(identity: Identity) {
+// Browsers can persist CryptoKey directly in IndexedDB. The signing key never leaves WebCrypto.
+export async function generateBrowserIdentity(): Promise<BrowserIdentity> {
+  const signing = (await subtle().generateKey('Ed25519', false, [
+    'sign',
+    'verify',
+  ])) as CryptoKeyPair;
+  const dh = (await subtle().generateKey('X25519', false, ['deriveBits'])) as CryptoKeyPair;
+  const signPublic = toBase64Url(await subtle().exportKey('raw', signing.publicKey));
   return {
-    id: identity.id,
-    signPublic: identity.signPublic,
-    dhPublic: identity.dhPublic,
+    v: 1 as const,
+    id: await computeIdentityId(signPublic),
+    signPublic,
+    dhPublic: toBase64Url(await subtle().exportKey('raw', dh.publicKey)),
+    signingKey: signing.privateKey,
   };
 }
 
@@ -248,8 +259,11 @@ function privateBytes(jwk: JsonWebKey, curve: 'Ed25519' | 'X25519') {
   return jwk.d;
 }
 
-async function sign(jwk: JsonWebKey, message: string) {
+async function sign(identity: DeviceIdentity, message: string) {
   const data = encode(message);
+  if ('signingKey' in identity)
+    return toBase64Url(await subtle().sign('Ed25519', identity.signingKey, data));
+  const jwk = identity.signPrivateJwk;
   if (raw) return raw.ed25519Sign(privateBytes(jwk, 'Ed25519'), toBase64Url(data));
   const key = await subtle().importKey('jwk', jwk, 'Ed25519', false, ['sign']);
   return toBase64Url(await subtle().sign('Ed25519', key, data));
@@ -395,7 +409,7 @@ export async function sealPairingRequest({
   hostId: string;
   hostDhPublic: string;
   pairCode: string;
-  deviceIdentity: Identity;
+  deviceIdentity: DeviceIdentity;
   deviceName?: string;
   deviceModel?: string;
   platform?: 'ios' | 'android' | 'web' | 'desktop';
@@ -405,7 +419,7 @@ export async function sealPairingRequest({
   deviceName = cleanLabel(deviceName) || 'Unknown Device';
   deviceModel = cleanLabel(deviceModel);
   const canonical = `pair-v1|${hostId}|${pairCode}|${deviceIdentity.id}|${deviceIdentity.signPublic}|${deviceIdentity.dhPublic}|${deviceName}`;
-  const sig = await sign(deviceIdentity.signPrivateJwk, canonical);
+  const sig = await sign(deviceIdentity, canonical);
 
   const shared = await sharedSecret(eph.privateKey, hostDhPublic);
   const key = await deriveAesKeyFromShared(shared, encode('hh-pair-req-v1'), `${hostId}|${ephPub}`);
@@ -508,7 +522,7 @@ export async function sealPairingAck({
     `${hostIdentity.id}|${clientEphPub}`,
   );
   const canonical = `pair-ack-v1|${hostIdentity.id}|${deviceId}|${ok ? '1' : '0'}|${error ?? ''}`;
-  const sig = await sign(hostIdentity.signPrivateJwk, canonical);
+  const sig = await sign(hostIdentity, canonical);
   const iv = randomBytes(12);
   const aad = encode(`hh-pair-ack|${hostIdentity.id}|${clientEphPub}`);
   const ciphertext = await encrypt(
@@ -576,7 +590,7 @@ export async function createClientHello({
   deviceIdentity,
   hostId,
 }: {
-  deviceIdentity: Identity;
+  deviceIdentity: DeviceIdentity;
   hostId: string;
 }): Promise<{
   message: ClientHello;
@@ -587,7 +601,7 @@ export async function createClientHello({
   const nonceC = toBase64Url(randomBytes(16));
   const ts = Date.now();
   const canonical = `hello-c-v1|${hostId}|${deviceIdentity.id}|${ephPubC}|${nonceC}|${ts}`;
-  const sigC = await sign(deviceIdentity.signPrivateJwk, canonical);
+  const sigC = await sign(deviceIdentity, canonical);
   return {
     message: {
       v: 1 as const,
@@ -610,12 +624,12 @@ export async function createClientHello({
 /** Step 2 of PFS E2EE handshake: host verifies trusted device and returns signed ServerHello + keys. */
 export async function acceptClientHello({
   hostIdentity,
-  trustedDevice,
+  deviceKey,
   clientHello,
   maxClockSkewMs = 5 * 60_000,
 }: {
   hostIdentity: Identity;
-  trustedDevice: { deviceId: string; signPublic: string };
+  deviceKey: { deviceId: string; signPublic: string };
   clientHello: ClientHello;
   maxClockSkewMs?: number;
 }): Promise<Session & { serverHello: ServerHello }> {
@@ -623,7 +637,7 @@ export async function acceptClientHello({
     clientHello?.v !== 1 ||
     clientHello?.type !== 'client_hello' ||
     clientHello.hostId !== hostIdentity.id ||
-    clientHello.deviceId !== trustedDevice.deviceId
+    clientHello.deviceId !== deviceKey.deviceId
   ) {
     throw new Error('invalid_client_hello');
   }
@@ -633,16 +647,16 @@ export async function acceptClientHello({
   ) {
     throw new Error('handshake_clock_skew');
   }
-  const canonicalC = `hello-c-v1|${hostIdentity.id}|${trustedDevice.deviceId}|${clientHello.ephPubC}|${clientHello.nonceC}|${clientHello.ts}`;
-  const validC = await verify(trustedDevice.signPublic, clientHello.sigC, canonicalC);
+  const canonicalC = `hello-c-v1|${hostIdentity.id}|${deviceKey.deviceId}|${clientHello.ephPubC}|${clientHello.nonceC}|${clientHello.ts}`;
+  const validC = await verify(deviceKey.signPublic, clientHello.sigC, canonicalC);
   if (!validC) throw new Error('invalid_client_signature');
 
   const ephS = await ephemeralKeyPair();
   const ephPubS = ephS.publicKey;
   const nonceS = toBase64Url(randomBytes(16));
   const sessionId = toBase64Url(randomBytes(16));
-  const canonicalS = `hello-s-v1|${hostIdentity.id}|${trustedDevice.deviceId}|${sessionId}|${clientHello.ephPubC}|${ephPubS}|${clientHello.nonceC}|${nonceS}`;
-  const sigS = await sign(hostIdentity.signPrivateJwk, canonicalS);
+  const canonicalS = `hello-s-v1|${hostIdentity.id}|${deviceKey.deviceId}|${sessionId}|${clientHello.ephPubC}|${ephPubS}|${clientHello.nonceC}|${nonceS}`;
+  const sigS = await sign(hostIdentity, canonicalS);
 
   const keys = await deriveSessionKeys({
     myEphPrivateKey: ephS.privateKey,
@@ -650,7 +664,7 @@ export async function acceptClientHello({
     nonceC: clientHello.nonceC,
     nonceS,
     hostId: hostIdentity.id,
-    deviceId: trustedDevice.deviceId,
+    deviceId: deviceKey.deviceId,
     sessionId,
   });
 
@@ -661,7 +675,7 @@ export async function acceptClientHello({
       v: 1 as const,
       type: 'server_hello' as const,
       hostId: hostIdentity.id,
-      deviceId: trustedDevice.deviceId,
+      deviceId: deviceKey.deviceId,
       sessionId,
       ephPubS,
       nonceS,
@@ -680,7 +694,7 @@ export async function finishClientHandshake({
 }: {
   hostId: string;
   hostSignPublic: string;
-  deviceIdentity: Identity;
+  deviceIdentity: DeviceIdentity;
   clientState: Awaited<ReturnType<typeof createClientHello>>['state'];
   serverHello: ServerHello;
 }): Promise<Session> {

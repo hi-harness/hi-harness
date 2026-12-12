@@ -160,6 +160,13 @@ type MemoryEntryPage<T> = Page<T> & {
   total?: number;
   typeCounts?: Record<MemoryEntry['type'], number>;
 };
+// Embedded images must stay within the Gateway's read-only media routes.
+export function isChatMediaPath(path: string) {
+  return /^\/v1\/(?:chat\/attachments\/[\w-]+\/content|(?:chat\/)?conversations\/[\w-]+\/artifacts\/[\w-]+\/preview)(?:\?[^#\s]*)?$/.test(
+    path,
+  );
+}
+
 export function chatAttachmentUploadPath(name: string): string {
   return '/v1/chat/attachments?' + new URLSearchParams({ name }).toString();
 }
@@ -623,6 +630,9 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       ),
     channelAuthorization: (flowId: string) =>
       request<{ status: AuthorizationStatus }>('/v1/authorization/' + encodeURIComponent(flowId)),
+    conversations: () => request<{ items: ConversationView[] }>('/v1/conversations'),
+    notifications: () =>
+      request<import('@hi-harness/contracts').AttentionSnapshot>('/v1/notifications'),
     agents: () => request<{ items: AgentView[] }>('/v1/agents'),
     createAgent: (name: string, clientAgentId: string) =>
       request<AgentView>('/v1/agents', 'POST', { name, clientAgentId }),

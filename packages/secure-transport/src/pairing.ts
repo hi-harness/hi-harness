@@ -56,19 +56,19 @@ function validateRoute(
 
 // An advertised alternative can be unusable under a client's stricter local TLS policy.
 // Discard it independently of the authenticated connection and never carry extra fields to storage.
-export function encryptedRoutes(value: unknown): EncryptedRoute[] {
+export function encryptedRoutes(value: unknown, policy: RelayPolicy = {}): EncryptedRoute[] {
   if (!Array.isArray(value)) return [];
   const routes = new Map<string, EncryptedRoute>();
   for (const input of value.slice(0, 32)) {
     try {
-      validateRoute(input, {});
+      validateRoute(input, policy);
     } catch {
       continue;
     }
     if (input.transport === 'hub')
-      routes.set(input.relayUrl, { transport: 'hub', relayUrl: input.relayUrl });
+      routes.set('hub:' + input.relayUrl, { transport: 'hub', relayUrl: input.relayUrl });
     else
-      routes.set(input.directUrl, {
+      routes.set('direct:' + input.directUrl, {
         transport: 'direct-e2ee',
         directUrl: input.directUrl,
         ...(input.tlsFingerprintSha256 ? { tlsFingerprintSha256: input.tlsFingerprintSha256 } : {}),
@@ -149,6 +149,7 @@ export function isPairingLink(uri: string) {
 }
 
 function readInvite(uri: string) {
+  if (uri.startsWith('#/pair?d=')) uri = 'hhpair://v1' + uri.slice(6);
   const match = webTicket.exec(uri);
   if (match?.[1]) relayOrigin(match[1]);
   const data = match?.[2] ?? nativeTicket.exec(uri)?.[1];

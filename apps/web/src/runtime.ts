@@ -1,58 +1,50 @@
-import type { Hub } from './hub-e2ee';
+import type { Connection } from './browser.js';
+import type {
+  AgentView,
+  ConversationView,
+  RuntimePermission,
+  ChatAttachmentView,
+  ChatSnapshot,
+  RuntimeApproval,
+  RuntimeApprovalDecision,
+  AttentionItem,
+} from '@hi-harness/contracts';
+import {
+  chatAttachmentUploadPath,
+  chatAttachmentContentPath,
+  isChatMediaPath,
+  createChatClient,
+  createIngestionClient,
+} from '@hi-harness/client-sdk';
 import type { ApprovalDecision, RunStep } from './ui/index';
-
-export interface Agent {
-  agentId: string;
-  name: string;
-}
-export interface Conversation {
-  conversationId: string;
-  title: string;
-  purpose?: 'main' | 'history' | 'goal';
-  goalId?: string;
-  sidechatArchived?: boolean;
-}
+export type Agent = Pick<AgentView, 'agentId' | 'name'>;
+export type Conversation = Pick<
+  ConversationView,
+  'conversationId' | 'title' | 'purpose' | 'goalId'
+>;
 export interface WorkItem {
   title: string;
   state: string;
-  goalId?: string;
+  goalId?: string | null;
   taskId?: string;
   worker?: string;
 }
-export interface Notice {
-  title: string;
-  summary: string;
-  conversationId: string;
-  createdAt: string;
+type Notice = Pick<AttentionItem, 'title' | 'summary' | 'createdAt' | 'conversationId'> & {
   seen?: boolean;
-}
-export interface Approval {
-  id: string;
-  kind: string;
-  details: unknown;
-}
-export type Permission = 'ask' | 'auto' | 'full';
-
-export interface Attachment {
-  attachmentId?: string;
-  name: string;
-  kind?: string;
-  mimeType?: string;
-  sizeBytes?: number;
-  contentPath?: string;
-}
+};
+export type Permission = RuntimePermission;
 export type Media = { name: string; path: string; image: boolean };
-const contentPath =
-  /^\/v1\/chat\/(?:attachments\/[^/?#\s]+\/content|conversations\/[^/?#\s]+\/artifacts\/[^/?#\s]+\/preview)(?:\?[^#\s]*)?$/;
-export function extractMedia({ text, attachments }: { text: string; attachments?: Attachment[] }) {
+export function extractMedia({
+  text,
+  attachments,
+}: {
+  text: string;
+  attachments?: ChatAttachmentView[];
+}) {
   const items = new Map<string, Media>();
   for (const a of attachments ?? []) {
-    const path =
-      a.contentPath ||
-      (a.attachmentId
-        ? '/v1/chat/attachments/' + encodeURIComponent(a.attachmentId) + '/content'
-        : '');
-    if (contentPath.test(path))
+    const path = chatAttachmentContentPath(a.attachmentId);
+    if (isChatMediaPath(path))
       items.set(path, {
         name: a.name,
         path,
@@ -60,20 +52,19 @@ export function extractMedia({ text, attachments }: { text: string; attachments?
       });
   }
   const body = text.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (match, name, path) => {
-    if (!contentPath.test(path)) return match;
+    if (!isChatMediaPath(path)) return match;
     if (!items.has(path)) items.set(path, { name: name || 'Image', path, image: true });
     return '';
   });
   return { text: body, items: [...items.values()] };
 }
-function attachmentClient(hub: Hub, agentId: string) {
-  const headers = { 'x-agent-id': agentId };
+function attachmentClient({ raw }: ReturnType<Connection['forAgent']>) {
   return {
     async read(path: string, signal?: AbortSignal) {
-      if (!contentPath.test(path)) throw new Error('invalid_attachment');
-      const r = await hub.requestRaw(
-        { method: 'GET', path, headers, responseType: 'base64' },
-        signal,
+      if (!isChatMediaPath(path)) throw new Error('invalid_attachment');
+      const r = await raw(
+        { method: 'GET', path, responseType: 'base64' },
+        signal ? { signal } : undefined,
       );
       if (r.status !== 200 || typeof r.bodyBase64 !== 'string')
         throw new Error('attachment_http_' + r.status);
@@ -87,147 +78,108 @@ function attachmentClient(hub: Hub, agentId: string) {
         reader.onerror = () => reject(reader.error);
         reader.readAsDataURL(file);
       });
-      const result = await hub.requestRaw({
+      const result = await raw({
         method: 'POST',
-        path: '/v1/chat/attachments',
+        path: chatAttachmentUploadPath(file.name),
         bodyBase64,
         headers: {
-          ...headers,
-          'x-attachment-name': encodeURIComponent(file.name),
           'content-type': file.type || 'application/octet-stream',
         },
       });
       if (result.status < 200 || result.status >= 300)
         throw new Error('upload_http_' + result.status);
-      const data = JSON.parse(result.bodyText ?? '{}');
-      const id = data.attachmentId ?? data.attachment?.attachmentId;
+      const { attachmentId: id } = JSON.parse(result.bodyText ?? '{}') as ChatAttachmentView;
       if (!id) throw new Error('invalid_upload_response');
       return { name: file.name, id: String(id) };
     },
   };
 }
-export interface Snapshot {
-  conversationId: string;
-  profileId: string;
-  permission?: Permission;
-  status: string;
-  canSend?: boolean;
-  runId?: string;
-  messages: {
-    id: string;
-    role: 'assistant' | 'user';
-    text: string;
-    attachments?: Attachment[];
-    createdAt?: string;
-  }[];
-  events?: {
-    runId: string;
-    event: {
-      type: string;
-      approvalRef: string;
-      request: Approval;
-      callId: string;
-      name: string;
-      failed: boolean;
-      input?: string;
-      output?: string;
-    };
-  }[];
-}
+export type Snapshot = Pick<
+  ChatSnapshot,
+  | 'conversationId'
+  | 'profileId'
+  | 'permission'
+  | 'status'
+  | 'canSend'
+  | 'runId'
+  | 'messages'
+  | 'events'
+>;
 export function runDetails(chat: Snapshot) {
-  const approvals = new Map<string, Approval>(),
+  const approvals = new Map<string, RuntimeApproval>(),
     steps = new Map<string, RunStep>();
   for (const { event: e, runId } of chat.events ?? []) {
     if (chat.runId && runId !== chat.runId) continue;
     if (e.type === 'approval_required' && chat.status === 'awaiting_approval')
       approvals.set(e.approvalRef, e.request);
     if (e.type === 'approval_resolved') approvals.delete(e.approvalRef);
-    if (e.type === 'tool_started' || e.type === 'tool_completed')
+    if (e.type === 'tool_started' || e.type === 'tool_completed') {
+      const detail = e.type === 'tool_completed' ? e.output : e.input;
       steps.set(e.callId, {
         name: e.name,
-        detail: e.output ?? e.input,
-        status: e.failed ? 'failed' : e.type === 'tool_completed' ? 'done' : 'running',
+        ...(detail !== undefined ? { detail } : {}),
+        status:
+          e.type === 'tool_completed' && e.failed
+            ? 'failed'
+            : e.type === 'tool_completed'
+              ? 'done'
+              : 'running',
       });
+    }
   }
   return { approvals: [...approvals.values()], steps: [...steps.values()] };
 }
-type Page<T> = { items: T[] };
-type Activity = {
-  received: { event: { client: { app: string }; body: unknown }; receive_timestamp: string };
-};
-type Update = { title: string; content: string; publishedAt: string; conversationId: string };
-export const decisions = { once: 'allow', always: 'allow-always', deny: 'deny' };
-export function runtime(hub: Hub, agentId: string) {
-  const get = <T>(path: string, body?: unknown) => hub.request<T>('/v1/' + path, body, agentId);
-  const chat = (id: string) => 'chat/conversations/' + encodeURIComponent(id);
-  // The current Runtime exposes the catalog at /conversations and per-conversation commands.
-  // Compact gateways expose /chat/conversations plus /chat/messages.
-  let compact: boolean | undefined;
-  const unsupported = (error: unknown) =>
-    [403, 404, 405].includes((error as { status: number }).status);
-  async function optionalPage<T>(path: string): Promise<Page<T>> {
-    try {
-      return await get<Page<T>>(path);
-    } catch (e) {
-      if (unsupported(e)) return { items: [] };
-      throw e;
-    }
-  }
+export const decisions = { once: 'allow', always: 'allow-always', deny: 'deny' } satisfies Record<
+  ApprovalDecision,
+  RuntimeApprovalDecision
+>;
+export function runtime(connection: Connection, agentId: string) {
+  const scoped = connection.forAgent(agentId);
+  const chat = createChatClient(scoped);
+  const ingestion = createIngestionClient(scoped);
   return {
-    attachments: attachmentClient(hub, agentId),
-    async conversations() {
-      let result: Page<Conversation> | Conversation[];
-      if (compact === false) result = await get<Page<Conversation>>('conversations');
-      else
-        try {
-          result = await get<Page<Conversation> | Conversation[]>('chat/conversations');
-          compact = true;
-        } catch (error) {
-          if (!unsupported(error)) throw error;
-          result = await get<Page<Conversation>>('conversations');
-          compact = false;
-        }
-      return (Array.isArray(result) ? result : result.items)
+    attachments: attachmentClient(scoped),
+    async conversations(): Promise<Conversation[]> {
+      return (await chat.conversations()).items
         .filter((c) => !c.sidechatArchived)
         .sort((a, b) => Number(b.purpose === 'main') - Number(a.purpose === 'main'));
     },
-    snapshot: (id: string) =>
-      get<Snapshot>(compact ? 'chat/snapshot?conversationId=' + encodeURIComponent(id) : chat(id)),
-    send: (id: string, text: string, clientMessageId: string, attachmentIds?: string[]) =>
-      compact
-        ? get('chat/messages', {
-            conversationId: id,
-            text,
-            clientMessageId,
-            ...(attachmentIds?.length ? { attachmentIds } : {}),
-          })
-        : get(chat(id) + '/messages', {
-            text,
-            clientMessageId,
-            ...(attachmentIds?.length ? { attachmentIds } : {}),
-          }),
-    interrupt: (id: string) => get(chat(id) + '/interrupt', {}),
-    approve: (id: string, approvalId: string, decision: ApprovalDecision) =>
-      get(chat(id) + '/approvals', { approvalId, decision: decisions[decision] }),
-    permission: (id: string, profileId: string, permission: Permission) =>
-      get(chat(id) + '/runtime', { profileId, permission }),
-    async work() {
-      const [goals, tasks, pending] = await Promise.all(
-        ['goals?limit=100', 'tasks?limit=100', 'tasks?limit=100&state=awaiting_confirmation'].map(
-          (path) => get<Page<WorkItem>>(path),
-        ),
+    snapshot: (id: string): Promise<Snapshot> => chat.get(id, 40, { paged: true }),
+    send: async (id: string, text: string, clientMessageId: string, attachmentIds?: string[]) => {
+      await chat.send(
+        id,
+        text,
+        clientMessageId,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        attachmentIds,
       );
+    },
+    interrupt: chat.interrupt,
+    approve: (id: string, approvalId: string, decision: ApprovalDecision) =>
+      chat.respondApproval(id, approvalId, decisions[decision]),
+    permission: async (id: string, profileId: string, permission: Permission) => {
+      await chat.selectRuntime(id, { profileId, permission });
+    },
+    async work(): Promise<(readonly WorkItem[])[]> {
+      const [goals, tasks, pending] = await Promise.all([
+        chat.goals(),
+        chat.allTasks(),
+        chat.pendingConfirmations(),
+      ]);
       return [
-        goals!.items,
-        tasks!.items.filter((t) => t.state !== 'awaiting_confirmation'),
-        pending!.items,
+        goals.items,
+        tasks.items.filter((t) => t.state !== 'awaiting_confirmation'),
+        pending.items,
       ];
     },
-    async feed() {
+    async feed(): Promise<Notice[]> {
       const [notices, updates, activity] = await Promise.all([
-        get<Page<Notice>>('notifications'),
-        optionalPage<Update>('goal-updates'),
-        optionalPage<Activity>('events?limit=50'),
+        chat.notifications(),
+        chat.goalUpdates(),
+        ingestion.events({ limit: 50 }),
       ]);
       const events = activity.items.map(({ received: { event, receive_timestamp } }) => ({
         title: event.client.app,

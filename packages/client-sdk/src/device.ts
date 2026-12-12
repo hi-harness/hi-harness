@@ -392,6 +392,8 @@ export function createDeviceClient(transport: Pick<ChatTransport, 'request'>) {
     login: (input: DevicePasswordLoginInput) =>
       request<DeviceLoginResult>('/v1/devices/login', 'POST', input),
     session: () => request<AccountSessionView>('/v1/auth/session'),
+    updateProfile: (profile: { deviceName: string; deviceModel?: string }) =>
+      request<{ ok: true }>('/v1/client/device-profile', 'POST', profile),
     logout: () => request<{ ok: true }>('/v1/auth/logout', 'POST', {}),
     directAccessStatus: () => request<DirectAccessStatusView>('/v1/direct-access/status'),
     updateDirectAccess: (update: DirectAccessSettingsUpdate) =>
@@ -407,11 +409,11 @@ export function createDeviceClient(transport: Pick<ChatTransport, 'request'>) {
           : PairingTicketView
       >('/v1/devices/pairing', 'POST', input ?? {}),
     renameDevice: (deviceId: string, alias: string) =>
-      request<{ device: false | { deviceId: string; alias: string } }>(
-        '/v1/devices/' + encodeURIComponent(deviceId) + '/rename',
-        'POST',
-        { alias },
-      ),
+      request<{
+        device:
+          | false
+          | Pick<DeviceGrantView, 'deviceId' | 'deviceName' | 'alias' | 'deviceModel' | 'online'>;
+      }>('/v1/devices/' + encodeURIComponent(deviceId) + '/rename', 'POST', { alias }),
     clearPairing: () => request<{ ok: true }>('/v1/devices/pairing/clear', 'POST', {}),
     listDevices: () => request<{ items: readonly DeviceGrantView[] }>('/v1/devices'),
     revokeDevice: (deviceId: string) =>

@@ -1,31 +1,6 @@
-import type { Host } from './hub-e2ee.ts';
-import { relayOrigin } from './pairing.ts';
+import type { Host } from './browser.js';
+import { probeHost } from '@hi-harness/secure-transport/client';
 export type Status = 'online' | 'offline' | 'connecting' | 'reconnecting' | 'disconnected';
-export async function probeHost(
-  { hostId, directUrl, relayUrl }: Pick<Host, 'hostId' | 'directUrl' | 'relayUrl'>,
-  signal?: AbortSignal,
-): Promise<Status> {
-  try {
-    const base = relayOrigin(directUrl ?? relayUrl ?? '', {
-      allowInsecureLoopbackHttp: !directUrl,
-    }).replace(/^ws/, 'http');
-    const path = directUrl
-      ? '/healthz'
-      : '/v1/relay/host-status?hostId=' + encodeURIComponent(hostId);
-    const response = await fetch(base + path, {
-      cache: 'no-store',
-      credentials: 'omit',
-      redirect: 'error',
-      signal,
-    });
-    if (!response.ok) return 'disconnected';
-    const result = await response.json();
-    if (!result.ok || (result.hostId && result.hostId !== hostId)) return 'disconnected';
-    return directUrl || result.online === true ? 'online' : 'offline';
-  } catch {
-    return 'disconnected';
-  }
-}
 export function watchHost(host: Host, update: (status: Status) => void) {
   let request: AbortController | undefined;
   function check() {

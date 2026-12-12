@@ -13,6 +13,7 @@ import { startHubRelayServer } from '../../../apps/hub/dist/index.js';
 import { createDebugExecution, debugContext } from '../../../packages/conversations/dist/debug.js';
 import {
   createSecureTransport,
+  createEncryptedTransport,
   generateIdentity,
   parseHubPairingUri,
   createHubRelayChannel,
@@ -213,6 +214,17 @@ test(
         target.tlsFingerprintSha256,
       ),
     });
+    const mobile = await createEncryptedTransport({
+      ...target,
+      deviceIdentity,
+      directChannel,
+      allowInsecureLoopbackHttp: true,
+    });
+    t.after(() => mobile.close());
+    const bound = await mobile.request('/v1/auth/session');
+    assert.equal(bound.device.deviceId, grant.deviceId);
+    assert.equal(mobile.transportKind, 'direct-e2ee');
+    mobile.addRoutes(bound.encryptedRoutes);
     const direct = await createSecureTransport(viaDirect(deviceIdentity));
     t.after(() => direct.close());
     assert.equal((await direct.chat.request('/v1/auth/session')).device.deviceId, grant.deviceId);
@@ -241,11 +253,32 @@ test(
     await assert.rejects(viaHub.chat.request('/v1/me'), /untrusted_device/);
     await api('direct-access/settings', { enabled: false });
     await closedDirect.promise;
+    assert.equal((await mobile.request('/v1/auth/session')).device.deviceId, grant.deviceId);
+    assert.equal(mobile.transportKind, 'hub');
+    assert.equal(mobile.activeUrl, relay.url);
+    assert.equal((await mobile.gateway.main()).conversationId, main.conversationId);
+    assert.equal((await api('devices', undefined, owner)).items.length, 1);
     assert.equal((await client.chat.request('/v1/me')).accountId, session.account.accountId);
     assert.equal(
       (await client.chat.request('/v1/conversations/main')).conversationId,
       main.conversationId,
     );
+    assert.equal((await api('devices/missing/rename', { alias: 'invalid' }, owner)).device, false);
+    assert.deepEqual(
+      await client.chat.request('/v1/client/device-profile', 'POST', {
+        deviceId: 'missing',
+        deviceName: 'Tablet'.repeat(30),
+        deviceModel: 'iPad',
+        alias: 'bad',
+      }),
+      { ok: true },
+    );
+    const updated = (await api(list, undefined, owner)).items[0];
+    assert.equal(updated.alias, params.alias);
+    assert.equal(updated.deviceModel, 'iPad');
+    assert.equal(updated.deviceName.length, 64);
+    for (const value of ['Tablet', 'iPad', params.alias])
+      assert.ok(!frames.join('').includes(value));
     await client.chat.request('/v1/client/device-profile', 'POST', { deviceName: 'Renamed' });
     assert.equal((await api(list, undefined, owner)).items[0].deviceName, 'Renamed');
     const secondIdentity = await generateIdentity();

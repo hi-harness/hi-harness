@@ -108,7 +108,7 @@ export function Shell(props: Props) {
   const agents = useRead(async () =>
     session === 'demo'
       ? [{ agentId: 'demo', name: 'Hai' }]
-      : (await session.hub.request<{ items: Agent[] }>('/v1/agents')).items,
+      : (await session.connection.gateway.agents()).items,
   );
   const id = selected || agents.data?.[0]?.agentId;
   if (!id)
@@ -123,11 +123,13 @@ export function Shell(props: Props) {
   return <Workspace key={id} {...props} id={id} agents={agents.data!} select={select} />;
 }
 
-function Workspace(props: Props & { id: string; agents: Agent[]; select: (id: string) => void }) {
+function Workspace(
+  props: Props & { id: string; agents: readonly Agent[]; select: (id: string) => void },
+) {
   const { session, id, agents, select, leave } = props,
     t = useCopy();
   const api = useMemo(
-    () => (session === 'demo' ? demo(t) : runtime(session.hub, id)),
+    () => (session === 'demo' ? demo(t) : runtime(session.connection, id)),
     [session, id],
   );
   const [state, setState] = useState<ConnectionState>('connecting'),
@@ -139,9 +141,16 @@ function Workspace(props: Props & { id: string; agents: Agent[]; select: (id: st
   useEffect(() => {
     if (session === 'demo') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const stop = session.hub.subscribe(
-      id,
-      (event) => {
+    const sync = session.connection.forAgent(id).connect({
+      onEvent: (event) => {
+        if (event.type === 'pong') return;
+        if (
+          event.type === 'error' &&
+          ['unauthenticated', 'device_revoked', 'unauthorized'].includes(event.code)
+        ) {
+          setState('unauthorized');
+          return;
+        }
         if (event.type === 'invalidate' && !event.conversationIds) refreshCatalog((n) => n + 1);
         if (!timer)
           timer = setTimeout(() => {
@@ -149,11 +158,14 @@ function Workspace(props: Props & { id: string; agents: Agent[]; select: (id: st
             setVersion((n) => n + 1);
           }, 350);
       },
-      setState,
-    );
+      onState: (state) =>
+        setState((last) =>
+          state === 'disconnected' ? (last === 'unauthorized' ? last : 'offline') : state,
+        ),
+    });
     return () => {
       clearTimeout(timer);
-      stop();
+      sync.close();
     };
   }, [session, id]);
   const list = useRead(api.conversations, catalogVersion);
@@ -257,7 +269,11 @@ function Workspace(props: Props & { id: string; agents: Agent[]; select: (id: st
             ) : (
               <>
                 <b>{session.host.hostName}</b>
-                <StatusPill host={session.host} sync={state} />
+                <StatusPill
+                  host={session.host}
+                  sync={state}
+                  route={session.connection.transportKind}
+                />
               </>
             )}
           </small>
@@ -265,7 +281,9 @@ function Workspace(props: Props & { id: string; agents: Agent[]; select: (id: st
         {session !== 'demo' && state !== 'connected' && (
           <ConnectionStatusBanner
             state={state}
-            transport={session.host.directUrl ? 'Direct E2EE' : 'Hub E2EE'}
+            transport={
+              session.connection.transportKind === 'direct-e2ee' ? 'Direct E2EE' : 'Hub E2EE'
+            }
           />
         )}
         {page === 'chat' ? (
@@ -304,7 +322,7 @@ function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) 
     setSaving(true);
     setMessage('');
     try {
-      setName(await syncProfile(session.hub, name));
+      setName(await syncProfile(session.connection, name));
       setMessage(t('已同步', 'Synced'));
     } catch (error) {
       setMessage((error as Error).message);
@@ -341,8 +359,10 @@ function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) 
             <dd>{session.host.hostId}</dd>
             <dt>deviceId</dt>
             <dd>{session.host.identity.id}</dd>
-            <dt>{session.host.directUrl ? 'Direct E2EE' : 'Hub E2EE'}</dt>
-            <dd>{session.host.directUrl ?? session.host.relayUrl}</dd>
+            <dt>
+              {session.connection.transportKind === 'direct-e2ee' ? 'Direct E2EE' : 'Hub E2EE'}
+            </dt>
+            <dd>{session.connection.activeUrl}</dd>
           </dl>
         </>
       )}
@@ -354,7 +374,7 @@ function Settings({ mode, toggleTheme, toggleLanguage, session, leave }: Props) 
               className="danger"
               onClick={() => {
                 if (confirm(t('删除此主机在本机的密钥？', 'Remove this host and local key?')))
-                  leave(session.host.hostId);
+                  leave(session.host.profileId);
               }}
             >
               {t('取消配对', 'Unpair')}

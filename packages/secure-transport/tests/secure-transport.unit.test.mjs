@@ -42,7 +42,7 @@ async function setup(now = Date.now, authority) {
     async exchange(frame) {
       frames.push(frame);
       const { status, body } = await host.handleRpcEnvelope(frame);
-      if (status !== 200) throw Object.assign(new Error(body.error), { status });
+      if (status !== 200) throw Object.assign(new Error(body.error), { status, code: body.error });
       return body;
     },
     openStream(handlers) {
@@ -316,7 +316,7 @@ test(
       closed = Promise.withResolvers();
     client.sync('cursor', { message: ready.resolve, error: ready.reject, close: closed.resolve });
     assert.deepEqual(await ready.promise, { type: 'caught_up', cursor: 'cursor' });
-    assert.equal(host.listDevices()[0].online, true);
+    assert.equal(host.isOnline(client.deviceId), true);
     await host.revokeDevice(client.deviceId);
     await closed.promise;
     await assert.rejects(client.chat.request('/v1/me'), /untrusted_device/);
@@ -397,30 +397,14 @@ test('connector handles connect timeout, bounded backoff, heartbeat and a sleep 
   assert.equal(sockets.length, 3);
 });
 
-test('device profile is private, session scoped and independent of the host alias', async (t) => {
+test('pairing encrypts and normalizes the submitted device metadata', async (t) => {
   const { options, host, frames } = await setup();
+  t.after(() => host.closeAll());
   await pairDevice({ ...options, deviceName: ' Phone\n ', deviceModel: 'iPhone Safari' });
-  const client = await createSecureTransport(options);
-  t.after(() => client.close());
-  const id = client.deviceId;
-  assert.equal(host.listDevices()[0].deviceName, 'Phone');
-  assert.equal(host.listDevices()[0].deviceModel, 'iPhone Safari');
-  assert.equal(await host.renameDevice('missing', 'no'), false);
-  assert.equal((await host.renameDevice(id, ' Guest ')).alias, 'Guest');
-  assert.deepEqual(
-    await client.chat.request('/v1/client/device-profile', 'POST', {
-      deviceId: 'missing',
-      deviceName: 'Tablet'.repeat(30),
-      deviceModel: 'iPad',
-      alias: 'bad',
-    }),
-    { ok: true },
-  );
-  const d = host.listDevices()[0];
-  assert.equal(d.alias, 'Guest');
-  assert.equal(d.deviceModel, 'iPad');
-  assert.equal(d.deviceName.length, 64);
-  for (const value of ['Guest', 'Tablet', 'Phone', 'iPad', options.pairCode, options.hostName])
+  const device = host.registered(options.deviceIdentity.id);
+  assert.equal(device.deviceName, 'Phone');
+  assert.equal(device.deviceModel, 'iPhone Safari');
+  for (const value of ['Phone', 'iPhone Safari', options.pairCode, options.hostName])
     assert.ok(!JSON.stringify(frames).includes(value));
 });
 
@@ -429,7 +413,6 @@ test('managed host rejects failed enrollment and gates existing sessions, profil
   let registered;
   const authority = {
     getDevice: (id) => (registered?.deviceId === id ? registered : undefined),
-    devices: () => (registered ? [registered] : []),
     async pair(code, device) {
       if (!allowed) throw new Error('storage unavailable');
       registered = device;
@@ -438,14 +421,11 @@ test('managed host rejects failed enrollment and gates existing sessions, profil
     async authorize() {
       if (!allowed) throw Object.assign(new Error('revoked'), { status: 401 });
     },
-    async update() {
-      assert.fail('profile must be dispatched through Runtime');
-    },
   };
   const { host, options } = await setup(Date.now, authority);
   t.after(() => host.closeAll());
   await assert.rejects(pairDevice(options));
-  assert.deepEqual(host.listDevices(), []);
+  assert.equal(registered, undefined);
   allowed = true;
   assert.throws(() => host.createPairInvite({}), /identity_pairing_required/);
   await pairDevice({ ...options, ...host.createPairInvite({}, issued()) });
@@ -457,7 +437,7 @@ test('managed host rejects failed enrollment and gates existing sessions, profil
     client.chat.request('/v1/client/device-profile', 'POST', { deviceName: 'forbidden' }),
   );
   await assert.rejects(createSecureTransport(options));
-  assert.equal(host.listDevices()[0].deviceName, 'Unknown Device');
+  assert.equal(registered.deviceName, 'Unknown Device');
 });
 
 test('replacing a key registration invalidates its old session even with identical public keys', async (t) => {
@@ -554,4 +534,42 @@ test('route selection retries handshakes only and never resends an ambiguous ope
     await assert.rejects(channel.exchange({ type }), /offline/);
   await channel.exchange({ type: 'client_hello' });
   assert.deepEqual(received, ['client_hello']);
+});
+
+test('the shared encrypted stream detects a lost pong and hands reconnect back to the SDK', async (t) => {
+  const { host, options } = await setup();
+  t.after(() => host.closeAll());
+  await pairDevice(options);
+  const open = options.channel.openStream;
+  const ping = Promise.withResolvers();
+  let sends = 0;
+  options.channel.openStream = (handlers) => {
+    const wire = open(handlers);
+    return {
+      close: wire.close,
+      send: (frame) => {
+        if (++sends <= 2) wire.send(frame);
+        else ping.resolve();
+      },
+    };
+  };
+  const client = await createSecureTransport(options);
+  t.after(() => client.close());
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const connected = Promise.withResolvers(),
+    lost = Promise.withResolvers();
+  client.chat.connect({
+    onEvent: (e) => {
+      if (e.type === 'caught_up') connected.resolve();
+    },
+    onState: (state) => {
+      if (state === 'reconnecting') lost.resolve();
+    },
+  });
+  await connected.promise;
+  t.mock.timers.tick(15000);
+  await ping.promise;
+  assert.equal(sends, 3);
+  t.mock.timers.tick(15000);
+  await lost.promise;
 });

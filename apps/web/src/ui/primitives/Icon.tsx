@@ -118,7 +118,7 @@ export type IconName = keyof typeof shapes;
 export interface IconProps {
   name: IconName;
   size?: number;
-  color?: string;
+  color?: string | undefined;
 }
 export function Icon({ name, size = 20, color }: IconProps) {
   const theme = useTheme(),
