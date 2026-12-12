@@ -123,6 +123,7 @@ export const statusCodes: Record<ErrorCode, number> = {
   local_data_conflict: 409,
   codex_thread_busy: 409,
   sidechat_running: 409,
+  sidechat_model_required: 409,
   cursor_expired: 409,
   unavailable: 503,
   unknown_outcome: 503,

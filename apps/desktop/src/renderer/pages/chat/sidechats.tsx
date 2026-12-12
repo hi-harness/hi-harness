@@ -22,6 +22,7 @@ import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { t } from '../../i18n/locale.js';
 import {
   createSidechatDraft,
+  isSidechatModelRequired,
   readySidechatSources,
   sidechatCreateSources,
   type RuntimeStatus,
@@ -34,6 +35,7 @@ type Edit = (
       kind: 'create';
       id: string;
       sources?: SidechatWorkspace['sources'];
+      needsPiModel?: boolean;
       unconfirmed?: true;
     }
   | { kind: 'folder-create'; id: string }
@@ -224,6 +226,7 @@ export function Sidechats({
 
     try {
       let sources = pendingDraft.current?.sources;
+      let needsPiModel = false;
       if (!sources) {
         try {
           const current = await (workspaceRequest.current ??
@@ -233,7 +236,7 @@ export function Sidechats({
             setEdit(edit);
             return;
           }
-          sources = await readySidechatSources(client, current.sources);
+          ({ sources, needsPiModel } = await readySidechatSources(client, current.sources));
         } catch {
           if (currentRequest()) setEdit(edit);
           return;
@@ -243,7 +246,7 @@ export function Sidechats({
       if (!currentRequest()) return;
       setError(undefined);
       if (sources.length !== 1) {
-        setEdit({ ...edit, sources });
+        setEdit({ ...edit, sources, needsPiModel });
         return;
       }
 
@@ -264,7 +267,12 @@ export function Sidechats({
         } else if (mounted.current) {
           void refresh(true);
         }
-      } catch {
+      } catch (error) {
+        if (isSidechatModelRequired(error)) {
+          pendingDraft.current = undefined;
+          if (currentRequest()) setEdit({ ...edit, sources: [], needsPiModel: true });
+          return;
+        }
         // Keep the pending identity even if closing the editor invalidated this request.
         if (currentRequest()) setEdit({ ...edit, sources, unconfirmed: true });
       }
@@ -758,11 +766,14 @@ function SidechatEditor({
     edit.kind === 'folder' ? edit.folder.name : edit.kind === 'session' ? edit.session.title : '',
   );
   const initialSources = edit.kind === 'create' ? (edit.sources ?? []) : [];
+  const [missingModelProfiles, setMissingModelProfiles] = useState(new Set<string>());
+  const needsPiModel =
+    edit.kind === 'create' && (edit.needsPiModel || missingModelProfiles.size > 0);
   const [chosenProfileId, setProfileId] = useState(
     () => sidechatCreateSources(initialSources, 'loaded').profileId,
   );
   const { sources, profileId, canCreateChat } = sidechatCreateSources(
-    initialSources,
+    initialSources.filter((source) => !missingModelProfiles.has(source.profileId)),
     runtimeStatus,
     chosenProfileId,
   );
@@ -821,8 +832,11 @@ function SidechatEditor({
     try {
       await action();
       if (mounted.current) onClose();
-    } catch {
-      if (mounted.current) setError(t('desktop.sidechats.saveUnconfirmed'));
+    } catch (error) {
+      if (!mounted.current) return;
+      if (edit.kind === 'create' && isSidechatModelRequired(error))
+        setMissingModelProfiles((current) => new Set([...current, profileId]));
+      else setError(t('desktop.sidechats.saveUnconfirmed'));
     } finally {
       submitting.current = false;
       if (mounted.current) setPending(false);
@@ -950,13 +964,21 @@ function SidechatEditor({
                     ? 'settings.harnessSettings.loading'
                     : runtimeStatus === 'error'
                       ? 'desktop.sidechats.loadFailed'
-                      : 'desktop.sidechats.noRuntime',
+                      : needsPiModel
+                        ? 'desktop.chat.noModels'
+                        : 'desktop.sidechats.noRuntime',
                 )}
               />
             </label>
             {runtimeStatus === 'loaded' && (
               <div className="connection-hint">
-                <p role="status">{t('settings.harnessSettings.installACompatibleCliThen')}</p>
+                <p role="status">
+                  {t(
+                    needsPiModel
+                      ? 'desktop.sidechats.configurePiModel'
+                      : 'settings.harnessSettings.installACompatibleCliThen',
+                  )}
+                </p>
                 <button type="button" className="pill" onClick={onConfigureRuntime}>
                   {t('desktop.sidechats.configureRuntime')}
                 </button>
