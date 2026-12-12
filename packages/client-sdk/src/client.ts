@@ -97,6 +97,11 @@ export function createGatewayClient(configuration: GatewayClientOptions) {
     renameAgent: (agentId: string, name: string) =>
       request<AgentView>('POST', '/v1/agents/' + encodeURIComponent(agentId) + '/name', { name }),
     main: () => request<ConversationView>('GET', '/v1/conversations/main'),
+    markNotificationsRead: (conversationId: string, messageIds: readonly string[]) =>
+      request<{ ok: boolean }>('POST', '/v1/notifications/read', {
+        conversationId,
+        messageIds: [...messageIds],
+      }),
     create: (title: string, clientConversationId: string = createRequestId()) =>
       request<ConversationView>('POST', '/v1/conversations', { title, clientConversationId }),
     snapshot: () => request<ConversationSnapshot>('GET', '/v1/sync/snapshot'),

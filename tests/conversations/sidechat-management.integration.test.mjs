@@ -111,6 +111,34 @@ test('Gateway exposes only hi harness sidechat management, validates commands, a
     folderId: 'folder',
   });
   assert.equal((await client.sidechats()).sessions[0].folderId, 'folder');
+
+  // Paginated first page must include workspace folders (B3), and archived=true lists archived sidechats.
+  const firstPage = await client.sidechats({ limit: 50 });
+  assert.ok(firstPage.folders.some((folder) => folder.id === 'folder'));
+  assert.equal(firstPage.sessions.length, 1);
+  assert.equal(firstPage.sessions[0].folderId, 'folder');
+
+  await client.manageSidechats({
+    action: 'archive',
+    conversationId: created.conversationId,
+    archived: true,
+  });
+  const activeAfterArchive = await client.sidechats({ limit: 50 });
+  assert.equal(activeAfterArchive.sessions.length, 0);
+  assert.ok(activeAfterArchive.folders.some((folder) => folder.id === 'folder'));
+
+  const archivedPage = await client.sidechats({ limit: 50, archived: true });
+  assert.equal(archivedPage.sessions.length, 1);
+  assert.equal(archivedPage.sessions[0].conversationId, created.conversationId);
+  assert.equal(archivedPage.sessions[0].archived, true);
+
+  await client.manageSidechats({
+    action: 'archive',
+    conversationId: created.conversationId,
+    archived: false,
+  });
+  assert.equal((await client.sidechats({ limit: 50 })).sessions.length, 1);
+  assert.equal((await client.sidechats({ limit: 50, archived: true })).sessions.length, 0);
   for (const body of [
     { action: 'folder-create', folderId: 'x', name: ' ' },
     { action: 'folder-create', folderId: 'x', name: 'X', roots: ['/tmp'] },

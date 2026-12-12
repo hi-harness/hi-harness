@@ -26,6 +26,8 @@ export interface ExternalMessageInput {
   sourceRef: string;
 }
 export interface DeliverMessageInput {
+  /** Host-only. Commit attachment ownership in the message transaction, before dispatch. */
+  bindAttachments?: (tx: import('@hi-harness/storage').StorageTransaction) => Promise<void>;
   /** Trusted Event receiver's admission token, revalidated atomically before enqueuing. */
   eventAdmission?: { runId: string | null };
   /** 仅控制聊天展示：省略显示 text，非空替换文案，空串隐藏无引用消息；模型仍使用 text。 */
@@ -67,7 +69,7 @@ export interface ConversationModelUpgrade {
 export interface ConversationService {
   sidechatConversations(
     context: RequestContext,
-    page?: { limit: number; before?: string; onlyId?: string },
+    page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<ConversationView[]>;
   setSidechatOrigin(
     context: RequestContext,

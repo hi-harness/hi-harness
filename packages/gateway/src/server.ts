@@ -35,12 +35,12 @@ import type { GatewayServices } from './ports.js';
 
 export function isDirectAccessRouteAllowed(method: string, pathname: string): boolean {
   if (method === 'GET') {
-    return /^\/v1\/(?:status|me(?:\/reply-style)?|agents|auth\/session|notifications|schedules|goal-updates|goals-tasks\/version|sync\/(?:snapshot|changes)|conversations(?:\/main|\/[^/]+(?:\/(?:messages|artifacts(?:\/[^/]+\/preview)?))?)?|runs\/[^/]+|outputs\/(?:channels|review-models|settings|[^/]+)|goals(?:\/[^/]+(?:\/(?:tasks(?:\/counts)?|progress|conversation|edit-draft))?)?|tasks(?:\/(?:counts|[^/]+))?|events(?:\/(?:batches\/[^/]+|[^/]+(?:\/request)?))?|chat\/(?:sidechats|conversations(?:\/[^/]+(?:\/runs\/[^/]+)?)?)|runtime-profiles(?:\/[^/]+\/(?:models|sidechat-permission))?)$/.test(
+    return /^\/v1\/(?:status|me(?:\/reply-style)?|agents|auth\/session|notifications|schedules|goal-updates|goals-tasks\/version|sync\/(?:snapshot|changes)|conversations(?:\/main|\/[^/]+(?:\/(?:messages|artifacts(?:\/[^/]+\/preview)?))?)?|runs\/[^/]+|outputs\/(?:channels|review-models|settings|[^/]+)|goals(?:\/[^/]+(?:\/(?:tasks(?:\/counts)?|progress|conversation|edit-draft))?)?|tasks(?:\/(?:counts|[^/]+))?|events(?:\/(?:batches\/[^/]+|[^/]+(?:\/request)?))?|chat\/(?:sidechats|attachments\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/content|references(?:\/[^/]+)?|conversations(?:\/[^/]+(?:\/runs\/[^/]+)?)?)|runtime-profiles(?:\/[^/]+\/(?:models|sidechat-permission))?)$/i.test(
       pathname,
     );
   }
   if (method === 'POST') {
-    return /^\/v1\/(?:devices\/(?:pair|login)|auth\/(?:logout|session\/reopen|profile)|me\/reply-style|agents(?:\/[^/]+\/name)?|conversations(?:\/[^/]+(?:\/(?:messages|artifacts|turns\/[^/]+\/(?:cancel|reconcile))))?|runs\/[^/]+\/cancel|outputs\/(?:settings|presence|[^/]+\/(?:claim|receipt))|goals(?:\/[^/]+\/(?:state|rules|tasks|attention|conversation))?|tasks(?:\/[^/]+\/(?:complete|confirm|state))?|chat\/(?:sidechats|conversations(?:\/(?:main|[^/]+\/(?:messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input)))?))$/.test(
+    return /^\/v1\/(?:devices\/(?:pair|login)|auth\/(?:logout|session\/reopen|profile)|me\/reply-style|agents(?:\/[^/]+\/name)?|notifications\/read|conversations(?:\/[^/]+(?:\/(?:messages|artifacts|turns\/[^/]+\/(?:cancel|reconcile))))?|runs\/[^/]+\/cancel|outputs\/(?:settings|presence|[^/]+\/(?:claim|receipt))|goals(?:\/[^/]+\/(?:state|rules|tasks|attention|conversation))?|tasks(?:\/[^/]+\/(?:complete|confirm|state))?|chat\/(?:sidechats|history-sessions\/create|attachments|references\/(?:list|projects|prepare)|conversations(?:\/(?:main|[^/]+\/(?:messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input)))?))$/.test(
       pathname,
     );
   }
@@ -279,8 +279,8 @@ export async function startGateway(
       response.writeHead(204, {
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
         'Access-Control-Allow-Headers': isDirectAccess
-          ? 'Authorization, Content-Type, X-Agent-Id'
-          : 'Authorization, Content-Type, X-Agent-Id, X-HH-Host-Credential',
+          ? 'Authorization, Content-Type, X-Agent-Id, X-Attachment-Name'
+          : 'Authorization, Content-Type, X-Agent-Id, X-Attachment-Name, X-HH-Host-Credential',
         'Access-Control-Max-Age': '600',
       });
       response.end();

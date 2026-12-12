@@ -415,6 +415,19 @@ test('Phase 1 direct secure access: pairing, dual-gateway isolation, route allow
   assert.equal(sessionView.status, 200);
   assert.equal(sessionView.json.device.deviceId, device1Id);
 
+  // Activity needs the account's event page without access to channel administration.
+  const readAsDevice = (path) =>
+    pinnedHttpsRequest(activeDirectUrl, path, {
+      ca: certPem,
+      expectedFp: ticket.tlsFingerprintSha256,
+      headers: { authorization: 'Bearer ' + device1Token },
+    });
+  const activity = await readAsDevice('/v1/events?limit=50');
+  assert.equal(activity.status, 200);
+  assert.ok(Array.isArray(activity.json.items));
+  assert.equal((await readAsDevice('/v1/events?limit=201')).status, 400);
+  assert.equal((await readAsDevice('/v1/connections')).status, 404);
+
   const agentsRes = await pinnedHttpsRequest(activeDirectUrl, '/v1/agents', {
     ca: certPem,
     expectedFp: ticket.tlsFingerprintSha256,
@@ -1490,4 +1503,183 @@ test('C1: device sessions receive redacted host workspace paths on both loopback
   const artifactsJson = await loopbackDeviceArtifacts.json();
   assert.equal('fileRoot' in artifactsJson[0], false);
   assert.equal(artifactsJson[0].path, 'notes/plan.md');
+});
+
+test('direct_access allows sidechat draft creation while blocking host history discovery/resume, and persists notification read receipts (B1, B6)', async (t) => {
+  const { isDirectAccessRouteAllowed, startGateway } = await import(
+    '../../packages/gateway/dist/index.js'
+  );
+  const { openSqliteStorage } = await import('../../plugins/storage/sqlite/dist/index.js');
+  const { createAttentionReadReceipts } = await import(
+    '../../packages/notifications/dist/index.js'
+  );
+  // B1: sidechat draft creation allowed; host history discovery/sources/resume remain blocked
+  assert.equal(isDirectAccessRouteAllowed('POST', '/v1/chat/history-sessions/create'), true);
+  assert.equal(isDirectAccessRouteAllowed('GET', '/v1/chat/history-sources'), false);
+  assert.equal(isDirectAccessRouteAllowed('GET', '/v1/chat/history-sessions'), false);
+  assert.equal(isDirectAccessRouteAllowed('POST', '/v1/chat/history-sessions/resume'), false);
+  // B6: notification read receipt route allowed
+  assert.equal(isDirectAccessRouteAllowed('POST', '/v1/notifications/read'), true);
+
+  const directory = await mkdtemp(join(tmpdir(), 'hh-b6-notifications-'));
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 3 }));
+
+  const storage = await openSqliteStorage({ dataRoot: directory });
+  t.after(() => storage.close());
+  const scope = { tenantId: 'b6-test', accountId: 'acct-1', agentId: 'agent-1' };
+  const ownerCtx = { scope, principalId: 'principal-1', requestId: 'req-seed', traceId: 'tr-seed' };
+  const conversationId = 'conv-b6';
+  const assistantMessageId = 'msg-b6-assistant-1';
+  await storage.transaction(ownerCtx, async (tx) => {
+    await tx.put('conversation-messages', {
+      id: `${conversationId}:000001:${assistantMessageId}`,
+      expectedRevision: null,
+      value: {
+        messageId: assistantMessageId,
+        conversationId,
+        seq: 1,
+        role: 'assistant',
+        text: 'Task finished: AMBER-STEER',
+        createdAt: new Date().toISOString(),
+      },
+    });
+  });
+
+  const attentionReads = createAttentionReadReceipts(storage);
+  let notifyCount = 0;
+  const unsub = attentionReads.subscribe(ownerCtx, () => {
+    notifyCount++;
+  });
+  t.after(unsub);
+
+  const baseAttention = {
+    cursor: 'c1',
+    items: [
+      {
+        key: 'result:run-b6',
+        kind: 'result',
+        conversationId,
+        messageId: assistantMessageId,
+        title: 'Main chat',
+        summary: 'Task finished: AMBER-STEER',
+        createdAt: new Date().toISOString(),
+        requiresAction: false,
+        systemNotification: true,
+      },
+    ],
+    activeWork: [],
+    runningCount: 0,
+    queuedCount: 0,
+  };
+  const gwDeps = {
+    status: { protocolVersion: 1, persistence: 'sqlite', execution: 'debug_echo' },
+    authenticate: async (token) => {
+      if (token === 'desktop-tok' || token === 'device-tok') {
+        return { scope, principalId: 'principal-1', requestId: 'req', traceId: 'tr' };
+      }
+      throw new Error('unauthenticated');
+    },
+    sessionDevice: async (token) =>
+      token === 'device-tok'
+        ? {
+            deviceId: 'dev-b6',
+            platform: 'android',
+            deviceName: 'Pixel',
+            grantSource: 'pairing',
+            createdAt: new Date().toISOString(),
+            lastSeenAt: new Date().toISOString(),
+          }
+        : null,
+    readAttention: async () => baseAttention,
+    attentionReads,
+    conversations: {
+      main: async () => ({ conversationId }),
+      list: async () => [],
+      create: async () => ({ conversationId }),
+      get: async () => ({ conversationId }),
+      messages: async () => ({ items: [] }),
+      send: async () => ({}),
+      cancel: async () => {},
+      reconcile: async () => {},
+      snapshot: async () => ({ cursor: '0', conversations: [], messages: [], turns: [] }),
+      changes: async () => ({ items: [] }),
+    },
+  };
+
+  const { caPem, leafCertPem, leafKeyPem } = createLocalCaAndLeafCert();
+  const certFile = join(directory, 'b6-cert.pem');
+  const keyFile = join(directory, 'b6-key.pem');
+  await writeFile(certFile, leafCertPem, { mode: 0o600 });
+  await writeFile(keyFile, leafKeyPem, { mode: 0o600 });
+  const leafFp = createHash('sha256')
+    .update(new X509Certificate(leafCertPem).publicKey.export({ type: 'spki', format: 'der' }))
+    .digest('base64url');
+
+  const directGw = await startGateway(
+    {
+      surface: 'direct_access',
+      host: '127.0.0.1',
+      port: 0,
+      allowedHosts: ['127.0.0.1'],
+      tls: { certFile, keyFile },
+    },
+    gwDeps,
+  );
+  t.after(() => directGw.close());
+  const loopbackGw = await startGateway({ surface: 'default', host: '127.0.0.1', port: 0 }, gwDeps);
+  t.after(() => loopbackGw.close());
+
+  // Before opening: unread on both Desktop and Mobile
+  const before = await (
+    await fetch(loopbackGw.url + '/v1/notifications', {
+      headers: { authorization: 'Bearer desktop-tok' },
+    })
+  ).json();
+  assert.equal(Boolean(before.items[0].seen), false);
+
+  // Mobile marks read over direct_access
+  const markRes = await pinnedHttpsRequest(directGw.url, '/v1/notifications/read', {
+    method: 'POST',
+    ca: caPem,
+    expectedFp: leafFp,
+    headers: { authorization: 'Bearer device-tok' },
+    body: { conversationId, messageIds: [assistantMessageId] },
+  });
+  assert.equal(markRes.status, 200);
+  assert.deepEqual(markRes.json, { ok: true });
+  assert.equal(notifyCount, 1, 'must notify attentionReads subscribers for live sync');
+
+  // Desktop sees seen === true immediately
+  const afterDesktop = await (
+    await fetch(loopbackGw.url + '/v1/notifications', {
+      headers: { authorization: 'Bearer desktop-tok' },
+    })
+  ).json();
+  assert.equal(afterDesktop.items[0].seen, true);
+
+  // New attentionReads instance on same SQLite persists seen === true across restart
+  const restartedReads = createAttentionReadReceipts(storage);
+  const afterRestart = await restartedReads.annotate(ownerCtx, baseAttention);
+  assert.equal(afterRestart.items[0].seen, true);
+
+  // Host history discovery & resume remain 404 on direct_access
+  const blockedList = await pinnedHttpsRequest(
+    directGw.url,
+    '/v1/chat/history-sessions?profileId=codex',
+    {
+      method: 'GET',
+      ca: caPem,
+      expectedFp: leafFp,
+      headers: { authorization: 'Bearer device-tok' },
+    },
+  );
+  assert.equal(blockedList.status, 404);
+  const blockedResume = await pinnedHttpsRequest(directGw.url, '/v1/chat/history-sessions/resume', {
+    method: 'POST',
+    ca: caPem,
+    expectedFp: leafFp,
+    headers: { authorization: 'Bearer device-tok' },
+    body: { profileId: 'codex', nativeSessionId: 'fake' },
+  });
+  assert.equal(blockedResume.status, 404);
 });

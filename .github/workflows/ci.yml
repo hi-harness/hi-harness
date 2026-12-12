@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       core: ${{ steps.scope.outputs.core }}
+      mobile: ${{ steps.scope.outputs.mobile }}
       docs: ${{ steps.scope.outputs.docs }}
       website: ${{ steps.scope.outputs.website }}
       macos: ${{ steps.scope.outputs.macos }}
@@ -47,6 +48,60 @@ jobs:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
       - run: pnpm check:full
+
+  mobile:
+    name: Mobile Checks
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - run: pnpm mobile:check
+
+  mobile-android:
+    name: Mobile Android Build
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: pnpm --filter @hi-harness/contracts build && pnpm --filter @hi-harness/client-sdk build && pnpm --filter @hi-harness/design-tokens build
+      - name: Prebuild Android project
+        env:
+          CI: '1'
+        run: pnpm --filter @hi-harness/mobile exec expo prebuild --platform android --no-install
+      - name: Assemble Android Release APK
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,x86_64
+
+  mobile-ios:
+    name: Mobile iOS Build
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ./.github/actions/setup
+      - run: pnpm --filter @hi-harness/contracts build && pnpm --filter @hi-harness/client-sdk build && pnpm --filter @hi-harness/design-tokens build
+      - name: Prebuild iOS project
+        env:
+          CI: '1'
+        run: pnpm --filter @hi-harness/mobile exec expo prebuild --platform ios --no-install
+      - name: Install CocoaPods
+        working-directory: apps/mobile/ios
+        run: pod install
+      - name: Build iOS Simulator app
+        working-directory: apps/mobile/ios
+        run: xcodebuild -workspace hiharness.xcworkspace -scheme hiharness -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
 
   macos:
     name: macOS
@@ -100,7 +155,7 @@ jobs:
   gate:
     name: CI passed
     if: always()
-    needs: [changes, core, macos, windows, website, drivers]
+    needs: [changes, core, mobile, mobile-android, mobile-ios, macos, windows, website, drivers]
     runs-on: ubuntu-latest
     steps:
       - name: Require every selected check to pass

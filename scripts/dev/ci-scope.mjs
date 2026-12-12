@@ -5,7 +5,14 @@ import { pathToFileURL } from 'node:url';
 const drivers = ['codex', 'pi', 'openclaw', 'opencode', 'dsh'];
 
 export function checksFor(paths) {
-  const checks = { core: false, macos: false, windows: false, docs: false, website: false };
+  const checks = {
+    core: false,
+    mobile: false,
+    macos: false,
+    windows: false,
+    docs: false,
+    website: false,
+  };
   const selected = new Set();
   for (const path of paths) {
     const matches = (...patterns) => patterns.some((pattern) => posix.matchesGlob(path, pattern));
@@ -44,7 +51,15 @@ export function checksFor(paths) {
         'distributions/public/{distribution,package}.json',
       )
     ) {
-      return { core: true, macos: true, windows: true, docs: true, website: true, drivers };
+      return {
+        core: true,
+        mobile: true,
+        macos: true,
+        windows: true,
+        docs: true,
+        website: true,
+        drivers,
+      };
     }
 
     for (const driver of drivers) {
@@ -65,6 +80,16 @@ export function checksFor(paths) {
       selected.add('codex');
     if (path === 'tests/fixtures/pi-cli.mjs') selected.add('pi');
 
+    if (
+      matches(
+        'apps/mobile/**',
+        'apps/desktop/branding/hi-harness-logo-source.png',
+        'packages/{contracts,client-sdk,design-tokens}/**',
+      )
+    ) {
+      checks.mobile = true;
+    }
+
     const sharedDesktop = matches(
       'apps/desktop/*',
       'apps/desktop/{src,public,branding,tests}/**',
@@ -78,7 +103,8 @@ export function checksFor(paths) {
     if (
       sharedDesktop ||
       matches(
-        '**/*.swift',
+        'apps/desktop/**/*.swift',
+        'scripts/**/*.swift',
         'apps/desktop/native/**',
         'plugins/channels/macos-*/**',
         'scripts/{build,dev}/macos-*',

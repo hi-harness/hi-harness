@@ -1,0 +1,42 @@
+{
+  "expo": {
+    "name": "hi harness",
+    "slug": "hi-harness",
+    "version": "1.0.0",
+    "icon": "../desktop/branding/hi-harness-logo-source.png",
+    "scheme": ["hiharness", "hhpair"],
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.hiharness.mobile",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Scan QR codes to securely pair with your hi harness Runtime.",
+        "NSPhotoLibraryUsageDescription": "Choose photos to send as chat attachments.",
+        "NSLocalNetworkUsageDescription": "Connect directly to your hi harness Runtime on the local network."
+      }
+    },
+    "android": {
+      "package": "com.hiharness.mobile",
+      "edgeToEdgeEnabled": true,
+      "permissions": ["android.permission.CAMERA"]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow hi harness to scan pairing QR codes."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow hi harness to attach photos to your chats."
+        }
+      ],
+      "expo-secure-store",
+      "expo-sqlite"
+    ]
+  }
+}

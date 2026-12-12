@@ -4,6 +4,52 @@ export interface ParsedAttachmentLink {
   path: string;
 }
 
+export interface ChatAttachmentView {
+  attachmentId: string;
+  name: string;
+  kind: 'file' | 'image';
+  mimeType?: string;
+  sizeBytes?: number;
+}
+
+export const CHAT_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
+export const CHAT_ATTACHMENT_MAX_PER_MESSAGE = 8;
+export const CHAT_ATTACHMENT_ID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function attachmentIdFromPath(path: string): string | undefined {
+  const normalized = path.replaceAll('\\', '/');
+  const marker = '/.hh-attachments/';
+  const index = normalized.lastIndexOf(marker);
+  if (index < 0) return undefined;
+  const rest = normalized.slice(index + marker.length);
+  const slash = rest.indexOf('/');
+  if (slash <= 0) return undefined;
+  const candidate = rest.slice(0, slash);
+  return CHAT_ATTACHMENT_ID_PATTERN.test(candidate) ? candidate : undefined;
+}
+
+export function extractAttachmentViews(text: string): {
+  text: string;
+  attachments: ChatAttachmentView[];
+} {
+  const extracted = extractAttachmentLinks(text);
+  const attachments: ChatAttachmentView[] = [];
+  for (const item of extracted.attachments) {
+    const attachmentId = attachmentIdFromPath(item.path);
+    if (!attachmentId) continue;
+    attachments.push({
+      attachmentId,
+      name: item.name,
+      kind: item.kind,
+    });
+  }
+  return {
+    text: extracted.text,
+    attachments,
+  };
+}
+
 export function attachmentMarkdown(file: { path: string; name: string; kind: 'file' | 'image' }) {
   const name = file.name.replace(/[\[\]\\]/g, '\\$&');
   const segments = file.path.split('/');

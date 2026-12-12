@@ -43,3 +43,8 @@ xcuserdata/
 .zcode/
 /apps/desktop/native-windows/**/bin/
 /apps/desktop/native-windows/**/obj/
+/apps/mobile/.expo/
+/apps/mobile/ios/
+/apps/mobile/android/
+/apps/mobile/modules/*/android/build/
+/apps/mobile/modules/*/android/.cxx/

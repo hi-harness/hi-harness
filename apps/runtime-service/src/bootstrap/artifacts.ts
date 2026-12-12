@@ -117,6 +117,19 @@ export async function previewArtifactFile(
   if (!kind) return { kind: 'unavailable', reason: '此格式暂不支持内嵌预览，可从原文件打开。' };
   try {
     let relative = path.relative(root, filename);
+    if (relative.startsWith('..' + path.sep) || relative === '..') {
+      const canonicalRoot = await canonicalWorkspaceRoot(root).catch((e: unknown) => {
+        if (e instanceof WorkspaceReadError && e.code === 'not_found') return undefined;
+        throw e;
+      });
+      if (canonicalRoot) {
+        const canonicalRel = path.relative(canonicalRoot, filename);
+        if (!canonicalRel.startsWith('..' + path.sep) && canonicalRel !== '..') {
+          root = canonicalRoot;
+          relative = canonicalRel;
+        }
+      }
+    }
     if (
       kind === 'image' &&
       relative.startsWith('..' + path.sep) &&

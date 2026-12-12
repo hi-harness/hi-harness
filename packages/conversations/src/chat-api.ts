@@ -9,6 +9,7 @@ import type {
 } from '@hi-harness/contracts';
 
 export interface AppendMessageInput {
+  bindAttachments?: import('./api.js').DeliverMessageInput['bindAttachments'];
   quote?: import('@hi-harness/contracts').MessageQuoteInput;
   conversationId: string;
   clientMessageId: string;
@@ -37,7 +38,7 @@ export interface DispatchInput {
 export interface ChatService {
   sidechats(
     context: RequestContext,
-    page?: { limit: number; before?: string; onlyId?: string },
+    page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<import('@hi-harness/contracts').SidechatWorkspace>;
   manageSidechats(
     context: RequestContext,

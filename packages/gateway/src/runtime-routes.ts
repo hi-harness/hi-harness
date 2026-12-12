@@ -12,6 +12,8 @@ import {
   isInstallableHarnessKind,
   ChannelError,
   ApplicationError,
+  CHAT_ATTACHMENT_MAX_BYTES,
+  CHAT_ATTACHMENT_MAX_PER_MESSAGE,
   SidechatCommandSchema,
   SidechatTitleSettingsSchema,
   MessageQuoteInputSchema,
@@ -20,9 +22,54 @@ import {
   type RequestContext,
   type Task,
 } from '@hi-harness/contracts';
+import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import type { GatewayServices } from './ports.js';
 import type { GatewayRequest } from './nest-context.js';
 import { redactDevicePayload } from './device-redaction.js';
+
+export function extractDeviceMessageAttachments(
+  message: Record<string, unknown>,
+): Record<string, unknown> {
+  const text = message['text'];
+  if (typeof text !== 'string' || !text.includes('/.hh-attachments/')) {
+    return message;
+  }
+  const extracted = extractAttachmentViews(text);
+  const existing = Array.isArray(message['attachments']) ? message['attachments'] : undefined;
+  const attachments = existing?.length ? existing : extracted.attachments;
+  return {
+    ...message,
+    text: extracted.text,
+    ...(attachments.length ? { attachments } : {}),
+  };
+}
+
+async function readBinaryBody(request: IncomingMessage, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(request.headers['content-length']);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new ApplicationError('too_large', 'Attachment exceeds 20 MiB limit');
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: true })) {
+    const bytes = Buffer.from(chunk as Uint8Array);
+    total += bytes.length;
+    if (total > maxBytes) {
+      throw new ApplicationError('too_large', 'Attachment exceeds 20 MiB limit');
+    }
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks);
+}
+
+function attachmentDispositionHeader(filename: string): string {
+  const asciiFallback = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  const encoded = encodeURIComponent(filename).replace(
+    /[!'()*]/g,
+    (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase(),
+  );
+  return `attachment; filename="${asciiFallback || 'attachment'}"; filename*=UTF-8''${encoded}`;
+}
 export async function routeRuntime(
   services: GatewayServices,
   context: RequestContext,
@@ -37,11 +84,14 @@ export async function routeRuntime(
     directAccess && services.workspaceRoot
       ? await services.workspaceRoot(context).catch(() => undefined)
       : undefined;
-  const redactionOptions = workspaceRoot ? { workspaceRoots: [workspaceRoot] } : undefined;
+  const redactionOptions = {
+    ...(workspaceRoot ? { workspaceRoots: [workspaceRoot] } : {}),
+    transformMessage: extractDeviceMessageAttachments,
+  };
   const sanitize = <T>(value: T): T =>
     directAccess ? redactDevicePayload(value, redactionOptions) : value;
-  const send = (value: unknown) => {
-    response.writeHead(200);
+  const send = (value: unknown, status = 200) => {
+    response.writeHead(status);
     response.end(JSON.stringify(sanitize(value)));
   };
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
@@ -134,6 +184,31 @@ export async function routeRuntime(
     if (typeof v !== 'string' || !v.trim()) throw new ChannelError('invalid_input');
     return v;
   };
+  if (services.chatAttachments && parts[0] === 'v1' && parts[1] === 'attachments') {
+    if (parts.length === 2 && request.method === 'POST') {
+      const headerName = request.headers['x-attachment-name'];
+      const rawName =
+        url.searchParams.get('name') ??
+        (typeof headerName === 'string' ? decodeURIComponent(headerName) : undefined) ??
+        'attachment';
+      const bytes = await readBinaryBody(request, CHAT_ATTACHMENT_MAX_BYTES);
+      send(await services.chatAttachments.upload(context, { name: rawName, bytes }), 201);
+      return true;
+    }
+    if (parts.length === 4 && parts[3] === 'content' && request.method === 'GET') {
+      const attachment = await services.chatAttachments.read(context, parts[2]!);
+      response.writeHead(200, {
+        'Content-Type': attachment.mimeType,
+        'Content-Length': String(attachment.sizeBytes),
+        'Content-Disposition': attachmentDispositionHeader(attachment.name),
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, max-age=3600',
+      });
+      response.end(Buffer.from(attachment.bytes));
+      return true;
+    }
+    return false;
+  }
   if (services.sessionReferences && parts[0] === 'v1' && parts[1] === 'references') {
     if (parts.length === 3 && request.method === 'GET') {
       send(await services.sessionReferences.preview(context, parts[2]!));
@@ -975,11 +1050,14 @@ export async function routeRuntime(
   if (url.pathname === '/v1/sidechats' && request.method === 'GET') {
     const count = url.searchParams.get('limit');
     const before = url.searchParams.get('before'),
-      onlyId = url.searchParams.get('id');
+      onlyId = url.searchParams.get('id'),
+      archived = url.searchParams.get('archived');
     if (
       (count !== null && (!/^\d{1,3}$/.test(count) || Number(count) < 1 || Number(count) > 100)) ||
       (before !== null && (before.length > 160 || !before)) ||
-      (onlyId !== null && (onlyId.length > 160 || !onlyId))
+      (onlyId !== null && (onlyId.length > 160 || !onlyId)) ||
+      (archived !== null && archived !== '1') ||
+      (count === null && archived !== null)
     )
       throw new ChannelError('invalid_input');
     send(
@@ -987,7 +1065,12 @@ export async function routeRuntime(
         context,
         count === null
           ? undefined
-          : { limit: Number(count), ...(before ? { before } : {}), ...(onlyId ? { onlyId } : {}) },
+          : {
+              limit: Number(count),
+              ...(before ? { before } : {}),
+              ...(onlyId ? { onlyId } : {}),
+              ...(archived === '1' ? { archived: true } : {}),
+            },
       ),
     );
     return true;
@@ -1283,19 +1366,66 @@ export async function routeRuntime(
     const v = await input();
     const references = MessageReferencesSchema.optional().safeParse(v.references);
     if (!references.success) throw new ChannelError('invalid_input');
-    send(
-      await conversations.append(context, {
-        conversationId: id,
-        clientMessageId: text(v.clientMessageId),
-        text: text(v.text),
-        ...(v.displayText === undefined ? {} : { displayText: text(v.displayText) }),
-        ...(v.references === undefined ? {} : { references: references.data! }),
-        ...(v.quote !== undefined ? { quote: MessageQuoteInputSchema.parse(v.quote) } : {}),
-        ...(v.eventReference !== undefined
-          ? { eventReference: MessageEventReferenceSchema.parse(v.eventReference) }
-          : {}),
-      }),
-    );
+    const clientMessageId = text(v.clientMessageId);
+    const quote = v.quote !== undefined ? MessageQuoteInputSchema.parse(v.quote) : undefined;
+    const eventReference =
+      v.eventReference !== undefined
+        ? MessageEventReferenceSchema.parse(v.eventReference)
+        : undefined;
+    let prepared: import('./ports.js').PreparedChatAttachments | undefined;
+    if (v.attachmentIds !== undefined) {
+      if (
+        !Array.isArray(v.attachmentIds) ||
+        v.attachmentIds.length === 0 ||
+        v.attachmentIds.length > CHAT_ATTACHMENT_MAX_PER_MESSAGE ||
+        v.attachmentIds.some((item) => typeof item !== 'string')
+      ) {
+        throw new ChannelError('invalid_input');
+      }
+      if (!services.chatAttachments) {
+        throw new ApplicationError('unavailable', 'Chat attachments unavailable');
+      }
+      const attachmentIds = v.attachmentIds as string[];
+      const target = await conversations.get(context, id, 1);
+      if (!target) {
+        throw new ApplicationError('not_found', 'Conversation not found');
+      }
+      prepared = await services.chatAttachments.prepareForConversation(context, id, attachmentIds);
+    }
+    const attachmentLines = prepared?.lines ?? [];
+    const rawText =
+      typeof v.text === 'string'
+        ? v.text
+        : attachmentLines.length > 0 && v.text === undefined
+          ? ''
+          : text(v.text);
+    const combinedText =
+      attachmentLines.length > 0
+        ? [rawText.trim(), ...attachmentLines].filter(Boolean).join('\n')
+        : text(rawText);
+    const rawDisplayText =
+      v.displayText === undefined
+        ? undefined
+        : typeof v.displayText === 'string'
+          ? v.displayText
+          : text(v.displayText);
+    const combinedDisplayText =
+      rawDisplayText === undefined
+        ? undefined
+        : attachmentLines.length > 0
+          ? [rawDisplayText.trim(), ...attachmentLines].filter(Boolean).join('\n')
+          : text(rawDisplayText);
+    const result = await conversations.append(context, {
+      conversationId: id,
+      clientMessageId,
+      text: combinedText,
+      ...(prepared ? { bindAttachments: prepared.bind } : {}),
+      ...(combinedDisplayText === undefined ? {} : { displayText: combinedDisplayText }),
+      ...(v.references === undefined ? {} : { references: references.data! }),
+      ...(quote !== undefined ? { quote } : {}),
+      ...(eventReference !== undefined ? { eventReference } : {}),
+    });
+    send(result);
     return true;
   }
   if (parts[3] === 'steer') {

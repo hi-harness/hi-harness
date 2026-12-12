@@ -160,6 +160,14 @@ type MemoryEntryPage<T> = Page<T> & {
   total?: number;
   typeCounts?: Record<MemoryEntry['type'], number>;
 };
+export function chatAttachmentUploadPath(name: string): string {
+  return '/v1/chat/attachments?' + new URLSearchParams({ name }).toString();
+}
+
+export function chatAttachmentContentPath(attachmentId: string): string {
+  return '/v1/chat/attachments/' + encodeURIComponent(attachmentId) + '/content';
+}
+
 export function createChatClient(transport: ChatTransport, options?: { includeEvents?: boolean }) {
   const subscriptions = new Set<ChatSubscription>();
   let closed = false;
@@ -366,17 +374,23 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         'POST',
         input,
       ),
-    sidechats: (page?: { limit: number; before?: string; onlyId?: string }) => {
+    sidechats: (page?: { limit: number; before?: string; onlyId?: string; archived?: boolean }) => {
       const query = new URLSearchParams();
       if (page) {
         query.set('limit', String(page.limit));
         if (page.before) query.set('before', page.before);
         if (page.onlyId) query.set('id', page.onlyId);
+        if (page.archived) query.set('archived', '1');
       }
       return request<import('@hi-harness/contracts').SidechatWorkspace>(
         '/v1/chat/sidechats' + (page ? '?' + query : ''),
       );
     },
+    markNotificationsRead: (conversationId: string, messageIds: readonly string[]) =>
+      request<{ ok: boolean }>('/v1/notifications/read', 'POST', {
+        conversationId,
+        messageIds: [...messageIds],
+      }),
     manageSidechats: (command: import('@hi-harness/contracts').SidechatCommand) =>
       request<void>('/v1/chat/sidechats', 'POST', command),
     historySources: () =>
@@ -652,6 +666,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       references?: import('@hi-harness/contracts').MessageReference[],
       quote?: import('@hi-harness/contracts').MessageQuoteInput,
       eventReference?: import('@hi-harness/contracts').MessageEventReference,
+      attachmentIds?: string[],
     ) =>
       request<ChatSnapshot>(path(id) + '/messages', 'POST', {
         text,
@@ -660,6 +675,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         ...(eventReference === undefined ? {} : { eventReference }),
         ...(references === undefined ? {} : { references }),
         ...(quote ? { quote } : {}),
+        ...(attachmentIds?.length ? { attachmentIds } : {}),
       }),
     submitCard: (id: string, response: import('@hi-harness/contracts').CardResponse) =>
       request<ChatSnapshot>(path(id) + '/card-response', 'POST', response),

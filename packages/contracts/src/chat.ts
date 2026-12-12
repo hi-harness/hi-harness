@@ -51,6 +51,7 @@ export interface ChatMessage {
   clientMessageId?: string;
   role: 'user' | 'assistant';
   text: string;
+  attachments?: import('./chat-attachment.js').ChatAttachmentView[];
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
   eventReference?: import('./event.js').MessageEventReference;

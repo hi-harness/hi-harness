@@ -170,11 +170,11 @@ function matchesConversationRowPredicate(
       if (!obj) return false;
       const purpose = typeof obj['purpose'] === 'string' ? obj['purpose'] : 'main';
       if (query.recentSidechats) {
-        const { before, onlyId } = query.recentSidechats;
+        const { before, onlyId, archived } = query.recentSidechats;
+        const isArchived = obj['sidechatArchived'] === true || obj['sidechatArchived'] === 1;
         if (
           obj['purpose'] !== 'history' ||
-          obj['sidechatArchived'] === true ||
-          obj['sidechatArchived'] === 1 ||
+          (archived === true ? !isArchived : isArchived) ||
           obj['sidechatOrigin'] === 'external'
         ) {
           return false;

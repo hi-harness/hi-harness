@@ -562,6 +562,25 @@ test('a failed opening turn can receive a title without an assistant reply', asy
   await eventually(async () => (await side.title()) === 'Deployment failure');
 });
 
+test('shutdown drains execution once while final conversation reads are still available', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  t.after(() => storage.close());
+  const reads = [];
+  const service = createConversationService({
+    storage,
+    runtimeProfileId: 'codex',
+    execution: {
+      async close() {
+        reads.push((await service.get(owner, conversationId)).conversationId);
+      },
+    },
+  });
+  const { conversationId } = await service.main(owner);
+  await Promise.all([service.close(), service.close()]);
+  assert.deepEqual(reads, [conversationId]);
+  await assert.rejects(service.get(owner, conversationId), { code: 'unavailable' });
+});
+
 test('a queued opening message freezes its owner and model and is attempted once across restart', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const budget = Promise.withResolvers();

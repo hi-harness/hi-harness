@@ -1,0 +1,51 @@
+{
+  "name": "@hi-harness/mobile",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc --build",
+    "typecheck": "tsc --build --pretty false",
+    "test:unit": "node --test tests/*.unit.test.mjs",
+    "bundle:check": "node scripts/check-bundle.mjs",
+    "start": "expo start",
+    "ios": "expo run:ios",
+    "android": "expo run:android"
+  },
+  "dependencies": {
+    "@gorhom/bottom-sheet": "5.2.6",
+    "@hi-harness/client-sdk": "workspace:*",
+    "@hi-harness/contracts": "workspace:*",
+    "@hi-harness/design-tokens": "workspace:*",
+    "@react-native-community/netinfo": "11.4.1",
+    "expo": "54.0.38",
+    "expo-camera": "17.0.10",
+    "expo-clipboard": "8.0.8",
+    "expo-document-picker": "14.0.8",
+    "expo-file-system": "19.0.24",
+    "expo-image-picker": "17.0.11",
+    "expo-secure-store": "15.0.8",
+    "expo-sharing": "14.0.8",
+    "expo-sqlite": "16.0.10",
+    "expo-status-bar": "3.0.9",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "react-native-gesture-handler": "2.28.0",
+    "react-native-reanimated": "4.1.1",
+    "react-native-safe-area-context": "5.6.2",
+    "react-native-svg": "15.12.1",
+    "react-native-webview": "13.15.0",
+    "react-native-worklets": "0.5.1"
+  },
+  "devDependencies": {
+    "@babel/core": "7.29.17",
+    "@types/react": "19.3.0"
+  }
+}

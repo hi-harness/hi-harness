@@ -1,0 +1,777 @@
+import { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import type { OutputSettings } from '@hi-harness/contracts';
+import { useTheme, type AppearancePreference } from '../../theme/theme';
+import { useLocale } from '../../i18n/locale';
+import { useConnection } from '../../session/connection-manager';
+import { useChatCoordinator } from '../../session/chat-coordinator';
+import {
+  AppBar,
+  AppBottomSheet,
+  Button,
+  Divider,
+  HaiAvatar,
+  IconButton,
+  InitialAvatar,
+  ListRow,
+  SectionHeader,
+} from '../../ui';
+
+type SettingsView = 'root' | 'general' | 'account' | 'about' | 'output-rules';
+
+const REMINDER_INTERVALS = [0, 5, 10, 15, 30, 60, 120] as const;
+
+function pad2(n: number): string {
+  return String(Math.max(0, Math.min(59, Math.trunc(n)))).padStart(2, '0');
+}
+
+function formatHm(hour: number, minute: number): string {
+  return `${pad2(Math.min(23, hour))}:${pad2(minute)}`;
+}
+
+function parseHm(value: string): { hour: number; minute: number } | null {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
+  if (!m) return null;
+  const hour = Number(m[1]);
+  const minute = Number(m[2]);
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23) return null;
+  if (!Number.isInteger(minute) || minute < 0 || minute > 59) return null;
+  return { hour, minute };
+}
+
+export function SettingsScreen({
+  initialView = 'root',
+  onOpenDrawer,
+  onOpenActivity,
+  onOpenAddRuntime,
+}: {
+  initialView?: SettingsView;
+  onOpenDrawer(): void;
+  onOpenActivity(): void;
+  onOpenAddRuntime(): void;
+}) {
+  const { theme, preference, setPreference } = useTheme();
+  const { language, setLanguage, t } = useLocale();
+  const isZh = language === 'zh-CN';
+  const { session, profiles, switchProfile, selectAgent, signOut } = useConnection();
+  const { client } = useChatCoordinator();
+
+  const [view, setView] = useState<SettingsView>(initialView);
+  const [assistantSheetOpen, setAssistantSheetOpen] = useState(false);
+  const [appearanceSheetOpen, setAppearanceSheetOpen] = useState(false);
+  const [languageSheetOpen, setLanguageSheetOpen] = useState(false);
+  const [signOutSheetOpen, setSignOutSheetOpen] = useState(false);
+
+  const [outputSettings, setOutputSettings] = useState<OutputSettings | null>(null);
+  const [loadingOutput, setLoadingOutput] = useState(false);
+  const [savingOutput, setSavingOutput] = useState(false);
+  const [quietSheetOpen, setQuietSheetOpen] = useState(false);
+  const [startDraft, setStartDraft] = useState('22:00');
+  const [endDraft, setEndDraft] = useState('08:00');
+  const [quietError, setQuietError] = useState<string | null>(null);
+  const [intervalSheetOpen, setIntervalSheetOpen] = useState(false);
+
+  useEffect(() => {
+    setView(initialView);
+  }, [initialView]);
+
+  const loadOutputSettings = useCallback(async () => {
+    if (!client) return;
+    setLoadingOutput(true);
+    try {
+      const settings = await client.outputSettings();
+      setOutputSettings(settings);
+      setStartDraft(formatHm(settings.quietStart, settings.quietStartMinute));
+      setEndDraft(formatHm(settings.quietEnd, settings.quietEndMinute));
+    } catch {
+      // Keep prior state
+    } finally {
+      setLoadingOutput(false);
+    }
+  }, [client]);
+
+  useEffect(() => {
+    if (view === 'output-rules') {
+      void loadOutputSettings();
+    }
+  }, [loadOutputSettings, view]);
+
+  const updateOutput = async (patch: Partial<OutputSettings>) => {
+    if (!client || savingOutput) return;
+    setSavingOutput(true);
+    try {
+      const next = await client.saveOutputSettings(patch);
+      setOutputSettings(next);
+    } finally {
+      setSavingOutput(false);
+    }
+  };
+
+  const activeAgent = session?.agents.find((a) => a.agentId === session.agentId);
+  const assistantName = activeAgent?.name || t('assistantName');
+  const displayName = session?.profile.accountName || session?.profile.accountEmail || 'Account';
+
+  const appearanceLabel =
+    preference === 'light'
+      ? t('settings.appearanceLight')
+      : preference === 'dark'
+        ? t('settings.appearanceDark')
+        : t('settings.appearanceSystem');
+
+  const languageLabel = language === 'zh-CN' ? t('settings.langZh') : t('settings.langEn');
+
+  if (view === 'about') {
+    return (
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
+        edges={['top', 'bottom']}
+      >
+        <AppBar
+          title={t('settings.about')}
+          left={
+            <IconButton
+              icon="chevron-left"
+              onPress={() => setView('general')}
+              accessibilityLabel={t('common.back')}
+            />
+          }
+        />
+        <View style={styles.aboutContainer}>
+          <HaiAvatar size={64} />
+          <Text style={[styles.aboutBrand, { color: theme.colors.inkStrong }]}>{t('brand')}</Text>
+          <Text style={[styles.aboutVersion, { color: theme.colors.inkMuted }]}>
+            {t('settings.version', { version: '1.0.0' })}
+          </Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  if (view === 'account') {
+    const otherProfiles = profiles.filter((p) => p.profileId !== session?.profile.profileId);
+    return (
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
+        edges={['top', 'bottom']}
+      >
+        <AppBar
+          title={t('settings.account')}
+          left={
+            <IconButton
+              icon="chevron-left"
+              onPress={() => setView('general')}
+              accessibilityLabel={t('common.back')}
+            />
+          }
+        />
+        <ScrollView contentContainerStyle={styles.scrollPadded}>
+          <View style={styles.accountHeader}>
+            <InitialAvatar label={displayName} size={46} />
+            <View style={styles.accountMeta}>
+              <Text style={[styles.accountName, { color: theme.colors.inkStrong }]}>
+                {displayName}
+              </Text>
+              {session?.profile.accountEmail && session.profile.accountEmail !== displayName ? (
+                <Text style={[styles.accountEmail, { color: theme.colors.inkMuted }]}>
+                  {session.profile.accountEmail}
+                </Text>
+              ) : null}
+            </View>
+          </View>
+
+          <View style={styles.metaTable}>
+            <View style={[styles.metaRow, { borderBottomColor: theme.colors.border }]}>
+              <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
+                {t('settings.runtime')}
+              </Text>
+              <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]} numberOfLines={1}>
+                {session?.profile.endpoint ?? '—'}
+              </Text>
+            </View>
+            <View style={[styles.metaRow, { borderBottomColor: theme.colors.border }]}>
+              <Text style={[styles.metaKey, { color: theme.colors.inkMuted }]}>
+                {t('settings.trust')}
+              </Text>
+              <Text style={[styles.metaVal, { color: theme.colors.inkStrong }]}>
+                {session?.profile.trustMode === 'pin'
+                  ? t('connect.pasteTrustPin')
+                  : t('connect.pasteTrustCa')}
+              </Text>
+            </View>
+          </View>
+
+          <ListRow
+            title={t('settings.currentAssistant')}
+            trailingText={assistantName}
+            showChevron
+            showDivider
+            onPress={() => setAssistantSheetOpen(true)}
+          />
+
+          {otherProfiles.length > 0 ? (
+            <>
+              <SectionHeader label={t('connect.savedRuntimes')} />
+              {otherProfiles.map((p, idx) => (
+                <ListRow
+                  key={p.profileId}
+                  title={p.hostName}
+                  subtitle={`${p.accountEmail} · ${p.endpoint}`}
+                  icon="server"
+                  showChevron
+                  showDivider={idx < otherProfiles.length - 1}
+                  onPress={() => void switchProfile(p.profileId)}
+                />
+              ))}
+            </>
+          ) : null}
+
+          <ListRow
+            title={t('connect.addRuntime')}
+            icon="plus"
+            showChevron
+            showDivider
+            onPress={onOpenAddRuntime}
+          />
+
+          <Pressable
+            onPress={() => setSignOutSheetOpen(true)}
+            style={({ pressed }) => [styles.signOutButton, pressed && { opacity: 0.65 }]}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.signOutText, { color: theme.colors.danger }]}>
+              {t('settings.signOut')}
+            </Text>
+          </Pressable>
+        </ScrollView>
+
+        <AppBottomSheet
+          visible={assistantSheetOpen}
+          title={t('settings.currentAssistant')}
+          onClose={() => setAssistantSheetOpen(false)}
+        >
+          {(session?.agents ?? []).map((agent, idx, arr) => (
+            <ListRow
+              key={agent.agentId}
+              title={agent.name}
+              selected={agent.agentId === session?.agentId}
+              showDivider={idx < arr.length - 1}
+              onPress={() => {
+                setAssistantSheetOpen(false);
+                void selectAgent(agent.agentId);
+              }}
+            />
+          ))}
+        </AppBottomSheet>
+
+        <AppBottomSheet
+          visible={signOutSheetOpen}
+          title={t('settings.signOutConfirmTitle')}
+          onClose={() => setSignOutSheetOpen(false)}
+        >
+          <View style={styles.confirmSheetBody}>
+            <Text style={[styles.confirmSheetCopy, { color: theme.colors.inkSecondary }]}>
+              {t('settings.signOutConfirmBody')}
+            </Text>
+            <View style={styles.confirmSheetRow}>
+              <View style={styles.flexOne}>
+                <Button
+                  label={t('common.cancel')}
+                  variant="secondary"
+                  fullWidth
+                  onPress={() => setSignOutSheetOpen(false)}
+                />
+              </View>
+              <View style={styles.flexOne}>
+                <Button
+                  label={t('settings.signOut')}
+                  variant="destructive"
+                  fullWidth
+                  onPress={() => {
+                    setSignOutSheetOpen(false);
+                    void signOut();
+                  }}
+                />
+              </View>
+            </View>
+          </View>
+        </AppBottomSheet>
+      </SafeAreaView>
+    );
+  }
+
+  if (view === 'output-rules') {
+    const startStr = outputSettings
+      ? formatHm(outputSettings.quietStart, outputSettings.quietStartMinute)
+      : '22:00';
+    const endStr = outputSettings
+      ? formatHm(outputSettings.quietEnd, outputSettings.quietEndMinute)
+      : '08:00';
+    const isOvernight =
+      outputSettings != null &&
+      outputSettings.quietStart * 60 + outputSettings.quietStartMinute >=
+        outputSettings.quietEnd * 60 + outputSettings.quietEndMinute;
+    const endDisplay = isOvernight ? (isZh ? `次日 ${endStr}` : `${endStr} next day`) : endStr;
+
+    const cooldown = outputSettings?.cooldownMinutes ?? 15;
+    const intervalLabel =
+      cooldown <= 0 ? t('settings.noInterval') : t('settings.minutes', { count: String(cooldown) });
+
+    const saveQuietHours = async () => {
+      const parsedStart = parseHm(startDraft);
+      const parsedEnd = parseHm(endDraft);
+      if (!parsedStart || !parsedEnd) {
+        setQuietError(
+          isZh ? '请输入有效的 HH:MM 时间（如 22:00）' : 'Enter valid HH:MM times (e.g. 22:00)',
+        );
+        return;
+      }
+      setQuietError(null);
+      await updateOutput({
+        quietStart: parsedStart.hour,
+        quietStartMinute: parsedStart.minute,
+        quietEnd: parsedEnd.hour,
+        quietEndMinute: parsedEnd.minute,
+      });
+      setQuietSheetOpen(false);
+    };
+
+    return (
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
+        edges={['top', 'bottom']}
+      >
+        <AppBar
+          title={t('settings.outputRules')}
+          left={
+            <IconButton
+              icon="chevron-left"
+              onPress={() => setView('root')}
+              accessibilityLabel={t('common.back')}
+            />
+          }
+        />
+        {loadingOutput && !outputSettings ? (
+          <View style={styles.centered}>
+            <ActivityIndicator color={theme.colors.calloutBar} />
+          </View>
+        ) : (
+          <ScrollView contentContainerStyle={styles.scrollPadded}>
+            <SectionHeader label={t('settings.delivery')} />
+            <View style={[styles.switchRow, { borderBottomColor: theme.colors.border }]}>
+              <Text style={[styles.switchLabel, { color: theme.colors.inkStrong }]}>
+                {t('settings.quietHours')}
+              </Text>
+              <Switch
+                value={outputSettings?.quietEnabled ?? false}
+                disabled={savingOutput}
+                onValueChange={(value) => void updateOutput({ quietEnabled: value })}
+                trackColor={{ false: theme.colors.borderStrong, true: theme.colors.inkStrong }}
+                thumbColor={theme.colors.canvas}
+              />
+            </View>
+            <ListRow
+              title={t('settings.start')}
+              trailingText={startStr}
+              showChevron
+              showDivider
+              onPress={() => {
+                setQuietError(null);
+                setQuietSheetOpen(true);
+              }}
+            />
+            <ListRow
+              title={t('settings.end')}
+              trailingText={endDisplay}
+              showChevron
+              onPress={() => {
+                setQuietError(null);
+                setQuietSheetOpen(true);
+              }}
+            />
+            <Text style={[styles.hintText, { color: theme.colors.inkMuted }]}>
+              {t('settings.quietHoursHint')}
+            </Text>
+
+            <SectionHeader label={t('settings.proactiveReminders')} />
+            <ListRow
+              title={t('settings.reminderInterval')}
+              trailingText={intervalLabel}
+              showChevron
+              onPress={() => setIntervalSheetOpen(true)}
+            />
+          </ScrollView>
+        )}
+
+        <AppBottomSheet
+          visible={quietSheetOpen}
+          title={t('settings.quietHours')}
+          onClose={() => setQuietSheetOpen(false)}
+        >
+          <View style={styles.quietSheetBody}>
+            <View style={styles.quietRow}>
+              <View style={styles.flexOne}>
+                <Text style={[styles.quietFieldLabel, { color: theme.colors.inkSecondary }]}>
+                  {t('settings.start')}
+                </Text>
+                <TextInput
+                  value={startDraft}
+                  onChangeText={setStartDraft}
+                  placeholder="22:00"
+                  placeholderTextColor={theme.colors.inkFaint}
+                  keyboardType="numbers-and-punctuation"
+                  style={[
+                    styles.timeInput,
+                    {
+                      borderColor: theme.colors.borderStrong,
+                      color: theme.colors.inkStrong,
+                      backgroundColor: theme.colors.canvas,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={styles.flexOne}>
+                <Text style={[styles.quietFieldLabel, { color: theme.colors.inkSecondary }]}>
+                  {t('settings.end')}
+                </Text>
+                <TextInput
+                  value={endDraft}
+                  onChangeText={setEndDraft}
+                  placeholder="08:00"
+                  placeholderTextColor={theme.colors.inkFaint}
+                  keyboardType="numbers-and-punctuation"
+                  style={[
+                    styles.timeInput,
+                    {
+                      borderColor: theme.colors.borderStrong,
+                      color: theme.colors.inkStrong,
+                      backgroundColor: theme.colors.canvas,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+            {quietError ? (
+              <Text style={[styles.quietError, { color: theme.colors.danger }]}>{quietError}</Text>
+            ) : null}
+            <Button
+              label={t('common.save')}
+              variant="primary"
+              fullWidth
+              disabled={savingOutput}
+              onPress={() => void saveQuietHours()}
+            />
+          </View>
+        </AppBottomSheet>
+
+        <AppBottomSheet
+          visible={intervalSheetOpen}
+          title={t('settings.reminderInterval')}
+          onClose={() => setIntervalSheetOpen(false)}
+        >
+          {REMINDER_INTERVALS.map((minutes, idx) => (
+            <ListRow
+              key={minutes}
+              title={
+                minutes === 0
+                  ? t('settings.noInterval')
+                  : t('settings.minutes', { count: String(minutes) })
+              }
+              selected={cooldown === minutes}
+              showDivider={idx < REMINDER_INTERVALS.length - 1}
+              onPress={() => {
+                setIntervalSheetOpen(false);
+                void updateOutput({ cooldownMinutes: minutes });
+              }}
+            />
+          ))}
+        </AppBottomSheet>
+      </SafeAreaView>
+    );
+  }
+
+  if (view === 'general') {
+    return (
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
+        edges={['top', 'bottom']}
+      >
+        <AppBar
+          title={t('settings.general')}
+          left={
+            <IconButton
+              icon="chevron-left"
+              onPress={() => setView('root')}
+              accessibilityLabel={t('common.back')}
+            />
+          }
+        />
+        <ScrollView contentContainerStyle={styles.scrollPadded}>
+          <SectionHeader label={t('settings.accountSection')} />
+          <Pressable
+            onPress={() => setView('account')}
+            style={({ pressed }) => [styles.profileRow, pressed && { opacity: 0.7 }]}
+          >
+            <InitialAvatar label={displayName} size={36} />
+            <View style={styles.profileRowMeta}>
+              <Text style={[styles.profileRowTitle, { color: theme.colors.inkStrong }]}>
+                {displayName}
+              </Text>
+              <Text style={[styles.profileRowSub, { color: theme.colors.inkMuted }]}>
+                {t('settings.account')}
+              </Text>
+            </View>
+            <Text style={[styles.chevronText, { color: theme.colors.inkFaint }]}>›</Text>
+          </Pressable>
+          <Divider insetLeft={4} />
+          <Pressable
+            onPress={() => setAssistantSheetOpen(true)}
+            style={({ pressed }) => [styles.profileRow, pressed && { opacity: 0.7 }]}
+          >
+            <HaiAvatar size={32} />
+            <View style={styles.profileRowMeta}>
+              <Text style={[styles.profileRowTitle, { color: theme.colors.inkStrong }]}>
+                {t('settings.currentAssistant')}
+              </Text>
+            </View>
+            <Text style={[styles.rightValue, { color: theme.colors.inkMuted }]}>
+              {assistantName}
+            </Text>
+            <Text style={[styles.chevronText, { color: theme.colors.inkFaint }]}>›</Text>
+          </Pressable>
+
+          <SectionHeader label={t('settings.thisDevice')} />
+          <ListRow
+            title={t('settings.appearance')}
+            icon="sun"
+            trailingText={appearanceLabel}
+            showChevron
+            showDivider
+            onPress={() => setAppearanceSheetOpen(true)}
+          />
+          <ListRow
+            title={t('settings.language')}
+            icon="globe"
+            trailingText={languageLabel}
+            showChevron
+            showDivider
+            onPress={() => setLanguageSheetOpen(true)}
+          />
+          <ListRow
+            title={t('settings.about')}
+            icon="info"
+            trailingText="1.0.0"
+            showChevron
+            onPress={() => setView('about')}
+          />
+        </ScrollView>
+
+        <AppBottomSheet
+          visible={assistantSheetOpen}
+          title={t('settings.currentAssistant')}
+          onClose={() => setAssistantSheetOpen(false)}
+        >
+          {(session?.agents ?? []).map((agent, idx, arr) => (
+            <ListRow
+              key={agent.agentId}
+              title={agent.name}
+              selected={agent.agentId === session?.agentId}
+              showDivider={idx < arr.length - 1}
+              onPress={() => {
+                setAssistantSheetOpen(false);
+                void selectAgent(agent.agentId);
+              }}
+            />
+          ))}
+        </AppBottomSheet>
+
+        <AppBottomSheet
+          visible={appearanceSheetOpen}
+          title={t('settings.appearance')}
+          onClose={() => setAppearanceSheetOpen(false)}
+        >
+          {(
+            [
+              ['system', t('settings.appearanceSystem')],
+              ['light', t('settings.appearanceLight')],
+              ['dark', t('settings.appearanceDark')],
+            ] as readonly [AppearancePreference, string][]
+          ).map(([val, label], idx, arr) => (
+            <ListRow
+              key={val}
+              title={label}
+              selected={preference === val}
+              showDivider={idx < arr.length - 1}
+              onPress={() => {
+                setPreference(val);
+                setAppearanceSheetOpen(false);
+              }}
+            />
+          ))}
+        </AppBottomSheet>
+
+        <AppBottomSheet
+          visible={languageSheetOpen}
+          title={t('settings.language')}
+          onClose={() => setLanguageSheetOpen(false)}
+        >
+          <ListRow
+            title={t('settings.langZh')}
+            selected={language === 'zh-CN'}
+            showDivider
+            onPress={() => {
+              setLanguage('zh-CN');
+              setLanguageSheetOpen(false);
+            }}
+          />
+          <ListRow
+            title={t('settings.langEn')}
+            selected={language === 'en'}
+            onPress={() => {
+              setLanguage('en');
+              setLanguageSheetOpen(false);
+            }}
+          />
+        </AppBottomSheet>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={[styles.screen, { backgroundColor: theme.colors.canvas }]} edges={['top']}>
+      <AppBar
+        title={t('settings.title')}
+        left={
+          <IconButton icon="menu" onPress={onOpenDrawer} accessibilityLabel={t('common.menu')} />
+        }
+      />
+      <ScrollView contentContainerStyle={styles.scrollPadded}>
+        <ListRow
+          title={t('settings.general')}
+          icon="settings"
+          showChevron
+          showDivider
+          onPress={() => setView('general')}
+        />
+        <ListRow
+          title={t('settings.outputRules')}
+          icon="bell"
+          showChevron
+          showDivider
+          onPress={() => setView('output-rules')}
+        />
+        <ListRow
+          title={t('settings.activity')}
+          icon="activity"
+          showChevron
+          onPress={onOpenActivity}
+        />
+
+        <View style={[styles.hostNoteBox, { backgroundColor: theme.colors.surfaceSubtle }]}>
+          <Text style={[styles.hostNoteText, { color: theme.colors.inkMuted }]}>
+            {t('settings.hostOnlyNote')}
+          </Text>
+        </View>
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1 },
+  scrollPadded: { paddingHorizontal: 16, paddingBottom: 40 },
+  centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  profileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    paddingVertical: 14,
+    gap: 12,
+  },
+  profileRowMeta: { flex: 1, gap: 2 },
+  profileRowTitle: { fontSize: 15, fontWeight: '500' },
+  profileRowSub: { fontSize: 13 },
+  rightValue: { fontSize: 14, marginRight: 4 },
+  chevronText: { fontSize: 18 },
+  accountHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+    paddingTop: 22,
+    paddingBottom: 16,
+    gap: 14,
+  },
+  accountMeta: { flex: 1, gap: 2 },
+  accountName: { fontSize: 18, fontWeight: '700' },
+  accountEmail: { fontSize: 13 },
+  metaTable: { paddingHorizontal: 4, marginBottom: 8 },
+  metaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 12,
+  },
+  metaKey: { fontSize: 14 },
+  metaVal: { fontSize: 14, fontWeight: '500', flexShrink: 1, textAlign: 'right' },
+  signOutButton: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 18,
+    marginTop: 12,
+  },
+  signOutText: { fontSize: 15, fontWeight: '600' },
+  confirmSheetBody: { paddingHorizontal: 4, paddingBottom: 12, gap: 18 },
+  confirmSheetCopy: { fontSize: 14, lineHeight: 20 },
+  confirmSheetRow: { flexDirection: 'row', gap: 10 },
+  flexOne: { flex: 1 },
+  aboutContainer: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingBottom: 60,
+  },
+  aboutBrand: { fontSize: 22, fontWeight: '700', letterSpacing: -0.4, marginTop: 4 },
+  aboutVersion: { fontSize: 14 },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  switchLabel: { fontSize: 15, fontWeight: '500' },
+  hintText: {
+    fontSize: 12.5,
+    lineHeight: 18,
+    paddingHorizontal: 4,
+    paddingTop: 10,
+    paddingBottom: 8,
+  },
+  quietSheetBody: { paddingHorizontal: 4, paddingBottom: 12, gap: 14 },
+  quietRow: { flexDirection: 'row', gap: 12 },
+  quietFieldLabel: { fontSize: 13, marginBottom: 6 },
+  timeInput: {
+    height: 46,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  quietError: { fontSize: 13 },
+  hostNoteBox: { marginTop: 24, padding: 14, borderRadius: 12 },
+  hostNoteText: { fontSize: 13, lineHeight: 19 },
+});

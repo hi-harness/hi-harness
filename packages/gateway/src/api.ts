@@ -47,7 +47,7 @@ export interface GatewayDependencies {
   outputs?: import('@hi-harness/contracts').OutputService;
   attentionReads?: Pick<
     ReturnType<typeof import('@hi-harness/notifications').createAttentionReadReceipts>,
-    'annotate' | 'subscribe'
+    'annotate' | 'subscribe' | 'mark'
   >;
   conversations: ConversationService;
   readAttention?(

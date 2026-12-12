@@ -218,6 +218,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
   let closed = false;
   const titleShutdown = new AbortController();
   let stopping = false;
+  let closing: Promise<void> | undefined;
   let dispatchPaused = false;
   const cursor = (state: ConversationRows) =>
     state.control.value.streamId + ':' + state.control.value.cursor;
@@ -1786,6 +1787,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           ? await state.views({
               recentSidechats: {
                 ...(page.onlyId ? { onlyId: page.onlyId } : {}),
+                ...(page.archived ? { archived: true } : {}),
                 ...(anchor
                   ? { before: { createdAt: anchor.createdAt, id: anchor.conversationId } }
                   : {}),
@@ -2332,6 +2334,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           ['running', 'awaiting_approval'].includes(work.view.state)
             ? work.view.runId
             : undefined;
+        await input.bindAttachments?.(state.tx);
         const origin =
           input.trigger && input.trigger.kind !== 'human' ? input.trigger.kind : undefined;
         const message = await append(state, {
@@ -3123,14 +3126,21 @@ export function createConversationService(deps: ConversationDependencies): Conve
       tick();
       return false;
     },
-    async close() {
-      stopping = true;
-      titleShutdown.abort();
-      clearInterval(timer);
-      contexts.clear();
-      await Promise.allSettled([...lanes.values()]);
-      pending.clear();
-      closed = true;
+    close() {
+      return (closing ??= (async () => {
+        stopping = true;
+        titleShutdown.abort();
+        clearInterval(timer);
+        try {
+          await Promise.allSettled([...lanes.values()]);
+          // Usage and terminal events still read their conversation while execution drains.
+          await deps.execution?.close?.();
+        } finally {
+          contexts.clear();
+          pending.clear();
+          closed = true;
+        }
+      })());
     },
   };
   // Serialize native input control only. Admission stays immediate so duplicate requests

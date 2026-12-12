@@ -1,0 +1,191 @@
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { File, Paths } from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
+import type { ChatAttachmentView } from '@hi-harness/contracts';
+import { chatAttachmentContentPath } from '@hi-harness/client-sdk';
+import { useTheme } from '../../theme/theme';
+import { useConnection } from '../../session/connection-manager';
+import { MobileIcon } from '../../ui';
+
+const imageDataUriCache = new Map<string, string>();
+
+function ImageAttachmentTile({ attachment }: { attachment: ChatAttachmentView }) {
+  const { theme } = useTheme();
+  const { session } = useConnection();
+  const cacheKey = `${session?.profile.runtimeId ?? ''}:${attachment.attachmentId}`;
+  const [dataUri, setDataUri] = useState<string | null>(
+    () => imageDataUriCache.get(cacheKey) ?? null,
+  );
+  const [loading, setLoading] = useState(!dataUri);
+  const [downloading, setDownloading] = useState(false);
+
+  useEffect(() => {
+    if (dataUri || !session) {
+      setLoading(false);
+      return;
+    }
+    let active = true;
+    setLoading(true);
+    void session.transport
+      .fetchBinaryBase64(chatAttachmentContentPath(attachment.attachmentId))
+      .then((res) => {
+        if (!active || res.status < 200 || res.status >= 300 || !res.bodyBase64) return;
+        const mime =
+          res.headers['content-type']?.split(';')[0]?.trim() || attachment.mimeType || 'image/png';
+        const uri = `data:${mime};base64,${res.bodyBase64}`;
+        imageDataUriCache.set(cacheKey, uri);
+        setDataUri(uri);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [attachment.attachmentId, attachment.mimeType, cacheKey, dataUri, session]);
+
+  const handleOpenOrShare = async () => {
+    if (!session || downloading) return;
+    setDownloading(true);
+    try {
+      const safe = attachment.name.replace(/[^a-zA-Z0-9._-]+/g, '_') || 'image.png';
+      const target = new File(Paths.cache, `${attachment.attachmentId.slice(0, 8)}-${safe}`);
+      const res = await session.transport.downloadFile(
+        chatAttachmentContentPath(attachment.attachmentId),
+        target.uri,
+      );
+      if (res.status >= 200 && res.status < 300 && (await Sharing.isAvailableAsync())) {
+        await Sharing.shareAsync(target.uri, { dialogTitle: attachment.name });
+      }
+    } catch {
+      // Ignore transient share error
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <Pressable
+      onPress={() => void handleOpenOrShare()}
+      style={[
+        styles.imageBox,
+        { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.border },
+      ]}
+    >
+      {dataUri ? (
+        <Image source={{ uri: dataUri }} style={styles.imageThumb} resizeMode="cover" />
+      ) : loading ? (
+        <ActivityIndicator size="small" color={theme.colors.calloutBar} />
+      ) : (
+        <View style={styles.imageFallback}>
+          <MobileIcon name="photo" size={20} color={theme.colors.inkMuted} />
+          <Text style={[styles.fileName, { color: theme.colors.inkSecondary }]} numberOfLines={1}>
+            {attachment.name}
+          </Text>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+function FileAttachmentChip({ attachment }: { attachment: ChatAttachmentView }) {
+  const { theme } = useTheme();
+  const { session } = useConnection();
+  const [downloading, setDownloading] = useState(false);
+
+  const handleDownload = async () => {
+    if (!session || downloading) return;
+    setDownloading(true);
+    try {
+      const safe = attachment.name.replace(/[^a-zA-Z0-9._-]+/g, '_') || 'attachment.bin';
+      const target = new File(Paths.cache, `${attachment.attachmentId.slice(0, 8)}-${safe}`);
+      const res = await session.transport.downloadFile(
+        chatAttachmentContentPath(attachment.attachmentId),
+        target.uri,
+      );
+      if (res.status >= 200 && res.status < 300 && (await Sharing.isAvailableAsync())) {
+        await Sharing.shareAsync(target.uri, { dialogTitle: attachment.name });
+      }
+    } catch {
+      // Ignore transient share error
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <Pressable
+      onPress={() => void handleDownload()}
+      style={({ pressed }) => [
+        styles.fileChip,
+        {
+          backgroundColor: theme.colors.canvas,
+          borderColor: theme.colors.border,
+          opacity: pressed ? 0.72 : 1,
+        },
+      ]}
+    >
+      {downloading ? (
+        <ActivityIndicator size="small" color={theme.colors.calloutBar} />
+      ) : (
+        <MobileIcon name="file" size={16} color={theme.colors.inkSecondary} />
+      )}
+      <Text style={[styles.fileName, { color: theme.colors.inkStrong }]} numberOfLines={1}>
+        {attachment.name}
+      </Text>
+      <MobileIcon name="download" size={14} color={theme.colors.inkMuted} />
+    </Pressable>
+  );
+}
+
+export function MessageAttachmentsRow({
+  attachments,
+}: {
+  attachments: readonly ChatAttachmentView[];
+}) {
+  if (!attachments.length) return null;
+  return (
+    <View style={styles.container}>
+      {attachments.map((att) =>
+        att.kind === 'image' ? (
+          <ImageAttachmentTile key={att.attachmentId} attachment={att} />
+        ) : (
+          <FileAttachmentChip key={att.attachmentId} attachment={att} />
+        ),
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 6,
+  },
+  imageBox: {
+    width: 148,
+    height: 112,
+    borderRadius: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  imageThumb: { width: '100%', height: '100%' },
+  imageFallback: { alignItems: 'center', gap: 4, paddingHorizontal: 8 },
+  fileChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    maxWidth: 240,
+  },
+  fileName: { fontSize: 13, fontWeight: '500', flexShrink: 1 },
+});

@@ -180,7 +180,11 @@ export type ConversationRowQuery =
   | {
       kind: 'views';
       main?: boolean;
-      recentSidechats?: { before?: { createdAt: string; id: string }; onlyId?: string };
+      recentSidechats?: {
+        before?: { createdAt: string; id: string };
+        onlyId?: string;
+        archived?: boolean;
+      };
       goalId?: string;
       history?: { nativeSessionId: string; profileId: string };
       limit?: number;

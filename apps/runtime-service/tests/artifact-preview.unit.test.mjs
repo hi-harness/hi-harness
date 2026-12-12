@@ -1,7 +1,7 @@
 import { artifactItems, previewArtifactFile } from '../dist/bootstrap/artifacts.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, symlink, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -44,4 +44,23 @@ test('image preview returns the original bytes and matching MIME type', async (t
     mimeType: 'image/png',
     base64: 'AQID',
   });
+});
+
+test('artifact preview resolves symlinked workspace root aliases while still blocking escape', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hh-preview-alias-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const actualRoot = join(directory, 'actual');
+  await mkdir(actualRoot);
+  const aliasRoot = join(directory, 'alias');
+  await symlink(actualRoot, aliasRoot, process.platform === 'win32' ? 'junction' : 'dir');
+  const canonicalActual = await realpath(actualRoot);
+  const inside = join(canonicalActual, 'sidechat-report.md');
+  await writeFile(inside, '# Sidechat OK');
+  assert.deepEqual(await previewArtifactFile(aliasRoot, inside), {
+    kind: 'markdown',
+    content: '# Sidechat OK',
+  });
+  const outside = join(directory, 'secret.md');
+  await writeFile(outside, 'secret');
+  assert.equal((await previewArtifactFile(aliasRoot, outside)).kind, 'unavailable');
 });

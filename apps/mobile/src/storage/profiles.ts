@@ -1,0 +1,233 @@
+import * as SQLite from 'expo-sqlite';
+import type { DirectAccessTrustMode } from '@hi-harness/contracts';
+
+export interface SavedRuntimeProfile {
+  profileId: string;
+  runtimeId: string;
+  hostName: string;
+  endpoint: string;
+  trustMode: DirectAccessTrustMode;
+  tlsFingerprintSha256?: string;
+  accountId: string;
+  accountName: string;
+  accountEmail: string;
+  deviceId: string;
+  deviceName: string;
+  activeAgentId?: string;
+  isActive: boolean;
+  lastConnectedAt: string;
+}
+
+interface ProfileRow {
+  profile_id: string;
+  runtime_id: string;
+  host_name: string;
+  endpoint: string;
+  trust_mode: string;
+  tls_fingerprint_sha256: string | null;
+  account_id: string;
+  account_name: string;
+  account_email: string;
+  device_id: string;
+  device_name: string;
+  active_agent_id: string | null;
+  is_active: number;
+  last_connected_at: string;
+}
+
+let dbInstance: SQLite.SQLiteDatabase | null = null;
+
+export function getMobileDatabase(): SQLite.SQLiteDatabase {
+  if (!dbInstance) {
+    dbInstance = SQLite.openDatabaseSync('hh_mobile_v1.db');
+    dbInstance.execSync(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS connection_profiles (
+        profile_id TEXT PRIMARY KEY NOT NULL,
+        runtime_id TEXT NOT NULL,
+        host_name TEXT NOT NULL,
+        endpoint TEXT NOT NULL,
+        trust_mode TEXT NOT NULL,
+        tls_fingerprint_sha256 TEXT,
+        account_id TEXT NOT NULL,
+        account_name TEXT NOT NULL,
+        account_email TEXT NOT NULL,
+        device_id TEXT NOT NULL,
+        device_name TEXT NOT NULL,
+        active_agent_id TEXT,
+        is_active INTEGER NOT NULL DEFAULT 0,
+        last_connected_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS app_preferences (
+        pref_key TEXT PRIMARY KEY NOT NULL,
+        pref_value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS scoped_drafts (
+        scope_key TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        draft_text TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (scope_key, conversation_id)
+      );
+      CREATE TABLE IF NOT EXISTS scoped_snapshots (
+        scope_key TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (scope_key, conversation_id)
+      );
+    `);
+  }
+  return dbInstance;
+}
+
+function rowToProfile(row: ProfileRow): SavedRuntimeProfile {
+  return {
+    profileId: row.profile_id,
+    runtimeId: row.runtime_id,
+    hostName: row.host_name,
+    endpoint: row.endpoint,
+    trustMode: row.trust_mode === 'pin' ? 'pin' : 'ca',
+    ...(row.tls_fingerprint_sha256 ? { tlsFingerprintSha256: row.tls_fingerprint_sha256 } : {}),
+    accountId: row.account_id,
+    accountName: row.account_name,
+    accountEmail: row.account_email,
+    deviceId: row.device_id,
+    deviceName: row.device_name,
+    ...(row.active_agent_id ? { activeAgentId: row.active_agent_id } : {}),
+    isActive: row.is_active === 1,
+    lastConnectedAt: row.last_connected_at,
+  };
+}
+
+export function profileIdFor(runtimeId: string, accountId: string): string {
+  return `${runtimeId}::${accountId}`;
+}
+
+export function listSavedProfiles(): SavedRuntimeProfile[] {
+  const db = getMobileDatabase();
+  const rows = db.getAllSync<ProfileRow>(
+    'SELECT * FROM connection_profiles ORDER BY is_active DESC, last_connected_at DESC',
+  );
+  return rows.map(rowToProfile);
+}
+
+export function getActiveSavedProfile(): SavedRuntimeProfile | null {
+  const db = getMobileDatabase();
+  const row = db.getFirstSync<ProfileRow>(
+    'SELECT * FROM connection_profiles WHERE is_active = 1 LIMIT 1',
+  );
+  return row ? rowToProfile(row) : null;
+}
+
+export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
+  const db = getMobileDatabase();
+  db.withTransactionSync(() => {
+    if (profile.isActive) {
+      db.runSync('UPDATE connection_profiles SET is_active = 0');
+    }
+    db.runSync(
+      `INSERT INTO connection_profiles (
+        profile_id, runtime_id, host_name, endpoint, trust_mode, tls_fingerprint_sha256,
+        account_id, account_name, account_email, device_id, device_name, active_agent_id,
+        is_active, last_connected_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(profile_id) DO UPDATE SET
+        host_name = excluded.host_name,
+        endpoint = excluded.endpoint,
+        trust_mode = excluded.trust_mode,
+        tls_fingerprint_sha256 = excluded.tls_fingerprint_sha256,
+        account_name = excluded.account_name,
+        account_email = excluded.account_email,
+        device_id = excluded.device_id,
+        device_name = excluded.device_name,
+        active_agent_id = COALESCE(excluded.active_agent_id, connection_profiles.active_agent_id),
+        is_active = excluded.is_active,
+        last_connected_at = excluded.last_connected_at`,
+      [
+        profile.profileId,
+        profile.runtimeId,
+        profile.hostName,
+        profile.endpoint,
+        profile.trustMode,
+        profile.tlsFingerprintSha256 ?? null,
+        profile.accountId,
+        profile.accountName,
+        profile.accountEmail,
+        profile.deviceId,
+        profile.deviceName,
+        profile.activeAgentId ?? null,
+        profile.isActive ? 1 : 0,
+        profile.lastConnectedAt,
+      ],
+    );
+  });
+}
+
+export function setActiveSavedProfile(profileId: string | null): void {
+  const db = getMobileDatabase();
+  db.withTransactionSync(() => {
+    db.runSync('UPDATE connection_profiles SET is_active = 0');
+    if (profileId) {
+      db.runSync('UPDATE connection_profiles SET is_active = 1 WHERE profile_id = ?', [profileId]);
+    }
+  });
+}
+
+export function updateProfileActiveAgent(profileId: string, agentId: string): void {
+  const db = getMobileDatabase();
+  db.runSync('UPDATE connection_profiles SET active_agent_id = ? WHERE profile_id = ?', [
+    agentId,
+    profileId,
+  ]);
+}
+
+export function deleteSavedProfile(profileId: string): void {
+  const db = getMobileDatabase();
+  db.runSync('DELETE FROM connection_profiles WHERE profile_id = ?', [profileId]);
+}
+
+export function readPreference(key: string): string | null {
+  try {
+    const db = getMobileDatabase();
+    const row = db.getFirstSync<{ pref_value: string }>(
+      'SELECT pref_value FROM app_preferences WHERE pref_key = ?',
+      [key],
+    );
+    return row?.pref_value ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePreference(key: string, value: string): void {
+  try {
+    const db = getMobileDatabase();
+    db.runSync(
+      'INSERT INTO app_preferences (pref_key, pref_value) VALUES (?, ?) ON CONFLICT(pref_key) DO UPDATE SET pref_value = excluded.pref_value',
+      [key, value],
+    );
+  } catch {
+    // Non-fatal preference write
+  }
+}
+
+export function deletePreference(key: string): void {
+  try {
+    const db = getMobileDatabase();
+    db.runSync('DELETE FROM app_preferences WHERE pref_key = ?', [key]);
+  } catch {
+    // Non-fatal preference cleanup
+  }
+}
+
+export function clearScopedStorageForAccount(runtimeId: string, accountId: string): void {
+  try {
+    const db = getMobileDatabase();
+    const prefix = `${runtimeId}::${accountId}::`;
+    db.runSync('DELETE FROM scoped_drafts WHERE instr(scope_key, ?) = 1', [prefix]);
+    db.runSync('DELETE FROM scoped_snapshots WHERE instr(scope_key, ?) = 1', [prefix]);
+  } catch {
+    // Best-effort cleanup
+  }
+}
