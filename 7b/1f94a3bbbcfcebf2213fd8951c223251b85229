@@ -1,0 +1,47 @@
+apps/mobile/src/transport/hub-crypto.ts
+  s_d040bfccbcf61d::t_e3ae9beb9b86ab 23-24
+  s_d040bfccbcf61d::t_16fdcc7ed5908d 4
+  s_d040bfccbcf61d::t_b540b99f959408 21-22
+packages/secure-transport/tests/secure-transport.unit.test.mjs
+  s_d040bfccbcf61d::t_e3ae9beb9b86ab 536-553
+  s_d040bfccbcf61d::t_ff946f8ebe8a02 532-535,554
+apps/mobile/src/storage/profiles.ts
+  s_d040bfccbcf61d::t_e3ae9beb9b86ab 1-2,24-25,95-96,119-122,155-189,216-217,221-222,255-258
+apps/mobile/src/transport/hub-e2ee-core.ts
+  s_d040bfccbcf61d::t_e3ae9beb9b86ab 1,5,62,121-141
+packages/secure-transport/src/pairing.ts
+  s_d040bfccbcf61d::t_e3ae9beb9b86ab 1,35-79,107
+hub/direct-plugin/vendor/transport.js
+  s_d040bfccbcf61d::t_f3581b09446f15 52-65,80
+apps/mobile/tests/hub-e2ee.unit.test.mjs
+  s_d040bfccbcf61d::t_e3ae9beb9b86ab 319-370
+  s_d040bfccbcf61d::t_049bd2d05e88c7 318
+apps/mobile/src/session/connection-manager.tsx
+  s_d040bfccbcf61d::t_e3ae9beb9b86ab 66-67,167-169,172,181,194,318,321,326,345-353,355,437,509-510,796,858,863-864
+  s_d040bfccbcf61d::t_58a4d87d540645 40
+PHASE3_PROGRESS.md
+  s_d040bfccbcf61d::t_fac433201a784c 54-65
+apps/mobile/modules/hh-hub-crypto/expo-module.config.json
+  s_d040bfccbcf61d::t_16fdcc7ed5908d 5-6
+  s_d040bfccbcf61d::t_e3ae9beb9b86ab 2,7
+hub/plugin/vendor/transport.js
+  s_d040bfccbcf61d::t_f3581b09446f15 52-65,80
+packages/secure-transport/src/wire-channel.ts
+  s_d040bfccbcf61d::t_6640b3bcaf03c6 111-112,134-135
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "7b1f94a3bbbcfcebf2213fd8951c223251b85229",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
