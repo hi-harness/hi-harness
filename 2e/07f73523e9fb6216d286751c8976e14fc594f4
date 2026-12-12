@@ -1,0 +1,21 @@
+tests/accounts/direct-access.e2e.test.mjs
+  s_d040bfccbcf61d::t_19e2661384d85c 418-430
+packages/gateway/src/routes.ts
+  s_d040bfccbcf61d::t_480803b9b15c14 338-346
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "2e07f73523e9fb6216d286751c8976e14fc594f4",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
