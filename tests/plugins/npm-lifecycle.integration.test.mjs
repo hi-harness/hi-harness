@@ -128,6 +128,12 @@ test('scoped npm channel supports approval, authorization, subscriptions, restar
     (await client.channelApplications({ search: 'Sample channel' })).applications;
   assert.deepEqual(await apps(), []);
   await assert.rejects(chat.installPlugin(name), { status: 403 });
+  assert.deepEqual(await chat.installPluginWithReview(name), {
+    state: 'approval_required',
+    version: '1.0.0',
+    requiredPermissions: ['channel:register'],
+  });
+  await assert.rejects(f.chat(other).installPluginWithReview(name), { status: 403 });
   await assert.rejects(f.chat(other).installPlugin(name, ['channel:register']), { status: 403 });
   assert.deepEqual(trace.log, []);
   const { stdout } = await promisify(execFile)(
@@ -154,7 +160,10 @@ test('scoped npm channel supports approval, authorization, subscriptions, restar
   assert.equal((await current()).state, 'connected');
   assert.equal((await chat.channelCapabilities(id, { kind: 'events' })).items[0].id, 'news');
   await chat.configureChannel(id, { action: 'subscribe', trigger: 'news', config: {} });
-  await second.installPlugin(name, ['channel:register']);
+  assert.equal(
+    (await second.installPluginWithReview(name + '@1.0.0', ['channel:register'])).state,
+    'enabled',
+  );
   const secondConnection = await second.addChannel((await apps(second))[0]);
   assert.notEqual(secondConnection.connectionId, id);
   await f.restart();
@@ -511,12 +520,27 @@ test('disabled plugins migrate before replacing the saved version without starti
     '1.0.0',
   );
   versions.latest = '2.1.0';
-  assert.equal((await chat.updatePlugins({ name, allow: grants }))[0].status, 'updated');
-  await f.restart();
+  const [pending] = await chat.updatePlugins({ name });
+  assert.equal(pending.error, 'approval_required');
+  assert.deepEqual(pending.requiredPermissions, grants);
+  assert.equal(pending.latestVersion, '2.1.0');
+  versions.latest = '3.0.0';
+  await assert.rejects(chat.updatePlugins({ name, version: '2.1.0' }), { status: 400 });
+  await assert.rejects(chat.updatePlugins({ version: '2.1.0', allow: grants }), { status: 400 });
   assert.equal(
-    (await chat.plugins()).items.find((i) => i.manifest.id === name).desiredEnabled,
-    false,
+    (
+      await chat.updatePlugins({
+        name,
+        version: pending.latestVersion,
+        allow: pending.requiredPermissions,
+      })
+    )[0].status,
+    'updated',
   );
+  await f.restart();
+  const installed = (await chat.plugins()).items.find((i) => i.manifest.id === name);
+  assert.equal(installed.desiredEnabled, false);
+  assert.equal(installed.manifest.version, '2.1.0');
   assert.equal(trace.log.filter((v) => v === 'start 2.1.0').length, 0);
   await chat.setPluginEnabled(name, true);
   assert.deepEqual(await chat.pluginRequest(name, 'GET', '/status'), [

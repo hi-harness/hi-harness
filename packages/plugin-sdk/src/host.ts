@@ -763,6 +763,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     version?: string,
     previous?: Instance,
     allow: readonly string[] = [],
+    enable = previous?.settings.enabled ?? true,
   ) {
     const entries = scopes.get(key(context))!;
     const directory = randomUUID();
@@ -783,7 +784,10 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         if (error instanceof PluginRuntimeCompatibilityError) throw error;
         if (error instanceof PluginPermissionError) {
           // Each retry is a new request. A partial confirmation must not lose earlier grants.
-          throw new PluginPermissionError([...new Set([...allow, ...error.permissions])]);
+          throw new PluginPermissionError(
+            [...new Set([...allow, ...error.permissions])],
+            error.version,
+          );
         }
         throw new ApplicationError(
           'invalid_request',
@@ -805,7 +809,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       const next = newInstance(context, prepared.registration, {
         schemaVersion,
         version: source.manifest.version,
-        enabled: previous?.settings.enabled ?? true,
+        enabled: enable,
         config: previous?.settings.config ?? {},
         source,
       });
@@ -910,12 +914,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
               request.version,
               entry,
               allow,
+              true,
             );
-            const current = entries.get(installed.manifest.id)!;
-            if (current.state !== 'enabled')
-              await activate(current, true).catch(() => {
-                throw new ApplicationError('unavailable', 'Extension activation failed');
-              });
             return {
               name: installed.name,
               version: installed.version,
@@ -950,7 +950,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         };
       });
     },
-    async update(context, { name, checkOnly, allow }) {
+    async update(context, { name, checkOnly, allow, version }) {
       if (
         allow !== undefined &&
         (!name || checkOnly || !pluginPermissionsSchema.safeParse(allow).success)
@@ -962,6 +962,14 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         throw new ApplicationError('not_implemented', 'Package updates are unavailable');
       if (name !== undefined && pluginPackageSpec(name)?.name !== name)
         throw new ApplicationError('invalid_request', 'Expected an installed npm package name');
+      if (
+        version !== undefined &&
+        (!allow || pluginPackageSpec(name + '@' + version)?.version !== version)
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'Expected an exact version for a named permission grant',
+        );
       return mutate(context, async () => {
         const results: PluginUpdateResult[] = [];
         for (const entry of scopes.get(key(context))!.values()) {
@@ -976,7 +984,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
           results.push(result);
           available();
           try {
-            const release = await latestVersion(source.name);
+            const release = version ?? (await latestVersion(source.name));
             const latest = typeof release === 'string' ? release : release.version;
             if (
               !semver.valid(latest) ||

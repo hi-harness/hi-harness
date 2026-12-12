@@ -740,7 +740,7 @@ export async function inspectPluginPackage(
     metadata.hhPlugin.permissions ?? (kind === 'channel' ? ['channel:register'] : []);
   if (expected) {
     const missing = permissions.filter((p) => !expected.allowed.includes(p));
-    if (missing.length) throw new PluginPermissionError(missing);
+    if (missing.length) throw new PluginPermissionError(missing, metadata.version);
   }
   const policy = {
     ...(permissions.length && { permissions }),
@@ -820,7 +820,7 @@ export async function prepareExtension(
         !previous.manifest.capabilities?.some((old) => old === c) &&
         !allowed.includes(c),
     );
-    if (missing.length) throw new PluginPermissionError(missing);
+    if (missing.length) throw new PluginPermissionError(missing, source.version);
   }
   return { source, registration };
 }

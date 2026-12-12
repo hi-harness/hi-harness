@@ -133,6 +133,8 @@ GET /v1/tasks/:taskId 按认证范围读取单条 Task，未找到或无权查�
 
 `POST /v1/plugins/install` 要求账号认证、插件管理及 Runtime 安装权限。接收 `{spec, allow?}` 或主聊的 `{conversationId, clientMessageId, text}`。本机桌面可用独立设备凭据授权安装，目标账号和助手始终由会话认证确定。原生工具凭据不能安装代码。
 
+桌面安装请求可加 `reviewPermissions: true`。需要新增权限时返回 `{state: "approval_required", version, requiredPermissions}`，确认后用精确版本和 `allow` 重试。普通安装请求继续通过 HTTP 403 报告缺少权限。更新确认使用 `POST /v1/plugins/update` 的 `{name, version, allow}`，保留插件的启停状态。两个入口都要求调用者原有的管理权限。
+
 `POST /v1/plugins/update` 使用相同权限，接收 `{name?, checkOnly?, allow?}` 或相同格式的主聊请求。空对象更新当前助手的全部 npm 插件，`checkOnly: true` 只检查。主聊文本必须匹配更新命令。
 
 `allow` 是具体权限字符串数组，只允许在安装或指定包的更新中使用。`--check` 和批量更新都不能授权。主聊的权限必须写入用户直接提交的命令，由 Runtime 再次解析。
