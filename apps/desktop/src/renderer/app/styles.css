@@ -5102,6 +5102,17 @@ button.processing-bubble > svg:last-child {
 .plugin-state {
   white-space: nowrap;
 }
+/* Keep the action row at its resting width while the update runs. */
+.plugin-actions .settings-row-action[aria-busy='true'] {
+  --hh-disabled-opacity: 1;
+  position: relative;
+  & > .plugin-update-label {
+    visibility: hidden;
+  }
+  & > .hh-spinner {
+    position: absolute;
+  }
+}
 .plugin-state.danger {
   color: #aa4436;
 }

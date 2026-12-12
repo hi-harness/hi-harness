@@ -237,7 +237,7 @@ type SubmittedMessage = {
   conversationId: string;
   clientMessageId: string;
   message: ChatMessage;
-  status?: string;
+  status?: string | { pluginProgress: MessageKey };
 };
 const active = (
   chat?: ChatSnapshot,
@@ -2075,7 +2075,17 @@ export function ChatView({
         ...(references ? { references } : {}),
         createdAt: new Date().toISOString(),
       };
-      const status = active(chat) ? t('desktop.chat.appending') : t('desktop.chat.sending');
+      const status: SubmittedMessage['status'] = packageCommand
+        ? {
+            pluginProgress: updateDraft?.checkOnly
+              ? 'plugins.checkingUpdates'
+              : updateDraft
+                ? 'plugins.updating'
+                : uninstallDraft
+                  ? 'plugins.working'
+                  : 'plugins.installing',
+          }
+        : t(active(chat) ? 'desktop.chat.appending' : 'desktop.chat.sending');
       setSubmittedMessages((previous) => [
         ...previous.filter((item) => item.clientMessageId !== submittedId),
         { conversationId, clientMessageId: submittedId, message: localMessage, status },
@@ -3135,10 +3145,13 @@ export function ChatView({
             (item) => item.clientMessageId === message.clientMessageId,
           );
           const isLocal = Boolean(submitted && !persistedMessageIds.has(message.id));
+          // The command can sync to chat before the plugin operation finishes.
           const sendingStatus =
-            isLocal || message.steering?.receipt.status === 'unknown'
-              ? submitted?.status
-              : undefined;
+            typeof submitted?.status === 'object' ? (
+              <LoadingLabel>{t(submitted.status.pluginProgress)}</LoadingLabel>
+            ) : isLocal || message.steering?.receipt.status === 'unknown' ? (
+              submitted?.status
+            ) : undefined;
           const quoteEnabled =
             Boolean(chat && canQuoteMessage(message, chat)) &&
             !isLocal &&

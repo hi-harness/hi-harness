@@ -148,7 +148,9 @@ function emptyConversationState(): ConversationPending {
  * 其余 system 记录（内部状态、跨会话同步）不进批次，避免与其他会话重复生成。
  */
 function isMemorySource(m: MessageView, includeEventMessages = true): boolean {
-  return m.role !== 'system' || (includeEventMessages && m.origin === 'event');
+  return (
+    !m.transcriptOnly && (m.role !== 'system' || (includeEventMessages && m.origin === 'event'))
+  );
 }
 
 /** 环境变量以秒为单位；缺省值直接以毫秒传入。 */
