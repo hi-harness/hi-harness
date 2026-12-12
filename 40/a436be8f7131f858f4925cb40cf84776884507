@@ -1,0 +1,116 @@
+apps/web/src/device-info.ts
+  s_d040bfccbcf61d::t_456e171fe8f3c1 1-2,79,81
+  s_d040bfccbcf61d::t_ec184bf70b3a0a 3
+apps/web/src/availability.ts
+  s_d040bfccbcf61d::t_456e171fe8f3c1 2
+  s_d040bfccbcf61d::t_df43caccfec628 1
+apps/web/src/main.tsx
+  s_d040bfccbcf61d::t_456e171fe8f3c1 22,47-56,64,199,202,210
+  s_d040bfccbcf61d::t_e188ebb16dbdc1 12
+apps/web/src/Shell.tsx
+  s_d040bfccbcf61d::t_456e171fe8f3c1 111,126-128,132,144-145,165,168,272-276,284-286,325,362-365,377
+  s_d040bfccbcf61d::t_78efca70a84450 146-153,161-164
+packages/secure-transport/src/wire-channel.ts
+  s_d040bfccbcf61d::t_456e171fe8f3c1 217-226,228-245
+  s_d040bfccbcf61d::t_1c7b30fb980986 15,115-117,124-129,135,137-143,145-146,157-159,227
+packages/client-sdk/src/chat.ts
+  s_d040bfccbcf61d::t_456e171fe8f3c1 633-635
+  s_d040bfccbcf61d::t_9b042d6fcfc18d 163-169
+packages/client-sdk/src/device.ts
+  s_d040bfccbcf61d::t_456e171fe8f3c1 395
+  s_d040bfccbcf61d::t_a46d17fdc886b5 396,412-416
+apps/web/src/Connection.tsx
+  s_d040bfccbcf61d::t_456e171fe8f3c1 6-8,10-12,14,20,23
+  s_d040bfccbcf61d::t_d5cead7007aaf5 2,9,13,17,19
+packages/secure-transport/src/crypto.ts
+  s_d040bfccbcf61d::t_456e171fe8f3c1 22-23,239-240
+  s_d040bfccbcf61d::t_7edc792951b059 241-246,248-252,262,264-266,412,422,525,593,604,627,632,640,650-651,658-659,667,678,697
+apps/web/src/storage.ts
+  s_d040bfccbcf61d::t_456e171fe8f3c1 6-8,13-15,17-22
+  s_d040bfccbcf61d::t_53bff30fe8e49c 1,16
+packages/secure-transport/src/pairing.ts
+  s_d040bfccbcf61d::t_456e171fe8f3c1 152
+  s_d040bfccbcf61d::t_d1dc2c474de3c1 59,64,69,71
+apps/mobile/README.md
+  s_d040bfccbcf61d::t_afc7a16246ca05 23,27
+apps/mobile/src/session/connection-manager.tsx
+  s_d040bfccbcf61d::t_d7455e313b41f0 30,183,502
+apps/mobile/src/storage/profiles.ts
+  s_d040bfccbcf61d::t_cda232dd75f48a 1-5,155,162-169,172
+apps/mobile/src/transport/encrypted-core.ts
+  s_d040bfccbcf61d::t_2241b89fb24304 1-11,13-23,25-30,32-34,36-44,46-58
+apps/mobile/src/transport/encrypted.ts
+  s_d040bfccbcf61d::t_a905d9dd2b7c80 3-6,11,14,19
+apps/mobile/tests/hub-e2ee.unit.test.mjs
+  s_d040bfccbcf61d::t_5fbaf0a8196a6f 17-19,108,111,117-119,123,201,211,217,223
+apps/runtime-service/src/bootstrap/remote-host.ts
+  s_d040bfccbcf61d::t_c5c13f6139e6cd 13,16,25,40,136,181,196-209,224-228,306-315,338-340,349-350
+apps/runtime-service/tests/hub-access.unit.test.mjs
+  s_d040bfccbcf61d::t_86bde7e6856e52 16,217-227,256-260,266-281
+apps/web/README.md
+  s_d040bfccbcf61d::t_7945eb63aba992 3,6-8,11,13,15,17,19,21,23,25,27,29
+apps/web/src/browser.ts
+  s_d040bfccbcf61d::t_f73467683bd954 1-15,18,20-31,33-51,53-74
+apps/web/src/demo.ts
+  s_d040bfccbcf61d::t_db7b91ed1d10ea 26-27,29-35,42-69,71,86,88,101-106
+apps/web/src/runtime.ts
+  s_d040bfccbcf61d::t_43c661c89c2121 1-18,20-24,28,32,34-35,37-43,46-47,55,61,64-67,81,83,91,97-107,109,116-117,120-126,128,132-139,141-143,147-157,159-171,173-175,178,180-182
+apps/web/src/tokens/index.ts
+  s_d040bfccbcf61d::t_8c298e2a145cda 145-150
+apps/web/src/ui/components/chat.tsx
+  s_d040bfccbcf61d::t_06e4f8741f2411 21
+apps/web/src/ui/components/workspace.tsx
+  s_d040bfccbcf61d::t_8a009e04b67b96 65,96
+apps/web/src/ui/primitives/Icon.tsx
+  s_d040bfccbcf61d::t_79fb6e51601c36 121
+apps/web/src/ui/primitives/base.tsx
+  s_d040bfccbcf61d::t_9ffa179d0428e7 100,140,297,303,370,390
+apps/web/tests/hub-e2ee.integration.test.mjs
+  s_d040bfccbcf61d::t_b76ce8e7a6fc84 3-20,23-34,62,73,75-76,78-84,86-115,117-120,122-152,154-273
+apps/web/tests/profile.integration.test.mjs
+  s_d040bfccbcf61d::t_2ccd248d9cbf2b 3-11,37-48,89-90,96-97,102,108,116-122
+apps/web/tests/runtime.unit.test.mjs
+  s_d040bfccbcf61d::t_3da845e12853ec 3,9-21,35,37
+packages/client-sdk/src/index.ts
+  s_d040bfccbcf61d::t_97e4f084cd6132 8
+packages/gateway/src/api.ts
+  s_d040bfccbcf61d::t_4796e2337ff59e 100-106,108-111
+packages/gateway/src/http.ts
+  s_d040bfccbcf61d::t_b1dc7d64e9b9ca 366-369
+packages/secure-transport/src/client-entry.ts
+  s_d040bfccbcf61d::t_c747ba55e08094 5
+packages/secure-transport/src/client.ts
+  s_d040bfccbcf61d::t_5c1f35c4cbf191 18,37,158-161,187-198,200-204,206-226,228-230,232-276,280-289,291-308,310-328,331-349,353
+packages/secure-transport/src/connection.ts
+  s_d040bfccbcf61d::t_f3085037a7760d 1,3-11,13-14,16-67,106,110,113,116-117,119,121,124,130,163,165,168-196,198-199,209-239,242-256,258-261,264,266-292,294-295
+packages/secure-transport/src/index.ts
+  s_d040bfccbcf61d::t_b9f0be344f7ea1 7
+packages/secure-transport/src/server.ts
+  s_d040bfccbcf61d::t_c54f503a910632 12,27-29,209,367,446
+packages/secure-transport/tests/secure-transport.unit.test.mjs
+  s_d040bfccbcf61d::t_751f467277219a 45,319,400,402,404-407,428,440,538-575
+scripts/dev/ci-scope.mjs
+  s_d040bfccbcf61d::t_74c81a157edca7 86-88
+scripts/dev/ci-scope.unit.test.mjs
+  s_d040bfccbcf61d::t_adb4b776141766 20-25
+tests/accounts/remote-access.e2e.test.mjs
+  s_d040bfccbcf61d::t_2390830f3da991 18-20,280,290,296,303,308,352,395
+tests/support/transport-fixture.mjs
+  s_d040bfccbcf61d::t_9244928f8a225b 49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "40a436be8f7131f858f4925cb40cf84776884507",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
