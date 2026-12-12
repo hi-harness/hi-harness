@@ -1,0 +1,23 @@
+apps/mobile/app.json
+  s_d040bfccbcf61d::t_411e20732fb392 22-26
+scripts/dev/ci-scope.unit.test.mjs
+  s_d040bfccbcf61d::t_411e20732fb392 22
+scripts/dev/ci-scope.mjs
+  s_d040bfccbcf61d::t_411e20732fb392 87
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "ad0b93ef50e72f13086f20b01d07a4c555d0940f",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
