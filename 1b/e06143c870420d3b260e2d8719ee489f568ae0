@@ -1,0 +1,34 @@
+apps/mobile/src/App.tsx
+  h_294d6cfcde7f02 32-33,37-39,90,106,116,118-124,127-128,131,152-162,176-177,179-182,187,191,193-196,205,208,236,260,329-336,338,404-406,412-425,429,435,467,505
+apps/mobile/src/features/activity/ActivityScreen.tsx
+  h_294d6cfcde7f02 2,8-19,134,137,158-159,164,168-172,178,189,244,308,316-329,332-349,362,367-369
+apps/mobile/src/features/chat/SidechatSheets.tsx
+  h_294d6cfcde7f02 2,13-23,40,46,53,57-60,69,83-86,90-105,192-193,265,267-271,275,277-278,281,288-302,306,309,311-321,323-327,332,338-339,341-342,364-367,372-395,398-400,402,407,464-465
+apps/mobile/src/features/drawer/NavigationDrawer.tsx
+  h_294d6cfcde7f02 105,132,238,281,328
+apps/mobile/src/features/notifications/NotificationsScreen.tsx
+  h_294d6cfcde7f02 2,8-20,61,65,68-69,77-78,83,87-91,97,107-123,125-129,131-141,143-148,151,156,186,194,201-224,269,277,280-282,285-292,294-304,306-307,309-327,380,385,387
+apps/mobile/src/features/schedules/SchedulesScreen.tsx
+  h_294d6cfcde7f02 2,7-16,76,79,92-93,98,102-106,112,133,200,208,216-229,232-249,298,303-305
+apps/mobile/src/i18n/locale.tsx
+  h_294d6cfcde7f02 34-39,330-335
+apps/mobile/src/session/chat-coordinator.tsx
+  h_294d6cfcde7f02 26,37-42,244-245,253-254,279,281-283,286-290,329-339,346-357,359,367-384,387,393-394,404,407-415,429-430,432,435,452,462-463,471-473,476-477,496,499,506,512,521,524,535-536,546,548,551,561-564,567,571,586-590,592,597,642-644,647-648,661-663,665-667,702,709,719,721-722,741,743-744,869-870,872-885,887,895-898,941,957,966,973,979
+apps/mobile/src/state/app-state.ts
+  h_294d6cfcde7f02 268-419
+apps/mobile/src/storage/profiles.ts
+  h_294d6cfcde7f02 215-223
+apps/mobile/tests/stability.unit.test.mjs
+  h_294d6cfcde7f02 2,4,79-191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "1be06143c870420d3b260e2d8719ee489f568ae0",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
