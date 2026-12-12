@@ -53,12 +53,12 @@ export async function runtimeReady(settings) {
 }
 
 export async function assertReusedRuntimeLocalPlugins(settings, trials, localPlugins = []) {
-  if (!trials.length) return;
   const requiredIds = trials.map(({ id }) => id);
   const flags = localPlugins.map((dir) => `--local-plugin ${JSON.stringify(dir)}`).join(' ');
+  const expected = requiredIds.join(', ') || '无 --local-plugin 启动项';
   const restartHint = flags
     ? `请先停止现有 Runtime，再使用相同的本地插件参数重启（例如：pnpm dev ${flags} 或 pnpm runtime:dev ${flags}）。`
-    : '请先停止现有 Runtime，再使用相同的 --local-plugin 参数重启。';
+    : '请先停止现有 Runtime，再按本次请求的 --local-plugin 参数重启。';
   let loadedTrials;
   try {
     const resolved = await readLoopbackConnection(settings);
@@ -74,14 +74,16 @@ export async function assertReusedRuntimeLocalPlugins(settings, trials, localPlu
     });
     if (!response.ok) throw new Error(`http_${response.status}`);
     const body = await response.json();
+    if (!Array.isArray(body?.items)) throw new Error('invalid_plugin_list');
+    // Removable trials are owned by Settings, not by the development launcher.
     loadedTrials = new Map(
-      (Array.isArray(body?.items) ? body.items : [])
-        .filter((item) => item?.developmentTrial?.sourceFingerprint)
+      body.items
+        .filter((item) => item.developmentTrial && !item.developmentTrial.removable)
         .map((item) => [item.manifest.id, item.developmentTrial.sourceFingerprint]),
     );
   } catch {
     throw new Error(
-      `无法核对已运行 Runtime Service 的插件清单（需要：${requiredIds.join(', ')}）。${restartHint}`,
+      `无法核对已运行 Runtime Service 的插件清单（需要：${expected}）。${restartHint}`,
     );
   }
   if (
@@ -89,7 +91,7 @@ export async function assertReusedRuntimeLocalPlugins(settings, trials, localPlu
     trials.some(({ id, sourceFingerprint }) => loadedTrials.get(id) !== sourceFingerprint)
   ) {
     throw new Error(
-      `已运行的本地 Runtime Service 的试装插件或来源与请求不一致（${requiredIds.join(', ')}）。${restartHint}`,
+      `已运行的本地 Runtime Service 的试装插件或来源与请求不一致（${expected}）。${restartHint}`,
     );
   }
 }

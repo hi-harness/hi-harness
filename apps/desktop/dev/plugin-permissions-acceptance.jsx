@@ -393,6 +393,18 @@ async function verifyManagement(nativeBridge) {
       ]);
     }
     writes.push(body);
+    if (url === '/hh-api/v1/plugins/sample/config') {
+      if (body.installationId !== sample.installationId)
+        return Response.json({ error: 'conflict' }, { status: 409 });
+      sample.config = body.config;
+      return ok(sample);
+    }
+    if (url === '/hh-api/v1/plugins/sample/enable' || url === '/hh-api/v1/plugins/sample/disable') {
+      if (body.installationId !== sample.installationId) throw new Error('Wrong toggle target');
+      sample.desiredEnabled = url.endsWith('/enable');
+      sample.state = sample.desiredEnabled ? 'enabled' : 'registered';
+      return ok(sample);
+    }
     if (body.installationId !== (body.trialId ? 'trial-id' : 'sample-id'))
       throw new Error('Missing selected installation');
     if (url === '/hh-api/v1/plugins/update' && body.reapprove === 'sample') {
@@ -565,6 +577,31 @@ async function verifyManagement(nativeBridge) {
     await render(true, 'empty');
     if (checks !== 3 || writes.length !== 5)
       throw new Error('Skip update checks for empty profiles');
+    sample.config = { marker: 'original' };
+    items = [sample];
+    await render(true, 'editor');
+    await click('plugins.enable', rows()[0]);
+    await click('plugins.disable', rows()[0]);
+    await click('plugins.configure', rows()[0]);
+    sample.installationId = 'replacement-id';
+    sample.config = { marker: 'replacement' };
+    await click('plugins.saveConfig', dialog());
+    expectToast('plugins.installationChanged');
+    if (
+      dialog() ||
+      writes.at(-1).installationId !== 'sample-id' ||
+      writes.at(-1).config.marker !== 'original' ||
+      sample.config.marker !== 'replacement'
+    )
+      throw new Error('Do not reuse an editor after the selected package changes');
+    await click('plugins.configure', rows()[0]);
+    await click('plugins.saveConfig', dialog());
+    if (
+      dialog() ||
+      writes.at(-1).installationId !== 'replacement-id' ||
+      sample.config.marker !== 'replacement'
+    )
+      throw new Error('Reopen configuration with the latest installation and draft');
   } finally {
     window.setTimeout = originalSetTimeout;
     await act(async () => root.unmount());

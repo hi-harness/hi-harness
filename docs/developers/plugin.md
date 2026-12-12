@@ -62,6 +62,8 @@ The first unpinned install resolves the latest version. The Runtime restores the
 
 In **Settings → Plugins**, use **Install plugin** or **Update**. When the package requests additional permissions, the dialog lists the exact package version and permissions. Select **Grant & install** or **Grant & update** to approve that version, or cancel to leave the plugin as it was. Updating a disabled plugin keeps it disabled.
 
+When you edit settings or enable or disable an npm plugin or a local trial, the desktop targets the instance you selected. If another client replaces it, revokes a permission or restarts the Runtime, reopen the current plugin before trying again. A draft from the old instance cannot overwrite the replacement’s configuration.
+
 ### Runtime compatibility
 
 `hhPlugin.runtimeApi` is an optional npm SemVer range. The current Runtime plugin API is `1.0.0`. Choose the range for the host APIs your plugin uses. The desktop release, npm SDK version and plugin's own version are independent. Packages that omit the field keep their existing behavior.
@@ -107,7 +109,9 @@ The command works offline without a running Runtime, `HH_URL` or `HH_API_TOKEN`.
 
 A successful check prints JSON. Review `warnings` for computed imports or definitions that need a local trial. A failed check prints the reason and exits with a nonzero code. Directory checks consider the `files` patterns. Validate the actual archive before publishing so that ignore rules or a packaging step cannot hide missing files. Archive limits are 4,096 entries, 8 MiB per file and 64 MiB in total. Use regular files under `package/`.
 
-**SDK dependencies.** Use `@hi-harness/plugin-sdk` and `@hi-harness/plugin-sdk/browser` for public APIs. Import types such as `PluginManifest` and `JsonValue` from the SDK. Declare packages imported by the shipped JavaScript as runtime dependencies. The validator rejects private workspace packages such as `@hi-harness/contracts`, old `@hh/` imports, host-only SDK exports and local dependency paths. Ordinary npm dependencies are supported. Static checks do not verify third-party code or guarantee successful activation.
+**SDK dependencies.** Use `@hi-harness/plugin-sdk` and `@hi-harness/plugin-sdk/browser` for public APIs. Import types such as `PluginManifest` and `JsonValue` from the SDK. Declare packages imported by the shipped JavaScript as runtime dependencies. The validator rejects private workspace packages such as `@hi-harness/contracts`, old `@hh/` imports, host-only SDK exports and local dependency paths. Checks cover npm aliases, static member access on SDK namespace imports and relative or absolute paths in runtime dependencies. Ordinary npm dependencies are supported. Static checks do not verify third-party code or guarantee successful activation.
+
+For a relative CommonJS call like `require('./helper')`, the validator and the development launcher check the exact file, then `helper.js` and `helper.json`. Use the exact file path in an ES module import.
 
 ### Try a local directory or packed archive
 
@@ -127,7 +131,7 @@ pnpm runtime:dev --local-plugin ./example-clock-1.2.3.tgz
 
 For the desktop use `pnpm dev --local-plugin <path>` on macOS or `pnpm desktop:windows:dev --local-plugin <path>` on Windows with a locally managed Runtime. Open **Settings → Plugins**, enable **Test clock**, then open its settings page. Repeat the flag to load multiple plugins with unique IDs.
 
-For directory trials, `pnpm dev` checks the running Runtime **without executing plugin code in the launcher**. Reuse requires an exact match of all trial IDs and source fingerprints. Each fingerprint covers the resolved directory path, `package.json` metadata, the compiled entry, its transitive relative imports and declared UI files. An installed npm plugin with the same ID cannot satisfy this check. If the sources differ, a computed import or dynamic manifest prevents verification, or you are testing a `.tgz`, stop the running Runtime and restart with all intended `--local-plugin` flags.
+For directory trials, `pnpm dev` checks the running Runtime **without executing plugin code in the launcher**. Reuse requires matching IDs and source fingerprints for every trial started with `--local-plugin`. If you omit the flag, stop any Runtime launched with it first. Trials started in Settings are independent of the launch flags. Each fingerprint covers the resolved directory path, `package.json` metadata, the compiled entry, its transitive relative imports and declared UI files. An installed npm plugin with the same ID cannot satisfy this check. If the sources differ, a computed import or dynamic manifest prevents verification, or you are testing a `.tgz`, stop the running Runtime and restart with all intended `--local-plugin` flags.
 
 Compile a source directory's JavaScript entry first. Directory loading computes UI digests from the working files. An archive installs into a temporary directory with dependency install scripts disabled and verifies the UI digests shipped in the archive. The archive trial uses the declared permissions. Only load trusted development packages. Use registry names with `hh install`.
 
@@ -145,6 +149,8 @@ Run these commands in a terminal or submit them directly in Main Chat. Use `./hh
 
 After you open **Settings → Plugins** with installed npm plugins, an authorized desktop session checks for updates and repeats the check every 24 hours, even with Settings closed. A hint appears in Settings. You decide whether to install the update. Run `hh update --check` for a fresh result at any time. Read-only checks share pending requests for the same package and run up to four registry lookups at a time. You can revoke access or disable a plugin while checks are pending. Results for replaced installations are discarded.
 
+While `hh update` checks the registry and downloads a package, another client can still revoke permissions, disable a plugin or save configuration. If the target installation or its settings change before the switch, the Runtime discards the staged update. Review the current state before retrying.
+
 The command queries npm’s `latest` tag. It skips bundled plugins and only installs higher versions according to SemVer. This includes major releases and extensions originally installed at an exact version. Review updates with `--check` before running new code. Configuration and enabled or disabled state are preserved. A failed check or activation leaves the previous version in place and other updates continue. Successful updates persist across restarts.
 
 The CLI prints a JSON array with a status for each package. `current` means no newer version was found, `available` means a newer version was found during a check, and `updated` means the new version was installed. A `failed` result sets the exit code to 1.
@@ -154,7 +160,7 @@ The CLI prints a JSON array with a status for each package. `current` means no n
 Run `hh plugin list` for the selected assistant, then use the manifest ID with `hh plugin info hello-harness`, `hh plugin disable hello-harness` or `hh plugin enable hello-harness`. These commands use your Runtime connection and omit configuration values from their output.
 
 - In **Settings → Plugins → Details**, check the package, source, version, author and Runtime API range when supplied. Compare permissions with the previous version. The latest activation time and up to 20 recent events are kept in memory. Diagnostics include failed notification handlers and resource callbacks. They use host event codes and omit raw exceptions and command output.
-- For an installed npm plugin, choose **Revoke** to withdraw a permission. This stops the plugin and keeps it disabled across restarts. Use **Review permissions** to approve all required permissions again. Enabling alone cannot restore them. Approval restores the revoked permissions for the selected installation and enables it without downloading or switching versions.
+- For an installed npm plugin, choose **Revoke** to withdraw a permission. This stops the plugin and keeps it disabled across restarts. Use **Review permissions** to approve all required permissions again. Enabling alone cannot restore them. Approval restores the revoked permissions for the selected installation and enables it without downloading or switching versions. One confirmation covers the full set, including any basic capabilities declared only in the JavaScript manifest. The limit for `hhPlugin.permissions` remains 32.
 - **Roll back** downloads an exact version from the registry. The history keeps up to ten other versions successfully installed for this assistant. Check any permissions requested again. Successful changes keep the current configuration and enabled or disabled state. Rollback does not restore an earlier data snapshot. If the package is unavailable, incompatible or requires downgrading the data schema, the current version stays installed.
 
 ### Uninstall and manage local data

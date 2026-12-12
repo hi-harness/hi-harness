@@ -162,19 +162,55 @@ test('revocation drains the plugin, survives restart and cannot be bypassed by e
   assert.deepEqual((await view(chat)).details.revoked, ['storage:intercept:demo']);
 });
 
-test('a desktop trial cannot replace or remove an installed package with the same ID', async (t) => {
-  const { chat, registry } = await fixtures(t);
+function trialInput() {
   const files = Object.entries(plugin()).map(([path, contents]) => ({
     path,
     data: Buffer.from(contents).toString('base64'),
   }));
+  return { files };
+}
+
+test('a desktop trial cannot replace or remove an installed package with the same ID', async (t) => {
+  const { chat, registry } = await fixtures(t);
+  const input = trialInput();
   await chat.installPlugin(name, ['secrets:manage']);
   const original = await view(chat);
-  assert.equal((await chat.inspectPluginTrial({ files })).pluginId, id);
-  await assert.rejects(chat.startPluginTrial({ files }), { status: 409 });
+  assert.equal((await chat.inspectPluginTrial(input)).pluginId, id);
+  await assert.rejects(chat.startPluginTrial(input), { status: 409 });
   await assert.rejects(chat.stopPluginTrial(id), { status: 403 });
   assert.deepEqual(await view(chat), original);
   assert.deepEqual(registry.calls, [name]);
+});
+
+test('an old editor or toggle cannot target a replacement with the same plugin ID', async (t) => {
+  const { chat, service } = await fixtures(t);
+  const cli = service.chat();
+  await chat.startPluginTrial(trialInput());
+  const trial = (await view(chat)).installationId;
+  assert.ok(trial);
+  await chat.setPluginEnabled(id, false, trial);
+  await chat.configurePlugin(id, { marker: 'trial' }, trial);
+  await cli.stopPluginTrial(id, trial);
+  await cli.installPlugin(name, ['secrets:manage']);
+  const installed = (await view(chat)).installationId;
+  assert.ok(installed && trial !== installed);
+  await assert.rejects(chat.setPluginEnabled(id, false, trial), { status: 409 });
+  assert.equal((await view(cli)).state, 'enabled');
+  await cli.setPluginEnabled(id, false);
+  await cli.configurePlugin(id, { marker: 'installed' }, installed);
+  await assert.rejects(chat.configurePlugin(id, { marker: 'old draft' }, trial), { status: 409 });
+  await assert.rejects(chat.setPluginEnabled(id, true, trial), { status: 409 });
+  await assert.rejects(chat.setPluginEnabled(id, true, 'invalid'), { status: 400 });
+  await assert.rejects(chat.configurePlugin(id, {}, null), { status: 400 });
+  await service.restart();
+  await assert.rejects(chat.setPluginEnabled(id, true, installed), { status: 409 });
+  const restored = await view(chat);
+  assert.equal(restored.desiredEnabled, false);
+  assert.deepEqual(restored.config, { marker: 'installed' });
+  assert.equal((await chat.setPluginEnabled(id, true, restored.installationId)).state, 'enabled');
+  // Older debug clients send no JSON body on a toggle.
+  const legacy = await service.gateway().request('POST', '/v1/plugins/' + id + '/disable');
+  assert.equal(legacy.desiredEnabled, false);
 });
 
 test('stale desktop confirmations never change a replacement or replay old grants', async (t) => {

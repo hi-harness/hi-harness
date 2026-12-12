@@ -46,7 +46,11 @@ export function PluginsPanel({
   const [notice, setNotice] = useState('');
   const [inspecting, setInspecting] = useState('');
   const [stopping, setStopping] = useState('');
-  const [editing, setEditing] = useState('');
+  const [editing, setEditing] = useState<{
+    id: string;
+    installationId: string | undefined;
+    draft: string;
+  }>();
   const [uninstalling, setUninstalling] = useState<{
     id: string;
     name: string;
@@ -67,7 +71,6 @@ export function PluginsPanel({
     confirmPermissions,
     updatePlugin,
   } = usePackageCommands(instances, action, setError, setNotice);
-  const [draft, setDraft] = useState('');
   const detailsFor = useRowPopover();
   const updates = stale ? undefined : pluginUpdates.snapshot;
   const observe = pluginUpdates.observe;
@@ -88,6 +91,15 @@ export function PluginsPanel({
       const [list, views] = await Promise.all([client.pluginCatalog(), client.plugins()]);
       setCatalog(list);
       setInstances(views.items);
+      setEditing((current) =>
+        current &&
+        views.items.some(
+          (item) =>
+            item.manifest.id === current.id && item.installationId === current.installationId,
+        )
+          ? current
+          : undefined,
+      );
       setStale(false);
     } catch {
       // A failed read cannot invalidate a confirmed mutation.
@@ -132,6 +144,7 @@ export function PluginsPanel({
       closeInstall();
       setUninstalling(undefined);
       const code = failure instanceof Error ? failure.message : failure;
+      if (code === 'conflict') setEditing(undefined);
       setError(
         code === 'forbidden'
           ? { message: t('plugins.permissionDenied'), blocking: true }
@@ -147,23 +160,24 @@ export function PluginsPanel({
       setBusy('');
     }
   }
-  function closeEditor() {
-    setEditing('');
-    setDraft('');
-  }
   async function saveConfig() {
+    if (!editing) return;
     let config: unknown;
     try {
-      config = JSON.parse(draft);
+      config = JSON.parse(editing.draft);
       if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error();
     } catch {
       setError({ message: t('plugins.invalidConfig') });
       return;
     }
-    const saved = await action(editing, async () => {
-      await client.configurePlugin(editing, config as Record<string, JsonValue>);
+    const saved = await action(editing.id, async () => {
+      await client.configurePlugin(
+        editing.id,
+        config as Record<string, JsonValue>,
+        editing.installationId,
+      );
     });
-    if (saved) closeEditor();
+    if (saved) setEditing(undefined);
   }
   const groups = new Map<keyof typeof kinds, PluginCatalogEntry[]>();
   for (const entry of catalog ?? []) {
@@ -306,6 +320,8 @@ export function PluginsPanel({
               const locked = view?.configurationSource === 'file';
               const removable =
                 Boolean(entry.removable || view?.removable) && !locked && !view?.developmentTrial;
+              const missingTarget =
+                (removable || Boolean(view?.developmentTrial)) && !installationId;
               const packageName = view?.packageName ?? entry.packageName;
               const hint =
                 removable &&
@@ -404,14 +420,18 @@ export function PluginsPanel({
                           disabled={
                             disabled ||
                             locked ||
-                            (revoked && !installationId) ||
+                            missingTarget ||
                             manifest.implementation === 'scaffold'
                           }
                           onClick={() =>
                             revoked
                               ? void requestReview()
                               : void action(manifest.id, async () => {
-                                  await client.setPluginEnabled(manifest.id, !enabled);
+                                  await client.setPluginEnabled(
+                                    manifest.id,
+                                    !enabled,
+                                    installationId,
+                                  );
                                   window.dispatchEvent(new Event('hh-speech-settings-changed'));
                                 })
                           }
@@ -431,12 +451,15 @@ export function PluginsPanel({
                         <button
                           type="button"
                           className="settings-row-action"
-                          disabled={disabled || locked || enabled}
+                          disabled={disabled || locked || enabled || missingTarget}
                           onClick={() => {
                             setError(undefined);
                             setNotice('');
-                            setDraft(JSON.stringify(view.config, null, 2));
-                            setEditing(manifest.id);
+                            setEditing({
+                              id: manifest.id,
+                              installationId,
+                              draft: JSON.stringify(view.config, null, 2),
+                            });
                           }}
                         >
                           {t('plugins.configure')}
@@ -547,12 +570,12 @@ export function PluginsPanel({
                       <p>{t('plugins.stopTrialHelp')}</p>
                     </SettingsFormDialog>
                   )}
-                  {editing === manifest.id && view && (
+                  {editing?.id === manifest.id && view && (
                     <SettingsFormDialog
                       title={t('plugins.configureName', { name })}
                       onClose={() => {
                         setError(undefined);
-                        closeEditor();
+                        setEditing(undefined);
                       }}
                       onSubmit={saveConfig}
                       submitLabel={t('plugins.saveConfig')}
@@ -564,9 +587,9 @@ export function PluginsPanel({
                         <TextArea
                           variant="secondary"
                           className="plugin-config-input"
-                          value={draft}
+                          value={editing.draft}
                           onChange={(event) => {
-                            setDraft(event.target.value);
+                            setEditing({ ...editing, draft: event.target.value });
                             setError(undefined);
                           }}
                           rows={6}

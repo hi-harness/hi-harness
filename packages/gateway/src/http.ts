@@ -1,4 +1,5 @@
 import {
+  pluginCommandSchemas,
   ReplyStyleChangeSchema,
   OutputSettingsUpdateSchema,
   OutputPresenceSchema,
@@ -976,21 +977,28 @@ export class PluginController {
   @HttpCode(200)
   async configure(@Req() request: GatewayRequest, @Param('id') id: string) {
     const host = await this.manage(request);
-    const input = await body(request);
-    const config = input['config'];
-    if (!config || typeof config !== 'object' || Array.isArray(config))
-      throw new ApplicationError('invalid_request', 'config must be an object');
-    return host.configure(request.context, id, config as Record<string, JsonValue>);
+    const input = pluginCommandSchemas.configure.safeParse(await body(request)).data;
+    if (!input) throw new ApplicationError('invalid_request', 'Invalid plugin configuration');
+    return host.configure(request.context, id, input.config, input.installationId);
+  }
+  private async toggle(request: GatewayRequest, id: string, action: 'enable' | 'disable') {
+    const host = await this.manage(request);
+    // Older debug clients send POST with no body at all.
+    const hasBody =
+      request.headers['transfer-encoding'] || Number(request.headers['content-length']);
+    const input = pluginCommandSchemas.toggle.safeParse(hasBody ? await body(request) : {}).data;
+    if (!input) throw new ApplicationError('invalid_request', 'Invalid plugin target');
+    return host[action](request.context, id, input.installationId);
   }
   @Post(':id/enable')
   @HttpCode(200)
   async enable(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return (await this.manage(request)).enable(request.context, id);
+    return this.toggle(request, id, 'enable');
   }
   @Post(':id/disable')
   @HttpCode(200)
   async disable(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return (await this.manage(request)).disable(request.context, id);
+    return this.toggle(request, id, 'disable');
   }
   @All(':id/http/*path') async pluginRoute(
     @Req() request: GatewayRequest,

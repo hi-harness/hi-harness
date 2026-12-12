@@ -11,6 +11,13 @@ export const authorExports: Record<string, readonly string[]> = {
   ],
 };
 
+export function dependencyName(specifier: string) {
+  return specifier
+    .split('/')
+    .slice(0, specifier.startsWith('@') ? 2 : 1)
+    .join('/');
+}
+
 export function checkAuthorImport(specifier: string, names: readonly string[] = []) {
   if (!/^@(?:hi-harness|hh)\//.test(specifier)) return;
   const allowed = authorExports[specifier];
@@ -21,13 +28,14 @@ export function checkAuthorImport(specifier: string, names: readonly string[] = 
   for (const name of names) {
     if (!allowed.includes(name)) throw new Error(name + ' is not published by ' + specifier);
   }
+  return specifier;
 }
 
 export function checkAuthorDependencies(
   pkg: Record<string, unknown>,
   workspacePackages?: readonly string[],
 ) {
-  const runtime = new Set<string>();
+  const runtime = new Map<string, string>();
   for (const section of [
     'dependencies',
     'optionalDependencies',
@@ -42,12 +50,13 @@ export function checkAuthorDependencies(
       if (typeof spec !== 'string') throw new Error('Invalid dependency: ' + name);
       if (workspacePackages?.includes(name) && spec === 'workspace:*') continue;
       checkAuthorImport(name);
-      const target = /^npm:(@[^/]+\/[^@]+|[^@]+)(?:@|$)/.exec(spec)?.[1];
+      const value = spec.trim();
+      const target = /^npm:(@[^/]+\/[^@]+|[^@]+)(?:@|$)/.exec(value)?.[1];
       if (target) checkAuthorImport(target);
       if (section !== 'devDependencies') {
-        if (/^(workspace|link|file|portal):/.test(spec))
+        if (/^(?:(?:workspace|link|file|portal|[a-z]):|[\\/]|\.\.?(?:[\\/]|$)|~[\\/])/i.test(value))
           throw new Error('Non-portable dependency: ' + name + ' (' + spec + ')');
-        runtime.add(name);
+        runtime.set(name, target ?? name);
       }
     }
   }

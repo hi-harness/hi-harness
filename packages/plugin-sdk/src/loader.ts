@@ -10,6 +10,7 @@ import {
   pluginPackageSpec,
   PluginPermissionError,
   pluginPermissionsSchema,
+  isBasicPluginPermission,
   pluginLocaleTagSchema,
   type PluginManifest,
   type PluginCatalogEntry,
@@ -680,13 +681,6 @@ const channelPresentation = z.object({
   userCreated: z.literal(false).optional(),
   nativeOnly: z.literal(false).optional(),
 });
-const basicPermissions = new Set([
-  'tools:register',
-  'http:register',
-  'prompt:transform',
-  'storage:read',
-  'storage:write',
-]);
 export function checkPermissions(
   source: Pick<ExtensionSource, 'permissions' | 'manifest' | 'schemaVersion'>,
 ) {
@@ -694,7 +688,7 @@ export function checkPermissions(
   const collections = permissions
     .filter((p) => p.startsWith('storage:intercept:'))
     .map((p) => p.slice('storage:intercept:'.length));
-  const elevated = (manifest.capabilities ?? []).filter((c) => !basicPermissions.has(c));
+  const elevated = (manifest.capabilities ?? []).filter((c) => !isBasicPluginPermission(c));
   if (manifest.kind === 'channel') {
     if (
       permissions.length !== 1 ||
@@ -850,7 +844,7 @@ export async function prepareExtension(
   if (previous) {
     const missing = (source.manifest.capabilities ?? []).filter(
       (c) =>
-        basicPermissions.has(c) &&
+        isBasicPluginPermission(c) &&
         !previous.manifest.capabilities?.some((old) => old === c) &&
         !allowed.includes(c),
     );

@@ -14,6 +14,8 @@ export {
   PluginPermissionError,
   PluginInstallError,
   pluginPermissionsSchema,
+  pluginGrantsSchema,
+  isBasicPluginPermission,
   pluginCommandSchemas,
   pluginPermissionSchema,
   pluginUpdateCommand,

@@ -31,6 +31,30 @@ test('parseLocalPluginArgs separates --local-plugin flags and env entries from d
   assert.equal(parsed.directories.length, 2);
 });
 
+test('dev fingerprints follow CommonJS extensionless imports without executing them', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hh-dev-local-cjs-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(
+    join(dir, 'package.json'),
+    JSON.stringify({
+      name: 'example-cjs',
+      type: 'commonjs',
+      hhPlugin: { kind: 'extension', entry: 'plugin.cjs' },
+    }),
+  );
+  await writeFile(
+    join(dir, 'plugin.cjs'),
+    "require('./helper'); module.exports = {manifest:{id:'example-cjs'}, create(){}};",
+  );
+  await writeFile(join(dir, 'helper.js'), "require('./data'); throw Error('must not execute')");
+  await writeFile(join(dir, 'data.json'), '[1]');
+  const [first] = await resolveLocalPluginTrials([dir]);
+  await writeFile(join(dir, 'data.json'), '[2]');
+  const [second] = await resolveLocalPluginTrials([dir]);
+  assert.equal(first.id, 'example-cjs');
+  assert.notEqual(first.sourceFingerprint, second.sourceFingerprint);
+});
+
 test('createDevPluginCatalog computes UI asset SHA-256 and production entrypoints reject local dev plugins', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hh-dev-local-plugin-test-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -269,6 +293,16 @@ test('createDevStack verifies requested local plugins when reusing an already-re
   items = [matching, { manifest: { id: 'extra' }, developmentTrial: wrong.catalogTrials.get(id) }];
   await assert.rejects(assertReusedRuntimeLocalPlugins(settings, requested), /--local-plugin/);
   items = [matching];
+  // Omitting --local-plugin must not silently reuse a Runtime that shadows an installed ID.
+  await assert.rejects(assertReusedRuntimeLocalPlugins(settings, []), /--local-plugin/);
+  // A trial started interactively in Settings is independent of the launch flags.
+  const desktopTrial = {
+    manifest: { id: 'desktop-only' },
+    developmentTrial: { sourceFingerprint: 'desktop', removable: true },
+  };
+  items = [desktopTrial];
+  await assertReusedRuntimeLocalPlugins(settings, []);
+  items = [matching, desktopTrial];
   // The same directory and build may be reused.
   const desktopDeferred = Promise.withResolvers();
   const acceptedStack = createDevStack({

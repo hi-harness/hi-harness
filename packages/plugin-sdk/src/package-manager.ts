@@ -5,7 +5,7 @@ import {
   ApplicationError,
   PluginInstallError,
   PluginPermissionError,
-  pluginPermissionsSchema,
+  pluginGrantsSchema,
   pluginPackageSpec,
   pluginUninstallOptions,
   type PluginUninstallResult,
@@ -74,11 +74,16 @@ export function createPackageManager(
       const retained = retainedKey(source);
       if (purge) {
         const collection = 'plugin:' + dataId;
-        for (;;) {
-          const page = await tx.list(collection, { limit: 100 });
-          for (const row of page.items) await tx.delete(collection, row.id);
-          if (!page.nextCursor) break;
-        }
+        // Read each page once before buffering deletes. Otherwise each list must
+        // reconcile the growing set of pending writes with the underlying rows.
+        const ids: string[] = [];
+        let cursor: string | undefined;
+        do {
+          const page = await tx.list(collection, { limit: 100, ...(cursor && { cursor }) });
+          for (const row of page.items) ids.push(row.id);
+          cursor = page.nextCursor;
+        } while (cursor);
+        for (const key of ids) await tx.delete(collection, key);
         await tx.delete(registry, retained);
       } else {
         await tx.put(registry, {
@@ -102,14 +107,12 @@ export function createPackageManager(
     version?: string,
     previous?: Instance,
     allow: readonly string[] = [],
-    enable = previous?.settings.enabled ?? true,
-    operation: 'update' | 'rollback' = 'update',
+    command: { action: 'install' | 'rollback' } | { action: 'update'; assertCurrent(): void } = {
+      action: 'install',
+    },
   ) {
-    const entries = entriesFor(context);
     const directory = randomUUID();
     const target = resolve(packages.root, directory);
-    let source: ExtensionSource;
-    let suspended = false;
     try {
       try {
         await packages.install(version ? name + '@' + version : name, target);
@@ -120,6 +123,7 @@ export function createPackageManager(
         });
       }
       available();
+      if (command.action === 'update') command.assertCurrent();
       const prepared = await prepareExtension(
         packages.root,
         directory,
@@ -146,88 +150,18 @@ export function createPackageManager(
           'Invalid or unsupported hi harness plugin package',
         );
       });
-      source = prepared.source;
-      const id = source.manifest.id;
-      if (reserved(id) || entries.get(id) !== previous)
-        throw new ApplicationError('conflict', 'Unexpected or already registered plugin ID');
-      const oldSource = previous?.settings.source;
-      if (previous?.settings.revoked?.length) {
-        const required = packagePermissions(source);
-        const missing = previous.settings.revoked.filter(
-          (p) => required.includes(p) && !allow.includes(p),
-        );
-        if (missing.length)
-          throw new PluginPermissionError([...new Set([...allow, ...missing])], source.version);
-      }
-      if (oldSource && source.manifest.kind !== oldSource.manifest.kind)
-        throw new ApplicationError('conflict', 'Plugin family cannot change');
-      const retained = previous
-        ? undefined
-        : await deps.storage.transaction(context, async (tx) => {
-            const record = await tx.get(registry, retainedKey(source));
-            return record ? retainedData.parse(record.value) : undefined;
-          });
-      const dataId =
-        previous || retained
-          ? packageDataId(id, previous?.settings.dataId ?? retained?.dataId)
-          : 'npm:' + randomUUID();
-      const schemaVersion = previous
-        ? (previous.settings.schemaVersion ?? 0)
-        : (retained?.schemaVersion ?? source.schemaVersion ?? 0);
-      if ((source.schemaVersion ?? 0) < schemaVersion)
-        throw new ApplicationError('conflict', 'Cannot downgrade plugin data');
-      const next = newInstance(context, prepared.registration, {
-        dataId,
-        schemaVersion,
-        version: source.manifest.version,
-        enabled: enable,
-        config: previous?.settings.config ?? {},
-        ...nextPackageState(source, previous?.settings),
-        metadata: prepared.metadata,
-      });
-      if (previous) next.metrics.diagnostics = [...previous.metrics.diagnostics];
-      if (
-        previous?.state === 'enabled' &&
-        (oldSource?.exclusive ||
-          source.exclusive ||
-          source.manifest.kind === 'channel' ||
-          schemaVersion !== (source.schemaVersion ?? 0))
-      ) {
-        previous.state = 'disabling';
-        try {
-          await dispose(previous);
-        } catch (error) {
-          previous.state = 'error';
-          previous.error = 'Plugin cleanup failed. Check the resource before enabling again.';
-          deps.onError?.(error, id);
-          throw new ApplicationError(
-            'unknown_outcome',
-            'Could not safely stop the previous plugin',
-          );
-        }
-        suspended = true;
-      }
-      if (next.settings.enabled)
-        await activate(next, true).catch(() => {
-          throw new PluginInstallError('unavailable', 'Extension activation failed', {
-            error: 'activation_failed',
-          });
-        });
-      else await save(next, next.settings, true);
-      if (previous) recordEvent(next.metrics, operation);
-      entries.set(id, next);
+      // Install and rollback already run in the mutation queue. Updates enter it only after
+      // staging, and must still target the snapshot from before either network request.
+      const commit = () => {
+        available();
+        if (command.action === 'update') command.assertCurrent();
+        return commitPackage(context, packages.root, prepared, previous, allow, command.action);
+      };
+      if (command.action === 'update') await mutate(context, commit);
+      else await commit();
+      return prepared.source;
     } catch (error) {
       await removeDirectory(target).catch((cleanup) => deps.onError?.(cleanup, name));
-      if (suspended && previous) {
-        try {
-          await activate(previous, false);
-        } catch {
-          throw new ApplicationError(
-            'unknown_outcome',
-            'Could not restore the previous plugin activation',
-          );
-        }
-      }
       if (previous && !(error instanceof PluginPermissionError)) {
         recordEvent(
           previous.metrics,
@@ -244,15 +178,107 @@ export function createPackageManager(
       if (error instanceof ApplicationError) throw error;
       throw new ApplicationError('unavailable', 'Could not install npm package');
     }
+  }
+
+  async function commitPackage(
+    context: RequestContext,
+    root: string,
+    prepared: Awaited<ReturnType<typeof prepareExtension>>,
+    previous: Instance | undefined,
+    allow: readonly string[],
+    action: 'install' | 'update' | 'rollback',
+  ) {
+    const { source } = prepared;
+    const entries = entriesFor(context);
+    const id = source.manifest.id;
+    if (reserved(id) || entries.get(id) !== previous)
+      throw new ApplicationError('conflict', 'Unexpected or already registered plugin ID');
+    const oldSource = previous?.settings.source;
+    if (previous?.settings.revoked?.length) {
+      const required = packagePermissions(source);
+      const missing = previous.settings.revoked.filter(
+        (p) => required.includes(p) && !allow.includes(p),
+      );
+      if (missing.length)
+        throw new PluginPermissionError([...new Set([...allow, ...missing])], source.version);
+    }
+    if (oldSource && source.manifest.kind !== oldSource.manifest.kind)
+      throw new ApplicationError('conflict', 'Plugin family cannot change');
+    const retained = previous
+      ? undefined
+      : await deps.storage.transaction(context, async (tx) => {
+          const record = await tx.get(registry, retainedKey(source));
+          return record ? retainedData.parse(record.value) : undefined;
+        });
+    const dataId =
+      previous || retained
+        ? packageDataId(id, previous?.settings.dataId ?? retained?.dataId)
+        : 'npm:' + randomUUID();
+    const schemaVersion = previous
+      ? (previous.settings.schemaVersion ?? 0)
+      : (retained?.schemaVersion ?? source.schemaVersion ?? 0);
+    if ((source.schemaVersion ?? 0) < schemaVersion)
+      throw new ApplicationError('conflict', 'Cannot downgrade plugin data');
+    const next = newInstance(context, prepared.registration, {
+      dataId,
+      schemaVersion,
+      version: source.manifest.version,
+      enabled: action === 'install' || previous?.settings.enabled === true,
+      config: previous?.settings.config ?? {},
+      ...nextPackageState(source, previous?.settings),
+      metadata: prepared.metadata,
+    });
+    if (previous) next.metrics.diagnostics = [...previous.metrics.diagnostics];
+    let suspended = false;
+    if (
+      previous?.state === 'enabled' &&
+      (oldSource?.exclusive ||
+        source.exclusive ||
+        source.manifest.kind === 'channel' ||
+        schemaVersion !== (source.schemaVersion ?? 0))
+    ) {
+      previous.state = 'disabling';
+      try {
+        await dispose(previous);
+      } catch (error) {
+        previous.state = 'error';
+        previous.error = 'Plugin cleanup failed. Check the resource before enabling again.';
+        deps.onError?.(error, id);
+        throw new ApplicationError('unknown_outcome', 'Could not safely stop the previous plugin');
+      }
+      suspended = true;
+    }
+    try {
+      if (next.settings.enabled)
+        await activate(next, true).catch(() => {
+          throw new PluginInstallError('unavailable', 'Extension activation failed', {
+            error: 'activation_failed',
+          });
+        });
+      else await save(next, next.settings, true);
+    } catch (error) {
+      if (suspended && previous) {
+        try {
+          await activate(previous, false);
+        } catch {
+          throw new ApplicationError(
+            'unknown_outcome',
+            'Could not restore the previous plugin activation',
+          );
+        }
+      }
+      throw error;
+    }
+    if (previous) recordEvent(next.metrics, action === 'rollback' ? 'rollback' : 'update');
+    entries.set(id, next);
     if (previous?.settings.source) {
       previous.state = 'disabling';
       if (!suspended)
         await dispose(previous).catch((error) => deps.onError?.(error, source.manifest.id));
-      await removeDirectory(resolve(packages.root, previous.settings.source.directory)).catch(
-        (error) => deps.onError?.(error, source.manifest.id),
+      await removeDirectory(resolve(root, previous.settings.source.directory)).catch((error) =>
+        deps.onError?.(error, source.manifest.id),
       );
     }
-    return source;
   }
 
   return {
@@ -263,7 +289,7 @@ export function createPackageManager(
         throw new ApplicationError('not_implemented', 'Package management unavailable');
       if (
         pluginPackageSpec(name + '@' + version)?.version !== version ||
-        (allow !== undefined && !pluginPermissionsSchema.safeParse(allow).success)
+        (allow !== undefined && !pluginGrantsSchema.safeParse(allow).success)
       )
         throw new ApplicationError('invalid_request', 'Invalid package version or permissions');
       return mutate<import('@hi-harness/contracts').PluginVersionSwitch>(context, async () => {
@@ -277,16 +303,9 @@ export function createPackageManager(
             'Version is not in this assistant’s installation history',
           );
         const enabled = entry.settings.enabled;
-        const source = await deployPackage(
-          context,
-          packages,
-          name,
-          version,
-          entry,
-          allow,
-          enabled,
-          'rollback',
-        );
+        const source = await deployPackage(context, packages, name, version, entry, allow, {
+          action: 'rollback',
+        });
         return {
           name,
           version,
@@ -296,7 +315,7 @@ export function createPackageManager(
       });
     },
     async install(context, spec, allow, installationId) {
-      if (allow !== undefined && !pluginPermissionsSchema.safeParse(allow).success)
+      if (allow !== undefined && !pluginGrantsSchema.safeParse(allow).success)
         throw new ApplicationError('invalid_request', 'Invalid plugin grants');
       const packages = deps.packages;
       if (!packages)
@@ -321,7 +340,6 @@ export function createPackageManager(
               request.version,
               entry,
               allow,
-              true,
             );
             return {
               name: installed.name,

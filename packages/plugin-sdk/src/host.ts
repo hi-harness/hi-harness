@@ -105,6 +105,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
   const scopes = new Map<string, Map<string, Instance>>();
   const initializing = new Map<string, Promise<void>>();
   const mutations = new Map<string, Promise<unknown>>();
+  const updates = new Map<string, Promise<unknown>>();
   const inStorageHook = new AsyncLocalStorage<boolean>();
   const notifying = new AsyncLocalStorage<boolean>();
   const invocationContext = new AsyncLocalStorage<RequestContext>();
@@ -129,7 +130,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
   function view(entry: Instance): PluginView {
     return structuredClone({
       manifest: entry.registration.definition.manifest,
-      ...((entry.settings.source || entry.temporary) && { installationId: entry.installationId }),
+      ...((entry.settings.source || entry.trial) && { installationId: entry.installationId }),
       ...(entry.registration.developmentTrial && {
         developmentTrial: entry.registration.developmentTrial,
       }),
@@ -682,22 +683,25 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     }
     await pending;
   }
-  async function mutate<T>(context: RequestContext, operation: () => Promise<T>) {
-    available();
-    const scopeKey = key(context);
-    const result = (mutations.get(scopeKey) ?? Promise.resolve())
-      .catch(() => undefined)
-      .then(async () => {
-        await initialize(context);
-        return operation();
-      });
-    mutations.set(scopeKey, result);
-    try {
-      return await result;
-    } finally {
-      if (mutations.get(scopeKey) === result) mutations.delete(scopeKey);
-    }
+  function assistantQueue(tasks: Map<string, Promise<unknown>>) {
+    return async function enqueue<T>(context: RequestContext, operation: () => Promise<T>) {
+      available();
+      const scopeKey = key(context);
+      const result = (tasks.get(scopeKey) ?? Promise.resolve())
+        .catch(() => undefined)
+        .then(async () => {
+          await initialize(context);
+          return operation();
+        });
+      tasks.set(scopeKey, result);
+      try {
+        return await result;
+      } finally {
+        if (tasks.get(scopeKey) === result) tasks.delete(scopeKey);
+      }
+    };
   }
+  const mutate = assistantQueue(mutations);
   function active(context: RequestContext, capability: PluginCapability) {
     const entries = [...(scopes.get(key(context))?.values() ?? [])];
     const failed = entries.find(
@@ -758,6 +762,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     available,
     initialize,
     mutate,
+    // One staged upgrade per assistant. Slow downloads must never hold the mutation queue.
+    stageUpdate: assistantQueue(updates),
     reserved,
     newInstance,
     reviewed,
@@ -1063,9 +1069,9 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         throw new ApplicationError('not_found', 'Enabled plugin asset not found');
       return tracked(entry, () => entry.registration.readAsset!(path));
     },
-    configure(context, id, config) {
+    configure(context, id, config, installationId) {
       return mutate(context, async () => {
-        const entry = instance(context, id);
+        const entry = reviewed(context, id, installationId);
         requireRuntimeManaged(entry);
         if (entry.state === 'enabled' || entry.settings.enabled)
           throw new ApplicationError('conflict', 'Disable plugin before changing configuration');
@@ -1084,17 +1090,17 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         return view(entry);
       });
     },
-    enable(context, id) {
+    enable(context, id, installationId) {
       return mutate(context, async () => {
-        const entry = instance(context, id);
+        const entry = reviewed(context, id, installationId);
         requireRuntimeManaged(entry);
         if (entry.state !== 'enabled') await activate(entry, true);
         return view(entry);
       });
     },
-    disable(context, id) {
+    disable(context, id, installationId) {
       return mutate(context, async () => {
-        const entry = instance(context, id);
+        const entry = reviewed(context, id, installationId);
         requireRuntimeManaged(entry);
         await save(entry, { ...entry.settings, enabled: false });
         await stopInstance(entry);
@@ -1507,7 +1513,11 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     close() {
       closePromise ??= (async () => {
         closing = true;
-        await Promise.allSettled([...initializing.values(), ...mutations.values()]);
+        await Promise.allSettled([
+          ...initializing.values(),
+          ...mutations.values(),
+          ...updates.values(),
+        ]);
         const entries = [...scopes.values()].flatMap((scope) => [...scope.values()]);
         for (const entry of entries) entry.state = 'disabling';
         await Promise.all(

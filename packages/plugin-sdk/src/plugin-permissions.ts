@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   ApplicationError,
   PluginInstallationChangedError,
-  pluginPermissionsSchema,
+  pluginGrantsSchema,
 } from '@hi-harness/contracts';
 import type { PluginHost } from './api.js';
 import type { InstanceLifecycle } from './plugin-instance.js';
@@ -21,7 +21,7 @@ export function permissionCommands({
 >): Pick<PluginHost, 'reapprove' | 'revokePermissions'> {
   return {
     async reapprove(context, id, installationId, permissions) {
-      if (!installationId || !pluginPermissionsSchema.safeParse(permissions).success)
+      if (!installationId || !pluginGrantsSchema.safeParse(permissions).success)
         throw new ApplicationError('invalid_request', 'Invalid plugin grant');
       return mutate(context, async () => {
         const entry = reviewed(context, id, installationId);
@@ -37,7 +37,7 @@ export function permissionCommands({
       });
     },
     async revokePermissions(context, id, permissions, installationId) {
-      if (!pluginPermissionsSchema.safeParse(permissions).success)
+      if (!pluginGrantsSchema.safeParse(permissions).success)
         throw new ApplicationError('invalid_request', 'Invalid permissions');
       return mutate(context, async () => {
         const entry = reviewed(context, id, installationId);

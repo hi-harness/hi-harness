@@ -681,13 +681,16 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     deletePet: (id: string, contentDigest: string) =>
       request('/v1/pets/' + encodeURIComponent(id) + '/delete', 'POST', { contentDigest }),
     plugins: () => request<{ items: readonly PluginView[] }>('/v1/plugins'),
-    configurePlugin: (id: string, config: Record<string, JsonValue>) =>
-      request<PluginView>('/v1/plugins/' + encodeURIComponent(id) + '/config', 'POST', { config }),
-    setPluginEnabled: (id: string, enabled: boolean) =>
+    configurePlugin: (id: string, config: Record<string, JsonValue>, installationId?: string) =>
+      request<PluginView>('/v1/plugins/' + encodeURIComponent(id) + '/config', 'POST', {
+        config,
+        ...(installationId !== undefined && { installationId }),
+      }),
+    setPluginEnabled: (id: string, enabled: boolean, installationId?: string) =>
       request<PluginView>(
         '/v1/plugins/' + encodeURIComponent(id) + (enabled ? '/enable' : '/disable'),
         'POST',
-        {},
+        installationId === undefined ? {} : { installationId },
       ),
     pluginUi: (platform: PluginPlatform) =>
       request<PluginUiSnapshot>('/v1/plugins/ui?platform=' + platform + '&uiApiVersion=1'),

@@ -62,10 +62,12 @@ test('a packed extension exposes its UI and tools without replacing the installe
   await service.restart();
   const view = () =>
     chat.plugins().then(({ items }) => items.find((entry) => entry.manifest.id === id));
-  assert.match((await view()).developmentTrial.sourceFingerprint, /^[a-f0-9]{64}$/);
-  assert.deepEqual((await view()).config, {});
-  await chat.configurePlugin(id, { marker: 'trial' });
-  await chat.setPluginEnabled(id, true);
+  const devTrial = await view();
+  assert.match(devTrial.developmentTrial.sourceFingerprint, /^[a-f0-9]{64}$/);
+  assert.ok(devTrial.installationId);
+  assert.deepEqual(devTrial.config, {});
+  await chat.configurePlugin(id, { marker: 'trial' }, devTrial.installationId);
+  await chat.setPluginEnabled(id, true, devTrial.installationId);
   assert.equal((await chat.pluginRequest(id, 'GET', '/status')).accountId, 'owner');
   assert.ok((await chat.pluginUi('desktop')).items.some((item) => item.pluginId === id));
   assert.deepEqual(await chat.updatePlugins(), []);
@@ -83,6 +85,7 @@ test('a packed extension exposes its UI and tools without replacing the installe
   );
   delete dependencies.plugins;
   await service.restart();
+  await assert.rejects(chat.configurePlugin(id, {}, devTrial.installationId), { status: 409 });
   const restored = await view();
   assert.equal(restored.developmentTrial, undefined);
   assert.equal(restored.desiredEnabled, false);

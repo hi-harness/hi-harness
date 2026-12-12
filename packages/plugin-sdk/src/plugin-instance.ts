@@ -59,6 +59,7 @@ export interface InstanceLifecycle {
   available(): void;
   initialize(context: RequestContext): Promise<void>;
   mutate<T>(context: RequestContext, operation: () => Promise<T>): Promise<T>;
+  stageUpdate<T>(context: RequestContext, operation: () => Promise<T>): Promise<T>;
   reserved(id: string): boolean;
   newInstance(
     context: RequestContext,

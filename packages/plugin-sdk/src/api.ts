@@ -362,9 +362,10 @@ export interface PluginHost {
     context: RequestContext,
     pluginId: string,
     config: Readonly<Record<string, JsonValue>>,
+    installationId?: string,
   ): Promise<PluginView>;
-  enable(context: RequestContext, pluginId: string): Promise<PluginView>;
-  disable(context: RequestContext, pluginId: string): Promise<PluginView>;
+  enable(context: RequestContext, pluginId: string, installationId?: string): Promise<PluginView>;
+  disable(context: RequestContext, pluginId: string, installationId?: string): Promise<PluginView>;
   ui(
     context: RequestContext,
     platform: import('@hi-harness/contracts').PluginPlatform,

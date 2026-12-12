@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { createReadStream, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 function splitDirectories(value) {
@@ -48,7 +48,7 @@ async function packageMetadata(dir) {
 async function inspectLocalPluginSource(pluginDir, verifyReuse = false) {
   const { readPackageAsset } = await import('@hi-harness/fs');
   const { checkPluginRuntimeApi } = await import('@hi-harness/plugin-sdk');
-  const { parseModule, staticManifest } = await import('@hi-harness/plugin-sdk/validate');
+  const { pluginModules, staticManifest } = await import('@hi-harness/plugin-sdk/validate');
   const pkg = await packageMetadata(pluginDir);
   const descriptor = pkg.hhPlugin;
   if (!descriptor || typeof descriptor !== 'object')
@@ -65,24 +65,14 @@ async function inspectLocalPluginSource(pluginDir, verifyReuse = false) {
   }
   // Two checkouts can share a manifest and version. Keep filesystem paths out of PluginView.
   const hash = createHash('sha256').update(JSON.stringify([await realpath(pluginDir), pkg, files]));
-  const pending = new Set([entry]);
   let manifest;
   let hasComputedImports = false;
-  let total = 0;
-  for (const path of pending) {
-    const bytes = await readPackageAsset(pluginDir, path);
-    total += bytes.length;
-    if (pending.size > 4096 || total > 64 * 1024 * 1024)
-      throw new Error('Plugin exceeds validation limits');
+  const modules = pluginModules([entry], (path) => readPackageAsset(pluginDir, path));
+  for await (const { filename: path, data: bytes, parsed } of modules) {
     hash.update(JSON.stringify([path, createHash('sha256').update(bytes).digest('hex')]));
-    if (path.endsWith('.json')) continue;
-    const { program, imports, computed } = parseModule(new TextDecoder().decode(bytes), path);
-    if (verifyReuse && path === entry) manifest = staticManifest(program, exportName);
-    hasComputedImports ||= computed;
-    for (const specifier of imports) {
-      if (specifier.startsWith('./') || specifier.startsWith('../'))
-        pending.add(posix.join(posix.dirname(path), specifier));
-    }
+    if (!parsed) continue;
+    if (verifyReuse && path === entry) manifest = staticManifest(parsed.program, exportName);
+    hasComputedImports ||= parsed.computed;
   }
   if (verifyReuse) {
     if (hasComputedImports || !manifest?.id)

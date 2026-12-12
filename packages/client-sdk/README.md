@@ -59,7 +59,7 @@ createChatClient({ request }) 已提供 Profile 查询、主聊创建/读取/发
 
 ChatTransport 可提供 connect；`client.watch(conversationId, {cursor?,limit?,onSnapshot,onState,onError})` 返回 refresh/close。传入初始 ChatSnapshot.cursor 后，WS 从该水位补齐，快照之后没有变化就不再 GET；没有游标或游标过期时重新对齐投影。支持完整 change 和轻量 invalidate 通知，只在当前会话变化时合并刷新；消息、Turn、Run、审批仍由服务端统一投影。空闲不定时 GET，读取失败退避重试，不重发业务命令。`client.close()` 清理全部订阅和重试，忽略迟到响应；切换账号/Agent 必须销毁旧 client、快照及游标，并使用新的可信 Transport。WS 服务端空闲检查只读取轻量持久游标。 显式调用订阅的 `refresh()` 会丢弃尚未返回的旧投影，并在同一同步连接上读取新投影，供会话切换执行器或模型后使用。`limit` 是每次读取时取值的函数，决定快照包含的最近消息条数（默认 200）；桌面滚到顶部且 `hasEarlier` 时加大 200 后 `refresh()`，并保持滚动位置。
 
-ChatClient 提供 pluginCatalog/plugins/configurePlugin/setPluginEnabled/pluginUi/pluginRequest，复用已有身份 Transport。pluginRequest 仅接受字面量相对路由，UI 不接收凭据；操作失败不自动重试。
+ChatClient 提供 pluginCatalog/plugins/configurePlugin/setPluginEnabled/pluginUi/pluginRequest，复用已有身份 Transport。对已选中的 npm 插件和试装，调用 `configurePlugin(id, config, installationId)` 和 `setPluginEnabled(id, enabled, installationId)` 时传回原列表项的实例 ID。pluginRequest 仅接受字面量相对路由，UI 不接收凭据；操作失败不自动重试。
 
 `setGoalState(goalId, state, expectedRevision)` 直接暂停、恢复或结束关注，返回已保存的 Goal；使用版本校验，不自动重试。
 

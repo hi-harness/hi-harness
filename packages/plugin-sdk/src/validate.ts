@@ -1,7 +1,7 @@
 import { isBuiltin } from 'node:module';
 import { matchesGlob, posix, resolve } from 'node:path';
 import { readNpmArchive, readPackageAsset } from '@hi-harness/fs';
-import { checkAuthorDependencies } from './author-boundary.js';
+import { checkAuthorDependencies, dependencyName } from './author-boundary.js';
 import { checkPermissions, inspectPluginPackage, inspectServerManifest } from './loader.js';
 import { pluginRuntimeApiVersion } from './runtime-compatibility.js';
 import { parseModule, staticManifest } from './static-entry.js';
@@ -27,6 +27,73 @@ function checkFiles(files: unknown, path: string) {
   if (!included) throw new Error('package.json files excludes ' + path);
 }
 
+type ReadSource = (path: string) => Promise<Uint8Array | undefined>;
+
+// Use the supplied, bounded package reader for every candidate. A symlink, oversized file
+// or inaccessible asset must never be treated as an absent file.
+async function readModule(load: ReadSource, path: string, commonjs: boolean) {
+  if (commonjs && !posix.extname(path)) {
+    for (const filename of [path, path + '.js', path + '.json']) {
+      try {
+        const data = await load(filename);
+        if (data) return { filename, data };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      }
+    }
+  } else {
+    const data = await load(path);
+    if (data) return { filename: path, data };
+  }
+  throw new Error('Missing npm archive file: ' + path);
+}
+
+/** Dev fingerprints and validation must walk the same relative dependency graph without importing it. */
+export async function* pluginModules(
+  entries: readonly string[],
+  load: ReadSource,
+  policy?: { dependencies: ReadonlyMap<string, string>; uiFiles: ReadonlySet<string> },
+) {
+  const pending = new Map<string, { path: string; commonjs: boolean }>();
+  const seen = new Set<string>();
+  let size = 0;
+  function enqueue(path: string, commonjs = false) {
+    pending.set(commonjs ? 'require:' + path : path, { path, commonjs });
+    if (pending.size > 4096) throw new Error('Plugin exceeds validation limits');
+  }
+  for (const path of entries) enqueue(path);
+  for (const { path, commonjs } of pending.values()) {
+    if (seen.has(path)) continue;
+    const { filename, data } = await readModule(load, path, commonjs);
+    if (seen.has(filename)) continue;
+    seen.add(filename);
+    size += data.length;
+    if (size > 64 * 1024 * 1024) throw new Error('Plugin exceeds validation limits');
+    const text = new TextDecoder().decode(data);
+    if (filename.endsWith('.json')) {
+      JSON.parse(text);
+      yield { filename, data };
+      continue;
+    }
+    const parsed = parseModule(text, filename, policy?.dependencies);
+    for (const [specifier, kind] of parsed.imports) {
+      if (!specifier.startsWith('./') && !specifier.startsWith('../')) continue;
+      const target = posix.join(posix.dirname(filename), specifier);
+      if (
+        target.startsWith('../') ||
+        target === '..' ||
+        target.includes('\\') ||
+        target.split('/').includes('node_modules')
+      )
+        throw new Error('Import escapes the plugin: ' + specifier);
+      if (policy && filename.startsWith('ui/') && !policy.uiFiles.has(target))
+        throw new Error('Undeclared UI import: ' + target);
+      enqueue(target, kind === 'require');
+    }
+    yield { filename, data, parsed };
+  }
+}
+
 /** Preflight the built files, without installing dependencies or loading the submitted code. */
 export async function validatePluginPackage(input: string) {
   const root = resolve(input);
@@ -39,7 +106,7 @@ export async function validatePluginPackage(input: string) {
 
 /** The desktop shares the offline CLI checks and executes only self-contained, reviewed files. */
 export async function validatePluginFiles(
-  load: (path: string) => Promise<Uint8Array | undefined>,
+  load: ReadSource,
   options: { directory: boolean; trial?: boolean },
 ) {
   const checked = new Set<string>();
@@ -66,45 +133,25 @@ export async function validatePluginFiles(
   if (kind === 'extension' && permissions.includes('channel:register'))
     throw new Error('Invalid extension permissions');
 
-  const pending = new Set([
-    entry,
-    ...(ui?.files ?? []).filter((f) => f.path.endsWith('.js')).map((f) => 'ui/' + f.path),
-  ]);
+  const uiFiles = new Set((ui?.files ?? []).map((f) => 'ui/' + f.path));
+  const entries = [entry, ...[...uiFiles].filter((path) => path.endsWith('.js'))];
   let pluginId: string | undefined;
-  let size = 0;
-  for (const filename of pending) {
-    const data = filename === entry ? bytes : await read(filename);
-    size += data.length;
-    if (pending.size > 4096 || size > 64 * 1024 * 1024)
-      throw new Error('Plugin exceeds validation limits');
-    if (filename.endsWith('.json')) {
-      JSON.parse(new TextDecoder().decode(data));
-      continue;
-    }
-    const { program, imports, computed } = parseModule(new TextDecoder().decode(data), filename);
+  const modules = pluginModules(entries, async (path) => (path === entry ? bytes : load(path)), {
+    dependencies: deps,
+    uiFiles,
+  });
+  for await (const { filename, parsed } of modules) {
+    checked.add(filename);
+    if (!parsed) continue;
+    const { program, imports, computed } = parsed;
     if (computed) warnings.add('Computed imports require a runtime check: ' + filename);
-    for (const specifier of imports) {
-      if (specifier.startsWith('./') || specifier.startsWith('../')) {
-        const target = posix.join(posix.dirname(filename), specifier);
-        if (
-          target.startsWith('../') ||
-          target === '..' ||
-          target.includes('\\') ||
-          target.split('/').includes('node_modules')
-        )
-          throw new Error('Import escapes the plugin: ' + specifier);
-        if (filename.startsWith('ui/') && !ui?.files.some((file) => 'ui/' + file.path === target))
-          throw new Error('Undeclared UI import: ' + target);
-        pending.add(target);
-      } else if (!isBuiltin(specifier)) {
-        if (options.trial)
-          throw new Error('Bundle runtime dependencies before starting a local trial');
-        const dependency = specifier
-          .split('/')
-          .slice(0, specifier.startsWith('@') ? 2 : 1)
-          .join('/');
-        if (!deps.has(dependency)) throw new Error('Undeclared runtime dependency: ' + specifier);
-      }
+    for (const specifier of imports.keys()) {
+      if (specifier.startsWith('./') || specifier.startsWith('../') || isBuiltin(specifier))
+        continue;
+      if (options.trial)
+        throw new Error('Bundle runtime dependencies before starting a local trial');
+      if (!deps.has(dependencyName(specifier)))
+        throw new Error('Undeclared runtime dependency: ' + specifier);
     }
     if (filename !== entry) continue;
     const value = staticManifest(program, key);

@@ -123,13 +123,35 @@ test('public author dependencies exclude host packages, aliases, undeclared impo
   }
   await save({ ...pkg, dependencies: { alias: 'npm:@hi-harness/storage@1.0.0' } });
   await assert.rejects(validate, /Private hi harness dependency/);
+  for (const spec of [
+    '../helper',
+    './helper',
+    '/tmp/helper',
+    '~/.local/helper',
+    'C:\\local\\helper',
+  ]) {
+    await save({ ...pkg, dependencies: { helper: spec } });
+    await assert.rejects(validate, /Non-portable dependency/);
+  }
   pkg.files.push('helper.js');
-  pkg.dependencies = { '@hi-harness/plugin-sdk': '^0.1.1', 'ordinary-package': '1.0.0' };
+  pkg.dependencies = {
+    '@hi-harness/plugin-sdk': '^0.1.1',
+    'ordinary-package': '1.0.0',
+    'sdk-alias': 'npm:@hi-harness/plugin-sdk@^0.1.1',
+  };
   await save();
   await write('index.js', "import './helper.js';\n" + entry);
   for (const [code, expected] of [
     ["export * from '@hi-harness/plugin-sdk/channel-worker'", /Private hi harness/],
     ["import {createPluginHost} from '@hi-harness/plugin-sdk'", /not published/],
+    ["import * as sdk from '@hi-harness/plugin-sdk'; sdk.createPluginHost()", /not published/],
+    ["import * as sdk from 'sdk-alias'; sdk['createPluginHost']()", /not published/],
+    ["import * as sdk from 'sdk-alias'; const {createPluginHost} = sdk", /not published/],
+    ["import {createPluginHost} from 'sdk-alias'", /not published/],
+    ["export {defineExtension} from 'sdk-alias/browser'", /not published/],
+    ["import 'sdk-alias/channel-worker'", /Private hi harness/],
+    ["const {createPluginHost} = await import('sdk-alias')", /not published/],
+    ["require('sdk-alias').createPluginHost()", /not published/],
     ["import('@hi-harness/storage')", /Private hi harness/],
     ["require('@hh/contracts')", /Private hi harness/],
     ["import '../host.js'", /escapes/],
@@ -140,9 +162,37 @@ test('public author dependencies exclude host packages, aliases, undeclared impo
   }
   await write(
     'helper.js',
-    "import 'ordinary-package';import {mediaServices} from '@hi-harness/plugin-sdk/browser';",
+    "import 'ordinary-package';import {mediaServices} from 'sdk-alias/browser';" +
+      "import * as sdk from '@hi-harness/plugin-sdk'; sdk.defineExtension({});" +
+      'function example(sdk){ return sdk.createPluginHost(); }',
   );
   assert.equal((await validate()).valid, true);
+});
+
+test('CommonJS resolves relative JS and JSON files consistently in directories and archives', async (t) => {
+  const { root, pkg, save, write, pack } = await fixture(t);
+  pkg.type = 'commonjs';
+  pkg.hhPlugin = { kind: 'extension', entry: 'plugin.cjs' };
+  pkg.files = ['plugin.cjs', 'helper.js', 'data.json'];
+  const plugin =
+    "module.exports = {manifest:{id:'clock',kind:'extension',version:'1.2.3',contractVersion:1,implementation:'implemented'},create(){}};";
+  await save();
+  await write('plugin.cjs', "require('./helper');" + plugin);
+  await write('helper.js', "require('./data');");
+  await write('data.json', '{"x":1}');
+  const verified = await validatePluginPackage(root);
+  assert.equal(verified.checkedFiles, 4);
+  const archive = await pack();
+  assert.deepEqual(await validatePluginPackage(archive), verified);
+  const review = await inspectPluginTrial({
+    archive: (await readFile(archive)).toString('base64'),
+  });
+  assert.equal(review.pluginId, 'clock');
+  await write('helper.js', "require('../outside');");
+  await assert.rejects(validatePluginPackage(root), /escapes/);
+  await write('helper.js', "require('./data');");
+  await write('plugin.cjs', "require('./helper'); import('./helper');" + plugin);
+  await assert.rejects(validatePluginPackage(root), /helper/);
 });
 
 test('channel validation supports named exports and CommonJS and checks channel grants', async (t) => {

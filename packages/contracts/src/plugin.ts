@@ -299,13 +299,19 @@ export class PluginPermissionError extends ApplicationError {
     );
   }
 }
+const basicGrants = [
+  'http:register',
+  'tools:register',
+  'storage:read',
+  'storage:write',
+  'prompt:transform',
+] as const;
+export function isBasicPluginPermission(permission: string) {
+  return basicGrants.some((basic) => basic === permission);
+}
 export const pluginPermissionSchema = z.union([
   z.enum([
-    'http:register',
-    'tools:register',
-    'storage:read',
-    'storage:write',
-    'prompt:transform',
+    ...basicGrants,
     'hooks:listen',
     'channel:register',
     'channels:invoke',
@@ -319,18 +325,31 @@ export const pluginPermissionSchema = z.union([
     .regex(/^storage:intercept:[a-z][a-z0-9_-]{0,79}$/)
     .refine((value) => value !== 'storage:intercept:plugin_registry_v1'),
 ]);
-export const pluginPermissionsSchema = z
+const maxDeclaredPermissions = 32;
+const permissionList = z
   .array(pluginPermissionSchema)
   .min(1)
-  .max(32)
   .refine((items) => new Set(items).size === items.length);
+export const pluginPermissionsSchema = permissionList.max(maxDeclaredPermissions);
+// Legacy manifests may also grant basic capabilities absent from hhPlugin.permissions.
+export const pluginGrantsSchema = permissionList
+  .max(maxDeclaredPermissions + basicGrants.length)
+  .refine(
+    (items) =>
+      items.filter((item) => !isBasicPluginPermission(item)).length <= maxDeclaredPermissions,
+  );
 // Installation IDs are scoped to a Runtime instance. CLI commands without a prior review
 // target the current installation. Desktop confirmations always carry their original target.
 const installationId = z.uuid();
 export const pluginCommandSchemas = {
+  configure: z.strictObject({
+    config: z.record(z.string(), z.json()),
+    installationId: installationId.optional(),
+  }),
+  toggle: z.strictObject({ installationId: installationId.optional() }),
   install: z.strictObject({
     spec: z.string(),
-    allow: pluginPermissionsSchema.optional(),
+    allow: pluginGrantsSchema.optional(),
     reviewPermissions: z.literal(true).optional(),
     rollback: z.literal(true).optional(),
     installationId: installationId.nullable().optional(),
@@ -338,18 +357,18 @@ export const pluginCommandSchemas = {
   update: z.strictObject({
     name: z.string().optional(),
     checkOnly: z.boolean().optional(),
-    allow: pluginPermissionsSchema.optional(),
+    allow: pluginGrantsSchema.optional(),
     version: z.string().optional(),
     installationId: installationId.optional(),
   }),
   revoke: z.strictObject({
     revoke: z.string(),
-    permissions: pluginPermissionsSchema,
+    permissions: pluginGrantsSchema,
     installationId: installationId.optional(),
   }),
   reapprove: z.strictObject({
     reapprove: z.string(),
-    permissions: pluginPermissionsSchema,
+    permissions: pluginGrantsSchema,
     installationId,
   }),
   uninstall: z.strictObject({
@@ -362,7 +381,7 @@ export const pluginCommandSchemas = {
 };
 function permissions(arg: string) {
   if (!arg.startsWith('--allow=')) return;
-  return pluginPermissionsSchema.safeParse(arg.slice(8).split(',')).data;
+  return pluginGrantsSchema.safeParse(arg.slice(8).split(',')).data;
 }
 export function pluginInstallOptions(text: string) {
   const spec = pluginInstallCommand(text);

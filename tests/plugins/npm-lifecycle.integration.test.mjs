@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
@@ -844,6 +844,49 @@ test('uninstall retains private data by package and schema, never restores grant
   assert.deepEqual(await read(chat), { config: {}, record: 'other', secret: 'other' });
 });
 
+test('reapproval accepts the full set of declared and implicit basic grants after restart', async (t) => {
+  const name = 'many-grants';
+  const declared = Array.from({ length: 32 }, (_, i) => 'storage:intercept:collection' + i);
+  const basic = [
+    'http:register',
+    'storage:read',
+    'storage:write',
+    'prompt:transform',
+    'tools:register',
+  ];
+  const { install } = release(
+    t,
+    () => ({ manifest, async create() {} }),
+    () => ({
+      capabilities: ['storage:intercept', ...basic],
+      permissions: declared,
+    }),
+  );
+  const service = await runtime(t, install);
+  const chat = service.chat();
+  await chat.installPlugin(name, declared);
+  await chat.revokePluginPermissions(name, declared);
+  await chat.revokePluginPermissions(name, basic);
+  await service.restart();
+  const entry = (await chat.plugins()).items.find((item) => item.manifest.id === name);
+  const all = [...declared, ...basic];
+  assert.deepEqual(entry.details.revoked, all);
+  const grant = (items) => chat.reapprovePlugin(name, entry.installationId, items);
+  await assert.rejects(grant(declared), { status: 409 });
+  await assert.rejects(grant([...declared, 'storage:intercept:extra']), { status: 400 });
+  await assert.rejects(grant([...declared, basic[0], basic[0]]), { status: 400 });
+  assert.equal((await grant(all)).state, 'enabled');
+  await assert.rejects(grant(all), { status: 409 });
+  assert.deepEqual(
+    pluginInstallOptions('hh install ' + name + ' --allow=' + all.join(','))?.allow,
+    all,
+  );
+  assert.deepEqual(
+    pluginUpdateCommand('hh update ' + name + ' --allow=' + all.join(','))?.allow,
+    all,
+  );
+});
+
 test('purge of legacy records is scoped, paginated and retryable after credential cleanup fails', async (t) => {
   const root = await testDirectory('hh-legacy-uninstall-');
   const storage = await openSqliteStorage(join(root, 'registry.sqlite'));
@@ -882,7 +925,7 @@ test('purge of legacy records is scoped, paginated and retryable after credentia
     const { value, revision } = await tx.get(registry, 'settings');
     delete value[id].dataId;
     await tx.put(registry, { id: 'settings', expectedRevision: revision, value });
-    for (let i = 0; i < 103; i++)
+    for (let i = 0; i < 1001; i++)
       await tx.put(records, { id: String(i), expectedRevision: null, value: i });
     await tx.put(records + '-other', { id: 'row', expectedRevision: null, value: true });
   });
@@ -897,7 +940,17 @@ test('purge of legacy records is scoped, paginated and retryable after credentia
   await host.close();
   host = open();
   fail = false;
+  // Count rows returned by SQLite, including any repeated reads hidden by the transaction overlay.
+  const reader = storage.topology.getPrimary().reader.records;
+  const list = reader.list.bind(reader);
+  let scanned = 0;
+  t.mock.method(reader, 'list', async (scope, collection, query) => {
+    const page = await list(scope, collection, query);
+    if (collection === records) scanned += page.items.length;
+    return page;
+  });
   assert.equal((await host.uninstall(context, id, { purge: true })).data, 'purged');
+  assert.equal(scanned, 1001);
   await storage.transaction(context, async (tx) => {
     assert.deepEqual((await tx.list(records, { limit: 10 })).items, []);
     assert.ok(await tx.get(records + '-other', 'row'));
@@ -948,6 +1001,171 @@ test('background version checks share bounded lookups without delaying revocatio
   assert.equal(single[0].status, 'available');
   assert.equal(calls, names.length);
   assert.ok(peak <= 4);
+});
+
+function pauseUpdate(t) {
+  const entered = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  t.after(() => resume.resolve());
+  return {
+    async wait() {
+      entered.resolve();
+      await resume.promise;
+    },
+    async whilePaused(action) {
+      try {
+        await Promise.race([
+          entered.promise.then(action),
+          delay(3000, undefined, { ref: false }).then(() =>
+            assert.fail('Update blocked an independent operation'),
+          ),
+        ]);
+      } finally {
+        resume.resolve();
+      }
+    },
+  };
+}
+
+test('manual updates use fresh metadata and release the mutation queue through lookup and download', async (t) => {
+  const { install, trace } = release(t, extension, () => config('1.0.0'));
+  const background = pauseUpdate(t),
+    lookup = pauseUpdate(t),
+    download = pauseUpdate(t);
+  let checks = 0;
+  const service = await runtime(
+    t,
+    async (spec, target) => {
+      await install(spec, target);
+      if (spec.endsWith('@2.0.0')) await download.wait();
+    },
+    async () => {
+      if (++checks === 1) {
+        await background.wait();
+        return '1.0.0';
+      }
+      await lookup.wait();
+      return '2.0.0';
+    },
+  );
+  const desktop = service.chat(),
+    cli = service.chat(),
+    name = 'updating';
+  await cli.installPlugin(name);
+  await cli.installPlugin('other');
+  const folders = async () => (await readdir(join(service.root, 'plugins', 'npm'))).sort();
+  const initial = await folders();
+  const check = desktop.updatePlugins({ name, checkOnly: true });
+  await background.whilePaused(async () => {
+    const update = cli.updatePlugins({ name });
+    await lookup.whilePaused(async () => {
+      const revoked = await desktop.revokePluginPermissions('other', ['storage:read']);
+      assert.equal(revoked.state, 'registered');
+    });
+    await download.whilePaused(async () => {
+      await desktop.setPluginEnabled(name, false);
+      await desktop.configurePlugin(name, { edited: true });
+    });
+    const [result] = await update;
+    assert.equal(result.reason, 'conflict');
+    assert.equal(result.latestVersion, '2.0.0');
+  });
+  assert.equal((await check)[0].status, 'current');
+  assert.equal(checks, 2);
+  assert.ok(!trace.log.includes('import 2.0.0'));
+  assert.deepEqual(await folders(), initial);
+  const current = (await desktop.plugins()).items.find((item) => item.packageName === name);
+  assert.deepEqual(current.config, { edited: true });
+  assert.equal(current.desiredEnabled, false);
+  assert.equal(current.manifest.version, '1.0.0');
+});
+
+test('an update that loses its installation during import cannot activate or replace the new instance', async (t) => {
+  const { install, trace } = release(t, extension, () => config('1.0.0'));
+  const name = 'replace-during-import';
+  const loading = pauseUpdate(t);
+  trace.pause = loading.wait;
+  const service = await runtime(
+    t,
+    async (spec, target) => {
+      await install(spec, target);
+      if (spec.endsWith('@2.0.0'))
+        await appendFile(join(target, 'node_modules', name, 'index.js'), '\nawait trace.pause();');
+    },
+    async () => '2.0.0',
+  );
+  const desktop = service.chat(),
+    cli = service.chat();
+  const view = async () =>
+    (await desktop.plugins()).items.find((item) => item.packageName === name);
+  await cli.installPlugin(name);
+  const { installationId } = await view();
+  const update = desktop.updatePlugins({ name, installationId });
+  await loading.whilePaused(async () => {
+    await cli.uninstallPlugin(name);
+    await cli.installPlugin(name);
+  });
+  await assert.rejects(update, { status: 409 });
+  const current = await view();
+  assert.notEqual(current.installationId, installationId);
+  assert.equal(current.manifest.version, '1.0.0');
+  assert.equal(current.state, 'enabled');
+  assert.ok(!trace.log.includes('start 2.0.0'));
+  assert.equal((await readdir(join(service.root, 'plugins', 'npm'))).length, 1);
+});
+
+test('concurrent manual requests switch once and close drains a staged download without importing it', async (t) => {
+  const directory = await testDirectory('hh-staged-upgrade-');
+  const root = join(directory, 'packages');
+  const storage = await openSqliteStorage(join(directory, 'registry.sqlite'));
+  const { install, trace, versions, latestVersion } = release(t, extension, () => config('1.0.0'));
+  const context = {
+    scope: { tenantId: 't', accountId: 'a', agentId: 'pa' },
+    principalId: 'a',
+    requestId: 'r',
+    traceId: 't',
+  };
+  const name = 'staged-update';
+  const staged = pauseUpdate(t);
+  const downloads = [];
+  const host = createPluginHost({
+    storage,
+    packages: {
+      root,
+      latestVersion,
+      async install(spec, target) {
+        downloads.push(spec);
+        await install(spec, target);
+        if (spec.endsWith('@3.0.0')) await staged.wait();
+      },
+    },
+  });
+  t.after(async () => {
+    await host.close();
+    await storage.close();
+  });
+  await host.install(context, name);
+  versions.latest = '2.0.0';
+  const update = () => host.update(context, { name });
+  const [[first], [second]] = await Promise.all([update(), update()]);
+  assert.equal(first.status, 'updated');
+  assert.equal(second.reason, 'conflict');
+  assert.deepEqual(downloads, [name, name + '@2.0.0']);
+  const installed = await readdir(root);
+  versions.latest = '3.0.0';
+  const pending = update();
+  let closed = false;
+  await staged.whilePaused(async () => {
+    void host.close().then(() => {
+      closed = true;
+    });
+    await delay(0);
+    assert.equal(closed, false);
+  });
+  await host.close();
+  assert.deepEqual(await readdir(root), installed);
+  assert.equal((await pending)[0].status, 'failed');
+  assert.ok(!trace.log.includes('import 3.0.0'));
 });
 
 test('observer and resource failures appear as safe diagnostic codes without blocking delivery', async (t) => {
