@@ -1,10 +1,10 @@
+import { createTestHost } from '../../../hub/transport-fixture.mjs';
 import test from 'node:test';
 import * as crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import assert from 'node:assert/strict';
 import {
   connectHostToHub,
-  createSecureHost,
   createSecureTransport,
   generateIdentity,
   pairDevice,
@@ -26,7 +26,7 @@ function issued() {
 }
 async function setup(now = Date.now, authority) {
   const frames = [];
-  const host = await createSecureHost({
+  const host = await createTestHost({
     now,
     authority,
     async dispatchRpc({ body, bodyBase64, raw }) {
@@ -427,10 +427,13 @@ test('device profile is private, session scoped and independent of the host alia
 
 test('managed host rejects failed enrollment and gates existing sessions, profile and new handshakes', async (t) => {
   let allowed = false;
+  let registered;
   const authority = {
-    devices: [],
-    async pair() {
+    getDevice: (id) => (registered?.deviceId === id ? registered : undefined),
+    devices: () => (registered ? [registered] : []),
+    async pair(code, device) {
       if (!allowed) throw new Error('storage unavailable');
+      registered = device;
     },
     async authorize() {
       if (!allowed) throw Object.assign(new Error('revoked'), { status: 401 });

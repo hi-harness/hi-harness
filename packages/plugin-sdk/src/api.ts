@@ -145,8 +145,10 @@ export type RemotePairingTarget = { hostName: string } & (
 );
 export interface RemoteTransport {
   /** Only authenticated connector management requests receive this port. */
-  open(): Promise<{
+  open(hub?: { relayUrl: string; relayToken?: string }): Promise<{
     hostId: string;
+    /** The Runtime owns this relay connection. Do not dial it again or close it on release. */
+    sharedHubState?(): 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
     handleRpcEnvelope(frame: unknown, ip?: string): Promise<unknown>;
     attachSyncStream(callbacks: { send(frame: unknown): void; close(): void; clientIp?: string }): {
       onFrame(frame: unknown): Promise<void>;

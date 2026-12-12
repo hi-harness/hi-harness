@@ -173,10 +173,19 @@ test(
       { signal: t.signal },
     );
     const invites = JSON.parse(native.stdout.trim());
-    const ids = invites.map(
-      (uri) => parseHubPairingUri(uri, { allowInsecureLoopbackHttp: true }).hostId,
+    const targets = invites.map((uri) =>
+      parseHubPairingUri(uri, { allowInsecureLoopbackHttp: true }),
     );
-    assert.equal(new Set(ids).size, 3);
+    assert.deepEqual(
+      targets.map((t) => t.transport),
+      ['hub', 'hub', 'direct-e2ee'],
+    );
+    const { hostId, connected } = service.hubAccess.getStatus();
+    assert.ok(connected, 'Disconnecting the plugin must leave the built-in Hub online');
+    for (const target of targets) {
+      assert.equal(target.hostId, hostId);
+      assert.equal(target.hostSignPublic, targets[0].hostSignPublic);
+    }
 
     // 4. Confirm direct listener is now closed (connection refused) and device token is rejected even on loopback.
     const loopbackCheck = await fetch(service.url + '/v1/me', {

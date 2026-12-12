@@ -113,11 +113,7 @@ async function bindingStore(directory: string) {
   };
 }
 
-export async function createRemoteHost(
-  directory: string,
-  options: RemoteHostOptions,
-  scope?: RequestContext,
-) {
+export async function createRemoteHost(directory: string, options: RemoteHostOptions) {
   const { accounts } = options;
   const store = await bindingStore(directory);
   const bindings = new Map<string, Binding>();
@@ -143,10 +139,10 @@ export async function createRemoteHost(
   function sessionOf(binding: Binding) {
     return { ...keyOf(binding.device), sessionId: binding.sessionId };
   }
-  const groupOf = (owner: AccountRequestContext) =>
-    JSON.stringify([owner.scope.tenantId, owner.scope.accountId]);
+  const groupOf = (owner: AccountRequestContext['scope']) =>
+    JSON.stringify([owner.tenantId, owner.accountId]);
   function clear(owner: AccountRequestContext) {
-    return host.clearPairInvites(groupOf(owner));
+    return host.clearPairInvites(groupOf(owner.scope));
   }
   let stopped = false;
   let writes = Promise.resolve();
@@ -165,7 +161,6 @@ export async function createRemoteHost(
     if (
       stopped ||
       !sameOwner(binding, context) ||
-      (scope && !sameOwner(binding, scope)) ||
       device?.deviceId !== binding.grantId ||
       device.grantSource !== 'pairing'
     )
@@ -226,7 +221,13 @@ export async function createRemoteHost(
     hostIdentity: store.identity,
     ...bridge(gateway.url, (id) => handles.get(id) ?? denied()),
     authority: {
-      devices: [...bindings.values()].map((record) => record.device),
+      getDevice(id, group) {
+        const binding = bindings.get(id);
+        return binding && (group === undefined || group === groupOf(binding))
+          ? binding.device
+          : undefined;
+      },
+      devices: () => [...bindings.values()].map((record) => record.device),
       async authorize(device) {
         const binding = lookup(device);
         const session = await verify(binding)
@@ -269,7 +270,7 @@ export async function createRemoteHost(
               // Retire it only after a new single-use pairing, before publishing replacement keys.
               await accounts.revokeDevice(owner, previous.grantId);
               remove(previous);
-              await host.revokeDevice(device.deviceId);
+              host.disconnectDevice(device.deviceId);
             }
             const next = new Map(bindings).set(device.deviceId, binding);
             await store.save(next);
@@ -302,7 +303,7 @@ export async function createRemoteHost(
       );
       if (!entry) return;
       remove(entry);
-      await host.revokeDevice(entry.device.deviceId);
+      host.disconnectDevice(entry.device.deviceId);
       await store.save(bindings);
     });
   }
@@ -313,25 +314,28 @@ export async function createRemoteHost(
       return serialize(async () => {
         if (stopped) denied();
         const issued = await accounts.createPairing(owner, host.hostId);
-        return host.createPairInvite(input, groupOf(owner), issued);
+        return host.createPairInvite(input, groupOf(owner.scope), issued);
       });
     },
     clear(owner: AccountRequestContext) {
       return serialize(async () => clear(owner));
     },
-    list(owner: RequestContext) {
+    groupOf,
+    list(owner: RequestContext, useKeyId = false) {
       return host.listDevices().flatMap((item) => {
         const binding = bindings.get(item.deviceId);
-        return binding && sameOwner(binding, owner) ? [{ ...item, deviceId: binding.grantId }] : [];
+        return binding && sameOwner(binding, owner)
+          ? [{ ...item, deviceId: useKeyId ? item.deviceId : binding.grantId }]
+          : [];
       });
     },
-    async rename(owner: RequestContext, grantId: string, alias: string) {
+    async rename(owner: RequestContext, id: string, alias: string, useKeyId = false) {
       const binding = [...bindings.values()].find(
-        (item) => item.grantId === grantId && sameOwner(item, owner),
+        (item) => (useKeyId ? item.device.deviceId : item.grantId) === id && sameOwner(item, owner),
       );
       if (!binding) return false;
       const result = await host.renameDevice(binding.device.deviceId, alias);
-      return result && { ...result, deviceId: binding.grantId };
+      return result && { ...result, deviceId: id };
     },
     async revoke(owner: RequestContext, id: string) {
       const binding = bindings.get(id);

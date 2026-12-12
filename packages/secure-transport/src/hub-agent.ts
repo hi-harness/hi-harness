@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { WebSocket as Socket } from 'ws';
 import type { SecureHost } from './server.js';
 import { relayOrigin, type RelayPolicy } from './pairing.js';
@@ -216,8 +217,12 @@ export function connectHostToHub({
         return;
       }
 
+      const clientIp =
+        typeof packet.clientIp === 'string' && packet.clientIp.length <= 64 && isIP(packet.clientIp)
+          ? packet.clientIp
+          : 'unknown';
       if (packet.kind === 'rpc_req' && packet.reqId) {
-        const result = await secureHost.handleRpcEnvelope(packet.envelope, packet.clientIp ?? '');
+        const result = await secureHost.handleRpcEnvelope(packet.envelope, clientIp);
         if (socket !== ws) return;
         sendJson({
           kind: 'rpc_res',
@@ -232,7 +237,7 @@ export function connectHostToHub({
         const streamId = packet.streamId;
         if (streams.has(streamId)) return;
         const attached = secureHost.attachSyncStream({
-          clientIp: packet.clientIp ?? '',
+          clientIp,
           send(envelope) {
             sendJson({ kind: 'stream_frame', streamId, envelope });
           },

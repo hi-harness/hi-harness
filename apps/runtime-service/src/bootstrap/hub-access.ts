@@ -30,13 +30,13 @@ export function createHubAccessManager(
   },
 ) {
   const { config } = options;
-  const root = join(options.dataRoot, 'auth', 'remote-hosts');
+  const directory = join(options.dataRoot, 'auth', 'remote-hosts', 'builtin');
   let builtin: RemoteHost | undefined;
   let starting: Promise<RemoteHost> | undefined;
   let agent: ReturnType<typeof connectHostToHub> | undefined;
   let state: HubState = 'disconnected';
-  const plugins = new Map<string, Promise<{ remote: RemoteHost; refs: number }>>();
-  const closing = new Map<string, Promise<void>>();
+  const plugins = new Map<string, number>();
+  let pluginHub: string | undefined;
   let stopped = false;
 
   async function encryptedRoutes() {
@@ -61,7 +61,7 @@ export function createHubAccessManager(
   async function ensureHost() {
     if (stopped) throw new ApplicationError('unavailable', 'Runtime is stopping');
     if (builtin) return builtin;
-    starting ??= createRemoteHost(join(root, 'builtin'), {
+    starting ??= createRemoteHost(directory, {
       ...options,
       createDirectGatewayDependencies: (lookup) => ({
         ...options.createDirectGatewayDependencies(lookup),
@@ -78,6 +78,8 @@ export function createHubAccessManager(
     return starting;
   }
 
+  // A relay's claimed network address cannot block a peer on the local listener.
+  const directAddress = (ip: string) => (ip ? 'direct:' + ip : '');
   const encryptedDirect: NonNullable<GatewayDependencies['encryptedDirect']> = {
     async invite(owner, endpoint) {
       const target = await options.direct.pairingTarget(endpoint);
@@ -95,10 +97,16 @@ export function createHubAccessManager(
     },
     async rpc(frame, ip) {
       const { host } = await ensureHost();
-      return host.handleRpcEnvelope(frame as Parameters<typeof host.handleRpcEnvelope>[0], ip);
+      return host.handleRpcEnvelope(
+        frame as Parameters<typeof host.handleRpcEnvelope>[0],
+        directAddress(ip),
+      );
     },
     stream(callbacks) {
-      return active().host.attachSyncStream(callbacks);
+      return active().host.attachSyncStream({
+        ...callbacks,
+        clientIp: directAddress(callbacks.clientIp),
+      });
     },
   };
   async function startIfEnabled() {
@@ -149,53 +157,92 @@ export function createHubAccessManager(
       if (stopped || signal.aborted || !paths.includes(path))
         throw new ApplicationError('forbidden', 'Inactive connector request');
     }
-    async function current(expected: string) {
+    function current(expected: string) {
       requirePath(expected);
-      const entry = await plugins.get(key);
-      if (!entry?.refs) throw new ApplicationError('unavailable', 'Connector is inactive');
-      return entry.remote;
+      if (!plugins.has(key)) throw new ApplicationError('unavailable', 'Connector is inactive');
+      return active();
     }
+    // Legacy connector handles lease the same host. Their management view is owner-scoped.
+    const prefix = key + ':';
+    const address = (ip?: string) => (ip ? prefix + ip : '');
     return {
-      async open() {
+      async open(hub) {
         requirePath('/connect', '/configure', '/tls', '/tls-generate');
-        let loading = plugins.get(key);
-        if (!loading) {
-          loading = Promise.resolve(closing.get(key))
-            .then(() => createRemoteHost(join(root, key), options, owner))
-            .then((remote) => ({ remote, refs: 0 }))
-            .catch((error) => {
-              plugins.delete(key);
-              throw error;
-            });
-          plugins.set(key, loading);
+        const remote = await ensureHost();
+        requirePath('/connect', '/configure', '/tls', '/tls-generate');
+        const shared = id === 'hub-connector' && !!agent;
+        if (shared) {
+          if (
+            !hub ||
+            !config?.relayUrl ||
+            hub.relayUrl !== relayOrigin(config.relayUrl, config) ||
+            hub.relayToken !== config.relayToken
+          )
+            throw new ApplicationError(
+              'conflict',
+              'Runtime Hub already connected with different settings',
+            );
+        } else if (id === 'hub-connector') {
+          if (pluginHub) throw new ApplicationError('conflict', 'Hub connector already active');
+          pluginHub = key;
         }
-        const entry = await loading;
-        entry.refs++;
-        const host = entry.remote.host;
+        plugins.set(key, (plugins.get(key) ?? 0) + 1);
+        const { host } = remote;
+        const group = remote.groupOf(owner.scope);
+        const streams = new Set<() => void>();
         let closed = false;
         return {
           hostId: host.hostId,
-          handleRpcEnvelope: host.handleRpcEnvelope,
-          attachSyncStream: host.attachSyncStream,
-          listDevices: host.listDevices,
-          blockedList: host.blockedList,
+          ...(shared
+            ? { sharedHubState: (): HubState => (closed || stopped ? 'disconnected' : state) }
+            : {}),
+          async handleRpcEnvelope(frame, ip) {
+            if (closed || stopped)
+              throw new ApplicationError('unavailable', 'Connector is inactive');
+            return host.handleRpcEnvelope(
+              frame as Parameters<typeof host.handleRpcEnvelope>[0],
+              address(ip),
+              group,
+            );
+          },
+          attachSyncStream({ clientIp, send, close }) {
+            if (closed || stopped)
+              throw new ApplicationError('unavailable', 'Connector is inactive');
+            const stream = host.attachSyncStream({
+              group,
+              clientIp: address(clientIp),
+              send,
+              close() {
+                streams.delete(stream.close);
+                close();
+              },
+            });
+            streams.add(stream.close);
+            return stream;
+          },
+          listDevices: () => (closed || stopped ? [] : remote.list(owner, true)),
+          blockedList: () =>
+            closed || stopped
+              ? []
+              : host
+                  .blockedList()
+                  .filter((item) => item.ip.startsWith(prefix))
+                  .map((item) => ({ ...item, ip: item.ip.slice(prefix.length) })),
           closeAll() {
             if (closed) return;
             closed = true;
-            if (--entry.refs === 0 && plugins.get(key) === loading) {
+            for (const close of streams) close();
+            const refs = (plugins.get(key) ?? 0) - 1;
+            if (refs > 0) plugins.set(key, refs);
+            else {
               plugins.delete(key);
-              const task = entry.remote.close();
-              closing.set(key, task);
-              void task.then(
-                () => closing.delete(key),
-                () => {},
-              );
+              if (pluginHub === key) pluginHub = undefined;
             }
           },
         };
       },
       async createPairInvite(input) {
-        const remote = await current('/pair-invite');
+        const remote = current('/pair-invite');
         if (
           id === 'direct-lan-connector'
             ? !input.directUrl || input.relayUrl !== undefined
@@ -207,25 +254,18 @@ export function createHubAccessManager(
         return remote.invite(owner, input);
       },
       async clearPairInvites() {
-        return (await current('/pair-clear')).clear(owner);
+        return current('/pair-clear').clear(owner);
       },
       async renameDevice(deviceId, alias) {
-        return (await current('/rename-device')).host.renameDevice(deviceId, alias);
+        return current('/rename-device').rename(owner, deviceId, alias, true);
       },
       async revokeDevice(deviceId) {
-        return (await current('/revoke')).revoke(owner, deviceId);
+        return current('/revoke').revoke(owner, deviceId);
       },
       async unblockIp(ip) {
-        return (await current('/unblock')).host.unblockIp(ip);
+        return current('/unblock').host.unblockIp(address(ip));
       },
     };
-  }
-  async function each(operation: (remote: RemoteHost) => Promise<unknown>) {
-    const tasks: Promise<unknown>[] = [];
-    if (builtin) tasks.push(operation(builtin));
-    for (const loading of plugins.values())
-      tasks.push(loading.then(({ remote }) => operation(remote)));
-    await Promise.all(tasks);
   }
   return {
     startIfEnabled,
@@ -238,18 +278,16 @@ export function createHubAccessManager(
       connected: state === 'connected',
       hostId: builtin?.host.hostId,
     }),
-    forget: (owner: AccountRequestContext, id: string) =>
-      each((remote) => remote.forget(owner, id)),
-    clear: (owner: AccountRequestContext) => each((remote) => remote.clear(owner)),
+    forget: (owner: AccountRequestContext, id: string) => builtin?.forget(owner, id),
+    clear: (owner: AccountRequestContext) => builtin?.clear(owner),
     async close() {
       stopped = true;
       agent?.close();
       agent = undefined;
       await starting?.catch(() => undefined);
-      await each((remote) => remote.close());
+      await builtin?.close();
       builtin = undefined;
       plugins.clear();
-      await Promise.all(closing.values());
     },
   };
 }

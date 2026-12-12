@@ -1,3 +1,4 @@
+import { createTestHost } from '../../../hub/transport-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -6,7 +7,6 @@ import { startHubRelayServer } from '../../../hub/service/server.mjs';
 import {
   generateIdentity,
   createSecureTransport,
-  createSecureHost,
   connectHostToHub,
   createHubRelayChannel,
   pairDevice,
@@ -49,7 +49,7 @@ test(
         return { close() {} };
       },
     };
-    const host = await createSecureHost({
+    const host = await createTestHost({
       dispatchRpc: (input) => mockGateway.request(runtimeToken, input),
       openUpstreamSync: mockGateway.sync,
     });

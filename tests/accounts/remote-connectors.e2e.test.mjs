@@ -21,6 +21,7 @@ import {
 import {
   createSecureTransport,
   createHubRelayChannel,
+  parseHubPairingUri,
 } from '../../packages/secure-transport/dist/index.js';
 
 const secret = () => randomBytes(32).toString('hex');
@@ -362,6 +363,27 @@ for (const direct of [false, true]) {
         assert.deepEqual((await api('devices')).items, []);
         await install();
         assert.equal((await plugin('status')).status.connected, false);
+        if (direct) {
+          await connect();
+          const second = (await plugin('status')).status;
+          assert.equal(second.hostId, invite.hostId);
+          assert.deepEqual(second.devices, []);
+          const otherInvite = (await plugin('pair-invite', {})).invite;
+          await assert.rejects(
+            createSecureTransport({
+              ...otherInvite,
+              deviceIdentity: mobile.deviceIdentity,
+              channel: directChannel(
+                otherInvite.directUrl,
+                otherInvite.hostId,
+                deviceId,
+                otherInvite.tlsFingerprintSha256,
+              ),
+            }),
+            /untrusted_device/,
+          );
+          await plugin('disconnect', {});
+        }
         assert.equal((await first.chat.request('/v1/me')).accountId, owner.accountId);
         assert.equal((await api('devices/' + grant.deviceId + '/revoke', {})).revoked, false);
         assert.equal((await restart()).account.accountId, owner.accountId);
@@ -429,6 +451,14 @@ for (const direct of [false, true]) {
           const current = await browser.request('/v1/auth/session');
           assert.equal(current.account.accountId, owner.accountId);
           assert.equal(current.device.platform, 'web');
+          await api('direct-access/settings', { enabled: true, host: '127.0.0.1', port: 0 });
+          const builtin = parseHubPairingUri(
+            (await api('devices/pairing', { transport: 'direct-e2ee' })).pairingUri,
+          );
+          assert.equal(builtin.hostId, invite.hostId);
+          assert.equal(builtin.hostSignPublic, invite.hostSignPublic);
+          await plugin('disconnect', {});
+          assert.equal((await api('devices')).items.length, 2);
         }
       },
     );

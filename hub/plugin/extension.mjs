@@ -76,12 +76,12 @@ export async function startHubConnector({
   ).slice(0, 64);
 
   if (!remoteTransport) throw new Error('Update Runtime to use secure remote access');
-  const secureHost = await remoteTransport.open();
+  const secureHost = await remoteTransport.open({ relayUrl, relayToken: effectiveHostToken });
 
   let hubState = 'connecting';
   let lastError = null;
   let lastErrorAt = null;
-  const hubConn = connectHostToHub({
+  const hubConn = secureHost.sharedHubState ? undefined : connectHostToHub({
     relayUrl,
     allowInsecureLoopbackHttp: true,
     secureHost,
@@ -139,7 +139,7 @@ export async function startHubConnector({
     clientAppUrl: clientAppUrl || null,
     hostName: effectiveHostName,
     get hubState() {
-      return hubState;
+      return secureHost.sharedHubState?.() ?? hubState;
     },
     get lastError() {
       return lastError;
@@ -149,7 +149,7 @@ export async function startHubConnector({
     },
     createHubPairInvite,
     close() {
-      hubConn.close();
+      hubConn?.close();
       secureHost.closeAll();
     },
   };

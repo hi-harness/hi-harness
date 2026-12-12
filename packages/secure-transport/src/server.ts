@@ -1,23 +1,16 @@
 import {
   cleanLabel,
   acceptClientHello,
-  generateIdentity,
   openEnvelope,
   openPairingRequest,
   publicIdentity,
-  randomBytes,
   ReplayWindow,
   sealEnvelope,
   sealPairingAck,
-  toBase64Url,
 } from './crypto.js';
 import type { Identity, Frame, Session } from './crypto.js';
 import type { RawRequest } from './client.js';
 import type { HubPairingInvite } from './pairing.js';
-export interface HostStorage {
-  read(name: string): Promise<string | null>;
-  writePrivate(name: string, text: string): Promise<void>;
-}
 export interface TrustedDevice {
   deviceModel?: string;
   platform?: 'ios' | 'android' | 'web' | 'desktop';
@@ -36,15 +29,15 @@ interface HostSession extends Session {
 }
 /** A managed host takes its key set and every authorization decision from its owner. */
 export interface DeviceAuthority {
-  devices: readonly TrustedDevice[];
+  getDevice(id: string, group?: string): TrustedDevice | undefined;
+  devices(): readonly TrustedDevice[];
   pair(code: string, device: TrustedDevice): Promise<void>;
   authorize(device: TrustedDevice): Promise<void>;
   update(device: TrustedDevice): Promise<void>;
 }
 export interface HostOptions {
-  authority?: DeviceAuthority;
-  storage?: HostStorage;
-  hostIdentity?: Identity;
+  authority: DeviceAuthority;
+  hostIdentity: Identity;
   now?: () => number;
   dispatchRpc(
     request: RawRequest & { raw?: boolean; body?: unknown; deviceId: string },
@@ -62,39 +55,15 @@ export type SecureHost = Awaited<ReturnType<typeof createSecureHost>>;
 
 const BLOCK_1H_MS = 60 * 60_000;
 const BLOCK_24H_MS = 24 * 60 * 60_000;
-const PAIR_TTL_MS = 3 * 60_000;
 
 export async function createSecureHost({
-  storage,
   authority,
-  hostIdentity,
+  hostIdentity: identity,
   dispatchRpc,
   openUpstreamSync,
   now = Date.now,
 }: HostOptions) {
-  const identityFile = 'host-identity.json',
-    devicesFile = 'trusted-devices.json';
-  const saved = await storage?.read(identityFile);
-  const identity: Identity = hostIdentity ?? (saved ? JSON.parse(saved) : await generateIdentity());
-  if (storage && !saved) await storage.writePrivate(identityFile, JSON.stringify(identity));
-  const trustedDevices = new Map<string, TrustedDevice>();
-  const devices: readonly TrustedDevice[] =
-    authority?.devices ?? JSON.parse((await storage?.read(devicesFile)) ?? '[]');
-  for (const device of devices)
-    trustedDevices.set(device.deviceId, {
-      ...device,
-      deviceName: cleanLabel(device.deviceName) || 'Unknown Device',
-      deviceModel: cleanLabel(device.deviceModel),
-      alias: cleanLabel(device.alias),
-    });
-  let writing = Promise.resolve();
-  function persistDevices() {
-    if (authority) return Promise.resolve();
-    const snapshot = JSON.stringify([...trustedDevices.values()]);
-    const task = writing.then(() => storage?.writePrivate(devicesFile, snapshot));
-    writing = task.catch(() => {});
-    return task;
-  }
+  if (!authority || !identity) throw new Error('runtime_authority_required');
   const pairCodes = new Map<string, { expiresAt: number; group: string }>();
   const sessions = new Map<string, HostSession>();
   const activeStreamsByDevice = new Map<string, Set<() => void>>();
@@ -159,14 +128,14 @@ export async function createSecureHost({
       tlsFingerprintSha256?: string;
       hostName?: string;
     },
-    group = '',
-    issued?: { pairingCode: string; expiresAt: string },
+    group: string,
+    issued: { pairingCode: string; expiresAt: string },
   ): HubPairingInvite {
-    if (authority && !issued) throw new Error('identity_pairing_required');
+    if (!issued) throw new Error('identity_pairing_required');
     // Immediately invalidate any previously issued pairing codes on re-issue.
     clearPairInvites(group);
-    const pairCode = issued?.pairingCode ?? toBase64Url(randomBytes(24));
-    const expiresAt = issued ? Date.parse(issued.expiresAt) : now() + PAIR_TTL_MS;
+    const pairCode = issued.pairingCode;
+    const expiresAt = Date.parse(issued.expiresAt);
     pairCodes.set(pairCode, { expiresAt, group });
     const cleanHostName = typeof hostName === 'string' ? hostName.trim().slice(0, 64) : '';
     return {
@@ -194,7 +163,7 @@ export async function createSecureHost({
   }
 
   function listDevices() {
-    return [...trustedDevices.values()].map((dev) => ({
+    return authority.devices().map((dev) => ({
       deviceId: dev.deviceId,
       deviceName: dev.deviceName,
       deviceModel: dev.deviceModel,
@@ -209,21 +178,9 @@ export async function createSecureHost({
     deviceId: string,
     changes: Partial<Pick<TrustedDevice, 'alias' | 'deviceName' | 'deviceModel'>>,
   ) {
-    const device = trustedDevices.get(deviceId);
+    const device = authority.getDevice(deviceId);
     if (!device) return false;
-    const previous = {
-      alias: device.alias,
-      deviceName: device.deviceName,
-      deviceModel: device.deviceModel,
-    };
-    if (authority) await authority.update({ ...device, ...changes });
-    Object.assign(device, changes);
-    try {
-      await persistDevices();
-    } catch (error) {
-      Object.assign(device, previous);
-      throw error;
-    }
+    await authority.update({ ...device, ...changes });
     return listDevices().find((d) => d.deviceId === deviceId) ?? false;
   }
 
@@ -254,17 +211,8 @@ export async function createSecureHost({
     }
   }
 
-  async function revokeDevice(deviceId: string) {
-    const existed = trustedDevices.delete(deviceId);
-    disconnectDevice(deviceId);
-    if (existed) {
-      await persistDevices();
-    }
-    return existed;
-  }
-
   /** Handle a single HTTP/Relay RPC envelope (pair_req | client_hello | rpc_req). */
-  async function handleRpcEnvelope(envelope: Frame, clientIp = '') {
+  async function handleRpcEnvelope(envelope: Frame, clientIp = '', group?: string) {
     if (stopped) return { status: 503, body: { error: 'closed' } };
     if (isIpBlocked(clientIp)) {
       return { status: 429, body: { error: 'ip_blocked' } };
@@ -274,8 +222,12 @@ export async function createSecureHost({
       try {
         const req = await openPairingRequest({ hostIdentity: identity, envelope });
         const pending = pairCodes.get(req.pairCode);
-        if (!pending || pending.expiresAt <= now()) {
-          pairCodes.delete(req.pairCode);
+        if (
+          !pending ||
+          pending.expiresAt <= now() ||
+          (group !== undefined && group !== pending.group)
+        ) {
+          if (pending && pending.expiresAt <= now()) pairCodes.delete(req.pairCode);
           recordFailure(clientIp);
           const ack = await sealPairingAck({
             hostIdentity: identity,
@@ -296,7 +248,7 @@ export async function createSecureHost({
           deviceName: req.deviceName,
           ...(req.platform ? { platform: req.platform } : {}),
           deviceModel: req.deviceModel,
-          alias: trustedDevices.get(req.deviceId)?.alias ?? '',
+          alias: authority.getDevice(req.deviceId)?.alias ?? '',
           pairedAt: ts,
           lastSeenAt: ts,
         };
@@ -307,17 +259,8 @@ export async function createSecureHost({
           ok: true,
         });
         if (stopped) throw new Error('closed');
-        if (authority) await authority.pair(req.pairCode, device);
-        const previous = trustedDevices.get(req.deviceId);
-        if (previous) disconnectDevice(req.deviceId);
-        trustedDevices.set(req.deviceId, device);
-        try {
-          await persistDevices();
-        } catch (error) {
-          if (previous) trustedDevices.set(req.deviceId, previous);
-          else trustedDevices.delete(req.deviceId);
-          throw error;
-        }
+        await authority.pair(req.pairCode, device);
+        disconnectDevice(req.deviceId);
         return { status: 200, body: ack };
       } catch {
         recordFailure(clientIp);
@@ -326,7 +269,7 @@ export async function createSecureHost({
     }
 
     if (envelope?.type === 'client_hello') {
-      const device = trustedDevices.get(envelope.deviceId);
+      const device = authority.getDevice(envelope.deviceId, group);
       if (!device) {
         recordFailure(clientIp);
         return { status: 403, body: { error: 'untrusted_device' } };
@@ -337,8 +280,8 @@ export async function createSecureHost({
           trustedDevice: device,
           clientHello: envelope,
         });
-        await authority?.authorize(device);
-        if (stopped || trustedDevices.get(device.deviceId) !== device) throw new Error('revoked');
+        await authority.authorize(device);
+        if (stopped || authority.getDevice(device.deviceId) !== device) throw new Error('revoked');
         if (sessions.size >= 1024) sessions.delete(sessions.keys().next().value!);
         resetFailures(clientIp);
         device.lastSeenAt = new Date(now()).toISOString();
@@ -358,7 +301,7 @@ export async function createSecureHost({
 
     if (envelope?.type === 'rpc_req') {
       const session = sessions.get(envelope.sessionId);
-      if (!session || !trustedDevices.has(session.deviceId)) {
+      if (!session || !authority.getDevice(session.deviceId, group)) {
         return { status: 401, body: { error: 'session_unknown' } };
       }
       let reqPayload: RawRequest & { raw?: boolean; body?: unknown };
@@ -387,14 +330,11 @@ export async function createSecureHost({
 
       let resPayload;
       try {
-        await authority?.authorize(trustedDevices.get(session.deviceId)!);
+        const device = authority.getDevice(session.deviceId, group);
+        if (!device) return { status: 401, body: { error: 'session_unknown' } };
+        await authority.authorize(device);
         if (sessions.get(session.sessionId) !== session) throw new Error('revoked');
-        const result =
-          !authority &&
-          reqPayload.method === 'POST' &&
-          reqPayload.path === '/v1/client/device-profile'
-            ? await updateProfile(session.deviceId, reqPayload.body)
-            : await dispatchRpc({ ...reqPayload, deviceId: session.deviceId });
+        const result = await dispatchRpc({ ...reqPayload, deviceId: session.deviceId });
         resPayload = { ok: true, status: 200, body: result };
       } catch (err) {
         resPayload = {
@@ -428,10 +368,12 @@ export async function createSecureHost({
     send,
     close,
     clientIp = '',
+    group,
   }: {
     send(frame: Frame): void;
     close(): void;
     clientIp?: string;
+    group?: string;
   }) {
     let streamSession: HostSession | undefined;
     let upstream: { close(): void } | null = null;
@@ -486,7 +428,7 @@ export async function createSecureHost({
         return;
       }
       if (!streamSession && frame?.type === 'client_hello') {
-        const device = trustedDevices.get(frame.deviceId);
+        const device = authority.getDevice(frame.deviceId, group);
         if (!device) {
           recordFailure(clientIp);
           send({ type: 'error', code: 'untrusted_device', message: 'Device is not trusted' });
@@ -499,8 +441,9 @@ export async function createSecureHost({
             trustedDevice: device,
             clientHello: frame,
           });
-          await authority?.authorize(device);
-          if (stopped || closed || trustedDevices.get(device.deviceId) !== device) return cleanup();
+          await authority.authorize(device);
+          if (stopped || closed || authority.getDevice(device.deviceId) !== device)
+            return cleanup();
           resetFailures(clientIp);
           streamSession = {
             replay,
@@ -540,7 +483,9 @@ export async function createSecureHost({
           expectedDirection: 'c2s',
           replayWindow: replay,
         })) as { type: string; cursor?: string; agentId?: string; mode?: 'invalidate' };
-        await authority?.authorize(trustedDevices.get(streamSession.deviceId)!);
+        const device = authority.getDevice(streamSession.deviceId, group);
+        if (!device) return cleanup();
+        await authority.authorize(device);
         if (closed) return;
         if (msg.type === 'auth' && !upstream) {
           upstream = openUpstreamSync({
@@ -579,7 +524,7 @@ export async function createSecureHost({
     renameDevice(deviceId: string, alias: string) {
       return updateDevice(deviceId, { alias: cleanLabel(alias) });
     },
-    revokeDevice,
+    disconnectDevice,
     blockedList,
     unblockIp,
     handleRpcEnvelope,

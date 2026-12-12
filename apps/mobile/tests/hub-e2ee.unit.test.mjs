@@ -1,3 +1,4 @@
+import { createTestHost } from '../../../hub/transport-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
@@ -6,10 +7,7 @@ import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { createRequire, registerHooks } from 'node:module';
 import { DatabaseSync } from 'node:sqlite';
 import { startHubRelayServer } from '../../../hub/service/server.mjs';
-import {
-  createSecureHost,
-  connectHostToHub,
-} from '../../../packages/secure-transport/dist/index.js';
+import { connectHostToHub } from '../../../packages/secure-transport/dist/index.js';
 import {
   formatHubPairingUri,
   generateIdentity,
@@ -57,7 +55,7 @@ test(
       onWireFrame: (_, text) => frames.push(text),
     });
     let uploaded;
-    const host = await createSecureHost({
+    const host = await createTestHost({
       async dispatchRpc(input) {
         const headers = new Headers(input.headers);
         assert.equal(headers.has('authorization'), false);
@@ -187,7 +185,7 @@ test(
 );
 
 test('Direct QR pairing and reconnect use the same endpoint, host identity and pin', async (t) => {
-  const host = await createSecureHost({
+  const host = await createTestHost({
     async dispatchRpc({ path }) {
       return { path };
     },

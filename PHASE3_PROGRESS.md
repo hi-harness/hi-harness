@@ -19,7 +19,7 @@ Started 2026-12-13 on `codex/phase3`. The branch starts at PR #323
 - [x] Bind encrypted clients to Identity and exercise revocation and restart.
 - [x] Share the restricted Gateway, Runtime-owned Direct and outbound Hub in headless mode.
 - [x] Consolidate the relay and verify the standalone entry point.
-- [ ] Use Runtime + account profiles with multiple routes. Check native and browser crypto feasibility.
+- [x] Use Runtime + account profiles with multiple routes. Check native and browser crypto feasibility.
 - [ ] Record verification and remaining risks, then pause for joint architecture review.
 
 ## Stage 2 · after review
@@ -62,4 +62,20 @@ Open an independent draft PR. Do not merge.
   reopened the same grant after force-stop. Chromium 147 used the shared browser SDK via
   a local Hub and sent a unique prompt to the same Runtime. Real Codex replied
   `PHASE3-637fee`. The browser received sync events and Android displayed the same reply.
-  This is a browser SDK probe, not the final Web product. iOS build in progress.
+  This is a browser SDK probe, not the final Web product.
+- iOS 26.5 Simulator used a locally signed Expo debug build. An earlier unsigned build
+  lacked a Keychain entitlement. Signing fixed secure storage. Pairing, live sync and
+  re-opening the same grant passed. After restarting the Runtime and app, the first
+  account still saw `PHASE3-637fee`. A second account started with an empty chat, then
+  received a second real Codex answer `PHASE3-1e1ff3` live from Chromium via Hub.
+  Both runs used disposable accounts and the same Runtime ID. No physical phones or
+  public networks were used. Local screenshots and redacted probes are in `.cache/phase3/`.
+- Removed the transport-owned device store. Only the wire test fixture has an independent
+  device list. The connector adapters now borrow the same Runtime host and filter by owner.
+  Concurrent Direct connectors passed the cross-account isolation and independent-close check.
+- `pnpm check` and `pnpm mobile:check` passed. The first combined suite passed 75 of 78.
+  The native bridge and two desktop flows exposed a duplicate Hub registration conflict.
+  A matching connector now observes the Runtime-owned connection and releases only its own
+  handle. Different Hub settings are rejected. The native test now checks all three invitations
+  against the Runtime host key and verifies that the Hub stays connected. All 4 desktop
+  platform checks then passed, including Chinese and English pairing controls.
