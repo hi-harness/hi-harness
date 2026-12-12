@@ -7,9 +7,9 @@ import type {
 import { dataScopeKey } from '@hi-harness/contracts';
 import type { ConversationRows } from './conversation-rows.js';
 
-function visible(m: MessageView, query: OutputMessageQuery) {
+function visible(m: MessageView, query?: OutputMessageQuery) {
   return (
-    m.messageId !== query.excludeMessageId &&
+    m.messageId !== query?.excludeMessageId &&
     m.displayText !== '' &&
     (m.role === 'assistant' ||
       (m.role === 'user' && !m.origin) ||
@@ -75,6 +75,14 @@ export async function rowOutputMessages(
     }
     rows.push(...selected);
   }
+  return compact(await authorizedMessages(state, context, rows), refs);
+}
+
+async function authorizedMessages(
+  state: ConversationRows,
+  context: RequestContext,
+  rows: MessageView[],
+) {
   if (!rows.length) return [];
   const messageIds = rows.map((m) => m.messageId);
   const deliveries = await state.deliveries({ messageIds });
@@ -88,8 +96,35 @@ export async function rowOutputMessages(
       denied.add(w.view.messageId);
       if (w.view.runId) deniedRuns.add(w.view.runId);
     }
-  return compact(
-    rows.filter((m) => !denied.has(m.messageId) && !deniedRuns.has(runId(m) ?? '')),
-    refs,
+  return rows.filter((m) => !denied.has(m.messageId) && !deniedRuns.has(runId(m) ?? ''));
+}
+
+export async function chatEvidenceSources(
+  state: ConversationRows,
+  context: RequestContext,
+  ids: readonly string[],
+) {
+  const matches = await state.messages({ messageIds: ids, limit: ids.length + 1 });
+  const rows = await authorizedMessages(
+    state,
+    context,
+    matches.filter((m) => visible(m) && (m.role !== 'system' || m.sourceRef?.startsWith('speak:'))),
   );
+  const sources: import('@hi-harness/contracts').ChatEvidenceSource[] = [];
+  for (const m of rows) {
+    const conversation = await state.get('conversation-views', m.conversationId);
+    if (!conversation || matches.filter((row) => row.messageId === m.messageId).length !== 1)
+      continue;
+    sources.push({
+      messageId: m.messageId,
+      conversationId: m.conversationId,
+      seq: m.seq,
+      preview: (m.displayText ?? m.text).trim().slice(0, 120),
+      createdAt: m.createdAt,
+      title: conversation.title,
+      purpose: conversation.purpose ?? 'main',
+      ...(conversation.goalId && { goalId: conversation.goalId }),
+    });
+  }
+  return sources;
 }

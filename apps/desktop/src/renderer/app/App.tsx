@@ -79,9 +79,11 @@ import { PartnerArchive } from '../pages/archive/partner-archive.js';
 import { OutputRulesSettings } from '../pages/settings/output-rules-settings.js';
 import { MemorySettingsPage } from '../pages/memory/memory-settings.js';
 import { useGoalPages, useGoalVersions } from '../pages/goals/goal-pages.js';
+import { EvidenceLinks } from '../pages/chat/followup-links.js';
 import { client } from '../host/chat-client.js';
 import type {
   Goal as FullGoal,
+  ChatEvidenceSource,
   GoalProgress,
   GoalSummary,
   GoalUpdateV2FeedItem,
@@ -316,6 +318,7 @@ function mergeGoalProgressItems(
 }
 
 function GoalRuntimeDetail({
+  onOpenMessage,
   versions,
   latestDelta,
   goalId,
@@ -337,6 +340,7 @@ function GoalRuntimeDetail({
   state: GoalSummary['state'];
   managing: boolean;
   onCloseManagement(): void;
+  onOpenMessage(source: ChatEvidenceSource): void;
   activeTaskId: string;
   selectedTaskSnapshot?: Task | undefined;
   onSelectTask(task: Task, scrollTop: number): void;
@@ -372,7 +376,7 @@ function GoalRuntimeDetail({
   const [legacyFailed, setLegacyFailed] = useState(false);
   const [legacyLoadedOnce, setLegacyLoadedOnce] = useState(false);
 
-  const progressOverlays = useProgressOverlays({});
+  const progressOverlays = useProgressOverlays({ onOpenMessage });
 
   useEffect(() => {
     let live = true;
@@ -635,6 +639,7 @@ function GoalRuntimeDetail({
     if (activeTask) {
       return (
         <GoalTaskDetailPanel
+          onOpenMessage={onOpenMessage}
           key={activeTask.taskId}
           task={activeTask}
           tasks={tasks.items}
@@ -928,6 +933,7 @@ function GoalRuntimeDetail({
                   />
                 </div>
               )}
+            <EvidenceLinks refs={fallbackDetailItem.evidenceRefs} onOpenMessage={onOpenMessage} />
           </Drawer>
         )}
       </OverlayPresence>
@@ -1701,6 +1707,30 @@ function PersonalAgentApp({
       />
     );
   }
+  async function openEvidenceMessage(source: ChatEvidenceSource) {
+    const version = ++attentionVersion.current;
+    try {
+      if (source.purpose === 'history') {
+        const snapshot = await client.get(source.conversationId, 1);
+        if (version !== attentionVersion.current) return;
+        setChatTarget({ kind: 'history', snapshot });
+        show('chat');
+      } else if (source.goalId) {
+        openGoalChat({ goalId: source.goalId, title: source.title });
+      } else {
+        navigate('chat');
+      }
+      setAttention({
+        kind: 'result',
+        conversationId: source.conversationId,
+        messageId: source.messageId,
+        evidenceSeq: source.seq,
+      });
+    } catch {
+      if (version === attentionVersion.current)
+        setAttentionOpenError(t('desktop.evidence.unavailable'));
+    }
+  }
   function openGoalChat(goal: Pick<GoalSummary, 'goalId' | 'title'>, request = '') {
     setChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
     if (request) setAdditions((pending) => [...pending, { goalId: goal.goalId, text: request }]);
@@ -2024,6 +2054,7 @@ function PersonalAgentApp({
             <GoalUpdatesPanel
               key={scopeKey}
               feed={goalUpdates}
+              onOpenMessage={openEvidenceMessage}
               onIdeas={() => navigate('ideas')}
               onGoal={(goalId) => {
                 setSelectedId(goalId);
@@ -2543,6 +2574,7 @@ function PersonalAgentApp({
               </>
             )}
             <GoalRuntimeDetail
+              onOpenMessage={openEvidenceMessage}
               key={selectedGoal.goalId}
               goalId={selectedGoal.goalId}
               goalTitle={selectedGoal.title}
