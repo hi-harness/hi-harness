@@ -1,7 +1,8 @@
-import { redactDiagnostics } from '@hh/diagnostics';
-import { ApplicationError, RuntimeRecoveringError } from '@hh/contracts';
+import { redactDiagnostics } from '@hi-harness/diagnostics';
+import { ApplicationError, RuntimeRecoveringError } from '@hi-harness/contracts';
 import { rememberCodexModelFork } from './model-fork.js';
-import { RunNotActiveError, type RunHandle, type RunResult } from '@hh/harness-adapter';
+import { preparePromptInput } from './prompt-input.js';
+import { RunNotActiveError, type RunHandle, type RunResult } from '@hi-harness/harness-adapter';
 import {
   dataScopeKey,
   runtimeSessionConfigurationKey,
@@ -15,8 +16,12 @@ import {
   type RuntimeSession,
   type RuntimeApproval,
   type ToolOrigin,
-} from '@hh/contracts';
-import { runtimeCapabilities, type RuntimeBindingInput, type RuntimeBinding } from '@hh/runtime';
+} from '@hi-harness/contracts';
+import {
+  runtimeCapabilities,
+  type RuntimeBindingInput,
+  type RuntimeBinding,
+} from '@hi-harness/runtime';
 
 const state = (status: string) =>
   status === 'completed'
@@ -64,7 +69,14 @@ export async function createHarnessRuntime(
       approvals: Map<string, { request: RuntimeApproval; deciding: boolean }>;
     }
   >();
-  const expiredRuns = new Map<string, RuntimeRunHandle>();
+  const expiredRuns = new Map<
+    string,
+    {
+      receipt: RuntimeRunHandle;
+      state: 'cancelled' | 'failed';
+      failureReason: import('@hi-harness/contracts').RuntimeFailureReason;
+    }
+  >();
   const stopSubagents = sdk.subscribeSubagents((activity) => {
     const parent = [...sessions.values()].find(
       (s) => s.session.nativeSessionId === activity.parentThreadId,
@@ -294,7 +306,7 @@ export async function createHarnessRuntime(
               runtimeSessionConfigurationKey(context.runtime, false)
             )
               throw new Error('runtime_session_configuration_changed');
-            sdk.setSessionModel(session.runtimeSessionId, context.runtime?.model);
+            await sdk.setSessionModel(session.runtimeSessionId, context.runtime?.model);
             binding.configuration = runtimeSessionConfigurationKey(context.runtime);
             binding.configurationWithoutSystemPrompt = runtimeSessionConfigurationKey(
               context.runtime,
@@ -349,7 +361,32 @@ export async function createHarnessRuntime(
           nativeSessionId: binding.session.nativeSessionId,
           nativeRunId: null,
         };
-        expiredRuns.set(input.runId, receipt);
+        expiredRuns.set(input.runId, {
+          receipt,
+          state: 'cancelled',
+          failureReason: 'background_start_expired',
+        });
+        bindRun(input.runId, true);
+        return { ...receipt };
+      }
+      const info = await sdk.describe();
+      const preparedInput = await preparePromptInput(
+        input.context.instruction,
+        input.context.agentDefinition?.workspace,
+        info,
+      );
+      if (preparedInput.kind === 'rejected') {
+        const receipt: RuntimeRunHandle = {
+          runId: input.runId,
+          attemptId: input.attemptId,
+          nativeSessionId: binding.session.nativeSessionId,
+          nativeRunId: null,
+        };
+        expiredRuns.set(input.runId, {
+          receipt,
+          state: 'failed',
+          failureReason: preparedInput.failureReason,
+        });
         bindRun(input.runId, true);
         return { ...receipt };
       }
@@ -392,8 +429,32 @@ export async function createHarnessRuntime(
       try {
         // Tools may execute before startRun returns or before its acceptance is observed.
         bindingInput.beginRun?.(input.runId, binding.namespace);
+        const trigger = input.context.runTrigger?.kind;
+        const diagnosticActivity =
+          trigger && trigger !== 'human' && binding.namespace === 'goal'
+            ? 'goal'
+            : trigger === 'event'
+              ? 'event'
+              : binding.namespace === 'direct' && (trigger === 'platform' || trigger === 'session')
+                ? 'proactive'
+                : 'other';
+        const goal = input.context.goalContextSnapshot;
         handle = sdk.startRun(input.runtimeSessionId, input.context.instruction, {
           ...(denial ? { userInputDeniedReason: denial } : {}),
+          diagnosticActivity,
+          ...(origin
+            ? {
+                diagnosticConversation: {
+                  scope: dataScopeKey(trusted.scope),
+                  id: origin.conversationId,
+                  title: input.context.conversationTitle?.slice(0, 120) ?? '',
+                  ...(goal
+                    ? { goalId: goal.goalId, goalTitle: goal.definition.title.slice(0, 120) }
+                    : {}),
+                },
+              }
+            : {}),
+          ...(preparedInput.kind === 'blocks' ? { inputBlocks: preparedInput.blocks } : {}),
         });
       } catch (error) {
         if (previousOrigin) toolOrigins.set(input.runtimeSessionId, previousOrigin);
@@ -418,9 +479,9 @@ export async function createHarnessRuntime(
       const expired = expiredRuns.get(handle.runId);
       if (expired) {
         if (
-          expired.attemptId !== handle.attemptId ||
-          expired.nativeSessionId !== handle.nativeSessionId ||
-          expired.nativeRunId !== handle.nativeRunId
+          expired.receipt.attemptId !== handle.attemptId ||
+          expired.receipt.nativeSessionId !== handle.nativeSessionId ||
+          expired.receipt.nativeRunId !== handle.nativeRunId
         )
           throw new Error('runtime_run_not_owned');
         if (afterSequence < 1)
@@ -428,8 +489,8 @@ export async function createHarnessRuntime(
             nativeRunId: null,
             sequence: 1,
             type: 'terminal',
-            state: 'cancelled',
-            failureReason: 'background_start_expired',
+            state: expired.state,
+            failureReason: expired.failureReason,
           };
         return;
       }
@@ -604,12 +665,12 @@ export async function createHarnessRuntime(
       const expired = expiredRuns.get(handle.runId);
       if (expired) {
         if (
-          expired.attemptId !== handle.attemptId ||
-          expired.nativeSessionId !== handle.nativeSessionId ||
-          expired.nativeRunId !== handle.nativeRunId
+          expired.receipt.attemptId !== handle.attemptId ||
+          expired.receipt.nativeSessionId !== handle.nativeSessionId ||
+          expired.receipt.nativeRunId !== handle.nativeRunId
         )
           throw new Error('runtime_run_not_owned');
-        return { state: 'cancelled', failureReason: 'background_start_expired' };
+        return { state: expired.state, failureReason: expired.failureReason };
       }
       const run = native(handle);
       const binding = runs.get(handle.runId)!;
@@ -676,13 +737,13 @@ export async function createHarnessRuntime(
           bindRun(id, false);
         }
       for (const [id, expired] of expiredRuns)
-        if (expired.nativeSessionId === session.nativeSessionId) {
+        if (expired.receipt.nativeSessionId === session.nativeSessionId) {
           expiredRuns.delete(id);
           bindRun(id, false);
         }
     },
   };
-  function validateContext(pack: import('@hh/contracts').ContextPack) {
+  function validateContext(pack: import('@hi-harness/contracts').ContextPack) {
     if (dataScopeKey(pack.scope) !== dataScopeKey(trusted.scope))
       throw new Error('runtime_scope_mismatch');
     if (

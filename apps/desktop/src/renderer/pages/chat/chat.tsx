@@ -1,3 +1,4 @@
+import { SpeechInput } from './speech-input.js';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import {
   appendDraftText,
@@ -15,7 +16,12 @@ import { ScrollLoader } from '../../ui/scroll-loader.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { BackgroundBudgetNotice } from '../models/background-budget.js';
 import { PluginSurface, composePluginUi } from '../plugins/plugin-ui.js';
-import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hh/contracts';
+import {
+  pluginInstallOptions,
+  pluginUninstallCommand,
+  pluginUpdateCommand,
+} from '@hi-harness/contracts/plugin';
+import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hi-harness/contracts';
 import type { ComponentProps } from 'react';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
@@ -34,7 +40,7 @@ import {
   type Attachment,
 } from './attachments.js';
 import { ArtifactCards, ArtifactPreviewPanel, artifactsByMessage } from './cards/artifact-cards.js';
-import type { ConversationArtifact, PreparedSessionReference } from '@hh/contracts';
+import type { ConversationArtifact, PreparedSessionReference } from '@hi-harness/contracts';
 import './cards/artifacts.css';
 import './chat-layout.css';
 import {
@@ -46,14 +52,15 @@ import { UserMessage } from './messages/message-reference-chips.js';
 import { UserMessageText } from './messages/user-message-text.js';
 import { useSessionReferences } from './references/session-references.js';
 import { QuoteBlock, QuotableMessage } from './messages/message-quote.js';
-import type { MessageQuoteInput, MessageQuote } from '@hh/contracts';
+import { RecalledMemories } from './recalled-memories.js';
+import type { MessageQuoteInput, MessageQuote } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import {
   canQuoteMessage,
   computerUseApprovalDetails,
   genericFormTemplateId,
   questionnaireTemplateId,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { GenericFormCard, savedFormSchema } from './cards/generic-form-card.js';
 import { QuestionnaireCard, questionnaireSchema } from './cards/questionnaire-card.js';
 import './cards/questionnaire-card.css';
@@ -71,7 +78,12 @@ import {
 } from 'react';
 import { client } from '../../host/chat-client.js';
 
-import { modelKey, modelSourceLabel } from '../models/model-catalog.js';
+import {
+  currentModelChoice,
+  modelKey,
+  modelSourceLabel,
+  runtimeModelChoices,
+} from '../models/model-catalog.js';
 
 import { ChatMessages, type ChatMessagesHandle } from './chat-messages.js';
 import {
@@ -82,7 +94,7 @@ import {
   sidechatDisplayMessages,
   stripSidechatSystemText,
 } from './chat-timeline.js';
-import type { ChatSubscription, SyncState } from '@hh/client-sdk';
+import type { ChatSubscription, SyncState } from '@hi-harness/client-sdk';
 import type {
   AttentionItem,
   ChatMessage,
@@ -96,10 +108,10 @@ import type {
   ConversationRunSummary,
   MessageContent,
   RuntimeFailureReason,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { createPortal } from 'react-dom';
 import { ModelPicker } from '../models/model-picker.js';
-import type { RuntimeSelection } from '../harnesses/harness-settings.js';
+import { harnessLabels, type RuntimeSelection } from '../harnesses/harness-settings.js';
 import { RuntimeConversationModels } from '../models/model-settings.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { SettingsDetailContext, Drawer, Icon, IconButton } from '../../ui/components.js';
@@ -210,6 +222,7 @@ const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
   runtime_timeout: 'desktop.chat.runtimeTimeout',
   runtime_wake_interrupted: 'desktop.chat.incompleteOutcome',
   runtime_connection_lost: 'desktop.chat.incompleteOutcome',
+  image_input_unsupported: 'desktop.chat.imageInputUnsupported',
 };
 const deliveryErrors: Record<string, MessageKey> = {
   invalid_request: 'desktop.chat.invalidMessage',
@@ -774,7 +787,7 @@ export function RunModal({
 const historyPage = 200;
 
 function chatApprovals(chat: ChatSnapshot | undefined) {
-  const pending = new Map<string, import('@hh/contracts').RuntimeApproval>();
+  const pending = new Map<string, import('@hi-harness/contracts').RuntimeApproval>();
   if (chat?.status === 'awaiting_approval') {
     for (const { runId, event } of chat.events) {
       if (runId !== chat.runId) continue;
@@ -961,14 +974,21 @@ export function ChatView({
     setVisibleRunCount(30);
     if (runHistoryList.current) runHistoryList.current.scrollTop = 0;
   }, [chat?.conversationId, allRuns]);
+  const [speechActive, setSpeechActive] = useState(false);
   const sending = useRef(false);
   const [submittedMessages, setSubmittedMessages] = useState<SubmittedMessage[]>([]);
   const [sendPending, setSendPending] = useState(false);
   const selectedProfile = profiles.find((profile) => profile.profileId === profileId);
   const activeCatalog = catalog?.profileId === profileId ? catalog : undefined;
-  const models = chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
-  const selectedModelKey = chat?.model ? modelKey(chat.model) : '';
-  const listedModel = models.find((model) => modelKey(model) === selectedModelKey);
+  const rawModels =
+    chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
+  const models = runtimeModelChoices(rawModels, historyKind ?? selectedProfile?.kind ?? chat?.kind);
+  const listedModel = currentModelChoice(models, chat?.model);
+  const selectedModelKey = listedModel
+    ? modelKey(listedModel)
+    : chat?.model
+      ? modelKey(chat.model)
+      : '';
   const listedSelection = Boolean(listedModel);
   const canUseModel = Boolean(
     active(chat) ||
@@ -978,6 +998,11 @@ export function ChatView({
   );
   const chatRef = useRef<ChatSnapshot | undefined>(initialChat);
   const selectionPending = useRef(false);
+  const [optimisticModel, setOptimisticModel] = useState<{
+    key: string;
+    conversationId: string;
+    profileId: string | undefined;
+  } | null>(null);
   const viewVersion = useRef(0);
   const refreshVersion = useRef(0);
   const previousHarnessRevision = useRef(harnessRevision);
@@ -1070,7 +1095,7 @@ export function ChatView({
         clientMessageId: string;
         quote?: MessageQuoteInput;
         displayText?: string;
-        references?: import('@hh/contracts').MessageReference[];
+        references?: import('@hi-harness/contracts').MessageReference[];
       }
     | undefined
   >(undefined);
@@ -1078,6 +1103,7 @@ export function ChatView({
   const composerInput = useRef<ReferenceComposerHandle>(null);
   const sessionRefs = useSessionReferences(
     draftKey,
+    chat?.profileId,
     draft,
     setDraft,
     references,
@@ -1453,6 +1479,8 @@ export function ChatView({
           : historyPage,
       onSnapshot(next) {
         if (current() && !selectionPending.current) {
+          if (next.purpose === 'history' && chatRef.current?.title !== next.title)
+            window.dispatchEvent(new Event('hh-sidechats-changed'));
           const profileChanged = chatRef.current?.profileId !== next.profileId;
           chatRef.current = next;
           setChat(next);
@@ -1652,7 +1680,7 @@ export function ChatView({
   const projections = useMemo(() => {
     const byRun = new Map<
       string,
-      { record: import('@hh/contracts').ChatRunAttachment; pluginId: string }[]
+      { record: import('@hi-harness/contracts').ChatRunAttachment; pluginId: string }[]
     >();
     const hints = new Map<
       string,
@@ -1925,6 +1953,17 @@ export function ChatView({
     !!quote ||
     sendPending ||
     cardInputLocked;
+  // Only a direct main composer submission can ask the Runtime to install code.
+  const updateDraft = pluginUpdateCommand(draft);
+  const uninstallDraft = pluginUninstallCommand(draft);
+  const packageDraft =
+    purpose === 'main' &&
+    !composer.contextText &&
+    composer.shortcut?.text !== draft &&
+    !attachments.length &&
+    !sessionRefs.references.length &&
+    !quote &&
+    Boolean(updateDraft || uninstallDraft || pluginInstallOptions(draft));
   function submitShortcut(text: string, guide: string) {
     if (actionDisabled) return;
     if (canUseModel) {
@@ -1942,6 +1981,7 @@ export function ChatView({
     contextText = text === composer.shortcut?.text ? composer.shortcut.guide : composer.contextText,
   ) {
     if (stopRequested.current) return;
+    const packageCommand = packageDraft && !clientMessageId && !contextText && text === draft;
     const visibleText = [text.trim(), ...attachments.map(attachmentMarkdown)]
       .filter(Boolean)
       .join('\n\n');
@@ -1970,7 +2010,7 @@ export function ChatView({
     }
     if (
       !chat ||
-      !canUseModel ||
+      (!canUseModel && !packageCommand) ||
       !visibleText ||
       attachmentBusy ||
       sending.current ||
@@ -2049,14 +2089,21 @@ export function ChatView({
       // Prefilled requests with a submit ID are sent by an effect, without a composer action.
       if (!clientMessageId)
         trackQuery({ page: chatPages[purpose], type: active(chat) ? 'follow_up' : 'message' });
-      const result = await client.send(
-        conversationId,
-        submission.text,
-        submittedId,
-        submission.displayText,
-        submission.references,
-        submission.quote,
-      );
+      const result = packageCommand
+        ? updateDraft
+          ? await client.updatePluginsFromChat(conversationId, submission.text, submittedId)
+          : uninstallDraft
+            ? await client.uninstallPluginFromChat(conversationId, submission.text, submittedId)
+            : await client.installPluginFromChat(conversationId, submission.text, submittedId)
+        : await client.send(
+            conversationId,
+            submission.text,
+            submittedId,
+            submission.displayText,
+            submission.references,
+            submission.quote,
+          );
+      if (mounted.current && packageCommand) window.dispatchEvent(new Event('hh-plugins-changed'));
       if (mounted.current && historyKind) window.dispatchEvent(new Event('hh-sidechats-changed'));
       if (!current()) return;
       const confirmed = result.messages.find((message) => message.clientMessageId === submittedId);
@@ -2251,15 +2298,28 @@ export function ChatView({
   ];
   const selectModel = async (key: string, reportError: (message: string) => void) => {
     const selected = models.find((model) => modelKey(model) === key);
-    if (!selected || selected.available === false) return false;
-    const updated = await open(profileId, reportError, {
-      id: selected.id,
-      ...(selected.provider ? { provider: selected.provider } : {}),
-      ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
-      ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
-    });
-    return Boolean(updated);
+    if (!selected || selected.available === false || selectionPending.current || !chat)
+      return false;
+    const currentChat = chatRef.current ?? chat;
+    const pending = { key, conversationId: currentChat.conversationId, profileId };
+    setOptimisticModel(pending);
+    try {
+      const updated = await open(profileId, reportError, {
+        id: selected.id,
+        ...(selected.provider ? { provider: selected.provider } : {}),
+        ...(selected.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
+        ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
+        ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
+      });
+      return Boolean(updated);
+    } finally {
+      setOptimisticModel((cur) => (cur === pending ? null : cur));
+    }
   };
+  const hasOptimistic =
+    optimisticModel &&
+    optimisticModel.conversationId === chat?.conversationId &&
+    optimisticModel.profileId === profileId;
   const selectionLocked = switching;
   const modelAccessibleLabel = goal
     ? t('desktop.chat.selectGoalModel', { title: goal.title })
@@ -2272,9 +2332,16 @@ export function ChatView({
         kind={historyKind ?? selectedProfile?.kind ?? chat?.kind}
         label={modelAccessibleLabel}
         placeholder={modelPlaceholder}
-        selected={selectedModelKey}
-        unlisted={selectedModelKey && !listedSelection ? chat?.model?.id : undefined}
-        disabled={!chat || selectionLocked || modelsLoading}
+        selected={hasOptimistic ? optimisticModel.key : selectedModelKey}
+        unlisted={
+          hasOptimistic
+            ? undefined
+            : selectedModelKey && !listedSelection
+              ? chat?.model?.id
+              : undefined
+        }
+        disabled={!chat || modelsLoading}
+        busy={selectionLocked}
         onSelect={(key) => selectModel(key, setError)}
         onSettings={() => onOpenSettings('models')}
       />
@@ -2993,7 +3060,9 @@ export function ChatView({
           <div className="sidechat-current-heading">
             <span>{sidechatDisplayTitle(chat?.title)}</span>
             <span className="sidechat-runtime-label" aria-label={t('desktop.sidechats.runtime')}>
-              {historyKind === 'codex' ? 'Codex' : historyKind === 'pi' ? 'Pi' : historyKind}
+              {Object.hasOwn(harnessLabels, historyKind)
+                ? harnessLabels[historyKind as keyof typeof harnessLabels]
+                : historyKind}
             </span>
           </div>
         )}
@@ -3130,7 +3199,19 @@ export function ChatView({
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
-                    footer={message.role === 'assistant' ? queryHints(message.id) : undefined}
+                    footer={
+                      message.role === 'assistant' ? (
+                        <>
+                          {purpose === 'main' && message.recalledMemories?.length ? (
+                            <RecalledMemories
+                              memories={message.recalledMemories}
+                              replyCreatedAt={message.createdAt}
+                            />
+                          ) : null}
+                          {queryHints(message.id)}
+                        </>
+                      ) : undefined
+                    }
                     onQuote={quoteMessage}
                     onAddFile={
                       chat?.canSend && !attachmentBusy
@@ -3245,6 +3326,11 @@ export function ChatView({
         {chat?.status === 'cancelled' && (
           <div className="execution-stopped" role="status">
             {t('desktop.chat.stopped')}
+          </div>
+        )}
+        {chat?.historySummaryOnly && (
+          <div className="runtime-progress" role="status">
+            <span>{t('desktop.chat.historySummaryOnlyNotice')}</span>
           </div>
         )}
         {backgroundPause && <BackgroundBudgetNotice pause={backgroundPause} />}
@@ -3482,7 +3568,7 @@ export function ChatView({
                   void pasteFiles(files, true);
                 }}
                 value={draft}
-                disabled={composerDisabled}
+                disabled={composerDisabled || speechActive}
                 isComposing={composingText}
                 onCompositionChange={(active) => {
                   setComposingText(active);
@@ -3521,7 +3607,7 @@ export function ChatView({
               >
                 <Icon name="plus" />
               </button>
-              {chat && (chat.kind === 'codex' || chat.kind === 'pi') && (
+              {chat && ['codex', 'pi', 'claude-code', 'antigravity'].includes(chat.kind) && (
                 <PermissionMenu
                   label={t('desktop.chat.permission', {
                     mode: String(
@@ -3539,7 +3625,7 @@ export function ChatView({
                   onOpen={() => setFullConfirm(false)}
                 >
                   {(close) =>
-                    (chat.kind === 'pi'
+                    (chat.kind === 'pi' || chat.kind === 'antigravity'
                       ? (['ask', 'full'] as const)
                       : (['ask', 'auto', 'full'] as const)
                     ).map((level) => (
@@ -3564,10 +3650,18 @@ export function ChatView({
                         </strong>
                         <span>
                           {level === 'full' && fullConfirm
-                            ? t('desktop.chat.fullAccessEnabledHint')
-                            : level === 'ask' && chat.kind === 'pi'
-                              ? t('desktop.chat.askForCommandsAndEdits')
-                              : t(permissionLabels[level].hint)}
+                            ? t(
+                                chat.kind === 'antigravity'
+                                  ? 'desktop.chat.antigravityFullConfirmHint'
+                                  : 'desktop.chat.fullAccessEnabledHint',
+                              )
+                            : level === 'full' && chat.kind === 'antigravity'
+                              ? t('desktop.chat.antigravityFullHint')
+                              : level === 'ask' && chat.kind === 'antigravity'
+                                ? t('desktop.chat.antigravityAskHint')
+                                : level === 'ask' && chat.kind === 'pi'
+                                  ? t('desktop.chat.askForCommandsAndEdits')
+                                  : t(permissionLabels[level].hint)}
                         </span>
                       </button>
                     ))
@@ -3585,6 +3679,15 @@ export function ChatView({
                   </div>
                 )}
                 {goal && composerModel}
+                <SpeechInput
+                  key={draftKey}
+                  disabled={composerDisabled || attachmentBusy || switching}
+                  hidden={Boolean(hidden)}
+                  getDraft={() => readDraft().text}
+                  onText={setDraft}
+                  onActive={setSpeechActive}
+                  onSend={(text) => void send(text)}
+                />
                 {!active(chat) ||
                 draft.trim() ||
                 attachments.length ||
@@ -3596,7 +3699,7 @@ export function ChatView({
                       active(chat) ? t('desktop.chat.addInstructions') : t('desktop.chat.send')
                     }
                     data-ui-tooltip={
-                      canUseModel
+                      canUseModel || packageDraft
                         ? active(chat)
                           ? t('desktop.chat.addInstructionsEnter')
                           : t('desktop.chat.sendEnter')
@@ -3605,7 +3708,7 @@ export function ChatView({
                     disabled={
                       !chat ||
                       stopping ||
-                      !canUseModel ||
+                      (!canUseModel && !packageDraft) ||
                       cardInputLocked ||
                       sendPending ||
                       switching ||

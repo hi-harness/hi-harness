@@ -13,6 +13,7 @@ import {
   watchSources,
 } from './watch.mjs';
 import { desktopConfigRoot, distribution, distributionFile } from './distribution.mjs';
+import { buildBundledChromeExtension } from '../build/browser-extension.mjs';
 import { root } from './workspaces.mjs';
 import { prepareLocalConfig } from './local-config.mjs';
 
@@ -21,6 +22,7 @@ await prepareLocalConfig();
 const log = (message) => console.info(`[runtime:dev] ${message}`);
 const tsc = join(root, 'node_modules/typescript/bin/tsc');
 let initialBuild = true;
+let energyPidFile;
 let closeConfigWatch = () => {};
 let closeSourceWatch = () => {};
 const selection = join(root, distribution.directory, 'harness.build.json');
@@ -41,7 +43,7 @@ async function watchedPackages() {
   const { drivers } = JSON.parse(await readFile(selection, 'utf8'));
   return dependencyDirectories(
     distribution.package,
-    ...drivers.map((kind) => '@hh/harness-driver-' + kind),
+    ...drivers.map((kind) => '@hi-harness/harness-driver-' + kind),
   );
 }
 const loop = createRestartLoop({
@@ -53,6 +55,7 @@ const loop = createRestartLoop({
     // Re-read .env/hh.json on every cycle, including changes to referenced paths.
     // Keep the previous watch set if the configuration is temporarily invalid.
     const settings = await devSettings();
+    energyPidFile = settings.runtimeStateFile + '.energy-pid';
     closeConfigWatch();
     closeConfigWatch = watchFiles([...fixedFiles, ...settings.files], () => loop.request());
     closeSourceWatch();
@@ -77,6 +80,16 @@ const loop = createRestartLoop({
       ]))
     )
       return false;
+    if (
+      !(await buildBundledChromeExtension({
+        root,
+        distributionRoot: join(root, distribution.directory),
+        outputDirectory: join(resources, 'browser-extension'),
+        runStep: runCommand,
+        skipIfPresent: !initialBuild,
+      }))
+    )
+      return false;
     initialBuild = false;
     return true;
   },
@@ -87,7 +100,11 @@ const loop = createRestartLoop({
       process.execPath,
       ['--enable-source-maps', join(distribution.directory, 'dist/runtime.js')],
       {
-        env: { ...process.env, HH_DEV_HARNESS_RESOURCES: resources },
+        env: {
+          ...process.env,
+          HH_DEV_HARNESS_RESOURCES: resources,
+          HH_ENERGY_DESKTOP_PID_FILE: energyPidFile,
+        },
         ...(process.platform === 'win32'
           ? { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] }
           : {}),

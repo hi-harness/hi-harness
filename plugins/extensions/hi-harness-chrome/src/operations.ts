@@ -1,7 +1,7 @@
 import { browserHistory, createBrowserHistoryPage, quoteCaption } from './history.js';
-import { browserRecapMinutes } from '@hh/contracts/browser-activity';
+import { browserRecapMinutes } from '@hi-harness/contracts/browser-activity';
 import { createHash } from 'node:crypto';
-import { selectRuntimeModel } from '@hh/contracts/model';
+import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import { isAbsolute } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveBrowserFile } from './files.js';
@@ -11,21 +11,21 @@ import { attachmentLines, authorizeImage, browserImage, readImage, uploadImage }
 import { pageSnapshotFile } from './snapshots.js';
 import { watchSelectionTurns, cancelSelectionTurn } from './selection-progress.js';
 import type { BrowserAction, createBrowserActions } from './actions.js';
-import { createChatClient, createGatewayClient } from '@hh/client-sdk';
-import { createPromptService } from '@hh/prompts';
-import { ApplicationError, type ChatSnapshot, type RequestContext } from '@hh/contracts';
-import { publishBrowserActivity, type BrowserActivityChannel } from './activity.js';
-import { WorkspaceReadError } from '@hh/fs';
+import { createChatClient, createGatewayClient } from '@hi-harness/client-sdk';
+import { createPromptService } from '@hi-harness/prompts';
+import { ApplicationError, type ChatSnapshot, type RequestContext } from '@hi-harness/contracts';
+import { type BrowserActivityChannel, publishBrowserActivity } from './activity.js';
+import { WorkspaceReadError } from '@hi-harness/fs';
 
 export interface BrowserOperations {
-  secrets: import('@hh/credentials').SecretStore;
+  secrets: import('@hi-harness/credentials').SecretStore;
   enableBrowserPlugin(ctx: RequestContext): Promise<void>;
   browserPluginEnabled(ctx: RequestContext): Promise<boolean>;
   humanInputsForRun(
     ctx: RequestContext,
     conversationId: string,
     runId: string,
-  ): Promise<readonly import('@hh/contracts').MessageView[]>;
+  ): Promise<readonly import('@hi-harness/contracts').MessageView[]>;
   appendToolMessage(
     ctx: RequestContext,
     message: { conversationId: string; clientMessageId: string; text: string; displayText: string },
@@ -35,7 +35,7 @@ export interface BrowserOperations {
   selectionTurns(
     ctx: RequestContext,
     conversationId: string,
-  ): Promise<{ cursor: string; turns: import('@hh/contracts').TurnView[] }>;
+  ): Promise<{ cursor: string; turns: import('@hi-harness/contracts').TurnView[] }>;
   url(): string;
   authenticate(bearer: string, agentId: string): Promise<RequestContext>;
   workspace(ctx: RequestContext): Promise<string>;
@@ -43,11 +43,14 @@ export interface BrowserOperations {
     root: string,
     filename: string,
     snapshot: ChatSnapshot,
-  ): Promise<import('@hh/contracts').ArtifactPreview> | undefined;
+  ): Promise<import('@hi-harness/contracts').ArtifactPreview> | undefined;
   channels(): BrowserActivityChannel | undefined;
   markViewed(ctx: RequestContext, conversationId: string, ids: string[]): Promise<void>;
   hasPendingWork(ctx: RequestContext): Promise<boolean>;
-  conversation(ctx: RequestContext, id: string): Promise<import('@hh/contracts').ConversationView>;
+  conversation(
+    ctx: RequestContext,
+    id: string,
+  ): Promise<import('@hi-harness/contracts').ConversationView>;
   maintenanceError?(error: unknown): void;
 }
 export interface Binding {

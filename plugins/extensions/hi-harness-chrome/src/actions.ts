@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
-import { ApplicationError } from '@hh/contracts';
+import { ApplicationError } from '@hi-harness/contracts';
 import { isDeepStrictEqual } from 'node:util';
-import type { MessageView, RequestContext, Task } from '@hh/contracts';
-import type { SqliteStorage, StorageTransaction, StoredRecord } from '@hh/storage';
+import type { MessageView, RequestContext, Task } from '@hi-harness/contracts';
+import type { SqliteStorage, StorageTransaction, StoredRecord } from '@hi-harness/storage';
 import { pageAddress } from './browser-state.js';
 
 export type BrowserCommand =
@@ -92,12 +92,8 @@ export function createBrowserActions(storage: Pick<SqliteStorage, 'tasks' | 'tra
     });
   }
   async function indexTask(tx: StorageTransaction, name: string, entry: BrowserAction) {
-    if (!entry.taskId) return;
-    const links = name + '-tasks',
-      taskKey = 'task:' + entry.taskId;
-    if (!(await tx.get(links, taskKey)))
-      await tx.put(links, { id: taskKey, expectedRevision: null, value: entry.id });
-    if (!entry.source) return;
+    if (!entry.taskId || !entry.source) return;
+    const links = name + '-tasks';
     const id = passageKey(entry.source),
       previous = await tx.get<string>(links, id);
     if (previous) {

@@ -32,6 +32,17 @@ export interface ChatExtensionProjection {
   hints: { messageId: string; runId: string }[];
   hideSourceRuns: string[];
 }
+/** Summary of a memory injected into a Run's prompt, shown below Main replies. */
+export interface RecalledMemorySummary {
+  source: string;
+  /** Inspectable local wiki memory ID (without storage projection prefix) when available. */
+  memoryId?: string;
+  path?: string;
+  title?: string;
+  /** Local date (YYYY-MM-DD) when the remembered matter happened or was mentioned. */
+  occurredAt?: string;
+  excerpt: string;
+}
 /** 聊天页可展示的消息；由 Run 记录按 trigger 与 origin 规则派生。 */
 export interface ChatMessage {
   extension?: { pluginId: string; data: import('./common.js').JsonValue };
@@ -43,6 +54,7 @@ export interface ChatMessage {
   references?: import('./session-reference.js').MessageReference[];
   quote?: import('./message-quote.js').MessageQuote;
   eventReference?: import('./event.js').MessageEventReference;
+  recalledMemories?: RecalledMemorySummary[];
   runId?: string;
   createdAt: string;
   steering?: SteeringDelivery;
@@ -71,10 +83,9 @@ export interface ChatHistoryWindow {
   /** Read one history source when the native and durable timelines cannot be aligned. */
   source?: 'conversation' | 'native';
 }
-/** The durable message accepted by chat, without reading a conversation snapshot. */
 export interface ChatSendReceipt {
   messageId: string;
-  steering?: SteeringDelivery;
+  steering?: import('./conversation.js').SteeringDelivery;
 }
 export interface ChatSnapshot {
   /** Data attached by installed conversation integrations, keyed by integration ID. */
@@ -91,6 +102,8 @@ export interface ChatSnapshot {
   profileId: string;
   kind: RuntimeKind;
   nativeSessionId: string;
+  /** True when the resumed native session only provides summaries and does not import earlier transcript messages. */
+  historySummaryOnly?: true;
   /** Server-authorized local roots for files referenced by this native history session. */
   fileRoots?: readonly string[];
   model?: import('./model.js').RuntimeModelSelection;
@@ -185,6 +198,8 @@ export interface ConversationRun {
   tokenUsage?: import('./runtime.js').RuntimeTokenUsage;
   startedAt: string;
   endedAt?: string;
+  /** Memories injected into this Run's prompt. */
+  recalledMemories?: RecalledMemorySummary[];
   messages: RecordedMessage[];
 }
 export interface ConversationRunSummary {
@@ -200,6 +215,8 @@ export interface ConversationRunSummary {
 }
 /** 一段 Runtime 上下文；切换 Runtime 时新建 Session，旧 Session 保留只读。 */
 export interface ConversationSession {
+  /** The host delivers the native final text for direct requests on sessions without request_output. */
+  nativeFinalReply?: true;
   model?: import('./model.js').RuntimeModelSelection;
   permission?: import('./model.js').RuntimePermission;
   sessionId: string;

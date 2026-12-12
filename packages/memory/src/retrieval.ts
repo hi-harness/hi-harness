@@ -8,12 +8,13 @@ import {
   type MemorySource,
   type RecallChannelStatus,
   type RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   MemorySearchFilter,
   MemoryStore,
   StoredMemoryFactHit,
   StoredMemoryHit,
+  StoredMemoryVectorHit,
 } from './memory-api.js';
 import type {
   EmbeddingProvider,
@@ -66,6 +67,7 @@ export interface RetrievalOptions {
  * Tuned on local recall evaluations (synthetic notes, real work queries, LoCoMo).
  */
 const RRF_K = 10;
+const VECTOR_SCAN_LIMIT = 30_000;
 const CHANNEL_WEIGHT: Record<Channel, number> = {
   keyword: 1,
   vector: 0.75,
@@ -79,6 +81,21 @@ const COVERAGE_LIFT = 0.3;
 const SHORT_QUERY_TERMS = 8;
 const GTE_HYBRID_VECTOR_FLOOR = 0.75;
 const GTE_HYBRID_KEYWORD_FLOOR = 0.03;
+
+/** Latin words and codes as written, so case still tells an acronym from an ordinary word. */
+const writtenWords =
+  /(?:(?!\p{Script=Han})[\p{L}\p{N}_])+(?:[.:/-](?:(?!\p{Script=Han})[\p{L}\p{N}_])+)*/gu;
+
+/** An acronym, code or identifier (two capitals, or letters joined with digits or _.:/-) the context never mentions. */
+function introducesIdentifier(query: string, context: string): boolean {
+  const known = new Set(tokenizeMemoryText(context));
+  return Array.from(query.normalize('NFKC').matchAll(writtenWords), ([word]) => word).some(
+    (word) =>
+      /\p{L}/u.test(word) &&
+      /\p{Lu}.*\p{Lu}|\d|[_.:/-]/u.test(word) &&
+      !known.has(word.toLowerCase()),
+  );
+}
 
 const hitKey = (hit: StoredMemoryHit) =>
   `${hit.memoryId}\u0000${hit.revision}\u0000${hit.chunk.chunkId}`;
@@ -151,11 +168,14 @@ export async function recallMemory(
     options.config.retrieval.maxCandidatesPerChannel,
   );
   // A short follow-up ("发布") names too little to search on, so it borrows the conversation
-  // context; a full question searches on its own words, where context only dilutes the ranking.
+  // context. A full question, or a short one that brings up a new acronym or code ("RSI 是什么口径"),
+  // searches on its own words, where unrelated context only dilutes the ranking.
   // The relevance selector sees the context either way; dates are read from the query alone.
   const ownTerms = tokenizeMemoryText(input.query);
   const searchText =
-    input.context && ownTerms.length < SHORT_QUERY_TERMS
+    input.context &&
+    ownTerms.length < SHORT_QUERY_TERMS &&
+    !introducesIdentifier(input.query, input.context)
       ? `${input.context}\n${input.query}`
       : input.query;
   const queryTerms = searchText === input.query ? ownTerms : tokenizeMemoryText(searchText);
@@ -250,6 +270,7 @@ export async function recallMemory(
     const key = hitKey(hit);
     if (!noise.has(key)) {
       const document = readStoredDocument(hit.document);
+      if (noise.size >= 2 * options.config.retrieval.maxCandidatesPerChannel) noise.clear();
       noise.set(
         key,
         classifyMemoryChunkNoise({
@@ -332,26 +353,37 @@ export async function recallMemory(
         } else if (channel === 'vector') {
           const provider = options.embedding!;
           const vectors = await embedQuery();
+          // Only fuse once the entire scan succeeds. Periodically discard the tail using the same ordering
+          // as the final ranking. A later, better segment can re-enter for its chunk.
+          const best = new Map<string, { hit: StoredMemoryHit; score: number }>();
+          const top = () =>
+            [...best.values()]
+              .sort((a, b) => b.score - a.score || hitKey(a.hit).localeCompare(hitKey(b.hit)))
+              .slice(0, readLimit);
+          const visit = (hit: StoredMemoryVectorHit) => {
+            const score = bestQuerySimilarity(vectors, hit.vector);
+            if (!(score > minVectorScore)) return;
+            const key = hitKey(hit);
+            if ((best.get(key)?.score ?? -Infinity) >= score || classify(hit) === 'empty') return;
+            best.set(key, { hit, score });
+            if (best.size >= 2 * readLimit) {
+              const keep = top();
+              best.clear();
+              for (const row of keep) best.set(hitKey(row.hit), row);
+            }
+          };
+          // Legacy providers still return a bounded array. SQLite streams and returns [].
           const hits = await options.storage.vectorCandidates(
             context.scope,
             provider.profile,
             filter,
-            20000,
+            VECTOR_SCAN_LIMIT,
+            visit,
           );
-          const best = new Map<string, { hit: StoredMemoryHit; score: number }>();
-          for (const hit of hits) {
-            if (classify(hit) === 'empty') continue;
-            const score = bestQuerySimilarity(vectors, hit.vector);
-            const previous = best.get(hitKey(hit));
-            if (score > minVectorScore && (!previous || previous.score < score))
-              best.set(hitKey(hit), { hit, score });
-          }
+          for (const hit of hits) visit(hit);
           fuse(
             channel,
-            [...best.values()]
-              .sort((a, b) => b.score - a.score || hitKey(a.hit).localeCompare(hitKey(b.hit)))
-              .map((entry) => entry.hit)
-              .slice(0, readLimit),
+            top().map((entry) => entry.hit),
           );
         } else if (channel === 'graph') {
           paths = (await rankGraph()).paths;

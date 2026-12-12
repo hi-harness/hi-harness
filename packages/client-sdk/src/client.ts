@@ -8,7 +8,7 @@ import type {
   MessageView,
   Page,
   TurnView,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 import {
   createSyncConnection,
@@ -45,7 +45,13 @@ export function createGatewayClient(configuration: GatewayClientOptions) {
     method: 'GET' | 'POST',
     path: string,
     body?: unknown,
-    signal = AbortSignal.timeout(15_000),
+    signal = AbortSignal.timeout(
+      path === '/v1/plugins/install' ||
+        path === '/v1/plugins/update' ||
+        path === '/v1/plugins/uninstall'
+        ? 1_900_000
+        : 15_000,
+    ),
   ): Promise<T> {
     if (!path.startsWith('/v1/') && path !== '/healthz')
       throw new Error('Only product API paths are supported');

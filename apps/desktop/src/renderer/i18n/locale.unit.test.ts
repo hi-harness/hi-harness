@@ -23,6 +23,13 @@ test('English messages preserve the named parameters of the Chinese messages', (
   }
 });
 
+test('the assistant assignee label interpolates the assistant name in both languages', () => {
+  assert.deepEqual(parameters(zhCN['desktop.task.assistant']), ['{name}']);
+  assert.deepEqual(parameters(en['desktop.task.assistant']), ['{name}']);
+  assert.deepEqual(parameters(zhCN['desktop.task.mine']), []);
+  assert.deepEqual(parameters(en['desktop.task.mine']), []);
+});
+
 test('system language supplies the default and saved changes apply immediately', async (context) => {
   const nativeWindow = {
     navigator: { language: 'zh-Hant-TW' },

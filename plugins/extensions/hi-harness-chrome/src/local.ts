@@ -1,12 +1,13 @@
-import type { RequestContext, ToolInvocation } from '@hh/contracts';
-import type { SqliteStorageHandle } from '@hh/storage';
-import { fileModifiedAt } from '@hh/fs';
+import type { RequestContext, ToolInvocation } from '@hi-harness/contracts';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
+import { fileModifiedAt } from '@hi-harness/fs';
 import {
   CorruptPairingFileError,
   readPairingFile,
   resetCorruptPairingFile,
 } from './pairing-file.js';
 import type { BrowserOperations } from './operations.js';
+import { disconnectBrowserActivity } from './activity.js';
 import type { createBrowserCompanion } from './companion.js';
 
 type Ports = Omit<BrowserOperations, 'actions'> & {
@@ -86,10 +87,17 @@ export const localChromeConnection = {
             await resetCorruptPairingFile(pairingFile);
             await restore(true);
           }
+          await disconnectBrowserActivity(ports.channels(), ctx).catch((error) =>
+            ports.maintenanceError?.(error),
+          );
           return;
         }
         await restore(true);
-        await companion?.revoke(ctx);
+        if (companion) await companion.revoke(ctx);
+        else
+          await disconnectBrowserActivity(ports.channels(), ctx).catch((error) =>
+            ports.maintenanceError?.(error),
+          );
       },
       async close() {
         closed = true;

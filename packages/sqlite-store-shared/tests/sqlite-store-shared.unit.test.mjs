@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
-import { ApplicationError } from '@hh/contracts';
+import { ApplicationError } from '@hi-harness/contracts';
 import {
   StorageManager,
   TopologyCoordinator,
@@ -9,7 +9,7 @@ import {
   parseStreamKey,
   sharedStreamKey,
   toPhysicalAgentDomain,
-} from '@hh/storage';
+} from '@hi-harness/storage';
 import {
   PA_EVENTS_INDEXES_SQL,
   PA_EVENTS_SCHEMA_SQL,
@@ -51,7 +51,7 @@ function paKey(scope) {
 }
 
 /**
- * Creates a real in-memory SQLite v2 (`1+3N`) `StorageBackend` using `@hh/sqlite-store-shared`:
+ * Creates a real in-memory SQLite v2 (`1+3N`) `StorageBackend` using `@hi-harness/sqlite-store-shared`:
  * - 1 `shared` DB (`SHARED_SCHEMA_SQL`)
  * - 3 DBs per PA (`pa-main`, `pa-events`, `pa-memory`) created lazily on first write
  */
@@ -203,7 +203,7 @@ function createSqliteV2MemoryBackend(id, options = {}) {
 
 /**
  * Creates a real in-memory SQLite v1 (single unified DB) `StorageBackend`
- * using the exact same `@hh/sqlite-store-shared` readers and writer!
+ * using the exact same `@hi-harness/sqlite-store-shared` readers and writer!
  */
 function createSqliteV1MemoryBackend(id, options = {}) {
   const db = new DatabaseSync(':memory:');
@@ -282,7 +282,7 @@ function createManagerWithBackends(primary, peers = [], extraOptions = {}) {
   return new StorageManager({ topology, ...extraOptions });
 }
 
-describe('@hh/sqlite-store-shared', () => {
+describe('@hi-harness/sqlite-store-shared', () => {
   it('configures PRAGMAs strictly and passes quick_check on all 1+3N and unified schemas', () => {
     for (const [label, ddl] of [
       ['shared', SHARED_SCHEMA_SQL],
@@ -776,6 +776,225 @@ describe('@hh/sqlite-store-shared', () => {
           )
         ).items.length,
         2,
+      );
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('only returns the closest original messages in the same account, agent and thread', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary, []);
+    const store = manager.memory.documents;
+    const put = (memoryId, minute, changes = {}, context = ctxA, goalId = undefined) =>
+      store.upsert(context, {
+        memoryId,
+        operationId: memoryId,
+        expectedRevision: null,
+        requestHash: memoryId,
+        contentHash: memoryId,
+        document: {
+          content: memoryId,
+          ...(goalId ? { goalId } : {}),
+          source: {
+            kind: 'original',
+            id: 'event:' + memoryId,
+            conversationId: 'thread',
+            occurredAt: new Date(Date.UTC(2026, 11, 1, 0, minute)).toISOString(),
+            ...changes,
+          },
+        },
+        chunks: [
+          {
+            chunkId: 'c',
+            content: memoryId,
+            headingPath: [],
+            sourceSpan: { start: 0, end: memoryId.length },
+            searchText: 'test',
+          },
+        ],
+        keywordVersion: 'kw',
+        vectorProfile: null,
+        graphProfile: null,
+        graphNotRequested: true,
+      });
+    try {
+      for (let i = 0; i < 7; i++) await put('m' + i, i * 2);
+      await put('other', 5, { conversationId: 'other' });
+      await put('session', 5, { id: 'session:1' });
+      await put('wrong-kind', 5, { kind: 'document' });
+      await put('same-source', 5, { id: 'event:m3' });
+      await put('goal', 7, {}, ctxA, 'other-goal');
+      await put('other-account', 5, {}, { ...ctxA, scope: { ...scopeA, accountId: 'account-b' } });
+      await put('other-agent', 5, {}, { ...ctxA, scope: { ...scopeA, agentId: 'agent-b' } });
+      const rows = await store.originalNeighbors(scopeA, 'm3', 1);
+      assert.deepEqual(
+        rows.map((r) => [r.side, r.content]),
+        [
+          ['before', 'm0'],
+          ['before', 'm1'],
+          ['before', 'm2'],
+          ['after', 'm4'],
+          ['after', 'm5'],
+          ['after', 'm6'],
+        ],
+      );
+      assert.deepEqual(await store.originalNeighbors(scopeA, 'm3', 2), []);
+      assert.deepEqual(await store.originalNeighbors(scopeA, 'goal', 1), []);
+      assert.deepEqual(await store.originalNeighbors(scopeA, 'wrong-kind', 1), []);
+      assert.deepEqual(await store.originalNeighbors(scopeA, 'absent', 1), []);
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('expires only event embeddings at seven days and prevents stale claims and reindexing', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const peer = createSqliteV1MemoryBackend('v1-peer');
+    const start = Date.parse('2026-12-01T08:00:00+08:00');
+    let now = start;
+    const manager = createManagerWithBackends(primary, [peer], {
+      now: () => new Date(now).toISOString(),
+    });
+    const store = manager.memory.documents;
+    const put = (memoryId, kind, id, occurredAt = new Date(start).toISOString()) =>
+      store.upsert(ctxA, {
+        memoryId,
+        operationId: memoryId,
+        expectedRevision: null,
+        requestHash: memoryId,
+        contentHash: memoryId,
+        document: {
+          content: 'agentloop',
+          source: { kind, id, ...(occurredAt ? { occurredAt } : {}) },
+        },
+        chunks: [
+          {
+            chunkId: 'c',
+            content: 'agentloop',
+            headingPath: [],
+            sourceSpan: { start: 0, end: 9 },
+            searchText: 'agentloop',
+          },
+        ],
+        keywordVersion: 'kw',
+        vectorProfile: 'v',
+        graphProfile: null,
+        graphNotRequested: true,
+      });
+    const embed = async () => {
+      const job = await store.claimJob('vector', 'v');
+      assert.ok(job);
+      assert.equal(
+        await store.completeJob(job, { vectors: [{ chunkId: 'c', vector: [1, 0] }] }),
+        true,
+      );
+    };
+    const ids = async () =>
+      (await store.vectorCandidates(scopeA, 'v', {}, 20)).map((h) => h.memoryId).sort();
+    try {
+      await put('event', 'original', 'event:e1');
+      await embed();
+      await put('chat', 'original', 'session:s1');
+      await embed();
+      await put('generated', 'generated', 'event:e1');
+      await embed();
+      await put('fallback', 'event', 'e2', null);
+      await embed();
+      await put('inflight', 'event', 'e3');
+      const late = await store.claimJob('vector', 'v');
+      await put('pending', 'event', 'e4');
+      now += 7 * 86400000 - 1;
+      assert.deepEqual(await ids(), ['chat', 'event', 'fallback', 'generated']);
+      assert.equal(await store.pruneEventVectors(10), 0);
+      now++;
+      assert.deepEqual(await ids(), ['chat', 'generated']);
+      assert.equal(
+        await store.completeJob(late, { vectors: [{ chunkId: 'c', vector: [1, 0] }] }),
+        false,
+      );
+      assert.equal(await store.claimJob('vector', 'v'), null);
+      assert.equal(await store.pruneEventVectors(1), 1);
+      assert.equal(await store.pruneEventVectors(10), 1);
+      assert.equal(await store.pruneEventVectors(10), 0);
+      assert.equal(
+        (await put('old', 'original', 'event:e5')).index.vector.reason,
+        'event_vector_expired',
+      );
+      now += 365 * 86400000;
+      assert.equal(await store.pruneEventVectors(10), 0);
+      assert.deepEqual(await ids(), ['chat', 'generated']);
+      assert.equal((await store.keywordSearch(scopeA, ['agentloop'], {}, 20)).length, 7);
+      assert.equal((await store.get(scopeA, 'event')).document.content, 'agentloop');
+      const db = primary.paDbs.get(paKey(scopeA)).memory;
+      assert.equal(db.prepare('SELECT count(*) n FROM memory_vectors').get().n, 2);
+      assert.equal((await manager.flushPeers({ timeoutMs: 5000 })).ok, true);
+      assert.equal(
+        (await peer.reader.memory.getDocument(scopeA, 'event')).index.vector.state,
+        'disabled',
+      );
+      await store.configureProfiles({ vector: 'v2', graph: null });
+      for (const id of ['event', 'pending', 'fallback', 'old', 'inflight']) {
+        assert.deepEqual((await store.get(scopeA, id)).index.vector, {
+          state: 'disabled',
+          reason: 'event_vector_expired',
+        });
+      }
+      assert.equal((await store.get(scopeA, 'generated')).index.vector.state, 'pending');
+      assert.equal((await store.get(scopeA, 'chat')).index.vector.state, 'pending');
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('accepts 30,000 eligible segments and rejects overflow in both read modes', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary);
+    const store = manager.memory.documents;
+    try {
+      await store.upsert(ctxA, {
+        memoryId: 'many',
+        operationId: 'many',
+        expectedRevision: null,
+        requestHash: 'r',
+        contentHash: 'c',
+        document: { content: 'x', source: { kind: 'manual', id: 'm' } },
+        chunks: [
+          {
+            chunkId: 'c',
+            content: 'x',
+            sourceSpan: { start: 0, end: 1 },
+            headingPath: [],
+            searchText: 'x',
+          },
+        ],
+        keywordVersion: 'k',
+        vectorProfile: 'v',
+        graphProfile: null,
+        graphNotRequested: true,
+      });
+      const job = await store.claimJob('vector', 'v');
+      await store.completeJob(job, { vectors: [{ chunkId: 'c', vector: [1, 0] }] });
+      const db = primary.paDbs.get(paKey(scopeA)).memory;
+      db.exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<29999)
+        INSERT INTO memory_vectors SELECT tenant,account,agent,memory_id,revision,profile,chunk_id,'extra-'||i,NULL,'[0,1]' FROM memory_vectors CROSS JOIN seq`);
+      let seen = 0;
+      assert.deepEqual(await store.vectorCandidates(scopeA, 'v', {}, 30_000, () => seen++), []);
+      assert.equal(seen, 30_000);
+      db.exec(
+        `INSERT INTO memory_vectors SELECT tenant,account,agent,memory_id,revision,profile,chunk_id,'overflow',NULL,'[1,0]' FROM memory_vectors LIMIT 1`,
+      );
+      await assert.rejects(
+        store.vectorCandidates(scopeA, 'v', {}, 30_000),
+        /vector_capacity_exceeded/,
+      );
+      await assert.rejects(
+        store.vectorCandidates(scopeA, 'v', {}, 30_000, () => {}),
+        /vector_capacity_exceeded/,
+      );
+      assert.deepEqual(
+        await store.vectorCandidates(scopeB, 'v', {}, 30_000, () => assert.fail()),
+        [],
       );
     } finally {
       await manager.close();

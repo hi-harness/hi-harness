@@ -3,10 +3,9 @@ import {
   ChannelError,
   type Event,
   type EventReceipt,
-  type JsonValue,
   type RequestContext,
-} from '@hh/contracts';
-import { singleApplication, type ChannelPluginFactory } from '@hh/plugin-sdk';
+} from '@hi-harness/contracts';
+import { singleApplication, type ChannelPluginFactory } from '@hi-harness/plugin-sdk';
 
 const connectionId = 'chrome-activity';
 export const browserActivityManifest = {
@@ -20,17 +19,19 @@ export const browserActivityManifest = {
 } as const;
 
 export interface BrowserActivityChannel {
-  connect(
+  publishFromSource(
+    context: RequestContext,
+    id: string,
+    event: Event,
+    options: { expectedPluginId: string; signal: AbortSignal },
+  ): Promise<EventReceipt>;
+  disconnect(
     context: RequestContext,
     id: string,
     options: { expectedPluginId: string },
-  ): Promise<unknown>;
-  receive(context: RequestContext, id: string, input: JsonValue): Promise<readonly EventReceipt[]>;
+  ): Promise<void>;
+  list?(context: RequestContext): Promise<readonly { connectionId: string; pluginId?: string }[]>;
 }
-
-// Only the native companion may submit a recap. Keep the admission in-process so
-// a request to the generic channel endpoint cannot impersonate a paired browser.
-const nativeRecaps = new WeakMap<object, { event: Event; signal: AbortSignal }>();
 
 export async function publishBrowserActivity(
   channel: BrowserActivityChannel | undefined,
@@ -39,16 +40,37 @@ export async function publishBrowserActivity(
   signal: AbortSignal,
 ) {
   if (!channel) throw new ApplicationError('unavailable', 'Browser activity channel unavailable');
-  const admission = {};
-  nativeRecaps.set(admission, { event, signal });
+  return channel.publishFromSource(context, connectionId, event, {
+    expectedPluginId: browserActivityManifest.id,
+    signal,
+  });
+}
+
+export async function disconnectBrowserActivity(
+  channel: BrowserActivityChannel | undefined,
+  context: RequestContext,
+) {
+  if (!channel) return;
+  if (channel.list) {
+    const connections = await channel.list(context);
+    const owned = connections.some(
+      (entry) =>
+        entry.connectionId === connectionId &&
+        (entry.pluginId === undefined || entry.pluginId === browserActivityManifest.id),
+    );
+    if (!owned) return;
+  }
   try {
-    signal.throwIfAborted();
-    await channel.connect(context, connectionId, { expectedPluginId: browserActivityManifest.id });
-    signal.throwIfAborted();
-    const [receipt] = await channel.receive(context, connectionId, admission);
-    return receipt!;
-  } finally {
-    nativeRecaps.delete(admission);
+    await channel.disconnect(context, connectionId, {
+      expectedPluginId: browserActivityManifest.id,
+    });
+  } catch (error) {
+    if (
+      error instanceof ChannelError &&
+      ['not_found', 'not_connected', 'invalid_input'].includes(error.code)
+    )
+      return;
+    throw error;
   }
 }
 
@@ -61,18 +83,11 @@ export const browserActivityChannel: ChannelPluginFactory = {
         connectionId,
         plugin: {
           manifest: browserActivityManifest,
-          async create(host) {
+          async create() {
             return {
               capabilities: () => ({ ingress: ['device'], outbound: false, resumable: true }),
               async start() {},
               async stop() {},
-              async receive(input) {
-                const recap =
-                  input && typeof input === 'object' ? nativeRecaps.get(input) : undefined;
-                if (!recap) throw new ChannelError('invalid_input');
-                recap.signal.throwIfAborted();
-                return [await host.publish(recap.event)];
-              },
               async deliver() {
                 throw new ChannelError('unsupported');
               },

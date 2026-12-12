@@ -1,4 +1,28 @@
 export const zhCN = {
+  'desktop.speech.inputMode': '语音输入模式',
+  'desktop.speech.realtimeShort': '实时',
+  'desktop.speech.realtimeHint': '实时转写：说话时同步显示文字',
+  'desktop.speech.dictationHint': '听写：结束录音后一次性转为文字',
+  'desktop.speech.startingHint': '正在连接语音服务并准备麦克风，可取消',
+  'desktop.speech.finishingHint': '正在处理最后一段语音，请稍候',
+  'desktop.speech.recordingHint': '麦克风正在录音；停止可保留文字，箭头可完成并发送',
+  'desktop.speech.dictation': '听写',
+  'desktop.speech.realtime': '实时转写',
+  'desktop.speech.start': '开始语音输入',
+  'desktop.speech.cancel': '取消录音',
+  'desktop.speech.recording': '正在录音',
+  'desktop.speech.starting': '正在准备录音…',
+  'desktop.speech.finishing': '正在完成转写…',
+  'desktop.speech.stop': '停止录音并保留文字',
+  'desktop.speech.send': '完成转写并发送',
+  'desktop.speech.failed': '语音转写失败，已有文字已保留，请重试。',
+  'desktop.speech.permissionFailed': '无法开始录音，请检查麦克风权限和语音模型配置。',
+  'desktop.speech.noSpeech': '没有识别到语音，请重新录音。',
+  'desktop.speech.read': '朗读回答',
+  'desktop.speech.stopReading': '停止朗读',
+  'desktop.speech.preparingAudio': '正在生成朗读音频，点击可停止',
+  'desktop.speech.readFailed': '朗读失败，请检查语音模型、音色及服务权限。',
+
   'agentStyle.entryHint': '选择基础语气，微调回复方式',
   'agentStyle.characteristics': '表达细节',
   'agentStyle.levelHint.default': '沿用所选基础风格的设置',
@@ -91,20 +115,30 @@ export const zhCN = {
   'browser.connectionIssue': '连接异常',
   'browser.restoreFailedLabel': '恢复失败',
   'browser.awaitingApproval': '待授权',
-  'browser.installDownload': '保存扩展 ZIP',
-  'browser.installDownloadFailed': '无法保存扩展 ZIP，请重试。',
-  'browser.extensionsAddressCopied': '地址已复制，请粘贴到 Chrome 或 Ego Lite 的地址栏。',
-  'browser.extensionsOpenFailed': '无法打开扩展管理页。请在浏览器地址栏输入 chrome://extensions。',
-  'browser.installUnzip': '解压扩展 ZIP，把文件夹放在固定位置并保留。',
-  'browser.installLoad':
-    '打开 {extensionsUrl}，开启「开发者模式」，点「加载已解压的扩展程序」，选择含 manifest.json 的文件夹。',
-  'browser.installPair':
-    '首次使用时，在这里点「连接」，再在两分钟内打开浏览器工具栏里的扩展，选择这台 Mac 并连接。',
-  'browser.installGetZip': '向安装包提供方获取扩展 ZIP。解压后保留该文件夹。',
-  'browser.waiting': 'Chrome 请求连接此 Agent。点「授权」继续。',
-  'browser.hint': '请在两分钟内打开 Chrome 扩展，选择此实例并连接。',
-  'browser.approve': '授权',
+  'browser.approve': '允许',
   'browser.unpaired': '未配对',
+  'browser.copyExtensionPath': '复制扩展路径',
+  'browser.extensionPathCopied': '扩展路径已复制',
+  'browser.extensionPathCopyFailed': '未能复制扩展路径，请手动选中上方路径复制。',
+  'browser.showInFinder': '在访达中显示',
+  'browser.openExtensionFolderFailed': '未能打开扩展文件夹，请直接复制路径。',
+  'browser.extensionsAddressCopied': '已复制 chrome://extensions，请粘贴到浏览器地址栏打开。',
+  'browser.extensionsAddressCopyFailed':
+    '未能复制地址，请直接在浏览器地址栏输入 chrome://extensions。',
+  'browser.installCopyStep': '复制下方内置扩展文件夹路径（升级应用时会自动同步更新）。',
+  'browser.installLoadingFolder': '正在准备内置扩展文件夹…',
+  'browser.installFolderUnavailable': '未能读取扩展文件夹路径，请确认桌面服务正在运行后重试。',
+  'browser.installMissingFolder': '当前安装未包含内置扩展文件夹，请更新或重新安装应用后重试。',
+  'browser.installLoadMac':
+    '打开 {extensionsUrl}，开启右上角「开发者模式」，点击「加载已解压的扩展程序」，在弹出的选择框中按 ⌘⇧G 粘贴路径并确认。',
+  'browser.installLoadOther':
+    '打开 {extensionsUrl}，开启右上角「开发者模式」，点击「加载已解压的扩展程序」，在弹出的选择框中粘贴路径并确认。',
+  'browser.installPairStep':
+    '首次使用请点击下方「连接」，两分钟内在浏览器工具栏打开扩展，选择此实例并点击连接。',
+  'browser.instructions':
+    '点击「连接」，再在两分钟内到 Chrome 扩展选择此实例。配对后可同步会话，按需读取网页或在原文旁预览文字。',
+  'browser.waiting': 'Chrome 请求连接此 Agent。点击「允许」以继续。',
+  'browser.hint': '请在两分钟内打开 Chrome 扩展，选择此实例并连接。',
   'browser.pending': '等待 Chrome',
   'browser.paired': '已配对',
   'browser.revoke': '撤销授权',
@@ -272,6 +306,7 @@ export const zhCN = {
   'desktop.sidechats.welcomeDescription': '把同一话题的对话放在一起，随时回来接着聊',
   'desktop.sidechats.emptyArchive': '暂无已归档的旁聊',
   'desktop.sidechats.noRuntime': '请先在设置中配置可用的 Runtime。',
+  'desktop.sidechats.configureRuntime': '配置',
   'desktop.sidechats.showActive': '返回会话',
   'desktop.sidechats.showArchived': '已归档会话',
   'desktop.sidechats.editFolder': '管理文件夹',
@@ -292,6 +327,7 @@ export const zhCN = {
   'desktop.sidechats.create': '创建',
   'desktop.sidechats.save': '保存',
   'desktop.sidechats.saving': '保存中…',
+  'desktop.sidechats.createUnconfirmed': '无法确认会话是否已创建。请重试以确认同一会话。',
   'desktop.sidechats.saveUnconfirmed': '操作结果未确认，请关闭后刷新列表核对，勿重复提交。',
 
   'settings.windowsNotifications.choose': '选择应用',
@@ -499,6 +535,11 @@ export const zhCN = {
   'settings.output.scheduleGroup': '发送时间',
   'settings.output.remindersGroup': '主动提醒',
   'settings.models.conversationGroup': '对话',
+  'settings.models.sidechatTitle': '旁聊标题模型',
+  'settings.models.sidechatTitleHint': '用于生成新旁聊的标题。可选用轻量模型。',
+  'settings.models.firstTurnModel': '使用首轮对话的模型',
+  'settings.models.sidechatTitleLoadFailed': '旁聊标题模型设置加载失败。',
+  'settings.models.sidechatTitleSaveFailed': '未能确认旁聊标题模型是否已保存。',
   'settings.models.conversationHelp': '用于日常对话与任务执行。',
   'settings.models.manage': '管理',
   'settings.models.eventGroup': '事件处理',
@@ -665,6 +706,28 @@ export const zhCN = {
   'plugins.configLabel': '插件配置',
   'plugins.credentialsHelp': '凭据请使用引用，不要在此保存原始密钥。',
   'plugins.saveConfig': '保存配置',
+  'plugins.uninstall': '卸载',
+  'plugins.uninstallName': '卸载 {name}',
+  'plugins.uninstallConfirm':
+    '卸载后将从当前助手移除该插件并停止其界面与后台任务，之后可通过 hh install 重新安装。',
+  'plugins.confirmUninstall': '确认卸载',
+  'plugins.update': '更新',
+  'plugins.upToDate': '{name} 已是最新版本（{version}）。',
+  'plugins.updatedTo': '已将 {name} 更新至 {version}。',
+  'plugins.updatePermissionsRequired':
+    '更新需要新权限，请在主聊执行：hh update {package} --allow={permissions}',
+  'plugins.updateFailed': '更新 {name} 失败，已保留当前版本。',
+  'plugins.install': '安装插件',
+  'plugins.installTitle': '安装 npm 插件',
+  'plugins.installPackageLabel': 'npm 包名（可选 @版本号）',
+  'plugins.installPlaceholder': '@scope/package 或 package@version',
+  'plugins.installSubmit': '安装',
+  'plugins.installGrantSubmit': '授权并安装',
+  'plugins.installPermissionsPrompt': '该插件申请以下权限，请核对后授权安装：',
+  'plugins.installInvalidSpec': '请输入有效的 npm 包名（可带 @版本号）。',
+  'plugins.installSuccess': '已安装并启用 {name}（{version}）。',
+  'plugins.installFailed': '安装插件失败，请检查包名或网络后重试。',
+  'plugins.uninstallSuccess': '已卸载 {name}。',
   'settings.pets.couldNotLoadThePet': '暂时无法读取宠物目录，请重试。',
   'settings.pets.theSelectedPetChangedCheck': '当前选择已变化，请核对后重试。',
   'settings.pets.yourCurrentPetIsStill': '切换未完成，已保留当前宠物。请核对后重试。',
@@ -800,6 +863,7 @@ export const zhCN = {
   'settings.connections.informationReceived': '接收的信息',
   'settings.connections.sourceMac': '来源 Mac',
   'connection.authorizationRejected': '无法完成此连接的授权。请检查账号或重新连接。',
+  'connection.managedAuthorizationRejected': '此连接需要重新授权。账号有效期来自本地记录。',
   'desktop.goal.deliveryConversation': '目标会话',
   'desktop.goal.updateDeliveryDestinations':
     '变更已保存。请到{destinations}核对送达状态，勿重复提交。',
@@ -864,11 +928,50 @@ export const zhCN = {
   'settings.codex.devRestartPending':
     'Codex 已安装，等待开发 Runtime 加载新版。如果没有自动切换，请重启开发 Runtime。',
   'settings.codex.lastKnownVersion': '上次检测到的版本：',
-  'settings.harnessSettings.usesYourConfiguredClaudeCode': '使用已配置的 Claude Code。',
+  'settings.harnessSettings.usesYourConfiguredClaudeCode':
+    '使用本机已安装的 Claude Code CLI（claude）及其账号模型与权限配置。',
+  'settings.harnessSettings.claudeCodeSignIn':
+    '首次对话前，请在服务主机终端运行 claude auth login 登录账号（或配置 ANTHROPIC_API_KEY），再点击「重新检查」。',
+  'settings.harnessSettings.claudeCodeInstallHint':
+    '服务主机上未检测到可用的 Claude Code CLI（claude）。请先在本机安装并完成登录，再点击「重新检查」。',
+  'settings.harnessSettings.usesYourConfiguredAntigravity':
+    '使用本机已安装的 Antigravity CLI（agy）及其账号模型。',
+  'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
+  'settings.harnessSettings.antigravitySignIn':
+    '首次对话前，请在服务主机终端运行 agy acp --login 登录 Antigravity 账号，再点击「重新检查」。',
   'settings.harnessSettings.startsADedicatedGatewayWith':
     '使用已安装的 OpenClaw CLI 启动独立的 Gateway。',
   'settings.harnessSettings.startsADedicatedServiceWith':
     '使用已安装的 OpenCode CLI 启动独立的服务。',
+  'settings.harnessSettings.cliInstalling':
+    '正在服务主机上下载并安装 {runtime}，安装后会自动检测。',
+  'settings.harnessSettings.cliSwitching': '正在检查 {runtime} 并切换当前会话。',
+  'settings.harnessSettings.cliCurrent': '当前会话的后续消息将由 {runtime} 处理。',
+  'settings.harnessSettings.cliReady': '已检测到 {runtime}，可将其设为当前会话的 Runtime。',
+  'settings.harnessSettings.cliMissing': '服务主机上未检测到可用的 {runtime}，可在这里安装。',
+  'settings.harnessSettings.cliNeedsAdmin':
+    '服务主机上未检测到可用的 {runtime}。请联系该主机的管理员安装。',
+  'settings.harnessSettings.cliProfileUnavailable':
+    '已检测到 {runtime}，但当前配置无法连接。请检查服务主机上的启动命令后重新检测。',
+  'settings.harnessSettings.cliNeedsProfile':
+    '已检测到 {runtime}。请在 Runtime 服务中为当前账号配置此执行器。',
+  'settings.harnessSettings.deepseekCredentials':
+    '模型访问凭据由服务主机上的 DeepSeek Harness 管理。',
+  'settings.harnessSettings.dshSetupHeading': 'DeepSeek 配置',
+  'settings.harnessSettings.dshCliInstalled': 'CLI 已安装',
+  'settings.harnessSettings.dshCliMissing': 'CLI 未安装',
+  'settings.harnessSettings.dshProviderConfigured': '模型提供方已配置',
+  'settings.harnessSettings.dshProviderUnconfigured': '尚未配置模型提供方',
+  'settings.harnessSettings.dshModelReady': '模型已就绪',
+  'settings.harnessSettings.dshModelUnavailable': '暂无可用模型',
+  'settings.harnessSettings.dshConfigureButton': '配置 DeepSeek',
+  'settings.harnessSettings.dshConfigureStop': '停止配置服务',
+  'settings.harnessSettings.dshConfigureStarted':
+    '已针对 {home} 启动 DeepSeek 配置界面。完成后返回此处会自动刷新状态与模型。',
+  'settings.harnessSettings.dshConfigureFailed': '无法在服务主机上启动 DeepSeek 配置，请稍后重试。',
+  'settings.harnessSettings.dshRemoteGuidance':
+    '请在主机 {host} 上以用户 {user} 运行 {command} 配置模型提供方与凭据，然后点击“重新检测”。',
+  'settings.harnessSettings.dshConfigHome': '配置目录：{home}',
   'settings.harnessSettings.checkingForCodexUpdates': '正在检查 Codex 更新…',
   'settings.harnessSettings.downloadingCodexCli': '正在下载 Codex CLI',
   'settings.harnessSettings.verifyingDownload': '正在校验下载文件…',
@@ -944,9 +1047,6 @@ export const zhCN = {
   'settings.harnessSettings.connect': '连接',
   'settings.harnessSettings.connecting2': '连接中…',
   'settings.harnessSettings.couldNotOpenLocalConfiguration': '暂时无法打开本机配置，请重试。',
-  'settings.harnessSettings.configureLocalRuntime': '配置本机执行器',
-  'settings.harnessSettings.localSettings': '本机执行器',
-  'settings.harnessSettings.configure': '配置',
   'settings.modelSettings.theConfigurationChangedOrThe':
     '配置已变化，或当前个人助理仍在使用。请重新打开模型设置核对；删除前先切换模型并等待相关任务结束。',
   'settings.modelSettings.signInAgainToConfigure': '请重新登录后再配置模型。',
@@ -1162,7 +1262,7 @@ export const zhCN = {
   'settings.memorySettings.extractionModel': '抽取模型',
   'settings.memorySettings.currentModel': '当前使用 {model}。',
   'settings.memorySettings.recallModel': '召回评分模型',
-  'settings.memorySettings.recallModelHint': '判断检索到的记忆是否有助于回答主聊问题。',
+  'settings.memorySettings.recallModelHint': '判断检索到的记忆是否有助于当前对话。',
   'settings.memorySettings.recallFollow': '跟随事件判断',
   'settings.memorySettings.recallFollowModel': '跟随事件判断（{model}）',
   'settings.memorySettings.recallModelSaveFailed': '未能保存召回评分模型，请重试。',
@@ -1295,6 +1395,11 @@ export const zhCN = {
   'budget.pauseDetails':
     '暂停时，本周期已用 {used} / {limit} Token。下次重置为 {reset}（{timezone}）。',
   'budget.unavailable': '暂时无法读取后台预算，自动任务稍后重试。',
+  'budget.userPaused': '自动工作已暂停，恢复后继续；你仍可发送消息。',
+  'budget.resume': '前往恢复',
+  'budget.pauseAll': '暂停自动工作',
+  'budget.pauseAllHelp':
+    '定时任务、事件处理和后台记忆整理会等到恢复后再继续；新消息照常接收，你发的消息不受影响。正在运行的任务不会被中断。',
   'budget.scope': '仅限制后台任务，本机同账号的助理共享。',
   'budget.tokenAmount': '{amount} Token',
   'budget.unlimitedUnit': 'Token · 不限量',
@@ -1346,6 +1451,7 @@ export const zhCN = {
   'budget.level.restrained': '节制',
   'budget.level.conservative': '保守',
   'budget.level.exhausted': '后台任务已暂停',
+  'budget.level.userPaused': '自动工作已暂停',
   'budget.reason.unlimited': '不限量，不按预算降频',
   'budget.reason.within_budget': '消耗进度正常',
   'budget.reason.ahead_of_time': '消耗领先时间进度',
@@ -1381,6 +1487,8 @@ export const zhCN = {
   'settings.skills.builtIn': '内置',
   'settings.skills.goalSkillDescription':
     '创建、推进、调整和汇报目标。处理持续托付、工作事件、协作请求及本人待办时，按当前场景加载相关指南。查询和临时协作不要求创建目标。',
+  'settings.skills.troubleshootSkillDescription':
+    '排查 hi harness 使用、配置与运行问题，对照官方仓库源码与文档答疑，并在完成隐私审计与人工确认后整理 GitHub Issue 或邮件反馈。',
   'settings.skills.mine': '我的',
   'settings.skills.delete': '删除',
   'settings.skills.close': '关闭',
@@ -1479,6 +1587,9 @@ export const zhCN = {
   'settings.storageInstances.switchingPrimary': '切换中…',
   'settings.storageInstances.switchedPrimary': '已切换为主存储。',
   'settings.storageInstances.restartingForPrimary': '已发起切换，本地服务正在重启…',
+  'settings.storageInstances.restartCompleted': '本地服务已重启，存储实例状态已更新。',
+  'settings.storageInstances.restartRecoveredError':
+    '存储切换超时，本地服务已恢复到之前的存储配置。',
   'settings.storageInstances.adjustSchedule': '调整双写与清理时间',
   'settings.storageInstances.adjustCleanupSchedule': '调整清理时间',
   'settings.storageInstances.scheduleDialogTitle': '调整双写与清理时间',
@@ -2052,6 +2163,18 @@ export const zhCN = {
   'desktop.goal.dependencyCompleted': ' · 已完成',
   'desktop.goal.noDependencies': '无前置任务',
   'desktop.task.edit': '编辑任务',
+  'desktop.task.relatedUpdates': '进展历史',
+  'desktop.task.backToGoal': '返回目标',
+  'desktop.task.timelineEmpty': '该任务暂无已发布进展',
+  'desktop.task.timelineEmptyDesc':
+    '当助手为此任务发布阶段结论、风险或发现时，会按时间顺序出现在这里',
+  'desktop.task.timelineLoadFailed': '进展历史加载失败，请重试',
+  'desktop.task.timelineUnsupported': '当前服务端版本暂不支持按任务查看进展时间线。',
+  'desktop.task.timelineForbidden': '当前代理或账号无权读取该任务的进展时间线。',
+  'desktop.task.timelineRetry': '重试',
+  'desktop.task.loadingDetail': '正在读取任务详情…',
+  'desktop.task.loadDetailFailed': '暂时无法读取任务详情，请重试。',
+  'desktop.task.deletedNotice': '该任务已被删除，已返回目标概览。',
   'desktop.task.changed': '任务已发生变化。请保留草稿，取消后核对最新内容再编辑。',
   'desktop.task.dependencyCycle': '前置任务不可形成循环，请取消后重新选择。',
   'desktop.task.updateUnconfirmed': '未能确认结果。请保留草稿，取消后核对最新任务，勿重复提交。',
@@ -2087,13 +2210,40 @@ export const zhCN = {
   'desktop.action.loading': '正在读取…',
   'desktop.goal.olderUpdates': '查看较早进展',
   'desktop.goal.today': '今天',
+  'desktop.goal.yesterday': '昨天',
+  'desktop.goal.kindUpdate': '进展',
+  'desktop.goal.kindRisk': '风险',
+  'desktop.goal.kindInsight': '发现',
+  'desktop.goal.loadOlder': '加载更早进展',
+  'desktop.goal.retryOlder': '重试加载更早进展',
+  'desktop.goal.allUpdatesShown': '已显示全部进展',
+  'desktop.goal.detailLoading': '正在读取详情…',
+  'desktop.goal.detailFailed': '详情暂时无法读取，请重试。',
+  'desktop.goal.attachmentsHeading': '引用附件（{count}）',
+  'desktop.goal.attachmentsHeadingOne': '引用附件（1）',
+  'desktop.goal.attachmentsLabel': '引用附件',
+  'desktop.goal.allAttachments': '全部引用附件',
+  'desktop.goal.previewAttachment': '预览附件：{name}',
+  'desktop.goal.viewAllAttachments': '查看全部 {count} 个附件',
+  'desktop.goal.inlineImageLabel': '图片',
+  'desktop.goal.inlineImageFallback': '图片暂不可用：{alt}',
+  'desktop.goal.coverImageUnavailable': '封面图暂不可用：{alt}',
+  'desktop.goal.relatedTask': '关联任务：{title}',
+  'desktop.goal.legacyHistoryTitle': '早期历史记录',
+  'desktop.goal.legacyHistoryShow': '查看早期历史记录',
+  'desktop.goal.legacyHistoryHide': '收起早期历史记录',
+  'desktop.goal.legacyHistoryBadge': '历史归档',
+  'desktop.goal.legacyHistoryNote':
+    '以下为迁移前留存的旧进展记录，仅保留只读查阅，不计入正式发布或全局进展流。',
+  'desktop.goal.legacyHistoryLoadFailed': '早期历史记录读取失败，请重试。',
+  'desktop.goal.scopeUnsupportedNotice': '请升级服务端以单独查看目标整体进展。',
   'desktop.items.group': '{action}任务分组：{group}',
   'desktop.items.notifyFailed': '状态已保存，但送达尚未确认。请到目标会话核对。',
   'desktop.items.statusUnconfirmed': '有 {count} 项任务未确认更新结果，请核对最新状态后处理。',
   'desktop.items.standalone': '独立任务',
   'desktop.task.linkedGoal': '关联目标',
   'desktop.items.select': '选择任务：',
-  'desktop.task.assistant': '小嗨负责',
+  'desktop.task.assistant': '{name}负责',
   'desktop.task.mine': '我负责',
   'desktop.items.askForHelp': '请{name}协助',
   'desktop.items.quickFilters': '快速筛选任务',
@@ -2352,6 +2502,9 @@ export const zhCN = {
   'desktop.chat.accessScope': '授权范围',
   'desktop.chat.requestApproval': '请求批准',
   'desktop.chat.requestApprovalHint': '编辑外部文件和使用互联网时始终询问',
+  'desktop.chat.antigravityAskHint': '对运行时提交审批的操作由你决定是否批准',
+  'desktop.chat.antigravityFullHint': '自动允许运行时请求的操作，实际访问范围由运行环境决定',
+  'desktop.chat.antigravityFullConfirmHint': '确认自动允许运行时请求的操作？',
   'desktop.chat.approveForMe': '替我审批',
   'desktop.chat.approveForMeHint': '由运行时自动审核审批请求',
   'desktop.chat.fullAccess': '完全访问权限',
@@ -2364,6 +2517,8 @@ export const zhCN = {
   'desktop.chat.runFailed': '执行失败',
   'desktop.chat.stopped': '已停止',
   'desktop.chat.incompleteOutcome': '未收到执行器的完整结果',
+  'desktop.chat.imageInputUnsupported': '当前执行器或附件存储暂不支持图片输入',
+  'desktop.chat.historySummaryOnlyNotice': '正在续接原生会话；此前的历史聊天原文未导入。',
   'desktop.chat.quota': '模型额度已用完，请换一个可用模型',
   'desktop.chat.authorization': '模型授权失败，请检查模型凭据或访问权限',
   'desktop.chat.rateLimit': '模型请求受到限流，请稍后重试或换一个模型',
@@ -2513,6 +2668,16 @@ export const zhCN = {
   'desktop.modelPicker.more': '更多模型',
   'desktop.modelPicker.levels': '推理强度',
   'desktop.modelPicker.adjust': '选择 {name} 的推理强度',
+  'desktop.modelPicker.effort.default': '默认',
+  'desktop.modelPicker.effort.off': '关闭',
+  'desktop.modelPicker.effort.none': '关闭',
+  'desktop.modelPicker.effort.minimal': '极低',
+  'desktop.modelPicker.effort.low': '低',
+  'desktop.modelPicker.effort.medium': '中',
+  'desktop.modelPicker.effort.high': '高',
+  'desktop.modelPicker.effort.xhigh': '特高',
+  'desktop.modelPicker.effort.max': '最高',
+  'desktop.modelPicker.effort.ultra': '超高',
   'desktop.chat.modelSettingsMenu': '模型设置…',
   'desktop.chat.online': '在线',
   'desktop.chat.connecting': '连接中',
@@ -2595,6 +2760,22 @@ export const zhCN = {
   'desktop.chat.goalComposePlaceholder': '聊聊这个目标，或告诉我需要调整什么。',
   'desktop.chat.loadingCard': '正在加载卡片…',
   'desktop.chat.viewTrace': '查看过程',
+  'desktop.chat.recalledMemories.one': '本轮记忆 · 1 条',
+  'desktop.chat.recalledMemories.many': '本轮记忆 · {count} 条',
+  'desktop.chat.recalledMemories.listLabel': '本轮对话的记忆',
+  'desktop.chat.recalledMemories.sourceLocal': '本地记忆',
+  'desktop.chat.recalledMemories.sourceRemote': '远端记忆',
+  'desktop.chat.recalledMemories.open': '查看记忆：{title}',
+  'desktop.chat.recalledMemories.retry': '重试',
+  'desktop.chat.recalledMemories.today': '今天',
+  'desktop.chat.recalledMemories.yesterday': '昨天',
+  'desktop.chat.recalledMemories.daysAgo': '{count} 天前',
+  'desktop.chat.recalledMemories.weekAgo': '约 1 周前',
+  'desktop.chat.recalledMemories.weeksAgo': '约 {count} 周前',
+  'desktop.chat.recalledMemories.monthAgo': '约 1 个月前',
+  'desktop.chat.recalledMemories.monthsAgo': '约 {count} 个月前',
+  'desktop.chat.recalledMemories.yearAgo': '1 年多前',
+  'desktop.chat.recalledMemories.yearsAgo': '{count} 年多前',
   'desktop.chat.cardSkipped': '已跳过卡片',
   'desktop.chat.cardSubmitted': '已提交卡片',
   'desktop.chat.answered': '已回答',
@@ -2667,6 +2848,17 @@ export const zhCN = {
   'desktop.artifacts.external': '此产物位于外部网站。',
   'desktop.artifacts.openOriginalLink': '打开原链接',
   'desktop.artifacts.readFailed': '产物暂时无法读取，请重试。',
+  'desktop.artifacts.timeout': '预览加载超时，请重试。',
+  'desktop.artifacts.unavailableUnsupportedType': '此格式暂不支持内嵌预览，可从原文件打开。',
+  'desktop.artifacts.unavailableNotFound': '原文件已不存在。',
+  'desktop.artifacts.unavailableTooLarge': '文件超过内嵌预览大小限制。',
+  'desktop.artifacts.unavailableInvalidPath': '文件不在已授权工作目录内，或不是普通文件。',
+  'desktop.artifacts.unavailableInvalidUtf8': '此文件不是 UTF-8 文本。',
+  'desktop.artifacts.unavailableMissingOrUnauthorized': '原附件已不可访问或无权读取。',
+  'desktop.artifacts.unavailableServiceUnavailable': '预览服务暂不可用。',
+  'desktop.artifacts.unavailableInvalidUrl': '产物链接无效。',
+  'desktop.artifacts.unavailableUnsupportedProtocol': '不支持此链接协议。',
+  'desktop.artifacts.unavailableNoLocalPreview': '暂无可预览的本地文件入口。',
   'desktop.artifacts.image': '图片',
   'desktop.artifacts.imagePreviewFailed': '暂时无法打开图片预览。',
   'desktop.artifacts.preview': '产物预览',
@@ -2674,6 +2866,8 @@ export const zhCN = {
   'desktop.artifacts.originalFileMarkdown': '[原文件](<{url}>)',
   'desktop.artifacts.appId': '应用标识：{code}',
   'desktop.artifacts.loading': '正在读取产物…',
+  'desktop.artifacts.maximize': '放大预览',
+  'desktop.artifacts.restore': '还原大小',
   'desktop.artifacts.copyFailed': '复制失败，请重试。',
   'desktop.artifacts.menu': '产物菜单：{name}',
   'desktop.artifacts.actions': '{name}操作',
@@ -2949,6 +3143,34 @@ export function isMessageKey(key: string): key is MessageKey {
 }
 
 export const en = {
+  'desktop.speech.inputMode': 'Voice input mode',
+  'desktop.speech.realtimeShort': 'Live',
+  'desktop.speech.realtimeHint': 'Live transcription: text appears as you speak',
+  'desktop.speech.dictationHint': 'Dictation: transcribe after you stop recording',
+  'desktop.speech.startingHint':
+    'Connecting to speech service and preparing microphone. You can cancel.',
+  'desktop.speech.finishingHint': 'Processing the last part of your recording. Please wait.',
+  'desktop.speech.recordingHint':
+    'Microphone is recording. Stop to keep text, or use the arrow to finish and send.',
+  'desktop.speech.dictation': 'Dictation',
+  'desktop.speech.realtime': 'Live transcription',
+  'desktop.speech.start': 'Start voice input',
+  'desktop.speech.cancel': 'Cancel recording',
+  'desktop.speech.recording': 'Recording',
+  'desktop.speech.starting': 'Preparing microphone…',
+  'desktop.speech.finishing': 'Finishing transcription…',
+  'desktop.speech.stop': 'Stop and keep text',
+  'desktop.speech.send': 'Finish transcription and send',
+  'desktop.speech.failed': 'Transcription failed. Existing text was kept. Try again.',
+  'desktop.speech.permissionFailed':
+    'Could not start recording. Check microphone permission and the speech configuration.',
+  'desktop.speech.noSpeech': 'No speech was recognized. Try recording again.',
+  'desktop.speech.read': 'Read answer aloud',
+  'desktop.speech.stopReading': 'Stop reading',
+  'desktop.speech.preparingAudio': 'Preparing speech. Click to stop.',
+  'desktop.speech.readFailed':
+    'Could not read aloud. Check the speech model, voice and service access.',
+
   'agentStyle.entryHint': 'Choose a voice and fine-tune replies',
   'agentStyle.characteristics': 'Characteristics',
   'agentStyle.levelHint.default': 'Use the selected base style’s setting',
@@ -3046,23 +3268,35 @@ export const en = {
   'browser.connectionIssue': 'Connection issue',
   'browser.restoreFailedLabel': 'Restore failed',
   'browser.awaitingApproval': 'Awaiting approval',
-  'browser.installDownload': 'Save extension ZIP',
-  'browser.installDownloadFailed': 'Could not save the extension ZIP. Try again.',
-  'browser.extensionsAddressCopied':
-    'Address copied. Paste it into the Chrome or Ego Lite address bar.',
-  'browser.extensionsOpenFailed':
-    'Could not open the extensions page. Enter chrome://extensions in your browser’s address bar.',
-  'browser.installUnzip': 'Unzip the extension and keep the extracted folder in a fixed location.',
-  'browser.installLoad':
-    'Open {extensionsUrl}, turn on Developer mode, click Load unpacked, and select the folder containing manifest.json.',
-  'browser.installPair':
-    'To pair for the first time, click Connect here. Within two minutes, open the extension from the browser toolbar, select this Mac, and click Connect.',
-  'browser.installGetZip':
-    'Get the extension ZIP from your installer provider and keep the extracted folder.',
-  'browser.waiting': 'Chrome wants to use this agent. Choose Allow to continue.',
-  'browser.hint': 'Open the Chrome extension and connect to this instance within two minutes.',
   'browser.approve': 'Allow',
   'browser.unpaired': 'Not paired',
+  'browser.copyExtensionPath': 'Copy extension path',
+  'browser.extensionPathCopied': 'Extension path copied',
+  'browser.extensionPathCopyFailed': 'Could not copy the extension path. Select and copy it above.',
+  'browser.showInFinder': 'Show in Finder',
+  'browser.openExtensionFolderFailed':
+    'Could not open the extension folder. Copy the path instead.',
+  'browser.extensionsAddressCopied':
+    'Copied chrome://extensions. Paste it into your browser address bar.',
+  'browser.extensionsAddressCopyFailed':
+    'Could not copy the address. Enter chrome://extensions in your browser address bar.',
+  'browser.installCopyStep':
+    'Copy the bundled extension folder path below (it updates automatically with the app).',
+  'browser.installLoadingFolder': 'Preparing the bundled extension folder…',
+  'browser.installFolderUnavailable':
+    'Could not read the extension folder path. Check that the desktop service is running and try again.',
+  'browser.installMissingFolder':
+    'This installation does not include the bundled extension folder. Update or reinstall the app and try again.',
+  'browser.installLoadMac':
+    'Open {extensionsUrl}, turn on Developer mode, click Load unpacked, press ⌘⇧G in the picker, paste the path, and confirm.',
+  'browser.installLoadOther':
+    'Open {extensionsUrl}, turn on Developer mode, click Load unpacked, paste the path in the picker, and confirm.',
+  'browser.installPairStep':
+    'For first-time pairing, click Connect below. Within two minutes, open the extension from the browser toolbar, select this instance, and click Connect.',
+  'browser.instructions':
+    'Click Connect, then choose this instance in the Chrome extension within two minutes. Pairing lets the extension sync chats, read pages on request, and preview text beside the original.',
+  'browser.waiting': 'Chrome wants to use this agent. Choose Allow to continue.',
+  'browser.hint': 'Open the Chrome extension and connect to this instance within two minutes.',
   'browser.pending': 'Waiting for Chrome',
   'browser.paired': 'Paired',
   'browser.revoke': 'Revoke access',
@@ -3242,6 +3476,7 @@ export const en = {
   'desktop.sidechats.welcomeDescription': 'Keep one topic in its own chat and pick it up anytime',
   'desktop.sidechats.emptyArchive': 'No archived side chats',
   'desktop.sidechats.noRuntime': 'Configure an available runtime in Settings first.',
+  'desktop.sidechats.configureRuntime': 'Configure',
   'desktop.sidechats.showActive': 'Back to chats',
   'desktop.sidechats.showArchived': 'Archived chats',
   'desktop.sidechats.editFolder': 'Manage folder',
@@ -3263,6 +3498,8 @@ export const en = {
   'desktop.sidechats.create': 'Create',
   'desktop.sidechats.save': 'Save',
   'desktop.sidechats.saving': 'Saving…',
+  'desktop.sidechats.createUnconfirmed':
+    'Couldn’t confirm creation. Retry to confirm the same chat.',
   'desktop.sidechats.saveUnconfirmed':
     'Couldn’t confirm the change. Close this dialog and refresh the list before trying again.',
 
@@ -3480,6 +3717,12 @@ export const en = {
   'settings.output.scheduleGroup': 'Delivery schedule',
   'settings.output.remindersGroup': 'Proactive reminders',
   'settings.models.conversationGroup': 'Conversation',
+  'settings.models.sidechatTitle': 'Side chat title model',
+  'settings.models.sidechatTitleHint': 'Choose a lightweight model to name new side chats.',
+  'settings.models.firstTurnModel': 'Use the first-turn model',
+  'settings.models.sidechatTitleLoadFailed': 'Could not load the side chat title setting.',
+  'settings.models.sidechatTitleSaveFailed':
+    'Could not confirm the side chat title model was saved.',
   'settings.models.conversationHelp': 'Used for conversations and tasks.',
   'settings.models.manage': 'Manage',
   'settings.models.eventGroup': 'Event handling',
@@ -3659,6 +3902,30 @@ export const en = {
   'plugins.credentialsHelp':
     'Use credential references here and keep raw secrets out of this form.',
   'plugins.saveConfig': 'Save configuration',
+  'plugins.uninstall': 'Uninstall',
+  'plugins.uninstallName': 'Uninstall {name}',
+  'plugins.uninstallConfirm':
+    'Uninstalling removes this plugin from the current assistant and stops its UI and background tasks. You can reinstall it later with hh install.',
+  'plugins.confirmUninstall': 'Uninstall plugin',
+  'plugins.update': 'Update',
+  'plugins.upToDate': '{name} is up to date ({version}).',
+  'plugins.updatedTo': 'Updated {name} to {version}.',
+  'plugins.updatePermissionsRequired':
+    'New permissions are required. Run in chat: hh update {package} --allow={permissions}',
+  'plugins.updateFailed': 'Could not update {name}. The current version was kept.',
+  'plugins.install': 'Install plugin',
+  'plugins.installTitle': 'Install npm plugin',
+  'plugins.installPackageLabel': 'npm package (optional @version)',
+  'plugins.installPlaceholder': '@scope/package or package@version',
+  'plugins.installSubmit': 'Install',
+  'plugins.installGrantSubmit': 'Grant & install',
+  'plugins.installPermissionsPrompt':
+    'Review the permissions requested by this plugin before installing:',
+  'plugins.installInvalidSpec': 'Enter a valid npm package name (with optional @version).',
+  'plugins.installSuccess': 'Installed and enabled {name} ({version}).',
+  'plugins.installFailed':
+    'Could not install the plugin. Check the package name or network and try again.',
+  'plugins.uninstallSuccess': 'Uninstalled {name}.',
   'settings.pets.couldNotLoadThePet': 'Could not load the pet catalog. Try again.',
   'settings.pets.theSelectedPetChangedCheck':
     'The selected pet changed. Check the current selection and try again.',
@@ -3815,6 +4082,8 @@ export const en = {
   'settings.connections.sourceMac': 'Source Mac',
   'connection.authorizationRejected':
     'Could not authorize this connection. Check your account or try connecting again.',
+  'connection.managedAuthorizationRejected':
+    'This connection needs to be reauthorized. Account expiry dates reflect locally saved records.',
   'desktop.goal.deliveryConversation': 'the goal chat',
   'desktop.goal.updateDeliveryDestinations':
     'Changes saved. Couldn’t confirm delivery. Check {destinations} for the update. Don’t submit the changes again.',
@@ -3884,9 +4153,52 @@ export const en = {
   'settings.codex.devRestartPending':
     'Codex is installed. If the development Runtime does not reload automatically, restart it to use the new version.',
   'settings.codex.lastKnownVersion': 'Last detected version:',
-  'settings.harnessSettings.usesYourConfiguredClaudeCode': 'Uses your configured Claude Code.',
+  'settings.harnessSettings.usesYourConfiguredClaudeCode':
+    'Uses your installed Claude Code CLI (claude), models, and permission settings.',
+  'settings.harnessSettings.claudeCodeSignIn':
+    'Before the first conversation, run claude auth login on the Runtime Service host (or configure ANTHROPIC_API_KEY), then click Check again.',
+  'settings.harnessSettings.claudeCodeInstallHint':
+    'No usable Claude Code CLI (claude) was found on the service host. Install and sign in locally, then click Check again.',
+  'settings.harnessSettings.usesYourConfiguredAntigravity':
+    'Uses your installed Antigravity CLI (agy) and account models.',
+  'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
+  'settings.harnessSettings.antigravitySignIn':
+    'Before the first conversation, run agy acp --login as the Runtime Service host user to sign in, then click Check again.',
   'settings.harnessSettings.startsADedicatedGatewayWith': 'Uses your installed OpenClaw CLI.',
   'settings.harnessSettings.startsADedicatedServiceWith': 'Uses your installed OpenCode CLI.',
+  'settings.harnessSettings.cliInstalling':
+    'Downloading and installing {runtime} on the service host. Verification follows automatically.',
+  'settings.harnessSettings.cliSwitching': 'Checking {runtime} and switching this conversation.',
+  'settings.harnessSettings.cliCurrent':
+    '{runtime} will handle the next messages in this conversation.',
+  'settings.harnessSettings.cliReady':
+    '{runtime} is available on the service host. You can select it for this conversation.',
+  'settings.harnessSettings.cliMissing':
+    'No usable {runtime} CLI was found on the service host. You can install it here.',
+  'settings.harnessSettings.cliNeedsAdmin':
+    'No usable {runtime} CLI was found. Ask the service host administrator to install it.',
+  'settings.harnessSettings.cliProfileUnavailable':
+    '{runtime} was found, but its configured profile could not connect. Check the launch command on the service host and try again.',
+  'settings.harnessSettings.cliNeedsProfile':
+    '{runtime} was found. Configure a Runtime Service profile for this account to use it.',
+  'settings.harnessSettings.deepseekCredentials':
+    'DeepSeek Harness manages model credentials on the service host.',
+  'settings.harnessSettings.dshSetupHeading': 'DeepSeek configuration',
+  'settings.harnessSettings.dshCliInstalled': 'CLI installed',
+  'settings.harnessSettings.dshCliMissing': 'CLI not installed',
+  'settings.harnessSettings.dshProviderConfigured': 'Provider configured',
+  'settings.harnessSettings.dshProviderUnconfigured': 'Provider not configured',
+  'settings.harnessSettings.dshModelReady': 'Models ready',
+  'settings.harnessSettings.dshModelUnavailable': 'Models unavailable',
+  'settings.harnessSettings.dshConfigureButton': 'Configure DeepSeek',
+  'settings.harnessSettings.dshConfigureStop': 'Stop configuration server',
+  'settings.harnessSettings.dshConfigureStarted':
+    'DeepSeek configuration started for {home}. Return here when finished to refresh status and models.',
+  'settings.harnessSettings.dshConfigureFailed':
+    'Could not start DeepSeek configuration on the service host. Try again.',
+  'settings.harnessSettings.dshRemoteGuidance':
+    'Configure provider and credentials on host {host} as {user} by running {command}, then select Check again.',
+  'settings.harnessSettings.dshConfigHome': 'Configuration directory: {home}',
   'settings.harnessSettings.checkingForCodexUpdates': 'Checking for Codex updates…',
   'settings.harnessSettings.downloadingCodexCli': 'Downloading Codex CLI',
   'settings.harnessSettings.verifyingDownload': 'Verifying download…',
@@ -3974,9 +4286,6 @@ export const en = {
   'settings.harnessSettings.connecting2': 'Connecting…',
   'settings.harnessSettings.couldNotOpenLocalConfiguration':
     'Could not open local configuration. Try again.',
-  'settings.harnessSettings.configureLocalRuntime': 'Configure local runtime',
-  'settings.harnessSettings.localSettings': 'Local runtime',
-  'settings.harnessSettings.configure': 'Configure',
   'settings.modelSettings.theConfigurationChangedOrThe':
     'The configuration changed or the current personal agent still uses this model. Reopen Models to check. Switch models and wait for active tasks before deleting.',
   'settings.modelSettings.signInAgainToConfigure': 'Sign in again to configure models.',
@@ -4214,7 +4523,7 @@ export const en = {
   'settings.memorySettings.currentModel': 'Currently using {model}.',
   'settings.memorySettings.recallModel': 'Recall scoring model',
   'settings.memorySettings.recallModelHint':
-    'Judges whether retrieved memories can help answer the current chat.',
+    'Judges whether retrieved memories can help in the current conversation.',
   'settings.memorySettings.recallFollow': 'Use the event processing model',
   'settings.memorySettings.recallFollowModel': 'Use the event processing model ({model})',
   'settings.memorySettings.recallModelSaveFailed':
@@ -4365,6 +4674,12 @@ export const en = {
   'budget.pauseDetails':
     'Usage when new automatic work paused: {used} of {limit} tokens. Next reset: {reset} ({timezone}).',
   'budget.unavailable': 'Background budget is unavailable. Automatic work will retry.',
+  'budget.userPaused':
+    'Automatic work is paused and continues when you resume. You can still send messages.',
+  'budget.resume': 'Resume',
+  'budget.pauseAll': 'Pause automatic work',
+  'budget.pauseAllHelp':
+    'Schedules, event handling and background memory work wait until you resume. New messages are still received, and your own messages work as usual. Work already running is not interrupted.',
   'budget.scope':
     'Applies to background work and is shared by all assistants on this account and device.',
   'budget.tokenAmount': '{amount} tokens',
@@ -4418,6 +4733,7 @@ export const en = {
   'budget.level.restrained': 'Restrained',
   'budget.level.conservative': 'Conservative',
   'budget.level.exhausted': 'New background work paused',
+  'budget.level.userPaused': 'Automatic work paused',
   'budget.reason.unlimited': 'Unlimited, no budget throttling',
   'budget.reason.within_budget': 'Usage is on pace',
   'budget.reason.ahead_of_time': 'Usage ahead of time progress',
@@ -4454,6 +4770,8 @@ export const en = {
   'settings.skills.builtIn': 'Built-in',
   'settings.skills.goalSkillDescription':
     'Queries and one-off collaboration do not require creating a goal. Create, advance, update, and report on goals. Use the relevant guide for ongoing delegations, work events, collaboration requests, and your own to-dos.',
+  'settings.skills.troubleshootSkillDescription':
+    'Troubleshoot hi harness usage, setup, and runtime issues using the official repository as the source of truth, and prepare privacy-audited GitHub Issue or email feedback with explicit user approval.',
   'settings.skills.mine': 'Mine',
   'settings.skills.delete': 'Delete',
   'settings.skills.close': 'Close',
@@ -4558,6 +4876,10 @@ export const en = {
   'settings.storageInstances.switchedPrimary': 'Switched primary storage.',
   'settings.storageInstances.restartingForPrimary':
     'Switch requested. The local service is restarting…',
+  'settings.storageInstances.restartCompleted':
+    'Local service restarted. Storage instances refreshed.',
+  'settings.storageInstances.restartRecoveredError':
+    'Storage switch timed out. The local service recovered the previous storage layout.',
   'settings.storageInstances.adjustSchedule': 'Adjust schedule',
   'settings.storageInstances.adjustCleanupSchedule': 'Adjust cleanup schedule',
   'settings.storageInstances.scheduleDialogTitle': 'Adjust dual-write & cleanup schedule',
@@ -5204,6 +5526,19 @@ export const en = {
   'desktop.goal.dependencyCompleted': ' · Completed',
   'desktop.goal.noDependencies': 'No prerequisites',
   'desktop.task.edit': 'Edit task',
+  'desktop.task.relatedUpdates': 'Progress history',
+  'desktop.task.backToGoal': 'Back to goal',
+  'desktop.task.timelineEmpty': 'No published updates for this task yet',
+  'desktop.task.timelineEmptyDesc':
+    'Milestones, risks, and findings published for this task will appear here chronologically',
+  'desktop.task.timelineLoadFailed': 'Could not load task progress history. Try again.',
+  'desktop.task.timelineUnsupported':
+    'The connected runtime version does not support per-task progress timelines yet.',
+  'desktop.task.timelineForbidden': 'Access to this task’s progress timeline was denied.',
+  'desktop.task.timelineRetry': 'Retry',
+  'desktop.task.loadingDetail': 'Loading task details…',
+  'desktop.task.loadDetailFailed': 'Could not load task details. Try again.',
+  'desktop.task.deletedNotice': 'This task was deleted. Returned to goal overview.',
   'desktop.task.changed':
     'The task changed. Keep a copy of your draft, cancel editing, and review the latest task before editing again.',
   'desktop.task.dependencyCycle':
@@ -5243,6 +5578,34 @@ export const en = {
   'desktop.action.loading': 'Loading…',
   'desktop.goal.olderUpdates': 'View older updates',
   'desktop.goal.today': 'Today',
+  'desktop.goal.yesterday': 'Yesterday',
+  'desktop.goal.kindUpdate': 'Update',
+  'desktop.goal.kindRisk': 'Risk',
+  'desktop.goal.kindInsight': 'Insight',
+  'desktop.goal.loadOlder': 'Load older updates',
+  'desktop.goal.retryOlder': 'Retry loading older updates',
+  'desktop.goal.allUpdatesShown': 'All updates shown',
+  'desktop.goal.detailLoading': 'Loading details…',
+  'desktop.goal.detailFailed': 'Could not load details. Try again.',
+  'desktop.goal.attachmentsHeading': 'Attachments ({count})',
+  'desktop.goal.attachmentsHeadingOne': 'Attachment (1)',
+  'desktop.goal.attachmentsLabel': 'Attachments',
+  'desktop.goal.allAttachments': 'All attachments',
+  'desktop.goal.previewAttachment': 'Preview attachment: {name}',
+  'desktop.goal.viewAllAttachments': 'View all {count} attachments',
+  'desktop.goal.inlineImageLabel': 'Image',
+  'desktop.goal.inlineImageFallback': 'Image unavailable: {alt}',
+  'desktop.goal.coverImageUnavailable': 'Cover image unavailable: {alt}',
+  'desktop.goal.relatedTask': 'Task: {title}',
+  'desktop.goal.legacyHistoryTitle': 'Earlier legacy history',
+  'desktop.goal.legacyHistoryShow': 'View earlier legacy history',
+  'desktop.goal.legacyHistoryHide': 'Hide earlier legacy history',
+  'desktop.goal.legacyHistoryBadge': 'Legacy',
+  'desktop.goal.legacyHistoryNote':
+    'These pre-migration updates are read-only archive records and are not counted as formal updates or shown in the global feed.',
+  'desktop.goal.legacyHistoryLoadFailed': 'Could not load earlier legacy history. Try again.',
+  'desktop.goal.scopeUnsupportedNotice':
+    'Update the runtime to view goal-wide progress separately.',
   'desktop.items.group': '{action} task group: {group}',
   'desktop.items.notifyFailed':
     'Changes saved. Couldn’t confirm delivery. Check the related chat for the update. Don’t submit the changes again.',
@@ -5251,7 +5614,7 @@ export const en = {
   'desktop.items.standalone': 'Standalone task',
   'desktop.task.linkedGoal': 'Linked goal',
   'desktop.items.select': 'Select task:',
-  'desktop.task.assistant': 'Assigned to the assistant',
+  'desktop.task.assistant': 'Assigned to {name}',
   'desktop.task.mine': 'Assigned to me',
   'desktop.items.askForHelp': 'Ask {name} for help',
   'desktop.items.quickFilters': 'Quick task filters',
@@ -5518,6 +5881,11 @@ export const en = {
   'desktop.chat.requestApproval': 'Request approval',
   'desktop.chat.requestApprovalHint':
     'Always ask before editing external files or using the internet',
+  'desktop.chat.antigravityAskHint':
+    'Decide whether to approve operations submitted for approval by the runtime.',
+  'desktop.chat.antigravityFullHint':
+    'Automatically allow runtime requests; access depends on the execution environment.',
+  'desktop.chat.antigravityFullConfirmHint': 'Confirm automatic approval of runtime requests?',
   'desktop.chat.approveForMe': 'Automatic review',
   'desktop.chat.approveForMeHint': 'Let the runtime review permission requests automatically.',
   'desktop.chat.fullAccess': 'Full access',
@@ -5531,6 +5899,10 @@ export const en = {
   'desktop.chat.runFailed': 'Run failed',
   'desktop.chat.stopped': 'Stopped',
   'desktop.chat.incompleteOutcome': 'The runtime did not return a complete result',
+  'desktop.chat.imageInputUnsupported':
+    'The selected runtime or attachment storage does not support image input',
+  'desktop.chat.historySummaryOnlyNotice':
+    'Continuing the native session. Earlier transcript messages are not imported.',
   'desktop.chat.quota': 'Model quota reached. Select another available model.',
   'desktop.chat.authorization':
     'Model authentication failed. Check the model credentials and access.',
@@ -5704,6 +6076,16 @@ export const en = {
   'desktop.modelPicker.more': 'More models',
   'desktop.modelPicker.levels': 'Reasoning effort',
   'desktop.modelPicker.adjust': 'Choose reasoning effort for {name}',
+  'desktop.modelPicker.effort.default': 'Default',
+  'desktop.modelPicker.effort.off': 'Off',
+  'desktop.modelPicker.effort.none': 'None',
+  'desktop.modelPicker.effort.minimal': 'Minimal',
+  'desktop.modelPicker.effort.low': 'Low',
+  'desktop.modelPicker.effort.medium': 'Medium',
+  'desktop.modelPicker.effort.high': 'High',
+  'desktop.modelPicker.effort.xhigh': 'Extra high',
+  'desktop.modelPicker.effort.max': 'Max',
+  'desktop.modelPicker.effort.ultra': 'Ultra',
   'desktop.chat.modelSettingsMenu': 'Models…',
   'desktop.chat.online': 'Online',
   'desktop.chat.connecting': 'Connecting',
@@ -5790,6 +6172,22 @@ export const en = {
   'desktop.chat.goalComposePlaceholder': 'Talk about this goal or tell me what should change.',
   'desktop.chat.loadingCard': 'Loading card…',
   'desktop.chat.viewTrace': 'View run details',
+  'desktop.chat.recalledMemories.one': '1 memory in context',
+  'desktop.chat.recalledMemories.many': '{count} memories in context',
+  'desktop.chat.recalledMemories.listLabel': 'Memories in context for this turn',
+  'desktop.chat.recalledMemories.sourceLocal': 'Local memory',
+  'desktop.chat.recalledMemories.sourceRemote': 'Remote memory',
+  'desktop.chat.recalledMemories.open': 'View memory: {title}',
+  'desktop.chat.recalledMemories.retry': 'Retry',
+  'desktop.chat.recalledMemories.today': 'Today',
+  'desktop.chat.recalledMemories.yesterday': 'Yesterday',
+  'desktop.chat.recalledMemories.daysAgo': '{count} days ago',
+  'desktop.chat.recalledMemories.weekAgo': '~1 week ago',
+  'desktop.chat.recalledMemories.weeksAgo': '~{count} weeks ago',
+  'desktop.chat.recalledMemories.monthAgo': '~1 month ago',
+  'desktop.chat.recalledMemories.monthsAgo': '~{count} months ago',
+  'desktop.chat.recalledMemories.yearAgo': '1+ year ago',
+  'desktop.chat.recalledMemories.yearsAgo': '{count}+ years ago',
   'desktop.chat.cardSkipped': 'Card skipped',
   'desktop.chat.cardSubmitted': 'Card submitted',
   'desktop.chat.answered': 'Answered',
@@ -5868,6 +6266,21 @@ export const en = {
   'desktop.artifacts.external': 'This output is hosted on an external site.',
   'desktop.artifacts.openOriginalLink': 'Open original link',
   'desktop.artifacts.readFailed': 'Could not read the output. Try again.',
+  'desktop.artifacts.timeout': 'Preview timed out. Try again.',
+  'desktop.artifacts.unavailableUnsupportedType':
+    'Preview is not available for this file format. Open the original file instead.',
+  'desktop.artifacts.unavailableNotFound': 'The source file no longer exists.',
+  'desktop.artifacts.unavailableTooLarge': 'This file exceeds the inline preview size limit.',
+  'desktop.artifacts.unavailableInvalidPath':
+    'The file is outside the authorized workspace or is not a regular file.',
+  'desktop.artifacts.unavailableInvalidUtf8': 'This file is not valid UTF-8 text.',
+  'desktop.artifacts.unavailableMissingOrUnauthorized':
+    'This attachment is unavailable or no longer authorized.',
+  'desktop.artifacts.unavailableServiceUnavailable': 'Preview service is currently unavailable.',
+  'desktop.artifacts.unavailableInvalidUrl': 'The output link is invalid.',
+  'desktop.artifacts.unavailableUnsupportedProtocol': 'This link protocol is not supported.',
+  'desktop.artifacts.unavailableNoLocalPreview':
+    'No authorized local preview is available for this output.',
   'desktop.artifacts.image': 'Image',
   'desktop.artifacts.imagePreviewFailed': 'Could not open the image preview.',
   'desktop.artifacts.preview': 'Output preview',
@@ -5875,6 +6288,8 @@ export const en = {
   'desktop.artifacts.originalFileMarkdown': '[Original file](<{url}>)',
   'desktop.artifacts.appId': 'App ID: {code}',
   'desktop.artifacts.loading': 'Loading output…',
+  'desktop.artifacts.maximize': 'Expand preview',
+  'desktop.artifacts.restore': 'Restore size',
   'desktop.artifacts.copyFailed': 'Copy failed. Try again.',
   'desktop.artifacts.menu': 'Output menu: {name}',
   'desktop.artifacts.actions': 'Actions for {name}',

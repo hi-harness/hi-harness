@@ -19,12 +19,6 @@ pnpm package:mac:unsigned
 
 macOS 本地验证包和 Developer ID 签名包都在签名前合并 JavaScript 依赖和插件，保留运行时按路径读取的资源。
 
-如需让 Mac 安装包附带 Chrome 扩展，打包时可传入[仓库内的扩展 ZIP](../../apps/browser-extension/artifacts/hi-harness-chrome-0.9.3.zip)。「设置 → 连接器 → 浏览器侧聊」会展开安装步骤，并在包内有 ZIP 时提供保存按钮。
-
-```sh
-HH_MACOS_BROWSER_EXTENSION_ZIP="$PWD/apps/browser-extension/artifacts/hi-harness-chrome-0.9.3.zip" pnpm package:mac:unsigned
-```
-
 ### Universal 2 安装包
 
 在 macOS 构建机上运行 `pnpm package:mac:universal`。命令分别编译 Intel 与 Apple Silicon 桌面启动程序，下载与构建机 Node 相同版本的两份官方 macOS Node 发行包并按 SHA-256 校验，合并后签名。输出位于 `.runtime/macos-dist/universal/`，DMG 文件名以 `-universal.dmg` 结尾。默认使用本地签名，设置 `IDENTITY` 可执行 Developer ID 签名；公证仍沿用现有流程。原有单架构构建命令继续可用。
