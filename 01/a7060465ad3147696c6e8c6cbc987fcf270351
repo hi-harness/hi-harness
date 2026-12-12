@@ -1,0 +1,44 @@
+packages/gateway/src/http.ts
+  s_d040bfccbcf61d::t_baf940c8b69395 325-333,335-338,768-774,1049-1053
+  s_d040bfccbcf61d::t_8293c9adfc2d57 334
+packages/contracts/src/identity.ts
+  s_d040bfccbcf61d::t_baf940c8b69395 108-112,114-115
+packages/gateway/src/api.ts
+  s_d040bfccbcf61d::t_baf940c8b69395 77-85
+apps/runtime-service/src/bootstrap/direct-access.ts
+  s_d040bfccbcf61d::t_baf940c8b69395 16,65,552,635,637-648
+  s_d040bfccbcf61d::t_d2771395bf68a3 66-68,492,500-501,636,649,656
+packages/client-sdk/src/device.ts
+  s_d040bfccbcf61d::t_baf940c8b69395 399
+packages/gateway/src/server.ts
+  s_d040bfccbcf61d::t_baf940c8b69395 18,216-229,231,235-244,246,249-266,289-293,295,362,550
+  s_d040bfccbcf61d::t_1c3da55f965f05 234,245,248,294
+PHASE3_PROGRESS.md
+  s_d040bfccbcf61d::t_1929dcd1631abd 20,46-53
+apps/runtime-service/src/bootstrap/application.ts
+  s_d040bfccbcf61d::t_6a01184b79c4e6 3083-3086,3096-3097,3111
+apps/runtime-service/src/bootstrap/hub-access.ts
+  s_d040bfccbcf61d::t_9193cbb6449394 8,20-21,25-30,35,42-103,107,110,233,236,247-248
+apps/runtime-service/tests/hub-access.unit.test.mjs
+  s_d040bfccbcf61d::t_5bde569bfc85e5 8-9,92,175-240
+tests/accounts/remote-connectors.e2e.test.mjs
+  s_d040bfccbcf61d::t_ca65b225429edb 6-7,12
+tests/support/remote-connector.mjs
+  s_d040bfccbcf61d::t_0cfbe2005b8e57 1-5,31-70
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "01a7060465ad3147696c6e8c6cbc987fcf270351",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
