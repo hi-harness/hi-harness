@@ -14,6 +14,7 @@ import { createGatewayClient, GatewayClientError } from './client.js';
 import { createMemoryClient } from './memory.js';
 
 const usage = `Usage
+  hh plugin validate [directory|file.tgz]                   Check a built plugin offline (default: current directory)
   hh install <package>[@version] [--allow=permission,...]    Install and enable a trusted npm plugin
   hh update [package] [--check] [--allow=permission,...]     Grant new permissions only for a named update
   hh uninstall <package|pluginId>                            Uninstall a user-installed npm plugin
@@ -204,6 +205,13 @@ async function send(args: string[]) {
 async function main([group, command, ...args]: string[]) {
   if (group === undefined || [group, command, ...args].includes('--help')) {
     console.log(usage);
+    return;
+  }
+  if (group === 'plugin' && command === 'validate') {
+    if (args.length > 1 || args[0]?.startsWith('-') || args[0] === '')
+      throw new Error('Usage: hh plugin validate [directory|file.tgz]');
+    const { validatePluginPackage } = await import('@hi-harness/plugin-sdk/validate');
+    console.log(JSON.stringify(await validatePluginPackage(args[0] ?? '.')));
     return;
   }
   if (group === 'update') {

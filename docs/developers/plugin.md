@@ -27,7 +27,7 @@ Include the following `package.json` and compiled `index.js` in the npm archive.
   "name": "@example/clock",
   "version": "1.2.3",
   "type": "module",
-  "hhPlugin": { "kind": "extension", "entry": "index.js" }
+  "hhPlugin": { "kind": "extension", "entry": "index.js", "runtimeApi": "^1.0.0" }
 }
 ```
 
@@ -56,7 +56,49 @@ export default {
 
 After installation, ask the assistant to use the clock. Even existing sessions can use `plugins_discover` and `plugins_execute` with `pluginId: "example-clock"`, `name: "utc_now"` and `arguments: {}`. The basic extension grants are `tools:register`, `http:register`, `prompt:transform`, `storage:read` and `storage:write` for private plugin data. You can also install channel plugins. Other plugin kinds still use distribution packaging.
 
-The first unpinned install resolves the latest version. Success enables the plugin for the selected assistant and persists the resolved version across restarts. Installing it again reuses that version and re-enables it if needed. A different version or conflicting ID is rejected. Disable it in plugin settings. If activation fails, the new registration stays unpublished and the Runtime removes the staged files.
+The first unpinned install resolves the latest version. Success enables the plugin for the selected assistant and persists the resolved version across restarts. Installing it again reuses that version and re-enables it if needed. Specifying a different exact version requests a version switch. A different package cannot reuse an installed plugin ID. Disable it in plugin settings. If activation fails, the new registration stays unpublished and the Runtime removes the staged files.
+
+### Runtime compatibility
+
+`hhPlugin.runtimeApi` is an optional npm SemVer range. The current Runtime plugin API is `1.0.0`. Choose the range for the host APIs your plugin uses. The desktop release, npm SDK version and plugin's own version are independent. Packages that omit the field keep their existing behavior.
+
+For registry installs and updates the Runtime checks the release metadata before downloading the archive, then checks the installed package before importing its JavaScript. An incompatible candidate leaves the installed version, configuration and enablement in place. An incompatible first install leaves the plugin uninstalled. `hh update --check` reports `incompatible_runtime` with the required range and the host API version. An invalid range is rejected.
+
+### Validate a plugin before publishing
+
+Run `hh plugin validate [directory|file.tgz]` on the machine that holds the built files. Omitting the path checks the current directory. In a built host checkout, try the bundled fixture.
+
+```sh
+pnpm hh plugin validate ./tests/fixtures/clock
+npm pack ./tests/fixtures/clock --ignore-scripts
+pnpm hh plugin validate ./example-clock-1.2.3.tgz
+```
+
+The command works offline without a running Runtime, `HH_URL` or `HH_API_TOKEN`. It reads the files without importing the plugin, installing dependencies or executing package scripts. It checks package identity, the Runtime API range, entry and export, permission declarations, local imports, and UI file paths and SHA-256 digests. For literal manifests, including those wrapped in `defineExtension` or `defineChannel`, it also compares the kind, contract, version and requested capabilities with the package metadata.
+
+A successful check prints JSON. Review `warnings` for computed imports or definitions that need a local trial. A failed check prints the reason and exits with a nonzero code. Directory checks consider the `files` patterns. Validate the actual archive before publishing so that ignore rules or a packaging step cannot hide missing files. Archive limits are 4,096 entries, 8 MiB per file and 64 MiB in total. Use regular files under `package/`.
+
+**SDK dependencies.** Use `@hi-harness/plugin-sdk` and `@hi-harness/plugin-sdk/browser` for public APIs. Import types such as `PluginManifest` and `JsonValue` from the SDK. Declare packages imported by the shipped JavaScript as runtime dependencies. The validator rejects private workspace packages such as `@hi-harness/contracts`, old `@hh/` imports, host-only SDK exports and local dependency paths. Ordinary npm dependencies are supported. Static checks do not verify third-party code or guarantee successful activation.
+
+### Try a local directory or packed archive
+
+From the host checkout, start a development Runtime with one of these commands. The clock fixture works without an npm publication.
+
+```sh
+pnpm runtime:dev --local-plugin ./tests/fixtures/clock
+
+# Stop the first Runtime, then test exactly what the package ships.
+npm pack ./tests/fixtures/clock
+pnpm runtime:dev --local-plugin ./example-clock-1.2.3.tgz
+```
+
+For the desktop use `pnpm dev --local-plugin <path>` on macOS or `pnpm desktop:windows:dev --local-plugin <path>` on Windows with a locally managed Runtime. Open **Settings → Plugins**, enable **Test clock**, then open its settings page. Repeat the flag to load multiple plugins with unique IDs. Stop an existing Runtime before trying a newly packed archive.
+
+Compile a source directory's JavaScript entry first. Directory loading computes UI digests from the working files. An archive installs into a temporary directory with dependency install scripts disabled and verifies the UI digests shipped in the archive. The archive trial uses the declared permissions. Only load trusted development packages. Use registry names with `hh install`.
+
+Trial configuration, enablement, private `ctx.storage` records and `ctx.secrets` stay in memory for each assistant. A trial npm channel has its own connection, checkpoints and sync status. Disabling and re-enabling a trial keeps its records for this Runtime session. Restarting, including an automatic development restart, clears them. Restart without the flag to recover the installed plugin’s original version, settings, records and credentials, even when both plugins have the same ID.
+
+**Side effects still apply.** Trial code runs with the Runtime’s OS privileges. Shared storage hooks, events sent to the host, files written directly and calls to external services can affect real data. Use a separate development data directory and test accounts for those operations.
 
 ### Check for and apply updates
 

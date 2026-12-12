@@ -1,5 +1,7 @@
 # @hi-harness/client-sdk
 
+`hh plugin validate [directory|file.tgz]` 在 CLI 所在机器上离线检查编译目录或 npm 压缩包。省略路径时检查当前目录，无需 Gateway 凭据。成功输出 JSON，失败返回非零退出码。详见[插件开发指南](../../docs/zh/developers/plugin.md)。
+
 `createIngestionClient` 支持本机 Gateway 连接参数，也可使用桌面宿主已有的请求通道，在当前账号和 PA 范围内查询活动记录及投递状态。
 `backgroundBudget()` 与 `saveBackgroundBudget({limit?, timezone?})` 读取/修改当前账号后台预算；快照包含全部助理的本周期来源用量，与 `modelUsage` 历史查询独立。
 

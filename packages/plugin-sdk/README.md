@@ -2,6 +2,10 @@
 
 ## Publishing the plugin author SDK
 
+`hh plugin validate` checks author dependencies and built assets offline. The workspace host exposes `@hi-harness/plugin-sdk/validate` to the CLI. Only the root and `/browser` ship to npm. `pnpm check:workspace` limits bundled plugins to the SDK, contracts and their existing integration dependencies. `build:npm` checks the published JavaScript exports against the validator’s list.
+
+Development trials use per-assistant memory for settings, private records, credentials and npm channel state. Restarting the Runtime discards it. Shared hooks and external writes still affect their targets. See the [plugin guide](../../docs/developers/plugin.md).
+
 The public package `@hi-harness/plugin-sdk` ships the extension and channel authoring API and the browser entry point. The workspace build also includes the host APIs used by Runtime. Public declarations are generated from the same TypeScript contracts. See the [npm package README](npm/README.md) for an example.
 
 1. Update the version in [npm/package.json](npm/package.json). Run `pnpm --filter @hi-harness/plugin-sdk build:npm` from the repository root and inspect the release with `npm pack ./packages/plugin-sdk/dist/npm --dry-run`.
@@ -128,3 +132,5 @@ ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，�
 通过 `hhPlugin.permissions` 申请额外权限。`hooks.on` 只异步通知已提交的新增消息、会话变更和事件。`storage.intercept` 只允许授权的集合。`resources.interval/listen/defer` 绑定当前激活周期，宿主在中止和排空调用后执行清理。`hhPlugin.schemaVersion` 升级时，私有数据转换和插件注册信息在同一事务中提交。详见[运行中安装测试](../../tests/plugins/npm-lifecycle.integration.test.mjs)。
 
 媒体模型配置支持插件级 `MediaService` 预设扩展、`MediaModelSettingsOptions.discoverModels` 模型发现回调，以及 `SpeechInputAdapters` / `SpeechOutputAdapters` 协议注入。内部供应商可在下游插件接入，不需要修改共用桌面界面，也不通过全局可变目录影响其他插件。具体二次开发示例见[模型供应商扩展](../../docs/zh/developers/plugin.md#在二次开发发行中扩展模型供应商)。
+
+宿主插件 API 当前为 `1.0.0`。npm 插件可用 `hhPlugin.runtimeApi` 声明兼容范围。Runtime 在导入入口前检查范围，本地压缩包试装复用同一个加载器。示例见[插件开发指南](../../docs/zh/developers/plugin.md)。

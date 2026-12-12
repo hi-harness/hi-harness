@@ -27,7 +27,7 @@ npm 包中包含以下 `package.json` 和编译好的 `index.js`。入口使用�
   "name": "@example/clock",
   "version": "1.2.3",
   "type": "module",
-  "hhPlugin": { "kind": "extension", "entry": "index.js" }
+  "hhPlugin": { "kind": "extension", "entry": "index.js", "runtimeApi": "^1.0.0" }
 }
 ```
 
@@ -56,7 +56,49 @@ export default {
 
 安装后可让助手读取时钟。已有会话通过 `plugins_discover` 发现工具，再通过 `plugins_execute` 传入 `pluginId: "example-clock"`、`name: "utc_now"` 和 `arguments: {}` 调用。扩展的基础授权包括 `tools:register`、`http:register`、`prompt:transform` 及插件私有数据的 `storage:read` 和 `storage:write`。也可安装渠道插件。其余插件类型仍由发行包装配。
 
-首次省略版本时取最新版本。安装成功后立即对当前助手启用，重启后沿用落盘版本。重复安装会复用已有版本，停用后再次安装会启用它。指定不同版本或与已有插件 ID 冲突时拒绝安装。可在插件设置中停用。首次激活失败时，宿主不会发布注册项，并会清理本次安装目录。
+首次省略版本时取最新版本。安装成功后立即对当前助手启用，重启后沿用落盘版本。重复安装会复用已有版本，停用后再次安装会启用它。指定另一个确切版本会请求切换版本。其他包不能复用已安装的插件 ID。可在插件设置中停用。首次激活失败时，宿主不会发布注册项，并会清理本次安装目录。
+
+### 声明 Runtime 兼容范围
+
+`hhPlugin.runtimeApi` 接受 npm SemVer 范围，当前 Runtime 插件 API 版本为 `1.0.0`。根据插件调用的宿主 API 填写。桌面版本、npm SDK 版本和插件自身版本分别维护。旧包省略此字段可沿用已有行为。
+
+从 registry 安装或更新时，Runtime 在下载压缩包前检查版本元数据，并在导入 JavaScript 前复核包内声明。候选版本不兼容时，保留已装版本、配置和启停状态；首次安装则不会注册插件。`hh update --check` 返回 `incompatible_runtime`，附带要求的范围和当前宿主 API 版本。格式无效的范围也会被拒绝。
+
+### 发布前校验插件
+
+在存放编译产物的机器上执行 `hh plugin validate [目录或文件.tgz]`，省略路径时检查当前目录。在已构建的公版仓中可以用时钟示例验证。
+
+```sh
+pnpm hh plugin validate ./tests/fixtures/clock
+npm pack ./tests/fixtures/clock --ignore-scripts
+pnpm hh plugin validate ./example-clock-1.2.3.tgz
+```
+
+命令在本地离线运行，无需启动 Runtime 或设置 `HH_URL`、`HH_API_TOKEN`。校验过程只读取文件，不导入插件、不安装依赖，也不执行包脚本。检查项包括包名与版本、Runtime API 兼容范围、入口与导出、权限声明、相对路径引用，以及 UI 文件路径和 SHA-256 摘要。对于直接声明的清单，包括用 `defineExtension`、`defineChannel` 包装的对象，还会核对插件类型、契约版本、插件版本和申请的能力。
+
+成功时输出 JSON。请查看 `warnings`，对动态计算的导入和定义再做本地试装。失败时输出原因并返回非零退出码。目录校验会检查 `files` 规则。发布前再检查一次实际的压缩包，以发现忽略规则或打包步骤漏掉的文件。压缩包使用 `package/` 下的普通文件，最多 4096 个条目，单文件上限 8 MiB，总计上限 64 MiB。
+
+**SDK 依赖边界。** 公开接口从 `@hi-harness/plugin-sdk` 和 `@hi-harness/plugin-sdk/browser` 引入，`PluginManifest`、`JsonValue` 等类型也由 SDK 导出。发布的 JavaScript 直接引用的包应声明为运行时依赖。校验器会拒绝 `@hi-harness/contracts` 等内部包、旧的 `@hh/` 引用、宿主专用的 SDK 导出和本地路径依赖。可以使用普通 npm 依赖。静态校验无法验证第三方代码，也不能保证插件一定能激活。
+
+### 用本地目录或压缩包试装
+
+在公版仓根目录执行以下命令，可用仓内的时钟插件直接试装，无需先发布到 npm。
+
+```sh
+pnpm runtime:dev --local-plugin ./tests/fixtures/clock
+
+# 退出上一个 Runtime，再验证实际打包的内容。
+npm pack ./tests/fixtures/clock
+pnpm runtime:dev --local-plugin ./example-clock-1.2.3.tgz
+```
+
+桌面联调时，macOS 用 `pnpm dev --local-plugin <路径>`，Windows 用 `pnpm desktop:windows:dev --local-plugin <路径>` 启动本机托管的 Runtime。在**设置 → 插件**启用“测试时钟”，再打开它提供的设置页。可重复传参加载多个不同 ID 的插件。试装新打出的压缩包前先退出已有 Runtime。
+
+目录模式读取编译好的 JavaScript 入口，按工作目录中的 UI 文件计算摘要。`.tgz` 模式会将依赖安装到临时目录，禁用依赖安装脚本，并校验压缩包内声明的 UI 摘要。压缩包试装使用包声明的权限，仅加载可信插件。正式安装仍用 `hh install` 加 registry 包名。
+
+试装的配置、启停状态、`ctx.storage` 私有记录和 `ctx.secrets` 凭据按助手隔离，保存在内存中。试装的 npm 渠道使用独立的连接、检查点和同步状态。同一次运行中停用再启用会保留试装记录。Runtime 重启会清空试装数据，开发模式自动重启也一样。去掉试装参数后重启，即使两个插件 ID 相同，正式版仍沿用原版本、配置、启停状态、记录和凭据。
+
+**注意真实副作用。** 试装代码拥有 Runtime 进程的系统权限。共享存储钩子、向宿主发布事件、直接写文件和调用外部服务仍可能影响真实数据。测试这些操作时请使用独立的开发数据目录和测试账号。
 
 ### 检查和更新插件
 

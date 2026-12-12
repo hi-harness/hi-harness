@@ -1,6 +1,11 @@
 import { resolve } from 'node:path';
 import semver from 'semver';
 import {
+  checkPluginRuntimeApi,
+  pluginRuntimeApiVersion,
+  PluginRuntimeCompatibilityError,
+} from './runtime-compatibility.js';
+import {
   activationResources,
   notification,
   migrateRecords,
@@ -17,6 +22,7 @@ import {
   ideaStatusSchema,
 } from '@hi-harness/contracts';
 import { z } from 'zod';
+import { createTrialState, type PluginTrial } from './trial.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash, randomUUID } from 'node:crypto';
 import {
@@ -91,6 +97,7 @@ type Settings = {
 };
 type Route = Parameters<PluginHostContext['http']['register']>[0];
 interface Instance {
+  trial?: PluginTrial;
   activationId: string;
   registration: PluginRegistration;
   context: RequestContext;
@@ -205,6 +212,10 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
   }
   async function save(entry: Instance, settings: Settings, migrate = false) {
     const id = entry.registration.definition.manifest.id;
+    if (entry.registration.developmentTrial) {
+      entry.settings = structuredClone(settings);
+      return;
+    }
     const from = settings.schemaVersion ?? 0;
     const to = migrate && settings.source ? (settings.source.schemaVersion ?? 0) : from;
     if (from !== to) settings = { ...settings, schemaVersion: to };
@@ -317,9 +328,19 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     const manifest = entry.registration.definition.manifest;
     function secrets() {
       granted('secrets:manage');
+      const context = caller(entry);
+      if (entry.trial) return entry.trial.secrets(context.principalId);
       if (!deps.secrets)
         throw new ApplicationError('unavailable', 'Plugin secret store unavailable');
-      return deps.secrets(caller(entry), manifest.id);
+      return deps.secrets(context, manifest.id);
+    }
+    function privateRecords<T>(
+      operation: (tx: Pick<StorageTransaction, 'get' | 'put' | 'list'>) => Promise<T>,
+    ) {
+      const context = caller(entry);
+      return entry.trial
+        ? entry.trial.transaction(operation)
+        : host.wrapStorage(deps.storage).transaction(context, operation);
     }
     const api: PluginHostContext = {
       resources: activationResources(
@@ -355,7 +376,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         register(definition, handle, available) {
           granted('tools:register', true);
           if (
-            entry.settings.source &&
+            entry.registration.toolExposure === 'discovery' &&
             (typeof handle !== 'function' ||
               typeof definition.name !== 'string' ||
               typeof definition.description !== 'string' ||
@@ -486,7 +507,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         list(query) {
           granted('storage:read');
           return tracked(entry, () =>
-            host.wrapStorage(deps.storage).transaction(caller(entry), async (tx) => {
+            privateRecords(async (tx) => {
               const page = await tx.list<JsonValue>('plugin:' + manifest.id, query);
               return {
                 ...page,
@@ -500,7 +521,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
           if (!id || id.length > 256)
             throw new ApplicationError('invalid_request', 'Invalid plugin record id');
           return tracked(entry, () =>
-            host.wrapStorage(deps.storage).transaction(caller(entry), async (tx) => {
+            privateRecords(async (tx) => {
               const result = await tx.get<JsonValue>('plugin:' + manifest.id, digest(id));
               return result ? { ...result, id } : null;
             }),
@@ -512,7 +533,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             throw new ApplicationError('invalid_request', 'Invalid plugin record id');
           const value = json(input.value);
           return tracked(entry, () =>
-            host.wrapStorage(deps.storage).transaction(caller(entry), async (tx) => {
+            privateRecords(async (tx) => {
               const result = await tx.put('plugin:' + manifest.id, {
                 ...input,
                 id: digest(input.id),
@@ -563,6 +584,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             },
           },
           !restoring,
+          entry.trial,
         );
       } else lifecycle = await entry.registration.definition.create(api);
       if (lifecycle) entry.lifecycle = lifecycle;
@@ -585,6 +607,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
   ): Instance {
     return {
       registration,
+      ...(registration.developmentTrial && { trial: createTrialState() }),
       context: structuredClone(context),
       settings: structuredClone(
         registration.staticConfiguration
@@ -635,7 +658,10 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
           const entry = newInstance(
             context,
             registration,
-            settings && Object.hasOwn(settings, id) && !settings[id]?.source
+            !registration.developmentTrial &&
+              settings &&
+              Object.hasOwn(settings, id) &&
+              !settings[id]?.source
               ? settings[id]
               : undefined,
           );
@@ -754,6 +780,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         [...(previous?.settings.source?.permissions ?? []), ...allow],
         previous?.settings.source,
       ).catch((error) => {
+        if (error instanceof PluginRuntimeCompatibilityError) throw error;
         if (error instanceof PluginPermissionError) {
           // Each retry is a new request. A partial confirmation must not lose earlier grants.
           throw new PluginPermissionError([...new Set([...allow, ...error.permissions])]);
@@ -949,7 +976,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
           results.push(result);
           available();
           try {
-            const latest = await latestVersion(source.name);
+            const release = await latestVersion(source.name);
+            const latest = typeof release === 'string' ? release : release.version;
             if (
               !semver.valid(latest) ||
               pluginPackageSpec(source.name + '@' + latest)?.version !== latest
@@ -958,6 +986,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             const newer = semver.gt(latest, source.version);
             result.latestVersion = latest;
             if (!newer) continue;
+            if (typeof release !== 'string') checkPluginRuntimeApi(release.runtimeApi);
             if (checkOnly) {
               result.status = 'available';
               continue;
@@ -966,6 +995,12 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             result.status = 'updated';
           } catch (error) {
             result.status = 'failed';
+            if (error instanceof PluginRuntimeCompatibilityError) {
+              result.error = 'incompatible_runtime';
+              result.requiredRuntimeApi = error.required;
+              result.runtimeApiVersion = pluginRuntimeApiVersion;
+              continue;
+            }
             if (error instanceof PluginPermissionError) {
               result.error = 'approval_required';
               result.requiredPermissions = error.permissions;
@@ -1057,7 +1092,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       if (
         !/^[a-z][a-z0-9-]{0,63}$/.test(manifest.id) ||
         manifest.contractVersion !== 1 ||
-        manifest.kind !== 'extension' ||
+        (manifest.kind !== 'extension' &&
+          !(manifest.kind === 'channel' && registration.loadChannel)) ||
         !manifest.version ||
         (manifest.capabilities ?? []).some((capability) => !capabilities.includes(capability))
       )
@@ -1126,7 +1162,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       async list(context, _runId, catalog) {
         await initialize(context);
         const tools = active(context, 'tools:register')
-          .filter((entry) => !entry.settings.source)
+          .filter((entry) => entry.registration.toolExposure !== 'discovery')
           .flatMap((entry) => entry.tools.map((tool) => ({ entry, tool })));
         const listed = await Promise.all(
           tools.map(async ({ entry, tool }) => {
@@ -1172,8 +1208,9 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             throw new ApplicationError('invalid_request', 'Invalid plugin discovery');
           const tools = [];
           for (const entry of enabled) {
-            const pluginId = entry.settings.source?.manifest.id;
-            if (!pluginId || (input.data.pluginId && pluginId !== input.data.pluginId)) continue;
+            if (entry.registration.toolExposure !== 'discovery') continue;
+            const pluginId = entry.registration.definition.manifest.id;
+            if (input.data.pluginId && pluginId !== input.data.pluginId) continue;
             for (const tool of entry.tools) {
               const available = tool.available;
               if (!available || (await invoke(context, () => tracked(entry, available))))
@@ -1190,7 +1227,12 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
           call = { ...call, name: input.data.name, input: input.data.arguments };
         }
         const matches = enabled
-          .filter((entry) => entry.settings.source?.manifest.id === selected)
+          .filter((entry) =>
+            selected
+              ? entry.registration.toolExposure === 'discovery' &&
+                entry.registration.definition.manifest.id === selected
+              : entry.registration.toolExposure !== 'discovery',
+          )
           .flatMap((entry) =>
             entry.tools
               .filter((tool) => tool.definition.name === call.name)

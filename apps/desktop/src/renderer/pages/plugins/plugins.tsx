@@ -346,6 +346,18 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                                   version: result.currentVersion,
                                 }),
                               );
+                            } else if (
+                              result.error === 'incompatible_runtime' &&
+                              result.requiredRuntimeApi &&
+                              result.runtimeApiVersion
+                            ) {
+                              setError(
+                                t('plugins.incompatibleRuntime', {
+                                  name,
+                                  required: result.requiredRuntimeApi,
+                                  current: result.runtimeApiVersion,
+                                }),
+                              );
                             } else if (result.error === 'approval_required') {
                               setError(
                                 t('plugins.updatePermissionsRequired', {

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { checkPluginRuntimeApi } from '@hi-harness/plugin-sdk';
 import { readLocalCodexLogin } from '@hi-harness/credentials';
 import {
   installableHarnessKinds,
@@ -168,18 +169,31 @@ async function npmInstaller(scratch: string, local?: string) {
   return installWith;
 }
 
-export async function latestPluginVersion(name: string, registry = 'https://registry.npmjs.org/') {
+async function pluginRelease(name: string, version: string | undefined, registry: string) {
   if (pluginPackageSpec(name)?.name !== name) throw new Error('Invalid registry package name');
-  const response = await fetch(new URL(name + '/latest', registry), {
+  const response = await fetch(new URL(name + '/' + (version ?? 'latest'), registry), {
     headers: { accept: 'application/json' },
     redirect: 'error',
     signal: AbortSignal.timeout(15_000),
   });
-  if (!response.ok) throw new Error('Could not read npm latest version');
+  if (!response.ok) throw new Error('Could not read npm plugin release');
   const metadata = z
-    .object({ name: z.literal(name), version: z.string() })
+    .object({
+      name: z.literal(name),
+      version: z.string(),
+      hhPlugin: z.object({ runtimeApi: z.string().optional() }).optional(),
+    })
     .parse(await response.json());
-  return metadata.version;
+  if (
+    pluginPackageSpec(name + '@' + metadata.version)?.version !== metadata.version ||
+    (version && version !== metadata.version)
+  )
+    throw new Error('Invalid npm plugin version');
+  return { version: metadata.version, runtimeApi: metadata.hhPlugin?.runtimeApi };
+}
+
+export function latestPluginRelease(name: string, registry = 'https://registry.npmjs.org/') {
+  return pluginRelease(name, undefined, registry);
 }
 
 export async function installPluginPackage(
@@ -189,6 +203,8 @@ export async function installPluginPackage(
 ) {
   const parsed = pluginPackageSpec(spec);
   if (!parsed) throw new Error('Invalid registry package name');
+  const release = await pluginRelease(parsed.name, parsed.version, registry);
+  checkPluginRuntimeApi(release.runtimeApi);
   await installPrivateDirectory(target, async (stage, scratch) => {
     const local = join(
       dirname(process.execPath),
@@ -207,7 +223,7 @@ export async function installPluginPackage(
       '--omit=dev',
       '--save-exact',
       '--',
-      parsed.name + '@' + (parsed.version ?? 'latest'),
+      parsed.name + '@' + release.version,
     ]);
   });
 }

@@ -1,3 +1,5 @@
+import assert from 'node:assert/strict';
+import { authorExports } from '../dist/author-boundary.js';
 import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { rollup } from 'rollup';
@@ -25,7 +27,23 @@ for (const [entry, source] of [
       },
     });
     try {
-      await bundle.write({ file: output + entry + '.' + suffix, format: 'es' });
+      const result = await bundle.write({ file: output + entry + '.' + suffix, format: 'es' });
+      for (const chunk of result.output) {
+        if (chunk.type !== 'chunk') continue;
+        const specifier = '@hi-harness/plugin-sdk' + (entry === 'index' ? '' : '/browser');
+        if (suffix === 'js')
+          assert.deepEqual(
+            [...chunk.exports].sort(),
+            [...authorExports[specifier]].sort(),
+            'Review the public SDK exports',
+          );
+        for (const dependency of [...chunk.imports, ...chunk.dynamicImports])
+          assert.doesNotMatch(
+            dependency,
+            /^@(?:hi-harness|hh)\//,
+            'SDK bundle depends on a private package',
+          );
+      }
     } finally {
       await bundle.close();
     }

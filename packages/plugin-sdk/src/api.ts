@@ -285,6 +285,10 @@ export type PluginMigration = (
   to: number,
 ) => JsonValue | Promise<JsonValue>;
 export interface PluginRegistration {
+  /** npm packages expose tools through plugins_discover and plugins_execute. */
+  toolExposure?: 'discovery';
+  /** A dev launch owns these settings only for its lifetime. */
+  developmentTrial?: true;
   loadChannel?(): Promise<PackageChannel>;
   migrate?: PluginMigration;
   definition: PluginDefinition;

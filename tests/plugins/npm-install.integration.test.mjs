@@ -16,7 +16,7 @@ import {
 import { runtime, token, other } from '../support/npm-runtime.mjs';
 import {
   installPluginPackage,
-  latestPluginVersion,
+  latestPluginRelease,
 } from '../../apps/runtime-service/dist/install/harness-tools.js';
 import { testDirectory } from '../support/test-directory.mjs';
 
@@ -48,7 +48,7 @@ function extension(id, fail = false) {
   };`;
 }
 
-async function registry(t, releases = [version]) {
+async function registry(t, releases = [version], rangeFor = () => undefined, downloads = []) {
   const root = await testDirectory('hh-npm-registry-');
   await cp(fixture, join(root, 'package'), { recursive: true });
   const pkg = JSON.parse(await readFile(new URL('package.json', fixture), 'utf8'));
@@ -59,7 +59,11 @@ async function registry(t, releases = [version]) {
   for (const release of releases) {
     await writeFile(
       join(root, 'package/package.json'),
-      JSON.stringify({ ...pkg, version: release }),
+      JSON.stringify({
+        ...pkg,
+        version: release,
+        hhPlugin: { ...pkg.hhPlugin, runtimeApi: rangeFor(release) },
+      }),
     );
     await writeFile(
       join(root, 'package/index.js'),
@@ -76,10 +80,14 @@ async function registry(t, releases = [version]) {
     const versions = {};
     for (const [release, archive] of archives) {
       const file = release + '.tgz';
-      if (path === '/' + file) return res.end(archive);
+      if (path === '/' + file) {
+        downloads.push(release);
+        return res.end(archive);
+      }
       versions[release] = {
         ...pkg,
         version: release,
+        hhPlugin: { ...pkg.hhPlugin, runtimeApi: rangeFor(release) },
         dist: {
           tarball: url + file,
           integrity: 'sha512-' + createHash('sha512').update(archive).digest('base64'),
@@ -88,6 +96,8 @@ async function registry(t, releases = [version]) {
     }
     res.setHeader('Content-Type', 'application/json');
     if (path === '/' + spec + '/latest') return res.end(JSON.stringify(versions[latest]));
+    const exact = releases.find((release) => path === '/' + spec + '/' + release);
+    if (exact) return res.end(JSON.stringify(versions[exact]));
     if (path !== '/' + spec) return res.writeHead(404).end('{}');
     res.end(JSON.stringify({ name: spec, 'dist-tags': { latest }, versions }));
   });
@@ -350,7 +360,7 @@ test('CLI checks and hot-updates the clock from a real npm registry without rein
       installs.push(name);
       await installPluginPackage(name, target, url);
     },
-    (name) => latestPluginVersion(name, url),
+    (name) => latestPluginRelease(name, url),
   );
   const chat = f.chat();
   const cli = (...args) => updateCli(f.url, ...args);
@@ -507,4 +517,34 @@ test('updates respect scope, skip downgrades, preserve disabled configuration an
   await submit();
   assert.equal(installs.length, count + 1);
   assert.deepEqual(await current('clock'), { release: '1.0.2', config: { format: 'utc' } });
+});
+
+test('registry compatibility preflight rejects pinned and latest installs and updates before downloading the archive', async (t) => {
+  const downloads = [];
+  const latest = '2.0.0';
+  const url = await registry(
+    t,
+    [version, latest],
+    (release) => (release === latest ? '^2' : '^1'),
+    downloads,
+  );
+  const service = await runtime(
+    t,
+    (name, target) => installPluginPackage(name, target, url),
+    (name) => latestPluginRelease(name, url),
+  );
+  const chat = service.chat();
+  await assert.rejects(chat.installPlugin(spec), { status: 409 });
+  await assert.rejects(chat.installPlugin(spec + '@' + latest), { status: 409 });
+  assert.deepEqual(downloads, []);
+  await chat.installPlugin(spec + '@' + version);
+  const before = [...downloads];
+  assert.ok(before.includes(version));
+  for (const checkOnly of [true, false]) {
+    const [result] = await chat.updatePlugins({ name: spec, checkOnly });
+    assert.equal(result.error, 'incompatible_runtime');
+  }
+  await assert.rejects(chat.installPlugin(spec + '@' + latest), { status: 409 });
+  assert.deepEqual(downloads, before);
+  assert.equal((await chat.pluginRequest('test-clock', 'GET', '/status')).release, version);
 });

@@ -4,7 +4,7 @@ import {
   acpEntryIdentity,
   harnessKinds,
   installPluginPackage,
-  latestPluginVersion,
+  latestPluginRelease,
 } from '../install/harness-tools.js';
 import { runPluginCommandFromChat } from '../plugins/install-command.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
@@ -650,16 +650,16 @@ async function startWithProvider(
   // A custom installer may use private package names. Never send them to npm by default.
   const lookupVersion =
     dependencies.latestPluginVersion ??
-    (dependencies.installPluginPackage ? undefined : latestPluginVersion);
+    (dependencies.installPluginPackage ? undefined : latestPluginRelease);
   const plugins = createPluginHost({
     packages: {
       root: resolve(config.storage.dataRoot, 'plugins', 'npm'),
       install: dependencies.installPluginPackage ?? installPluginPackage,
       ...(lookupVersion && { latestVersion: lookupVersion }),
     },
-    mountChannel(context, plugin, restore) {
+    mountChannel(context, plugin, restore, trial) {
       if (!ingestion) throw new ApplicationError('unavailable', 'Channel host is not ready');
-      return ingestion.channels.mountPackage(context, plugin, restore);
+      return ingestion.channels.mountPackage(context, plugin, restore, trial);
     },
     displayLanguage: () => readAppDisplayLanguage(deviceEnvironmentFile),
     secrets: (context, pluginId) =>
@@ -701,6 +701,10 @@ async function startWithProvider(
   try {
     for (const registration of registrations) {
       const id = registration.definition.manifest.id;
+      if (registration.developmentTrial) {
+        plugins.register(registration);
+        continue;
+      }
       plugins.register({
         ...registration,
         ...(config.pluginDefaults?.[id] ? { defaults: config.pluginDefaults[id] } : {}),

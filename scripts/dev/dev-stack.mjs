@@ -16,19 +16,26 @@ export function portListening(host, port) {
   });
 }
 
+async function readLoopbackConnection(settings) {
+  const connection = JSON.parse(await readFile(settings.connectionFile, 'utf8'));
+  const url = new URL(connection.url);
+  if (
+    url.protocol !== 'http:' ||
+    !['127.0.0.1', '[::1]'].includes(url.hostname) ||
+    url.username ||
+    url.password ||
+    typeof connection.token !== 'string' ||
+    (settings.gateway.port && Number(url.port) !== settings.gateway.port)
+  )
+    return null;
+  return { connection, url };
+}
+
 export async function runtimeReady(settings) {
   try {
-    const connection = JSON.parse(await readFile(settings.connectionFile, 'utf8'));
-    const url = new URL(connection.url);
-    if (
-      url.protocol !== 'http:' ||
-      !['127.0.0.1', '[::1]'].includes(url.hostname) ||
-      url.username ||
-      url.password ||
-      typeof connection.token !== 'string' ||
-      (settings.gateway.port && Number(url.port) !== settings.gateway.port)
-    )
-      return false;
+    const resolved = await readLoopbackConnection(settings);
+    if (!resolved) return false;
+    const { connection, url } = resolved;
     const response = await fetch(new URL('/v1/status', url), {
       headers: {
         Authorization: `Bearer ${connection.token}`,
@@ -45,9 +52,49 @@ export async function runtimeReady(settings) {
   }
 }
 
+export async function assertReusedRuntimeLocalPlugins(settings, requiredIds, localPlugins = []) {
+  if (!requiredIds.length) return;
+  const flags = localPlugins.map((dir) => `--local-plugin ${JSON.stringify(dir)}`).join(' ');
+  const restartHint = flags
+    ? `请先停止现有 Runtime，再使用相同的本地插件参数重启（例如：pnpm dev ${flags} 或 pnpm runtime:dev ${flags}）。`
+    : '请先停止现有 Runtime，再使用相同的 --local-plugin 参数重启。';
+  let loadedIds;
+  try {
+    const resolved = await readLoopbackConnection(settings);
+    if (!resolved) throw new Error('invalid_connection');
+    const { connection, url } = resolved;
+    const response = await fetch(new URL('/v1/plugins', url), {
+      headers: {
+        Authorization: `Bearer ${connection.token}`,
+        'X-Agent-Id': connection.agentId ?? 'default',
+      },
+      redirect: 'error',
+      signal: AbortSignal.timeout(2000),
+    });
+    if (!response.ok) throw new Error(`http_${response.status}`);
+    const body = await response.json();
+    loadedIds = new Set(
+      (Array.isArray(body?.items) ? body.items : [])
+        .map((item) => item?.manifest?.id)
+        .filter((id) => typeof id === 'string'),
+    );
+  } catch {
+    throw new Error(
+      `无法核对已运行 Runtime Service 的插件清单（需要：${requiredIds.join(', ')}）。${restartHint}`,
+    );
+  }
+  const missing = requiredIds.filter((id) => !loadedIds.has(id));
+  if (missing.length > 0) {
+    throw new Error(
+      `已运行的本地 Runtime Service 未加载请求的本地插件（${missing.join(', ')}）。${restartHint}`,
+    );
+  }
+}
+
 // Own only the children this launcher starts. A reused Runtime is never stopped.
 export function createDevStack({
   ready,
+  verifyReused,
   startRuntime,
   startDesktop,
   log = console.info,
@@ -78,8 +125,11 @@ export function createDevStack({
   const started = (async () => {
     const reused = await ready();
     if (stopped) return false;
-    if (reused) log('复用已就绪的本地 Runtime Service；退出时保留该服务。');
-    else {
+    if (reused) {
+      await verifyReused?.();
+      if (stopped) return false;
+      log('复用已就绪的本地 Runtime Service；退出时保留该服务。');
+    } else {
       runtime = await startRuntime();
       observe(runtime, 'Runtime 开发器');
       log('等待 Runtime Service 编译；编译时间不计入服务就绪超时。');

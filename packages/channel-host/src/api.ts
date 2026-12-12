@@ -27,6 +27,7 @@ export interface ChannelHost {
     context: RequestContext,
     plugin: import('@hi-harness/plugin-sdk').PackageChannel,
     restore: boolean,
+    trial?: import('@hi-harness/plugin-sdk').PluginTrial,
   ): Promise<import('@hi-harness/plugin-sdk').PluginLifecycle>;
   applications(
     context: RequestContext,

@@ -2,6 +2,10 @@ import assert from 'node:assert/strict';
 import { access, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
+import {
+  checkAuthorDependencies,
+  checkAuthorImport,
+} from '../../packages/plugin-sdk/src/author-boundary.ts';
 import { findWorkspaces, root, sourceFiles } from './workspaces.mjs';
 
 const workspaces = await findWorkspaces();
@@ -21,9 +25,58 @@ assert.deepEqual(
   'Root TypeScript references must cover every workspace',
 );
 
+const sdkPackage = JSON.parse(
+  await readFile(path.join(root, 'packages/plugin-sdk/npm/package.json'), 'utf8'),
+);
+checkAuthorDependencies(sdkPackage);
+assert.deepEqual(
+  Object.keys(sdkPackage.exports).sort(),
+  ['.', './browser'],
+  'Unexpected public plugin SDK entry',
+);
+const example = JSON.parse(
+  await readFile(path.join(root, 'tests/fixtures/clock/package.json'), 'utf8'),
+);
+checkAuthorDependencies(example);
+
+// Bundled integrations already use these private adapters. Do not silently extend that
+// exception to new plugins or to packages meant for npm.
+const bundledAdapters = {
+  'channels/composio': ['fs'],
+  'channels/dingtalk': ['fs'],
+  'channels/feishu': ['fs', 'credentials'],
+  'decisions/jev': ['jev-client'],
+  'decisions/llm': ['prompts', 'model-usage'],
+  'decisions/openai': ['openai-decisions-client'],
+  'extensions/hi-harness-chrome': [
+    'client-sdk',
+    'events',
+    'fs',
+    'prompts',
+    'storage',
+    'credentials',
+  ],
+  'models/openai-asr': ['fs'],
+  'models/openai-images': ['fs'],
+  'models/openai-tts': ['fs'],
+  'storage/sqlite': ['fs', 'sqlite-store-shared', 'storage'],
+};
 const graph = new Map();
 for (const { directory, manifest } of workspaces) {
   const label = manifest.name;
+  const authorPackage = Boolean(manifest.hhPlugin?.entry);
+  if (authorPackage) checkAuthorDependencies(manifest, ['@hi-harness/plugin-sdk']);
+  else if (directory.startsWith('plugins/')) {
+    const allowed = [
+      'plugin-sdk',
+      'contracts',
+      ...(bundledAdapters[directory.slice('plugins/'.length)] ?? []),
+    ];
+    checkAuthorDependencies(
+      manifest,
+      allowed.map((name) => '@hi-harness/' + name),
+    );
+  }
   const isHarnessSdk = directory === 'packages/harness-adapter';
   assert.ok(label.startsWith('@hi-harness/'), `${directory}: expected @hi-harness scope`);
   if (isHarnessSdk)
@@ -155,6 +208,7 @@ for (const { directory, manifest } of workspaces) {
     }
     visit(source);
     for (const specifier of specifiers) {
+      if (authorPackage) checkAuthorImport(specifier);
       if (/^(node:)?fs(?:\/promises)?$/.test(specifier)) {
         // SDK fingerprints and native Driver metadata/output stay independent of product file APIs.
         const harnessFile = [

@@ -694,6 +694,8 @@ export const zhCN = {
   'plugins.updatedTo': '已将 {name} 更新至 {version}。',
   'plugins.updatePermissionsRequired':
     '更新需要新权限，请在主聊执行：hh update {package} --allow={permissions}',
+  'plugins.incompatibleRuntime':
+    '{name} 需要 Runtime 插件 API {required}，当前为 {current}。已保留当前插件版本。',
   'plugins.updateFailed': '更新 {name} 失败，已保留当前版本。',
   'plugins.install': '安装插件',
   'plugins.installTitle': '安装 npm 插件',
@@ -3810,6 +3812,8 @@ export const en = {
   'plugins.updatedTo': 'Updated {name} to {version}.',
   'plugins.updatePermissionsRequired':
     'New permissions are required. Run in chat: hh update {package} --allow={permissions}',
+  'plugins.incompatibleRuntime':
+    '{name} requires Runtime plugin API {required}. This Runtime provides {current}. The installed version was kept.',
   'plugins.updateFailed': 'Could not update {name}. The current version was kept.',
   'plugins.install': 'Install plugin',
   'plugins.installTitle': 'Install npm plugin',

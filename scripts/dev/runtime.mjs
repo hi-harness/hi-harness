@@ -13,12 +13,15 @@ import {
   watchSources,
 } from './watch.mjs';
 import { desktopConfigRoot, distribution, distributionFile } from './distribution.mjs';
+import { parseLocalPluginArgs, watchLocalPlugins } from './local-plugins.mjs';
 import { root } from './workspaces.mjs';
 import { prepareLocalConfig } from './local-config.mjs';
 
 await prepareLocalConfig();
 
 const log = (message) => console.info(`[runtime:dev] ${message}`);
+const { directories: localPlugins } = parseLocalPluginArgs(process.argv.slice(2), process.env);
+const localPluginsList = localPlugins.join(process.platform === 'win32' ? ';' : ':');
 const tsc = join(root, 'node_modules/typescript/bin/tsc');
 let initialBuild = true;
 let energyPidFile;
@@ -84,23 +87,30 @@ const loop = createRestartLoop({
   },
   start() {
     if (process.connected) process.send?.({ event: 'runtime.dev.starting' });
-    log('启动 Runtime Service；修改源码、Prompt 或配置后自动重启。');
-    return startProcess(
-      process.execPath,
-      ['--enable-source-maps', join(distribution.directory, 'dist/runtime.js')],
-      {
-        env: {
-          ...process.env,
-          HH_DEV_HARNESS_RESOURCES: resources,
-          HH_ENERGY_DESKTOP_PID_FILE: energyPidFile,
-        },
-        ...(process.platform === 'win32'
-          ? { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] }
-          : {}),
-      },
+    const entry = localPlugins.length
+      ? join(root, 'scripts/dev/runtime-local-plugins.mjs')
+      : join(distribution.directory, 'dist/runtime.js');
+    log(
+      localPlugins.length
+        ? `启动 Runtime Service（显式加载本地开发插件：${localPlugins.join(', ')}）；修改源码、Prompt 或配置后自动重启。`
+        : '启动 Runtime Service；修改源码、Prompt 或配置后自动重启。',
     );
+    return startProcess(process.execPath, ['--enable-source-maps', entry], {
+      env: {
+        ...process.env,
+        ...(localPlugins.length
+          ? {
+              HH_DEV_LOCAL_PLUGINS: localPluginsList,
+            }
+          : {}),
+        HH_DEV_HARNESS_RESOURCES: resources,
+        HH_ENERGY_DESKTOP_PID_FILE: energyPidFile,
+      },
+      ...(process.platform === 'win32' ? { stdio: ['inherit', 'inherit', 'inherit', 'ipc'] } : {}),
+    });
   },
 });
+const closeLocalWatch = await watchLocalPlugins(localPlugins, () => loop.request());
 // Install baseline watches even if the first configuration is malformed.
 closeConfigWatch = watchFiles(
   [
@@ -112,6 +122,7 @@ closeConfigWatch = watchFiles(
 );
 closeSourceWatch = watchSources(await watchedPackages(), () => loop.request(), runtimeSource);
 handleShutdown(async () => {
+  closeLocalWatch();
   closeConfigWatch();
   closeSourceWatch();
   await loop.close();

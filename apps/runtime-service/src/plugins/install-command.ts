@@ -9,6 +9,7 @@ import {
 } from '@hi-harness/contracts';
 import type { ConversationService } from '@hi-harness/conversations';
 import type { PluginHost } from '@hi-harness/plugin-sdk';
+import { PluginRuntimeCompatibilityError, pluginRuntimeApiVersion } from '@hi-harness/plugin-sdk';
 
 function updateReceipt(results: PluginUpdateResult[], zh: boolean) {
   if (!results.length)
@@ -16,32 +17,48 @@ function updateReceipt(results: PluginUpdateResult[], zh: boolean) {
       ? '当前助手没有已安装的 npm 插件。'
       : 'This assistant has no installed npm extensions.';
   return results
-    .map(({ name, currentVersion, latestVersion, status, error, requiredPermissions }) => {
-      const label = name + '@' + currentVersion;
-      if (status === 'failed') {
-        if (error === 'approval_required')
-          return (
-            (zh ? '新增权限，请核对后执行 ' : 'Review new permissions before running ') +
-            'hh update ' +
-            name +
-            ' --allow=' +
-            requiredPermissions!.join(',')
-          );
-        if (error === 'restore_failed')
+    .map(
+      ({
+        name,
+        currentVersion,
+        latestVersion,
+        status,
+        error,
+        requiredPermissions,
+        requiredRuntimeApi,
+        runtimeApiVersion,
+      }) => {
+        const label = name + '@' + currentVersion;
+        if (status === 'failed') {
+          if (error === 'incompatible_runtime')
+            return zh
+              ? `${name}@${latestVersion} 需要 Runtime API ${requiredRuntimeApi}，当前是 ${runtimeApiVersion}。已保留原版本。`
+              : `${name}@${latestVersion} requires Runtime API ${requiredRuntimeApi}; this Runtime provides ${runtimeApiVersion}. The installed version was kept.`;
+          if (error === 'approval_required')
+            return (
+              (zh ? '新增权限，请核对后执行 ' : 'Review new permissions before running ') +
+              'hh update ' +
+              name +
+              ' --allow=' +
+              requiredPermissions!.join(',')
+            );
+          if (error === 'restore_failed')
+            return zh
+              ? label + ' 更新失败，旧版恢复也失败，请检查连接。'
+              : 'Could not restore ' + label + ' after the update failed.';
+          if (error === 'check_failed')
+            return zh ? label + ' 检查更新失败。' : 'Could not check ' + label + ' for updates.';
           return zh
-            ? label + ' 更新失败，旧版恢复也失败，请检查连接。'
-            : 'Could not restore ' + label + ' after the update failed.';
-        if (error === 'check_failed')
-          return zh ? label + ' 检查更新失败。' : 'Could not check ' + label + ' for updates.';
-        return zh
-          ? label + ' 更新失败，已保留原版本。'
-          : 'Could not update ' + label + '. The installed version was kept.';
-      }
-      if (status === 'current') return zh ? label + ' 无需更新。' : label + ' is up to date.';
-      const versions = label + ' → ' + latestVersion;
-      if (status === 'available') return (zh ? '有可用更新 ' : 'Update available for ') + versions;
-      return (zh ? '已更新 ' : 'Updated ') + versions;
-    })
+            ? label + ' 更新失败，已保留原版本。'
+            : 'Could not update ' + label + '. The installed version was kept.';
+        }
+        if (status === 'current') return zh ? label + ' 无需更新。' : label + ' is up to date.';
+        const versions = label + ' → ' + latestVersion;
+        if (status === 'available')
+          return (zh ? '有可用更新 ' : 'Update available for ') + versions;
+        return (zh ? '已更新 ' : 'Updated ') + versions;
+      },
+    )
     .join('\n');
 }
 
@@ -115,6 +132,10 @@ export async function runPluginCommandFromChat(
         ' --allow=' +
         error.permissions.join(',');
     }
+    if (spec && error instanceof PluginRuntimeCompatibilityError)
+      text = zh
+        ? `${spec} 需要 Runtime API ${error.required}，当前是 ${pluginRuntimeApiVersion}。`
+        : error.message;
   }
   await conversations.appendExternalMessage(context, {
     conversationId: input.conversationId,

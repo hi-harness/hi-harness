@@ -308,6 +308,64 @@ test('new permissions need scoped opt-in before import, migrations roll back wit
   ]);
 });
 
+test('Runtime compatibility rejects a candidate before import and preserves installed state', async (t) => {
+  const name = 'compat-clock';
+  const { install, trace, versions } = release(t, extension, (version) => ({
+    capabilities: ['http:register', 'storage:read', 'storage:write'],
+    exclusive: true,
+    ...(version !== '1.0.0' && {
+      runtimeApi: { '1.1.0': '^1.0.0', '2.0.0': '>=2', '3.0.0': 'invalid' }[version],
+    }),
+  }));
+  let attempts = 0;
+  const f = await runtime(
+    t,
+    (...args) => {
+      attempts++;
+      return install(...args);
+    },
+    async () => versions.latest,
+  );
+  const chat = f.chat();
+  await assert.rejects(chat.installPlugin(name + '@2.0.0'), { status: 409 });
+  await assert.rejects(chat.installPlugin(name + '@3.0.0'), { status: 400 });
+  assert.deepEqual(trace.log, []);
+  assert.ok(!(await chat.plugins()).items.some((entry) => entry.manifest.id === name));
+
+  await chat.installPlugin(name); // Packages predating runtimeApi are still supported.
+  await chat.pluginRequest(name, 'POST', '/seed', {});
+  const before = [...trace.log];
+  versions.latest = { version: '2.0.0', runtimeApi: '>=2' };
+  const beforeCheck = attempts;
+  for (const checkOnly of [true, false]) {
+    const [blocked] = await chat.updatePlugins({ name, checkOnly });
+    assert.equal(blocked.error, 'incompatible_runtime');
+    assert.equal(blocked.currentVersion, '1.0.0');
+    assert.equal(blocked.requiredRuntimeApi, '>=2');
+    assert.equal(blocked.runtimeApiVersion, '1.0.0');
+  }
+  assert.equal(attempts, beforeCheck);
+  versions.latest = { version: '2.0.0', runtimeApi: '^1' }; // Recheck the actual downloaded manifest.
+  assert.equal((await chat.updatePlugins({ name }))[0].error, 'incompatible_runtime');
+  assert.equal(attempts, beforeCheck + 1);
+  assert.deepEqual(trace.log, before);
+  assert.deepEqual(await chat.pluginRequest(name, 'GET', '/status'), [{ n: 1 }, { n: 2 }]);
+  await chat.setPluginEnabled(name, false);
+  const disabled = [...trace.log];
+  assert.equal((await chat.updatePlugins({ name }))[0].error, 'incompatible_runtime');
+  assert.deepEqual(trace.log, disabled);
+  await f.restart();
+  const view = () =>
+    chat.plugins().then(({ items }) => items.find((entry) => entry.manifest.id === name));
+  assert.equal((await view()).manifest.version, '1.0.0');
+  assert.equal((await view()).desiredEnabled, false);
+  versions.latest = { version: '1.1.0', runtimeApi: '>=1 <2' };
+  assert.equal((await chat.updatePlugins({ name }))[0].status, 'updated');
+  assert.equal((await view()).desiredEnabled, false);
+  await chat.setPluginEnabled(name, true);
+  assert.deepEqual(await chat.pluginRequest(name, 'GET', '/status'), [{ n: 1 }, { n: 2 }]);
+});
+
 test('permission parsing never approves a bulk action or a protected collection', () => {
   assert.deepEqual(pluginInstallOptions('hh install demo --allow=hooks:listen'), {
     spec: 'demo',

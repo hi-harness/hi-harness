@@ -16,12 +16,15 @@ export interface PluginHostDependencies {
   packages?: {
     root: string;
     install(spec: string, target: string): Promise<void>;
-    latestVersion?(name: string): Promise<string>;
+    latestVersion?(
+      name: string,
+    ): Promise<string | { version: string; runtimeApi?: string | undefined }>;
   };
   mountChannel?(
     context: RequestContext,
     plugin: import('./api.js').PackageChannel,
     restore: boolean,
+    trial?: import('./trial.js').PluginTrial,
   ): Promise<import('./api.js').PluginLifecycle>;
   displayLanguage?(): Promise<IdeaLocale>;
   ideaBindings?(

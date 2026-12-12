@@ -275,7 +275,14 @@ export interface PluginUpdateResult {
   currentVersion: string;
   latestVersion?: string;
   status: 'current' | 'available' | 'updated' | 'failed';
-  error?: 'check_failed' | 'update_failed' | 'approval_required' | 'restore_failed';
+  error?:
+    | 'check_failed'
+    | 'update_failed'
+    | 'approval_required'
+    | 'restore_failed'
+    | 'incompatible_runtime';
+  requiredRuntimeApi?: string;
+  runtimeApiVersion?: string;
   requiredPermissions?: string[];
 }
 

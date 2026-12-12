@@ -34,7 +34,8 @@
     "@hi-harness/model-openai-tts": "workspace:*",
     "@hi-harness/storage-sqlite": "workspace:*",
     "@hi-harness/contracts": "workspace:*",
-    "@hi-harness/fs": "workspace:*"
+    "@hi-harness/fs": "workspace:*",
+    "@hi-harness/plugin-sdk": "workspace:*"
   },
   "hhDesktopAnalytics": {
     "entry": "./src/desktop-analytics.ts",
