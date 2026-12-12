@@ -15,7 +15,7 @@ export function pnpmCommand(args) {
 export async function findWorkspaces() {
   const result = [];
   async function walk(directory) {
-    if (directory === 'apps/native') return;
+    if (directory === 'apps/native' || directory === 'apps/web') return;
     const entries = await readdir(path.join(root, directory), { withFileTypes: true });
     if (entries.some((entry) => entry.name === 'package.json')) {
       const manifest = JSON.parse(

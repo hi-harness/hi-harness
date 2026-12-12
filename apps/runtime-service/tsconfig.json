@@ -84,6 +84,9 @@
     },
     {
       "path": "../../packages/harness-adapter"
+    },
+    {
+      "path": "../../packages/secure-transport"
     }
   ]
 }

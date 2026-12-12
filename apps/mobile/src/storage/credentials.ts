@@ -1,3 +1,4 @@
+import type { Identity } from '@hi-harness/secure-transport/client';
 import * as SecureStore from 'expo-secure-store';
 
 const KEY_PREFIX = 'hh.device.token.';
@@ -34,4 +35,22 @@ export async function deleteDeviceToken(profileId: string): Promise<void> {
   } catch {
     // Best-effort cleanup
   }
+}
+
+// Escape the escape character too so distinct profile IDs never share a Keychain entry.
+function identityKey(profileId: string) {
+  return (
+    'hh.hub.identity.' +
+    profileId.replace(/[^A-Za-z0-9.-]/g, (c) => '_' + c.charCodeAt(0).toString(16).padStart(4, '0'))
+  );
+}
+export async function saveHubDeviceIdentity(profileId: string, identity: Identity) {
+  await SecureStore.setItemAsync(identityKey(profileId), JSON.stringify(identity), SECURE_OPTIONS);
+}
+export async function loadHubDeviceIdentity(profileId: string): Promise<Identity | null> {
+  const text = await SecureStore.getItemAsync(identityKey(profileId), SECURE_OPTIONS);
+  return text ? (JSON.parse(text) as Identity) : null;
+}
+export async function deleteHubDeviceIdentity(profileId: string) {
+  await SecureStore.deleteItemAsync(identityKey(profileId), SECURE_OPTIONS);
 }

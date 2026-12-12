@@ -24,6 +24,7 @@
     "@hi-harness/client-sdk": "workspace:*",
     "@hi-harness/contracts": "workspace:*",
     "@hi-harness/design-tokens": "workspace:*",
+    "@hi-harness/secure-transport": "workspace:*",
     "@react-native-community/netinfo": "11.4.1",
     "expo": "54.0.38",
     "expo-camera": "17.0.10",

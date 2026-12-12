@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  createDirectE2eeChannel,
   DirectTlsError,
   assertSecureDirectUrl,
   assertValidDirectTlsTrust,
@@ -187,4 +188,57 @@ test('createDirectTlsSyncTransportWithNative sends auth frame on open and forwar
   socket.close();
   assert.equal(calls.closedSockets.length, 1);
   assert.equal(closedCount, 0);
+});
+
+test('iOS trust challenge cancellation is distinct from a caller abort', async () => {
+  const { nativeModule, setNextResponse } = createMockNative();
+  const request = createDirectTlsFetchWithNative(nativeModule, {
+    trustMode: 'pin',
+    tlsFingerprintSha256: VALID_PIN,
+  });
+  setNextResponse(() => {
+    throw Object.assign(new Error('Request aborted'), { code: 'aborted' });
+  });
+  await assert.rejects(request('https://test.example'), { code: 'tls_interrupted' });
+  await assert.rejects(request('https://test.example', { signal: AbortSignal.abort() }), {
+    code: 'aborted',
+  });
+});
+
+test('Direct E2EE applies the same trust to native RPC and unwrapped sync frames', async () => {
+  for (const pin of [VALID_PIN, undefined]) {
+    const { nativeModule, calls, emit } = createMockNative();
+    const channel = createDirectE2eeChannel(
+      nativeModule,
+      'https://server.example',
+      'host',
+      'device',
+      pin,
+    );
+    const hello = { type: 'client_hello' };
+    await channel.exchange(hello);
+    const request = calls.requests[0];
+    assert.equal(request.url, 'https://server.example/v1/e2ee/rpc');
+    assert.deepEqual(JSON.parse(request.bodyText), hello);
+    const frames = [];
+    const stream = channel.openStream({
+      onOpen: () => stream.send(hello),
+      onFrame: (frame) => frames.push(frame),
+      onError: assert.fail,
+      onClose: assert.fail,
+    });
+    const socket = calls.openedSockets[0];
+    assert.equal(socket.url, 'wss://server.example/v1/e2ee/stream');
+    for (const options of [socket, request]) {
+      assert.equal(options.trustMode, pin ? 'pin' : 'ca');
+      assert.equal(options.pinnedFingerprint, pin);
+    }
+    const { socketId } = socket;
+    emit('onSocketOpen', { socketId });
+    assert.deepEqual(calls.sentFrames, [{ socketId, text: JSON.stringify(hello) }]);
+    emit('onSocketMessage', { socketId, data: '{"type":"server_hello"}' });
+    stream.close();
+    emit('onSocketMessage', { socketId, data: '{}' });
+    assert.deepEqual(frames, [{ type: 'server_hello' }]);
+  }
 });

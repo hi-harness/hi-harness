@@ -629,9 +629,16 @@ export function desktopAccounts(
               /^\/v1\/model-usage\/(?:prompt-settings|prompts\/[a-f0-9-]{36})$/.test(target));
           const deviceManagementRoute =
             (request.method === 'GET' &&
-              (target === '/v1/direct-access/status' || target === '/v1/devices')) ||
+              (target === '/v1/direct-access/status' ||
+                target === '/v1/devices' ||
+                target === '/v1/hub-access/devices')) ||
             (request.method === 'POST' &&
               (target === '/v1/direct-access/settings' ||
+                target === '/v1/hub-access/pairing' ||
+                target === '/v1/hub-access/rename' ||
+                /^\/v1\/plugins\/(?:hub-connector|direct-lan-connector)\/http\/(?:connect|disconnect|configure|tls|tls-generate|pair-invite|pair-clear|rename-device|revoke|unblock)$/.test(
+                  target,
+                ) ||
                 target === '/v1/devices/pairing' ||
                 target === '/v1/devices/pairing/clear' ||
                 /^\/v1\/devices\/[a-zA-Z0-9_-]{1,128}\/revoke$/.test(target)));

@@ -1,3 +1,8 @@
+import {
+  createHubRelayChannel,
+  type Frame,
+  type WireChannel,
+} from '@hi-harness/secure-transport/client';
 import type { DirectAccessTrustMode, SyncServerMessage } from '@hi-harness/contracts';
 import {
   createGatewayClient,
@@ -370,7 +375,12 @@ export function createDirectTlsFetchWithNative(
       }
       return buildResponseObject(nativeRes, url);
     } catch (error) {
-      throw extractNativeError(error);
+      const failure = extractNativeError(error);
+      // iOS may cancel a server-trust challenge at the URLSession level, without a task ID.
+      if (trust.trustMode === 'pin' && !signal?.aborted && failure.code === 'aborted') {
+        throw new DirectTlsError('tls_interrupted', 'Pinned TLS connection interrupted');
+      }
+      throw failure;
     } finally {
       signal?.removeEventListener('abort', onAbort);
     }
@@ -399,99 +409,149 @@ export function createDirectTlsSyncTransportWithNative(
   );
   const wsOrigin = parsedHttp.origin.replace(/^https:/, 'wss:').replace(/^http:/, 'ws:');
   const wsUrl = `${wsOrigin}/v1/sync`;
-  assertSecureDirectUrl(wsUrl, 'wss:', authOptions.allowInsecureLoopbackHttp ?? false);
-
   return (cursor, receiver): SyncSocket => {
-    const socketId = nextNativeId('ws');
-    let closed = false;
-    let opened = false;
+    const socket = openNativeSocket<SyncServerMessage>(
+      nativeModule,
+      wsUrl,
+      trust,
+      {
+        onOpen() {
+          socket.send({
+            type: 'auth',
+            token: authOptions.token,
+            ...(authOptions.agentId ? { agentId: authOptions.agentId } : {}),
+            ...(authOptions.mode ? { mode: authOptions.mode } : {}),
+            ...(cursor ? { cursor } : {}),
+          });
+        },
+        onFrame: receiver.message,
+        onError: receiver.error,
+        onClose: receiver.close,
+      },
+      authOptions.allowInsecureLoopbackHttp,
+    );
+    return { close: socket.close, ping: () => socket.send({ type: 'ping' }) };
+  };
+}
 
-    const cleanupListeners = () => {
-      subOpen.remove();
-      subMessage.remove();
-      subError.remove();
-      subClose.remove();
-    };
+export function createDirectE2eeChannel(
+  nativeModule: NativeDirectTlsModule,
+  directUrl: string,
+  hostId: string,
+  deviceId: string,
+  tlsFingerprintSha256?: string,
+): WireChannel {
+  const trust: DirectTlsTrust = tlsFingerprintSha256
+    ? { trustMode: 'pin', tlsFingerprintSha256 }
+    : { trustMode: 'ca' };
+  const channel = createHubRelayChannel({
+    directUrl,
+    hostId,
+    deviceId,
+    fetchImpl: createDirectTlsFetchWithNative(nativeModule, trust),
+  });
+  const url = directUrl.replace(/^https:/, 'wss:') + '/v1/e2ee/stream';
+  return {
+    ...channel,
+    openStream: (handlers) => openNativeSocket<Frame>(nativeModule, url, trust, handlers),
+  };
+}
 
-    const subOpen = nativeModule.addListener('onSocketOpen', (event) => {
-      if (event.socketId !== socketId || closed) return;
-      opened = true;
-      const authFrame = JSON.stringify({
-        type: 'auth',
-        token: authOptions.token,
-        ...(authOptions.agentId ? { agentId: authOptions.agentId } : {}),
-        ...(authOptions.mode ? { mode: authOptions.mode } : {}),
-        ...(cursor ? { cursor } : {}),
-      });
-      void nativeModule.sendSocket(socketId, authFrame).catch((err) => {
-        if (!closed) receiver.error(extractNativeError(err));
-      });
+function openNativeSocket<T>(
+  nativeModule: NativeDirectTlsModule,
+  wsUrl: string,
+  trust: DirectTlsTrust,
+  receiver: {
+    onOpen(): void;
+    onFrame(frame: T): void;
+    onError(error: Error): void;
+    onClose(): void;
+  },
+  allowInsecureLoopbackHttp = false,
+) {
+  assertSecureDirectUrl(wsUrl, 'wss:', allowInsecureLoopbackHttp);
+  const socketId = nextNativeId('ws');
+  let closed = false;
+  let opened = false;
+
+  const cleanupListeners = () => {
+    subOpen.remove();
+    subMessage.remove();
+    subError.remove();
+    subClose.remove();
+  };
+
+  const subOpen = nativeModule.addListener('onSocketOpen', (event) => {
+    if (event.socketId !== socketId || closed) return;
+    opened = true;
+    receiver.onOpen();
+  });
+
+  const subMessage = nativeModule.addListener('onSocketMessage', (event) => {
+    if (event.socketId !== socketId || closed) return;
+    try {
+      const parsed = JSON.parse(String(event.data ?? '')) as T;
+      receiver.onFrame(parsed);
+    } catch {
+      receiver.onError(new DirectTlsError('invalid_sync_frame', 'Invalid sync message'));
+    }
+  });
+
+  const subError = nativeModule.addListener('onSocketError', (event) => {
+    if (event.socketId !== socketId || closed) return;
+    const msg = typeof event.message === 'string' ? event.message : 'WebSocket connection failed';
+    receiver.onError(new DirectTlsError('socket_error', msg));
+  });
+
+  const subClose = nativeModule.addListener('onSocketClose', (event) => {
+    if (event.socketId !== socketId || closed) return;
+    closed = true;
+    opened = false;
+    cleanupListeners();
+    receiver.onClose();
+  });
+
+  void nativeModule
+    .openSocket({
+      socketId,
+      url: wsUrl,
+      trustMode: trust.trustMode,
+      ...(trust.trustMode === 'pin' ? { pinnedFingerprint: trust.tlsFingerprintSha256 } : {}),
+      allowInsecureLoopbackHttp,
+    })
+    .catch((err) => {
+      if (closed) return;
+      closed = true;
+      cleanupListeners();
+      receiver.onError(extractNativeError(err));
     });
 
-    const subMessage = nativeModule.addListener('onSocketMessage', (event) => {
-      if (event.socketId !== socketId || closed) return;
-      try {
-        const parsed = JSON.parse(String(event.data ?? '')) as SyncServerMessage;
-        receiver.message(parsed);
-      } catch {
-        receiver.error(new DirectTlsError('invalid_sync_frame', 'Invalid sync message'));
-      }
-    });
-
-    const subError = nativeModule.addListener('onSocketError', (event) => {
-      if (event.socketId !== socketId || closed) return;
-      const msg = typeof event.message === 'string' ? event.message : 'WebSocket connection failed';
-      receiver.error(new DirectTlsError('socket_error', msg));
-    });
-
-    const subClose = nativeModule.addListener('onSocketClose', (event) => {
-      if (event.socketId !== socketId || closed) return;
+  return {
+    close() {
+      if (closed) return;
       closed = true;
       opened = false;
       cleanupListeners();
-      receiver.close();
-    });
-
-    void nativeModule
-      .openSocket({
-        socketId,
-        url: wsUrl,
-        trustMode: trust.trustMode,
-        ...(trust.trustMode === 'pin' ? { pinnedFingerprint: trust.tlsFingerprintSha256 } : {}),
-        allowInsecureLoopbackHttp: authOptions.allowInsecureLoopbackHttp ?? false,
-      })
-      .catch((err) => {
-        if (closed) return;
-        closed = true;
-        cleanupListeners();
-        receiver.error(extractNativeError(err));
+      try {
+        nativeModule.closeSocket(socketId, 1000, '');
+      } catch {
+        // Best-effort close
+      }
+    },
+    send(frame: unknown) {
+      if (closed || !opened) return;
+      void nativeModule.sendSocket(socketId, JSON.stringify(frame)).catch((err) => {
+        if (!closed) receiver.onError(extractNativeError(err));
       });
-
-    return {
-      close() {
-        if (closed) return;
-        closed = true;
-        opened = false;
-        cleanupListeners();
-        try {
-          nativeModule.closeSocket(socketId, 1000, '');
-        } catch {
-          // Best-effort close
-        }
-      },
-      ping() {
-        if (closed || !opened) return;
-        void nativeModule.sendSocket(socketId, JSON.stringify({ type: 'ping' })).catch(() => {
-          // Next error/close event will drive reconnect
-        });
-      },
-    };
+    },
   };
 }
 
 export interface MobileAuthenticatedTransport extends ChatTransport {
   readonly baseUrl: string;
-  readonly trust: DirectTlsTrust;
+  readonly transportKind: 'direct' | 'hub' | 'direct-e2ee';
+  readonly trust?: DirectTlsTrust;
+  close?(): void;
   readonly gateway: GatewayClient;
   readonly fetch: typeof fetch;
   uploadFile(
@@ -610,6 +670,7 @@ export function createAuthenticatedTransportWithNative(
 
   return {
     baseUrl: origin,
+    transportKind: 'direct',
     trust: config.trust,
     gateway,
     fetch: pinnedFetch,

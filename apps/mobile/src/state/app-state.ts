@@ -16,18 +16,30 @@ export interface RuntimeScope {
   readonly agentId: string;
 }
 
-export interface ConnectionProfileRecord {
+export type ProfileSecurity =
+  | {
+      readonly transportKind?: 'direct';
+      readonly trustMode: 'pin' | 'ca';
+      readonly tlsFingerprintSha256?: string;
+    }
+  | {
+      readonly transportKind: 'hub' | 'direct-e2ee';
+      readonly hostId: string;
+      readonly hostSignPublic: string;
+      readonly hostDhPublic: string;
+      readonly trustMode?: never;
+      readonly tlsFingerprintSha256?: string;
+    };
+export type ConnectionProfileRecord = ProfileSecurity & {
   readonly profileId: string;
   readonly runtimeId: string;
   readonly hostName: string;
   readonly endpoint: string;
-  readonly trustMode: 'pin' | 'ca';
-  readonly tlsFingerprintSha256?: string;
   readonly accountId: string;
   readonly accountEmail: string;
   readonly deviceId?: string;
   readonly lastAgentId: string;
-}
+};
 
 export interface FailedSendItem {
   readonly clientMessageId: string;

@@ -70,7 +70,8 @@
     "@hi-harness/memory": "workspace:*",
     "@hi-harness/model-usage": "workspace:*",
     "@hi-harness/execution": "workspace:*",
-    "@hi-harness/harness-adapter": "workspace:*"
+    "@hi-harness/harness-adapter": "workspace:*",
+    "@hi-harness/secure-transport": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

@@ -127,7 +127,9 @@
     {
       "path": "./plugins/decisions/llm"
     },
-    { "path": "./plugins/extensions/hi-harness-chrome" },
+    {
+      "path": "./plugins/extensions/hi-harness-chrome"
+    },
     {
       "path": "./plugins/extensions/devtools"
     },
@@ -193,6 +195,12 @@
     },
     {
       "path": "./plugins/storage/sqlite"
+    },
+    {
+      "path": "./packages/hub-relay"
+    },
+    {
+      "path": "./packages/secure-transport"
     }
   ]
 }

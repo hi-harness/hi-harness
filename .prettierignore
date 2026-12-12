@@ -27,3 +27,7 @@ apps/mobile/modules/*/android/build/
 
 # Local model traces and immutable replay caches.
 packages/memory/evals/hh-conversation-replay/local/
+
+# Standalone Hub packages and static client.
+hub/**
+apps/web/**

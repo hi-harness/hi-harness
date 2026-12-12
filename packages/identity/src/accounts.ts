@@ -282,6 +282,7 @@ export function createAccountAuthentication(
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const expiresAt = new Date(nowMs + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const publicView = await publicAccount(input.account);
     const grant = await store.createDeviceSession({
       grant: {
         ...(input.device.deviceId ? { deviceId: input.device.deviceId } : {}),
@@ -307,7 +308,7 @@ export function createAccountAuthentication(
     if (!grant) return null;
     lastTouchedAt.set(grant.deviceId, nowMs);
     return {
-      account: await publicAccount(input.account),
+      account: publicView,
       device: toDeviceGrantView(grant, true),
       token,
       expiresAt,
@@ -323,6 +324,14 @@ export function createAccountAuthentication(
     return Boolean(
       account?.passwordHash && expected.length === key.length && timingSafeEqual(key, expected),
     );
+  }
+  async function pairingAccount(owner: AccountRequestContext) {
+    if (owner.principalId !== owner.scope.accountId)
+      return { eligibility: 'owner_required' as const };
+    const account = await store.get(owner.scope.tenantId, owner.scope.accountId);
+    return account
+      ? { eligibility: 'eligible' as const, account }
+      : { eligibility: 'guest' as const };
   }
   return {
     async loginExternal(identity) {
@@ -504,15 +513,19 @@ export function createAccountAuthentication(
         return result;
       });
     },
+    async pairingEligibility(owner) {
+      return (await pairingAccount(owner)).eligibility;
+    },
     async createPairing(owner) {
-      if (owner.principalId !== owner.scope.accountId)
+      const result = await pairingAccount(owner);
+      if (result.eligibility === 'owner_required')
         throw new ApplicationError('forbidden', 'Account owner required');
-      const account = await store.get(owner.scope.tenantId, owner.scope.accountId);
-      if (!account)
+      if (result.eligibility === 'guest')
         throw new ApplicationError(
           'forbidden',
           'A registered or external account is required for multi-device pairing',
         );
+      const { account } = result;
       clearAccountPairing(account.tenantId, account.accountId);
       const pairingCode = randomBytes(24).toString('base64url');
       const expiresAtMs = Date.now() + PAIRING_TTL_MS;

@@ -61,7 +61,26 @@ export async function startGateway(
   options: GatewayOptions,
   input?: GatewayDependencies | GatewayServices,
 ): Promise<GatewayHandle> {
-  const surface = options.surface ?? 'default';
+  return startListener(options, input);
+}
+
+/** Internal Hub bridge. Its address and restricted surface cannot be overridden by configuration. */
+export function startHubLoopbackGateway(
+  dependencies: GatewayDependencies,
+  syncIntervalMs?: number,
+): Promise<GatewayHandle> {
+  return startListener(
+    { host: '127.0.0.1', port: 0, ...(syncIntervalMs ? { syncIntervalMs } : {}) },
+    dependencies,
+    true,
+  );
+}
+async function startListener(
+  options: GatewayOptions,
+  input?: GatewayDependencies | GatewayServices,
+  encryptedTransport = false,
+): Promise<GatewayHandle> {
+  const surface = encryptedTransport ? 'direct_access' : (options.surface ?? 'default');
   const isDirectAccess = surface === 'direct_access';
   const dependencies = input && 'status' in input ? (input as GatewayDependencies) : undefined;
   const services = dependencies
@@ -213,7 +232,11 @@ export async function startGateway(
     }
   }
   const controllers = isDirectAccess
-    ? [ConversationController, AccountController, DeviceOnboardingController]
+    ? [
+        ConversationController,
+        AccountController,
+        ...(encryptedTransport ? [] : [DeviceOnboardingController]),
+      ]
     : [
         HealthController,
         AccountController,
@@ -287,7 +310,13 @@ export async function startGateway(
       return;
     }
     const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
-    if (isDirectAccess && !isDirectAccessRouteAllowed(request.method ?? '', pathname)) {
+    const deviceProfile =
+      encryptedTransport && request.method === 'POST' && pathname === '/v1/client/device-profile';
+    if (
+      isDirectAccess &&
+      !deviceProfile &&
+      !isDirectAccessRouteAllowed(request.method ?? '', pathname)
+    ) {
       respond(response, 404, { error: 'not_found' });
       return;
     }

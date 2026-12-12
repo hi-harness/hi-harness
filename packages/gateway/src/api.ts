@@ -74,6 +74,18 @@ export interface GatewayDependencies {
   sessionDevice?(token: string): Promise<DeviceGrantView | null>;
   /** Direct-access lifecycle, status, settings, and pairing ticket builder. */
   directAccess?: DirectAccessGatewayPort;
+  hubAccess?: {
+    invite(owner: RequestContext): Promise<unknown>;
+    list(owner: RequestContext): unknown[];
+    rename(owner: RequestContext, id: string, alias: string): Promise<unknown>;
+  };
+  remoteTransport?(
+    owner: RequestContext,
+    pluginId: string,
+    path: string,
+    signal: AbortSignal,
+  ): import('@hi-harness/plugin-sdk').RemoteTransport;
+  updateDeviceProfile?(token: string, body: unknown): Promise<unknown>;
   runPluginCommandFromChat?(
     context: RequestContext,
     input: { conversationId: string; clientMessageId: string; text: string },

@@ -52,7 +52,7 @@ test('desktopAccounts forwards direct-access and device routes with X-HH-Host-Cr
     return { base, identity: session.revision };
   }
 
-  // 1. Installed owned host attaches X-HH-Host-Credential for all 6 management routes.
+  // 1. Installed owned host attaches X-HH-Host-Credential only for management routes.
   const owned = await mountProxy({ ownsManagementTarget: true }, true);
   seen.length = 0;
 
@@ -63,6 +63,9 @@ test('desktopAccounts forwards direct-access and device routes with X-HH-Host-Cr
     ['POST', '/v1/devices/pairing'],
     ['POST', '/v1/devices/pairing/clear'],
     ['POST', '/v1/devices/dev_123-abc/revoke'],
+    ['POST', '/v1/hub-access/pairing'],
+    ['POST', '/v1/plugins/hub-connector/http/pair-invite'],
+    ['POST', '/v1/plugins/direct-lan-connector/http/revoke'],
   ]) {
     const res = await fetch(owned.base + '/hh-api' + path, {
       method,
@@ -74,9 +77,22 @@ test('desktopAccounts forwards direct-access and device routes with X-HH-Host-Cr
     });
     assert.equal(res.status, 200, `${method} ${path} failed`);
   }
-  assert.equal(seen.length, 6);
+  assert.equal(seen.length, 9);
   for (const call of seen) {
     assert.equal(call.hostCred, 'local-host-secret-token', `missing host cred on ${call.url}`);
+  }
+
+  for (const path of [
+    '/v1/plugins/other/http/pair-invite',
+    '/v1/plugins/hub-connector/http/unrelated',
+  ]) {
+    const result = await fetch(owned.base + '/hh-api' + path, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-hh-identity': owned.identity },
+      body: '{}',
+    });
+    assert.equal(result.status, 200);
+    assert.equal(seen.at(-1).hostCred, undefined);
   }
 
   // Disallowed device route must be blocked with 403.

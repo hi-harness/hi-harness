@@ -1,0 +1,1148 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Hub Relay · hi harness</title>
+    <style>
+      :root {
+        --bg: #f6f8fa;
+        --paper: #fff;
+        --text: #182331;
+        --muted: #596a7b;
+        --line: #dee4ea;
+        --accent: #087668;
+        --soft: #e5f5ef;
+        --bar: #159b86;
+        --danger: #b63131;
+        --warning: #86520b;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --bg: #101418;
+          --paper: #181f26;
+          --text: #edf3fa;
+          --muted: #a9b8c8;
+          --line: #323e4b;
+          --accent: #69d9c5;
+          --soft: #183a36;
+          --bar: #39b5a3;
+          --danger: #ff9999;
+          --warning: #ffc285;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          14px/1.55 -apple-system,
+          BlinkMacSystemFont,
+          'PingFang SC',
+          sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+      header {
+        background: var(--paper);
+        border-bottom: 1px solid var(--line);
+      }
+      .wrap,
+      main {
+        max-width: 1160px;
+        margin: auto;
+        padding: 0 28px;
+      }
+      .wrap,
+      .row,
+      nav,
+      .brand,
+      .controls {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .wrap {
+        gap: 40px;
+      }
+      .row {
+        justify-content: space-between;
+      }
+      .brand {
+        gap: 10px;
+        font-size: 16px;
+        font-weight: 650;
+      }
+      .brand b {
+        background: #162332;
+        color: white;
+        border-radius: 8px;
+        line-height: 30px;
+        text-align: center;
+        width: 30px;
+        letter-spacing: -1px;
+      }
+      nav {
+        gap: 26px;
+      }
+      a {
+        text-decoration: none;
+        color: var(--muted);
+        font-weight: 550;
+        padding: 21px 1px 18px;
+        border-bottom: 3px solid transparent;
+      }
+      a[aria-current],
+      a:hover {
+        color: var(--accent);
+        border-color: currentColor;
+      }
+      small,
+      .muted,
+      .meta,
+      th,
+      footer {
+        color: var(--muted);
+        font-size: 13px;
+        font-weight: 400;
+      }
+      .meta {
+        margin-left: auto;
+      }
+      main {
+        padding-block: 30px;
+      }
+      h1,
+      h2,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: 25px;
+        letter-spacing: -0.5px;
+      }
+      h2 {
+        font-size: 16px;
+      }
+      .panel,
+      .live {
+        background: var(--paper);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+        margin-top: 16px;
+        padding: 20px 24px;
+      }
+      .live {
+        margin-bottom: 28px;
+      }
+      .live .row {
+        margin-top: 18px;
+        padding-top: 15px;
+        border-top: 1px solid var(--line);
+        justify-content: flex-start;
+        column-gap: 28px;
+      }
+      .live strong {
+        margin-left: 6px;
+        color: var(--text);
+        font-weight: 550;
+      }
+      .metrics {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 18px;
+      }
+      .metric {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        align-items: flex-start;
+        min-width: 0;
+      }
+      .metric strong {
+        font-size: clamp(20px, 2vw, 28px);
+        line-height: 1.3;
+        overflow-wrap: anywhere;
+        letter-spacing: -0.5px;
+      }
+      .live .metric:not(:first-child) {
+        padding-left: 24px;
+        border-left: 1px solid var(--line);
+      }
+      #updated:not(:empty):before,
+      .online:before {
+        content: '';
+        display: inline-block;
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--bar);
+        margin-right: 7px;
+        vertical-align: 2px;
+      }
+      input,
+      button,
+      select {
+        font: inherit;
+        background: var(--paper);
+        color: inherit;
+        border: 1px solid var(--line);
+        padding: 7px 14px;
+        border-radius: 8px;
+        min-width: 0;
+      }
+      button,
+      select,
+      summary {
+        cursor: pointer;
+      }
+      button:hover,
+      select:hover,
+      input:hover {
+        border-color: var(--accent);
+      }
+      .primary {
+        background: #087668;
+        border-color: transparent;
+        color: white;
+      }
+      .primary:hover {
+        background: #075e53;
+      }
+      .danger,
+      #error {
+        color: var(--danger);
+      }
+      #error:not(:empty),
+      #legacy:not(:empty) {
+        margin-top: 14px;
+      }
+      #legacy {
+        color: var(--warning);
+      }
+      #login {
+        max-width: 440px;
+        margin: 10vh auto;
+        padding: 30px;
+      }
+      #login input,
+      #login button {
+        width: 100%;
+        margin-top: 14px;
+      }
+      .segment {
+        display: flex;
+        border-radius: 9px;
+        padding: 3px;
+        background: var(--line);
+      }
+      .segment button {
+        border: none;
+        background: transparent;
+        color: var(--muted);
+        font-weight: 500;
+        padding: 5px 16px;
+        border-radius: 7px;
+      }
+      .segment [aria-pressed='true'] {
+        background: var(--paper);
+        color: var(--text);
+        box-shadow: 0 1px 3px #0001;
+      }
+      #window,
+      #metrics {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+      }
+      #window {
+        gap: 8px;
+      }
+      #window button {
+        border-color: transparent;
+        padding: 12px;
+        text-align: left;
+      }
+      #window button:hover {
+        border-color: var(--line);
+      }
+      #window [aria-pressed='true'],
+      #window [aria-pressed='true'] small {
+        color: var(--accent);
+        background: var(--soft);
+      }
+      #plot {
+        margin: 22px 0 12px;
+      }
+      #bars {
+        display: grid;
+        grid-auto-flow: column;
+        grid-auto-columns: 1fr;
+        align-items: end;
+        min-height: 212px;
+        background: repeating-linear-gradient(to top, var(--line) 0 1px, transparent 1px 25%);
+      }
+      #bars > div {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        font-size: 12px;
+        min-width: 0;
+        gap: 6px;
+      }
+      #bars span {
+        max-width: 100%;
+        overflow-wrap: anywhere;
+      }
+      #bars i {
+        background: var(--bar);
+        width: 56%;
+        max-width: 72px;
+        border-radius: 5px 5px 0 0;
+      }
+      #bars > div:last-child i {
+        background:
+          repeating-linear-gradient(135deg, var(--bar) 0 4px, transparent 4px 7px), var(--soft);
+      }
+      #axis {
+        display: flex;
+        text-align: center;
+        font-size: 12px;
+        color: var(--muted);
+        margin-top: 8px;
+      }
+      #axis span {
+        flex: 1;
+      }
+      footer {
+        margin-top: 16px;
+      }
+      #search label {
+        flex: 1;
+        min-width: 170px;
+      }
+      #search input {
+        width: 100%;
+        margin-top: 5px;
+      }
+      #search {
+        align-items: flex-end;
+      }
+      #scope {
+        overflow-wrap: anywhere;
+      }
+      #metrics {
+        margin: 16px 0;
+      }
+      #metrics strong {
+        font-size: 22px;
+      }
+      .scroll {
+        overflow: auto;
+        max-height: 460px;
+      }
+      #heatmap {
+        display: grid;
+        grid-template-columns: 52px repeat(24, minmax(18px, 1fr));
+        gap: 4px;
+        text-align: center;
+        align-items: center;
+        margin: 12px 0;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      #heatmap i {
+        height: 18px;
+        border-radius: 3px;
+        background: var(--bg);
+      }
+      #heatmap i:hover {
+        outline: 2px solid var(--text);
+      }
+      #heatmap .partial {
+        outline: 1px dashed var(--warning);
+      }
+      summary {
+        font-size: 16px;
+        font-weight: 600;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 13px;
+        margin-top: 10px;
+        white-space: nowrap;
+      }
+      th,
+      td {
+        text-align: left;
+        border-bottom: 1px solid var(--line);
+        padding: 10px 10px 10px 0;
+      }
+      th {
+        position: sticky;
+        top: 0;
+        background: var(--paper);
+      }
+      tr:last-child td {
+        border: none;
+      }
+      table button {
+        padding: 4px 10px;
+        font-size: 12px;
+      }
+      .id {
+        font:
+          12px ui-monospace,
+          monospace;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        max-width: 210px;
+        color: var(--accent);
+        text-align: left;
+        padding: 0;
+        border: none;
+      }
+      .id:hover {
+        text-decoration: underline;
+      }
+      @media (max-width: 760px) {
+        .wrap,
+        main {
+          padding-inline: 16px;
+        }
+        .wrap {
+          gap: 22px;
+          justify-content: space-between;
+        }
+        .meta {
+          display: none;
+        }
+        nav {
+          gap: 16px;
+        }
+        .brand {
+          font-size: 14px;
+          gap: 6px;
+        }
+        a {
+          padding-block: 16px 13px;
+        }
+        main {
+          padding-block: 20px;
+        }
+        h1 {
+          font-size: 21px;
+        }
+        .panel,
+        .live {
+          padding: 16px;
+        }
+        .live .metric:not(:first-child) {
+          padding-left: 0;
+          border: none;
+        }
+        .metrics,
+        #metrics {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        #window {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+          gap: 4px;
+        }
+        #window button {
+          padding: 8px 6px;
+        }
+        .live .row {
+          gap: 8px 16px;
+        }
+        #search label {
+          flex-basis: 100%;
+        }
+        #window strong {
+          font-size: 17px;
+        }
+        .controls,
+        .row {
+          gap: 8px;
+        }
+        .segment button {
+          padding: 5px 12px;
+        }
+        #heatmap {
+          grid-template-columns: 38px repeat(24, minmax(0, 1fr));
+          gap: 2px;
+          font-size: 10px;
+        }
+        #heatmap span:nth-child(2n + 3):nth-child(-n + 25) {
+          font-size: 0;
+        }
+        #heatmap i {
+          border-radius: 2px;
+        }
+        .hours {
+          font-size: 12px;
+          white-space: normal;
+          table-layout: fixed;
+        }
+        .hours td,
+        .hours th {
+          padding-right: 5px;
+          overflow-wrap: anywhere;
+          font-size: 11px;
+        }
+        .hours th:first-child {
+          width: 26%;
+        }
+        .hours th:nth-child(4) {
+          width: 24%;
+        }
+        #bars > div {
+          font-size: 10px;
+        }
+        #bars span {
+          writing-mode: vertical-rl;
+          transform: rotate(180deg);
+        }
+        #bars span {
+          max-width: 100%;
+          overflow-wrap: anywhere;
+        }
+        #bars i {
+          width: 66%;
+        }
+        #axis {
+          font-size: 10px;
+        }
+        #updated {
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <div class="brand"><b>hh</b>Hub Relay</div>
+        <nav><a href="/admin">全局大盘</a><a href="/admin/analysis">查询分析</a></nav>
+        <span class="meta">端到端加密中继 · E2EE</span>
+      </div>
+    </header>
+    <main>
+      <form id="login" class="panel">
+        <h1>管理员登录</h1>
+        <p class="muted">令牌仅保留在当前页面内存中，刷新后需重新输入。</p>
+        <input
+          id="token-input"
+          type="password"
+          required
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Admin Token"
+          placeholder="输入 Admin Token"
+        />
+        <button class="primary">解锁控制台</button>
+      </form>
+      <div role="alert" id="error"></div>
+      <div id="console" hidden>
+        <div class="row">
+          <h1 id="title"></h1>
+          <div class="controls">
+            <span class="muted" id="updated" role="status"></span><button id="refresh">刷新</button>
+          </div>
+        </div>
+        <section id="overview" hidden>
+          <div class="live">
+            <div class="metrics" id="live"></div>
+            <div class="row muted" id="process"></div>
+          </div>
+          <div class="row">
+            <div>
+              <h2>小时趋势</h2>
+              <p class="muted" id="range"></p>
+            </div>
+            <div id="period" class="segment" role="group" aria-label="统计时段">
+              <button value="6" aria-pressed="false">6 小时</button>
+              <button value="12" aria-pressed="true">12 小时</button>
+            </div>
+          </div>
+          <div class="panel">
+            <div id="window" class="metrics" role="group" aria-label="选择趋势指标"></div>
+            <div id="plot">
+              <div id="bars"></div>
+              <div id="axis"></div>
+            </div>
+            <div class="row muted">
+              <span id="caption"></span><span>斜纹表示当前小时，数据仍在累计</span>
+            </div>
+          </div>
+          <footer class="row">
+            <span>时段内按 ID 去重，Host 活动含上下线。流量包含 RPC 和流的双向字节。</span
+            ><span id="policy"></span>
+          </footer>
+        </section>
+        <section id="analysis" hidden>
+          <form id="search" class="panel controls" autocomplete="off">
+            <label>Host ID<input id="host" placeholder="完整 Host ID" spellcheck="false" /></label>
+            <label>设备 ID<input id="device" placeholder="完整设备 ID" spellcheck="false" /></label>
+            <button class="primary">查询</button>
+            <button id="clear" type="button">查看全部</button>
+          </form>
+          <div id="results" hidden>
+            <div class="panel">
+              <h2 id="scope"></h2>
+              <p id="legacy"></p>
+              <div class="metrics" id="metrics"></div>
+              <p class="muted" id="retention"></p>
+              <div class="scroll"><div id="heatmap"></div></div>
+              <small>近 7 日活跃度 · UTC · 颜色越深表示 RPC、开流和流量综合值越高</small>
+            </div>
+            <div class="panel">
+              <div class="row">
+                <h2>小时统计</h2>
+                <select id="history" aria-label="历史范围">
+                  <option value="24">24 小时</option>
+                  <option value="168">7 天</option>
+                  <option value="720">30 天</option>
+                </select>
+              </div>
+              <p class="muted" id="total"></p>
+              <div class="scroll">
+                <table class="hours">
+                  <thead>
+                    <tr>
+                      <th>时间 (UTC)</th>
+                      <th>RPC 次数</th>
+                      <th>新开流</th>
+                      <th>双向流量</th>
+                      <th>活跃设备</th>
+                    </tr>
+                  </thead>
+                  <tbody id="hourly"></tbody>
+                </table>
+              </div>
+            </div>
+            <details class="panel" id="activity">
+              <summary>近期明细 <small id="retention-limit"></small></summary>
+              <div class="scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>时间 (UTC)</th>
+                      <th>类型</th>
+                      <th>Host ID</th>
+                      <th>设备 ID</th>
+                      <th>入站字节</th>
+                    </tr>
+                  </thead>
+                  <tbody id="events"></tbody>
+                </table>
+              </div>
+            </details>
+            <section id="management">
+              <div class="panel">
+                <h2>在线 Host 管理</h2>
+                <div class="scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Host ID</th>
+                        <th>来源 IP</th>
+                        <th>关联设备</th>
+                        <th>活跃流</th>
+                        <th>RPC / 帧数</th>
+                        <th>流量</th>
+                        <th>接入 / 最近活跃 (UTC)</th>
+                        <th>操作</th>
+                      </tr>
+                    </thead>
+                    <tbody id="hosts"></tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="panel">
+                <h2>最近活跃设备 <small>最多 100 台 · UA 为未验证的推测</small></h2>
+                <div class="scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>设备 ID</th>
+                        <th>UA 提示</th>
+                        <th>最近关联 Host</th>
+                        <th>状态</th>
+                        <th>累计 RPC</th>
+                        <th>首次访问 (UTC)</th>
+                        <th>最近活跃 (UTC)</th>
+                      </tr>
+                    </thead>
+                    <tbody id="devices"></tbody>
+                  </table>
+                </div>
+              </div>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const analysisPath = '/admin/analysis';
+      const isAnalysis = () => location.pathname === analysisPath;
+      const el = (tag, text, className) => {
+        const element = document.createElement(tag);
+        if (text !== undefined) element.textContent = text;
+        if (className) element.className = className;
+        return element;
+      };
+      const count = (n) => n.toLocaleString('zh-CN');
+      const bytes = (n) => {
+        const unit = Math.min(4, Math.floor(Math.log2(Math.max(n, 1)) / 10));
+        return (
+          Number((n / 1024 ** unit).toFixed(1)) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit]
+        );
+      };
+      const utc = (ts) => ts.slice(0, 19).replace('T', ' ');
+      function metrics(id, items) {
+        const focused = Array.from($(id).children).indexOf(document.activeElement);
+        $(id).replaceChildren(
+          ...items.map(([label, value, action]) => {
+            const box = el(action ? 'button' : 'div', undefined, 'metric');
+            box.append(
+              el('small', label),
+              el('strong', typeof value === 'number' ? count(value) : value),
+            );
+            if (action) {
+              box.onclick = action;
+              box.setAttribute('aria-pressed', String(label === metric));
+            }
+            return box;
+          }),
+        );
+        if (focused >= 0) $(id).children[focused]?.focus({ preventScroll: true });
+      }
+
+      let token = '',
+        period = 12,
+        metric = 'RPC 次数',
+        filter = {},
+        controller,
+        timer;
+      const indicators = [
+        ['RPC 次数', 'rpcCount'],
+        ['双向流量', 'bytesRelayed'],
+        ['新开流', 'streamOpens'],
+        ['活跃 Host', 'uniqueHosts'],
+        ['活跃设备', 'uniqueDevices'],
+      ];
+      function renderOverview(stats, report) {
+        const s = stats.summary;
+        metrics('live', [
+          ['在线 Host', s.onlineHosts],
+          ['在线设备', s.onlineDevices],
+          ['活跃流', s.activeStreams],
+          ['累计已见设备', s.totalDevicesSeen],
+        ]);
+        const seconds = stats.uptimeSeconds;
+        $('process').replaceChildren(
+          ...[
+            [
+              '本次运行',
+              Math.floor(seconds / 3600) +
+                'h ' +
+                (Math.floor(seconds / 60) % 60) +
+                'm ' +
+                (seconds % 60) +
+                's',
+            ],
+            ['本次 RPC', count(s.rpcCount)],
+            ['本次流量', bytes(s.bytesRelayed)],
+            ['鉴权拦截', count(s.authRejectedCount)],
+          ].map(([label, value]) => {
+            const item = el('span', label);
+            item.append(el('strong', value));
+            return item;
+          }),
+        );
+        $('policy').textContent = stats.authPolicy.hostAuthRequired
+          ? 'Host 强制鉴权'
+          : 'Host 开放注册';
+        const rows = new Map(report.hourly.map((row) => [Date.parse(row.hour), row]));
+        const hours = Array.from(
+          { length: period },
+          (_, i) => new Date(Date.parse(report.currentHour) - (period - 1 - i) * 3600000),
+        );
+        $('overview').querySelector('.panel').hidden = false;
+        $('range').textContent = utc(hours[0].toISOString()).slice(5, 16) + ' UTC 至今';
+        metrics(
+          'window',
+          indicators.map(([label, key]) => [
+            label,
+            key === 'bytesRelayed' ? bytes(report.totals[key]) : report.totals[key],
+            () => {
+              metric = label;
+              renderOverview(stats, report);
+            },
+          ]),
+        );
+        const key = indicators.find(([label]) => label === metric)[1];
+        const format = key === 'bytesRelayed' ? bytes : count;
+        const values = hours.map((hour) => rows.get(+hour)?.[key] ?? 0);
+        const max = Math.max(1, ...values);
+        $('bars').replaceChildren(
+          ...values.map((value, i) => {
+            const col = el('div');
+            col.title =
+              utc(hours[i].toISOString()).slice(0, 16) + ' UTC · ' + metric + ' ' + format(value);
+            const bar = el('i');
+            bar.style.height = (value ? Math.max(2, (168 * value) / max) : 0) + 'px';
+            col.append(el('span', format(value)), bar);
+            return col;
+          }),
+        );
+        $('axis').replaceChildren(
+          ...hours.map((hour) => el('span', hour.toISOString().slice(11, 13))),
+        );
+        $('caption').textContent =
+          metric + ' / 小时 · UTC' + (!report.hourly.length ? ' · 本时段暂无记录' : '');
+      }
+
+      function table(id, rows, empty) {
+        const body = $(id);
+        body.replaceChildren();
+        if (!rows.length) {
+          const cell = body.insertRow().insertCell();
+          cell.colSpan = body.closest('table').tHead.rows[0].cells.length;
+          cell.className = 'muted';
+          cell.textContent = empty;
+        }
+        for (const values of rows) {
+          const row = body.insertRow();
+          for (const value of values) row.insertCell().append(value);
+        }
+      }
+      function lookup(key, id) {
+        if (!id) return '—';
+        const button = el('button', id, 'id');
+        button.onclick = () => search({ [key]: id });
+        return button;
+      }
+      function renderManagement(data) {
+        table(
+          'hosts',
+          data.hosts.map((h) => {
+            const button = el('button', '断开 Host', 'danger');
+            button.onclick = async () => {
+              if (!confirm('断开 Host ' + h.hostId + '？')) return;
+              button.disabled = true;
+              try {
+                await request('/api/hosts/' + encodeURIComponent(h.hostId) + '/disconnect', {
+                  method: 'POST',
+                });
+                refresh();
+              } catch (error) {
+                button.disabled = false;
+                showError(error);
+              }
+            };
+            const time = el('span', utc(h.connectedAt));
+            time.append(el('br'), utc(h.lastSeenAt));
+            return [
+              lookup('hostId', h.hostId),
+              h.ip || '—',
+              h.knownDevices,
+              h.activeStreams,
+              h.rpcCount + ' / ' + h.frameCount,
+              bytes(h.bytesRelayed),
+              time,
+              button,
+            ];
+          }),
+          '暂无在线 Host',
+        );
+        table(
+          'devices',
+          data.devices.map((d) => [
+            lookup('deviceId', d.deviceId),
+            d.uaHint || '—',
+            lookup('hostId', d.hostId),
+            el('span', d.online ? '在线' : '空闲', d.online ? 'online' : 'muted'),
+            d.rpcCount,
+            utc(d.firstSeenAt),
+            utc(d.lastSeenAt),
+          ]),
+          '暂无设备记录',
+        );
+      }
+      function renderHeatmap(days) {
+        const weight = (h) => Math.log1p(h.rpcCount + h.streamOpens + h.bytesRelayed / 1024);
+        const max = Math.max(1, ...days.flatMap((day) => day.hours.map(weight)));
+        const grid = $('heatmap');
+        grid.replaceChildren(
+          el('span', 'UTC'),
+          ...Array.from({ length: 24 }, (_, i) => el('span', i)),
+        );
+        for (const day of days) {
+          grid.append(el('span', day.day.slice(5)));
+          for (const h of day.hours) {
+            const cell = el('i');
+            cell.title =
+              day.day +
+              ' ' +
+              h.hour +
+              ':00 UTC · ' +
+              h.rpcCount +
+              ' RPC · ' +
+              h.streamOpens +
+              ' 新开流 · ' +
+              h.bytesRelayed +
+              ' B · ' +
+              h.activeDevices +
+              ' 设备';
+            if (h.incomplete && filter.hostId) {
+              cell.className = 'partial';
+              cell.title += ' · 缺少旧记录';
+            }
+            if (weight(h))
+              cell.style.background = 'rgba(18,164,128,' + (0.22 + (0.78 * weight(h)) / max) + ')';
+            grid.append(cell);
+          }
+        }
+      }
+      function renderAnalysis(summary, report, recent, stats) {
+        const { hostId, deviceId } = filter;
+        $('scope').textContent =
+          [hostId && 'Host ID ' + hostId, deviceId && '设备 ID ' + deviceId]
+            .filter(Boolean)
+            .join(' · ') || '全部 Host 和设备';
+        const missing = new Set(report.incompleteHours);
+        $('legacy').textContent =
+          summary.incomplete || summary.legacyCohort || missing.size
+            ? hostId
+              ? '旧版小时汇总无法按 Host 拆分。统计和留存仅含可归属的数据，虚线格标出缺失或不完整的小时。'
+              : '旧版小时汇总缺少设备与 Host 的对应关系。主机数仅含已确认的 Host，设备用量保留原值。'
+            : '';
+        const rate = (n) => (n === null ? '—' : (100 * n).toFixed(1) + '%');
+        metrics('metrics', [
+          ['今日活跃设备', summary.todayActiveDevices],
+          ['7 日活跃设备', summary.active7dDevices],
+          ['今日活跃 Host', summary.activeHostsToday],
+          ['次日留存', rate(summary.d1Retention)],
+          ['第 7 日留存', rate(summary.d7Retention)],
+        ]);
+        $('retention').textContent =
+          (hostId
+            ? '按设备在此 Host 首次可归属的活动日计算，回访须在同一 Host。'
+            : '按设备首次出现日计算，回访可在任一 Host。') +
+          '按 UTC 自然日统计，— 表示暂无符合条件的设备。';
+        renderHeatmap(summary.heatmap);
+        const t = report.totals;
+        $('total').textContent =
+          count(t.rpcCount) +
+          ' RPC · ' +
+          count(t.streamOpens) +
+          ' 新开流 · ' +
+          bytes(t.bytesRelayed) +
+          ' · ' +
+          t.uniqueHosts +
+          ' 个 Host · ' +
+          t.uniqueDevices +
+          ' 台设备';
+        if (missing.size && hostId) {
+          $('total').textContent = report.hourly.length
+            ? '已确认部分 · ' + $('total').textContent
+            : '仅有旧版汇总，无法确认此 Host 的用量。';
+        }
+        const rows = new Map(report.hourly.map((r) => [r.hour, r]));
+        if (hostId) for (const hour of missing) if (!rows.has(hour)) rows.set(hour, null);
+        table(
+          'hourly',
+          [...rows.keys()]
+            .sort()
+            .reverse()
+            .map((hour) => {
+              const r = rows.get(hour);
+              const label = utc(hour).slice(5, 16);
+              return r
+                ? [
+                    label + (hostId && missing.has(hour) ? '（部分）' : ''),
+                    count(r.rpcCount),
+                    count(r.streamOpens),
+                    bytes(r.bytesRelayed),
+                    r.uniqueDevices ?? 1,
+                  ]
+                : [label + '（旧记录无法分摊）', '—', '—', '—', '—'];
+            }),
+          '所选时段暂无匹配记录',
+        );
+        if (recent) {
+          $('retention-limit').textContent =
+            '保留期 ' + recent.logHours + ' 小时内，最多显示最新 200 条';
+          table(
+            'events',
+            recent.events.map((e) => [
+              utc(e.ts),
+              e.kind,
+              lookup('hostId', e.hostId),
+              lookup('deviceId', e.deviceId),
+              e.bytes,
+            ]),
+            '保留期内暂无匹配明细',
+          );
+        }
+        $('management').hidden = !stats;
+        if (stats) renderManagement(stats);
+        $('results').hidden = false;
+      }
+      async function request(path, options) {
+        const response = await fetch(path, {
+          ...options,
+          headers: { authorization: 'Bearer ' + token },
+        });
+        if (response.status === 401) throw new Error('unauthorized');
+        if (!response.ok) throw new Error('request failed');
+        return response.json();
+      }
+      function showError(error) {
+        if (error.message === 'unauthorized') {
+          token = '';
+          clearTimeout(timer);
+          controller?.abort();
+          $('console').hidden = true;
+          $('login').hidden = false;
+          $('token-input').focus();
+          $('error').textContent = '管理员令牌无效，请重新输入。';
+        } else {
+          $('updated').textContent = '';
+          $('error').textContent = '请求失败，数据未更新。请检查连接后重试。';
+        }
+      }
+      async function refresh() {
+        clearTimeout(timer);
+        controller?.abort();
+        if (!token) return;
+        controller = new AbortController();
+        const { signal } = controller;
+        const get = (path) => request(path, { signal });
+        const analysis = isAnalysis();
+        try {
+          if (analysis) {
+            const params = new URLSearchParams(filter);
+            const api = '/api/analytics/';
+            const reports = await Promise.all([
+              get(api + 'summary?days=7&' + params),
+              get(api + 'hourly?hours=' + $('history').value + '&' + params),
+              $('activity').open ? get(api + 'recent?limit=200&' + params) : null,
+              params.size ? null : get('/api/stats'),
+            ]);
+            if (signal.aborted) return;
+            renderAnalysis(...reports);
+          } else {
+            const data = await Promise.all([
+              get('/api/stats?view=summary'),
+              get('/api/analytics/hourly?hours=' + period),
+            ]);
+            if (signal.aborted) return;
+            renderOverview(...data);
+          }
+          $('error').textContent = '';
+          $('login').hidden = true;
+          $('console').hidden = false;
+          $('overview').hidden = analysis;
+          $('analysis').hidden = !analysis;
+          $('updated').textContent =
+            '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false });
+        } catch (error) {
+          if (!signal.aborted) showError(error);
+        } finally {
+          if (token && !signal.aborted) timer = setTimeout(refresh, analysis ? 15000 : 5000);
+        }
+      }
+      function route() {
+        const title = isAnalysis() ? '查询分析' : '全局大盘';
+        document.title = title + ' · Hub Relay';
+        $('title').textContent = title;
+        for (const link of document.querySelectorAll('nav a')) {
+          if ((link.pathname === analysisPath) === isAnalysis())
+            link.setAttribute('aria-current', 'page');
+          else link.removeAttribute('aria-current');
+        }
+        $('overview').hidden = true;
+        $('analysis').hidden = !isAnalysis();
+        $('results').hidden = true;
+        $('updated').textContent = '';
+        refresh();
+      }
+      for (const link of document.querySelectorAll('nav a')) {
+        link.onclick = (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          if (location.pathname !== link.pathname) history.pushState(null, '', link.pathname);
+          route();
+        };
+      }
+      window.onpopstate = route;
+      $('login').onsubmit = (e) => {
+        e.preventDefault();
+        token = $('token-input').value.trim();
+        $('token-input').value = '';
+        if (token) refresh();
+      };
+      $('refresh').onclick = () => refresh();
+      for (const button of $('period').children) {
+        button.onclick = () => {
+          period = Number(button.value);
+          for (const option of $('period').children)
+            option.setAttribute('aria-pressed', String(option === button));
+          $('overview').querySelector('.panel').hidden = true;
+          $('range').textContent = '正在加载…';
+          refresh();
+        };
+      }
+      function search(params) {
+        filter = params;
+        $('host').value = params.hostId || '';
+        $('device').value = params.deviceId || '';
+        $('results').hidden = true;
+        $('updated').textContent = '正在查询…';
+        refresh();
+      }
+      $('search').onsubmit = (e) => {
+        e.preventDefault();
+        const params = {};
+        for (const [key, id] of [
+          ['hostId', 'host'],
+          ['deviceId', 'device'],
+        ]) {
+          const value = $(id).value.trim();
+          if (value && !/^[a-f0-9]{16,64}$/i.test(value)) {
+            $(id).setCustomValidity('请输入 16 至 64 位十六进制 ID');
+            $(id).reportValidity();
+            $(id).setCustomValidity('');
+            return;
+          }
+          if (value) params[key] = value;
+        }
+        search(params);
+      };
+      $('clear').onclick = () => search({});
+      $('history').onchange = () => {
+        $('hourly').replaceChildren();
+        $('total').textContent = '正在加载…';
+        refresh();
+      };
+      $('activity').ontoggle = () => {
+        if (isAnalysis() && $('activity').open) {
+          $('events').replaceChildren();
+          refresh();
+        }
+      };
+      route();
+    </script>
+  </body>
+</html>

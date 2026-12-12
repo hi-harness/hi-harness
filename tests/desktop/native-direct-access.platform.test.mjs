@@ -12,6 +12,9 @@ import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist
 import { pairWithTicket, parsePairingUri } from '../../packages/client-sdk/dist/index.js';
 import { createDebugExecution, debugContext } from '../../packages/conversations/dist/debug.js';
 
+import { connectorPackage } from '../support/remote-connector.mjs';
+import { startHubRelayServer } from '../../packages/hub-relay/dist/index.js';
+import { parseHubPairingUri } from '../../packages/secure-transport/dist/index.js';
 const exec = promisify(execFile);
 
 test(
@@ -21,25 +24,49 @@ test(
     const directory = await mkdtemp(join(tmpdir(), 'hh-native-direct-access-'));
     const nativeDataDir = join(directory, 'desktop-native');
     const hostToken = randomBytes(32).toString('base64url');
+    const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
+    const connectors = await Promise.all([connectorPackage(false), connectorPackage(true)]);
     const service = await startRuntimeService(
       readConfig(
         {},
         {
           version: 1,
           logLevel: 'silent',
-          gateway: { port: 0, syncIntervalMs: 80 },
+          gateway: {
+            port: 0,
+            syncIntervalMs: 80,
+            hubAccess: {
+              enabled: true,
+              relayUrl: relay.url,
+              relayToken: relay.hostToken,
+              allowInsecureLoopbackHttp: true,
+            },
+          },
           storage: { dataRoot: directory },
-          accounts: [{ tenantId: 'native-mac', accountId: 'local-user', token: hostToken }],
+          accounts: [
+            {
+              tenantId: 'native-mac',
+              accountId: 'local-user',
+              token: hostToken,
+              manageHarnesses: true,
+            },
+          ],
           agent: { config: { workspaceRoot: join(directory, 'agents') } },
         },
       ),
       {
         context: debugContext,
+        installPluginPackage(spec, target) {
+          return connectors
+            .find((item) => item.pkg.name === spec)
+            .installPluginPackage(spec, target);
+        },
         createExecution: ({ storage }) => createDebugExecution(storage, 0),
       },
     );
     t.after(async () => {
       await service.stop();
+      await relay.close();
       await rm(directory, { recursive: true, force: true, maxRetries: 3 });
     });
 
@@ -131,6 +158,25 @@ test(
       { signal: t.signal },
     );
     assert.match(revokeOut.stdout, /native direct-access bridge passed/);
+
+    const native = await exec(
+      binary,
+      [
+        'remote',
+        service.url,
+        hostToken,
+        nativeDataDir,
+        relay.url,
+        relay.hostToken,
+        ...connectors.map((x) => x.pkg.name),
+      ],
+      { signal: t.signal },
+    );
+    const invites = JSON.parse(native.stdout.trim());
+    const ids = invites.map(
+      (uri) => parseHubPairingUri(uri, { allowInsecureLoopbackHttp: true }).hostId,
+    );
+    assert.equal(new Set(ids).size, 3);
 
     // 4. Confirm direct listener is now closed (connection refused) and device token is rejected even on loopback.
     const loopbackCheck = await fetch(service.url + '/v1/me', {

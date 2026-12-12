@@ -35,6 +35,8 @@ export interface PluginUiContext {
     tone: 'default' | 'danger',
     persistent?: boolean,
   ): void;
+  /** Guest connector pages only. Desktop owns authentication and the return destination. */
+  openGuestUpgrade?(): void;
   canUseNativeGptImages?(): Promise<boolean>;
   mountSelect?(select: HTMLSelectElement, label: string): { update(): void; unmount(): void };
   mountSwitch?(input: HTMLInputElement, label: string): { update(): void; unmount(): void };

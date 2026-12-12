@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import QRCode from 'qrcode';
 import { Button } from '@heroui/react/button';
 import type {
@@ -12,13 +11,11 @@ import type {
 } from '@hi-harness/contracts';
 import { deviceClient } from '../../host/chat-client.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
-import { Drawer, Icon, SettingsDetailContext } from '../../ui/components.js';
+import { Icon } from '../../ui/components.js';
 import { LoadingLabel } from '../../ui/loading.js';
-import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { UiSwitch } from '../../ui/ui-switch.js';
-import { AccountForm } from '../accounts/account-form.js';
-import { changeIdentity, useAccountLoginOptions } from '../accounts/accounts.js';
+import { GuestUpgradeDialog } from '../accounts/guest-upgrade-drawer.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import {
@@ -96,50 +93,16 @@ function validateHttpsOrigin(raw: string): string | null {
   }
 }
 
-function GuestUpgradeDrawer({ onClose }: { onClose(): void }) {
-  const { options, error } = useAccountLoginOptions();
-  const [busy, setBusy] = useState(false);
-  const providers = options?.items ?? [];
-  const transferGuest = options?.transferGuest;
-
+export function MultiDeviceAccessSettings(props: MultiDeviceAccessSettingsProps) {
+  const { session } = props;
   return (
-    <Drawer
-      title={t('settings.devices.guestAction')}
-      className="prd-dialog multi-device-auth-drawer"
-      focusTitleOnOpen
-      onClose={() => {
-        if (!busy) onClose();
-      }}
-    >
-      {!options && !error ? (
-        <LoadingLabel>{t('settings.accounts.preparingSignIn')}</LoadingLabel>
-      ) : (
-        <AccountForm
-          initialMode="register"
-          transferGuest={transferGuest}
-          providers={providers}
-          onExternalLogin={(providerId) =>
-            changeIdentity('externalLogin', { providerId }, false, {
-              skipOnboarding: true,
-              returnHash: '#devices',
-            })
-          }
-          onBusyChange={setBusy}
-          onSubmit={({ action, input }) =>
-            changeIdentity(action, input, false, {
-              skipOnboarding: true,
-              returnHash: '#devices',
-            })
-          }
-        >
-          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
-        </AccountForm>
-      )}
-    </Drawer>
+    <AccountDeviceSettings
+      key={JSON.stringify([session.account.tenantId, session.account.accountId])}
+      {...props}
+    />
   );
 }
-
-export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettingsProps) {
+function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const isLocalGuest = session.account.kind === 'local';
   const toggleLabelId = useId();
   const advancedPanelId = useId();
@@ -155,7 +118,9 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
   const [endpointDraft, setEndpointDraft] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const [ticket, setTicket] = useState<PairingTicketView>();
+  const [ticket, setTicket] = useState<
+    Pick<PairingTicketView, 'pairingUri' | 'expiresAt'> & { hub: boolean }
+  >();
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [pairingBusy, setPairingBusy] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -264,16 +229,11 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
             </div>
           </div>
         </SettingsFieldGroup>
-        {createPortal(
-          <SettingsDetailContext.Provider value={null}>
-            <OverlayPresence>
-              {accountModalOpen && (
-                <GuestUpgradeDrawer onClose={() => setAccountModalOpen(false)} />
-              )}
-            </OverlayPresence>
-          </SettingsDetailContext.Provider>,
-          document.body,
-        )}
+        <GuestUpgradeDialog
+          open={accountModalOpen}
+          onClose={() => setAccountModalOpen(false)}
+          returnPage="devices"
+        />
       </div>
     );
   }
@@ -304,7 +264,7 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
     try {
       const updated = await deviceClient.updateDirectAccess({ enabled: nextEnabled });
       setStatus(updated);
-      if (!updated.enabled) {
+      if (!updated.enabled && !ticket?.hub) {
         setTicket(undefined);
       }
       showNotice(
@@ -374,14 +334,16 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
     }
   }
 
-  async function handleGeneratePairing() {
+  async function handleGeneratePairing(hub = false) {
     if (pairingBusy) return;
     // Issuing a new code retires the old one even if the reply never reaches us.
     setTicket(undefined);
     setPairingBusy(true);
     try {
-      const issued = await deviceClient.createPairing();
-      setTicket(issued);
+      const issued = hub
+        ? await deviceClient.createHubPairing()
+        : await deviceClient.createPairing();
+      setTicket({ ...issued, hub });
     } catch {
       showError(t('settings.devices.pairingFailed'));
     } finally {
@@ -496,6 +458,22 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
             ) : undefined
           }
         />
+        {status.hubEnabled && !ticket && (
+          <SettingsFormRow
+            label={t('settings.devices.hubPair')}
+            action={
+              <Button
+                className="pill primary"
+                variant="primary"
+                size="sm"
+                isDisabled={pairingBusy}
+                onPress={() => void handleGeneratePairing(true)}
+              >
+                {t('settings.devices.showQr')}
+              </Button>
+            }
+          />
+        )}
         {ticket && (
           <div className="multi-device-qr-panel">
             <div className="multi-device-qr-body">
@@ -534,7 +512,7 @@ export function MultiDeviceAccessSettings({ session }: MultiDeviceAccessSettings
                     variant="secondary"
                     size="sm"
                     isDisabled={pairingBusy}
-                    onPress={() => void handleGeneratePairing()}
+                    onPress={() => void handleGeneratePairing(ticket.hub)}
                   >
                     {t('settings.devices.refreshQr')}
                   </Button>

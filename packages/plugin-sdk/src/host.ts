@@ -538,6 +538,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       },
     };
     try {
+      deps.validateActivation?.(manifest);
       if (manifest.implementation === 'scaffold')
         throw new ApplicationError('not_implemented', 'Scaffold plugins cannot be enabled');
       if (
@@ -572,7 +573,10 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       entry.state = 'enabled';
     } catch (error) {
       entry.state = 'error';
-      entry.error = 'Plugin enable failed; inspect host logs';
+      entry.error =
+        error instanceof ApplicationError && error.code === 'plugin_upgrade_required'
+          ? error.code
+          : 'Plugin enable failed; inspect host logs';
       await dispose(entry).catch((cleanupError) => deps.onError?.(cleanupError, manifest.id));
       deps.onError?.(error, manifest.id);
       throw error;
@@ -767,6 +771,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       const id = source.manifest.id;
       if (reserved(id) || entries.get(id) !== previous)
         throw new ApplicationError('conflict', 'Unexpected or already registered plugin ID');
+      // Reject incompatible packages before stopping or replacing an installed version.
+      deps.validateActivation?.(prepared.registration.definition.manifest);
       const oldSource = previous?.settings.source;
       if (oldSource && source.manifest.kind !== oldSource.manifest.kind)
         throw new ApplicationError('conflict', 'Plugin family cannot change');
@@ -897,7 +903,9 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             };
           }
           if (entry.state !== 'enabled')
-            await activate(entry, true).catch(() => {
+            await activate(entry, true).catch((error) => {
+              if (error instanceof ApplicationError && error.code === 'plugin_upgrade_required')
+                throw error;
               throw new ApplicationError('unavailable', 'Extension activation failed');
             });
           return {
@@ -1358,7 +1366,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         return view(entry);
       });
     },
-    async handleHttp(context, id, method, path, input) {
+    async handleHttp(context, id, method, path, input, remoteTransport) {
       await initialize(context);
       const entry = instance(context, id);
       const route =
@@ -1368,7 +1376,9 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       return invoke(context, () =>
         tracked(entry, async () => {
           const response = await route.handle({
-            ...structuredClone(input),
+            query: structuredClone(input.query),
+            body: structuredClone(input.body),
+            ...(remoteTransport ? { remoteTransport } : {}),
             context: freeze(structuredClone(context)),
             signal: entry.abort.signal,
           });

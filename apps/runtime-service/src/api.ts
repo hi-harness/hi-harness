@@ -22,6 +22,8 @@ import type {
 import type { StorageService } from '@hi-harness/storage';
 
 export interface RuntimeServiceHandle {
+  /** In-process control only. */
+  hubAccess?: Pick<import('./bootstrap/hub-access.js').HubAccessManager, 'getStatus'>;
   url: string;
   storage?: Pick<
     import('@hi-harness/storage').SqliteStorageHandle,
@@ -355,6 +357,12 @@ export interface ModelProviderFileConfig {
   timeoutMs?: number;
   parameters?: Readonly<Record<string, JsonValue>>;
 }
+export interface HubAccessFileConfig {
+  enabled?: boolean;
+  relayUrl?: string;
+  relayToken?: string;
+  allowInsecureLoopbackHttp?: boolean;
+}
 export interface DirectAccessFileConfig {
   enabled?: boolean;
   host?: string;
@@ -375,7 +383,10 @@ export interface HhConfigFile {
     ignoreUnknownIngestionChannels?: boolean;
   };
   logLevel?: LogThreshold;
-  gateway?: Partial<GatewayOptions> & { directAccess?: DirectAccessFileConfig };
+  gateway?: Partial<GatewayOptions> & {
+    directAccess?: DirectAccessFileConfig;
+    hubAccess?: HubAccessFileConfig;
+  };
   databasePath?: string;
   runtimeConfigPath?: string;
   ingestionConfigPath?: string;
@@ -400,7 +411,10 @@ export interface HhConfigFile {
 export interface RuntimeServiceConfig {
   memory?: import('@hi-harness/memory').MemoryConfiguration;
   eventMaxAgeSeconds: number;
-  gateway: GatewayOptions & { directAccess?: DirectAccessFileConfig };
+  gateway: GatewayOptions & {
+    directAccess?: DirectAccessFileConfig;
+    hubAccess?: HubAccessFileConfig;
+  };
   apiToken?: string;
   accounts: readonly LocalAccount[];
   logLevel: LogThreshold;

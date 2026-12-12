@@ -82,6 +82,7 @@ export interface PairingTicketView {
 }
 
 export interface DirectAccessStatusView {
+  hubEnabled?: boolean;
   enabled: boolean;
   listening: boolean;
   listenAddress?: string;

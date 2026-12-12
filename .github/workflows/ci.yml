@@ -73,7 +73,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: pnpm --filter @hi-harness/contracts build && pnpm --filter @hi-harness/client-sdk build && pnpm --filter @hi-harness/design-tokens build
+      - run: pnpm --filter @hi-harness/contracts build && pnpm --filter @hi-harness/client-sdk build && pnpm --filter @hi-harness/design-tokens build && pnpm --filter @hi-harness/secure-transport build
       - name: Prebuild Android project
         env:
           CI: '1'
@@ -91,7 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - uses: ./.github/actions/setup
-      - run: pnpm --filter @hi-harness/contracts build && pnpm --filter @hi-harness/client-sdk build && pnpm --filter @hi-harness/design-tokens build
+      - run: pnpm --filter @hi-harness/contracts build && pnpm --filter @hi-harness/client-sdk build && pnpm --filter @hi-harness/design-tokens build && pnpm --filter @hi-harness/secure-transport build
       - name: Prebuild iOS project
         env:
           CI: '1'

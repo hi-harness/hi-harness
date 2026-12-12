@@ -93,6 +93,35 @@ enum CollectorApp {
                     exit(0)
                 }
 
+                if mode == "remote" {
+                    let owned = DesktopAccounts(config: config, requiresLogin: false, ownsManagementTarget: { _ in true })
+                    let unowned = DesktopAccounts(config: config, requiresLogin: false, ownsManagementTarget: { _ in false })
+                    var uris: [String] = []
+                    let builtin = try await owned.request("/v1/hub-access/pairing", post: true, body: [:]) as? [String: Any]
+                    uris.append(builtin!["pairingUri"] as! String)
+                    _ = try await owned.request("/v1/devices/pairing/clear", post: true, body: [:])
+                    for spec in args[7...] {
+                        let installed = try await owned.request("/v1/plugins/install", post: true, body: ["spec": spec]) as? [String: Any]
+                        let id = installed!["pluginId"] as! String
+                        let route = "/v1/plugins/\(id)/http/"
+                        let settings: [String: Any] = id == "hub-connector"
+                            ? ["relayUrl": args[5], "hostToken": args[6]]
+                            : ["bindHost": "127.0.0.1", "port": 0]
+                        _ = try await owned.request(route + "connect", post: true, body: settings)
+                        do {
+                            _ = try await unowned.request(route + "pair-invite", post: true, body: [:])
+                            preconditionFailure("Unowned connector must not authorize pairing")
+                        } catch let err as BridgeError where err.code == "forbidden" {}
+                        let invite = try await owned.request(route + "pair-invite", post: true, body: [:]) as? [String: Any]
+                        uris.append(invite!["pairingUri"] as! String)
+                        let cleared = try await owned.request(route + "pair-clear", post: true, body: [:]) as? [String: Any]
+                        precondition(cleared?["cleared"] as? Int == 1)
+                        _ = try await owned.request(route + "disconnect", post: true, body: [:])
+                    }
+                    print(String(data: try JSONSerialization.data(withJSONObject: uris), encoding: .utf8)!)
+                    exit(0)
+                }
+
                 if mode == "verify-and-revoke" {
                     let deviceId = args[5]
                     let owned = DesktopAccounts(

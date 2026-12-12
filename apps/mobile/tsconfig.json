@@ -21,6 +21,7 @@
     },
     {
       "path": "../../packages/design-tokens"
-    }
+    },
+    { "path": "../../packages/secure-transport" }
   ]
 }

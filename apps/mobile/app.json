@@ -13,7 +13,7 @@
       "bundleIdentifier": "com.hiharness.mobile",
       "infoPlist": {
         "NSCameraUsageDescription": "Scan QR codes to securely pair with your hi harness Runtime.",
-        "NSPhotoLibraryUsageDescription": "Choose photos to send as chat attachments.",
+        "NSPhotoLibraryUsageDescription": "Choose a pairing QR code or a chat attachment.",
         "NSLocalNetworkUsageDescription": "Connect directly to your hi harness Runtime on the local network."
       }
     },
@@ -32,11 +32,12 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Allow hi harness to attach photos to your chats."
+          "photosPermission": "Allow hi harness to read pairing QR codes or attach photos to chats."
         }
       ],
       "expo-secure-store",
-      "expo-sqlite"
+      "expo-sqlite",
+      "./plugins/with-ios-scene.cjs"
     ]
   }
 }

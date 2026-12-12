@@ -1,0 +1,195 @@
+import type { Frame } from './crypto.js';
+import { relayOrigin, type RelayPolicy } from './pairing.js';
+export interface StreamHandlers {
+  onOpen(): void;
+  onClose(): void;
+  onFrame(frame: Frame): void;
+  onError(error: Error): void;
+}
+export interface WireStream {
+  send(frame: Frame): void;
+  close(): void;
+}
+export interface WireChannel {
+  readonly kind: string;
+  exchange(envelope: Frame, signal?: AbortSignal): Promise<Frame>;
+  openStream(handlers: StreamHandlers): WireStream;
+}
+export function createHubRelayChannel({
+  relayUrl,
+  directUrl,
+  hostId,
+  deviceId,
+  fetchImpl = globalThis.fetch,
+  WebSocketImpl = globalThis.WebSocket,
+  ...policy
+}: RelayPolicy & {
+  relayUrl?: string;
+  directUrl?: string;
+  hostId: string;
+  deviceId: string;
+  fetchImpl?: typeof fetch;
+  WebSocketImpl?: typeof WebSocket;
+}): WireChannel {
+  const isDirect = Boolean(directUrl);
+  const route = isDirect ? 'e2ee' : 'relay';
+  const wrap = (envelope: Frame) =>
+    JSON.stringify(isDirect ? envelope : { targetHostId: hostId, deviceId, envelope });
+  if (directUrl !== undefined && (relayUrl !== undefined || !directUrl.startsWith('https://')))
+    throw new Error('invalid_direct_origin');
+  const normalized = relayOrigin(directUrl ?? relayUrl ?? '', policy).replace(/^ws/, 'http');
+  const wsBase = normalized.replace(/^http/, 'ws');
+  return {
+    kind: isDirect ? 'direct' : 'hub_relay',
+    async exchange(envelope, signal) {
+      const response = await fetchImpl(`${normalized}/v1/${route}/rpc`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+        },
+        body: wrap(envelope),
+        redirect: 'error',
+        credentials: 'omit',
+        signal: signal ?? null,
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const code = body.error ?? body.envelope?.error ?? 'relay_http_' + response.status;
+        throw Object.assign(new Error(code), { status: response.status, code });
+      }
+      return body.envelope ?? body;
+    },
+
+    openStream({ onFrame, onOpen, onClose, onError }) {
+      const qs = new URLSearchParams({ role: 'client', hostId, deviceId });
+      const socket = new WebSocketImpl(
+        `${wsBase}/v1/${route}/stream${isDirect ? '' : '?' + qs.toString()}`,
+      );
+      let closed = false;
+      socket.onopen = () => {
+        if (!closed) onOpen?.();
+      };
+      socket.onmessage = (event) => {
+        if (closed) return;
+        try {
+          const text = typeof event.data === 'string' ? event.data : String(event.data);
+          const packet = JSON.parse(text);
+          onFrame(packet.envelope ?? packet);
+        } catch (err) {
+          onError?.(err instanceof Error ? err : new Error('invalid_frame'));
+        }
+      };
+      socket.onerror = () => {
+        if (!closed)
+          onError?.(new Error(isDirect ? 'Direct WebSocket error' : 'Relay WebSocket error'));
+      };
+      socket.onclose = () => {
+        if (!closed) {
+          closed = true;
+          onClose?.();
+        }
+      };
+      return {
+        send(envelope) {
+          if (!closed && socket.readyState === 1) {
+            socket.send(wrap(envelope));
+          }
+        },
+        close() {
+          if (closed) return;
+          closed = true;
+          try {
+            socket.close();
+          } catch {}
+        },
+      };
+    },
+  };
+}
+
+/**
+ * Automatic channel failover: tries channels in priority order (e.g. [Direct, HubRelay]).
+ * If the primary channel fails with a network/availability error, falls back seamlessly.
+ */
+export function createAutoChannel(channels: readonly WireChannel[]): WireChannel {
+  if (channels.length === 0) {
+    throw new Error('createAutoChannel requires at least one channel');
+  }
+  let activeIndex = 0;
+
+  return {
+    get kind() {
+      return channels[activeIndex]!.kind;
+    },
+    async exchange(envelope, signal) {
+      let lastError;
+      for (let offset = 0; offset < channels.length; offset++) {
+        const idx = (activeIndex + offset) % channels.length;
+        try {
+          const result = await channels[idx]!.exchange(envelope, signal);
+          activeIndex = idx;
+          return result;
+        } catch (err) {
+          lastError = err;
+          // Do not mask application/auth rejections (401/403/429) as transport outages.
+          const status = (err as { status?: number } | null)?.status;
+          if (signal?.aborted || (status && status >= 400 && status < 500 && status !== 408)) {
+            throw err;
+          }
+        }
+      }
+      throw lastError;
+    },
+
+    openStream(handlers) {
+      let currentStream: WireStream | undefined;
+      let stopped = false;
+      let opened = false;
+      let attemptOffset = 0;
+
+      const tryConnect = () => {
+        if (stopped) return;
+        const idx = (activeIndex + attemptOffset) % channels.length;
+        let failedBeforeOpen = false;
+        currentStream = channels[idx]!.openStream({
+          onOpen() {
+            opened = true;
+            activeIndex = idx;
+            handlers.onOpen?.();
+          },
+          onFrame: handlers.onFrame,
+          onError(err) {
+            if (!opened && attemptOffset + 1 < channels.length) {
+              failedBeforeOpen = true;
+              currentStream?.close();
+              attemptOffset++;
+              tryConnect();
+              return;
+            }
+            handlers.onError?.(err instanceof Error ? err : new Error('invalid_frame'));
+          },
+          onClose() {
+            if (failedBeforeOpen || stopped) return;
+            if (!opened && attemptOffset + 1 < channels.length) {
+              attemptOffset++;
+              tryConnect();
+              return;
+            }
+            handlers.onClose?.();
+          },
+        });
+      };
+
+      tryConnect();
+      return {
+        send(envelope) {
+          currentStream?.send(envelope);
+        },
+        close() {
+          stopped = true;
+          currentStream?.close();
+        },
+      };
+    },
+  };
+}

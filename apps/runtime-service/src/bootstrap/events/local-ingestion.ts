@@ -233,6 +233,7 @@ export async function startConfiguredIngestionService(
     await writeRuntimeState(dataDirectory, service.url);
     return {
       url: service.url,
+      ...(service.hubAccess ? { hubAccess: service.hubAccess } : {}),
       ...(service.storage ? { storage: service.storage } : {}),
       ...(service.localRuntimes ? { localRuntimes: service.localRuntimes } : {}),
       ...(service.tryPauseForRestart ? { tryPauseForRestart: service.tryPauseForRestart } : {}),

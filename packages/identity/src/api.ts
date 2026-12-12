@@ -58,6 +58,10 @@ export interface AccountAuthentication {
     input: AccountPasswordChange,
     deviceId?: string | null,
   ): Promise<{ account: AccountView; token: string; expiresAt: string }>;
+  /** Read-only hint for connector pages. Issuance always rechecks the account. */
+  pairingEligibility(
+    context: AccountRequestContext,
+  ): Promise<'eligible' | 'guest' | 'owner_required'>;
   createPairing(context: AccountRequestContext): Promise<IssuedPairingCode>;
   clearPairing(context: AccountRequestContext): Promise<void>;
   exchangePairing(input: {

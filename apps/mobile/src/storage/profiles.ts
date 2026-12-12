@@ -1,13 +1,11 @@
 import * as SQLite from 'expo-sqlite';
-import type { DirectAccessTrustMode } from '@hi-harness/contracts';
+import type { ProfileSecurity } from '../state/app-state';
 
-export interface SavedRuntimeProfile {
+export type SavedRuntimeProfile = ProfileSecurity & {
   profileId: string;
   runtimeId: string;
   hostName: string;
   endpoint: string;
-  trustMode: DirectAccessTrustMode;
-  tlsFingerprintSha256?: string;
   accountId: string;
   accountName: string;
   accountEmail: string;
@@ -16,9 +14,13 @@ export interface SavedRuntimeProfile {
   activeAgentId?: string;
   isActive: boolean;
   lastConnectedAt: string;
-}
+};
 
 interface ProfileRow {
+  transport_kind: string;
+  host_id: string | null;
+  host_sign_public: string | null;
+  host_dh_public: string | null;
   profile_id: string;
   runtime_id: string;
   host_name: string;
@@ -39,8 +41,8 @@ let dbInstance: SQLite.SQLiteDatabase | null = null;
 
 export function getMobileDatabase(): SQLite.SQLiteDatabase {
   if (!dbInstance) {
-    dbInstance = SQLite.openDatabaseSync('hh_mobile_v1.db');
-    dbInstance.execSync(`
+    const db = SQLite.openDatabaseSync('hh_mobile_v1.db');
+    db.execSync(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS connection_profiles (
         profile_id TEXT PRIMARY KEY NOT NULL,
@@ -77,18 +79,54 @@ export function getMobileDatabase(): SQLite.SQLiteDatabase {
         PRIMARY KEY (scope_key, conversation_id)
       );
     `);
+    db.withTransactionSync(() => {
+      const columns = new Set(
+        db
+          .getAllSync<{ name: string }>('PRAGMA table_info(connection_profiles)')
+          .map((row) => row.name),
+      );
+      for (const [name, definition] of Object.entries({
+        transport_kind: "TEXT NOT NULL DEFAULT 'direct'",
+        host_id: 'TEXT',
+        host_sign_public: 'TEXT',
+        host_dh_public: 'TEXT',
+      })) {
+        if (!columns.has(name))
+          db.execSync(`ALTER TABLE connection_profiles ADD COLUMN ${name} ${definition}`);
+      }
+    });
+    dbInstance = db;
   }
   return dbInstance;
 }
 
+function securityFromRow(row: ProfileRow): ProfileSecurity {
+  if (row.transport_kind === 'hub' || row.transport_kind === 'direct-e2ee') {
+    if (!row.host_id || !row.host_sign_public || !row.host_dh_public)
+      throw new Error('Incomplete E2EE profile');
+    return {
+      transportKind: row.transport_kind,
+      ...(row.transport_kind === 'direct-e2ee' && row.tls_fingerprint_sha256
+        ? { tlsFingerprintSha256: row.tls_fingerprint_sha256 }
+        : {}),
+      hostId: row.host_id,
+      hostSignPublic: row.host_sign_public,
+      hostDhPublic: row.host_dh_public,
+    };
+  }
+  return {
+    transportKind: 'direct',
+    trustMode: row.trust_mode === 'pin' ? 'pin' : 'ca',
+    ...(row.tls_fingerprint_sha256 ? { tlsFingerprintSha256: row.tls_fingerprint_sha256 } : {}),
+  };
+}
 function rowToProfile(row: ProfileRow): SavedRuntimeProfile {
   return {
     profileId: row.profile_id,
     runtimeId: row.runtime_id,
     hostName: row.host_name,
     endpoint: row.endpoint,
-    trustMode: row.trust_mode === 'pin' ? 'pin' : 'ca',
-    ...(row.tls_fingerprint_sha256 ? { tlsFingerprintSha256: row.tls_fingerprint_sha256 } : {}),
+    ...securityFromRow(row),
     accountId: row.account_id,
     accountName: row.account_name,
     accountEmail: row.account_email,
@@ -130,9 +168,13 @@ export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
       `INSERT INTO connection_profiles (
         profile_id, runtime_id, host_name, endpoint, trust_mode, tls_fingerprint_sha256,
         account_id, account_name, account_email, device_id, device_name, active_agent_id,
-        is_active, last_connected_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        is_active, last_connected_at, transport_kind, host_id, host_sign_public, host_dh_public
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(profile_id) DO UPDATE SET
+        transport_kind = excluded.transport_kind,
+        host_id = excluded.host_id,
+        host_sign_public = excluded.host_sign_public,
+        host_dh_public = excluded.host_dh_public,
         host_name = excluded.host_name,
         endpoint = excluded.endpoint,
         trust_mode = excluded.trust_mode,
@@ -149,7 +191,7 @@ export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
         profile.runtimeId,
         profile.hostName,
         profile.endpoint,
-        profile.trustMode,
+        profile.trustMode ?? profile.transportKind,
         profile.tlsFingerprintSha256 ?? null,
         profile.accountId,
         profile.accountName,
@@ -159,6 +201,10 @@ export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
         profile.activeAgentId ?? null,
         profile.isActive ? 1 : 0,
         profile.lastConnectedAt,
+        profile.transportKind ?? 'direct',
+        'hostId' in profile ? profile.hostId : null,
+        'hostId' in profile ? profile.hostSignPublic : null,
+        'hostId' in profile ? profile.hostDhPublic : null,
       ],
     );
   });

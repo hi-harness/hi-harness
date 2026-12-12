@@ -1,3 +1,4 @@
+import { relayOrigin } from '@hi-harness/secure-transport';
 import path from 'node:path';
 import { validateGatewayAddress } from '@hi-harness/gateway';
 import { readLocalConfigText } from '@hi-harness/fs';
@@ -137,9 +138,24 @@ function parseFile(input: unknown): HhConfigFile {
         'syncIntervalMs',
         'heartbeatMs',
         'directAccess',
+        'hubAccess',
       ],
       'gateway',
     );
+    if (gateway['hubAccess'] !== undefined) {
+      const hub = record(gateway['hubAccess'], 'gateway.hubAccess');
+      keys(
+        hub,
+        ['enabled', 'relayUrl', 'relayToken', 'allowInsecureLoopbackHttp'],
+        'gateway.hubAccess',
+      );
+      for (const key of ['enabled', 'allowInsecureLoopbackHttp']) {
+        if (hub[key] !== undefined && typeof hub[key] !== 'boolean')
+          invalid('gateway.hubAccess.' + key, 'expected a boolean');
+      }
+      for (const key of ['relayUrl', 'relayToken'])
+        if (hub[key] !== undefined) text(hub[key], 'gateway.hubAccess.' + key);
+    }
     if (gateway['directAccess'] !== undefined) {
       const direct = record(gateway['directAccess'], 'gateway.directAccess');
       keys(
@@ -376,6 +392,17 @@ export function readConfig(
     accounts = parseAccounts(value, 'HH_ACCOUNTS_JSON');
   } else if (token !== undefined)
     accounts = [{ accountId: 'local-developer', tenantId: 'local', token }];
+  const hub = file.gateway?.hubAccess;
+  const relayUrl = env['HH_HUB_RELAY_URL'] ?? hub?.relayUrl;
+  const relayToken = env['HH_HUB_RELAY_TOKEN'] ?? hub?.relayToken;
+  const flag = env['HH_HUB_ACCESS_ENABLED'];
+  if (flag !== undefined && !['0', '1', 'true', 'false'].includes(flag))
+    invalid('HH_HUB_ACCESS_ENABLED', 'expected true, false, 1 or 0');
+  const enabled =
+    flag === undefined ? (hub?.enabled ?? Boolean(relayUrl)) : flag === 'true' || flag === '1';
+  if (enabled && !relayUrl) invalid('gateway.hubAccess.relayUrl', 'required when enabled');
+  if (relayUrl !== undefined) relayOrigin(relayUrl, hub);
+  if (relayToken !== undefined) text(relayToken, 'HH_HUB_RELAY_TOKEN');
   const mode = env['HH_DEBUG_EXECUTION'] ?? file.debugExecution;
   if (mode !== undefined && mode !== 'echo' && mode !== 'off')
     throw new Error('HH_DEBUG_EXECUTION must be echo or off');
@@ -432,6 +459,16 @@ export function readConfig(
     ...(decision === undefined ? {} : { decision }),
     gateway: {
       ...file.gateway,
+      ...(hub || relayUrl || flag !== undefined
+        ? {
+            hubAccess: {
+              ...hub,
+              enabled,
+              ...(relayUrl ? { relayUrl } : {}),
+              ...(relayToken ? { relayToken } : {}),
+            },
+          }
+        : {}),
       host,
       port: Number(port),
       allowedOrigins,

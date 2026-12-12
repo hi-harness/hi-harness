@@ -30,12 +30,16 @@ import { LocaleProvider, useLocale, type MobileLanguage } from './i18n/locale';
 import { ChatCoordinatorProvider, useChatCoordinator } from './session/chat-coordinator';
 import { ConnectionProvider, useConnection } from './session/connection-manager';
 import { deletePreference, readPreference, writePreference } from './storage/profiles';
+import { isPairingLink } from '@hi-harness/secure-transport/client';
+import { ensureHubCryptoProvider } from './transport/hub-crypto';
 import { hashPairUrl } from './state/app-state';
 import { ThemeProvider, useTheme, type AppearancePreference } from './theme/theme';
 import { UiWorkbenchScreen } from './workbench/UiWorkbenchScreen';
 
 const LEGACY_PAIR_URL_PREF_KEY = 'last_initial_pair_url';
 const HASHED_PAIR_URL_PREF_KEY = 'last_initial_pair_hash';
+
+ensureHubCryptoProvider();
 
 export interface MobileAppProps {
   readonly initialLanguage?: MobileLanguage;
@@ -435,13 +439,13 @@ function MobileShell({
 
     const handleUrl = (url: string | null, isInitialLaunch: boolean) => {
       if (!url) return;
-      if (url.startsWith('hhpair://')) {
+      if (isPairingLink(url)) {
         recordAndPairIfFresh(url, isInitialLaunch);
         return;
       }
       if (!__DEV__) return;
       const params = parseQueryParams(url);
-      if (params.pair) {
+      if (url.startsWith('hiharness:') && params.pair && isPairingLink(params.pair)) {
         recordAndPairIfFresh(params.pair, isInitialLaunch);
         return;
       }

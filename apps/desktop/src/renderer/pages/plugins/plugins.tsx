@@ -67,8 +67,14 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
     try {
       await run();
       return true;
-    } catch {
-      setError(t('plugins.actionUnconfirmed'));
+    } catch (err) {
+      setError(
+        t(
+          err instanceof Error && err.message === 'plugin_upgrade_required'
+            ? 'plugins.upgradeRequired'
+            : 'plugins.actionUnconfirmed',
+        ),
+      );
       return false;
     } finally {
       try {
@@ -107,7 +113,13 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
       if (match?.[1]) {
         setInstallPermissions(match[1].split(',').filter(Boolean));
       } else {
-        setError(t('plugins.installFailed'));
+        setError(
+          t(
+            message === 'plugin_upgrade_required'
+              ? 'plugins.upgradeRequired'
+              : 'plugins.installFailed',
+          ),
+        );
       }
     } finally {
       setBusy('');
@@ -232,6 +244,7 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
               const packageName = entry.packageName ?? view?.packageName;
               const enabled = view?.desiredEnabled || view?.state === 'enabled';
               const name = manifest.name ?? manifest.id;
+              const upgradeRequired = view?.error === 'plugin_upgrade_required';
               const issue = Boolean(view?.error || entry.installation?.error);
               const note = locked
                 ? t('plugins.fileManaged')
@@ -257,9 +270,14 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                     }
                   >
                     <p>{manifest.description || manifest.id}</p>
-                    {issue && <p className="runtime-error">{t('plugins.issue')}</p>}
+                    {issue && !upgradeRequired && (
+                      <p className="runtime-error">{t('plugins.issue')}</p>
+                    )}
                     {note && <p className="plugin-note">{note}</p>}
                   </HoverPopover>
+                  {upgradeRequired && (
+                    <p className="runtime-error">{t('plugins.upgradeRequired')}</p>
+                  )}
                   <div className="plugin-actions">
                     <span
                       className={
@@ -281,7 +299,10 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                           type="button"
                           className="settings-row-action"
                           disabled={
-                            Boolean(busy) || locked || manifest.implementation === 'scaffold'
+                            Boolean(busy) ||
+                            locked ||
+                            (upgradeRequired && !enabled) ||
+                            manifest.implementation === 'scaffold'
                           }
                           onClick={() =>
                             void action(manifest.id, () =>
