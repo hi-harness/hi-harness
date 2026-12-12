@@ -6,4 +6,4 @@ Implements the `DriverPort` contract for Google Antigravity CLI (`agy`) using it
 
 - Depends only on `@hi-harness/harness-adapter` within the hi harness workspace.
 - Configuration and plugin types are exported from `./contract`.
-- Native capability declarations, model catalog discovery, streaming updates, permission requests, cancellation, and session resume map directly to `agy acp`.
+- Native capability declarations, model catalog discovery, prompt attachments (`image` blocks gated on `promptCapabilities.image` and `resource_link` blocks), streaming updates, permission requests, cancellation, and session resume map directly to `agy acp`.

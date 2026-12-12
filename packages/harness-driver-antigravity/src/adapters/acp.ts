@@ -26,6 +26,7 @@ export interface AcpInitializeResult {
   agentCapabilities?: {
     loadSession?: boolean;
     mcpCapabilities?: { http?: boolean };
+    promptCapabilities?: { image?: boolean; audio?: boolean; embeddedContext?: boolean };
     sessionCapabilities?: Record<string, unknown>;
     _meta?: { antigravity?: { systemPrompt?: { append?: boolean } } };
   };
