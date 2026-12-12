@@ -1,0 +1,46 @@
+packages/gateway/src/ports.ts
+  s_d040bfccbcf61d::t_98ccd67b3d4857 216-220,230
+  s_d040bfccbcf61d::t_cf5c9788f2d246 226
+tests/conversations/conversation-runtime.integration.test.mjs
+  s_d040bfccbcf61d::t_86c9479e0c22e0 565-583
+packages/conversations/src/chat-api.ts
+  s_d040bfccbcf61d::t_cf5c9788f2d246 12
+packages/conversations/src/runtime.ts
+  s_d040bfccbcf61d::t_28ef2a67a9e408 2525
+tests/conversations/chat-attachments.e2e.test.mjs
+  s_d040bfccbcf61d::t_98ccd67b3d4857 514-516,522-524,532-537,555
+  s_d040bfccbcf61d::t_3f4bd29f0ef99f 525-531,538
+  s_d040bfccbcf61d::t_86c9479e0c22e0 385-386,388,397-401,403-406
+  s_d040bfccbcf61d::t_dac17f5230e7ad 384,387,389-396
+  s_d040bfccbcf61d::t_01f6a37ac37169 484,487-493,517-520,558
+  s_d040bfccbcf61d::t_f902be84a86e4c 402
+  s_d040bfccbcf61d::t_fb37fd7cc8fe13 521
+packages/gateway/src/runtime-routes.ts
+  s_d040bfccbcf61d::t_98ccd67b3d4857 1375
+  s_d040bfccbcf61d::t_cf5c9788f2d246 1388,1393,1395,1422
+apps/runtime-service/src/bootstrap/chat-attachments.ts
+  s_d040bfccbcf61d::t_cf5c9788f2d246 41,49,195-202,209-220,224,226,228-235,237,239-249,251,340,346,349-350,374-378,380-382,385-386
+  s_d040bfccbcf61d::t_98ccd67b3d4857 24,336-337
+  s_d040bfccbcf61d::t_3f4bd29f0ef99f 203-208,221-223,353
+packages/conversations/src/service.ts
+  s_d040bfccbcf61d::t_cf5c9788f2d246 2337
+  s_d040bfccbcf61d::t_28ef2a67a9e408 221,3129-3143
+packages/conversations/src/api.ts
+  s_d040bfccbcf61d::t_cf5c9788f2d246 29-30
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "99a482c2bcfdce951466aa9b064683a2f2ca25f2",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
