@@ -13,27 +13,37 @@ Started 2026-12-13 on `codex/phase3`. The branch starts at PR #323
 - One relay implementation. It carries ciphertext and owns no business state.
 - Keep business calls in the Client SDK. Separate accounts even on the same Runtime.
 
-## Stage 1 · in progress
+## Stage 1 · complete, ready for joint architecture review
 
-The earlier checkpoint at `88fc9271` established connectivity. It did not finish the
-architecture. The following checklist supersedes that checkpoint.
+The working product code is `40a436be`. The earlier `88fc9271` checkpoint proved
+connectivity. Its plugin and browser descriptions below are historical. Only the five
+outcomes in this table define this stage. No push, PR or merge.
 
-- [x] Verify the branch base and isolate Runtime data.
-- [x] Bind device keys to Identity and exercise live native and browser sessions.
-- [x] Remove parallel connector plugins and their special management interfaces. Keep
-      encrypted Direct and outbound Hub on the standalone Runtime.
-- [x] Integrate the one relay with the root workspace, lockfile and automated checks.
-- [ ] Run the actual Web app on the Client SDK, Contracts and Secure Transport. Retire
-      its local wire protocol, cryptography and business client.
-- [ ] Share a verified Runtime and account connection profile across Web and Mobile.
-      Check route changes, separate accounts and one device grant across routes.
-- [ ] Recheck Identity, Gateway and transport boundaries with the final code, then
-      deliver one architecture review bundle. No push, PR or merge in this stage.
+| Required outcome                        | Current owner and code                                                                                                                                                                                                                                                                                             | Evidence                                                                                                                                                                                                                                                                                                             |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One Runtime entry for Hub and Direct    | [Runtime](apps/runtime-service/src/bootstrap/remote-access.ts) owns the outbound Hub connection and the encrypted endpoint on the existing Direct listener. Both use [one host](apps/runtime-service/src/bootstrap/remote-host.ts). The two plugin implementations and Plugin SDK transport port are gone.         | [Desktop proxy tests](tests/accounts/remote-access.e2e.test.mjs) cover both paths, existing accounts, Guest upgrade, revocation, restart and rejection of the old connectors.                                                                                                                                        |
+| One Relay in the workspace              | [apps/hub](apps/hub/src/server.js) serves the CLI and all integration tests. The separate Web relay has been removed.                                                                                                                                                                                              | Root install, build, CI scope checks, [Relay tests](apps/hub/tests/service.integration.test.mjs) and standalone CLI smoke run passed.                                                                                                                                                                                |
+| One client business and security stack  | [Browser](apps/web/src/browser.ts) supplies WebCrypto key storage and browser trust. [Mobile](apps/mobile/src/transport/encrypted.ts) supplies native adapters. Both use [Secure Transport](packages/secure-transport/src/connection.ts). [Web actions](apps/web/src/runtime.ts) use the Client SDK and Contracts. | The built Web application completed a Codex turn, restored it after reload, and received an Android turn. Both native clients saw both turns.                                                                                                                                                                        |
+| One account profile with multiple paths | [Profile binding and route selection](packages/secure-transport/src/connection.ts) use verified Runtime and account IDs, the grant ID and the pinned host key. Each physical client has its own grant.                                                                                                             | [Web integration](apps/web/tests/hub-e2ee.integration.test.mjs) stops Direct during a live subscription, resumes via Hub and checks account isolation. [Runtime tests](apps/runtime-service/tests/hub-access.unit.test.mjs) check the grant before and after route changes. No write or one-use pairing is replayed. |
+| One source of business authority        | [Identity](packages/identity/src/accounts.ts) issues and validates the account session and grant. [Gateway](packages/gateway/src/server.ts) enforces remote routes. [Transport](packages/secure-transport/src/server.ts) delegates key enrollment and authorization to Runtime.                                    | [Identity tests](packages/identity/tests/device-access.unit.test.mjs) and the Runtime tests cover key binding, denial of session IDs as bearers, logout, expiry, revocation, disallowed management routes and redaction.                                                                                             |
+
+The local bridge remains intentional. It uses process-local handles to pass
+the verified device context through Gateway. The encrypted host metadata cannot authorize
+requests by itself. Original Phase 1 TLS profiles retain their credentials and trust policy.
+Experimental Web and plugin bindings from #323 require a new invitation.
 
 ## Stage 2 · after joint review
 
 Product and connection UX, complete workflow acceptance, real public networks, operations,
 packaging and deployment. Open a separate draft PR. Do not merge.
+
+- Recheck incoming links during cold start with a saved offline profile. When the
+  simulator was still loading Metro, the old failed connection sometimes remained on
+  screen. Opening the invitation after startup worked on both platforms. The cause
+  and behavior in release builds are unverified.
+- Direct Web requires a browser-trusted certificate chain and an allowed Web origin.
+  Mobile uses its native TLS adapter. A Web operator still controls the served code.
+  No public deployment, physical handset, external-network or release-readiness claim.
 
 ## Log
 
@@ -120,3 +130,46 @@ packaging and deployment. Open a separate draft PR. Do not merge.
 - First rerun passed the eight relay tests, nine Identity, Swift, Desktop and Gateway
   checks, and ten remote access scenarios including six obsolete connector cases.
   Enabled the Direct listener before verifying that a guest cannot obtain a ticket.
+
+- Removed the Web wire client, cipher implementation, invitation parser and alternate
+  business API. Mobile and Web use the same secure channel, verified account profile
+  and SDK adapter. Browser signing keys stay non-exportable in IndexedDB.
+- Built the actual Web site. Chromium opened a fragment invitation over a local Hub,
+  sent a real Codex turn and recovered it after a page reload. The iOS simulator and
+  Android emulator used pinned Direct E2EE to read that same turn. A second turn sent
+  from Android appeared in both iOS and Web. Three grants were simultaneously online.
+  These checks used disposable data, loopback and development clients, not public networks.
+- The combined Direct and Relay test passes a live route switch using a single grant.
+  Two lower-level session recovery tests caught a missing error code on a test channel.
+  Preserve authenticated session-expiry recovery without ever retrying a write.
+
+- The encrypted transport now handles only public-key enrollment, authenticated
+  frames, connection state and liveness. Device names, local aliases and models
+  are managed by Runtime, scoped to a verified Identity grant. Removed the old
+  transport list, rename and profile API. Tests exercise these actions through Gateway.
+- Replaced Web's stand-in Relay with the workspace process in integration tests.
+  Two isolated accounts, restored credentials, blocked cross-account attachments,
+  rejected altered identities, replay and revocation passed. A lost encrypted pong
+  returns control to SDK reconnect. The channel fixture now preserves the production
+  session error code. All 30 focused checks passed before the final route tests.
+
+- Root checks, the Web production build, 29 mobile tests, both mobile bundles,
+  and both documentation pages with 31 local links per language passed. A live
+  WSS subscription reconnected via Hub when the Direct listener was stopped.
+- The combined run first passed 94/98. All four failures came from the rename
+  response losing the updated device name when profile management moved to Runtime.
+  Reuse the device list projection for rename and retain all four assertions.
+
+- Final verification on `40a436be` passed the unchanged 10 account scenarios, then
+  98/98 combined cases with zero skips. The 29/29 mobile run overlaps that suite.
+  Workspace checks (69 packages), root build, production Web build, iOS/Android
+  Metro bundles, and Relay CLI health, role separation and shutdown passed.
+- Final live rerun with isolated test data used a Chromium production Web bundle
+  through a local Hub, plus iOS Simulator and Android Emulator development clients
+  through pinned HTTPS/WSS Direct. Real Codex returned `P3-MXKQILP9` from a Web
+  prompt and `P3-ANDR-74` from Android. All screens showed both replies. Runtime
+  reported one conversation and three online grants. The browser retained one
+  non-exportable signing key, both available routes and no pairing code.
+- Evidence is under `.cache/phase3-review/final/`. The review archive includes
+  source, baseline diffs, test logs and screenshots. Temporary services and both
+  test simulators were stopped. No routine Desktop installation or data was changed.
