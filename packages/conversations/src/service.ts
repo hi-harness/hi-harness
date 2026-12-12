@@ -1549,21 +1549,37 @@ export function createConversationService(deps: ConversationDependencies): Conve
       identifier(input.clientConversationId);
       if (input.historyProfileId) identifier(input.historyProfileId);
       if (!input.historyProfileId || input.title) textInput(input.title, 120);
-      return transaction(context, async (state) => {
-        const creationKey = digest(input.clientConversationId);
-        const previous = await state.get('conversation-creations', creationKey);
-        if (previous) {
-          const conversation = await requireConversation(state, previous);
-          if (
-            input.historyProfileId
-              ? conversation.purpose !== 'history' ||
-                (conversation.historySession?.profileId ?? conversation.runtimeProfileId) !==
-                  input.historyProfileId
-              : conversation.purpose === 'history' || conversation.title !== input.title
-          )
-            throw new ApplicationError('conflict', 'Conversation key reused');
-          return withRuntimeSelection(state, conversation);
+      const creationKey = digest(input.clientConversationId);
+      async function existingCreation(state: ConversationRows) {
+        const id = await state.get('conversation-creations', creationKey);
+        if (!id) return;
+        const conversation = await requireConversation(state, id);
+        if (
+          input.historyProfileId
+            ? conversation.purpose !== 'history' ||
+              (conversation.historySession?.profileId ?? conversation.runtimeProfileId) !==
+                input.historyProfileId
+            : conversation.purpose === 'history' || conversation.title !== input.title
+        )
+          throw new ApplicationError('conflict', 'Conversation key reused');
+        return withRuntimeSelection(state, conversation);
+      }
+      let model: RuntimeModelSelection | undefined;
+      if (input.historyProfileId && input.prepareHistoryModel) {
+        // Recover lost replies before consulting the catalog. Keep model discovery outside storage.
+        const previous = await read(context, existingCreation);
+        if (previous) return previous;
+        try {
+          model = await input.prepareHistoryModel();
+        } catch (error) {
+          const committed = await read(context, existingCreation);
+          if (committed) return committed;
+          throw error;
         }
+      }
+      return transaction(context, async (state) => {
+        const previous = await existingCreation(state);
+        if (previous) return previous;
         const main = (await state.views({ main: true, limit: 1 }))[0];
         if (main && !input.historyProfileId) return main;
         const conversation: ConversationView = {
@@ -1584,10 +1600,14 @@ export function createConversationService(deps: ConversationDependencies): Conve
             input.historyProfileId,
             main,
           );
-          if (permission)
+          if (permission || model)
             await writeRuntimeSelection(
               state.tx,
-              { profileId: input.historyProfileId, permission },
+              {
+                profileId: input.historyProfileId,
+                ...(permission ? { permission } : {}),
+                ...(model ? { model } : {}),
+              },
               conversation.conversationId,
             );
         }

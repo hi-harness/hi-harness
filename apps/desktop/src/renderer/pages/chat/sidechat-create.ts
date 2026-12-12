@@ -4,10 +4,33 @@ import type { SidechatWorkspace } from '@hi-harness/contracts';
 /** Only the lookups a create-time readiness check needs. */
 export type ReadinessClient = Pick<
   ReturnType<typeof createChatClient>,
-  'profiles' | 'harnessInstallation'
+  'profiles' | 'harnessInstallation' | 'models'
 >;
 
 export type RuntimeStatus = 'loading' | 'error' | 'loaded';
+
+const piModelLookupLimitMs = 3_000;
+
+async function piHasUsableModel(client: ReadinessClient, profileId: string) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const limit = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Pi model catalog timed out')), piModelLookupLimitMs);
+  });
+  try {
+    const models = await Promise.race([client.models(profileId), limit]);
+    return models.some((model) => model.available !== false);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function isSidechatModelRequired(error: unknown) {
+  return (
+    error instanceof Error &&
+    (error.message === 'sidechat_model_required' ||
+      ('code' in error && error.code === 'sidechat_model_required'))
+  );
+}
 
 export async function readySidechatSources(
   client: ReadinessClient,
@@ -35,14 +58,30 @@ export async function readySidechatSources(
       .filter((profile) => profile.availability === 'ready')
       .map((profile) => profile.profileId),
   );
-  const ready = sources.filter((source) => readyIds.has(source.profileId));
+  const candidates = sources.filter((source) => readyIds.has(source.profileId));
+  const modelChecks = await Promise.allSettled(
+    candidates.map(async (source) => {
+      // Pi can pass its CLI probe with a temporary model, but a new chat needs a configured one.
+      const needsPiModel =
+        source.kind === 'pi' && !(await piHasUsableModel(client, source.profileId));
+      return { source, needsPiModel };
+    }),
+  );
+  const ready = modelChecks.flatMap((result) =>
+    result.status === 'fulfilled' && !result.value.needsPiModel ? [result.value.source] : [],
+  );
 
   // With no ready runtime, a failed lookup means the result is unknown, so surface it for
   // Retry. Only when every check succeeded do we know nothing is ready, so show Configure.
-  const failed = results.find((result) => result.status === 'rejected');
+  const failed = [...results, ...modelChecks].find((result) => result.status === 'rejected');
   if (ready.length === 0 && failed) throw failed.reason;
 
-  return ready;
+  return {
+    sources: ready,
+    needsPiModel: modelChecks.some(
+      (result) => result.status === 'fulfilled' && result.value.needsPiModel,
+    ),
+  };
 }
 
 /** Only the writes a new sidechat draft needs. */

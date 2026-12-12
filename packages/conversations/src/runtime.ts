@@ -2257,12 +2257,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const source = sidechatSources(context).find((item) => item.profileId === profileId);
       if (!source)
         throw new ApplicationError('invalid_request', 'Runtime does not support native sidechats');
-      const draft = await conversations.create(context, {
-        clientConversationId,
-        title: '',
-        historyProfileId: profileId,
-      });
-      if (source.kind === 'pi' && !draft.runtimeModel) {
+      async function findPiModel() {
         const main = await conversations.main(context);
         const current = main.runtimeProfileId === profileId ? main.runtimeModel : undefined;
         const available =
@@ -2275,7 +2270,29 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
               model.accountProviderId === current.accountProviderId &&
               model.available !== false,
           );
-        const model = available ? current : await options.defaultModel?.(context, profileId);
+        return available ? current : options.defaultModel?.(context, profileId);
+      }
+      const draft = await conversations.create(context, {
+        clientConversationId,
+        title: '',
+        historyProfileId: profileId,
+        ...(source.kind === 'pi'
+          ? {
+              async prepareHistoryModel() {
+                const model = await findPiModel();
+                if (!model)
+                  throw new ApplicationError(
+                    'sidechat_model_required',
+                    'Configure a usable Pi model',
+                  );
+                return model;
+              },
+            }
+          : {}),
+      });
+      if (source.kind === 'pi' && !draft.runtimeModel) {
+        // Older drafts may have been saved before model selection succeeded.
+        const model = await findPiModel();
         if (model)
           await conversations.selectProfile(
             context,

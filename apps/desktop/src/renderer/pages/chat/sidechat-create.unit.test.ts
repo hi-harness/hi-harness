@@ -20,6 +20,7 @@ function fake(
 ) {
   return {
     profiles: async (kind: string) => ready[kind] ?? [],
+    models: async () => [{ id: 'configured' }],
     harnessInstallation: async () => {
       if (pi === 'not_found') throw new Error('not_found');
       return { pi };
@@ -28,15 +29,17 @@ function fake(
 }
 
 test('no ready runtime keeps Create disabled', async () => {
-  const sources = await readySidechatSources(fake({ codex: [profiles('codex', 'missing')] }), [
-    source('codex', 'codex'),
-  ]);
+  const { sources, needsPiModel } = await readySidechatSources(
+    fake({ codex: [profiles('codex', 'missing')] }),
+    [source('codex', 'codex')],
+  );
   assert.deepEqual(sources, []);
+  assert.equal(needsPiModel, false);
   assert.equal(sidechatCreateSources(sources, 'loaded').canCreateChat, false);
 });
 
 test('one ready runtime creates directly with that profile', async () => {
-  const sources = await readySidechatSources(fake({ codex: [profiles('codex', 'ready')] }), [
+  const { sources } = await readySidechatSources(fake({ codex: [profiles('codex', 'ready')] }), [
     source('codex', 'codex'),
   ]);
   const next = sidechatCreateSources(sources, 'loaded');
@@ -46,7 +49,7 @@ test('one ready runtime creates directly with that profile', async () => {
 });
 
 test('several ready runtimes open the picker in harness-name order', async () => {
-  const sources = await readySidechatSources(
+  const { sources } = await readySidechatSources(
     fake({
       pi: [profiles('pi', 'ready')],
       codex: [profiles('codex', 'ready')],
@@ -63,7 +66,7 @@ test('several ready runtimes open the picker in harness-name order', async () =>
 });
 
 test('without a ready Codex the first ready runtime in name order is the default', async () => {
-  const sources = await readySidechatSources(
+  const { sources } = await readySidechatSources(
     fake({
       pi: [profiles('pi', 'ready')],
       codex: [profiles('codex', 'missing')],
@@ -80,7 +83,7 @@ test('without a ready Codex the first ready runtime in name order is the default
 });
 
 test('two profiles of one kind keep only the ready one', async () => {
-  const sources = await readySidechatSources(
+  const { sources } = await readySidechatSources(
     fake({
       codex: [profiles('codex-a', 'ready'), profiles('codex-b', 'expired')],
     }),
@@ -101,11 +104,13 @@ test('a removed Pi CLI is filtered and an unknown installation API keeps the sou
   };
   const inputs = [source('pi', 'pi'), source('codex', 'codex')];
   assert.deepEqual(
-    (await readySidechatSources(fake(ready, false), inputs)).map((item) => item.profileId),
+    (await readySidechatSources(fake(ready, false), inputs)).sources.map((item) => item.profileId),
     ['codex'],
   );
   assert.deepEqual(
-    (await readySidechatSources(fake(ready, 'not_found'), inputs)).map((item) => item.profileId),
+    (await readySidechatSources(fake(ready, 'not_found'), inputs)).sources.map(
+      (item) => item.profileId,
+    ),
     ['pi', 'codex'],
   );
 });
@@ -132,7 +137,7 @@ test('a Pi installation timeout keeps a ready Codex available', async () => {
       throw new Error('Pi installation timeout');
     },
   };
-  assert.deepEqual(await readySidechatSources(client, [codex, pi]), [codex]);
+  assert.deepEqual((await readySidechatSources(client, [codex, pi])).sources, [codex]);
 
   // A successful lookup with only unavailable profiles still leaves the outcome unknown.
   await assert.rejects(
@@ -145,6 +150,46 @@ test('a Pi installation timeout keeps a ready Codex available', async () => {
     ),
     /Pi installation timeout/,
   );
+});
+
+test('a Pi catalog failure preserves other ready runtimes and allows retry when alone', async () => {
+  const pi = source('pi', 'pi');
+  const dsh = source('dsh', 'dsh');
+  const client: ReadinessClient = {
+    ...fake({ pi: [profiles('pi', 'ready')], dsh: [profiles('dsh', 'ready')] }),
+    models: async (profileId) => {
+      assert.equal(profileId, 'pi');
+      throw new Error('Pi model lookup timed out');
+    },
+  };
+  assert.deepEqual((await readySidechatSources(client, [pi, dsh])).sources, [dsh]);
+  await assert.rejects(readySidechatSources(client, [pi]), /Pi model lookup timed out/);
+});
+
+test('a stalled Pi catalog stops blocking a ready Codex after three seconds', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const pi = source('pi', 'pi');
+  const codex = source('codex', 'codex');
+  let catalogStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    catalogStarted = resolve;
+  });
+  let rejectCatalog!: (error: Error) => void;
+  const catalog = new Promise<never>((_, reject) => {
+    rejectCatalog = reject;
+  });
+  const client: ReadinessClient = {
+    ...fake({ pi: [profiles('pi', 'ready')], codex: [profiles('codex', 'ready')] }),
+    models: () => {
+      catalogStarted();
+      return catalog;
+    },
+  };
+  const check = readySidechatSources(client, [pi, codex]);
+  await started;
+  t.mock.timers.tick(3_000);
+  assert.deepEqual(await check, { sources: [codex], needsPiModel: false });
+  rejectCatalog(new Error('Late catalog failure'));
 });
 
 type Draft = { conversationId: string; profileId: string; model?: { id: string } };
