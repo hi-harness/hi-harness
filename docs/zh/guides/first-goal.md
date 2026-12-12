@@ -16,6 +16,12 @@
 
 打开 **Goals**，选择 **Friday release**。在详情菜单 **…** 中选 **View rules, tasks, and schedules**。展开 **Tasks**，找到刚创建的任务，确认它仍待完成。
 
+## 从 GitHub 模板开始
+
+打开**目标 → 新建目标**，在「从哪里开始？」中选择「跟踪 GitHub 发行版」或「跟踪 GitHub 星标里程碑」，填写公开仓库名，例如 `octocat/Hello-World`。预览会列出监测内容、所需连接、每日检查时间和通知条件。
+
+点击「去主聊确认」打开可编辑的草稿。你可以在确认前调整检查时间和通知条件。浏览模板和准备草稿都不会向 GitHub 发起请求。
+
 ## 请助手发布进展
 
 回到 **Goals**，在 **Friday release** 所在行打开 **…**，选择 **Open goal conversation**。后续关于这次发布的新信息都可以发到这个会话。

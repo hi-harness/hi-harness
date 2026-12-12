@@ -2108,6 +2108,27 @@ export const zhCN = {
   'desktop.goal.empty': '还没有目标',
   'desktop.goal.browseIdeas': '看看点子',
   'desktop.goal.create': '创建目标',
+  'desktop.goal.template.picker': '从哪里开始？',
+  'desktop.goal.template.manual': '自定义目标',
+  'desktop.goal.template.releases': '跟踪 GitHub 发行版',
+  'desktop.goal.template.stars': '跟踪 GitHub 星标里程碑',
+  'desktop.goal.template.repo': '公开 GitHub 仓库',
+  'desktop.goal.template.repoHint': '输入 owner/repository，例如 hi-harness/hi-harness。',
+  'desktop.goal.template.monitor': '监测内容',
+  'desktop.goal.template.access': '所需连接',
+  'desktop.goal.template.cadence': '检查时间',
+  'desktop.goal.template.notify': '通知条件',
+  'desktop.goal.template.releaseWatch': '跟踪 {repo} 新发布的正式版本，排除预发布版。',
+  'desktop.goal.template.starWatch': '跟踪 {repo} 的公开星标数，每 100 个星标为一个里程碑。',
+  'desktop.goal.template.connection': '只读访问公开的 GitHub 数据，无需连接个人账号。',
+  'desktop.goal.template.schedule': '确认目标后，每天当地时间 09:00 检查一次。',
+  'desktop.goal.template.releaseNotify':
+    '首次检查建立基线。之后仅在发现新发行版时通知，附上版本号和发行说明链接。',
+  'desktop.goal.template.starNotify':
+    '首次检查建立基线。超过此前最高的百星里程碑时通知一次，附上最新星标数；回落或无变化时保持安静。',
+  'desktop.goal.template.placeholder': '所选仓库',
+  'desktop.goal.template.releaseTitle': '跟踪 {repo} 的发行版',
+  'desktop.goal.template.starTitle': '跟踪 {repo} 的星标里程碑',
   'desktop.goal.createDescription':
     '把需要持续推进的事交给小嗨。它会整理进展、跟进待办，并在需要你确认时提醒你。',
   'desktop.goal.reviewInMainChat': '去主聊确认',
@@ -5393,6 +5414,30 @@ export const en = {
   'desktop.goal.empty': 'No goals yet',
   'desktop.goal.browseIdeas': 'Browse ideas',
   'desktop.goal.create': 'Create goal',
+  'desktop.goal.template.picker': 'Start from',
+  'desktop.goal.template.manual': 'Custom goal',
+  'desktop.goal.template.releases': 'Follow GitHub releases',
+  'desktop.goal.template.stars': 'Track GitHub star milestones',
+  'desktop.goal.template.repo': 'Public GitHub repository',
+  'desktop.goal.template.repoHint': 'Enter owner/repository, for example hi-harness/hi-harness.',
+  'desktop.goal.template.monitor': 'Monitor',
+  'desktop.goal.template.access': 'Connection',
+  'desktop.goal.template.cadence': 'Schedule',
+  'desktop.goal.template.notify': 'Notify me',
+  'desktop.goal.template.releaseWatch':
+    'Watch for new stable releases of {repo}, excluding prereleases.',
+  'desktop.goal.template.starWatch':
+    'Track the public star count of {repo} in milestones of 100 stars.',
+  'desktop.goal.template.connection':
+    'Read public GitHub data. No personal account connection is required.',
+  'desktop.goal.template.schedule': 'Once daily at 09:00 local time after the goal is confirmed.',
+  'desktop.goal.template.releaseNotify':
+    'Use the first check as a baseline. Notify only for new releases, with the tag and a link to the release notes.',
+  'desktop.goal.template.starNotify':
+    'Use the first check as a baseline. Notify once when the count reaches a new all-time hundred-star milestone, with the current count. Stay quiet on decreases or no change.',
+  'desktop.goal.template.placeholder': 'the selected repository',
+  'desktop.goal.template.releaseTitle': 'Follow releases of {repo}',
+  'desktop.goal.template.starTitle': 'Track star milestones for {repo}',
   'desktop.goal.createDescription':
     'Give hi bot something to keep moving forward. It will summarize progress, follow up on to-dos, and let you know when it needs your input.',
   'desktop.goal.reviewInMainChat': 'Review in Main Chat',
