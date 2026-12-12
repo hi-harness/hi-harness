@@ -1,0 +1,20 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.hiharness'
+version = '1.0.0'
+
+android {
+  namespace "com.hiharness.hubcrypto"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+  }
+}
+
+dependencies {
+  // Use the lightweight Curve25519 and HKDF APIs without replacing Android's security providers.
+  implementation 'org.bouncycastle:bcprov-jdk15to18:1.87'
+}
