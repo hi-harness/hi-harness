@@ -93,6 +93,8 @@ export interface MemoryDocument extends MemoryCandidate {
   updateTime?: string;
   profileReason?: string;
   automaticPreference?: AutomaticPreference;
+  /** Literal subject of a reusable check in the user's own words. */
+  checkScope?: string;
   changes?: { at: string; previousTitle: string; previousContent: string }[];
 }
 export function isMemoryRecallEligible(record: MemoryDocument): boolean {
@@ -237,11 +239,19 @@ export interface MemoryModel {
 }
 export interface MemoryService {
   flushProfileProjections(context: RequestContext, allowOrganization?: boolean): Promise<void>;
-  /** Direct Main inputs and recent confirmed observations with only external event evidence. */
+  /** Direct Main inputs, current personal checks and confirmed external observations. */
   recentFollowupSources(
     context: RequestContext,
     conversationId: string,
-  ): Promise<readonly { sourceId: string; text: string; createdAt: string; memoryId?: string }[]>;
+  ): Promise<
+    readonly {
+      sourceId: string;
+      text: string;
+      createdAt: string;
+      memoryId?: string;
+      checkScope?: string;
+    }[]
+  >;
   scopedPreferences(
     context: RequestContext,
     triggerText: string,

@@ -42,6 +42,21 @@ test('weak overlap, stale questions, wrong project, JSON keys and source history
     assert.deepEqual(await relatedMainInputs(read, context, 'main', [item]), []);
 });
 
+test('a personal check requires its literal subject even with strong topical overlap', async () => {
+  const read = async () => [
+    { ...past('Compare renewal conversion for paid accounts.'), checkScope: 'RX42', memoryId: 'm' },
+  ];
+  const hits = await relatedMainInputs(read, context, 'main', [
+    event('RX420 renewal conversion for paid accounts', 'similar'),
+    event('Another renewal conversion for paid accounts', 'different'),
+    event('rx42: 12% vs 8%', 'exact'),
+  ]);
+  assert.deepEqual(
+    hits.map(({ request_id }) => request_id),
+    ['exact'],
+  );
+});
+
 test('a batch uses one read, binds hits to the right events and limits the total evidence', async () => {
   const notice = 'Reconciliation uses the refund date instead of the receipt date.';
   const history = [

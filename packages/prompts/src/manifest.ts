@@ -115,9 +115,9 @@ export const promptManifest = [
   },
   {
     id: 'memory.organize',
-    version: '1.20.0',
+    version: '1.21.0',
     status: 'draft',
-    templatePath: 'templates/memory/organize.v1.20.md',
+    templatePath: 'templates/memory/organize.v1.21.md',
     variables: [],
   },
   {
@@ -718,11 +718,18 @@ export const promptManifest = [
     variables: ['cwd'],
   },
   {
-    id: 'conversation.event-followups',
+    id: 'conversation.event-checks',
     version: '1.0.0',
     status: 'draft',
-    templatePath: 'templates/conversation/event-followups.v1.md',
-    variables: ['evidence'],
+    templatePath: 'templates/conversation/event-checks.v1.md',
+    variables: [],
+  },
+  {
+    id: 'conversation.event-followups',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/event-followups.v1.1.md',
+    variables: ['checks', 'evidence'],
   },
   {
     id: 'conversation.events',
@@ -985,11 +992,18 @@ export const promptManifest = [
     variables: ['criteria'],
   },
   {
-    id: 'decision.main-followups',
+    id: 'decision.main-checks',
     version: '1.0.0',
     status: 'draft',
-    templatePath: 'templates/decision/main-followups.v1.md',
+    templatePath: 'templates/decision/main-checks.v1.md',
     variables: [],
+  },
+  {
+    id: 'decision.main-followups',
+    version: '1.1.0',
+    status: 'draft',
+    templatePath: 'templates/decision/main-followups.v1.1.md',
+    variables: ['checks'],
   },
   {
     id: 'decision.main-routing',
