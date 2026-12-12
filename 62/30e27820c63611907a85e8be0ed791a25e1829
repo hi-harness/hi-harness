@@ -1,0 +1,66 @@
+apps/desktop/src/renderer/host/account-client.ts
+  h_294d6cfcde7f02 146,148
+apps/desktop/src/renderer/i18n/locale-messages.ts
+  h_294d6cfcde7f02 289,310,3462,3484-3485
+apps/desktop/src/renderer/pages/accounts/accounts.tsx
+  h_294d6cfcde7f02 50,56,63-66,85
+apps/desktop/src/renderer/pages/chat/sidechat-create-menu.tsx
+  h_294d6cfcde7f02 8,13,31,40,46,58,78,88,157-160,165
+apps/desktop/src/renderer/pages/chat/sidechat-create.ts
+  h_294d6cfcde7f02 1-94
+apps/desktop/src/renderer/pages/chat/sidechat-create.unit.test.ts
+  h_294d6cfcde7f02 1-194
+apps/desktop/src/renderer/pages/chat/sidechats.tsx
+  h_294d6cfcde7f02 23-28,33-38,44,88-99,110-111,114,119,124-130,133-157,159,163,167-168,185,211-212,214-216,218-224,226-270,272-286,288,290,350,360,367,371,376,381,383-384,391,405,412,442,449,478,511,580,605,662-666,681,697,709-722,726,739-741,748-751,760-767,776-778,793-795,798,805,815,831-833,836,865-866,869-870,924-971,1007-1012
+apps/desktop/src/renderer/pages/goals/items-page.css
+  h_294d6cfcde7f02 169,174-186,195
+apps/desktop/src/renderer/pages/goals/items-page.tsx
+  h_294d6cfcde7f02 340-342
+apps/desktop/src/renderer/pages/settings/multi-device-access.css
+  h_294d6cfcde7f02 7-11
+apps/desktop/src/renderer/pages/settings/multi-device-access.tsx
+  h_294d6cfcde7f02 15,20-21,99-142,271
+apps/desktop/tests/sidechats-async.unit.test.mjs
+  h_294d6cfcde7f02 1-412
+apps/runtime-service/src/bootstrap/application.ts
+  h_294d6cfcde7f02 2781-2782,2883-2884
+package.json
+  h_294d6cfcde7f02 48
+packages/gateway/src/device-redaction.ts
+  h_294d6cfcde7f02 1-393
+packages/gateway/src/http.ts
+  h_294d6cfcde7f02 61-62,388-399,419-420,426-432,436-440,443,448-451,453,458-464,495-496,558-559,561-567
+packages/gateway/src/index.ts
+  h_294d6cfcde7f02 3
+packages/gateway/src/nest-context.ts
+  h_294d6cfcde7f02 11
+packages/gateway/src/ports.ts
+  h_294d6cfcde7f02 103-104
+packages/gateway/src/routes.ts
+  h_294d6cfcde7f02 334
+packages/gateway/src/runtime-routes.ts
+  h_294d6cfcde7f02 28,30-35,37-44,83-92,95,1347,1353
+packages/gateway/src/server.ts
+  h_294d6cfcde7f02 329-333,338,344-354
+packages/gateway/tests/device-redaction.unit.test.mjs
+  h_294d6cfcde7f02 1-113
+scripts/build/plugin-catalog.mjs
+  h_294d6cfcde7f02 187
+tests/accounts/direct-access.e2e.test.mjs
+  h_294d6cfcde7f02 1343-1493
+tests/conversations/sidechat-management.integration.test.mjs
+  h_294d6cfcde7f02 100-107
+tests/desktop/native-direct-access.platform.test.mjs
+  h_294d6cfcde7f02 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "6230e27820c63611907a85e8be0ed791a25e1829",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
