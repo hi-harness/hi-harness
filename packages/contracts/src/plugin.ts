@@ -117,6 +117,8 @@ export interface PluginUiSnapshot {
 }
 
 export interface PluginView {
+  /** Present only for an explicit, nonpersistent development trial. */
+  developmentTrial?: { sourceFingerprint: string };
   manifest: PluginManifest;
   state: 'registered' | 'enabling' | 'enabled' | 'disabling' | 'error';
   desiredEnabled: boolean;
@@ -211,6 +213,29 @@ export interface PluginInstallApproval {
   requiredPermissions: string[];
 }
 
+export type PluginInstallReason =
+  | 'download_failed'
+  | 'activation_failed'
+  | 'invalid_package'
+  | 'conflict';
+export interface PluginInstallFailure {
+  state: 'failed';
+  error: PluginInstallReason | 'incompatible_runtime' | 'restore_failed';
+  requiredRuntimeApi?: string;
+  runtimeApiVersion?: string;
+}
+
+/** Safe to return through a review request. Do not expose npm output or plugin exceptions. */
+export class PluginInstallError extends ApplicationError {
+  constructor(
+    code: ApplicationError['code'],
+    message: string,
+    readonly failure: Omit<PluginInstallFailure, 'state'>,
+  ) {
+    super(code, message);
+  }
+}
+
 // Installation grants are scoped to one package. Collection access is never a wildcard.
 export class PluginPermissionError extends ApplicationError {
   constructor(
@@ -287,6 +312,7 @@ export interface PluginUpdateResult {
   currentVersion: string;
   latestVersion?: string;
   status: 'current' | 'available' | 'updated' | 'failed';
+  reason?: PluginInstallReason;
   error?:
     | 'check_failed'
     | 'update_failed'
@@ -298,11 +324,17 @@ export interface PluginUpdateResult {
   requiredPermissions?: string[];
 }
 
+export interface PluginUninstallOptions {
+  by?: 'id' | 'package';
+  purge?: boolean;
+}
+
 export interface PluginUninstallResult {
   name: string;
   pluginId: string;
   version: string;
   status: 'uninstalled';
+  data: 'retained' | 'purged';
 }
 
 export function pluginUpdateOptions(args: readonly string[]): PluginUpdateOptions | undefined {
@@ -326,11 +358,20 @@ export function pluginUpdateCommand(text: string) {
 }
 
 export function pluginUninstallOptions(args: readonly string[]) {
-  if (args.length !== 1) return;
-  const target = args[0]!.trim();
+  const target = args[0];
   if (!target || target.length > 214 || /\s/.test(target)) return;
-  if (pluginPackageSpec(target)?.name === target || /^[a-z][a-z0-9-]{0,63}$/.test(target))
-    return { target };
+  const options: PluginUninstallOptions = {};
+  for (const flag of args.slice(1)) {
+    if (flag === '--purge' && !options.purge) options.purge = true;
+    else if (flag === '--id' && !options.by) options.by = 'id';
+    else if (flag === '--package' && !options.by) options.by = 'package';
+    else return;
+  }
+  if (
+    (options.by !== 'id' && pluginPackageSpec(target)?.name === target) ||
+    (options.by !== 'package' && /^[a-z][a-z0-9-]{0,63}$/.test(target))
+  )
+    return { target, ...options };
 }
 
 export function pluginUninstallCommand(text: string) {

@@ -225,6 +225,8 @@ resolvePetArchive 由可信发行提供并传给 Gateway，通用服务不实现
 
 `hh install <包名>[@精确版本]` 和主聊直接提交的安装指令共用 Gateway 安装入口。服务端复用执行器安装权限，使用私有暂存目录和隔离的 npm 配置，禁用生命周期脚本。包安装到数据根目录的 `plugins/npm/<UUID>` 下，按账号和 Agent 在插件设置中记录版本与目录标识。仅安装可信代码。示例见[插件指南](../../docs/zh/developers/plugin.md)。
 
+安装版找不到本地 npm 时，Runtime 进程按需缓存经过 SHA-512 校验的 npm 安装器压缩包。并发请求共享下载，每次安装仍独立解压并校验目标插件。新安装的插件凭据按助手和插件数据标识存放于 `auth/plugin-data`。清理时只删除对应文件。旧版共享凭据文件中的哈希键无法按插件枚举，清理后重装会使用新的标识。
+
 `hh update [包名] [--check]` 仅在收到命令时查询当前助手已安装 npm 插件的 `latest` 版本。`--check` 只检查，默认热更新到更高版本。主聊按包展示结果，重复提交相同消息 ID 不重复执行。发行方注入自定义 `installPluginPackage` 时，需要同时提供 `latestPluginVersion` 才能启用更新，防止私有包名外发到公共 npm。
 
 `hh install` 支持扩展和渠道。Runtime 向 PluginHost 提供按助手挂载渠道的入口，ChannelHost 管理连接和授权。`--allow=权限1,权限2` 只适用于按包安装或更新。批量更新需要额外权限的插件返回 `approval_required`，恢复旧实例失败返回 `restore_failed`。

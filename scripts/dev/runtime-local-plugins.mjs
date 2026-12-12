@@ -10,7 +10,7 @@ if (directories.length === 0) {
 }
 
 const baseCatalog = join(distributionRoot, 'dist/plugin-catalog.json');
-const { catalogPath, plugins, localIds, cleanup } = await createDevPluginCatalog(
+const { catalogPath, plugins, catalogTrials, cleanup } = await createDevPluginCatalog(
   baseCatalog,
   directories,
 );
@@ -26,9 +26,11 @@ const { installedPlugins } = await import('@hi-harness/runtime-service/launch-co
 runRuntimeService({
   installedPlugins: await installedPlugins(catalogPath),
   plugins,
-  configurePlugin: (registration, ...args) =>
-    localIds.has(registration.definition.manifest.id)
-      ? { ...registration, developmentTrial: true }
-      : configureBrowserPlugin(registration, ...args),
+  configurePlugin(registration, ...args) {
+    const developmentTrial = catalogTrials.get(registration.definition.manifest.id);
+    return developmentTrial
+      ? { ...registration, developmentTrial }
+      : configureBrowserPlugin(registration, ...args);
+  },
   localBrowser,
 });

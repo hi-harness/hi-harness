@@ -2,11 +2,28 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { initializeLanguage, t } from '../src/renderer/i18n/locale.js';
 import { PluginsPanel } from '../src/renderer/pages/plugins/plugins.js';
+import { DesktopToastLayer } from '../src/renderer/ui/result-toast.js';
 
-async function click(key, container = document) {
-  const button = [...container.querySelectorAll('button')].find((b) => b.textContent === t(key));
+function findButton(key, container = document) {
+  return [...container.querySelectorAll('button')].find((b) => b.textContent === t(key));
+}
+async function click(key, container) {
+  const button = findButton(key, container);
   if (!button || button.disabled) throw new Error('Unavailable button: ' + key);
   await act(async () => button.click());
+}
+
+const privateDetail = 'private fixture detail';
+function expectToast(key, params, variant = 'danger') {
+  const titles = [
+    ...document.querySelectorAll(
+      '[data-slot="toast"].toast--' + variant + ':not([data-exiting]) [data-slot="toast-title"]',
+    ),
+  ].map((el) => el.textContent);
+  if (!titles.includes(t(key, params)) || document.body.textContent.includes(privateDetail))
+    throw new Error(
+      'Expected safe localized feedback for ' + key + ', received ' + titles.join(', '),
+    );
 }
 
 async function verify(language, nativeBridge) {
@@ -17,9 +34,14 @@ async function verify(language, nativeBridge) {
   const requiredPermissions = ['hooks:listen', 'storage:intercept:events'];
   const posts = [];
   let installed;
+  let failRefresh = true;
+  let failure;
+  let loseReply = false;
+  let deny = false;
   window.fetch = async (url, options) => {
     if (url === '/hh-api/v1/plugins') return Response.json({ items: [] });
-    if (url === '/hh-api/v1/plugins/catalog')
+    if (url === '/hh-api/v1/plugins/catalog') {
+      if (failRefresh) throw new Error(privateDetail);
       return Response.json(
         installed
           ? [
@@ -31,16 +53,32 @@ async function verify(language, nativeBridge) {
             ]
           : [],
       );
+    }
     const body = JSON.parse(options.body);
     posts.push(body);
     if (url === '/hh-api/v1/plugins/install') {
       if (!body.reviewPermissions) throw new Error('Missing permission review');
+      if (deny)
+        return Response.json({ error: 'forbidden', message: privateDetail }, { status: 403 });
+      if (failure) return Response.json({ state: 'failed', ...failure, message: privateDetail });
       if (!body.allow)
         return Response.json({ state: 'approval_required', version: '1.0.0', requiredPermissions });
       if (body.spec !== name + '@1.0.0')
         throw new Error('Install grant did not pin the reviewed version');
       installed = '1.0.0';
+      if (loseReply) throw new Error(privateDetail);
       return Response.json({ name, version: installed, pluginId: 'sample', state: 'enabled' });
+    }
+    if (url === '/hh-api/v1/plugins/uninstall') {
+      const version = installed;
+      installed = undefined;
+      return Response.json({
+        name,
+        version,
+        pluginId: 'sample',
+        status: 'uninstalled',
+        data: body.purge ? 'purged' : 'retained',
+      });
     }
     if (url === '/hh-api/v1/plugins/update' && body.name === name) {
       const update = {
@@ -49,6 +87,8 @@ async function verify(language, nativeBridge) {
         latestVersion: '2.0.0',
         pluginId: 'sample',
       };
+      if (failure)
+        return Response.json([{ ...update, status: 'failed', ...failure, message: privateDetail }]);
       if (!body.allow)
         return Response.json([
           { ...update, status: 'failed', error: 'approval_required', requiredPermissions },
@@ -66,7 +106,10 @@ async function verify(language, nativeBridge) {
         hh: {
           async postMessage({ method, path, body }) {
             if (method !== 'chatRequest') throw new Error('Unexpected bridge method: ' + method);
-            return (await window.fetch('/hh-api' + path, { body: JSON.stringify(body) })).json();
+            const response = await window.fetch('/hh-api' + path, { body: JSON.stringify(body) });
+            const payload = await response.json();
+            if (!response.ok) throw payload.error;
+            return payload;
           },
         },
       },
@@ -93,8 +136,61 @@ async function verify(language, nativeBridge) {
       throw new Error('Review did not identify the exact package and requested permissions');
     return dialog;
   }
+  async function uninstall(purge, cancel = false) {
+    const before = posts.length;
+    await click('plugins.uninstall');
+    const dialog = document.querySelector('dialog[open]');
+    const checkbox = dialog.querySelector('input[type="checkbox"]');
+    if (
+      !checkbox ||
+      checkbox.checked ||
+      !dialog.textContent.includes(t('plugins.uninstallConfirm'))
+    )
+      throw new Error('Uninstall must retain plugin data by default');
+    if (purge) {
+      await act(async () => checkbox.click());
+      if (!checkbox.checked || !dialog.textContent.includes(t('plugins.uninstallPurgeHelp')))
+        throw new Error('Missing purge scope');
+    }
+    await click(cancel ? 'desktop.action.cancel' : 'plugins.confirmUninstall', dialog);
+    const body = posts.at(-1);
+    if (
+      cancel
+        ? posts.length !== before
+        : posts.length !== before + 1 ||
+          body.target !== 'sample' ||
+          body.by !== 'id' ||
+          body.purge !== purge ||
+          installed
+    )
+      throw new Error('Uninstall must use the selected id and explicit purge choice');
+    if (!cancel)
+      expectToast(
+        purge ? 'plugins.uninstallPurged' : 'plugins.uninstallRetained',
+        { name: 'sample' },
+        'default',
+      );
+  }
+  async function retryRefresh() {
+    if (!findButton('plugins.install')?.disabled)
+      throw new Error('A stale plugin list must block further changes');
+    const before = posts.length;
+    failRefresh = false;
+    await click('plugins.retryRefresh');
+    if (posts.length !== before || findButton('plugins.retryRefresh'))
+      throw new Error('Retry should refresh status without replaying a mutation');
+  }
   try {
-    await act(async () => root.render(<PluginsPanel onConnections={() => {}} />));
+    await act(async () =>
+      root.render(
+        <>
+          <PluginsPanel onConnections={() => {}} />
+          <DesktopToastLayer />
+        </>,
+      ),
+    );
+    expectToast('plugins.loadError');
+    await retryRefresh();
     for (const operation of ['install', 'update']) {
       const request = operation === 'install' ? requestInstall : () => click('plugins.update');
       const version = operation === 'install' ? '1.0.0' : '2.0.0';
@@ -105,6 +201,7 @@ async function verify(language, nativeBridge) {
       if (document.querySelector('dialog[open]') || posts.length !== before)
         throw new Error('Cancel should dismiss the dialog without retrying');
       await request();
+      failRefresh = operation === 'install';
       await click(
         operation === 'install' ? 'plugins.installGrantSubmit' : 'plugins.updateGrantSubmit',
         review(version),
@@ -116,7 +213,67 @@ async function verify(language, nativeBridge) {
         document.querySelector('dialog[open]')
       )
         throw new Error('Confirmation should apply the displayed permissions exactly once');
+      if (failRefresh) {
+        expectToast('plugins.installSuccess', { name, version }, 'default');
+        expectToast('plugins.refreshError');
+        await retryRefresh();
+      }
     }
+    const mismatch = {
+      error: 'incompatible_runtime',
+      requiredRuntimeApi: '^2',
+      runtimeApiVersion: '1.0.0',
+    };
+    const params = {
+      name,
+      required: mismatch.requiredRuntimeApi,
+      current: mismatch.runtimeApiVersion,
+    };
+    for (const [result, key] of [
+      [mismatch, 'plugins.incompatibleRuntime'],
+      [{ error: 'check_failed' }, 'plugins.checkFailed'],
+      [{ error: 'update_failed', reason: 'activation_failed' }, 'plugins.activationFailed'],
+      [{ error: 'restore_failed' }, 'plugins.restoreFailed'],
+    ]) {
+      failure = result;
+      failRefresh = result.error === 'restore_failed';
+      await click('plugins.update');
+      expectToast(key, params);
+      if (failRefresh) {
+        expectToast('plugins.refreshError');
+        if (!findButton('plugins.update')?.disabled || !findButton('plugins.uninstall')?.disabled)
+          throw new Error('A stale list still allows changes');
+        await retryRefresh();
+      }
+    }
+    await uninstall(true, true);
+    await uninstall(false);
+    for (const [result, key] of [
+      [mismatch, 'plugins.incompatibleInstall'],
+      [{ error: 'download_failed' }, 'plugins.downloadFailed'],
+      [{ error: 'invalid_package' }, 'plugins.invalidPackage'],
+      [{ error: 'conflict' }, 'plugins.packageConflict'],
+    ]) {
+      failure = result;
+      await requestInstall();
+      expectToast(key, params);
+      await click('desktop.action.cancel', document.querySelector('dialog[open]'));
+    }
+    failure = undefined;
+    await requestInstall();
+    deny = true;
+    await click('plugins.installGrantSubmit', review('1.0.0'));
+    expectToast('plugins.permissionDenied');
+    if (document.querySelector('dialog[open]') || installed)
+      throw new Error('A denied grant must close the review');
+    deny = false;
+    await requestInstall();
+    loseReply = true;
+    await click('plugins.installGrantSubmit', review('1.0.0'));
+    expectToast('plugins.actionUnconfirmed');
+    if (document.querySelector('dialog[open]') || !findButton('plugins.uninstall'))
+      throw new Error('Reconcile a lost install reply before allowing a retry');
+    await uninstall(true);
   } finally {
     await act(async () => root.unmount());
     if (nativeBridge) delete window.webkit;

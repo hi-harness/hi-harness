@@ -675,8 +675,10 @@ export const zhCN = {
   'plugins.description': '管理当前个人助理的扩展能力与界面。',
   'plugins.loading': '正在读取已安装插件…',
   'plugins.loadError': '无法读取插件列表，请检查连接或管理权限。',
-  'plugins.actionUnconfirmed': '操作未确认，请核对刷新后的状态；不会自动重试。',
-  'plugins.refreshError': '暂时无法核对插件状态，请恢复连接后重新打开插件页面。',
+  'plugins.actionUnconfirmed': '未能确认操作结果。请检查与 Runtime 的连接，核对插件状态后再重试。',
+  'plugins.permissionDenied': '当前账号缺少插件管理或安装权限。请联系管理员。',
+  'plugins.refreshError': '插件列表未能刷新，显示的状态可能已过期。请恢复连接后刷新列表。',
+  'plugins.retryRefresh': '刷新列表',
   'plugins.hasInterface': '含界面扩展',
   'plugins.state.registered': '已关闭',
   'plugins.state.enabling': '正在开启',
@@ -709,13 +711,24 @@ export const zhCN = {
   'plugins.uninstall': '卸载',
   'plugins.uninstallName': '卸载 {name}',
   'plugins.uninstallConfirm':
-    '卸载后将从当前助手移除该插件并停止其界面与后台任务，之后可通过 hh install 重新安装。',
+    '卸载后将从当前助手移除该插件，停止后台任务并重置配置和授权。默认保留私有数据，供重新安装同一个包时使用。',
+  'plugins.uninstallPurge': '同时永久删除此插件的本地数据',
+  'plugins.uninstallPurgeHelp':
+    '将删除 Runtime 管理的插件私有记录、专属凭据和本地渠道状态。旧版共享存储中可能保留插件无法再读取的凭据。外部服务数据和插件自行写入的文件会保留。',
   'plugins.confirmUninstall': '确认卸载',
   'plugins.update': '更新',
   'plugins.upToDate': '{name} 已是最新版本（{version}）。',
   'plugins.updatedTo': '已将 {name} 更新至 {version}。',
+  'plugins.incompatibleInstall':
+    '{name} 需要 Runtime 插件 API {required}，当前为 {current}。请选择兼容版本。',
   'plugins.incompatibleRuntime':
     '{name} 需要 Runtime 插件 API {required}，当前为 {current}。已保留当前插件版本。',
+  'plugins.checkFailed': '无法查询 {name} 的最新版本。请检查与 npm 的连接。',
+  'plugins.downloadFailed': '无法下载 {name} 或其安装工具。请核对包名和版本，并检查 npm 连接。',
+  'plugins.invalidPackage': '{name} 的插件包无效。请检查包内的插件声明、入口文件和版本。',
+  'plugins.packageConflict': '{name} 与现有插件或保留的数据冲突。请检查插件 ID 和数据版本。',
+  'plugins.activationFailed': 'Runtime 无法启动 {name}。请检查插件配置和 Runtime 日志。',
+  'plugins.restoreFailed': '无法确认 {name} 已恢复到原来的状态。请检查插件状态和 Runtime 日志。',
   'plugins.updateFailed': '更新 {name} 失败，请检查插件状态。',
   'plugins.reviewPermissions': '确认插件权限',
   'plugins.reviewPackage': '{name}@{version} 请求以下权限。',
@@ -729,8 +742,9 @@ export const zhCN = {
   'plugins.installGrantSubmit': '授权并安装',
   'plugins.installInvalidSpec': '请输入有效的 npm 包名（可带 @版本号）。',
   'plugins.installSuccess': '已安装并启用 {name}（{version}）。',
-  'plugins.installFailed': '安装插件失败，请检查包名或网络后重试。',
-  'plugins.uninstallSuccess': '已卸载 {name}。',
+  'plugins.installFailed': '安装插件失败。请查看 Runtime 日志。',
+  'plugins.uninstallRetained': '已卸载 {name}，保留了插件的本地数据。',
+  'plugins.uninstallPurged': '已卸载 {name}，并清除了 Runtime 管理的插件数据。',
   'settings.pets.couldNotLoadThePet': '暂时无法读取宠物目录，请重试。',
   'settings.pets.theSelectedPetChangedCheck': '当前选择已变化，请核对后重试。',
   'settings.pets.yourCurrentPetIsStill': '切换未完成，已保留当前宠物。请核对后重试。',
@@ -3871,9 +3885,12 @@ export const en = {
   'plugins.loading': 'Loading installed plugins…',
   'plugins.loadError': 'Could not load plugins. Check your connection or management permissions.',
   'plugins.actionUnconfirmed':
-    'The result is unconfirmed. Check the refreshed status before trying again.',
+    'Could not confirm the result. Check the Runtime connection and plugin status before trying again.',
+  'plugins.permissionDenied':
+    'Your account needs permission to manage or install plugins. Contact your administrator.',
   'plugins.refreshError':
-    'Could not verify plugin status. Reopen this page once the connection is restored.',
+    'The plugin list may be out of date. Refresh the list after reconnecting.',
+  'plugins.retryRefresh': 'Refresh list',
   'plugins.hasInterface': 'Includes a UI extension',
   'plugins.state.registered': 'Disabled',
   'plugins.state.enabling': 'Enabling',
@@ -3908,13 +3925,29 @@ export const en = {
   'plugins.uninstall': 'Uninstall',
   'plugins.uninstallName': 'Uninstall {name}',
   'plugins.uninstallConfirm':
-    'Uninstalling removes this plugin from the current assistant and stops its UI and background tasks. You can reinstall it later with hh install.',
+    'Uninstalling removes this plugin from the current assistant, stops background tasks and resets settings and permissions. Private data is kept by default for reinstalls of the same package.',
+  'plugins.uninstallPurge': 'Also permanently delete this plugin’s local data',
+  'plugins.uninstallPurgeHelp':
+    'This deletes private records, plugin credentials and local channel state managed by the Runtime. Older credentials may remain in shared storage but will be inaccessible to the plugin. External services and files written directly by the plugin are unaffected.',
   'plugins.confirmUninstall': 'Uninstall plugin',
   'plugins.update': 'Update',
   'plugins.upToDate': '{name} is up to date ({version}).',
   'plugins.updatedTo': 'Updated {name} to {version}.',
+  'plugins.incompatibleInstall':
+    '{name} requires Runtime plugin API {required}. This Runtime provides {current}. Choose a compatible version.',
   'plugins.incompatibleRuntime':
     '{name} requires Runtime plugin API {required}. This Runtime provides {current}. The installed version was kept.',
+  'plugins.checkFailed': 'Could not check for updates to {name}. Check your connection to npm.',
+  'plugins.downloadFailed':
+    'Could not download {name} or its installer. Check the package name, version and connection to npm.',
+  'plugins.invalidPackage':
+    'Invalid plugin package for {name}. Check its manifest, entry point and version.',
+  'plugins.packageConflict':
+    '{name} conflicts with an existing plugin or retained data. Check the plugin ID and data version.',
+  'plugins.activationFailed':
+    'The Runtime could not start {name}. Check the plugin settings and Runtime logs.',
+  'plugins.restoreFailed':
+    'Could not confirm that {name} was restored. Check the plugin status and Runtime logs.',
   'plugins.updateFailed': 'Could not update {name}. Check the plugin status.',
   'plugins.reviewPermissions': 'Review plugin permissions',
   'plugins.reviewPackage': '{name}@{version} requests the following permissions.',
@@ -3929,9 +3962,9 @@ export const en = {
   'plugins.installGrantSubmit': 'Grant & install',
   'plugins.installInvalidSpec': 'Enter a valid npm package name (with optional @version).',
   'plugins.installSuccess': 'Installed and enabled {name} ({version}).',
-  'plugins.installFailed':
-    'Could not install the plugin. Check the package name or network and try again.',
-  'plugins.uninstallSuccess': 'Uninstalled {name}.',
+  'plugins.installFailed': 'Could not install the plugin. Check the Runtime logs.',
+  'plugins.uninstallRetained': 'Uninstalled {name} and kept its local data.',
+  'plugins.uninstallPurged': 'Uninstalled {name} and deleted its Runtime-managed data.',
   'settings.pets.couldNotLoadThePet': 'Could not load the pet catalog. Try again.',
   'settings.pets.theSelectedPetChangedCheck':
     'The selected pet changed. Check the current selection and try again.',

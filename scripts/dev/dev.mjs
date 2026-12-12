@@ -7,7 +7,7 @@ import {
   runtimeReady,
 } from './dev-stack.mjs';
 import { prepareLocalConfig } from './local-config.mjs';
-import { parseLocalPluginArgs, resolveLocalPluginIds } from './local-plugins.mjs';
+import { parseLocalPluginArgs, resolveLocalPluginTrials } from './local-plugins.mjs';
 
 const log = (message) => console.info(`[dev] ${message}`);
 const { directories: localPlugins, remainingArgs: args } = parseLocalPluginArgs(
@@ -51,7 +51,7 @@ if (await portListening('127.0.0.1', 4318)) {
     verifyReused: async () =>
       assertReusedRuntimeLocalPlugins(
         settings,
-        await resolveLocalPluginIds(localPlugins),
+        await resolveLocalPluginTrials(localPlugins),
         localPlugins,
       ),
     // The terminal's Ctrl+C must reach the coordinator first. Child process

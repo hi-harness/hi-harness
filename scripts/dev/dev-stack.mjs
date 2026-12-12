@@ -52,13 +52,14 @@ export async function runtimeReady(settings) {
   }
 }
 
-export async function assertReusedRuntimeLocalPlugins(settings, requiredIds, localPlugins = []) {
-  if (!requiredIds.length) return;
+export async function assertReusedRuntimeLocalPlugins(settings, trials, localPlugins = []) {
+  if (!trials.length) return;
+  const requiredIds = trials.map(({ id }) => id);
   const flags = localPlugins.map((dir) => `--local-plugin ${JSON.stringify(dir)}`).join(' ');
   const restartHint = flags
     ? `请先停止现有 Runtime，再使用相同的本地插件参数重启（例如：pnpm dev ${flags} 或 pnpm runtime:dev ${flags}）。`
     : '请先停止现有 Runtime，再使用相同的 --local-plugin 参数重启。';
-  let loadedIds;
+  let loadedTrials;
   try {
     const resolved = await readLoopbackConnection(settings);
     if (!resolved) throw new Error('invalid_connection');
@@ -73,20 +74,22 @@ export async function assertReusedRuntimeLocalPlugins(settings, requiredIds, loc
     });
     if (!response.ok) throw new Error(`http_${response.status}`);
     const body = await response.json();
-    loadedIds = new Set(
+    loadedTrials = new Map(
       (Array.isArray(body?.items) ? body.items : [])
-        .map((item) => item?.manifest?.id)
-        .filter((id) => typeof id === 'string'),
+        .filter((item) => item?.developmentTrial?.sourceFingerprint)
+        .map((item) => [item.manifest.id, item.developmentTrial.sourceFingerprint]),
     );
   } catch {
     throw new Error(
       `无法核对已运行 Runtime Service 的插件清单（需要：${requiredIds.join(', ')}）。${restartHint}`,
     );
   }
-  const missing = requiredIds.filter((id) => !loadedIds.has(id));
-  if (missing.length > 0) {
+  if (
+    loadedTrials.size !== trials.length ||
+    trials.some(({ id, sourceFingerprint }) => loadedTrials.get(id) !== sourceFingerprint)
+  ) {
     throw new Error(
-      `已运行的本地 Runtime Service 未加载请求的本地插件（${missing.join(', ')}）。${restartHint}`,
+      `已运行的本地 Runtime Service 的试装插件或来源与请求不一致（${requiredIds.join(', ')}）。${restartHint}`,
     );
   }
 }

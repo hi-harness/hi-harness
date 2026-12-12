@@ -62,7 +62,7 @@ type ConnectionStart = {
 
 export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   const log = createLogger('channel-host');
-  const statusWrites = new Set<Promise<unknown>>();
+  const statusWrites = new Map<Promise<unknown>, string>();
   const watches = new Set<() => void>();
   const registrations = new Map<string, ChannelRegistration>();
   const deployments = new Map(
@@ -90,6 +90,8 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   const retiring = new Set<string>();
   const packageKey = (context: RequestContext, pluginId: string) =>
     JSON.stringify([dataScopeKey(context.scope), context.principalId, pluginId]);
+  const packageConnectionId = (context: RequestContext, dataId: string) =>
+    'npm-' + createHash('sha256').update(packageKey(context, dataId)).digest('hex').slice(0, 40);
   const deploymentFor = (context: RequestContext, pluginId: string) =>
     deployments.get(pluginId) ?? mounted.get(packageKey(context, pluginId));
   function register(registration: ChannelRegistration) {
@@ -201,6 +203,25 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     JSON.stringify([context.principalId, id]);
   const groupKey = (context: RequestContext, id: string, groupId: string) =>
     JSON.stringify([context.principalId, id, groupId]);
+  async function purgeGroups(
+    tx: StorageTransaction,
+    collection: 'channel_checkpoints' | 'channel_sync',
+    context: RequestContext,
+    id: string,
+  ) {
+    // Seek to this exact JSON tuple prefix, including groups removed in earlier versions.
+    const prefix = groupKey(context, id, '').slice(0, -2);
+    let cursor = prefix;
+    for (;;) {
+      const page = await tx.list(collection, { cursor, limit: 100 });
+      for (const row of page.items) {
+        if (!row.id.startsWith(prefix)) return;
+        await tx.delete(collection, row.id);
+      }
+      if (!page.nextCursor) return;
+      cursor = page.nextCursor;
+    }
+  }
   const key = (context: RequestContext, id: string) =>
     JSON.stringify([
       context.scope.tenantId,
@@ -420,7 +441,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     }).catch(() =>
       log.error('channel.sync.status_save_failed', { connectionId: id, groupId: status.groupId }),
     );
-    statusWrites.add(work);
+    statusWrites.set(work, key(context, id));
     void work.finally(() => statusWrites.delete(work));
   }
 
@@ -508,7 +529,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     }).catch(() =>
       log.error('channel.sync.status_save_failed', { connectionId: id, groupId: status.groupId }),
     );
-    statusWrites.add(work);
+    statusWrites.set(work, key(context, id));
     void work.finally(() => statusWrites.delete(work));
   }
 
@@ -742,13 +763,36 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       options?: ConnectionStart,
     ): Promise<ChannelConnection>;
   } = {
-    async mountPackage(context, plugin, restore, trial) {
+    async purgePackage(context, dataId) {
+      const id = packageConnectionId(context, dataId);
+      if (registrations.has(id)) throw new ChannelError('invalid_input');
+      const identity = key(context, id);
+      const recordId = localId(context, id);
+      await Promise.allSettled(
+        [...statusWrites].filter(([, owner]) => owner === identity).map(([work]) => work),
+      );
+      await deps.deleteIngressKey?.(context, id);
+      await deps.storage.transaction(
+        context,
+        async (tx) => {
+          await tx.delete('channel_checkpoints', recordId);
+          await purgeGroups(tx, 'channel_checkpoints', context, id);
+        },
+        { stream: 'events' },
+      );
+      await deps.storage.transaction(context, async (tx) => {
+        await tx.delete('connections', recordId);
+        await tx.delete('channel_sync_background', recordId);
+        await purgeGroups(tx, 'channel_sync', context, id);
+      });
+      background.delete(identity);
+    },
+    async mountPackage(context, plugin, restore, trial, dataId) {
       const pluginId = plugin.manifest.id;
       const address = packageKey(context, pluginId);
       if (closed || deployments.has(pluginId) || mounted.has(address))
         throw new ChannelError('invalid_input');
-      const id =
-        trial?.id ?? 'npm-' + createHash('sha256').update(address).digest('hex').slice(0, 40);
+      const id = trial?.id ?? packageConnectionId(context, dataId ?? pluginId);
       if (trial) trials.set(id, trial);
       const registration: ChannelRegistration = {
         connectionId: id,
@@ -1278,8 +1322,9 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         const identity = key(context, id);
         if (closed || startSignal?.aborted || (retry && connectionRetries.get(identity) !== retry))
           throw new ChannelError('not_connected');
-        const plugin = registrations.get(id)?.plugin;
-        if (!plugin || !permitted(context, id)) throw new ChannelError('invalid_input');
+        const registration = registrations.get(id);
+        if (!registration || !permitted(context, id)) throw new ChannelError('invalid_input');
+        const { plugin } = registration;
         // An installed source must never start a configured connection owned by another plugin.
         if (expectedPluginId !== undefined && plugin.manifest.id !== expectedPluginId)
           throw new ChannelError('not_found');
@@ -1304,7 +1349,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         const starting: ChannelConnection = {
           connectionId: id,
           pluginId: plugin.manifest.id,
-          applicationId: registrations.get(id)?.applicationId ?? plugin.manifest.id,
+          applicationId: registration.applicationId ?? plugin.manifest.id,
           state: 'connecting',
         };
         // A newly created channel becomes durable only once its receiver is ready.
@@ -1366,6 +1411,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
             request: context,
             signal,
             reportSyncStatus: (status, kind = 'background') => {
+              if (registrations.get(id) !== registration) return;
               if (kind === 'poll') reportPoll(context, id, entry, status);
               else reportBackground(context, id, background, status);
             },
@@ -1802,7 +1848,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         }),
       );
       active.clear();
-      await Promise.allSettled([...statusWrites]);
+      await Promise.allSettled(statusWrites.keys());
       clearInterval(watchdog);
       if (results.some((result) => result.status === 'rejected'))
         throw new Error('channel_stop_failed');

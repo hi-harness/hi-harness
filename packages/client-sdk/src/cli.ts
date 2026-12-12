@@ -13,11 +13,13 @@ import { createChatClient } from './chat.js';
 import { createGatewayClient, GatewayClientError } from './client.js';
 import { createMemoryClient } from './memory.js';
 
+const uninstallUsage = 'hh uninstall <target> [--id|--package] [--purge]';
 const usage = `Usage
   hh plugin validate [directory|file.tgz]                   Check a built plugin offline (default: current directory)
   hh install <package>[@version] [--allow=permission,...]    Install and enable a trusted npm plugin
   hh update [package] [--check] [--allow=permission,...]     Grant new permissions only for a named update
-  hh uninstall <package|pluginId>                            Uninstall a user-installed npm plugin
+  ${uninstallUsage}           Uninstall by plugin ID or package name
+                                                            Keep plugin-owned local data unless --purge is set
   hh memory generate --profile ID --text TEXT [--request-id ID] [--wait-seconds SECONDS]
   hh memory recall --query TEXT [--mode hybrid|keyword|vector|graph] [--top-k COUNT]
   hh chat send --text TEXT [--profile ID | --conversation ID] [--request-id ID] [--wait-seconds SECONDS]
@@ -223,9 +225,10 @@ async function main([group, command, ...args]: string[]) {
     return;
   }
   if (group === 'uninstall') {
-    const input = command && args.length === 0 ? pluginUninstallOptions([command]) : undefined;
-    if (!input) throw new Error('Usage: hh uninstall <package|pluginId>');
-    console.log(JSON.stringify(await clients().chat.uninstallPlugin(input.target)));
+    const input = command && pluginUninstallOptions([command, ...args]);
+    if (!input) throw new Error('Usage: ' + uninstallUsage);
+    const { target, ...options } = input;
+    console.log(JSON.stringify(await clients().chat.uninstallPlugin(target, options)));
     return;
   }
   if (group === 'install') {

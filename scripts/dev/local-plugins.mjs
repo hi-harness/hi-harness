@@ -2,8 +2,8 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { pnpmCommand } from './workspaces.mjs';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, stat, symlink, writeFile } from 'node:fs/promises';
-import { rmSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
+import { createReadStream, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -53,37 +53,56 @@ async function loadLocalPluginDescriptor(pluginDir) {
     throw new Error(`Local plugin ${pluginDir} is missing package.json "hhPlugin" metadata`);
   checkPluginRuntimeApi(descriptor.runtimeApi);
   const entry = (descriptor.entry ?? 'extension.mjs').replace(/^\.\//, '');
-  await readPackageAsset(pluginDir, entry);
+  const bytes = await readPackageAsset(pluginDir, entry);
   const entryPath = resolve(pluginDir, entry);
   const exportName = descriptor.export ?? 'default';
+  const files = [];
+  for (const file of descriptor.ui?.files ?? []) {
+    const path = typeof file === 'string' ? file : file.path;
+    const data = await readPackageAsset(pluginDir, 'ui/' + path);
+    files.push({ path, sha256: createHash('sha256').update(data).digest('hex') });
+  }
+  // Two checkouts can share a manifest and version. Keep filesystem paths out of PluginView.
+  const sourceFingerprint = createHash('sha256')
+    .update(JSON.stringify([await realpath(pluginDir), pkg, files]))
+    .update(bytes)
+    .digest('hex');
   const loaded = await import(pathToFileURL(entryPath).href);
   const definition = loaded[exportName];
   if (!definition?.manifest?.id)
     throw new Error(`Local plugin ${entryPath} does not export "${exportName}" with a manifest`);
-  return { pluginDir, pkg, descriptor, entryPath, exportName, definition };
+  // Existing development-only directories may omit a package version.
+  if (pkg.version !== undefined && pkg.version !== definition.manifest.version)
+    throw new Error('Plugin manifest version does not match package.json');
+  return {
+    pluginDir,
+    pkg,
+    descriptor,
+    entryPath,
+    exportName,
+    definition,
+    files,
+    sourceFingerprint,
+  };
 }
 
-export async function resolveLocalPluginIds(directories) {
+export async function resolveLocalPluginTrials(directories) {
   if (directories.some(isPluginArchive))
     throw new Error('Stop the running Runtime and start it with --local-plugin to test this .tgz.');
   return Promise.all(
-    directories.map(async (dir) => (await loadLocalPluginDescriptor(dir)).definition.manifest.id),
+    directories.map(async (dir) => {
+      const { definition, sourceFingerprint } = await loadLocalPluginDescriptor(dir);
+      return { id: definition.manifest.id, sourceFingerprint };
+    }),
   );
 }
 
 export const isPluginArchive = (source) => /\.tgz$/i.test(source);
 
-async function catalogEntry({ pluginDir, descriptor, entryPath, exportName, definition }) {
-  const { readPackageAsset } = await import('@hi-harness/fs');
+function catalogEntry({ pluginDir, descriptor, entryPath, exportName, definition, files }) {
   let ui;
   let assets;
   if (descriptor.ui) {
-    const files = [];
-    for (const file of descriptor.ui.files ?? []) {
-      const path = typeof file === 'string' ? file : file.path;
-      const bytes = await readPackageAsset(pluginDir, 'ui/' + path);
-      files.push({ path, sha256: createHash('sha256').update(bytes).digest('hex') });
-    }
     ui = { ...descriptor.ui, files };
     assets = relative(dirname(entryPath), join(pluginDir, 'ui')).replaceAll('\\', '/') || '.';
     if (!assets.startsWith('.')) assets = './' + assets;
@@ -117,15 +136,19 @@ export async function watchLocalPlugins(sources, changed) {
   };
 }
 
-async function trialRegistration(tempDir, source, directoryPackage) {
+async function trialRegistration(tempDir, source, local) {
   const { prepareExtension } = await import('@hi-harness/plugin-sdk');
   const { pluginPackageSpec } = await import('@hi-harness/contracts');
   const directory = randomUUID();
   const prefix = join(tempDir, directory);
   await mkdir(prefix);
-  let name = directoryPackage?.name;
-  if (!directoryPackage) {
+  let name = local?.pkg.name;
+  let sourceFingerprint = local?.sourceFingerprint;
+  if (!local) {
     if (!(await stat(source)).isFile()) throw new Error('Expected a local .tgz file');
+    const hash = createHash('sha256').update(JSON.stringify(await realpath(source)));
+    for await (const chunk of createReadStream(source)) hash.update(chunk);
+    sourceFingerprint = hash.digest('hex');
     await writeFile(join(prefix, 'package.json'), JSON.stringify({ private: true }));
     const [command, args] = pnpmCommand([
       'add',
@@ -144,15 +167,15 @@ async function trialRegistration(tempDir, source, directoryPackage) {
   if (typeof name !== 'string' || pluginPackageSpec(name)?.name !== name)
     throw new Error('Invalid local plugin package name');
   const installed = join(prefix, 'node_modules', name);
-  if (directoryPackage) {
+  if (local) {
     await mkdir(dirname(installed), { recursive: true });
     await symlink(source, installed, 'junction');
   }
-  const { hhPlugin } = directoryPackage ?? (await packageMetadata(installed));
+  const { hhPlugin } = local?.pkg ?? (await packageMetadata(installed));
   const allowed =
     hhPlugin?.permissions ?? (hhPlugin?.kind === 'channel' ? ['channel:register'] : []);
   const { registration } = await prepareExtension(tempDir, directory, name, undefined, allowed);
-  return registration;
+  return { ...registration, developmentTrial: { sourceFingerprint } };
 }
 
 /** Source directories use the development catalog. Archives use the npm package loader. */
@@ -171,7 +194,7 @@ export async function createDevPluginCatalog(baseCatalogPath, sources) {
   const cleanup = () => rmSync(tempDir, { recursive: true, force: true });
   try {
     const plugins = [];
-    const localIds = new Set();
+    const catalogTrials = new Map();
     const seen = new Set(catalog.plugins.map((entry) => entry.manifest.id));
     for (const input of sources) {
       const source = resolve(input);
@@ -181,22 +204,22 @@ export async function createDevPluginCatalog(baseCatalogPath, sources) {
         local &&
         !(local.descriptor.kind === 'channel' && typeof local.definition.configure !== 'function')
       ) {
-        const entry = await catalogEntry(local);
+        const entry = catalogEntry(local);
         manifest = entry.manifest;
+        catalogTrials.set(manifest.id, { sourceFingerprint: local.sourceFingerprint });
         catalog.plugins.push(entry);
       } else {
-        const registration = await trialRegistration(tempDir, source, local?.pkg);
+        const registration = await trialRegistration(tempDir, source, local);
         manifest = registration.definition.manifest;
-        plugins.push({ ...registration, developmentTrial: true });
+        plugins.push(registration);
       }
       if (seen.has(manifest.id))
         throw new Error(`Duplicate plugin id "${manifest.id}" from ${source}`);
       seen.add(manifest.id);
-      localIds.add(manifest.id);
     }
     const catalogPath = join(tempDir, 'plugin-catalog.json');
     await writeFile(catalogPath, JSON.stringify(catalog, null, 2), { flag: 'wx', mode: 0o600 });
-    return { catalogPath, plugins, localIds, cleanup };
+    return { catalogPath, plugins, catalogTrials, cleanup };
   } catch (error) {
     cleanup();
     throw error;

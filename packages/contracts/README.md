@@ -1,5 +1,7 @@
 # @hi-harness/contracts
 
+`PluginInstallFailure` 描述可展示的安装失败原因，`PluginUpdateResult.reason` 细分更新失败。`pluginUninstallOptions` 在终端和主聊共用目标选择与数据清理参数。
+
 [DesktopAnalytics](src/desktop-analytics.ts) 定义桌面启动、页面展示和用户主动发送的通知。发行层通过 `DesktopAnalyticsFactory` 接收平台与启动标识并创建适配器。页面标识只允许语义名称，消息正文、账号、目标和会话 ID 留在宿主内。
 
 服务端通过 `@hi-harness/contracts/event-id` 的 `eventIdFromRequestId` 从渠道 request_id 得到持久化事件 ID；同一 ID 用于入库、回查和 Goal 模型输入。

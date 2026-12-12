@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
@@ -28,13 +28,19 @@ function release(t, definition, metadata) {
     const { name, version = '1.0.0' } = pluginPackageSpec(spec);
     const dir = join(target, 'node_modules', name);
     await mkdir(dir, { recursive: true });
-    const { capabilities = [], kind = 'extension', ...params } = metadata(version);
+    const {
+      capabilities = [],
+      kind = 'extension',
+      id = name,
+      manifestVersion = version,
+      ...params
+    } = metadata(version, name);
     const manifest = {
-      id: name,
+      id,
       kind,
       implementation: 'implemented',
       contractVersion: 1,
-      version,
+      version: manifestVersion,
       capabilities,
     };
     await writeFile(
@@ -184,10 +190,24 @@ test('scoped npm channel supports approval, authorization, subscriptions, restar
   assert.deepEqual(await apps(), []);
   await chat.setPluginEnabled(name, true);
   assert.equal((await current()).state, 'connected');
+  assert.equal((await chat.uninstallPlugin(name)).data, 'retained');
+  await f.restart();
+  await chat.installPlugin(name + '@2.0.0', ['channel:register']);
+  assert.equal((await current()).state, 'connected');
+  assert.equal((await chat.channelSettings(id)).subscriptions.length, 1);
   await chat.disconnectChannel(id);
   assert.equal(trace.authorized, false);
   await f.restart();
   assert.equal((await current()).state, 'disconnected');
+  assert.equal((await chat.uninstallPlugin(name, { by: 'id', purge: true })).data, 'purged');
+  await f.restart();
+  await chat.installPlugin(name, ['channel:register']);
+  assert.equal(await current(), undefined);
+  const fresh = await chat.addChannel((await apps())[0]);
+  assert.notEqual(fresh.connectionId, id);
+  assert.ok(
+    (await second.connections()).some((c) => c.connectionId === secondConnection.connectionId),
+  );
 });
 
 function extension() {
@@ -337,6 +357,12 @@ test('Runtime compatibility rejects a candidate before import and preserves inst
   );
   const chat = f.chat();
   await assert.rejects(chat.installPlugin(name + '@2.0.0'), { status: 409 });
+  assert.deepEqual(await chat.installPluginWithReview(name + '@2.0.0'), {
+    state: 'failed',
+    error: 'incompatible_runtime',
+    requiredRuntimeApi: '>=2',
+    runtimeApiVersion: '1.0.0',
+  });
   await assert.rejects(chat.installPlugin(name + '@3.0.0'), { status: 400 });
   assert.deepEqual(trace.log, []);
   assert.ok(!(await chat.plugins()).items.some((entry) => entry.manifest.id === name));
@@ -620,4 +646,243 @@ test('uninstalls user-installed npm plugins, allows reinstall, and protects buil
     (await chat.plugins()).items.some((i) => i.manifest.id === name),
     false,
   );
+});
+
+test('uninstall requires an exact target when a package name collides with another plugin ID', async (t) => {
+  const { install } = release(
+    t,
+    () => ({ manifest, async create() {} }),
+    (_, name) => ({ id: name === 'alpha' ? 'beta' : 'gamma' }),
+  );
+  const f = await runtime(t, install);
+  const chat = f.chat();
+  const installed = async () =>
+    (await chat.plugins()).items
+      .filter((item) => item.removable)
+      .map((item) => item.packageName)
+      .sort();
+  await chat.installPlugin('beta');
+  await chat.installPlugin('alpha');
+  await assert.rejects(chat.uninstallPlugin('beta', { purge: true }), { status: 409 });
+  await assert.rejects(chat.uninstallPlugin('alpha', { by: 'id' }), { status: 404 });
+  await assert.rejects(chat.uninstallPlugin('gamma', { by: 'package' }), { status: 404 });
+  for (const options of [{ by: 'other' }, { purge: 'true' }, { purge: true, extra: true }])
+    await assert.rejects(
+      f.gateway().request('POST', '/v1/plugins/uninstall', { target: 'beta', ...options }),
+      { status: 400 },
+    );
+  await assert.rejects(f.chat(other).uninstallPlugin('beta', { by: 'id', purge: true }), {
+    status: 403,
+  });
+  assert.deepEqual(await installed(), ['alpha', 'beta']);
+  assert.equal((await chat.uninstallPlugin('beta', { by: 'id' })).name, 'alpha');
+  assert.deepEqual(await installed(), ['beta']);
+  await chat.installPlugin('alpha');
+  assert.equal(
+    (await chat.uninstallPlugin('beta', { by: 'package', purge: true })).pluginId,
+    'gamma',
+  );
+  await f.restart();
+  assert.deepEqual(await installed(), ['alpha']);
+});
+
+test('review and update report only safe failure details and keep the active version on manifest mismatch', async (t) => {
+  const { install, versions, latestVersion } = release(
+    t,
+    () => ({
+      manifest,
+      async create() {
+        if (version === '3.0.0') throw Error('private activation details');
+      },
+    }),
+    (v) => ({ id: 'reports', manifestVersion: v === '2.0.0' ? '1.0.0' : v }),
+  );
+  const f = await runtime(
+    t,
+    async (spec, target) => {
+      if (spec.endsWith('@4.0.0')) throw Error('private registry credentials');
+      return install(spec, target);
+    },
+    latestVersion,
+  );
+  const chat = f.chat();
+  const current = async () =>
+    (await chat.plugins()).items.find((item) => item.manifest.id === 'reports');
+  await chat.installPlugin('reports');
+  const before = await current();
+  assert.deepEqual(await chat.installPluginWithReview('other-package'), {
+    state: 'failed',
+    error: 'conflict',
+  });
+  for (const [v, reason] of [
+    ['2.0.0', 'invalid_package'],
+    ['3.0.0', 'activation_failed'],
+    ['4.0.0', 'download_failed'],
+  ]) {
+    versions.latest = v;
+    assert.deepEqual(await chat.installPluginWithReview('reports@' + v), {
+      state: 'failed',
+      error: reason,
+    });
+    const [result] = await chat.updatePlugins({ name: 'reports' });
+    assert.equal(result.error, 'update_failed');
+    assert.equal(result.reason, reason);
+    assert.doesNotMatch(JSON.stringify(result), /private/);
+    assert.deepEqual(await current(), before);
+  }
+  await chat.setPluginEnabled('reports', false);
+  await assert.rejects(chat.installPlugin('reports@2.0.0'), { status: 400 });
+  await f.restart();
+  assert.equal((await current()).manifest.version, '1.0.0');
+  assert.equal((await current()).desiredEnabled, false);
+});
+
+function privateExtension() {
+  return {
+    manifest,
+    async migrate(value, from, to) {
+      if (version === '2.0.0') throw Error('cannot migrate');
+      return { value, from, to };
+    },
+    async create(api) {
+      api.http.register({
+        method: 'GET',
+        path: '/state',
+        async handle() {
+          return {
+            body: {
+              record: (await api.storage.get('row'))?.value ?? null,
+              secret: await api.secrets.read('key'),
+              config: api.config,
+            },
+          };
+        },
+      });
+      api.http.register({
+        method: 'POST',
+        path: '/seed',
+        async handle({ body }) {
+          await api.storage.put({ id: 'row', expectedRevision: null, value: body.value });
+          await api.secrets.write('key', body.value);
+          return { body: true };
+        },
+      });
+    },
+  };
+}
+
+test('uninstall retains private data by package and schema, never restores grants, and purges only its own assistant', async (t) => {
+  const allow = ['secrets:manage'];
+  const { install } = release(t, privateExtension, (v) => ({
+    id: 'shared-id',
+    schemaVersion: v === '1.0.0' ? 1 : 2,
+    permissions: allow,
+    capabilities: ['http:register', 'storage:read', 'storage:write', ...allow],
+  }));
+  const f = await runtime(t, install);
+  const chat = f.chat();
+  const agent = await f.gateway().createAgent('Other');
+  const second = f.chat(token, agent.agentId);
+  const read = (client) => client.pluginRequest('shared-id', 'GET', '/state');
+  const seed = (client, value) => client.pluginRequest('shared-id', 'POST', '/seed', { value });
+  const files = () => readdir(join(f.root, 'auth', 'plugin-data'));
+  const empty = { record: null, secret: null, config: {} };
+  for (const [client, value] of [
+    [chat, 'first'],
+    [second, 'second'],
+  ]) {
+    await client.installPlugin('original', allow);
+    await seed(client, value);
+  }
+  await chat.setPluginEnabled('shared-id', false);
+  await chat.configurePlugin('shared-id', { example: true });
+  assert.equal((await files()).length, 2);
+  assert.equal((await chat.uninstallPlugin('original')).data, 'retained');
+  await f.restart();
+  await chat.installPlugin('unrelated', allow);
+  assert.deepEqual(await read(chat), empty);
+  await seed(chat, 'other');
+  await chat.uninstallPlugin('unrelated');
+  await assert.rejects(chat.installPlugin('original'), { status: 403 });
+  await assert.rejects(chat.installPlugin('original@2.0.0', allow), { status: 503 });
+  await chat.installPlugin('original@2.0.1', allow);
+  assert.deepEqual(await read(chat), {
+    config: {},
+    record: { value: 'first', from: 1, to: 2 },
+    secret: 'first',
+  });
+  await chat.uninstallPlugin('original');
+  await assert.rejects(chat.installPlugin('original@1.0.0', allow), { status: 409 });
+  await chat.installPlugin('original@2.0.1', allow);
+  await chat.setPluginEnabled('shared-id', false);
+  assert.equal((await chat.uninstallPlugin('shared-id', { by: 'id', purge: true })).data, 'purged');
+  assert.equal((await files()).length, 2);
+  await f.restart();
+  await chat.installPlugin('original', allow);
+  assert.deepEqual(await read(chat), empty);
+  assert.deepEqual(await read(second), { config: {}, record: 'second', secret: 'second' });
+  await chat.uninstallPlugin('original', { purge: true });
+  await chat.installPlugin('unrelated', allow);
+  assert.deepEqual(await read(chat), { config: {}, record: 'other', secret: 'other' });
+});
+
+test('purge of legacy records is scoped, paginated and retryable after credential cleanup fails', async (t) => {
+  const root = await testDirectory('hh-legacy-uninstall-');
+  const storage = await openSqliteStorage(join(root, 'registry.sqlite'));
+  const context = {
+    scope: { tenantId: 't', accountId: 'a', agentId: 'pa' },
+    principalId: 'a',
+    requestId: 'r',
+    traceId: 't',
+  };
+  const { install } = release(
+    t,
+    () => ({ manifest, async create() {} }),
+    () => ({}),
+  );
+  const id = 'legacy-test';
+  let fail = true;
+  const open = () =>
+    createPluginHost({
+      storage,
+      packages: { root, install },
+      async purgeSecrets(_, dataId) {
+        assert.equal(dataId, id);
+        if (fail) throw new Error('private credential failure');
+      },
+    });
+  let host = open();
+  t.after(async () => {
+    await host.close();
+    await storage.close();
+  });
+  await host.install(context, id);
+  await host.close();
+  const registry = 'plugin_registry_v1';
+  const records = 'plugin:' + id;
+  await storage.transaction(context, async (tx) => {
+    const { value, revision } = await tx.get(registry, 'settings');
+    delete value[id].dataId;
+    await tx.put(registry, { id: 'settings', expectedRevision: revision, value });
+    for (let i = 0; i < 103; i++)
+      await tx.put(records, { id: String(i), expectedRevision: null, value: i });
+    await tx.put(records + '-other', { id: 'row', expectedRevision: null, value: true });
+  });
+  host = open();
+  await host.uninstall(context, id);
+  await host.install(context, id);
+  await assert.rejects(host.uninstall(context, id, { purge: true }), { code: 'unknown_outcome' });
+  await storage.transaction(context, async (tx) => {
+    assert.equal((await tx.get(registry, 'settings')).value[id].enabled, false);
+    assert.ok(await tx.get(records, '102'));
+  });
+  await host.close();
+  host = open();
+  fail = false;
+  assert.equal((await host.uninstall(context, id, { purge: true })).data, 'purged');
+  await storage.transaction(context, async (tx) => {
+    assert.deepEqual((await tx.list(records, { limit: 10 })).items, []);
+    assert.ok(await tx.get(records + '-other', 'row'));
+    assert.deepEqual((await tx.get(registry, 'settings')).value, {});
+  });
 });

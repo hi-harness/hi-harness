@@ -25,7 +25,10 @@ export interface PluginHostDependencies {
     plugin: import('./api.js').PackageChannel,
     restore: boolean,
     trial?: import('./trial.js').PluginTrial,
+    dataId?: string,
   ): Promise<import('./api.js').PluginLifecycle>;
+  purgeChannel?(context: RequestContext, dataId: string): Promise<void>;
+  purgeSecrets?(context: RequestContext, dataId: string): Promise<void>;
   displayLanguage?(): Promise<IdeaLocale>;
   ideaBindings?(
     pluginId: string,
@@ -44,7 +47,7 @@ export interface PluginHostDependencies {
   };
   secrets?(
     context: RequestContext,
-    pluginId: string,
+    dataId: string,
   ): import('./api.js').PluginHostContext['secrets'];
   registry?: import('./registry.js').PluginRegistry;
   /** Unintercepted authority for plugin configuration and desired state. */

@@ -39,6 +39,8 @@ import type {
   PluginCatalogEntry,
   PluginInstallApproval,
   PluginInstallation,
+  PluginInstallFailure,
+  PluginUninstallOptions,
   PluginView,
   PluginUiSnapshot,
   PluginPlatform,
@@ -603,11 +605,15 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         ...(allow && { allow }),
       }),
     installPluginWithReview: (spec: string, allow?: string[]) =>
-      request<PluginInstallation | PluginInstallApproval>('/v1/plugins/install', 'POST', {
-        spec,
-        reviewPermissions: true,
-        ...(allow && { allow }),
-      }),
+      request<PluginInstallation | PluginInstallApproval | PluginInstallFailure>(
+        '/v1/plugins/install',
+        'POST',
+        {
+          spec,
+          reviewPermissions: true,
+          ...(allow && { allow }),
+        },
+      ),
     updatePlugins: (options: import('@hi-harness/contracts').PluginUpdateOptions = {}) =>
       request<import('@hi-harness/contracts').PluginUpdateResult[]>(
         '/v1/plugins/update',
@@ -622,13 +628,11 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       await request('/v1/plugins/install', 'POST', { conversationId, text, clientMessageId });
       return get(conversationId);
     },
-    uninstallPlugin: (target: string) =>
+    uninstallPlugin: (target: string, options: PluginUninstallOptions = {}) =>
       request<import('@hi-harness/contracts').PluginUninstallResult>(
         '/v1/plugins/uninstall',
         'POST',
-        {
-          target,
-        },
+        { target, ...options },
       ),
     async uninstallPluginFromChat(conversationId: string, text: string, clientMessageId: string) {
       await request('/v1/plugins/uninstall', 'POST', { conversationId, text, clientMessageId });

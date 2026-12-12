@@ -88,9 +88,16 @@ export async function runPluginCommandFromChat(
     if (update) {
       text = updateReceipt(await plugins.update(context, update), zh);
     } else if (uninstall) {
-      const removed = await plugins.uninstall(context, uninstall.target);
+      const { target, ...options } = uninstall;
+      const removed = await plugins.uninstall(context, target, options);
       const label = removed.name + '@' + removed.version + ' (' + removed.pluginId + ')';
-      text = zh ? '已卸载 ' + label + '。' : 'Uninstalled ' + label + '.';
+      const purged = removed.data === 'purged';
+      text = zh
+        ? '已卸载 ' + label + '。' + (purged ? '已删除插件的本地数据。' : '已保留插件的本地数据。')
+        : 'Uninstalled ' +
+          label +
+          '. Plugin-owned local data was ' +
+          (purged ? 'deleted.' : 'kept.');
     } else {
       const installed = await plugins.install(context, spec!, install?.allow);
       const label = installed.name + '@' + installed.version + ' (' + installed.pluginId + ')';
@@ -109,33 +116,38 @@ export async function runPluginCommandFromChat(
     }
   } catch (error) {
     const code = error instanceof ApplicationError ? error.code : 'unavailable';
-    text = update
-      ? zh
+    if (update) {
+      text = zh
         ? '插件更新请求失败（' + code + '）。'
-        : 'Plugin update request failed (' + code + ').'
-      : uninstall
-        ? error instanceof ApplicationError && error.code === 'forbidden'
-          ? zh
-            ? '系统内置插件无法卸载。'
-            : 'Built-in system plugins cannot be uninstalled.'
-          : zh
-            ? '插件 ' + uninstall.target + ' 卸载失败（' + code + '）。'
-            : 'Could not uninstall ' + uninstall.target + ' (' + code + ').'
-        : zh
-          ? '插件 ' + spec + ' 安装失败（' + code + '）。'
-          : 'Could not install ' + spec + ' (' + code + ').';
-    if (spec && error instanceof PluginPermissionError) {
+        : 'Plugin update request failed (' + code + ').';
+    } else if (uninstall) {
+      if (code === 'conflict' && !uninstall.by)
+        text = zh
+          ? uninstall.target + ' 同时匹配插件 ID 和包名。请用 --id 或 --package 指定卸载对象。'
+          : uninstall.target +
+            ' matches both a plugin ID and a package name. Specify --id or --package.';
+      else if (code === 'forbidden')
+        text = zh ? '系统内置插件无法卸载。' : 'Built-in system plugins cannot be uninstalled.';
+      else
+        text = zh
+          ? '插件 ' + uninstall.target + ' 卸载失败（' + code + '）。'
+          : 'Could not uninstall ' + uninstall.target + ' (' + code + ').';
+    } else if (error instanceof PluginPermissionError) {
       text =
         (zh ? '请核对权限后执行 ' : 'Review permissions before running ') +
         'hh install ' +
         spec +
         ' --allow=' +
         error.permissions.join(',');
-    }
-    if (spec && error instanceof PluginRuntimeCompatibilityError)
+    } else if (error instanceof PluginRuntimeCompatibilityError) {
       text = zh
         ? `${spec} 需要 Runtime API ${error.required}，当前是 ${pluginRuntimeApiVersion}。`
         : error.message;
+    } else {
+      text = zh
+        ? '插件 ' + spec + ' 安装失败（' + code + '）。'
+        : 'Could not install ' + spec + ' (' + code + ').';
+    }
   }
   await conversations.appendExternalMessage(context, {
     conversationId: input.conversationId,

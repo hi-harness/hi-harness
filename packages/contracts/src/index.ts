@@ -11,6 +11,7 @@ export {
   pluginInstallCommand,
   pluginInstallOptions,
   PluginPermissionError,
+  PluginInstallError,
   pluginPermissionsSchema,
   pluginPermissionSchema,
   pluginUpdateCommand,

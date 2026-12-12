@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +15,7 @@ import {
 import {
   createDevPluginCatalog,
   parseLocalPluginArgs,
-  resolveLocalPluginIds,
+  resolveLocalPluginTrials,
 } from '../../scripts/dev/local-plugins.mjs';
 
 const exec = promisify(execFile);
@@ -86,7 +86,9 @@ test('createDevPluginCatalog computes UI asset SHA-256 and production entrypoint
   );
 
   const baseCatalog = join(repoRoot, 'distributions/public/dist/plugin-catalog.json');
-  const { catalogPath, cleanup } = await createDevPluginCatalog(baseCatalog, [fixtureDir]);
+  const { catalogPath, catalogTrials, cleanup } = await createDevPluginCatalog(baseCatalog, [
+    fixtureDir,
+  ]);
   t.after(cleanup);
 
   const merged = JSON.parse(await readFile(catalogPath, 'utf8'));
@@ -101,6 +103,11 @@ test('createDevPluginCatalog computes UI asset SHA-256 and production entrypoint
       (f) => /^[a-f0-9]{64}$/.test(f.sha256) && f.sha256 !== '0'.repeat(64),
     ),
   );
+  const source = catalogTrials.get(entry.manifest.id);
+  assert.match(source.sourceFingerprint, /^[a-f0-9]{64}$/);
+  await appendFile(join(fixtureDir, 'ui/style.css'), '\n.fixture { color: blue; }');
+  const [changed] = await resolveLocalPluginTrials([fixtureDir]);
+  assert.notEqual(changed.sourceFingerprint, source.sourceFingerprint);
 
   // Sentinel plugin writes a marker file if imported by production entrypoints.
   const sentinelDir = join(dir, 'sentinel-plugin');
@@ -169,10 +176,20 @@ test('createDevStack verifies requested local plugins when reusing an already-re
     }),
   );
 
-  const requestedIds = await resolveLocalPluginIds([fixtureDir]);
-  assert.deepEqual(requestedIds, ['fixture-reuse-local']);
+  const metadata = join(fixtureDir, 'package.json');
+  const pkg = JSON.parse(await readFile(metadata, 'utf8'));
+  await writeFile(metadata, JSON.stringify({ ...pkg, version: '0.1.1' }));
+  await assert.rejects(resolveLocalPluginTrials([fixtureDir]), /manifest version does not match/);
+  await writeFile(metadata, JSON.stringify({ ...pkg, version: '0.1.0' }));
+  const requested = await resolveLocalPluginTrials([fixtureDir]);
+  const id = 'fixture-reuse-local';
+  assert.equal(requested[0].id, id);
+  await assert.rejects(
+    resolveLocalPluginTrials([join(dir, 'packed.tgz')]),
+    /Stop the running Runtime/,
+  );
 
-  let loadedPluginIds = [];
+  let items = [];
   const server = createServer((req, res) => {
     if (req.headers.authorization !== 'Bearer dev-fixture-token') {
       res.writeHead(401).end('{}');
@@ -184,7 +201,7 @@ test('createDevStack verifies requested local plugins when reusing an already-re
       return;
     }
     if (req.url === '/v1/plugins') {
-      res.end(JSON.stringify({ items: loadedPluginIds.map((id) => ({ manifest: { id } })) }));
+      res.end(JSON.stringify({ items }));
       return;
     }
     res.writeHead(404).end('{}');
@@ -200,12 +217,13 @@ test('createDevStack verifies requested local plugins when reusing an already-re
   );
   const settings = { connectionFile, gateway: { host: '127.0.0.1', port } };
 
-  // 1. Already-ready Runtime missing the requested local plugin must fail with actionable guidance.
+  // A same-ID npm installation or a Runtime without source metadata must not satisfy a trial.
+  items = [{ manifest: { id }, packageName: 'fixture-reuse-local', removable: true }];
   let runtimeStarts = 0;
   let desktopStarts = 0;
   const rejectedStack = createDevStack({
     ready: () => runtimeReady(settings),
-    verifyReused: () => assertReusedRuntimeLocalPlugins(settings, requestedIds, [fixtureDir]),
+    verifyReused: () => assertReusedRuntimeLocalPlugins(settings, requested, [fixtureDir]),
     startRuntime: () => {
       runtimeStarts++;
       throw new Error('unexpected startRuntime');
@@ -225,12 +243,27 @@ test('createDevStack verifies requested local plugins when reusing an already-re
   assert.equal(runtimeStarts, 0);
   assert.equal(desktopStarts, 0);
 
-  // 2. Already-ready Runtime with the requested local plugin is reused and starts Desktop.
-  loadedPluginIds = ['fixture-reuse-local'];
+  items = [];
+  await assert.rejects(assertReusedRuntimeLocalPlugins(settings, requested), /--local-plugin/);
+  const base = join(repoRoot, 'distributions/public/dist/plugin-catalog.json');
+  const other = join(dir, 'another-checkout');
+  await cp(fixtureDir, other, { recursive: true });
+  const wrong = await createDevPluginCatalog(base, [other]);
+  t.after(wrong.cleanup);
+  items = [{ manifest: { id }, developmentTrial: wrong.catalogTrials.get(id) }];
+  await assert.rejects(assertReusedRuntimeLocalPlugins(settings, requested), /--local-plugin/);
+
+  const trial = await createDevPluginCatalog(base, [fixtureDir]);
+  t.after(trial.cleanup);
+  const matching = { manifest: { id }, developmentTrial: trial.catalogTrials.get(id) };
+  items = [matching, { manifest: { id: 'extra' }, developmentTrial: wrong.catalogTrials.get(id) }];
+  await assert.rejects(assertReusedRuntimeLocalPlugins(settings, requested), /--local-plugin/);
+  items = [matching];
+  // The same directory and build may be reused.
   const desktopDeferred = Promise.withResolvers();
   const acceptedStack = createDevStack({
     ready: () => runtimeReady(settings),
-    verifyReused: () => assertReusedRuntimeLocalPlugins(settings, requestedIds, [fixtureDir]),
+    verifyReused: () => assertReusedRuntimeLocalPlugins(settings, requested, [fixtureDir]),
     startRuntime: () => {
       runtimeStarts++;
       throw new Error('unexpected startRuntime');
@@ -249,4 +282,7 @@ test('createDevStack verifies requested local plugins when reusing an already-re
   assert.equal(desktopStarts, 1);
   desktopDeferred.resolve({ code: 0, signal: null });
   await acceptedStack.close();
+  await appendFile(join(fixtureDir, 'extension.mjs'), '\n// new build');
+  const rebuilt = await resolveLocalPluginTrials([fixtureDir]);
+  await assert.rejects(assertReusedRuntimeLocalPlugins(settings, rebuilt), /--local-plugin/);
 });

@@ -15,7 +15,7 @@ const chrome =
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     : 'google-chrome');
 
-test('Plugin settings review, cancel and grant permissions for exact installs and updates in both languages', async (t) => {
+test('Plugin settings review permissions, handle failures and confirm optional data deletion in both languages', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'hh-plugin-permissions-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   await build({

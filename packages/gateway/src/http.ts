@@ -1,5 +1,7 @@
 import {
   PluginPermissionError,
+  PluginInstallError,
+  type PluginInstallFailure,
   type PluginInstallApproval,
   pluginPermissionsSchema,
   ReplyStyleChangeSchema,
@@ -944,8 +946,18 @@ export class PluginController {
       try {
         return await host.install(request.context, spec, allow);
       } catch (error) {
-        if (!input.reviewPermissions || !(error instanceof PluginPermissionError) || !error.version)
-          throw error;
+        if (!input.reviewPermissions) throw error;
+        if (error instanceof PluginInstallError)
+          return { state: 'failed', ...error.failure } satisfies PluginInstallFailure;
+        if (error instanceof ApplicationError) {
+          if (error.code === 'conflict')
+            return { state: 'failed', error: 'conflict' } satisfies PluginInstallFailure;
+          if (error.code === 'invalid_request')
+            return { state: 'failed', error: 'invalid_package' } satisfies PluginInstallFailure;
+          if (error.code === 'unknown_outcome')
+            return { state: 'failed', error: 'restore_failed' } satisfies PluginInstallFailure;
+        }
+        if (!(error instanceof PluginPermissionError) || !error.version) throw error;
         return {
           state: 'approval_required',
           version: error.version,
@@ -955,10 +967,15 @@ export class PluginController {
     }
     if (
       action === 'uninstall' &&
-      Object.keys(input).every((k) => k === 'target') &&
-      typeof input.target === 'string'
+      Object.keys(input).every((k) => ['target', 'by', 'purge'].includes(k)) &&
+      typeof input.target === 'string' &&
+      (input.by === undefined || input.by === 'id' || input.by === 'package') &&
+      (input.purge === undefined || typeof input.purge === 'boolean')
     )
-      return host.uninstall(request.context, input.target);
+      return host.uninstall(request.context, input.target, {
+        ...(input.by !== undefined && { by: input.by }),
+        ...(input.purge !== undefined && { purge: input.purge }),
+      });
     if (
       Object.keys(input).length === 3 &&
       typeof text === 'string' &&

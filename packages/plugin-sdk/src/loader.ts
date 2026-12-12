@@ -754,9 +754,15 @@ export async function inspectPluginPackage(
   return { raw, metadata, policy, bytes };
 }
 
-export function inspectServerManifest(value: unknown, kind: 'channel' | 'extension') {
+export function inspectServerManifest(
+  value: unknown,
+  kind: 'channel' | 'extension',
+  version: string,
+) {
   const parsed = serverManifest.parse(value);
   if (parsed.kind !== kind) throw new Error('Plugin kind does not match package metadata');
+  if (parsed.version !== version)
+    throw new Error('Plugin manifest version does not match package.json');
   return parsed;
 }
 
@@ -775,7 +781,7 @@ async function packageDefinition(
   const namespace = await import(pathToFileURL(resolve(directory, entry)).href);
   const definition = namespace[key] as PluginDefinition;
   if (typeof definition?.create !== 'function') throw new Error('Missing extension factory');
-  const parsed = inspectServerManifest(definition.manifest, kind);
+  const parsed = inspectServerManifest(definition.manifest, kind, metadata.version);
   if (kind === 'channel') {
     const channel = definition as unknown as import('./api.js').PackageChannel;
     channelPresentation.parse(channel.presentation);

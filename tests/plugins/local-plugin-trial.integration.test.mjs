@@ -62,6 +62,7 @@ test('a packed extension exposes its UI and tools without replacing the installe
   await service.restart();
   const view = () =>
     chat.plugins().then(({ items }) => items.find((entry) => entry.manifest.id === id));
+  assert.match((await view()).developmentTrial.sourceFingerprint, /^[a-f0-9]{64}$/);
   assert.deepEqual((await view()).config, {});
   await chat.configurePlugin(id, { marker: 'trial' });
   await chat.setPluginEnabled(id, true);
@@ -83,6 +84,7 @@ test('a packed extension exposes its UI and tools without replacing the installe
   delete dependencies.plugins;
   await service.restart();
   const restored = await view();
+  assert.equal(restored.developmentTrial, undefined);
   assert.equal(restored.desiredEnabled, false);
   assert.equal(restored.packageName, pkg.name);
   assert.deepEqual(restored.config, { marker: 'installed' });
@@ -161,6 +163,9 @@ test('a local channel can be mounted from a directory or its archive', async (t)
     await f.chat().connectChannel(original.connectionId);
     dependencies.plugins = trial.plugins;
     await f.restart();
+    const view = (await f.chat().plugins()).items.find((item) => item.manifest.id === id);
+    assert.deepEqual(view.developmentTrial, trial.plugins[0].developmentTrial);
+    assert.match(view.developmentTrial.sourceFingerprint, /^[a-f0-9]{64}$/);
     await f.chat().setPluginEnabled(id, true);
     assert.ok(!(await f.chat().connections()).some((c) => c.pluginId === id));
     const app = (await applications()).find((app) => app.pluginId === id);

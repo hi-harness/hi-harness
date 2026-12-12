@@ -37,9 +37,9 @@ const metadata = (name) => ({
   scripts: { postinstall: 'node -e "process.exit(1)"' },
   hhPlugin: { kind: 'extension', entry: 'index.js' },
 });
-function extension(id, fail = false) {
+function extension(id, fail = false, release = version) {
   return `export default {
-    manifest:{id:${JSON.stringify(id)},version:'1.0.0',contractVersion:1,kind:'extension',implementation:'implemented',capabilities:['tools:register','http:register']},
+    manifest:{id:${JSON.stringify(id)},version:${JSON.stringify(release)},contractVersion:1,kind:'extension',implementation:'implemented',capabilities:['tools:register','http:register']},
     async create(ctx) {
       ctx.http.register({method:'GET',path:'/status',async handle(){return {body:ctx.request.scope}}});
       ctx.tools.register(${JSON.stringify(tool)}, async call=>({value:call.input.value,agent:ctx.request.scope.agentId}));
@@ -435,12 +435,10 @@ test('updates respect scope, skip downgrades, preserve disabled configuration an
         JSON.stringify({ ...metadata(name), version: release }),
       );
       const id = name === 'renamed' && release === '1.5.0' ? 'different' : name;
-      const code = extension(id, name === 'broken' && release === '2.0.0')
-        .replace("version:'1.0.0'", "version:'" + release + "'")
-        .replace(
-          'body:ctx.request.scope',
-          'body:{config:ctx.config,release:' + JSON.stringify(release) + '}',
-        );
+      const code = extension(id, name === 'broken' && release === '2.0.0', release).replace(
+        'body:ctx.request.scope',
+        'body:{config:ctx.config,release:' + JSON.stringify(release) + '}',
+      );
       await writeFile(join(dir, 'index.js'), code);
     },
     async (name) => {

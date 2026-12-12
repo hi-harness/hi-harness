@@ -4,6 +4,8 @@
 
 `hh plugin validate` checks author dependencies and built assets offline. The workspace host exposes `@hi-harness/plugin-sdk/validate` to the CLI. Only the root and `/browser` ship to npm. `pnpm check:workspace` limits bundled plugins to the SDK, contracts and their existing integration dependencies. `build:npm` checks the published JavaScript exports against the validator’s list.
 
+The loader checks the exported manifest version against `package.json`. Installed npm plugins have a private data identity per assistant. Uninstall drops configuration and grants. Retained records, credentials and channel state belong to the same package name, plugin ID and kind. Reinstallation checks the saved schema before committing a migration. Use `--purge` to remove Runtime-managed data.
+
 Development trials use per-assistant memory for settings, private records, credentials and npm channel state. Restarting the Runtime discards it. Shared hooks and external writes still affect their targets. See the [plugin guide](../../docs/developers/plugin.md).
 
 The public package `@hi-harness/plugin-sdk` ships the extension and channel authoring API and the browser entry point. The workspace build also includes the host APIs used by Runtime. Public declarations are generated from the same TypeScript contracts. See the [npm package README](npm/README.md) for an example.

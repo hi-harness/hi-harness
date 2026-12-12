@@ -22,6 +22,8 @@ For TypeScript plugins, install `@hi-harness/plugin-sdk` with npm. Wrap the defa
 
 Include the following `package.json` and compiled `index.js` in the npm archive. For a named export, set `hhPlugin.export`. Entries are package-relative JavaScript files.
 
+**Keep `manifest.version` identical to the `version` in `package.json`.** The npm loader checks the exported value before activation, even if the plugin computes it at runtime. A mismatch blocks installation or replacement. Rebuild the entry after bumping the version. If a development directory specifies a package version, its exported manifest must match that version too.
+
 ```json
 {
   "name": "@example/clock",
@@ -66,6 +68,16 @@ In **Settings → Plugins**, use **Install plugin** or **Update**. When the pack
 
 For registry installs and updates the Runtime checks the release metadata before downloading the archive, then checks the installed package before importing its JavaScript. An incompatible candidate leaves the installed version, configuration and enablement in place. An incompatible first install leaves the plugin uninstalled. `hh update --check` reports `incompatible_runtime` with the required range and the host API version. An invalid range is rejected.
 
+### Troubleshoot installation and updates
+
+If the Runtime cannot find npm alongside Node, it downloads a pinned npm installer on demand and verifies its SHA-512 digest. Concurrent requests and permission confirmations share the installer archive in memory until the Runtime exits. Each request unpacks its own copy. This cache excludes plugin packages and release metadata, so installs still need registry access. The Runtime limits retries for transient network errors and discards failed downloads and archives with invalid checksums.
+
+In **Settings → Plugins**, follow the message for the step that failed.
+
+- If the version check or download fails, verify the package name, version and access to npm from the Runtime host. For an incompatible release, compare the required and current API versions and choose a compatible release.
+- For an invalid package, check the entry and manifest with `hh plugin validate`. For a conflict, check the plugin ID and the private data schema version. For activation or recovery failures, check the plugin state and Runtime logs before retrying.
+- If the list fails to refresh after a confirmed install or update, the confirmation still stands. Changes are paused while the list is stale. Reconnect and select **Refresh list** to reload the status without repeating the operation. If the original request lost its reply, check the installed version and state before submitting it again.
+
 ### Validate a plugin before publishing
 
 Run `hh plugin validate [directory|file.tgz]` on the machine that holds the built files. Omitting the path checks the current directory. In a built host checkout, try the bundled fixture.
@@ -94,7 +106,9 @@ npm pack ./tests/fixtures/clock
 pnpm runtime:dev --local-plugin ./example-clock-1.2.3.tgz
 ```
 
-For the desktop use `pnpm dev --local-plugin <path>` on macOS or `pnpm desktop:windows:dev --local-plugin <path>` on Windows with a locally managed Runtime. Open **Settings → Plugins**, enable **Test clock**, then open its settings page. Repeat the flag to load multiple plugins with unique IDs. Stop an existing Runtime before trying a newly packed archive.
+For the desktop use `pnpm dev --local-plugin <path>` on macOS or `pnpm desktop:windows:dev --local-plugin <path>` on Windows with a locally managed Runtime. Open **Settings → Plugins**, enable **Test clock**, then open its settings page. Repeat the flag to load multiple plugins with unique IDs.
+
+For directory trials, `pnpm dev` reuses an existing Runtime only when the full set of trial IDs matches and each trial has the same source fingerprint. The fingerprint covers the resolved directory path, `package.json` metadata, compiled entry and declared UI file contents. An installed npm plugin with the same ID cannot satisfy this check. If the sources differ, the check fails or you are testing a `.tgz`, stop the running Runtime and restart with all the intended `--local-plugin` flags.
 
 Compile a source directory's JavaScript entry first. Directory loading computes UI digests from the working files. An archive installs into a temporary directory with dependency install scripts disabled and verifies the UI digests shipped in the archive. The archive trial uses the declared permissions. Only load trusted development packages. Use registry names with `hh install`.
 
@@ -113,6 +127,22 @@ Run these commands in a terminal or submit them directly in Main Chat. Use `./hh
 The command queries npm’s `latest` tag only when requested. It skips bundled plugins and only installs higher versions according to SemVer. This includes major releases and extensions originally installed at an exact version. Review updates with `--check` before running new code. Configuration and enabled or disabled state are preserved. A failed check or activation leaves the previous version in place and other updates continue. Successful updates persist across restarts.
 
 The CLI prints a JSON array with a status for each package. `current` means no newer version was found, `available` means a newer version was found during a check, and `updated` means the new version was installed. A `failed` result sets the exit code to 1.
+
+### Uninstall and manage local data
+
+Run `hh uninstall <target> [--id|--package] [--purge]` in a terminal or Main Chat. Use a plugin ID or npm package name without a version. If the target matches two different plugins, the Runtime rejects the command without removing either. Built-in plugins cannot be uninstalled.
+
+| Command                                   | Effect                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------- |
+| `hh uninstall @example/clock --package`   | Select the npm package and keep its private data.                               |
+| `hh uninstall example-clock --id`         | Select the manifest ID and keep its private data.                               |
+| `hh uninstall example-clock --id --purge` | Select the manifest ID and permanently delete its Runtime-managed private data. |
+
+In **Settings → Plugins**, **Uninstall** targets the selected plugin by ID. The deletion checkbox starts unchecked. The desktop and Main Chat confirm whether the data was kept or deleted. The CLI reports `data` as `retained` or `purged`.
+
+**By default**, the Runtime stops the plugin and removes its registration, settings and grants. It keeps private records and their schema version, plugin credentials, and local channel connections, checkpoints and sync state. A reinstall can reuse them only under the same account and assistant with the same npm package name, manifest ID and kind. Approve any required permissions again. A newer schema requires migration, and a downgrade is rejected.
+
+**To delete that data**, add `--purge` when uninstalling or check **Also permanently delete this plugin’s local data** before confirming. This also removes local channel webhook secrets. Shared event history, files the plugin wrote directly and data in external services remain. Revoke remote access separately. Older credentials in shared storage may remain on disk if only a one-way hash identifies them. The plugin loses access to those credentials.
 
 ### Grant permissions to one package
 

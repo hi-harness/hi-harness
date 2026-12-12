@@ -288,7 +288,7 @@ export interface PluginRegistration {
   /** npm packages expose tools through plugins_discover and plugins_execute. */
   toolExposure?: 'discovery';
   /** A dev launch owns these settings only for its lifetime. */
-  developmentTrial?: true;
+  developmentTrial?: { sourceFingerprint: string };
   loadChannel?(): Promise<PackageChannel>;
   migrate?: PluginMigration;
   definition: PluginDefinition;
@@ -328,6 +328,7 @@ export interface PluginHost {
   uninstall(
     context: RequestContext,
     target: string,
+    options?: import('@hi-harness/contracts').PluginUninstallOptions,
   ): Promise<import('@hi-harness/contracts').PluginUninstallResult>;
   register(registration: PluginRegistration): void;
   initialize(context: RequestContext): Promise<void>;

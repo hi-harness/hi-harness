@@ -91,9 +91,7 @@ export async function validatePluginPackage(input: string) {
     if (value === undefined) {
       warnings.add('Dynamic definition: verify the manifest and grants in a local trial.');
     } else {
-      const manifest = inspectServerManifest(value, kind);
-      if (manifest.version !== version)
-        throw new Error('Plugin manifest version does not match package.json');
+      const manifest = inspectServerManifest(value, kind, version);
       checkPermissions({ manifest, ...policy });
       pluginId = manifest.id;
     }
