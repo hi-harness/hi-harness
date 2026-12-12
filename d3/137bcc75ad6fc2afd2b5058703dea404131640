@@ -1,0 +1,128 @@
+tests/desktop/native-direct-access.swift
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 100-102,104-105,107-109,111
+apps/desktop/src/renderer/pages/accounts/guest-upgrade-drawer.tsx
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 24,49,56
+apps/desktop/dev/accounts.mjs
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 632,637
+apps/desktop/src/renderer/pages/settings/multi-device-access.tsx
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 122,124,234,265,335,341,343-344,459-474,484,529
+  s_d040bfccbcf61d::t_49694cff139ecf 123,342
+apps/desktop/dev/remote-pairing-acceptance.jsx
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 3,22-26,33,37
+  s_d040bfccbcf61d::t_0cf84be1953ca6 38-40,43-49
+apps/desktop/native/DesktopAccounts.swift
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 145-147
+apps/desktop/native/DesktopWindow.swift
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 1421-1422
+tests/desktop/remote-pairing.platform.test.mjs
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 13,19,21,78,102,104
+apps/desktop/src/renderer/i18n/locale-messages.ts
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 630,757,3827,3962
+apps/runtime-service/src/plugins/install-command.ts
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 112-113
+tests/desktop/native-direct-access.platform.test.mjs
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 15,155-157,164,167
+apps/desktop/tests/direct-access-proxy.unit.test.mjs
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 66,78,85-86
+apps/runtime-service/tests/hub-access.unit.test.mjs
+  s_d040bfccbcf61d::t_bef9ddddb9c4c1 12,91-94,96-97,108-112,123,141,253
+  s_d040bfccbcf61d::t_fb786861450bbf 9
+PHASE3_PROGRESS.md
+  s_d040bfccbcf61d::t_d404ab4a0c35c0 23,25,110-122
+apps/hub/README.md
+  s_d040bfccbcf61d::t_264eeee9b35ea2 1,9-11,14,18,34,57,71,79-86,108,119
+apps/hub/README.zh-CN.md
+  s_d040bfccbcf61d::t_f37d7a1f508fd8 1,9-11,14,18,34,57,71,79-86,108,119
+apps/hub/package.json
+  s_d040bfccbcf61d::t_86ecb192dc1e78 2,8,11-14,17,20,23-25,28-29,33-37
+apps/hub/src/analytics.js
+  s_d040bfccbcf61d::t_0d65297b967316 1-2,60,99,129,154-155
+apps/hub/src/cli.js
+  s_d040bfccbcf61d::t_c24ae9859cbaae 2-3,14,33
+apps/hub/src/index.ts
+  s_d040bfccbcf61d::t_1e86a2c0306b7a 1
+apps/hub/src/server.js
+  s_d040bfccbcf61d::t_2e9f3253049eff 4,7,70
+apps/hub/tests/analytics.unit.test.mjs
+  s_d040bfccbcf61d::t_2ae1be6ef32b99 8-9
+apps/hub/tests/service.integration.test.mjs
+  s_d040bfccbcf61d::t_a510dcab7f6f97 5,116,194
+apps/hub/tsconfig.json
+  s_d040bfccbcf61d::t_a5e5fbf6a90292 2-13,15
+apps/mobile/package.json
+  s_d040bfccbcf61d::t_0df461176fc776 50-51
+apps/mobile/tests/hub-e2ee.unit.test.mjs
+  s_d040bfccbcf61d::t_7934413a5b1d11 1,9
+apps/runtime-service/src/api.ts
+  s_d040bfccbcf61d::t_85a733d8b6e6f0 26
+apps/runtime-service/src/bootstrap/application.ts
+  s_d040bfccbcf61d::t_3a691791b142ff 1,742-743,746,1080,2975,3081,3091,3104,3106-3107,3121,3210-3211,3233,3285
+apps/runtime-service/src/bootstrap/remote-access.ts
+  s_d040bfccbcf61d::t_37d526c635caca 1,20-21,108-109,112-133,135-143
+apps/runtime-service/src/bootstrap/remote-host.ts
+  s_d040bfccbcf61d::t_137e62adef87d4 218,236,311,318-333,335,337
+apps/web/package.json
+  s_d040bfccbcf61d::t_d39c7070af28e4 2,9-12,15-19,21,25-34
+apps/web/tsconfig.json
+  s_d040bfccbcf61d::t_dd51254c85b629 2,7-11,13,15-26
+apps/web/vite.config.ts
+  s_d040bfccbcf61d::t_83d27a0844ea54 6
+docs/developers/request.md
+  s_d040bfccbcf61d::t_9e710d67d6c7b2 9
+docs/zh/developers/request.md
+  s_d040bfccbcf61d::t_0eb5dba5273ec7 9
+package.json
+  s_d040bfccbcf61d::t_2c9f422a94144c 16,51-54
+packages/client-sdk/src/device.ts
+  s_d040bfccbcf61d::t_894f758e83a807 399-411,413
+packages/contracts/src/identity.ts
+  s_d040bfccbcf61d::t_4bf336b36c833c 65-67
+packages/gateway/src/api.ts
+  s_d040bfccbcf61d::t_90ecae473c5f07 85-99
+packages/gateway/src/http.ts
+  s_d040bfccbcf61d::t_5b8b2c8371aa6c 956,1005,1007,1010,1012-1013,1018,1024,1031-1036,1038,1060-1062,1413-1423
+packages/identity/src/accounts.ts
+  s_d040bfccbcf61d::t_61e81b284b82b2 361,594,597
+packages/identity/src/api.ts
+  s_d040bfccbcf61d::t_27c5cb15f246cc 78
+packages/identity/tests/device-access.unit.test.mjs
+  s_d040bfccbcf61d::t_25f6901ae86076 317
+packages/plugin-sdk/src/api.ts
+  s_d040bfccbcf61d::t_788ac8f9cf518b 195
+packages/plugin-sdk/src/host.ts
+  s_d040bfccbcf61d::t_3832aef0ade3bb 1369,1379
+packages/secure-transport/src/server.ts
+  s_d040bfccbcf61d::t_85ab9bd1594342 32,34,199,216,227,250,282,311,407,462
+packages/secure-transport/tests/hub-relay.unit.test.mjs
+  s_d040bfccbcf61d::t_1d4bd090175479 1,6
+packages/secure-transport/tests/secure-transport.unit.test.mjs
+  s_d040bfccbcf61d::t_3d91031216d7eb 1
+pnpm-lock.yaml
+  s_d040bfccbcf61d::t_eb00b30b36cee4 194-209,235,291-293,392-434,3528-3530,4483-4485,4490-4492,4753,4919-4924,5167-5169,5207-5209,5620-5622,5933-5941,6180-6182,6212-6214,6309-6313,6363-6368,6619,6633-6635,6710,6771-6773,6856-6858,6889,6919-6922,6984,7095-7097,7109-7111,9505-9506,10391-10396,10403-10406,10679,10685-10686,10857-10870,11021,11166-11167,11195-11198,11681-11682,12318-12321,12516-12517,12544-12547,12672-12676,12739-12753,13149-13150,13157,13305-13306,13398-13399,13444-13445,13579-13580,13591-13595
+pnpm-workspace.yaml
+  s_d040bfccbcf61d::t_20c6a0db6c606f 5-6
+scripts/dev/workspaces.mjs
+  s_d040bfccbcf61d::t_9e70a75027bc0d 18
+tests/accounts/remote-access.e2e.test.mjs
+  s_d040bfccbcf61d::t_fae0ddf22d8565 9,12,15,46,48-57,60-62,70,102-115,168,171-175,177-178,191-197,200,226,236-237,260,268,276-277,283-284,350,359,365-368,373,375-376,385,393,427-430
+tests/support/transport-fixture.mjs
+  s_d040bfccbcf61d::t_7df241cf0ae235 3
+tsconfig.json
+  s_d040bfccbcf61d::t_e514c053104e20 10-12,19-21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "d3137bcc75ad6fc2afd2b5058703dea404131640",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
