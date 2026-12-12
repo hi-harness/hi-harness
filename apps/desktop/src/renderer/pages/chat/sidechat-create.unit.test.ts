@@ -147,6 +147,91 @@ test('a Pi installation timeout keeps a ready Codex available', async () => {
   );
 });
 
+// OpenClaw side chats are gated on the live Gateway's create + continue actions, not just
+// readiness: a connected read-only Gateway must not be offered (issue #312).
+const openclaw = (
+  profileId: string,
+  availability: string,
+  actions?: { create?: boolean; continue?: boolean },
+) => ({
+  profileId,
+  kind: 'openclaw',
+  availability,
+  ...(actions
+    ? {
+        capabilities: {
+          actions: {
+            createConversation: { available: actions.create === true, reasons: [] },
+            continueConversation: { available: actions.continue === true, reasons: [] },
+          },
+        },
+      }
+    : {}),
+});
+
+test('a ready OpenClaw that can create and continue is offered alongside Codex', async () => {
+  const sources = await readySidechatSources(
+    fake({
+      openclaw: [openclaw('openclaw', 'ready', { create: true, continue: true })],
+      codex: [profiles('codex', 'ready')],
+    }),
+    [source('openclaw', 'openclaw'), source('codex', 'codex')],
+  );
+  assert.deepEqual(sources.map((item) => item.kind).sort(), ['codex', 'openclaw']);
+});
+
+test('a ready OpenClaw without create permission is filtered and Codex remains', async () => {
+  const sources = await readySidechatSources(
+    fake({
+      openclaw: [openclaw('openclaw', 'ready', { create: false, continue: true })],
+      codex: [profiles('codex', 'ready')],
+    }),
+    [source('openclaw', 'openclaw'), source('codex', 'codex')],
+  );
+  assert.deepEqual(
+    sources.map((item) => item.profileId),
+    ['codex'],
+  );
+});
+
+test('a ready OpenClaw without resume is filtered', async () => {
+  const sources = await readySidechatSources(
+    fake({
+      openclaw: [openclaw('openclaw', 'ready', { create: true, continue: false })],
+      codex: [profiles('codex', 'ready')],
+    }),
+    [source('openclaw', 'openclaw'), source('codex', 'codex')],
+  );
+  assert.deepEqual(
+    sources.map((item) => item.profileId),
+    ['codex'],
+  );
+});
+
+test('OpenClaw alone is offered when capable and kept out when not', async () => {
+  const capable = await readySidechatSources(
+    fake({ openclaw: [openclaw('openclaw', 'ready', { create: true, continue: true })] }),
+    [source('openclaw', 'openclaw')],
+  );
+  const next = sidechatCreateSources(capable, 'loaded');
+  assert.equal(next.profileId, 'openclaw');
+  assert.equal(next.canCreateChat, true);
+
+  const incapable = await readySidechatSources(
+    fake({ openclaw: [openclaw('openclaw', 'ready', { create: false, continue: true })] }),
+    [source('openclaw', 'openclaw')],
+  );
+  assert.deepEqual(incapable, []);
+  assert.equal(sidechatCreateSources(incapable, 'loaded').canCreateChat, false);
+});
+
+test('a ready OpenClaw with no reported actions is not offered', async () => {
+  const sources = await readySidechatSources(fake({ openclaw: [openclaw('openclaw', 'ready')] }), [
+    source('openclaw', 'openclaw'),
+  ]);
+  assert.deepEqual(sources, []);
+});
+
 type Draft = { conversationId: string; profileId: string; model?: { id: string } };
 
 function draftClient(draft: Draft, selection?: Draft | Error) {

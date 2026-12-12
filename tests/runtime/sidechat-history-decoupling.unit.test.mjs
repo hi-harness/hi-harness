@@ -230,3 +230,37 @@ test('sidechat connections without nativeSessionScope isolate resolved custom mo
   });
   assert.equal(opencode.creates, 3);
 });
+
+test('OpenClaw side chats are eligible without native history browsing', async (t) => {
+  const openclaw = stubProfile({
+    profileId: 'openclaw',
+    kind: 'openclaw',
+    sidechat: true,
+    nativeHistory: false,
+  });
+  const codex = stubProfile({
+    profileId: 'codex',
+    kind: 'codex',
+    sidechat: true,
+    nativeHistory: true,
+  });
+  const host = createHost([openclaw.profile, codex.profile]);
+  t.after(() => host.close());
+
+  assert.deepEqual(host.sidechatSources(context), [
+    { profileId: 'openclaw', kind: 'openclaw' },
+    { profileId: 'codex', kind: 'codex' },
+  ]);
+  assert.deepEqual(host.historySources(context), [{ profileId: 'codex', kind: 'codex' }]);
+
+  // OpenClaw exposes no native history queries; side chat eligibility must not enable them.
+  await assert.rejects(
+    host.listHistorySessions(context, 'openclaw', {}),
+    /unsupported_history_source/,
+  );
+  await assert.rejects(
+    host.readHistorySession(context, 'openclaw', 'native-1'),
+    /unsupported_history_source/,
+  );
+  assert.equal(openclaw.creates, 0);
+});

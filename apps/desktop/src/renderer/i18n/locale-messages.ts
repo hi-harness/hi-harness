@@ -286,6 +286,8 @@ export const zhCN = {
   'desktop.sidechats.welcomeDescription': '把同一话题的对话放在一起，随时回来接着聊',
   'desktop.sidechats.emptyArchive': '暂无已归档的旁聊',
   'desktop.sidechats.noRuntime': '请先在设置中配置可用的 Runtime。',
+  'desktop.sidechats.runtimeNotSidechatReady': '已配置的 Runtime 无法用于旁聊。',
+  'desktop.sidechats.runtimeNotSidechatReadyHint': '请在设置中检查其连接与权限后重试。',
   'desktop.sidechats.configureRuntime': '配置',
   'desktop.sidechats.showActive': '返回会话',
   'desktop.sidechats.showArchived': '已归档会话',
@@ -3379,6 +3381,10 @@ export const en = {
   'desktop.sidechats.welcomeDescription': 'Keep one topic in its own chat and pick it up anytime',
   'desktop.sidechats.emptyArchive': 'No archived side chats',
   'desktop.sidechats.noRuntime': 'Configure an available runtime in Settings first.',
+  'desktop.sidechats.runtimeNotSidechatReady':
+    "The configured runtime can't be used for side chats.",
+  'desktop.sidechats.runtimeNotSidechatReadyHint':
+    'Check its connection and permissions in Settings, then retry.',
   'desktop.sidechats.configureRuntime': 'Configure',
   'desktop.sidechats.showActive': 'Back to chats',
   'desktop.sidechats.showArchived': 'Archived chats',

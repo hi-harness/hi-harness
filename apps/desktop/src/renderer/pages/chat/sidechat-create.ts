@@ -1,5 +1,5 @@
 import type { createChatClient } from '@hi-harness/client-sdk';
-import type { SidechatWorkspace } from '@hi-harness/contracts';
+import type { ChatProfile, SidechatWorkspace } from '@hi-harness/contracts';
 
 /** Only the lookups a create-time readiness check needs. */
 export type ReadinessClient = Pick<
@@ -8,6 +8,21 @@ export type ReadinessClient = Pick<
 >;
 
 export type RuntimeStatus = 'loading' | 'error' | 'loaded';
+
+/**
+ * OpenClaw side chats depend on the live Gateway: creating a session needs `sessions.create`
+ * with `operator.write`, and continuing needs session resume. A connected (ready) Gateway can
+ * still lack either, so readiness alone must not offer it. The other runtimes report these
+ * actions as supported whenever they are ready in their side chat configuration.
+ */
+function sidechatCapable(profile: ChatProfile): boolean {
+  if (profile.kind !== 'openclaw') return true;
+  const actions = profile.capabilities?.actions;
+  return (
+    actions?.createConversation?.available === true &&
+    actions?.continueConversation?.available === true
+  );
+}
 
 export async function readySidechatSources(
   client: ReadinessClient,
@@ -32,7 +47,7 @@ export async function readySidechatSources(
   const profiles = results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
   const readyIds = new Set(
     profiles
-      .filter((profile) => profile.availability === 'ready')
+      .filter((profile) => profile.availability === 'ready' && sidechatCapable(profile))
       .map((profile) => profile.profileId),
   );
   const ready = sources.filter((source) => readyIds.has(source.profileId));

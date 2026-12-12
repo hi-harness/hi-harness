@@ -766,6 +766,9 @@ function SidechatEditor({
     runtimeStatus,
     chosenProfileId,
   );
+  // A side chat-eligible runtime is configured even when none is currently usable for side
+  // chats; reserve the "no runtime configured" copy for a genuinely empty workspace.
+  const configuredRuntime = Boolean(workspace?.sources.length);
   const [folderId, setFolderId] = useState(
     edit.kind === 'session'
       ? (edit.session.folderId ?? '')
@@ -950,13 +953,21 @@ function SidechatEditor({
                     ? 'settings.harnessSettings.loading'
                     : runtimeStatus === 'error'
                       ? 'desktop.sidechats.loadFailed'
-                      : 'desktop.sidechats.noRuntime',
+                      : configuredRuntime
+                        ? 'desktop.sidechats.runtimeNotSidechatReady'
+                        : 'desktop.sidechats.noRuntime',
                 )}
               />
             </label>
             {runtimeStatus === 'loaded' && (
               <div className="connection-hint">
-                <p role="status">{t('settings.harnessSettings.installACompatibleCliThen')}</p>
+                <p role="status">
+                  {t(
+                    configuredRuntime
+                      ? 'desktop.sidechats.runtimeNotSidechatReadyHint'
+                      : 'settings.harnessSettings.installACompatibleCliThen',
+                  )}
+                </p>
                 <button type="button" className="pill" onClick={onConfigureRuntime}>
                   {t('desktop.sidechats.configureRuntime')}
                 </button>
