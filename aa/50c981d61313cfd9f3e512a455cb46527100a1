@@ -1,0 +1,44 @@
+apps/mobile/src/features/chat/RunStepsTimeline.tsx
+  s_d040bfccbcf61d::t_948f72e0e81937 1-2,5,141-143,150-152
+  s_d040bfccbcf61d::t_e94109e9e552a0 158-185
+apps/mobile/src/features/chat/chat-projection.ts
+  s_d040bfccbcf61d::t_e94109e9e552a0 132-141,150-155,167-172,181
+  s_d040bfccbcf61d::t_5b69aacdd54af0 6,110-131,142-149,156-166,173-180,182
+  s_d040bfccbcf61d::t_fbc4d9ea7a2c3e 183
+apps/mobile/tests/chat-projection.unit.test.mjs
+  s_d040bfccbcf61d::t_979f155e69a674 5,13,18-19,38-43,50-51,69
+  s_d040bfccbcf61d::t_e94109e9e552a0 20-37,44-49,52-68
+apps/mobile/src/features/chat/Composer.tsx
+  s_d040bfccbcf61d::t_e94109e9e552a0 282-286
+  s_d040bfccbcf61d::t_37572dd85e5d50 33,55
+apps/mobile/src/features/activity/ActivityScreen.tsx
+  s_d040bfccbcf61d::t_37572dd85e5d50 336
+apps/mobile/src/workbench/UiWorkbenchScreen.tsx
+  s_d040bfccbcf61d::t_37572dd85e5d50 246,371
+apps/mobile/src/ui/AppBottomSheet.tsx
+  s_d040bfccbcf61d::t_37572dd85e5d50 2,30-37
+  s_d040bfccbcf61d::t_3aabc55527744d 38
+apps/mobile/src/session/chat-coordinator.tsx
+  s_d040bfccbcf61d::t_5b69aacdd54af0 40,435-440,660
+apps/mobile/src/i18n/locale.tsx
+  s_d040bfccbcf61d::t_37572dd85e5d50 8,97,137-145,405,443-451
+apps/mobile/src/features/chat/LiveChatScreen.tsx
+  s_d040bfccbcf61d::t_948f72e0e81937 33,36,117,119,168-169,173,175,178-184,186,196,217,219-220,342-343,456,744,747-756,761-767,771-779,785-786,791-794
+  s_d040bfccbcf61d::t_e94109e9e552a0 17-25,153-154,218,222,757-760,768-770,780-784,787-790
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "aa50c981d61313cfd9f3e512a455cb46527100a1",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
