@@ -1,0 +1,23 @@
+apps/desktop/native-windows/HH.Desktop.Windows/DesktopActions.cs
+  s_e3a4d08130e080::t_21b51e4e327844 280
+apps/desktop/src/renderer/host/desktop-bridge.ts
+  s_e3a4d08130e080::t_7885220ba19f8f 110
+tests/channels/channel-authorization.integration.test.mjs
+  s_e3a4d08130e080::t_798b0d0974041c 24,34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "be7f5316e3b33fb701fd53a3f96564b34b559c02",
+  "prompts": {},
+  "sessions": {
+    "s_e3a4d08130e080": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2536d-cda6-7353-9c69-17382305c82a",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
