@@ -4,7 +4,7 @@ import type { SidechatWorkspace } from '@hi-harness/contracts';
 /** Only the lookups a create-time readiness check needs. */
 export type ReadinessClient = Pick<
   ReturnType<typeof createChatClient>,
-  'profiles' | 'harnessInstallation'
+  'profiles' | 'harnessInstallation' | 'models'
 >;
 
 export type RuntimeStatus = 'loading' | 'error' | 'loaded';
@@ -35,11 +35,24 @@ export async function readySidechatSources(
       .filter((profile) => profile.availability === 'ready')
       .map((profile) => profile.profileId),
   );
-  const ready = sources.filter((source) => readyIds.has(source.profileId));
+  const candidates = sources.filter((source) => readyIds.has(source.profileId));
+  const modelChecks = await Promise.allSettled(
+    candidates.map(async (source) => {
+      // Pi can pass its CLI probe with a temporary model, but a new chat needs a configured one.
+      if (source.kind === 'pi') {
+        const models = await client.models(source.profileId);
+        if (!models.some((model) => model.available !== false)) return;
+      }
+      return source;
+    }),
+  );
+  const ready = modelChecks.flatMap((result) =>
+    result.status === 'fulfilled' && result.value ? [result.value] : [],
+  );
 
   // With no ready runtime, a failed lookup means the result is unknown, so surface it for
   // Retry. Only when every check succeeded do we know nothing is ready, so show Configure.
-  const failed = results.find((result) => result.status === 'rejected');
+  const failed = [...results, ...modelChecks].find((result) => result.status === 'rejected');
   if (ready.length === 0 && failed) throw failed.reason;
 
   return ready;

@@ -20,6 +20,7 @@ function fake(
 ) {
   return {
     profiles: async (kind: string) => ready[kind] ?? [],
+    models: async () => [{ id: 'configured' }],
     harnessInstallation: async () => {
       if (pi === 'not_found') throw new Error('not_found');
       return { pi };
@@ -145,6 +146,20 @@ test('a Pi installation timeout keeps a ready Codex available', async () => {
     ),
     /Pi installation timeout/,
   );
+});
+
+test('a Pi catalog failure preserves other ready runtimes and allows retry when alone', async () => {
+  const pi = source('pi', 'pi');
+  const dsh = source('dsh', 'dsh');
+  const client: ReadinessClient = {
+    ...fake({ pi: [profiles('pi', 'ready')], dsh: [profiles('dsh', 'ready')] }),
+    models: async (profileId) => {
+      assert.equal(profileId, 'pi');
+      throw new Error('Pi model lookup timed out');
+    },
+  };
+  assert.deepEqual(await readySidechatSources(client, [pi, dsh]), [dsh]);
+  await assert.rejects(readySidechatSources(client, [pi]), /Pi model lookup timed out/);
 });
 
 type Draft = { conversationId: string; profileId: string; model?: { id: string } };
