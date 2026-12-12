@@ -1,0 +1,14 @@
+apps/mobile/app.json
+  h_294d6cfcde7f02 6
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "82ab332746ec63939bac675f7531e04e1a0748a4",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
