@@ -1,10 +1,10 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createHttpsServer } from 'node:https';
-import { readFile } from 'node:fs/promises';
+import { readTextFile } from '@hi-harness/fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createAnalytics, uaHint } from './analytics.mjs';
+import { createAnalytics, uaHint } from './analytics.js';
 import { WebSocketServer } from 'ws';
 
 const MAX_BODY_BYTES = 40 * 1024 * 1024;
@@ -67,7 +67,7 @@ export async function startHubRelayServer({
     tokenMatch(effectiveHostToken, effectiveAdminToken)
   )
     throw new Error('Host and admin credentials must be distinct non-empty tokens');
-  const adminHtml = await readFile(join(rootDir, 'admin.html'));
+  const adminHtml = Buffer.from(await readTextFile(join(rootDir, '..', 'admin.html')));
 
   const startedAt = Date.now();
   const hostEntries = new Map(); // hostId -> { ws, ip, connectedAt, lastSeenAt, rpcCount, frameCount, bytesRelayed, devices: Map<deviceId, lastSeenAt> }

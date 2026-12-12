@@ -1,4 +1,4 @@
-# @justfeng/hi-harness-hub-service
+# @hi-harness/hub
 
 [English](README.md) · **简体中文**
 
@@ -6,16 +6,16 @@ Hub 服务需要 Node.js 22 或更高版本，在已配对的客户端和 Runtim
 
 ## 先确定由谁提供 HTTPS
 
-| 部署方式 | 证书和私钥放在哪里 | 桌面端填写的 Hub Relay 地址 |
-| --- | --- | --- |
-| Hub 直接提供 HTTPS/WSS | 将两个 PEM 文件的路径传给 Hub 进程 | `https://hub.example.com:8443` |
+| 部署方式               | 证书和私钥放在哪里                                         | Runtime 的 HH_HUB_RELAY_URL                   |
+| ---------------------- | ---------------------------------------------------------- | --------------------------------------------- |
+| Hub 直接提供 HTTPS/WSS | 将两个 PEM 文件的路径传给 Hub 进程                         | `https://hub.example.com:8443`                |
 | 同机反向代理提供 HTTPS | 在代理上配置证书和私钥。Hub 只在本机回环地址提供 HTTP/WS。 | 代理监听 443 时填写 `https://hub.example.com` |
 
-请把示例域名、端口和路径替换为自己的配置。桌面端「公网 Hub 接入」填写对外提供服务的地址，不带 `/admin` 或 API 路径。静态网页客户端地址另填。
+请把示例域名、端口和路径替换为自己的配置。Runtime 的 HH_HUB_RELAY_URL 填写对外提供服务的地址，不带 `/admin` 或 API 路径。静态网页客户端地址另填。
 
 ## 1. 设置两个不同的令牌
 
-命令行启动需要同时提供两个环境变量。桌面端插件使用 `HUB_HOST_TOKEN` 注册主机。运维人员使用 `HUB_ADMIN_TOKEN` 登录 `/admin`。不要把这两个令牌写入配对链接或 Web 构建产物。
+命令行启动需要同时提供两个环境变量。Runtime 的 `HH_HUB_RELAY_TOKEN` 使用与 `HUB_HOST_TOKEN` 相同的值。运维人员使用 `HUB_ADMIN_TOKEN` 登录 `/admin`。不要把这两个令牌写入配对链接或 Web 构建产物。
 
 临时测试时，可以在装有 OpenSSL 的终端中执行一次以下命令，分别生成两个随机值。
 
@@ -31,7 +31,7 @@ export HUB_ADMIN_TOKEN="$(openssl rand -hex 32)"
 准备一张覆盖对外域名的证书，把下面的路径改为服务账号能读取的实际文件路径。限制私钥文件的访问权限，仅允许服务账号读取。
 
 ```sh
-npx -y @justfeng/hi-harness-hub-service@0.1.1 \
+pnpm hub:start \
   --host 0.0.0.0 --port 8443 \
   --cert /etc/hi-harness/tls/fullchain.pem \
   --key /etc/hi-harness/tls/privkey.pem \
@@ -54,7 +54,7 @@ curl -fsS https://hub.example.com:8443/healthz
 
 ```sh
 unset HUB_TLS_CERT HUB_TLS_KEY
-npx -y @justfeng/hi-harness-hub-service@0.1.1 \
+pnpm hub:start \
   --host 127.0.0.1 --port 8787 \
   --data-dir ./hub-data --log-retention 1d
 ```
@@ -68,7 +68,7 @@ curl -fsS https://hub.example.com/healthz
 
 ## 3. 验证连接
 
-健康检查应返回 HTTP 200，响应中包含 `"ok":true`。在桌面端填入对外的 Hub Relay 地址和主机令牌，点击「连接 Hub」。打开 `/admin/analysis` 查询分析页，确认「在线 Host 管理」中出现这台主机，再用配对后的客户端检查能否收到新消息。
+检查 /healthz 返回 HTTP 200。在 Runtime 设置 HH_HUB_RELAY_URL 和 HH_HUB_RELAY_TOKEN 后启动服务。在 /admin/analysis 确认主机在线，并用已配对的客户端打开会话。
 
 - **证书报错** — 在实际提供 HTTPS 的一端检查域名、中间证书链、证书与私钥是否匹配，以及进程能否读取文件。
 - **主机注册返回 HTTP 401** — 检查主机令牌及代理转发设置。管理令牌不能用于主机注册。
@@ -76,14 +76,14 @@ curl -fsS https://hub.example.com/healthz
 
 ## 命令行参数
 
-| 参数 | 环境变量 | 作用 |
-| --- | --- | --- |
-| `--host` | `HUB_HOST` | 本机监听地址。默认 `0.0.0.0`，监听所有 IPv4 接口。 |
-| `--port` | `HUB_PORT` | 本机监听端口，默认 `8787`。是否启用 TLS 取决于证书和私钥，单改端口不会切换协议。 |
-| `--data-dir` | `HUB_DATA_DIR` | 私有可写目录，用于保存 `hourly-analytics.json` 和 `recent-events.json`。 |
-| `--log-retention` | `HUB_LOG_RETENTION` | 近期事件最多保留 5,000 条。时长用正整数加单位表示，例如 `6h`、`7d`，默认 `1d`。 |
-| `--log-hours` | `HUB_LOG_HOURS` | 未指定保留时长时使用的小时数。 |
-| `--stats-file` | `HUB_STATS_FILE` | 覆盖小时统计文件路径。未设置数据目录时，近期事件只保留在内存中。 |
+| 参数              | 环境变量            | 作用                                                                             |
+| ----------------- | ------------------- | -------------------------------------------------------------------------------- |
+| `--host`          | `HUB_HOST`          | 本机监听地址。默认 `0.0.0.0`，监听所有 IPv4 接口。                               |
+| `--port`          | `HUB_PORT`          | 本机监听端口，默认 `8787`。是否启用 TLS 取决于证书和私钥，单改端口不会切换协议。 |
+| `--data-dir`      | `HUB_DATA_DIR`      | 私有可写目录，用于保存 `hourly-analytics.json` 和 `recent-events.json`。         |
+| `--log-retention` | `HUB_LOG_RETENTION` | 近期事件最多保留 5,000 条。时长用正整数加单位表示，例如 `6h`、`7d`，默认 `1d`。  |
+| `--log-hours`     | `HUB_LOG_HOURS`     | 未指定保留时长时使用的小时数。                                                   |
+| `--stats-file`    | `HUB_STATS_FILE`    | 覆盖小时统计文件路径。未设置数据目录时，近期事件只保留在内存中。                 |
 
 UTC 小时汇总不会自动过期。未指定数据目录或统计文件时，统计数据只保留在内存中。中继记录路由 ID、字节数及未经验证的设备提示，不持久化原始 IP 和 User-Agent 字符串。设备昵称和消息内容保持加密。
 
@@ -105,7 +105,7 @@ UTC 小时汇总不会自动过期。未指定数据目录或统计文件时，�
 - `GET /api/analytics/summary?days=7` 返回 UTC 热力图、当日和近七日活跃情况、次日及第七日留存率。目标日从 UTC 零点开始计入分母，在目标日当天活跃才算留存，空分组返回 null。指定 Host 时，首次活动和回访均须能归属到该 Host，未指定时跨 Host 计算。`incomplete` 标识活跃统计或热力图单元格缺少主机归属，`legacyCohort` 表示该 Host 存在可能影响留存计算的旧数据。
 
 ```js
-import { startHubRelayServer } from '@justfeng/hi-harness-hub-service';
+import { startHubRelayServer } from '@hi-harness/hub';
 
 const relay = await startHubRelayServer({
   host: '127.0.0.1',
@@ -116,4 +116,4 @@ const relay = await startHubRelayServer({
 // Later, await relay.close().
 ```
 
-以库方式调用时，省略的令牌会分别生成临时随机值，并通过返回的服务对象提供。在源码目录中执行 `npm ci && npm test` 可安装依赖并运行测试。
+以库方式调用时，省略的令牌会分别生成临时随机值。在仓库根目录执行 `pnpm --filter @hi-harness/hub test`。

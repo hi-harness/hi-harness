@@ -1,4 +1,3 @@
-import { GuestUpgradeDialog, isConnectorPage } from '../accounts/guest-upgrade-drawer.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -221,13 +220,6 @@ export function PluginSurface({
   }>();
   const feedbackSequence = useRef(0);
   const plugin = item.plugin!;
-  const [upgradeOpen, setUpgradeOpen] = useState(false);
-  const guestPage =
-    session.account.kind === 'local' &&
-    isConnectorPage(item.id) &&
-    item.id === plugin.pluginId + ':' + item.contributionId
-      ? item.id
-      : undefined;
   const openGoal = useRef(onOpenGoal);
   openGoal.current = onOpenGoal;
   const mountChange = useRef(onMountChange);
@@ -273,12 +265,6 @@ export function PluginSurface({
         if (typeof module.mount !== 'function') throw new Error('Invalid UI entry');
         const initialChat = chatRef.current;
         const instance = await module.mount(element, {
-          ...(guestPage && {
-            openGuestUpgrade() {
-              assertActive();
-              setUpgradeOpen(true);
-            },
-          }),
           mountSelect: mountPluginSelect,
           mountSwitch: mountPluginSwitch,
           showFeedback(source, message, tone, persistent = false) {
@@ -495,7 +481,6 @@ export function PluginSurface({
       }
     };
   }, [
-    guestPage,
     plugin.pluginId,
     plugin.version,
     plugin.activationId,
@@ -511,13 +496,6 @@ export function PluginSurface({
   ]);
   return (
     <>
-      {guestPage && (
-        <GuestUpgradeDialog
-          open={upgradeOpen}
-          returnPage={guestPage}
-          onClose={() => setUpgradeOpen(false)}
-        />
-      )}
       {loading && (
         <p className="plugin-loading" role="status">
           <LoadingLabel>{t('settings.pluginUi.loadingPluginUi')}</LoadingLabel>

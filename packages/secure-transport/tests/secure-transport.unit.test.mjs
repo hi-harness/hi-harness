@@ -1,4 +1,4 @@
-import { createTestHost } from '../../../hub/transport-fixture.mjs';
+import { createTestHost } from '../../../tests/support/transport-fixture.mjs';
 import test from 'node:test';
 import * as crypto from 'node:crypto';
 import { Buffer } from 'node:buffer';

@@ -6,13 +6,13 @@ import { createServer } from 'node:http';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { mkdtemp, readFile, writeFile, rm, readdir } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { connectorPackage, directChannel } from '../support/remote-connector.mjs';
+import { directChannel } from '../support/direct-channel.mjs';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
-import { startHubRelayServer } from '../../hub/service/server.mjs';
+import { startHubRelayServer } from '../../apps/hub/dist/index.js';
 import { createChatClient, createDeviceClient } from '../../packages/client-sdk/dist/index.js';
 import {
   pairHubWithUri,
@@ -42,17 +42,24 @@ async function fixture(t, direct, legacy = undefined) {
     setDefaultCACertificates(ca);
     await rm(dir, { recursive: true, force: true, maxRetries: 3 });
   });
-  const { pkg, installPluginPackage } = await connectorPackage(direct);
   const id = direct ? 'direct-lan-connector' : 'hub-connector';
-  const extension = join(dir, 'plugins/npm/legacy/node_modules', pkg.name, 'extension.mjs');
+  const extension = join(dir, 'obsolete.mjs');
   if (legacy) {
-    await installPluginPackage(pkg.name, join(dir, 'plugins/npm/legacy'));
+    const manifest = {
+      id,
+      name: 'Retired transport',
+      description: 'Removed',
+      kind: 'extension',
+      version: legacy,
+      contractVersion: 1,
+      implementation: 'implemented',
+      capabilities: ['http:register'],
+    };
     await writeFile(
       extension,
-      (await readFile(extension, 'utf8')).replace(
-        "version: '" + pkg.version + "'",
-        "version: '" + legacy + "'",
-      ),
+      'export const obsolete={manifest:' +
+        JSON.stringify(manifest) +
+        ',create(){throw Error("Must never activate")}}',
     );
   }
   const catalog = join(dir, 'catalog.json'),
@@ -60,7 +67,7 @@ async function fixture(t, direct, legacy = undefined) {
   for (const [module, key] of [
     [resolve('plugins/agent-definitions/local/dist/index.js'), 'localAgentDefinePlugin'],
     [resolve('plugins/storage/sqlite/dist/index.js'), 'sqliteStoragePlugin'],
-    ...(legacy ? [[extension, pkg.hhPlugin.export]] : []),
+    ...(legacy ? [[extension, 'obsolete']] : []),
   ]) {
     const { manifest } = (await import(module))[key];
     plugins.push({ module, export: key, manifest, grants: manifest.capabilities ?? [] });
@@ -92,7 +99,20 @@ async function fixture(t, direct, legacy = undefined) {
     {
       version: 1,
       logLevel: 'silent',
-      gateway: { host: '127.0.0.1', port: 0, syncIntervalMs: 80 },
+      gateway: {
+        host: '127.0.0.1',
+        port: 0,
+        syncIntervalMs: 80,
+        ...(!direct
+          ? {
+              hubAccess: {
+                relayUrl: relay.url,
+                relayToken: relay.hostToken,
+                allowInsecureLoopbackHttp: true,
+              },
+            }
+          : {}),
+      },
       storage: { dataRoot: dir },
       accounts: [
         { tenantId: 'local', accountId: 'local-user', token: host, manageHarnesses: true },
@@ -107,7 +127,6 @@ async function fixture(t, direct, legacy = undefined) {
     proxy?.close();
     await service?.stop();
     service = await startRuntimeService(config, {
-      installPluginPackage,
       discoverLocalIps: () => [],
     });
     const desktop = desktopAccounts({ url: service.url, token: host }, dir, {
@@ -146,27 +165,17 @@ async function fixture(t, direct, legacy = undefined) {
     return result.session;
   }
   const api = (path, ...args) => request('/hh-api/v1/' + path, ...args);
-  const plugin = (path, ...args) => api('plugins/' + id + '/http/' + path, ...args);
+  const invite = () => api('devices/pairing', { transport: direct ? 'direct-e2ee' : 'hub' });
   async function connect() {
-    const result = await plugin(
-      'connect',
-      direct
-        ? { bindHost: '127.0.0.1', port: 0 }
-        : { relayUrl: relay.url, hostToken: relay.hostToken },
-    );
-    assert.equal(result.ok, true, result.code);
     if (direct) {
-      const dirs = await readdir(join(dir, id));
-      const certs = await Promise.all(
-        dirs.map((d) => readFile(join(dir, id, d, 'tls', 'ca.crt'), 'utf8')),
-      );
-      setDefaultCACertificates(certs);
+      await api('direct-access/settings', { enabled: true, host: '127.0.0.1', port: 0 });
+      setDefaultCACertificates([
+        ...ca,
+        await readFile(join(dir, 'auth', 'direct-access', 'tls-cert.pem'), 'utf8'),
+      ]);
     } else {
-      for (let i = 0; i < 120; i++) {
-        if ((await plugin('status')).status.hubState === 'connected') return;
-        await delay(20);
-      }
-      assert.fail('Relay did not connect');
+      for (let i = 0; i < 200 && !service.hubAccess.getStatus().connected; i++) await delay(10);
+      assert.equal(service.hubAccess.getStatus().connected, true);
     }
   }
   async function register(name, transferGuest) {
@@ -179,11 +188,16 @@ async function fixture(t, direct, legacy = undefined) {
   }
   async function missingCredential() {
     const bearer = JSON.parse(Buffer.from(cookie.split('=')[1], 'base64url')).token;
-    for (const path of ['pair-invite', 'pair-clear', 'revoke', 'rename-device']) {
-      const res = await fetch(service.url + '/v1/plugins/' + id + '/http/' + path, {
+    for (const path of [
+      'devices/pairing',
+      'devices/pairing/clear',
+      'devices/device/revoke',
+      'devices/device/rename',
+    ]) {
+      const res = await fetch(service.url + '/v1/' + path, {
         method: 'POST',
         headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' },
-        body: JSON.stringify({ hostCredential: host, remoteTransport: {}, authorized: true }),
+        body: JSON.stringify({ hostCredential: host, transport: direct ? 'direct-e2ee' : 'hub' }),
       });
       assert.equal(res.status, 403);
     }
@@ -204,19 +218,12 @@ async function fixture(t, direct, legacy = undefined) {
     };
   }
   const guest = await start();
-  async function install() {
-    const installed = await api('plugins/install', { spec: pkg.name });
-    assert.equal(installed.pluginId, id);
-    assert.equal(installed.state, 'enabled');
-    assert.equal(installed.version, pkg.version);
-  }
   return {
     guest,
-    install,
     getMain,
     saveIdentity,
     api,
-    plugin,
+    invite,
     register,
     connect,
     start,
@@ -226,8 +233,8 @@ async function fixture(t, direct, legacy = undefined) {
 }
 
 for (const direct of [false, true]) {
-  const label = direct ? 'Self-Hosted Direct' : 'Hub Connector';
-  for (const version of ['0.1.0', '0.2.0'])
+  const label = direct ? 'Runtime Direct' : 'Runtime Hub';
+  for (const version of ['0.1.0', '0.2.0', '0.3.0-dev.0'])
     test(
       label + ' rejects a simulated ' + version + ' manifest before activation',
       { timeout: 30000 },
@@ -247,39 +254,34 @@ for (const direct of [false, true]) {
       async (t) => {
         const {
           guest,
-          install,
           getMain,
           saveIdentity,
           api,
-          plugin,
+          invite: ticket,
           register,
           connect,
           start,
           missingCredential,
         } = await fixture(t, direct);
         const initial = await getMain();
-        await install();
         await connect();
-        assert.equal((await plugin('status')).pairingAccount, 'guest');
-        await plugin('pair-invite', { pairingAccount: 'eligible' }, 403);
+        await api('devices/pairing', { transport: direct ? 'direct-e2ee' : 'hub' }, 403);
         assert.deepEqual((await api('devices')).items, []);
-        await plugin('disconnect', {});
         const owner = await register('owner', upgrade ? guest.account.accountId : undefined);
         assert.equal(owner.accountId === guest.account.accountId, upgrade);
         const main = await getMain();
-        await install();
         if (upgrade) assert.equal(initial.conversationId, main.conversationId);
         await connect();
-        assert.equal((await plugin('status')).pairingAccount, 'eligible');
         await missingCredential();
-        const cleared = await plugin('pair-invite', {});
-        assert.equal((await plugin('pair-clear', {})).cleared, 1);
+        const cleared = await ticket();
+        assert.equal((await api('devices/pairing/clear', {})).ok, true);
         const policy = direct ? { directChannel } : { allowInsecureLoopbackHttp: true };
         await assert.rejects(
           pairHubWithUri(cleared.pairingUri, policy),
           /invalid_or_expired_pair_code/,
         );
-        const { pairingUri, invite, qrDataUrl } = await plugin('pair-invite', {});
+        const { pairingUri } = await ticket();
+        const invite = parseHubPairingUri(pairingUri, policy);
         assert.ok(pairingUri.startsWith('hhpair://v1?d='));
         assert.equal(invite.transport, direct ? 'direct-e2ee' : 'hub');
         assert.equal(Boolean(invite.directUrl), direct);
@@ -298,7 +300,6 @@ for (const direct of [false, true]) {
             /SPKI mismatch/,
           );
         }
-        assert.match(qrDataUrl, /^data:image\/png/);
         const mobile = await pairHubWithUri(pairingUri, {
           ...policy,
           deviceName: upgrade ? 'Android Device' : 'phone',
@@ -346,7 +347,7 @@ for (const direct of [false, true]) {
           return sec;
         };
         const first = await open(invite.directUrl ?? invite.relayUrl);
-        const duplicate = await plugin('pair-invite', {});
+        const duplicate = await ticket();
         await assert.rejects(
           pairHubWithUri(duplicate.pairingUri, {
             ...policy,
@@ -355,42 +356,24 @@ for (const direct of [false, true]) {
         );
         assert.equal((await api('devices')).items.length, 1);
         await first.chat.request('/v1/client/device-profile', 'POST', { deviceName: 'Updated' });
-        const renamed = await plugin('rename-device', { deviceId, alias: 'Desk' });
+        const renamed = await api('devices/' + grant.deviceId + '/rename', { alias: 'Desk' });
         assert.equal(renamed.device.deviceName, 'Updated');
         const restart = saveIdentity();
         const other = await register('other');
         assert.notEqual(other.accountId, owner.accountId);
         assert.deepEqual((await api('devices')).items, []);
-        await install();
-        assert.equal((await plugin('status')).status.connected, false);
-        if (direct) {
-          await connect();
-          const second = (await plugin('status')).status;
-          assert.equal(second.hostId, invite.hostId);
-          assert.deepEqual(second.devices, []);
-          const otherInvite = (await plugin('pair-invite', {})).invite;
-          await assert.rejects(
-            createSecureTransport({
-              ...otherInvite,
-              deviceIdentity: mobile.deviceIdentity,
-              channel: directChannel(
-                otherInvite.directUrl,
-                otherInvite.hostId,
-                deviceId,
-                otherInvite.tlsFingerprintSha256,
-              ),
-            }),
-            /untrusted_device/,
-          );
-          await plugin('disconnect', {});
-        }
+        assert.equal(
+          (await api('devices/' + grant.deviceId + '/rename', { alias: 'unauthorized' })).device,
+          false,
+        );
         assert.equal((await first.chat.request('/v1/me')).accountId, owner.accountId);
         assert.equal((await api('devices/' + grant.deviceId + '/revoke', {})).revoked, false);
         assert.equal((await restart()).account.accountId, owner.accountId);
         await connect();
-        const restored = (await plugin('status')).status;
+        const restored = parseHubPairingUri((await ticket()).pairingUri, policy);
         assert.equal(restored.hostId, invite.hostId);
-        assert.equal(restored.devices[0].alias, 'Desk');
+        assert.equal(restored.hostSignPublic, invite.hostSignPublic);
+        assert.equal((await api('devices')).items[0].alias, 'Desk');
         const address = restored.directUrl ?? restored.relayUrl;
         const sec = await open(address);
         assert.equal((await sec.chat.request('/v1/auth/session')).device.deviceId, grant.deviceId);
@@ -399,17 +382,15 @@ for (const direct of [false, true]) {
         sec.sync(undefined, { message: ready.resolve, error: ready.reject, close: closed.resolve });
         assert.equal((await ready.promise).accountId, owner.accountId);
         await missingCredential();
-        if (upgrade) assert.equal((await plugin('revoke', { deviceId })).revoked, true);
-        else assert.equal((await api('devices/' + grant.deviceId + '/revoke', {})).revoked, true);
+        assert.equal((await api('devices/' + grant.deviceId + '/revoke', {})).revoked, true);
         await closed.promise;
         assert.deepEqual((await api('devices')).items, []);
-        assert.deepEqual((await plugin('status')).status.devices, []);
         await assert.rejects(
           sec.chat.request('/v1/client/device-profile', 'POST', { deviceName: 'revoked' }),
         );
         await assert.rejects(sec.chat.request('/v1/me'), /untrusted_device/);
         await assert.rejects(open(address), /untrusted_device/);
-        const issue = async () => (await plugin('pair-invite', {})).pairingUri;
+        const issue = async () => (await ticket()).pairingUri;
         const scan = (uri) =>
           pairHubWithUri(uri, {
             ...policy,
@@ -443,23 +424,10 @@ for (const direct of [false, true]) {
           (await api('devices')).items.map((item) => item.deviceId),
           [latest.device.deviceId],
         );
-        if (direct) {
-          const web = await import('../../apps/web/src/hub-e2ee.ts');
-          const fresh = await plugin('pair-invite', {});
-          const browser = await web.connect(await web.pair(fresh.pairingUri, 'Browser'));
-          t.after(() => browser.close());
-          const current = await browser.request('/v1/auth/session');
-          assert.equal(current.account.accountId, owner.accountId);
-          assert.equal(current.device.platform, 'web');
-          await api('direct-access/settings', { enabled: true, host: '127.0.0.1', port: 0 });
-          const builtin = parseHubPairingUri(
-            (await api('devices/pairing', { transport: 'direct-e2ee' })).pairingUri,
-          );
-          assert.equal(builtin.hostId, invite.hostId);
-          assert.equal(builtin.hostSignPublic, invite.hostSignPublic);
-          await plugin('disconnect', {});
-          assert.equal((await api('devices')).items.length, 2);
-        }
+        await assert.rejects(
+          renewed.chat.request('/v1/devices/pairing', 'POST', { transport: 'hub' }),
+          { status: 404 },
+        );
       },
     );
 }

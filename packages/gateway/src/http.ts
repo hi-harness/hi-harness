@@ -46,7 +46,6 @@ import {
   type DirectAccessStatusView,
   type ErrorCode,
   type JsonValue,
-  type PairingTicketView,
   type RequestContext,
   type AccountLoginResult,
   type SaveConversationArtifactsInput,
@@ -954,7 +953,7 @@ export class DeviceManagementController {
     if (!deps.directAccess)
       throw new ApplicationError('not_implemented', 'Direct access is not configured');
     const status = await deps.directAccess.status();
-    return deps.hubAccess ? { ...status, hubEnabled: true } : status;
+    return deps.encryptedDevices?.hubEnabled ? { ...status, hubEnabled: true } : status;
   }
   @Post('direct-access/settings')
   @HttpCode(200)
@@ -1003,53 +1002,40 @@ export class DeviceManagementController {
       update.customEndpoints = input['customEndpoints'] as string[];
     }
     const status = await deps.directAccess.updateSettings(update);
-    return deps.hubAccess ? { ...status, hubEnabled: true } : status;
+    return deps.encryptedDevices?.hubEnabled ? { ...status, hubEnabled: true } : status;
   }
-  @Post('hub-access/pairing')
+  @Post('devices/:deviceId/rename')
   @HttpCode(200)
   @UseGuards(AuthGuard)
-  async hubInvite(@Req() request: GatewayRequest) {
+  async renameDevice(@Req() request: GatewayRequest, @Param('deviceId') deviceId: string) {
     const deps = await requireRemoteManagement(this.gateway, request);
-    if (!deps.hubAccess) throw new ApplicationError('unavailable', 'Hub is inactive');
-    return deps.hubAccess.invite(request.context);
-  }
-  @Get('hub-access/devices')
-  @UseGuards(AuthGuard)
-  async hubDevices(@Req() request: GatewayRequest) {
-    const deps = await requireRemoteManagement(this.gateway, request);
-    if (!deps.hubAccess) throw new ApplicationError('unavailable', 'Hub is inactive');
-    return { items: deps.hubAccess.list(request.context) };
-  }
-  @Post('hub-access/rename')
-  @HttpCode(200)
-  @UseGuards(AuthGuard)
-  async hubRename(@Req() request: GatewayRequest) {
-    const deps = await requireRemoteManagement(this.gateway, request);
-    if (!deps.hubAccess) throw new ApplicationError('unavailable', 'Hub is inactive');
+    if (!deps.encryptedDevices)
+      throw new ApplicationError('unavailable', 'Encrypted access is inactive');
     const input = await body(request, 4096);
     if (typeof input['alias'] !== 'string')
       throw new ApplicationError('invalid_request', 'Invalid alias');
     return {
-      device: await deps.hubAccess.rename(
-        request.context,
-        string(input, 'deviceId'),
-        input['alias'],
-      ),
+      device: await deps.encryptedDevices.rename(request.context, deviceId, input['alias']),
     };
   }
   @Post('devices/pairing')
   @HttpCode(200)
   @UseGuards(AuthGuard)
-  async createPairing(@Req() request: GatewayRequest): Promise<PairingTicketView> {
+  async createPairing(@Req() request: GatewayRequest) {
     const deps = await requireRemoteManagement(this.gateway, request);
     if (!deps.accounts || !deps.directAccess)
       throw new ApplicationError('not_implemented', 'Device pairing is not configured');
     const input = await optionalBody(request, 4096);
     const endpoint = input['endpoint'] !== undefined ? string(input, 'endpoint') : undefined;
     if (input['transport'] !== undefined) {
-      if (input['transport'] !== 'direct-e2ee' || !deps.encryptedDirect)
+      const transport = input['transport'];
+      if (
+        !deps.encryptedDevices ||
+        (transport !== 'direct-e2ee' && transport !== 'hub') ||
+        (transport === 'hub' && endpoint !== undefined)
+      )
         throw new ApplicationError('invalid_request', 'Unsupported pairing transport');
-      return deps.encryptedDirect.invite(request.context, endpoint);
+      return deps.encryptedDevices.invite(request.context, transport, endpoint);
     }
     const issued = await deps.accounts.createPairing(request.context);
     return deps.directAccess.buildPairingTicket(issued, endpoint);
@@ -1071,8 +1057,9 @@ export class DeviceManagementController {
     await rejectDeviceSession(deps, request);
     if (!deps.accounts)
       throw new ApplicationError('not_implemented', 'Device management is not configured');
-    const items = await deps.accounts.listDevices(request.context);
-    return { items };
+    const grants = await deps.accounts.listDevices(request.context);
+    const profiles = await deps.encryptedDevices?.profiles(request.context);
+    return { items: grants.map((grant) => ({ ...grant, ...profiles?.get(grant.deviceId) })) };
   }
   @Post('devices/:deviceId/revoke')
   @HttpCode(200)
@@ -1423,41 +1410,16 @@ export class PluginController {
   ) {
     const url = new URL(request.url!, 'http://localhost');
     const prefix = '/v1/plugins/' + id + '/http';
-    const path = url.pathname.slice(prefix.length);
-    const lifetime = new AbortController();
-    const connector = id === 'hub-connector' || id === 'direct-lan-connector';
-    const deps =
-      connector && request.method === 'POST'
-        ? await requireRemoteManagement(this.gateway, request)
-        : undefined;
-    try {
-      const result = await this.host().handleHttp(
-        request.context,
-        id,
-        request.method!,
-        path,
-        {
-          query: Object.fromEntries(url.searchParams),
-          body: request.method === 'POST' ? await body(request) : null,
-        },
-        deps?.remoteTransport?.(request.context, id, path, lifetime.signal),
-      );
-      // This display hint never authorizes a request or exposes host credentials to a plugin.
-      if (
-        connector &&
-        request.method === 'GET' &&
-        path === '/status' &&
-        result.body &&
-        typeof result.body === 'object' &&
-        !Array.isArray(result.body)
-      ) {
-        const pairingAccount =
-          (await this.gateway.dependencies?.accounts?.pairingEligibility(request.context)) ??
-          'unavailable';
-        respond(response, result.status ?? 200, { ...result.body, pairingAccount });
-      } else respond(response, result.status ?? 200, result.body);
-    } finally {
-      lifetime.abort();
-    }
+    const result = await this.host().handleHttp(
+      request.context,
+      id,
+      request.method!,
+      url.pathname.slice(prefix.length),
+      {
+        query: Object.fromEntries(url.searchParams),
+        body: request.method === 'POST' ? await body(request) : null,
+      },
+    );
+    respond(response, result.status ?? 200, result.body);
   }
 }

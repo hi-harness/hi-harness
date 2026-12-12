@@ -8,10 +8,16 @@
       "path": "./apps/desktop"
     },
     {
+      "path": "./apps/hub"
+    },
+    {
       "path": "./apps/mobile"
     },
     {
       "path": "./apps/runtime-service"
+    },
+    {
+      "path": "./apps/web"
     },
     {
       "path": "./apps/website"

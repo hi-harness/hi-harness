@@ -139,32 +139,6 @@ export interface PluginNotifications {
   conversation: import('@hi-harness/contracts').ConversationChange;
   event: Event;
 }
-export type RemotePairingTarget = { hostName: string } & (
-  | { relayUrl: string; directUrl?: never; tlsFingerprintSha256?: never }
-  | { directUrl: string; relayUrl?: never; tlsFingerprintSha256?: string }
-);
-export interface RemoteTransport {
-  /** Only authenticated connector management requests receive this port. */
-  open(hub?: { relayUrl: string; relayToken?: string }): Promise<{
-    hostId: string;
-    /** The Runtime owns this relay connection. Do not dial it again or close it on release. */
-    sharedHubState?(): 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
-    handleRpcEnvelope(frame: unknown, ip?: string): Promise<unknown>;
-    attachSyncStream(callbacks: { send(frame: unknown): void; close(): void; clientIp?: string }): {
-      onFrame(frame: unknown): Promise<void>;
-      close(): void;
-    };
-    listDevices(): unknown[];
-    blockedList(): unknown[];
-    closeAll(): void;
-  }>;
-  createPairInvite(input: RemotePairingTarget): Promise<unknown>;
-  clearPairInvites(): Promise<number>;
-  renameDevice(id: string, alias: string): Promise<unknown>;
-  revokeDevice(id: string): Promise<boolean>;
-  unblockIp(ip: string): Promise<boolean>;
-}
-
 export interface PluginHostContext {
   hooks: {
     /** Receive committed records only. Errors cannot change the original transaction. */
@@ -218,9 +192,7 @@ export interface PluginHostContext {
     register(route: {
       method: 'GET' | 'POST';
       path: string;
-      handle(
-        request: PluginHttpRequest & { signal: AbortSignal; remoteTransport?: RemoteTransport },
-      ): Promise<PluginHttpResponse>;
+      handle(request: PluginHttpRequest & { signal: AbortSignal }): Promise<PluginHttpResponse>;
     }): void;
   };
   channels: {
@@ -392,7 +364,6 @@ export interface PluginHost {
     method: string,
     path: string,
     input: Pick<PluginHttpRequest, 'query' | 'body'>,
-    remoteTransport?: RemoteTransport,
   ): Promise<PluginHttpResponse>;
   transformPrompt(context: RequestContext, prompt: PluginPrompt): Promise<PluginPromptResult>;
   wrapStorage(storage: StorageService): StorageService;

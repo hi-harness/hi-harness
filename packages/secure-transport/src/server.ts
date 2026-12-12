@@ -1,4 +1,3 @@
-import type { AccountScope } from '@hi-harness/contracts';
 import {
   cleanLabel,
   acceptClientHello,
@@ -30,14 +29,9 @@ interface HostSession extends Session {
 }
 /** A managed host takes its key set and every authorization decision from its owner. */
 export interface DeviceAuthority {
-  getDevice(id: string, scope?: AccountScope): TrustedDevice | undefined;
+  getDevice(id: string): TrustedDevice | undefined;
   devices(): readonly TrustedDevice[];
-  pair(
-    code: string,
-    device: TrustedDevice,
-    clientIp: string,
-    scope?: AccountScope,
-  ): Promise<boolean>;
+  pair(code: string, device: TrustedDevice, clientIp: string): Promise<boolean>;
   authorize(device: TrustedDevice): Promise<void>;
   update(device: TrustedDevice): Promise<void>;
 }
@@ -202,7 +196,7 @@ export async function createSecureHost({
   }
 
   /** Handle a single HTTP/Relay RPC envelope (pair_req | client_hello | rpc_req). */
-  async function handleRpcEnvelope(envelope: Frame, clientIp = '', scope?: AccountScope) {
+  async function handleRpcEnvelope(envelope: Frame, clientIp = '') {
     if (stopped) return { status: 503, body: { error: 'closed' } };
     if (isIpBlocked(clientIp)) {
       return { status: 429, body: { error: 'ip_blocked' } };
@@ -219,7 +213,7 @@ export async function createSecureHost({
           deviceName: req.deviceName,
           ...(req.platform ? { platform: req.platform } : {}),
           deviceModel: req.deviceModel,
-          alias: authority.getDevice(req.deviceId, scope)?.alias ?? '',
+          alias: authority.getDevice(req.deviceId)?.alias ?? '',
           pairedAt: ts,
           lastSeenAt: ts,
         };
@@ -230,7 +224,7 @@ export async function createSecureHost({
           ok: true,
         });
         if (stopped) throw new Error('closed');
-        if (!(await authority.pair(req.pairCode, device, clientIp, scope))) {
+        if (!(await authority.pair(req.pairCode, device, clientIp))) {
           recordFailure(clientIp);
           return {
             status: 200,
@@ -253,7 +247,7 @@ export async function createSecureHost({
     }
 
     if (envelope?.type === 'client_hello') {
-      const device = authority.getDevice(envelope.deviceId, scope);
+      const device = authority.getDevice(envelope.deviceId);
       if (!device) {
         recordFailure(clientIp);
         return { status: 403, body: { error: 'untrusted_device' } };
@@ -285,7 +279,7 @@ export async function createSecureHost({
 
     if (envelope?.type === 'rpc_req') {
       const session = sessions.get(envelope.sessionId);
-      if (!session || !authority.getDevice(session.deviceId, scope)) {
+      if (!session || !authority.getDevice(session.deviceId)) {
         return { status: 401, body: { error: 'session_unknown' } };
       }
       let reqPayload: RawRequest & { raw?: boolean; body?: unknown };
@@ -314,7 +308,7 @@ export async function createSecureHost({
 
       let resPayload;
       try {
-        const device = authority.getDevice(session.deviceId, scope);
+        const device = authority.getDevice(session.deviceId);
         if (!device) return { status: 401, body: { error: 'session_unknown' } };
         await authority.authorize(device);
         if (sessions.get(session.sessionId) !== session) throw new Error('revoked');
@@ -352,12 +346,10 @@ export async function createSecureHost({
     send,
     close,
     clientIp = '',
-    scope,
   }: {
     send(frame: Frame): void;
     close(): void;
     clientIp?: string;
-    scope?: AccountScope;
   }) {
     let streamSession: HostSession | undefined;
     let upstream: { close(): void } | null = null;
@@ -412,7 +404,7 @@ export async function createSecureHost({
         return;
       }
       if (!streamSession && frame?.type === 'client_hello') {
-        const device = authority.getDevice(frame.deviceId, scope);
+        const device = authority.getDevice(frame.deviceId);
         if (!device) {
           recordFailure(clientIp);
           send({ type: 'error', code: 'untrusted_device', message: 'Device is not trusted' });
@@ -467,7 +459,7 @@ export async function createSecureHost({
           expectedDirection: 'c2s',
           replayWindow: replay,
         })) as { type: string; cursor?: string; agentId?: string; mode?: 'invalidate' };
-        const device = authority.getDevice(streamSession.deviceId, scope);
+        const device = authority.getDevice(streamSession.deviceId);
         if (!device) return cleanup();
         await authority.authorize(device);
         if (closed) return;

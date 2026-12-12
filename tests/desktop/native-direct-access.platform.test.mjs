@@ -12,8 +12,7 @@ import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist
 import { pairWithTicket, parsePairingUri } from '../../packages/client-sdk/dist/index.js';
 import { createDebugExecution, debugContext } from '../../packages/conversations/dist/debug.js';
 
-import { connectorPackage } from '../support/remote-connector.mjs';
-import { startHubRelayServer } from '../../hub/service/server.mjs';
+import { startHubRelayServer } from '../../apps/hub/dist/index.js';
 import { parseHubPairingUri } from '../../packages/secure-transport/dist/index.js';
 const exec = promisify(execFile);
 
@@ -25,7 +24,6 @@ test(
     const nativeDataDir = join(directory, 'desktop-native');
     const hostToken = randomBytes(32).toString('base64url');
     const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
-    const connectors = await Promise.all([connectorPackage(false), connectorPackage(true)]);
     const service = await startRuntimeService(
       readConfig(
         {},
@@ -56,11 +54,6 @@ test(
       ),
       {
         context: debugContext,
-        installPluginPackage(spec, target) {
-          return connectors
-            .find((item) => item.pkg.name === spec)
-            .installPluginPackage(spec, target);
-        },
         createExecution: ({ storage }) => createDebugExecution(storage, 0),
       },
     );
@@ -159,29 +152,19 @@ test(
     );
     assert.match(revokeOut.stdout, /native direct-access bridge passed/);
 
-    const native = await exec(
-      binary,
-      [
-        'remote',
-        service.url,
-        hostToken,
-        nativeDataDir,
-        relay.url,
-        relay.hostToken,
-        ...connectors.map((x) => x.pkg.name),
-      ],
-      { signal: t.signal },
-    );
+    const native = await exec(binary, ['remote', service.url, hostToken, nativeDataDir], {
+      signal: t.signal,
+    });
     const invites = JSON.parse(native.stdout.trim());
     const targets = invites.map((uri) =>
       parseHubPairingUri(uri, { allowInsecureLoopbackHttp: true }),
     );
     assert.deepEqual(
       targets.map((t) => t.transport),
-      ['hub', 'hub', 'direct-e2ee'],
+      ['hub', 'direct-e2ee'],
     );
     const { hostId, connected } = service.hubAccess.getStatus();
-    assert.ok(connected, 'Disconnecting the plugin must leave the built-in Hub online');
+    assert.ok(connected, 'Disabling Direct must leave Hub online');
     for (const target of targets) {
       assert.equal(target.hostId, hostId);
       assert.equal(target.hostSignPublic, targets[0].hostSignPublic);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import test from 'node:test';
 import WebSocket from 'ws';
-import { startHubRelayServer } from '../server.mjs';
+import { startHubRelayServer } from '../dist/index.js';
 
 const hostId = 'a'.repeat(24);
 const deviceId = 'b'.repeat(24);
@@ -113,7 +113,7 @@ test(
 );
 
 test('recent activity is bounded and expires independently from hourly rollups', async (t) => {
-  const { createAnalytics } = await import('../analytics.mjs');
+  const { createAnalytics } = await import('../dist/analytics.js');
   let time = Date.UTC(2026, 1, 1);
   const a = await createAnalytics({ logRetention: '2h', seenDevices: new Map(), now: () => time });
   const query = (type, q = '') => a.query(type, new URLSearchParams(q));
@@ -191,7 +191,7 @@ test('CORS host probe and admin-only metadata survive the configured restart bou
   );
 });
 test('data directory restores recent events, UTC cohorts and single-device heatmaps', async (t) => {
-  const { createAnalytics } = await import('../analytics.mjs');
+  const { createAnalytics } = await import('../dist/analytics.js');
   const { mkdtemp, rm, stat } = await import('node:fs/promises');
   const { tmpdir } = await import('node:os');
   const dataDir = await mkdtemp(tmpdir() + '/analytics-');

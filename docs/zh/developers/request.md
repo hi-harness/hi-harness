@@ -6,7 +6,7 @@
 
 客户端 SDK 的目标、对话和附件接口可通过直连或 Hub 访问同一个 Runtime。两条加密路径共用受限 Gateway。Runtime 校验设备密钥、设备授权和账号会话。Hub 只转发加密数据。
 
-在有主机管理权限的客户端上，使用正式账号和 `createDeviceClient(transport)` 生成邀请。开启 HTTPS 直连后，调用 `createPairing({ transport: 'direct-e2ee' })`。已配置 Hub 时可调用 `createHubPairing()`。原有的 `createPairing()` 保留 TLS 直连行为。同一账号新签发的邀请使上一份失效。
+在有主机管理权限的客户端上，使用正式账号和 `createDeviceClient(transport)` 生成邀请。开启 HTTPS 直连后，调用 `createPairing({ transport: 'direct-e2ee' })`。已配置 Hub 时可调用 `createPairing({ transport: 'hub' })`。原有的 `createPairing()` 保留 TLS 直连行为。同一账号新签发的邀请使上一份失效。
 
 设备建立加密连接后，通过 `session()` 读取 Runtime、账号和可用加密路径。保存连接时按 Runtime 和账号区分。切换路径继续校验同一主机密钥。撤销设备后，两条路径都无法继续访问。
 

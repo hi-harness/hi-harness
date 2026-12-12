@@ -6,10 +6,10 @@ import { createDecipheriv, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getCACertificates, setDefaultCACertificates } from 'node:tls';
-import { directChannel } from '../../../tests/support/remote-connector.mjs';
+import { directChannel } from '../../../tests/support/direct-channel.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readConfig, startRuntimeService } from '../dist/index.js';
-import { startHubRelayServer } from '../../../hub/service/server.mjs';
+import { startHubRelayServer } from '../../../apps/hub/dist/index.js';
 import { createDebugExecution, debugContext } from '../../../packages/conversations/dist/debug.js';
 import {
   createSecureTransport,
@@ -88,10 +88,13 @@ test(
       assert.equal(res.status, status, path);
       return res.json();
     };
-    const issue = 'hub-access/pairing';
+    const issue = 'devices/pairing';
+    const viaRelay = { transport: 'hub' };
+    const readInvite = ({ pairingUri }) =>
+      parseHubPairingUri(pairingUri, { allowInsecureLoopbackHttp: true });
     const directPair = { transport: 'direct-e2ee' };
-    const list = 'hub-access/devices';
-    await api(issue, {}, token, true, 403);
+    const list = 'devices';
+    await api(issue, viaRelay, token, true, 403);
     const register = async (name) =>
       (
         await api('auth/register', {
@@ -102,10 +105,11 @@ test(
     const owner = await register('one');
     const other = await register('two');
     const main = await api('conversations/main', undefined, owner);
-    await api(issue, {}, owner, false, 403);
-    const { pairingUri, invite } = await api(issue, {}, owner);
-    assert.deepEqual(parseHubPairingUri(pairingUri, { allowInsecureLoopbackHttp: true }), invite);
-    const otherInvite = (await api(issue, {}, other)).invite;
+    await api(issue, viaRelay, owner, false, 403);
+    const invite = readInvite(await api(issue, viaRelay, owner));
+    assert.equal(invite.transport, 'hub');
+    assert.equal(invite.relayUrl, relay.url);
+    const otherInvite = readInvite(await api(issue, viaRelay, other));
     await api('devices/pairing/clear', {}, other);
     const storage = join(dir, 'auth', 'remote-hosts', 'builtin');
     await mkdir(join(storage, 'bindings.json'));
@@ -116,7 +120,7 @@ test(
       pairDevice({ ...otherInvite, deviceIdentity: failed, channel: channelFor(failed.id) }),
       /invalid_or_expired_pair_code/,
     );
-    const failureInvite = (await api(issue, {}, other)).invite;
+    const failureInvite = readInvite(await api(issue, viaRelay, other));
     await assert.rejects(
       pairDevice({ ...failureInvite, deviceIdentity: failed, channel: channelFor(failed.id) }),
     );
@@ -134,7 +138,7 @@ test(
     const [grant] = (await api('devices', undefined, owner)).items;
     assert.equal(grant.grantSource, 'pairing');
     assert.deepEqual((await api(list, undefined, other)).items, []);
-    const rename = 'hub-access/rename';
+    const rename = 'devices/' + grant.deviceId + '/rename';
     const params = { deviceId: grant.deviceId, alias: 'My device' };
     assert.equal((await api(rename, params, other)).device, false);
     assert.equal((await api(rename, params, owner)).device.alias, params.alias);
@@ -246,7 +250,7 @@ test(
     assert.equal((await api(list, undefined, owner)).items[0].deviceName, 'Renamed');
     const secondIdentity = await generateIdentity();
     const secondOptions = {
-      ...(await api(issue, {}, other)).invite,
+      ...readInvite(await api(issue, viaRelay, other)),
       deviceIdentity: secondIdentity,
       channel: channelFor(secondIdentity.id),
     };

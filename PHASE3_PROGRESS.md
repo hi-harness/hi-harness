@@ -20,9 +20,9 @@ architecture. The following checklist supersedes that checkpoint.
 
 - [x] Verify the branch base and isolate Runtime data.
 - [x] Bind device keys to Identity and exercise live native and browser sessions.
-- [ ] Remove parallel connector plugins and their special management interfaces. Keep
+- [x] Remove parallel connector plugins and their special management interfaces. Keep
       encrypted Direct and outbound Hub on the standalone Runtime.
-- [ ] Integrate the one relay with the root workspace, lockfile and automated checks.
+- [x] Integrate the one relay with the root workspace, lockfile and automated checks.
 - [ ] Run the actual Web app on the Client SDK, Contracts and Secure Transport. Retire
       its local wire protocol, cryptography and business client.
 - [ ] Share a verified Runtime and account connection profile across Web and Mobile.
@@ -107,3 +107,16 @@ packaging and deployment. Open a separate draft PR. Do not merge.
 ### Architecture completion
 
 - 2026-12-13 · Reopened the first stage. Retain the restricted Gateway bridge and the existing Phase 1 TLS path.
+
+- Moved the sole relay, CLI, operator dashboard and analytics to apps/hub. Integrated
+  Hub and Web with pnpm, project references and root checks. Reused the existing
+  workspace file API for private writes. The new Web dependency made the optional
+  expo-camera peer resolve Desktop's React DOM on Mobile. Pin the matching existing
+  Web version as a Mobile development dependency. Strict install and frozen install pass.
+- Runtime now owns Direct and outbound Hub. Removed the two plugin implementations,
+  their vendor copies, Plugin SDK port, special Desktop credential routes and Gateway
+  hooks. Known obsolete connectors are denied activation. Device Grant IDs now drive
+  one list, rename and revoke flow. All ticket types use POST /v1/devices/pairing.
+- First rerun passed the eight relay tests, nine Identity, Swift, Desktop and Gateway
+  checks, and ten remote access scenarios including six obsolete connector cases.
+  Enabled the Direct listener before verifying that a guest cannot obtain a ticket.

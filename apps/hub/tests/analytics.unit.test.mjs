@@ -5,8 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import WebSocket from 'ws';
-import { createAnalytics } from '../analytics.mjs';
-import { startHubRelayServer } from '../server.mjs';
+import { createAnalytics } from '../dist/analytics.js';
+import { startHubRelayServer } from '../dist/index.js';
 
 const a = 'a'.repeat(24),
   b = 'b'.repeat(24),

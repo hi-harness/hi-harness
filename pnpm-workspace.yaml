@@ -2,6 +2,8 @@ packages:
   - distributions/*
   - apps/runtime-service
   - apps/desktop
+  - apps/hub
+  - apps/web
   - apps/mobile
   - apps/browser-extension
   - apps/website

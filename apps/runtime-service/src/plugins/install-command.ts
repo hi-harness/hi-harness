@@ -109,8 +109,8 @@ export async function runPluginCommandFromChat(
           : 'Could not install ' + spec + ' (' + code + ').';
     if (code === 'plugin_upgrade_required') {
       text = zh
-        ? '此插件版本不支持 hhpair。请先停用旧插件，同步升级桌面端、Runtime、连接器和客户端，再逐台重新配对。'
-        : 'This plugin version does not support hhpair. Disable it, upgrade Desktop, Runtime, the connector and the client together, then pair each device again.';
+        ? '请卸载旧版远程连接插件，改用「设置 → 多端连接」中的内置功能。'
+        : 'Remove the legacy connector and use Settings → Multi-device.';
     }
     if (spec && error instanceof PluginPermissionError) {
       text =

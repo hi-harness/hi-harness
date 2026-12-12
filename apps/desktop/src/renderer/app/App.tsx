@@ -69,7 +69,6 @@ import { GoalActions, GoalPage } from '../pages/goals/goal-page.js';
 import { GoalStatusChip } from '../pages/goals/goal-status-chip.js';
 import { PartnerArchive } from '../pages/archive/partner-archive.js';
 import { OutputRulesSettings } from '../pages/settings/output-rules-settings.js';
-import { isConnectorPage } from '../pages/accounts/guest-upgrade-drawer.js';
 import { MultiDeviceAccessSettings } from '../pages/settings/multi-device-access.js';
 import { MemorySettingsPage } from '../pages/memory/memory-settings.js';
 import { useGoalPages, useGoalVersions } from '../pages/goals/goal-pages.js';
@@ -1980,25 +1979,6 @@ function PersonalAgentApp({
                   navigate={navigate}
                   fallback={settingsContent}
                 />
-              ) : isConnectorPage(settingsPage) && ui.ready ? (
-                <div className="grouped-settings">
-                  <p role="status">
-                    {t('settings.App.connectorUnavailable', {
-                      name: t(
-                        settingsPage === 'hub-connector:configure'
-                          ? 'settings.App.hubConnector'
-                          : 'settings.App.directConnector',
-                      ),
-                    })}
-                  </p>
-                  <button
-                    type="button"
-                    className="settings-row-action"
-                    onClick={() => navigate('plugins')}
-                  >
-                    {t('settings.nav.plugins')}
-                  </button>
-                </div>
               ) : settingsPage.includes(':') ? (
                 <p role="status">
                   {ui.revision ? (

@@ -1,4 +1,4 @@
-import { createHubAccessManager, type HubAccessManager } from './hub-access.js';
+import { createRemoteAccessManager, type RemoteAccessManager } from './remote-access.js';
 import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
@@ -739,11 +739,11 @@ async function startWithProvider(
     dependencies.latestPluginVersion ??
     (dependencies.installPluginPackage ? undefined : latestPluginVersion);
   const plugins = createPluginHost({
-    validateActivation({ id, version }) {
-      if ((id === 'hub-connector' || id === 'direct-lan-connector') && /^0\.[012]\./.test(version))
+    validateActivation({ id }) {
+      if (id === 'hub-connector' || id === 'direct-lan-connector')
         throw new ApplicationError(
           'plugin_upgrade_required',
-          'This Runtime requires a connector with hhpair support. Upgrade the connector and client together before pairing again.',
+          'Remote access is built into Runtime. Remove the obsolete connector and use multi-device settings.',
         );
     },
     packages: {
@@ -1077,7 +1077,7 @@ async function startWithProvider(
       )
     : undefined;
   let gateway: GatewayHandle | undefined;
-  let hubAccessManager: HubAccessManager | undefined;
+  let remoteAccessManager: RemoteAccessManager | undefined;
   let directAccessManager: DirectAccessManager | undefined;
   const attentionReads = createAttentionReadReceipts(storage);
   const browserConnection = browser?.open(config.storage.dataRoot, {
@@ -2972,7 +2972,7 @@ async function startWithProvider(
               ...accounts,
               async revokeDevice(owner, id) {
                 const revoked = await accounts.revokeDevice(owner, id);
-                await hubAccessManager?.forget(owner, id);
+                await remoteAccessManager?.forget(owner, id);
                 return revoked;
               },
               async account(context) {
@@ -3078,7 +3078,7 @@ async function startWithProvider(
           : {}),
         createDirectGatewayDependencies: () => ({
           ...createDirectGatewayDependencies(),
-          ...(hubAccessManager ? { encryptedDirect: hubAccessManager.encryptedDirect } : {}),
+          ...(remoteAccessManager ? { encryptedDirect: remoteAccessManager.encryptedDirect } : {}),
         }),
       });
       const hubConfig = config.gateway.hubAccess;
@@ -3088,7 +3088,7 @@ async function startWithProvider(
         config.accounts.some((account) => sameToken(hubConfig.relayToken!, account.token))
       )
         throw new Error('Use a separate Hub credential');
-      hubAccessManager = createHubAccessManager({
+      remoteAccessManager = createRemoteAccessManager({
         direct: directAccessManager,
         ...(config.gateway.publicUrl ? { publicUrl: config.gateway.publicUrl } : {}),
         dataRoot: config.storage.dataRoot,
@@ -3101,13 +3101,10 @@ async function startWithProvider(
     }
     gateway = await startGateway(config.gateway, {
       ...baseGatewayDeps,
-      ...(hubAccessManager
+      ...(remoteAccessManager
         ? {
-            remoteTransport: hubAccessManager.remoteTransport,
-            encryptedDirect: hubAccessManager.encryptedDirect,
-            ...(config.gateway.hubAccess?.enabled
-              ? { hubAccess: hubAccessManager.management }
-              : {}),
+            encryptedDirect: remoteAccessManager.encryptedDirect,
+            encryptedDevices: remoteAccessManager.management,
           }
         : {}),
       ...(directAccessManager ? { directAccess: directAccessManager } : {}),
@@ -3121,7 +3118,7 @@ async function startWithProvider(
         });
       }
     }
-    await hubAccessManager?.startIfEnabled();
+    await remoteAccessManager?.startIfEnabled();
     void browserConnection?.restore().catch((error) =>
       log.warn('browser_companion_restore_failed', {
         errorType: error instanceof Error ? error.name : 'Unknown',
@@ -3210,8 +3207,8 @@ async function startWithProvider(
     }
     return {
       url: gateway.url,
-      ...(hubAccessManager && config.gateway.hubAccess?.enabled
-        ? { hubAccess: { getStatus: hubAccessManager.getStatus } }
+      ...(remoteAccessManager && config.gateway.hubAccess?.enabled
+        ? { hubAccess: { getStatus: remoteAccessManager.getStatus } }
         : {}),
       ...(localRuntimes ? { localRuntimes } : {}),
       ...(nativeRuntime ? { tryPauseForRestart: nativeRuntime.tryPauseForRestart } : {}),
@@ -3233,7 +3230,7 @@ async function startWithProvider(
             ['external_login', () => externalLogin?.close()],
             ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
-            ['hub_access', () => hubAccessManager?.close() ?? Promise.resolve()],
+            ['hub_access', () => remoteAccessManager?.close() ?? Promise.resolve()],
             ['direct_access', () => directAccessManager?.close() ?? Promise.resolve()],
             ['gateway', () => gateway!.close()],
             ['background_local_runtimes', () => backgroundLocalStart ?? Promise.resolve()],
@@ -3285,7 +3282,7 @@ async function startWithProvider(
     externalLogin?.close();
     for (const close of [
       () => browserConnection?.close() ?? Promise.resolve(),
-      () => hubAccessManager?.close() ?? Promise.resolve(),
+      () => remoteAccessManager?.close() ?? Promise.resolve(),
       () => directAccessManager?.close() ?? Promise.resolve(),
       () => gateway?.close(),
       () => backgroundLocalStart ?? Promise.resolve(),

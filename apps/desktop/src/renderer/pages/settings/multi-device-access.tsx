@@ -119,7 +119,9 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
   const [ticket, setTicket] = useState<
-    Pick<PairingTicketView, 'pairingUri' | 'expiresAt'> & { hub: boolean }
+    Pick<PairingTicketView, 'pairingUri' | 'expiresAt'> & {
+      transport: 'tls' | 'direct-e2ee' | 'hub';
+    }
   >();
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [pairingBusy, setPairingBusy] = useState(false);
@@ -229,11 +231,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
             </div>
           </div>
         </SettingsFieldGroup>
-        <GuestUpgradeDialog
-          open={accountModalOpen}
-          onClose={() => setAccountModalOpen(false)}
-          returnPage="devices"
-        />
+        <GuestUpgradeDialog open={accountModalOpen} onClose={() => setAccountModalOpen(false)} />
       </div>
     );
   }
@@ -264,7 +262,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
     try {
       const updated = await deviceClient.updateDirectAccess({ enabled: nextEnabled });
       setStatus(updated);
-      if (!updated.enabled && !ticket?.hub) {
+      if (!updated.enabled && ticket?.transport !== 'hub') {
         setTicket(undefined);
       }
       showNotice(
@@ -334,16 +332,16 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
     }
   }
 
-  async function handleGeneratePairing(hub = false) {
+  async function handleGeneratePairing(transport: 'tls' | 'hub' | 'direct-e2ee' = 'tls') {
     if (pairingBusy) return;
     // Issuing a new code retires the old one even if the reply never reaches us.
     setTicket(undefined);
     setPairingBusy(true);
     try {
-      const issued = hub
-        ? await deviceClient.createHubPairing()
-        : await deviceClient.createPairing();
-      setTicket({ ...issued, hub });
+      const issued = await deviceClient.createPairing(
+        transport === 'tls' ? undefined : { transport },
+      );
+      setTicket({ ...issued, transport });
     } catch {
       showError(t('settings.devices.pairingFailed'));
     } finally {
@@ -458,6 +456,22 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
             ) : undefined
           }
         />
+        {canPair && !ticket && (
+          <SettingsFormRow
+            label={t('settings.devices.encryptedPair')}
+            action={
+              <Button
+                className="pill primary"
+                variant="primary"
+                size="sm"
+                isDisabled={pairingBusy}
+                onPress={() => void handleGeneratePairing('direct-e2ee')}
+              >
+                {t('settings.devices.showQr')}
+              </Button>
+            }
+          />
+        )}
         {status.hubEnabled && !ticket && (
           <SettingsFormRow
             label={t('settings.devices.hubPair')}
@@ -467,7 +481,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
                 variant="primary"
                 size="sm"
                 isDisabled={pairingBusy}
-                onPress={() => void handleGeneratePairing(true)}
+                onPress={() => void handleGeneratePairing('hub')}
               >
                 {t('settings.devices.showQr')}
               </Button>
@@ -512,7 +526,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
                     variant="secondary"
                     size="sm"
                     isDisabled={pairingBusy}
-                    onPress={() => void handleGeneratePairing(ticket.hub)}
+                    onPress={() => void handleGeneratePairing(ticket.transport)}
                   >
                     {t('settings.devices.refreshQr')}
                   </Button>

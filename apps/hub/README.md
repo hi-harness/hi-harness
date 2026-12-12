@@ -1,4 +1,4 @@
-# @justfeng/hi-harness-hub-service
+# @hi-harness/hub
 
 **English** · [简体中文](README.zh-CN.md)
 
@@ -6,16 +6,16 @@ This Node.js 22+ service relays encrypted requests and sync events between paire
 
 ## Choose where HTTPS ends
 
-| Deployment | Where the certificate and private key go | Hub Relay URL in Desktop |
-| --- | --- | --- |
-| Hub serves HTTPS/WSS itself | Pass both PEM files to the Hub process | `https://hub.example.com:8443` |
+| Deployment                                      | Where the certificate and private key go                                 | HH_HUB_RELAY_URL in Runtime                           |
+| ----------------------------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Hub serves HTTPS/WSS itself                     | Pass both PEM files to the Hub process                                   | `https://hub.example.com:8443`                        |
 | An HTTPS reverse proxy runs on the same machine | Configure both files on the proxy. Hub listens on loopback over HTTP/WS. | `https://hub.example.com` if the proxy listens on 443 |
 
-Replace the example domain, ports and paths with your own. Use the public origin in **Hub Relay Connector**. Omit `/admin`, API paths and the static Web client URL.
+Replace the example domain, ports and paths with your own. Use the public origin in the Runtime configuration. Omit `/admin`, API paths and the static Web client URL.
 
 ## 1. Set two separate tokens
 
-The CLI requires both environment variables. Put `HUB_HOST_TOKEN` in the Desktop connector for registration. Reserve `HUB_ADMIN_TOKEN` for the operator at `/admin`. Keep both out of client links and Web builds.
+The CLI requires both environment variables. Set `HH_HUB_RELAY_TOKEN` on the Runtime to the same value as `HUB_HOST_TOKEN`. Reserve `HUB_ADMIN_TOKEN` for the operator at `/admin`. Keep both out of client links and Web builds.
 
 For a temporary shell with OpenSSL, generate independent values once.
 
@@ -31,7 +31,7 @@ For a persistent deployment, set these in your service's secret store and reuse 
 Use a certificate valid for the public hostname. Replace the paths with files readable by the service account. Keep the private key private to that account.
 
 ```sh
-npx -y @justfeng/hi-harness-hub-service@0.1.1 \
+pnpm hub:start \
   --host 0.0.0.0 --port 8443 \
   --cert /etc/hi-harness/tls/fullchain.pem \
   --key /etc/hi-harness/tls/privkey.pem \
@@ -54,7 +54,7 @@ If your proxy already handles the public certificate, start the backend on the s
 
 ```sh
 unset HUB_TLS_CERT HUB_TLS_KEY
-npx -y @justfeng/hi-harness-hub-service@0.1.1 \
+pnpm hub:start \
   --host 127.0.0.1 --port 8787 \
   --data-dir ./hub-data --log-retention 1d
 ```
@@ -68,7 +68,7 @@ curl -fsS https://hub.example.com/healthz
 
 ## 3. Verify the connection
 
-Expect HTTP 200 and `"ok":true` from each health check. In Desktop, enter the public Hub Relay URL and host token, then choose **Connect to Hub**. Open **查询分析** at `/admin/analysis`, check that the host appears under **在线 Host 管理** and that a paired client receives a new message.
+Check /healthz for HTTP 200. Start the Runtime with HH_HUB_RELAY_URL and HH_HUB_RELAY_TOKEN. Confirm its connection at /admin/analysis and open a conversation on a paired device.
 
 - **Certificate error** — Check the hostname, intermediate chain, key match and file permissions on the component serving HTTPS.
 - **HTTP 401 during registration** — Check the host token and proxy forwarding. The admin token cannot register a host.
@@ -76,14 +76,14 @@ Expect HTTP 200 and `"ok":true` from each health check. In Desktop, enter the pu
 
 ## CLI reference
 
-| Flag | Environment variable | Meaning |
-| --- | --- | --- |
-| `--host` | `HUB_HOST` | Bind address. The default `0.0.0.0` listens on all IPv4 interfaces. |
-| `--port` | `HUB_PORT` | Local listener port, default `8787`. TLS depends on the two files, regardless of the port. |
-| `--data-dir` | `HUB_DATA_DIR` | Private, writable directory for `hourly-analytics.json` and `recent-events.json`. |
-| `--log-retention` | `HUB_LOG_RETENTION` | Keep up to 5,000 recent events for a positive duration such as `6h` or `7d`. Default is `1d`. |
-| `--log-hours` | `HUB_LOG_HOURS` | Numeric hour fallback when no retention duration is set. |
-| `--stats-file` | `HUB_STATS_FILE` | Overrides the hourly file path. Without a data directory, recent events stay in memory. |
+| Flag              | Environment variable | Meaning                                                                                       |
+| ----------------- | -------------------- | --------------------------------------------------------------------------------------------- |
+| `--host`          | `HUB_HOST`           | Bind address. The default `0.0.0.0` listens on all IPv4 interfaces.                           |
+| `--port`          | `HUB_PORT`           | Local listener port, default `8787`. TLS depends on the two files, regardless of the port.    |
+| `--data-dir`      | `HUB_DATA_DIR`       | Private, writable directory for `hourly-analytics.json` and `recent-events.json`.             |
+| `--log-retention` | `HUB_LOG_RETENTION`  | Keep up to 5,000 recent events for a positive duration such as `6h` or `7d`. Default is `1d`. |
+| `--log-hours`     | `HUB_LOG_HOURS`      | Numeric hour fallback when no retention duration is set.                                      |
+| `--stats-file`    | `HUB_STATS_FILE`     | Overrides the hourly file path. Without a data directory, recent events stay in memory.       |
 
 Hourly UTC totals have no automatic expiry. Without a data directory or stats file, statistics stay in memory. The relay records routing IDs, byte counts and unverified device hints. It does not persist raw IP addresses or User-Agent strings. Device nicknames and message contents stay encrypted.
 
@@ -105,7 +105,7 @@ Existing statistics files remain readable. New hours record per-Host totals and 
 - `GET /api/analytics/summary?days=7` returns a UTC heatmap, daily and seven-day activity, and D1/D7 retention. An eligible device counts as retained if it was active on the exact target UTC day, including today once it starts. Empty cohorts return null. With a Host filter, first activity and return both use confirmed activity on that Host. Otherwise they span all Hosts. `incomplete` flags missing attribution in the activity window or heatmap cells. `legacyCohort` indicates earlier unallocated Host history that may affect retention.
 
 ```js
-import { startHubRelayServer } from '@justfeng/hi-harness-hub-service';
+import { startHubRelayServer } from '@hi-harness/hub';
 
 const relay = await startHubRelayServer({
   host: '127.0.0.1',
@@ -116,4 +116,4 @@ const relay = await startHubRelayServer({
 // Later, await relay.close().
 ```
 
-The library generates independent temporary secrets for omitted tokens and returns them on the relay handle. In a source checkout, run `npm ci && npm test` in this directory.
+The library generates temporary credentials for omitted tokens. From the repository root, run `pnpm --filter @hi-harness/hub test`.

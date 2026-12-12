@@ -7,7 +7,6 @@ import {
 } from '@hi-harness/contracts';
 import { readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
 import { startHubLoopbackGateway, type GatewayDependencies } from '@hi-harness/gateway';
-import type { RemotePairingTarget } from '@hi-harness/plugin-sdk';
 import type { AccountAuthentication, AuthenticatedSession } from '@hi-harness/identity';
 import {
   createSecureHost,
@@ -216,13 +215,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     hostIdentity: store.identity,
     ...bridge(gateway.url, (id) => handles.get(id) ?? denied()),
     authority: {
-      getDevice(id, scope) {
-        const binding = bindings.get(id);
-        return binding &&
-          (!scope || (binding.tenantId === scope.tenantId && binding.accountId === scope.accountId))
-          ? binding.device
-          : undefined;
-      },
+      getDevice: (id) => bindings.get(id)?.device,
       devices: () => [...bindings.values()].map((record) => record.device),
       async authorize(device) {
         const binding = lookup(device);
@@ -240,7 +233,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
         )
           denied();
       },
-      pair(code, device, clientIp, scope) {
+      pair(code, device, clientIp) {
         return serialize(async () => {
           if (stopped) denied();
           const previous = bindings.get(device.deviceId);
@@ -251,7 +244,6 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
               device: { deviceName: device.deviceName, platform: displayPlatform(device) },
               key: keyOf(device),
               clientKey: clientIp,
-              ...(scope ? { scope } : {}),
             })
             .catch((error) => {
               if (error instanceof ApplicationError && error.code === 'pairing_invalid')
@@ -316,38 +308,37 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
   return {
     host,
     forget,
-    invite(owner: RequestContext, input: RemotePairingTarget) {
+    invite(owner: RequestContext, input: Parameters<typeof host.createPairInvite>[0]) {
       return serialize(async () => {
         if (stopped) denied();
         const issued = await accounts.createPairing(owner, host.hostId);
         return host.createPairInvite(input, issued);
       });
     },
-    clear(owner: AccountRequestContext) {
-      return serialize(() => accounts.clearPairing(owner));
+    profiles(owner: RequestContext) {
+      const profiles = new Map<
+        string,
+        { deviceName: string; online: boolean; alias?: string; deviceModel?: string }
+      >();
+      for (const { deviceId, deviceName, online, alias, deviceModel } of host.listDevices()) {
+        const binding = bindings.get(deviceId);
+        if (binding && sameOwner(binding, owner))
+          profiles.set(binding.grantId, {
+            deviceName,
+            online,
+            ...(alias ? { alias } : {}),
+            ...(deviceModel ? { deviceModel } : {}),
+          });
+      }
+      return profiles;
     },
-    list(owner: RequestContext, useKeyId = false) {
-      return host.listDevices().flatMap((item) => {
-        const binding = bindings.get(item.deviceId);
-        return binding && sameOwner(binding, owner)
-          ? [{ ...item, deviceId: useKeyId ? item.deviceId : binding.grantId }]
-          : [];
-      });
-    },
-    async rename(owner: RequestContext, id: string, alias: string, useKeyId = false) {
+    async rename(owner: RequestContext, id: string, alias: string) {
       const binding = [...bindings.values()].find(
-        (item) => (useKeyId ? item.device.deviceId : item.grantId) === id && sameOwner(item, owner),
+        (item) => item.grantId === id && sameOwner(item, owner),
       );
       if (!binding) return false;
       const result = await host.renameDevice(binding.device.deviceId, alias);
       return result && { ...result, deviceId: id };
-    },
-    async revoke(owner: RequestContext, id: string) {
-      const binding = bindings.get(id);
-      if (!binding || !sameOwner(binding, owner)) return false;
-      const revoked = await accounts.revokeDevice(owner, binding.grantId);
-      await forget(owner, binding.grantId);
-      return revoked;
     },
     async close() {
       stopped = true;

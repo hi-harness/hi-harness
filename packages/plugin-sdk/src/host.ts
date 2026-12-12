@@ -1366,7 +1366,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         return view(entry);
       });
     },
-    async handleHttp(context, id, method, path, input, remoteTransport) {
+    async handleHttp(context, id, method, path, input) {
       await initialize(context);
       const entry = instance(context, id);
       const route =
@@ -1376,9 +1376,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       return invoke(context, () =>
         tracked(entry, async () => {
           const response = await route.handle({
-            query: structuredClone(input.query),
-            body: structuredClone(input.body),
-            ...(remoteTransport ? { remoteTransport } : {}),
+            ...structuredClone(input),
             context: freeze(structuredClone(context)),
             signal: entry.abort.signal,
           });

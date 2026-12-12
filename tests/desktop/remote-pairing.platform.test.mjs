@@ -10,26 +10,17 @@ import { resolve, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
-import { startHubRelayServer } from '../../hub/service/server.mjs';
-import { connectorPackage } from '../support/remote-connector.mjs';
+import { startHubRelayServer } from '../../apps/hub/dist/index.js';
 const browser =
   process.env.CHROME_BIN ??
   (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
     : 'google-chrome');
-test('Desktop QR controls show guest and missing host guidance, then issue and clear codes in both languages', () =>
+test('Desktop guest guidance and built-in QR issue, refresh and clear in both languages', () =>
   acceptance());
-for (const direct of [true, false])
-  test(
-    direct
-      ? 'Direct opens Phase 1 login and handles the missing connector for another account'
-      : 'Hub opens Phase 1 registration with explicit guest data transfer',
-    () => acceptance(direct),
-  );
-async function acceptance(direct) {
+async function acceptance() {
   const dir = await mkdtemp(join(tmpdir(), 'hh-remote-pairing-'));
   const token = randomBytes(32).toString('hex');
-  const connectors = await Promise.all([connectorPackage(false), connectorPackage(true)]);
   const relay = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
   let service, chrome, proxy;
   try {
@@ -73,8 +64,6 @@ async function acceptance(direct) {
       ),
       {
         discoverLocalIps: () => [],
-        installPluginPackage: (spec, target) =>
-          connectors.find((p) => p.pkg.name === spec).installPluginPackage(spec, target),
       },
     );
     const desktop = desktopAccounts({ url: service.url, token }, dir, {
@@ -86,11 +75,7 @@ async function acceptance(direct) {
       format: 'esm',
       jsx: 'automatic',
       outfile: dir + '/app.js',
-      entryPoints: [
-        direct === undefined
-          ? 'apps/desktop/dev/remote-pairing-acceptance.jsx'
-          : 'apps/desktop/dev/connector-upgrade-acceptance.jsx',
-      ],
+      entryPoints: ['apps/desktop/dev/remote-pairing-acceptance.jsx'],
       loader: { '.md': 'text', '.svg': 'dataurl', '.png': 'dataurl', '.woff2': 'dataurl' },
       define: {
         'import.meta.env.DEV': 'false',
@@ -108,50 +93,23 @@ async function acceptance(direct) {
     );
     const done = Promise.withResolvers();
     // Route one request through the actual desktop proxy for an externally managed Runtime.
-    const external = desktopAccounts({ url: service.url, token }, dir, {
-      ownsManagementTarget: false,
-    }).handler(
-      () => base,
-      () => {},
-      true,
-    );
-    let withoutHost = false;
     proxy = createServer((req, res) => {
-      if (withoutHost && req.url.endsWith('/http/pair-invite')) {
-        withoutHost = false;
-        return void external(req, res, () => res.writeHead(404).end());
-      }
       void handle(req, res, async () => {
         const path = req.url.split('?')[0];
         if (path === '/') {
           res.setHeader('Content-Type', 'text/html');
           res.end(
-            '<!doctype html><meta charset=utf-8><link rel=stylesheet href="/app.css"><div id=root></div><div id=plugin></div><script>window.onerror=(msg)=>fetch("/failure?m="+encodeURIComponent(msg.slice(0,100))); window.onunhandledrejection=e=>window.onerror(String(e.reason));</script><script type=module src=/app.js></script>',
+            '<!doctype html><meta charset=utf-8><link rel=stylesheet href="/app.css"><div id=root></div><script>window.onerror=(msg)=>fetch("/failure?m="+encodeURIComponent(msg.slice(0,100))); window.onunhandledrejection=e=>window.onerror(String(e.reason));</script><script type=module src=/app.js></script>',
           );
-        } else if (path === '/settings')
-          res.end(
-            JSON.stringify({
-              direct,
-              relayUrl: relay.url,
-              hostToken: relay.hostToken,
-              specs: connectors.map((c) => c.pkg.name),
-            }),
-          );
-        else if (path === '/app.js' || path === '/app.css') {
+        } else if (path === '/app.js' || path === '/app.css') {
           res.setHeader('Content-Type', path.endsWith('js') ? 'text/javascript' : 'text/css');
           res.end(out.outputFiles.find((f) => f.path.endsWith(path))?.contents);
-        } else if (/^\/(plugin|direct-plugin)\/ui\/(index.js|style.css)$/.test(path)) {
-          res.setHeader('Content-Type', path.endsWith('js') ? 'text/javascript' : 'text/css');
-          res.end(await readFile(resolve('hub') + path));
         } else if (path === '/done') {
           res.end();
           done.resolve();
         } else if (path === '/failure') {
           res.end();
           done.reject(Error(decodeURIComponent(req.url).slice(0, 140)));
-        } else if (path === '/without-host-credential' && req.method === 'POST') {
-          withoutHost = true;
-          res.end();
         } else res.writeHead(404).end();
       });
     });

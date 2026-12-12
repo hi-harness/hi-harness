@@ -63,9 +63,7 @@ test('desktopAccounts forwards direct-access and device routes with X-HH-Host-Cr
     ['POST', '/v1/devices/pairing'],
     ['POST', '/v1/devices/pairing/clear'],
     ['POST', '/v1/devices/dev_123-abc/revoke'],
-    ['POST', '/v1/hub-access/pairing'],
-    ['POST', '/v1/plugins/hub-connector/http/pair-invite'],
-    ['POST', '/v1/plugins/direct-lan-connector/http/revoke'],
+    ['POST', '/v1/devices/dev_123-abc/rename'],
   ]) {
     const res = await fetch(owned.base + '/hh-api' + path, {
       method,
@@ -77,13 +75,15 @@ test('desktopAccounts forwards direct-access and device routes with X-HH-Host-Cr
     });
     assert.equal(res.status, 200, `${method} ${path} failed`);
   }
-  assert.equal(seen.length, 9);
+  assert.equal(seen.length, 7);
   for (const call of seen) {
     assert.equal(call.hostCred, 'local-host-secret-token', `missing host cred on ${call.url}`);
   }
 
   for (const path of [
     '/v1/plugins/other/http/pair-invite',
+    '/v1/plugins/hub-connector/http/pair-invite',
+    '/v1/plugins/direct-lan-connector/http/revoke',
     '/v1/plugins/hub-connector/http/unrelated',
   ]) {
     const result = await fetch(owned.base + '/hh-api' + path, {

@@ -66,22 +66,16 @@ export interface AccountAuthentication {
     input: AccountPasswordChange,
     deviceId?: string | null,
   ): Promise<{ account: AccountView; token: string; expiresAt: string }>;
-  /** Read-only hint for connector pages. Issuance always rechecks the account. */
-  pairingEligibility(
-    context: AccountRequestContext,
-  ): Promise<'eligible' | 'guest' | 'owner_required'>;
   createPairing(context: AccountRequestContext, keyHostId?: string): Promise<IssuedPairingCode>;
   exchangeKeyPairing(input: {
     pairingCode: string;
     device: Omit<DeviceClientMetadata, 'deviceId'>;
     key: Omit<DeviceKeySession, 'sessionId'>;
-    /** Supplied by the server for an account-scoped connector. */
-    scope?: AccountRequestContext['scope'];
     clientKey?: string;
   }): Promise<{ owner: AccountRequestContext; device: DeviceGrantView; sessionId: string }>;
   authenticateDeviceKey(key: DeviceKeySession): Promise<AuthenticatedSession>;
   logoutDeviceKey(key: DeviceKeySession): Promise<void>;
-  clearPairing(context: AccountRequestContext): Promise<number>;
+  clearPairing(context: AccountRequestContext): Promise<void>;
   exchangePairing(input: {
     pairingCode: string;
     device: DeviceClientMetadata;

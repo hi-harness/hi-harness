@@ -396,13 +396,21 @@ export function createDeviceClient(transport: Pick<ChatTransport, 'request'>) {
     directAccessStatus: () => request<DirectAccessStatusView>('/v1/direct-access/status'),
     updateDirectAccess: (update: DirectAccessSettingsUpdate) =>
       request<DirectAccessStatusView>('/v1/direct-access/settings', 'POST', update),
-    createPairing: (input?: { endpoint?: string; transport?: 'direct-e2ee' }) =>
-      request<PairingTicketView>('/v1/devices/pairing', 'POST', input ?? {}),
-    createHubPairing: () =>
-      request<Pick<PairingTicketView, 'pairingUri' | 'expiresAt'>>(
-        '/v1/hub-access/pairing',
+    createPairing: <
+      T extends { endpoint?: string; transport?: 'direct-e2ee' } | { transport: 'hub' } = {},
+    >(
+      input?: T,
+    ) =>
+      request<
+        T extends { transport: 'hub' }
+          ? Pick<PairingTicketView, 'pairingUri' | 'expiresAt'>
+          : PairingTicketView
+      >('/v1/devices/pairing', 'POST', input ?? {}),
+    renameDevice: (deviceId: string, alias: string) =>
+      request<{ device: false | { deviceId: string; alias: string } }>(
+        '/v1/devices/' + encodeURIComponent(deviceId) + '/rename',
         'POST',
-        {},
+        { alias },
       ),
     clearPairing: () => request<{ ok: true }>('/v1/devices/pairing/clear', 'POST', {}),
     listDevices: () => request<{ items: readonly DeviceGrantView[] }>('/v1/devices'),

@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
-import { createSecureHost, generateIdentity } from '../packages/secure-transport/dist/index.js';
+import { createSecureHost, generateIdentity } from '../../packages/secure-transport/dist/index.js';
 
 // Wire-level tests have no Runtime. Keep their enrollment records strictly in this fixture.
 export async function createTestHost(options, dir) {

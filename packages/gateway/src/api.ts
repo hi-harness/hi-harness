@@ -76,24 +76,29 @@ export interface GatewayDependencies {
   directAccess?: DirectAccessGatewayPort;
   encryptedRoutes?(): Promise<readonly import('@hi-harness/contracts').EncryptedRoute[]>;
   encryptedDirect?: {
-    invite(owner: RequestContext, endpoint?: string): Promise<PairingTicketView>;
     rpc(frame: unknown, ip: string): Promise<{ status: number; body: unknown }>;
     stream(callbacks: { send(frame: unknown): void; close(): void; clientIp: string }): {
       onFrame(frame: unknown): Promise<void>;
       close(): void;
     };
   };
-  hubAccess?: {
-    invite(owner: RequestContext): Promise<unknown>;
-    list(owner: RequestContext): unknown[];
+  encryptedDevices?: {
+    hubEnabled: boolean;
+    invite(
+      owner: RequestContext,
+      transport: 'direct-e2ee' | 'hub',
+      endpoint?: string,
+    ): Promise<Pick<PairingTicketView, 'pairingUri' | 'expiresAt'>>;
+    profiles(
+      owner: RequestContext,
+    ): Promise<
+      ReadonlyMap<
+        string,
+        { deviceName: string; online: boolean; alias?: string; deviceModel?: string }
+      >
+    >;
     rename(owner: RequestContext, id: string, alias: string): Promise<unknown>;
   };
-  remoteTransport?(
-    owner: RequestContext,
-    pluginId: string,
-    path: string,
-    signal: AbortSignal,
-  ): import('@hi-harness/plugin-sdk').RemoteTransport;
   updateDeviceProfile?(token: string, body: unknown): Promise<unknown>;
   runPluginCommandFromChat?(
     context: RequestContext,

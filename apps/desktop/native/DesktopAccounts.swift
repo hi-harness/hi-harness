@@ -142,10 +142,9 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         let version = identity.revision
         var request = CollectorApp.request(config, path)
         let pluginPackageRequest = post && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")
-        let connectorRequest = post && path.range(of: #"^/v1/plugins/(?:hub-connector|direct-lan-connector)/http/(?:connect|disconnect|configure|tls|tls-generate|pair-invite|pair-clear|rename-device|revoke|unblock)$"#, options: .regularExpression) != nil
-        let deviceManagementRequest = connectorRequest ||
-            (!post && (path == "/v1/direct-access/status" || path == "/v1/hub-access/devices" || path == "/v1/devices")) ||
-            (post && (path == "/v1/direct-access/settings" || path == "/v1/hub-access/pairing" || path == "/v1/hub-access/rename" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/revoke$"#, options: .regularExpression) != nil))
+        let deviceManagementRequest =
+            (!post && (path == "/v1/direct-access/status" || path == "/v1/devices")) ||
+            (post && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil))
         var selected = anonymous ? nil : try (credential ?? identity.current())
         if let active = selected, !active.local, ownsManagementTarget(config),
            (pluginPackageRequest || path == "/v1/harness-installations" || path.hasPrefix("/v1/harness-installations/")),

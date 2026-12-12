@@ -627,6 +627,7 @@ export const zhCN = {
   'settings.devices.platform.android': 'Android',
   'settings.devices.platform.web': 'Web',
   'settings.devices.hubPair': '通过内置 Hub 配对',
+  'settings.devices.encryptedPair': '通过端到端加密直连配对',
   'settings.devices.platform.desktop': 'Desktop',
   'settings.devices.source.pairing': '扫码配对',
   'settings.devices.source.password': '密码登录',
@@ -753,8 +754,7 @@ export const zhCN = {
   'plugins.kind.runtime': '执行扩展',
   'plugins.kind.agentDefinition': 'Agent 配置',
   'plugins.kind.storage': '存储引擎',
-  'plugins.upgradeRequired':
-    '此插件版本不支持 hhpair。请先停用旧插件，同步升级桌面端、Runtime、连接器和客户端，再逐台生成新码配对。',
+  'plugins.upgradeRequired': '请卸载旧版远程连接插件，改用「设置 → 多端连接」中的内置功能。',
   'plugins.issue': '插件发生错误，详情见服务日志。',
   'plugins.fileManaged': '由配置文件管理，修改文件并重启后生效。',
   'plugins.disableToEdit': '修改配置前请先关闭插件。',
@@ -2142,10 +2142,6 @@ export const zhCN = {
   'settings.App.expand': '展开显示',
   'settings.App.refreshing2': '刷新中',
   'settings.App.refreshStorage': '刷新存储空间',
-  'settings.App.hubConnector': '公网 Hub 接入',
-  'settings.App.directConnector': '自部署直连',
-  'settings.App.connectorUnavailable':
-    '当前账号无法使用「{name}」。请在「插件」中检查是否已安装并启用，再打开对应插件连接服务并生成配对码。',
   'settings.App.thisPluginPageIsUnavailable': '该插件页面暂不可用，请在「插件」中检查启用状态。',
   'settings.App.loadingPluginPage': '正在读取插件页面…',
   'settings.App.openSession': '进入会话',
@@ -3828,6 +3824,7 @@ export const en = {
   'settings.devices.platform.android': 'Android',
   'settings.devices.platform.web': 'Web',
   'settings.devices.hubPair': 'Pair via built-in Hub',
+  'settings.devices.encryptedPair': 'Pair via end-to-end encrypted Direct',
   'settings.devices.platform.desktop': 'Desktop',
   'settings.devices.source.pairing': 'QR pairing',
   'settings.devices.source.password': 'Password login',
@@ -3962,8 +3959,7 @@ export const en = {
   'plugins.kind.runtime': 'Runtime extension',
   'plugins.kind.agentDefinition': 'Agent definition',
   'plugins.kind.storage': 'Storage engine',
-  'plugins.upgradeRequired':
-    'This plugin version does not support hhpair. Disable the old plugin, upgrade Desktop, Runtime, the connector and the client together, then pair each device with a fresh code.',
+  'plugins.upgradeRequired': 'Remove the legacy connector and use Settings → Multi-device.',
   'plugins.issue': 'The plugin encountered an error. See the service logs for details.',
   'plugins.fileManaged': 'Managed by a configuration file. Changes apply after restarting.',
   'plugins.disableToEdit': 'Disable the plugin before changing its configuration.',
@@ -5514,10 +5510,6 @@ export const en = {
   'settings.App.expand': 'Expand',
   'settings.App.refreshing2': 'Refreshing',
   'settings.App.refreshStorage': 'Refresh storage',
-  'settings.App.hubConnector': 'Hub Relay Connector',
-  'settings.App.directConnector': 'Self-Hosted Direct',
-  'settings.App.connectorUnavailable':
-    '{name} is unavailable for this account. Check that it is installed and enabled under Plugins, then reopen it and connect before creating a pairing code.',
   'settings.App.thisPluginPageIsUnavailable':
     'This plugin page is unavailable. Check whether the plugin is enabled.',
   'settings.App.loadingPluginPage': 'Loading plugin page…',

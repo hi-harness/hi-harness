@@ -13,7 +13,7 @@
     "hh": "node packages/client-sdk/dist/cli.js",
     "runtime:dev": "node scripts/dev/runtime.mjs",
     "start": "node --enable-source-maps scripts/dev/start.mjs",
-    "build": "node scripts/build/harness-adapter.mjs --compile && tsc --build && node scripts/build/copy-assets.mjs && node scripts/build/website.mjs && pnpm --filter @hi-harness/desktop build:web && pnpm build:browser",
+    "build": "node scripts/build/harness-adapter.mjs --compile && tsc --build && node scripts/build/copy-assets.mjs && node scripts/build/website.mjs && pnpm --filter @hi-harness/desktop build:web && pnpm build:browser && pnpm --filter @hi-harness/web build:site",
     "typecheck": "node scripts/build/harness-adapter.mjs --compile && tsc --build --pretty false",
     "check:workspace": "node scripts/dev/check-workspace.mjs",
     "format": "prettier --write .",
@@ -48,8 +48,10 @@
     "check:desktop:macos": "pnpm build:desktop && pnpm typecheck && node scripts/build/copy-assets.mjs && node --test --test-concurrency=2 tests/desktop/native-*.platform.test.mjs tests/desktop/companion-shutdown.platform.test.mjs tests/desktop/plugin-webkit.platform.test.mjs",
     "check:desktop:windows": "pnpm build:desktop && pnpm build:runtime && node --test --test-name-pattern=\"Windows client bridge|installed Windows pipe|Windows manual update|Windows notification sources|Windows attachment|Windows message images\" tests/desktop/windows-runtime.platform.test.mjs tests/desktop/windows-update.platform.test.mjs tests/desktop/native-attachments.platform.test.mjs",
     "build:browser": "pnpm --filter @hi-harness/browser-extension build",
-    "mobile:check": "pnpm --filter @hi-harness/contracts build && pnpm --filter @hi-harness/client-sdk build && pnpm --filter @hi-harness/design-tokens build && pnpm --filter @hi-harness/secure-transport build && pnpm --filter @hi-harness/mobile typecheck && pnpm --filter @hi-harness/mobile test:unit && pnpm --filter @hi-harness/mobile bundle:check",
-    "mobile:start": "pnpm --filter @hi-harness/mobile start"
+    "mobile:check": "pnpm --filter @hi-harness/hub build && pnpm --filter @hi-harness/contracts build && pnpm --filter @hi-harness/client-sdk build && pnpm --filter @hi-harness/design-tokens build && pnpm --filter @hi-harness/secure-transport build && pnpm --filter @hi-harness/mobile typecheck && pnpm --filter @hi-harness/mobile test:unit && pnpm --filter @hi-harness/mobile bundle:check",
+    "mobile:start": "pnpm --filter @hi-harness/mobile start",
+    "hub:start": "pnpm --filter @hi-harness/hub start",
+    "build:web": "pnpm --filter @hi-harness/web build"
   },
   "devDependencies": {
     "@hi-harness/runtime-service": "workspace:*",

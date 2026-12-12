@@ -62,6 +62,9 @@ export type DeviceGrantSource = 'pairing' | 'password';
 export type DirectAccessTrustMode = 'pin' | 'ca';
 
 export interface DeviceGrantView {
+  alias?: string;
+  deviceModel?: string;
+  online?: boolean;
   deviceId: string;
   platform: DevicePlatform;
   deviceName: string;

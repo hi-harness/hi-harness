@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-import { readFile } from 'node:fs/promises';
-import { startHubRelayServer } from './server.mjs';
+import { readTextFile } from '@hi-harness/fs';
+import { startHubRelayServer } from './server.js';
 
 const args = process.argv.slice(2);
 function flag(name, fallback = '') {
@@ -11,7 +11,7 @@ function flag(name, fallback = '') {
 
 if (args.includes('--help')) {
   console.log(
-    'npx -y @justfeng/hi-harness-hub-service [--host ADDRESS] [--port PORT] [--cert FILE --key FILE] [--log-retention 1d | --log-hours 24] [--data-dir DIR] [--stats-file FILE]\nSet HUB_HOST_TOKEN and HUB_ADMIN_TOKEN to distinct secrets.',
+    'pnpm hub:start [--host ADDRESS] [--port PORT] [--cert FILE --key FILE] [--log-retention 1d | --log-hours 24] [--data-dir DIR] [--stats-file FILE]\nSet HUB_HOST_TOKEN and HUB_ADMIN_TOKEN to distinct secrets.',
   );
   process.exit(0);
 }
@@ -30,7 +30,7 @@ if (Boolean(certPath) !== Boolean(keyPath))
 
 const tls =
   certPath && keyPath
-    ? { cert: await readFile(certPath), key: await readFile(keyPath) }
+    ? { cert: await readTextFile(certPath), key: await readTextFile(keyPath) }
     : undefined;
 
 const dataDir = flag('data-dir', process.env.HUB_DATA_DIR);

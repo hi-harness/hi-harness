@@ -1,9 +1,9 @@
-import { createTestHost } from '../../../hub/transport-fixture.mjs';
+import { createTestHost } from '../../../tests/support/transport-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { startHubRelayServer } from '../../../hub/service/server.mjs';
+import { startHubRelayServer } from '../../../apps/hub/dist/index.js';
 import {
   generateIdentity,
   createSecureTransport,

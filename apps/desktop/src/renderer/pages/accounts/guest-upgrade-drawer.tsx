@@ -8,14 +8,8 @@ import { FeedbackToast } from '../../ui/result-toast.js';
 import { AccountForm } from './account-form.js';
 import { changeIdentity, useAccountLoginOptions } from './accounts.js';
 
-type ConnectorPage = 'hub-connector:configure' | 'direct-lan-connector:configure';
-export function isConnectorPage(page: string): page is ConnectorPage {
-  return page === 'hub-connector:configure' || page === 'direct-lan-connector:configure';
-}
-
 interface GuestUpgradeProps {
   onClose(): void;
-  returnPage: 'devices' | ConnectorPage;
 }
 
 export function GuestUpgradeDialog({ open, ...props }: GuestUpgradeProps & { open: boolean }) {
@@ -27,7 +21,7 @@ export function GuestUpgradeDialog({ open, ...props }: GuestUpgradeProps & { ope
   );
 }
 
-function GuestUpgradeDrawer({ onClose, returnPage }: GuestUpgradeProps) {
+function GuestUpgradeDrawer({ onClose }: GuestUpgradeProps) {
   const { options, error } = useAccountLoginOptions();
   const [busy, setBusy] = useState(false);
   const providers = options?.items ?? [];
@@ -52,14 +46,14 @@ function GuestUpgradeDrawer({ onClose, returnPage }: GuestUpgradeProps) {
           onExternalLogin={(providerId) =>
             changeIdentity('externalLogin', { providerId }, false, {
               skipOnboarding: true,
-              returnHash: '#' + returnPage,
+              returnHash: '#devices',
             })
           }
           onBusyChange={setBusy}
           onSubmit={({ action, input }) =>
             changeIdentity(action, input, false, {
               skipOnboarding: true,
-              returnHash: '#' + returnPage,
+              returnHash: '#devices',
             })
           }
         >

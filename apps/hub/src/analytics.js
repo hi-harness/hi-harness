@@ -1,6 +1,5 @@
-import { readFile, mkdir, writeFile, rename, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { prepareFilePath, readTextFile, writePrivateTextFile } from '@hi-harness/fs';
+import { resolve, join } from 'node:path';
 
 const HOUR = 3600000;
 const DAY = 24 * HOUR;
@@ -58,7 +57,7 @@ export async function createAnalytics({
   if (!Number.isFinite(logHours) || logHours <= 0) throw new Error('Invalid log hours');
   const recentFile = dataDir ? join(dataDir, 'recent-events.json') : undefined;
   if (dataDir) {
-    await mkdir(dataDir, { recursive: true, mode: 0o700 });
+    await prepareFilePath(resolve(recentFile));
     statsFile ||= join(dataDir, 'hourly-analytics.json');
   }
   const recent = new Map();
@@ -97,7 +96,7 @@ export async function createAnalytics({
   }
   if (statsFile) {
     try {
-      const saved = JSON.parse(await readFile(statsFile, 'utf8'));
+      const saved = JSON.parse(await readTextFile(statsFile));
       for (const [hour, b] of saved.hours) {
         // Snapshot the original membership once, even when new traffic hits this same hour.
         const legacy = b.byHost
@@ -127,7 +126,7 @@ export async function createAnalytics({
   }
   if (recentFile) {
     try {
-      for (const event of JSON.parse(await readFile(recentFile, 'utf8')))
+      for (const event of JSON.parse(await readTextFile(recentFile)))
         recent.set(++sequence, { time: Date.parse(event.ts), event });
       prune(now());
     } catch (error) {
@@ -152,16 +151,8 @@ export async function createAnalytics({
         [...recent.values()].map((r) => r.event),
       );
   }
-  async function atomic(file, value) {
-    const temp = file + '.' + randomUUID();
-    const data = JSON.stringify(value);
-    await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    try {
-      await writeFile(temp, data, { mode: 0o600, flag: 'wx' });
-      await rename(temp, file);
-    } finally {
-      await rm(temp, { force: true });
-    }
+  function atomic(file, value) {
+    return writePrivateTextFile(resolve(file), JSON.stringify(value));
   }
   function schedule() {
     if (statsFile && !timer)
