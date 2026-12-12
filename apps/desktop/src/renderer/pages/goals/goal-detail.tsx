@@ -1,7 +1,7 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
-import { taskDisplayState, taskStatusOrder } from './task-status.js';
+import { taskDisplayState, taskProgressPreview, taskStatusOrder } from './task-status.js';
 import { TaskStatusChip } from './task-status-chip.js';
 import { TaskConfirmationPanel } from '../chat/cards/task-confirmation.js';
 import { useEffect, useRef, useState } from 'react';
@@ -275,6 +275,7 @@ export function GoalTaskPreviewList({
       ) : (
         <ul className="goal-detail-task-list">
           {ordered.map((task) => {
+            const progressPreview = taskProgressPreview(task);
             const waiting = task.state === 'open' && task.blockedBy.length > 0;
             const urgency = taskUrgency(task);
             return (
@@ -305,6 +306,9 @@ export function GoalTaskPreviewList({
                       )}
                       {task.title}
                     </span>
+                    {progressPreview && (
+                      <span className="goal-task-progress">{progressPreview}</span>
+                    )}
                     {waiting && (
                       <span className="goal-task-dependency">
                         {t('desktop.goal.waitingOn')}
@@ -397,6 +401,7 @@ export function GoalTasks({
       {!tasks.length && <p className="goal-detail-empty">{t('desktop.task.empty')}</p>}
       <ul className="goal-task-list">
         {ordered.map((task) => {
+          const progressPreview = taskProgressPreview(task);
           const waiting = task.state === 'open' && task.blockedBy.length > 0;
           const urgency = taskUrgency(task);
           const meta = task.createdAt
@@ -433,6 +438,9 @@ export function GoalTasks({
                       )}
                       {task.title}
                     </span>
+                    {progressPreview && (
+                      <span className="goal-task-progress">{progressPreview}</span>
+                    )}
                     {waiting && (
                       <span className="goal-task-dependency">
                         {t('desktop.goal.waitingOn')}
