@@ -1,0 +1,14 @@
+apps/mobile/src/session/connection-manager.tsx
+  h_294d6cfcde7f02 386-388,393,407-408,424-454
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "ce476cd428c00c35383bc9077c01ad51a8091d43",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
