@@ -1,0 +1,14 @@
+distributions/public/config/desktop-release.json
+  h_294d6cfcde7f02 2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "a2dc64d4b4b23683d99465d6cd70f7ac719db350",
+  "prompts": {},
+  "humans": {
+    "h_294d6cfcde7f02": {
+      "author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
