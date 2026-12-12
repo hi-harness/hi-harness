@@ -2,7 +2,7 @@ import '../../../scripts/dev/distribution.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, stat, rm, mkdir, writeFile, readFile } from 'node:fs/promises';
-import { randomBytes } from 'node:crypto';
+import { createDecipheriv, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -140,6 +140,26 @@ test(
       assert.equal((await stat(join(storage, file))).mode & 0o777, 0o600);
     const snapshot = await readFile(join(storage, 'bindings.json'), 'utf8');
     assert.ok(!snapshot.includes(deviceIdentity.signPublic));
+    // Even access to the host key and the decrypted metadata must not yield a bearer.
+    const { identity, key } = JSON.parse(await readFile(join(storage, 'host.json'), 'utf8'));
+    const { iv, tag, data } = JSON.parse(snapshot);
+    const decrypt = createDecipheriv(
+      'aes-256-gcm',
+      Buffer.from(key, 'base64url'),
+      Buffer.from(iv, 'base64url'),
+    );
+    decrypt.setAAD(
+      Buffer.from(JSON.stringify(['remote-v1', identity.signPublic, identity.dhPublic])),
+    );
+    decrypt.setAuthTag(Buffer.from(tag, 'base64url'));
+    const [record] = JSON.parse(
+      Buffer.concat([decrypt.update(Buffer.from(data, 'base64url')), decrypt.final()]).toString(),
+    );
+    assert.equal(record.token, undefined);
+    assert.equal(record.device.signPublic, deviceIdentity.signPublic);
+    assert.equal(record.grantId, grant.deviceId);
+    assert.ok(record.sessionId);
+    await api('auth/session', undefined, record.sessionId, false, 401);
     await service.stop();
     const restored = await start();
     assert.equal(restored.getStatus().hostId, invite.hostId);

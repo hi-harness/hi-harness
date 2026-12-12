@@ -294,3 +294,37 @@ test('pairing rate limiter isolates failures and throttling per clientKey so one
     await env.close();
   }
 });
+
+test('only verified device keys resolve key-bound sessions, with one pairing slot per owner', async (t) => {
+  const env = await openTestAccounts();
+  t.after(() => env.close());
+  const { auth } = env;
+  const registered = await auth.register({
+    username: 'keys@example.com',
+    password: 'correct-horse-battery',
+  });
+  const owner = await auth.authenticate(registered.token);
+  const key = { hostId: 'runtime', signPublic: 'signing-key', dhPublic: 'exchange-key' };
+  const device = { platform: 'android', deviceName: 'Phone' };
+  const original = await auth.createPairing(owner);
+  const { pairingCode } = await auth.createPairing(owner, key.hostId);
+  await assert.rejects(auth.exchangePairing({ ...original, device }), { code: 'pairing_invalid' });
+  await assert.rejects(auth.exchangePairing({ pairingCode, device }), { code: 'pairing_invalid' });
+  await assert.rejects(
+    auth.exchangeKeyPairing({ pairingCode, device, key: { ...key, hostId: 'other' } }),
+    { code: 'pairing_invalid' },
+  );
+  const paired = await auth.exchangeKeyPairing({ pairingCode, device, key });
+  const session = { ...key, sessionId: paired.sessionId };
+  await assert.rejects(auth.exchangeKeyPairing({ pairingCode, device, key }), {
+    code: 'pairing_invalid',
+  });
+  await assert.rejects(auth.authenticateSession(session.sessionId), { code: 'unauthenticated' });
+  for (const field of Object.keys(session))
+    await assert.rejects(auth.authenticateDeviceKey({ ...session, [field]: 'changed' }), {
+      code: 'unauthenticated',
+    });
+  assert.equal((await auth.authenticateDeviceKey(session)).device.deviceId, paired.device.deviceId);
+  await auth.logoutDeviceKey(session);
+  await assert.rejects(auth.authenticateDeviceKey(session), { code: 'unauthenticated' });
+});

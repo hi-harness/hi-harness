@@ -160,12 +160,13 @@ export async function createSecureHost({
       hostName?: string;
     },
     group = '',
+    issued?: { pairingCode: string; expiresAt: string },
   ): HubPairingInvite {
-    const t = now();
+    if (authority && !issued) throw new Error('identity_pairing_required');
     // Immediately invalidate any previously issued pairing codes on re-issue.
     clearPairInvites(group);
-    const pairCode = toBase64Url(randomBytes(24));
-    const expiresAt = t + PAIR_TTL_MS;
+    const pairCode = issued?.pairingCode ?? toBase64Url(randomBytes(24));
+    const expiresAt = issued ? Date.parse(issued.expiresAt) : now() + PAIR_TTL_MS;
     pairCodes.set(pairCode, { expiresAt, group });
     const cleanHostName = typeof hostName === 'string' ? hostName.trim().slice(0, 64) : '';
     return {

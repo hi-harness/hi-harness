@@ -16,7 +16,7 @@ Started 2026-12-13 on `codex/phase3`. The branch starts at PR #323
 ## Stage 1 · architecture review gate
 
 - [x] Pin source and attach isolated worktree.
-- [ ] Bind encrypted clients to Identity and exercise revocation and restart.
+- [x] Bind encrypted clients to Identity and exercise revocation and restart.
 - [ ] Share the restricted Gateway, Runtime-owned Direct and outbound Hub in headless mode.
 - [ ] Consolidate the relay and verify the standalone entry point.
 - [ ] Use Runtime + account profiles with multiple routes. Check native and browser crypto feasibility.
@@ -31,3 +31,10 @@ Open an independent draft PR. Do not merge.
 ## Log
 
 - 2026-12-13 · Checked GitHub pull refs and merge base. No upstream edits.
+- Identity now issues a key-bound Auth Session for an encrypted pairing. A single Identity
+  code is scoped to the issuing host and cannot be exchanged for a TLS bearer. The encrypted
+  key metadata keeps a public session identifier. Random Gateway handles live in memory only.
+- Verification on the isolated checkout passed 4 Identity, 2 Hub Runtime, 4 connector and
+  8 Direct tests. The first Direct invocation lacked the distribution catalog. Re-running with
+  `node --import ./scripts/dev/distribution.mjs --test` passed all 8. Hub Runtime tests
+  use debug execution. No real Harness or Internet result is implied.

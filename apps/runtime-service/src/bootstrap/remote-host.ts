@@ -8,7 +8,7 @@ import {
 import { readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
 import { startHubLoopbackGateway, type GatewayDependencies } from '@hi-harness/gateway';
 import type { RemotePairingTarget } from '@hi-harness/plugin-sdk';
-import type { AccountAuthentication } from '@hi-harness/identity';
+import type { AccountAuthentication, AuthenticatedSession } from '@hi-harness/identity';
 import {
   createSecureHost,
   generateIdentity,
@@ -21,16 +21,18 @@ interface Binding {
   tenantId: string;
   accountId: string;
   grantId: string;
-  token: string;
+  sessionId: string;
   device: TrustedDevice;
 }
 
 export interface RemoteHostOptions {
   accounts: AccountAuthentication;
   checkDeviceSession(
-    token: string,
+    session: AuthenticatedSession,
   ): Promise<{ account: AccountRequestContext; device: { deviceId: string } | null }>;
-  createDirectGatewayDependencies(): GatewayDependencies;
+  createDirectGatewayDependencies(
+    verifiedKeySession: (handle: string) => Promise<AuthenticatedSession>,
+  ): GatewayDependencies;
   syncIntervalMs?: number;
 }
 
@@ -119,27 +121,32 @@ export async function createRemoteHost(
   const { accounts } = options;
   const store = await bindingStore(directory);
   const bindings = new Map<string, Binding>();
-  const byToken = new Map<string, string>();
+  // Private Gateway handles are random, local to this host and never written to disk.
+  const handles = new Map<string, string>();
+  const byHandle = new Map<string, string>();
   function bind(binding: Binding) {
-    bindings.set(binding.device.deviceId, binding);
-    byToken.set(binding.token, binding.device.deviceId);
+    const handle = randomBytes(32).toString('base64url');
+    const id = binding.device.deviceId;
+    bindings.set(id, binding);
+    handles.set(id, handle);
+    byHandle.set(handle, id);
   }
   function remove(binding: Binding) {
-    bindings.delete(binding.device.deviceId);
-    byToken.delete(binding.token);
+    const id = binding.device.deviceId;
+    bindings.delete(id);
+    byHandle.delete(handles.get(id)!);
+    handles.delete(id);
   }
-  const deps = options.createDirectGatewayDependencies();
-  const pending = new Map<
-    string,
-    { group: string; ticket: string; owner: RequestContext; expires: number }
-  >();
+  function keyOf(device: TrustedDevice) {
+    return { hostId: store.identity.id, signPublic: device.signPublic, dhPublic: device.dhPublic };
+  }
+  function sessionOf(binding: Binding) {
+    return { ...keyOf(binding.device), sessionId: binding.sessionId };
+  }
   const groupOf = (owner: AccountRequestContext) =>
     JSON.stringify([owner.scope.tenantId, owner.scope.accountId]);
   function clear(owner: AccountRequestContext) {
-    const group = groupOf(owner);
-    for (const [code, item] of pending)
-      if (item.group === group || item.expires <= Date.now()) pending.delete(code);
-    return host.clearPairInvites(group);
+    return host.clearPairInvites(groupOf(owner));
   }
   let stopped = false;
   let writes = Promise.resolve();
@@ -152,7 +159,9 @@ export async function createRemoteHost(
     return result;
   }
   async function verify(binding: Binding) {
-    const { context, device } = await accounts.authenticateSession(binding.token);
+    if (!binding.sessionId) denied();
+    const session = await accounts.authenticateDeviceKey(sessionOf(binding));
+    const { context, device } = session;
     if (
       stopped ||
       !sameOwner(binding, context) ||
@@ -161,6 +170,7 @@ export async function createRemoteHost(
       device.grantSource !== 'pairing'
     )
       denied();
+    return session;
   }
   async function activeBinding(binding: Binding) {
     try {
@@ -188,30 +198,25 @@ export async function createRemoteHost(
       denied();
     return binding;
   }
-  function fromToken(token: string) {
-    const binding = bindings.get(byToken.get(token) ?? '');
-    if (stopped || !binding || binding.token !== token) denied();
+  function fromHandle(handle: string) {
+    const binding = bindings.get(byHandle.get(handle) ?? '');
+    if (stopped || !binding) denied();
     return binding;
   }
+  const deps = options.createDirectGatewayDependencies((handle) => verify(fromHandle(handle)));
   const gateway = await startHubLoopbackGateway(
     {
       ...deps,
-      async authenticate(token, agentId) {
-        const binding = fromToken(token);
-        const owner = await deps.authenticate(token, agentId);
-        if (!sameOwner(binding, owner)) denied();
-        return owner;
-      },
       accounts: {
         ...deps.accounts!,
         async logout(token) {
-          const binding = fromToken(token);
+          const binding = fromHandle(token);
           await verify(binding);
-          await accounts.logout(token);
+          await accounts.logoutDeviceKey(sessionOf(binding));
         },
       },
       async updateDeviceProfile(token, body) {
-        const binding = fromToken(token);
+        const binding = fromHandle(token);
         return host.updateProfile(binding.device.deviceId, body);
       },
     },
@@ -219,47 +224,46 @@ export async function createRemoteHost(
   );
   const host = await createSecureHost({
     hostIdentity: store.identity,
-    ...bridge(gateway.url, (id) => bindings.get(id)?.token ?? denied()),
+    ...bridge(gateway.url, (id) => handles.get(id) ?? denied()),
     authority: {
       devices: [...bindings.values()].map((record) => record.device),
       async authorize(device) {
         const binding = lookup(device);
-        const session = await options.checkDeviceSession(binding.token).catch((error) => {
-          if (error instanceof ApplicationError && error.code === 'unauthenticated') denied();
-          throw Object.assign(new Error('device_session_unavailable'), { status: 503 });
-        });
+        const session = await verify(binding)
+          .then(options.checkDeviceSession)
+          .catch((error) => {
+            if (error instanceof ApplicationError && error.code === 'unauthenticated') denied();
+            throw Object.assign(new Error('device_session_unavailable'), { status: 503 });
+          });
         if (
           stopped ||
           session.device?.deviceId !== binding.grantId ||
           !sameOwner(binding, session.account) ||
-          bindings.get(device.deviceId)?.token !== binding.token
+          bindings.get(device.deviceId)?.sessionId !== binding.sessionId
         )
           denied();
       },
       pair(code, device) {
         return serialize(async () => {
-          const invite = pending.get(code);
-          pending.delete(code);
-          if (stopped || !invite) denied();
-          const { owner, ticket } = invite;
+          if (stopped) denied();
           const previous = bindings.get(device.deviceId);
-          if (previous && (!sameOwner(previous, owner) || (await activeBinding(previous))))
-            denied();
-          const result = await accounts.exchangePairing({
-            pairingCode: ticket,
+          if (previous && (await activeBinding(previous))) denied();
+          const result = await accounts.exchangeKeyPairing({
+            pairingCode: code,
             device: { deviceName: device.deviceName, platform: displayPlatform(device) },
-            clientKey: store.identity.id,
+            key: keyOf(device),
           });
+          const { owner } = result;
           const binding: Binding = {
             tenantId: owner.scope.tenantId,
             accountId: owner.scope.accountId,
             device,
             grantId: result.device.deviceId,
-            token: result.token,
+            sessionId: result.sessionId,
           };
           try {
-            await verify(binding);
-            await deps.authenticate(binding.token);
+            if (previous && !sameOwner(previous, owner)) denied();
+            await verify(binding).then(options.checkDeviceSession);
             if (previous) {
               // Logout or expiry invalidates a session without removing its device grant.
               // Retire it only after a new single-use pairing, before publishing replacement keys.
@@ -308,17 +312,8 @@ export async function createRemoteHost(
     invite(owner: RequestContext, input: RemotePairingTarget) {
       return serialize(async () => {
         if (stopped) denied();
-        const issued = await accounts.createPairing(owner);
-        clear(owner);
-        const group = groupOf(owner);
-        const invite = host.createPairInvite(input, group);
-        pending.set(invite.pairCode, {
-          group,
-          ticket: issued.pairingCode,
-          owner,
-          expires: Date.parse(issued.expiresAt),
-        });
-        return { ...invite, expiresAt: issued.expiresAt };
+        const issued = await accounts.createPairing(owner, host.hostId);
+        return host.createPairInvite(input, groupOf(owner), issued);
       });
     },
     clear(owner: AccountRequestContext) {
@@ -347,7 +342,8 @@ export async function createRemoteHost(
     },
     async close() {
       stopped = true;
-      pending.clear();
+      byHandle.clear();
+      handles.clear();
       host.closeAll();
       await writes;
       await gateway.close();

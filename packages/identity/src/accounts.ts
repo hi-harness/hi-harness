@@ -9,7 +9,7 @@ import {
   type DevicePlatform,
 } from '@hi-harness/contracts';
 import type { AccountStore, StoredAccount, StoredDeviceGrant } from '@hi-harness/storage';
-import type { AccountAuthentication, DeviceClientMetadata } from './api.js';
+import type { AccountAuthentication, DeviceClientMetadata, DeviceKeySession } from './api.js';
 
 const DEVICE_PLATFORMS: ReadonlySet<string> = new Set<DevicePlatform>([
   'desktop',
@@ -159,7 +159,13 @@ function createAuthRateLimiter(options: {
 }
 
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
-const context = (account: StoredAccount): AccountRequestContext => ({
+// A public key session has no bearer preimage. Only the verified transport can resolve it.
+function keySessionHash({ hostId, signPublic, dhPublic, sessionId }: DeviceKeySession) {
+  return 'key:' + hash(JSON.stringify([hostId, signPublic, dhPublic, sessionId]));
+}
+const context = (
+  account: Pick<StoredAccount, 'tenantId' | 'accountId'>,
+): AccountRequestContext => ({
   scope: { tenantId: account.tenantId, accountId: account.accountId },
   principalId: account.accountId,
   requestId: randomUUID(),
@@ -236,7 +242,7 @@ export function createAccountAuthentication(
   });
   const pairingsByHash = new Map<
     string,
-    { tenantId: string; accountId: string; expiresAtMs: number }
+    { tenantId: string; accountId: string; expiresAtMs: number; keyHostId?: string }
   >();
   const pairingHashByAccount = new Map<string, string>();
   const lastTouchedAt = new Map<string, number>();
@@ -277,6 +283,7 @@ export function createAccountAuthentication(
     device: ReturnType<typeof validateDeviceMetadata>;
     grantSource: 'pairing' | 'password';
     expectedPasswordHash?: string | null;
+    key?: Omit<DeviceKeySession, 'sessionId'>;
   }) {
     const token = randomBytes(32).toString('base64url');
     const nowMs = Date.now();
@@ -295,7 +302,7 @@ export function createAccountAuthentication(
         lastSeenAt: nowIso,
       },
       session: {
-        tokenHash: hash(token),
+        tokenHash: input.key ? keySessionHash({ ...input.key, sessionId: token }) : hash(token),
         tenantId: input.account.tenantId,
         accountId: input.account.accountId,
         expiresAt,
@@ -332,6 +339,72 @@ export function createAccountAuthentication(
     return account
       ? { eligibility: 'eligible' as const, account }
       : { eligibility: 'guest' as const };
+  }
+  async function exchange(
+    input: Parameters<AccountAuthentication['exchangePairing']>[0],
+    key?: Omit<DeviceKeySession, 'sessionId'>,
+  ) {
+    const device = validateDeviceMetadata(input.device);
+    const rateLimitKey = normalizeClientKey(input.clientKey);
+    return pairingLimiter.run(rateLimitKey, async () => {
+      const nowMs = Date.now();
+      for (const [codeHash, entry] of pairingsByHash) {
+        if (entry.expiresAtMs <= nowMs) {
+          pairingsByHash.delete(codeHash);
+          const key = accountKey(entry.tenantId, entry.accountId);
+          if (pairingHashByAccount.get(key) === codeHash) pairingHashByAccount.delete(key);
+        }
+      }
+      const pairingCode = typeof input.pairingCode === 'string' ? input.pairingCode.trim() : '';
+      const codeHash = /^[A-Za-z0-9_-]{24,64}$/.test(pairingCode) ? hash(pairingCode) : '';
+      const pending = codeHash ? pairingsByHash.get(codeHash) : undefined;
+      if (!pending || pending.keyHostId !== key?.hostId || pending.expiresAtMs <= nowMs) {
+        pairingLimiter.recordFailure(rateLimitKey);
+        throw new ApplicationError('pairing_invalid', 'Invalid or expired pairing code');
+      }
+      clearAccountPairing(pending.tenantId, pending.accountId);
+      const account = await store.get(pending.tenantId, pending.accountId);
+      if (!account) {
+        pairingLimiter.recordFailure(rateLimitKey);
+        throw new ApplicationError('pairing_invalid', 'Invalid or expired pairing code');
+      }
+      const issued = await issueDeviceSession({
+        account,
+        device,
+        grantSource: 'pairing',
+        ...(key ? { key } : {}),
+      });
+      if (!issued) {
+        pairingLimiter.recordFailure(rateLimitKey);
+        throw new ApplicationError('pairing_invalid', 'Invalid or expired pairing code');
+      }
+      pairingLimiter.clearFailure(rateLimitKey);
+      return issued;
+    });
+  }
+  async function lookupSession(digest: string) {
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const lookup = await store.sessionWithDevice(digest, nowIso);
+    if (!lookup) throw new ApplicationError('unauthenticated', 'Invalid or expired session');
+    if (lookup.device) {
+      const prevTouch = lastTouchedAt.get(lookup.device.deviceId) ?? 0;
+      if (nowMs - prevTouch >= DEVICE_TOUCH_INTERVAL_MS) {
+        lastTouchedAt.set(lookup.device.deviceId, nowMs);
+        void store
+          .touchDeviceGrant(
+            lookup.account.tenantId,
+            lookup.account.accountId,
+            lookup.device.deviceId,
+            nowIso,
+          )
+          .catch(() => undefined);
+      }
+    }
+    return {
+      context: context(lookup.account),
+      device: lookup.device ? toDeviceGrantView(lookup.device, true) : null,
+    };
   }
   return {
     async loginExternal(identity) {
@@ -413,28 +486,7 @@ export function createAccountAuthentication(
     async authenticateSession(token) {
       if (!/^[A-Za-z0-9_-]{43}$/.test(token))
         throw new ApplicationError('unauthenticated', 'Invalid or expired session');
-      const nowMs = Date.now();
-      const nowIso = new Date(nowMs).toISOString();
-      const lookup = await store.sessionWithDevice(hash(token), nowIso);
-      if (!lookup) throw new ApplicationError('unauthenticated', 'Invalid or expired session');
-      if (lookup.device) {
-        const prevTouch = lastTouchedAt.get(lookup.device.deviceId) ?? 0;
-        if (nowMs - prevTouch >= DEVICE_TOUCH_INTERVAL_MS) {
-          lastTouchedAt.set(lookup.device.deviceId, nowMs);
-          void store
-            .touchDeviceGrant(
-              lookup.account.tenantId,
-              lookup.account.accountId,
-              lookup.device.deviceId,
-              nowIso,
-            )
-            .catch(() => undefined);
-        }
-      }
-      return {
-        context: context(lookup.account),
-        device: lookup.device ? toDeviceGrantView(lookup.device, true) : null,
-      };
+      return lookupSession(hash(token));
     },
     async authenticate(token) {
       return (await this.authenticateSession(token)).context;
@@ -516,7 +568,7 @@ export function createAccountAuthentication(
     async pairingEligibility(owner) {
       return (await pairingAccount(owner)).eligibility;
     },
-    async createPairing(owner) {
+    async createPairing(owner, keyHostId) {
       const result = await pairingAccount(owner);
       if (result.eligibility === 'owner_required')
         throw new ApplicationError('forbidden', 'Account owner required');
@@ -534,6 +586,7 @@ export function createAccountAuthentication(
         tenantId: account.tenantId,
         accountId: account.accountId,
         expiresAtMs,
+        ...(keyHostId ? { keyHostId } : {}),
       });
       pairingHashByAccount.set(accountKey(account.tenantId, account.accountId), codeHash);
       return { pairingCode, expiresAt: new Date(expiresAtMs).toISOString() };
@@ -543,44 +596,20 @@ export function createAccountAuthentication(
         throw new ApplicationError('forbidden', 'Account owner required');
       clearAccountPairing(owner.scope.tenantId, owner.scope.accountId);
     },
-    async exchangePairing(input) {
-      const device = validateDeviceMetadata(input.device);
-      const rateLimitKey = normalizeClientKey(input.clientKey);
-      return pairingLimiter.run(rateLimitKey, async () => {
-        const nowMs = Date.now();
-        for (const [codeHash, entry] of pairingsByHash) {
-          if (entry.expiresAtMs <= nowMs) {
-            pairingsByHash.delete(codeHash);
-            const key = accountKey(entry.tenantId, entry.accountId);
-            if (pairingHashByAccount.get(key) === codeHash) pairingHashByAccount.delete(key);
-          }
-        }
-        const pairingCode = typeof input.pairingCode === 'string' ? input.pairingCode.trim() : '';
-        const codeHash = /^[A-Za-z0-9_-]{24,64}$/.test(pairingCode) ? hash(pairingCode) : '';
-        const pending = codeHash ? pairingsByHash.get(codeHash) : undefined;
-        if (!pending || pending.expiresAtMs <= nowMs) {
-          pairingLimiter.recordFailure(rateLimitKey);
-          throw new ApplicationError('pairing_invalid', 'Invalid or expired pairing code');
-        }
-        clearAccountPairing(pending.tenantId, pending.accountId);
-        const account = await store.get(pending.tenantId, pending.accountId);
-        if (!account) {
-          pairingLimiter.recordFailure(rateLimitKey);
-          throw new ApplicationError('pairing_invalid', 'Invalid or expired pairing code');
-        }
-        const issued = await issueDeviceSession({
-          account,
-          device,
-          grantSource: 'pairing',
-        });
-        if (!issued) {
-          pairingLimiter.recordFailure(rateLimitKey);
-          throw new ApplicationError('pairing_invalid', 'Invalid or expired pairing code');
-        }
-        pairingLimiter.clearFailure(rateLimitKey);
-        return issued;
-      });
+    exchangePairing: (input) => exchange(input),
+    async exchangeKeyPairing({ pairingCode, device, key }) {
+      const issued = await exchange(
+        {
+          pairingCode,
+          device: { deviceName: device.deviceName, platform: device.platform },
+          clientKey: key.hostId,
+        },
+        key,
+      );
+      return { owner: context(issued.account), device: issued.device, sessionId: issued.token };
     },
+    authenticateDeviceKey: (key) => lookupSession(keySessionHash(key)),
+    logoutDeviceKey: (key) => store.revokeSession(keySessionHash(key)),
     async loginDevice(input) {
       const device = validateDeviceMetadata(input.device);
       const { username, password } = credentials(input.credentials, false);

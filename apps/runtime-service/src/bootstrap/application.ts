@@ -176,7 +176,11 @@ import {
   observePreparation,
   registerDebugTracing,
 } from '@hi-harness/observability';
-import { createAgentDirectory, createAccountAuthentication } from '@hi-harness/identity';
+import {
+  createAgentDirectory,
+  createAccountAuthentication,
+  type AuthenticatedSession,
+} from '@hi-harness/identity';
 import type {
   RuntimeServiceConfig,
   RuntimeServiceDependencies,
@@ -586,7 +590,9 @@ async function startWithProvider(
         device: null,
       };
     }
-    const authenticatedSession = await accounts.authenticateSession(token);
+    return verifyAccountSession(await accounts.authenticateSession(token));
+  };
+  const verifyAccountSession = async (authenticatedSession: AuthenticatedSession) => {
     const context = authenticatedSession.context;
     const account = await storage.accounts.get(context.scope.tenantId, context.scope.accountId);
     const login = dependencies.accountLoginProviders?.find(
@@ -599,7 +605,9 @@ async function startWithProvider(
     return {
       account: context,
       ...(login ? { providerId: login.id } : {}),
-      authKind: authenticatedSession.device ? 'device_session' : 'account_session',
+      authKind: authenticatedSession.device
+        ? ('device_session' as const)
+        : ('account_session' as const),
       device: authenticatedSession.device,
     };
   };
@@ -695,8 +703,11 @@ async function startWithProvider(
     return authenticateResolved(account, providerId, agentId);
   };
   // Direct-access Gateway accepts ONLY active device-bound sessions on both HTTP and WSS.
-  const directAuthenticate = async (token: string, agentId?: string): Promise<RequestContext> => {
-    const { account, providerId, authKind } = await authenticateAccountDetailed(token);
+  const directAuthenticate = async (
+    session: AuthenticatedSession,
+    agentId?: string,
+  ): Promise<RequestContext> => {
+    const { account, providerId, authKind } = await verifyAccountSession(session);
     if (authKind !== 'device_session') {
       throw new ApplicationError('unauthenticated', 'Device session required');
     }
@@ -3025,7 +3036,9 @@ async function startWithProvider(
       },
     };
     if (!dependencies.authenticate) {
-      const createDirectGatewayDependencies = () => {
+      const createDirectGatewayDependencies = (
+        verifiedKeySession?: (token: string) => Promise<AuthenticatedSession>,
+      ) => {
         const {
           hostStorage: _hostStorage,
           pets: _pets,
@@ -3039,7 +3052,15 @@ async function startWithProvider(
         } = baseGatewayDeps;
         return {
           ...directDeps,
-          authenticate: directAuthenticate,
+          async authenticate(token: string, agentId?: string) {
+            const session = await (verifiedKeySession
+              ? verifiedKeySession(token)
+              : accounts.authenticateSession(token));
+            return directAuthenticate(session, agentId);
+          },
+          ...(verifiedKeySession
+            ? { sessionDevice: async (token: string) => (await verifiedKeySession(token)).device }
+            : {}),
           ...(directAccessManager ? { directAccess: directAccessManager } : {}),
           debug: false,
         };
@@ -3073,7 +3094,7 @@ async function startWithProvider(
         ...(hubConfig ? { config: hubConfig } : {}),
         ...(config.gateway.syncIntervalMs ? { syncIntervalMs: config.gateway.syncIntervalMs } : {}),
         accounts,
-        checkDeviceSession: authenticateAccountDetailed,
+        checkDeviceSession: verifyAccountSession,
         createDirectGatewayDependencies,
       });
     }
