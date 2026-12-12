@@ -26,10 +26,6 @@ const verdict = z.object({
   quote: z.string().min(1).max(480).optional(),
 });
 export function createUnifiedOutput(options: {
-  taskReceiptKey?: (
-    context: RequestContext,
-    task: import('@hi-harness/contracts').Task,
-  ) => Promise<string | undefined>;
   readOutputReplies?: import('@hi-harness/channel-host').ChannelHost['readOutputReplies'];
   onOutputGate?: OutputGateObserver;
   storage: SqliteStorageHandle;
@@ -212,7 +208,6 @@ export function createUnifiedOutput(options: {
         ]);
       }
       let obligationKey: string | undefined;
-      let receiptKey: string | undefined;
       let evidence: JsonValue = { trigger: (origin.trigger as unknown as JsonValue) ?? null };
       if (input.itemRef) {
         const item = input.itemRef;
@@ -236,18 +231,6 @@ export function createUnifiedOutput(options: {
           )
             deadline = task.dueAt ?? undefined;
           evidence = task as unknown as JsonValue;
-          if (
-            input.reason === 'task_followup' &&
-            input.content.type === 'text' &&
-            !input.content.purpose &&
-            !input.actions?.length &&
-            !input.recheck &&
-            !input.latestUsefulAt &&
-            task.worker === 'agent' &&
-            ['done', 'awaiting_confirmation'].includes(task.state) &&
-            task.conversationId === origin.conversationId
-          )
-            receiptKey = await options.taskReceiptKey?.(context, task);
           // A saved confirmation is a trusted reason to contact the user, never an approval itself.
           if (!direct && task.state === 'awaiting_confirmation') {
             direct = true;
@@ -292,7 +275,6 @@ export function createUnifiedOutput(options: {
         ...(goalId ? { goalId } : {}),
         ...(deadline ? { deadline } : {}),
         ...(obligationKey ? { obligationKey } : {}),
-        ...(receiptKey ? { receiptKey } : {}),
       };
     },
     messages: (context, query) => conversations.outputMessages(context, query),

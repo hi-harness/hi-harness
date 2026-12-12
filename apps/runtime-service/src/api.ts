@@ -56,12 +56,11 @@ export interface BrowserHostServices {
     ctx: RequestContext,
     conversationId: string,
   ): Promise<{ cursor: string; turns: import('@hi-harness/contracts').TurnView[] }>;
-  deliverMessage(
+  /** Trusted server-side tool action. User sends enter through the normal chat API. */
+  appendToolMessage(
     ctx: RequestContext,
     message: { conversationId: string; clientMessageId: string; text: string; displayText: string },
-  ): Promise<{
-    message: Pick<import('@hi-harness/contracts').MessageView, 'messageId' | 'steering'>;
-  }>;
+  ): Promise<void>;
   mainConversation(ctx: RequestContext): Promise<{ conversationId: string }>;
   url(): string;
   authenticate(bearer: string, agentId: string): Promise<RequestContext>;
@@ -71,13 +70,19 @@ export interface BrowserHostServices {
     filename: string,
     snapshot: import('@hi-harness/contracts').ChatSnapshot,
   ): Promise<import('@hi-harness/contracts').ArtifactPreview> | undefined;
-  events(): import('@hi-harness/events').EventService | undefined;
+  channels():
+    | Pick<
+        import('@hi-harness/channel-host').ChannelHost,
+        'publishFromSource' | 'disconnect' | 'list'
+      >
+    | undefined;
   markViewed(ctx: RequestContext, conversationId: string, ids: string[]): Promise<void>;
   hasPendingWork(ctx: RequestContext): Promise<boolean>;
   conversation(
     ctx: RequestContext,
     id: string,
   ): Promise<import('@hi-harness/contracts').ConversationView>;
+  resourcesDir?: string;
   maintenanceError?(error: unknown): void;
 }
 export interface LocalBrowserContribution {
@@ -92,19 +97,6 @@ export interface LocalBrowserContribution {
     ): Promise<JsonValue>;
     restore(): Promise<void>;
     close(): Promise<void>;
-    taskEdited(
-      ctx: RequestContext,
-      edit: {
-        before: import('@hi-harness/contracts').Task;
-        task: import('@hi-harness/contracts').Task;
-        origin: ToolOrigin;
-      },
-      outputs: Pick<import('@hi-harness/contracts').OutputService, 'request' | 'observePresence'>,
-    ): void;
-    taskReceiptKey(
-      ctx: RequestContext,
-      task: import('@hi-harness/contracts').Task,
-    ): Promise<string | undefined>;
   };
 }
 export interface RuntimeServiceDependencies {
@@ -123,6 +115,7 @@ export interface RuntimeServiceDependencies {
     | import('@hi-harness/storage').StorageManager
     | import('@hi-harness/storage').StandaloneStorageHandle;
   localBrowser?: { id: string; toolName: string; open: LocalBrowserContribution['open'] };
+  bundledResources?: string;
   harnessInstallations?: ReturnType<
     typeof import('./install/harness-tools.js').createHarnessInstallations
   >;

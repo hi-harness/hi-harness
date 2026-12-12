@@ -35,6 +35,7 @@ interface BrowserPairingState {
   authorized?: boolean;
   ready: boolean;
   corrupt?: boolean;
+  extensionPath?: string;
 }
 
 export interface GatewayServices {

@@ -171,11 +171,25 @@ export async function startConfiguredIngestionService(
       if (overrides.pluginConfiguration?.[factories.get(id)!.pluginId ?? id]?.enabled === false)
         continue;
       try {
-        deployments.push(
-          await factories
-            .get(id)!
-            .configure(value, { baseDirectory: base, dataDirectory, request: context }),
-        );
+        const deployment = await factories
+          .get(id)!
+          .configure(value, { baseDirectory: base, dataDirectory, request: context });
+        const registration = deployment.registration;
+        if (
+          !Object.hasOwn(channelConfig, id) &&
+          registration &&
+          deployments.some(
+            (entry) => entry.registration?.connectionId === registration.connectionId,
+          )
+        ) {
+          await deployment.close();
+          createLogger('ingestion').warn('channel.installation.connection_id_in_use', {
+            pluginId: id,
+            connectionId: registration.connectionId,
+          });
+          continue;
+        }
+        deployments.push(deployment);
       } catch (error) {
         if (!Object.hasOwn(channelConfig, id)) {
           createLogger('ingestion').warn('channel.installation.unavailable', { pluginId: id });

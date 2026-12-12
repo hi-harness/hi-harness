@@ -115,9 +115,29 @@ export const zhCN = {
   'browser.connectionIssue': '连接异常',
   'browser.restoreFailedLabel': '恢复失败',
   'browser.awaitingApproval': '待授权',
+  'browser.approve': '允许',
+  'browser.unpaired': '未配对',
+  'browser.copyExtensionPath': '复制扩展路径',
+  'browser.extensionPathCopied': '扩展路径已复制',
+  'browser.extensionPathCopyFailed': '未能复制扩展路径，请手动选中上方路径复制。',
+  'browser.showInFinder': '在访达中显示',
+  'browser.openExtensionFolderFailed': '未能打开扩展文件夹，请直接复制路径。',
+  'browser.extensionsAddressCopied': '已复制 chrome://extensions，请粘贴到浏览器地址栏打开。',
+  'browser.extensionsAddressCopyFailed':
+    '未能复制地址，请直接在浏览器地址栏输入 chrome://extensions。',
+  'browser.installCopyStep': '复制下方内置扩展文件夹路径（升级应用时会自动同步更新）。',
+  'browser.installLoadingFolder': '正在准备内置扩展文件夹…',
+  'browser.installFolderUnavailable': '未能读取扩展文件夹路径，请确认桌面服务正在运行后重试。',
+  'browser.installMissingFolder': '当前安装未包含内置扩展文件夹，请更新或重新安装应用后重试。',
+  'browser.installLoadMac':
+    '打开 {extensionsUrl}，开启右上角「开发者模式」，点击「加载已解压的扩展程序」，在弹出的选择框中按 ⌘⇧G 粘贴路径并确认。',
+  'browser.installLoadOther':
+    '打开 {extensionsUrl}，开启右上角「开发者模式」，点击「加载已解压的扩展程序」，在弹出的选择框中粘贴路径并确认。',
+  'browser.installPairStep':
+    '首次使用请点击下方「连接」，两分钟内在浏览器工具栏打开扩展，选择此实例并点击连接。',
   'browser.instructions':
     '点击「连接」，再在两分钟内到 Chrome 扩展选择此实例。配对后可同步会话，按需读取网页或在原文旁预览文字。',
-  'browser.waiting': 'Chrome 请求连接此 Agent。点「连接」以允许。',
+  'browser.waiting': 'Chrome 请求连接此 Agent。点击「允许」以继续。',
   'browser.hint': '请在两分钟内打开 Chrome 扩展，选择此实例并连接。',
   'browser.pending': '等待 Chrome',
   'browser.paired': '已配对',
@@ -3248,9 +3268,34 @@ export const en = {
   'browser.connectionIssue': 'Connection issue',
   'browser.restoreFailedLabel': 'Restore failed',
   'browser.awaitingApproval': 'Awaiting approval',
+  'browser.approve': 'Allow',
+  'browser.unpaired': 'Not paired',
+  'browser.copyExtensionPath': 'Copy extension path',
+  'browser.extensionPathCopied': 'Extension path copied',
+  'browser.extensionPathCopyFailed': 'Could not copy the extension path. Select and copy it above.',
+  'browser.showInFinder': 'Show in Finder',
+  'browser.openExtensionFolderFailed':
+    'Could not open the extension folder. Copy the path instead.',
+  'browser.extensionsAddressCopied':
+    'Copied chrome://extensions. Paste it into your browser address bar.',
+  'browser.extensionsAddressCopyFailed':
+    'Could not copy the address. Enter chrome://extensions in your browser address bar.',
+  'browser.installCopyStep':
+    'Copy the bundled extension folder path below (it updates automatically with the app).',
+  'browser.installLoadingFolder': 'Preparing the bundled extension folder…',
+  'browser.installFolderUnavailable':
+    'Could not read the extension folder path. Check that the desktop service is running and try again.',
+  'browser.installMissingFolder':
+    'This installation does not include the bundled extension folder. Update or reinstall the app and try again.',
+  'browser.installLoadMac':
+    'Open {extensionsUrl}, turn on Developer mode, click Load unpacked, press ⌘⇧G in the picker, paste the path, and confirm.',
+  'browser.installLoadOther':
+    'Open {extensionsUrl}, turn on Developer mode, click Load unpacked, paste the path in the picker, and confirm.',
+  'browser.installPairStep':
+    'For first-time pairing, click Connect below. Within two minutes, open the extension from the browser toolbar, select this instance, and click Connect.',
   'browser.instructions':
     'Click Connect, then choose this instance in the Chrome extension within two minutes. Pairing lets the extension sync chats, read pages on request, and preview text beside the original.',
-  'browser.waiting': 'Chrome wants to use this agent. Choose Connect to allow it.',
+  'browser.waiting': 'Chrome wants to use this agent. Choose Allow to continue.',
   'browser.hint': 'Open the Chrome extension and connect to this instance within two minutes.',
   'browser.pending': 'Waiting for Chrome',
   'browser.paired': 'Paired',

@@ -1142,9 +1142,6 @@ importers:
       "@hi-harness/credentials":
         specifier: workspace:*
         version: link:../../../packages/credentials
-      "@hi-harness/events":
-        specifier: workspace:*
-        version: link:../../../packages/events
       "@hi-harness/fs":
         specifier: workspace:*
         version: link:../../../packages/fs

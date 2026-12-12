@@ -5,6 +5,8 @@
 
 `createChatClient().send` 的可选 displayText 用于简短消息展示，text 保留完整模型输入。
 
+需要确认发送、无需刷新会话的客户端可调用 `send(id, text, clientMessageId, { response: 'receipt', displayText })`。它复用同一个发送接口，返回持久消息 ID 和已有的追加交付状态。不传该选项时返回聊天快照。结果未知时保留原消息 ID，客户端不自动重发。
+
 浏览器通过 `get(id, limit, { paged: true })` 与 `watch(..., { paged: true })` 按窗口读取会话。旧页沿用服务端返回的消息序号或原生游标。混合旁聊也可通过 `source: "conversation" | "native"` 单独读取会话记录或原生助手回复。只展示聊天的客户端可设置 `includeEvents: false`，此时初次读取及订阅刷新的 `events` 均返回空数组。
 
 `createChatClient(...).pets()` 读取版本化的可用 Pet 目录；应用本机选择属于桌面原生桥，不是账号 API。
