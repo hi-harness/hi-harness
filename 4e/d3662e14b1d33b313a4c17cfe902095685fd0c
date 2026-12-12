@@ -1,0 +1,21 @@
+apps/mobile/modules/hh-hub-crypto/android/build.gradle
+  s_d040bfccbcf61d::t_16fdcc7ed5908d 1-20
+apps/mobile/modules/hh-hub-crypto/android/src/main/java/com/hiharness/hubcrypto/HhHubCryptoModule.kt
+  s_d040bfccbcf61d::t_16fdcc7ed5908d 1-85
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "4ed3662e14b1d33b313a4c17cfe902095685fd0c",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
