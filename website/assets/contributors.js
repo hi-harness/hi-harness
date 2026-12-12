@@ -166,7 +166,10 @@ function render(people) {
 }
 
 async function loadContributors() {
-  const response = await fetch('/assets/contributors.json', { cache: 'no-cache' });
+  const response = await fetch('/assets/contributors.json', {
+    cache: 'no-cache',
+    signal: AbortSignal.timeout(10_000),
+  });
   if (!response.ok) throw new Error('Contributors HTTP ' + response.status);
   const data = await response.json();
   if (!Array.isArray(data.people) || !data.people.length) throw new Error('Missing contributors');
