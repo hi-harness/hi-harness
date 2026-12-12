@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import forge from 'node-forge';
 import {
   ApplicationError,
+  type PairingTicketView,
   type DirectAccessSettingsUpdate,
   type DirectAccessStatusView,
   type DirectAccessTrustMode,
@@ -61,6 +62,10 @@ export interface DirectAccessManagerOptions {
 }
 
 export interface DirectAccessManager extends DirectAccessGatewayPort {
+  pairingTarget(
+    extraEndpoint?: string,
+  ): Promise<Omit<PairingTicketView, 'expiresAt' | 'pairingUri'>>;
+  activeStatus(): Promise<DirectAccessStatusView> | undefined;
   startIfEnabled(): Promise<void>;
   close(): Promise<void>;
 }
@@ -484,7 +489,7 @@ export async function createDirectAccessManager(
     };
   }
 
-  return {
+  const manager: DirectAccessManager = {
     runtimeId,
     async startIfEnabled() {
       await enqueue(async () => {
@@ -492,6 +497,8 @@ export async function createDirectAccessManager(
         await startListener();
       });
     },
+    // Session refresh must not wait behind shutdown of its own HTTP listener.
+    activeStatus: () => (handle && activeTls ? buildStatus() : undefined),
     async status() {
       return enqueue(() => buildStatus());
     },
@@ -542,7 +549,7 @@ export async function createDirectAccessManager(
         return buildStatus();
       });
     },
-    async buildPairingTicket(issued, extraEndpoint) {
+    async pairingTarget(extraEndpoint) {
       return enqueue(async () => {
         const normalizedExtra = extraEndpoint ? normalizeHttpsOrigin(extraEndpoint) : undefined;
         let needsListenerRestart = false;
@@ -616,28 +623,29 @@ export async function createDirectAccessManager(
           );
         }
 
-        const expUnix = Math.floor(Date.parse(issued.expiresAt) / 1000);
-        const payload = {
-          v: 1,
-          rid: runtimeId,
-          name: current.hostName,
-          code: issued.pairingCode,
-          trustMode,
-          ...(trustMode === 'pin' && tlsFingerprintSha256 ? { fp: tlsFingerprintSha256 } : {}),
-          eps: endpoints,
-          exp: expUnix,
-        };
-        const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
         return {
-          pairingUri: `hhpair://v1?d=${encoded}`,
           runtimeId,
           hostName: current.hostName,
           trustMode,
           ...(trustMode === 'pin' && tlsFingerprintSha256 ? { tlsFingerprintSha256 } : {}),
           endpoints,
-          expiresAt: issued.expiresAt,
         };
       });
+    },
+    async buildPairingTicket(issued, extraEndpoint) {
+      const target = await manager.pairingTarget(extraEndpoint);
+      const payload = {
+        v: 1,
+        rid: runtimeId,
+        name: target.hostName,
+        code: issued.pairingCode,
+        trustMode: target.trustMode,
+        ...(target.tlsFingerprintSha256 ? { fp: target.tlsFingerprintSha256 } : {}),
+        eps: target.endpoints,
+        exp: Math.floor(Date.parse(issued.expiresAt) / 1000),
+      };
+      const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+      return { ...target, pairingUri: `hhpair://v1?d=${encoded}`, expiresAt: issued.expiresAt };
     },
     async close() {
       await enqueue(async () => {
@@ -645,4 +653,5 @@ export async function createDirectAccessManager(
       });
     },
   };
+  return manager;
 }

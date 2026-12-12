@@ -396,7 +396,7 @@ export function createDeviceClient(transport: Pick<ChatTransport, 'request'>) {
     directAccessStatus: () => request<DirectAccessStatusView>('/v1/direct-access/status'),
     updateDirectAccess: (update: DirectAccessSettingsUpdate) =>
       request<DirectAccessStatusView>('/v1/direct-access/settings', 'POST', update),
-    createPairing: (input?: { endpoint?: string }) =>
+    createPairing: (input?: { endpoint?: string; transport?: 'direct-e2ee' }) =>
       request<PairingTicketView>('/v1/devices/pairing', 'POST', input ?? {}),
     createHubPairing: () =>
       request<Pick<PairingTicketView, 'pairingUri' | 'expiresAt'>>(

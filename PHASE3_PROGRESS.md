@@ -17,7 +17,7 @@ Started 2026-12-13 on `codex/phase3`. The branch starts at PR #323
 
 - [x] Pin source and attach isolated worktree.
 - [x] Bind encrypted clients to Identity and exercise revocation and restart.
-- [ ] Share the restricted Gateway, Runtime-owned Direct and outbound Hub in headless mode.
+- [x] Share the restricted Gateway, Runtime-owned Direct and outbound Hub in headless mode.
 - [x] Consolidate the relay and verify the standalone entry point.
 - [ ] Use Runtime + account profiles with multiple routes. Check native and browser crypto feasibility.
 - [ ] Record verification and remaining risks, then pause for joint architecture review.
@@ -43,3 +43,11 @@ Open an independent draft PR. Do not merge.
   host handshake. URL credentials are rejected. Node-side `ws` was already pinned in the workspace.
 - Passed 40 transport, relay, Runtime and connector tests, plus standalone CLI process startup,
   health, admin versus host role isolation and SIGTERM shutdown on loopback. Workspace boundaries passed.
+- Built-in Direct E2EE lives on the existing HTTPS listener. The outbound Hub and Direct
+  share a Runtime-owned secure host, restricted Gateway, key identity and grants. The host-only
+  SDK pairing command accepts `transport: 'direct-e2ee'`. Authenticated session responses
+  supply Runtime identity and available encrypted routes. Legacy plugins are not required.
+- Fresh isolated Runtime test passed Hub-only startup, Direct access with the same grant,
+  pairing on Direct and reconnecting on Hub, simultaneous HTTP and WSS, revocation across
+  routes, and turning off Direct while Hub remains usable. 22 related tests passed. These
+  tests used loopback, local certificates and temporary accounts.

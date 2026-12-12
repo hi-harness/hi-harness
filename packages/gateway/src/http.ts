@@ -322,6 +322,20 @@ export class DrainInterceptor implements NestInterceptor {
     );
   }
 }
+@Controller('v1/e2ee')
+export class EncryptedDirectController {
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
+  @Post('rpc')
+  async rpc(@Req() request: GatewayRequest, @Res() response: ServerResponse) {
+    // A 20 MiB attachment is base64-encoded twice inside the encrypted envelope.
+    const frame = await body(request, 40 * 1024 * 1024);
+    const result = await this.gateway.dependencies!.encryptedDirect!.rpc(
+      frame,
+      request.socket.remoteAddress ?? '',
+    );
+    respond(response, result.status, result.body);
+  }
+}
 @Controller('healthz')
 export class HealthController {
   constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
@@ -751,7 +765,13 @@ export class AccountController {
     )!;
     const device = bearer && deps.sessionDevice ? await deps.sessionDevice(bearer) : null;
     deps.onAccountSession?.(request.context);
-    return { account, agent, ...(device ? { device } : {}) };
+    return {
+      account,
+      agent,
+      ...(device ? { device } : {}),
+      ...(device && deps.directAccess ? { runtimeId: deps.directAccess.runtimeId } : {}),
+      ...(device && deps.encryptedRoutes ? { encryptedRoutes: await deps.encryptedRoutes() } : {}),
+    };
   }
   @Post('session/reopen')
   @HttpCode(200)
@@ -1026,6 +1046,11 @@ export class DeviceManagementController {
       throw new ApplicationError('not_implemented', 'Device pairing is not configured');
     const input = await optionalBody(request, 4096);
     const endpoint = input['endpoint'] !== undefined ? string(input, 'endpoint') : undefined;
+    if (input['transport'] !== undefined) {
+      if (input['transport'] !== 'direct-e2ee' || !deps.encryptedDirect)
+        throw new ApplicationError('invalid_request', 'Unsupported pairing transport');
+      return deps.encryptedDirect.invite(request.context, endpoint);
+    }
     const issued = await deps.accounts.createPairing(request.context);
     return deps.directAccess.buildPairingTicket(issued, endpoint);
   }

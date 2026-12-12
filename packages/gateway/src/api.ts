@@ -74,6 +74,15 @@ export interface GatewayDependencies {
   sessionDevice?(token: string): Promise<DeviceGrantView | null>;
   /** Direct-access lifecycle, status, settings, and pairing ticket builder. */
   directAccess?: DirectAccessGatewayPort;
+  encryptedRoutes?(): Promise<readonly import('@hi-harness/contracts').EncryptedRoute[]>;
+  encryptedDirect?: {
+    invite(owner: RequestContext, endpoint?: string): Promise<PairingTicketView>;
+    rpc(frame: unknown, ip: string): Promise<{ status: number; body: unknown }>;
+    stream(callbacks: { send(frame: unknown): void; close(): void; clientIp: string }): {
+      onFrame(frame: unknown): Promise<void>;
+      close(): void;
+    };
+  };
   hubAccess?: {
     invite(owner: RequestContext): Promise<unknown>;
     list(owner: RequestContext): unknown[];

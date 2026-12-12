@@ -5,6 +5,7 @@ import {
   ApplicationError,
   dataScopeKey,
   type RequestContext,
+  type EncryptedRoute,
   type AccountRequestContext,
 } from '@hi-harness/contracts';
 import type { RemoteTransport } from '@hi-harness/plugin-sdk';
@@ -16,27 +17,97 @@ import {
 } from '@hi-harness/secure-transport';
 import { createRemoteHost, type RemoteHost, type RemoteHostOptions } from './remote-host.js';
 import type { HubAccessFileConfig } from '../api.js';
+import type { DirectAccessManager } from './direct-access.js';
+import type { GatewayDependencies } from '@hi-harness/gateway';
 
 export type HubAccessManager = ReturnType<typeof createHubAccessManager>;
 export function createHubAccessManager(
-  options: RemoteHostOptions & { dataRoot: string; config?: HubAccessFileConfig },
+  options: RemoteHostOptions & {
+    dataRoot: string;
+    config?: HubAccessFileConfig;
+    direct: DirectAccessManager;
+    publicUrl?: string;
+  },
 ) {
   const { config } = options;
   const root = join(options.dataRoot, 'auth', 'remote-hosts');
   let builtin: RemoteHost | undefined;
+  let starting: Promise<RemoteHost> | undefined;
   let agent: ReturnType<typeof connectHostToHub> | undefined;
   let state: HubState = 'disconnected';
   const plugins = new Map<string, Promise<{ remote: RemoteHost; refs: number }>>();
   const closing = new Map<string, Promise<void>>();
   let stopped = false;
 
+  async function encryptedRoutes() {
+    const routes: EncryptedRoute[] = [];
+    if (agent && config?.relayUrl) routes.push({ transport: 'hub', relayUrl: config.relayUrl });
+    const direct = await options.direct.activeStatus();
+    if (direct?.listening)
+      for (const directUrl of direct.endpoints) {
+        routes.push({
+          transport: 'direct-e2ee',
+          directUrl,
+          ...(direct.trustMode === 'pin' && direct.tlsFingerprintSha256
+            ? { tlsFingerprintSha256: direct.tlsFingerprintSha256 }
+            : {}),
+        });
+      }
+    if (options.publicUrl) routes.push({ transport: 'direct-e2ee', directUrl: options.publicUrl });
+    return routes;
+  }
+
+  // One Runtime-owned endpoint for both paths. A disabled Direct listener never starts a Hub.
+  async function ensureHost() {
+    if (stopped) throw new ApplicationError('unavailable', 'Runtime is stopping');
+    if (builtin) return builtin;
+    starting ??= createRemoteHost(join(root, 'builtin'), {
+      ...options,
+      createDirectGatewayDependencies: (lookup) => ({
+        ...options.createDirectGatewayDependencies(lookup),
+        encryptedRoutes,
+      }),
+    })
+      .then((remote) => {
+        builtin = remote;
+        return remote;
+      })
+      .finally(() => {
+        starting = undefined;
+      });
+    return starting;
+  }
+
+  const encryptedDirect: NonNullable<GatewayDependencies['encryptedDirect']> = {
+    async invite(owner, endpoint) {
+      const target = await options.direct.pairingTarget(endpoint);
+      const directUrl = target.endpoints[0];
+      if (!directUrl) throw new ApplicationError('unavailable', 'No HTTPS endpoint available');
+      const remote = await ensureHost();
+      const invite = await remote.invite(owner, {
+        hostName: target.hostName,
+        directUrl,
+        ...(target.tlsFingerprintSha256
+          ? { tlsFingerprintSha256: target.tlsFingerprintSha256 }
+          : {}),
+      });
+      return { ...target, pairingUri: formatHubPairingUri(invite), expiresAt: invite.expiresAt };
+    },
+    async rpc(frame, ip) {
+      const { host } = await ensureHost();
+      return host.handleRpcEnvelope(frame as Parameters<typeof host.handleRpcEnvelope>[0], ip);
+    },
+    stream(callbacks) {
+      return active().host.attachSyncStream(callbacks);
+    },
+  };
   async function startIfEnabled() {
     if (!config?.relayUrl || config.enabled === false) return;
     const relayUrl = relayOrigin(config.relayUrl, config);
-    builtin = await createRemoteHost(join(root, 'builtin'), options);
+    const remote = await ensureHost();
     agent = connectHostToHub({
       relayUrl,
-      secureHost: builtin.host,
+      secureHost: remote.host,
       ...(config.relayToken ? { relayAuthToken: config.relayToken } : {}),
       allowInsecureLoopbackHttp: config.allowInsecureLoopbackHttp === true,
       onState: (value) => {
@@ -159,9 +230,10 @@ export function createHubAccessManager(
   return {
     startIfEnabled,
     management,
+    encryptedDirect,
     remoteTransport,
     getStatus: () => ({
-      enabled: !!builtin,
+      enabled: !!agent,
       state,
       connected: state === 'connected',
       hostId: builtin?.host.hostId,
@@ -172,6 +244,8 @@ export function createHubAccessManager(
     async close() {
       stopped = true;
       agent?.close();
+      agent = undefined;
+      await starting?.catch(() => undefined);
       await each((remote) => remote.close());
       builtin = undefined;
       plugins.clear();

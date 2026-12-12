@@ -3080,7 +3080,10 @@ async function startWithProvider(
         ...(dependencies.discoverLocalIps
           ? { discoverLocalIps: dependencies.discoverLocalIps }
           : {}),
-        createDirectGatewayDependencies,
+        createDirectGatewayDependencies: () => ({
+          ...createDirectGatewayDependencies(),
+          ...(hubAccessManager ? { encryptedDirect: hubAccessManager.encryptedDirect } : {}),
+        }),
       });
       const hubConfig = config.gateway.hubAccess;
       if (
@@ -3090,6 +3093,8 @@ async function startWithProvider(
       )
         throw new Error('Use a separate Hub credential');
       hubAccessManager = createHubAccessManager({
+        direct: directAccessManager,
+        ...(config.gateway.publicUrl ? { publicUrl: config.gateway.publicUrl } : {}),
         dataRoot: config.storage.dataRoot,
         ...(hubConfig ? { config: hubConfig } : {}),
         ...(config.gateway.syncIntervalMs ? { syncIntervalMs: config.gateway.syncIntervalMs } : {}),
@@ -3103,6 +3108,7 @@ async function startWithProvider(
       ...(hubAccessManager
         ? {
             remoteTransport: hubAccessManager.remoteTransport,
+            encryptedDirect: hubAccessManager.encryptedDirect,
             ...(config.gateway.hubAccess?.enabled
               ? { hubAccess: hubAccessManager.management }
               : {}),

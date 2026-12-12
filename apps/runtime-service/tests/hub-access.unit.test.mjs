@@ -5,6 +5,8 @@ import { mkdtemp, stat, rm, mkdir, writeFile, readFile } from 'node:fs/promises'
 import { createDecipheriv, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { getCACertificates, setDefaultCACertificates } from 'node:tls';
+import { directChannel } from '../../../tests/support/remote-connector.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { readConfig, startRuntimeService } from '../dist/index.js';
 import { startHubRelayServer } from '../../../hub/service/server.mjs';
@@ -87,6 +89,7 @@ test(
       return res.json();
     };
     const issue = 'hub-access/pairing';
+    const directPair = { transport: 'direct-e2ee' };
     const list = 'hub-access/devices';
     await api(issue, {}, token, true, 403);
     const register = async (name) =>
@@ -169,6 +172,72 @@ test(
     client = await createSecureTransport(options);
     const session = await client.chat.request('/v1/auth/session');
     assert.equal(session.device.deviceId, grant.deviceId);
+    assert.deepEqual(session.encryptedRoutes, [{ transport: 'hub', relayUrl: relay.url }]);
+    await api('devices/pairing', directPair, owner, true, 503);
+    const enabled = await api('direct-access/settings', {
+      enabled: true,
+      host: '127.0.0.1',
+      port: 0,
+    });
+    assert.equal(enabled.runtimeId, session.runtimeId);
+    await api('devices/pairing', directPair, token, true, 403);
+    const directTicket = await api('devices/pairing', directPair, owner);
+    const target = parseHubPairingUri(directTicket.pairingUri);
+    assert.equal(target.hostId, invite.hostId);
+    assert.equal(target.hostSignPublic, invite.hostSignPublic);
+    const routes = (await client.chat.request('/v1/auth/session')).encryptedRoutes;
+    assert.ok(
+      routes.some(
+        (r) =>
+          r.directUrl === target.directUrl &&
+          r.tlsFingerprintSha256 === target.tlsFingerprintSha256,
+      ),
+    );
+    const certificates = getCACertificates();
+    t.after(() => setDefaultCACertificates(certificates));
+    setDefaultCACertificates([
+      ...certificates,
+      await readFile(join(dir, 'auth', 'direct-access', 'tls-cert.pem'), 'utf8'),
+    ]);
+    const viaDirect = (identity) => ({
+      ...target,
+      deviceIdentity: identity,
+      channel: directChannel(
+        target.directUrl,
+        target.hostId,
+        identity.id,
+        target.tlsFingerprintSha256,
+      ),
+    });
+    const direct = await createSecureTransport(viaDirect(deviceIdentity));
+    t.after(() => direct.close());
+    assert.equal((await direct.chat.request('/v1/auth/session')).device.deviceId, grant.deviceId);
+    assert.equal((await api('devices', undefined, owner)).items.length, 1);
+    await assert.rejects(direct.chat.request('/v1/plugins'), { status: 404 });
+    const connectedDirect = Promise.withResolvers(),
+      closedDirect = Promise.withResolvers();
+    direct.sync(undefined, {
+      message: connectedDirect.resolve,
+      error: connectedDirect.reject,
+      close: closedDirect.resolve,
+    });
+    assert.equal((await connectedDirect.promise).accountId, session.account.accountId);
+    const pairedDirect = await generateIdentity();
+    await pairDevice(viaDirect(pairedDirect));
+    const viaHub = await createSecureTransport({
+      ...invite,
+      deviceIdentity: pairedDirect,
+      channel: channelFor(pairedDirect.id),
+    });
+    t.after(() => viaHub.close());
+    const secondGrant = (await viaHub.chat.request('/v1/auth/session')).device.deviceId;
+    assert.notEqual(secondGrant, grant.deviceId);
+    await api('devices/' + secondGrant + '/revoke', {}, owner);
+    await assert.rejects(createSecureTransport(viaDirect(pairedDirect)), /untrusted_device/);
+    await assert.rejects(viaHub.chat.request('/v1/me'), /untrusted_device/);
+    await api('direct-access/settings', { enabled: false });
+    await closedDirect.promise;
+    assert.equal((await client.chat.request('/v1/me')).accountId, session.account.accountId);
     assert.equal(
       (await client.chat.request('/v1/conversations/main')).conversationId,
       main.conversationId,

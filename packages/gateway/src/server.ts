@@ -15,6 +15,7 @@ import type { GatewayDependencies, GatewayHandle, GatewayOptions } from './api.j
 import {
   ApiErrorFilter,
   AccountController,
+  EncryptedDirectController,
   AuthGuard,
   ConversationController,
   DeviceManagementController,
@@ -212,19 +213,57 @@ async function startListener(
     },
   };
   const sync = dependencies ? createSyncHandler(options, dependencies) : undefined;
+  const encryptedDirect =
+    !encryptedTransport && (isDirectAccess || options.publicUrl)
+      ? dependencies?.encryptedDirect
+      : undefined;
+  const verifyClient = (info: { req: IncomingMessage }) => {
+    const accepted =
+      !context.draining && hostAllowed(info.req) && originAllowed(info.req.headers.origin);
+    if (!accepted)
+      log.warn('ws.upgrade_rejected', {
+        reason: context.draining ? 'draining' : 'origin_not_allowed',
+      });
+    return accepted;
+  };
+  const encryptedSockets = new Set<WebSocket>();
+  @WebSocketGateway({
+    path: '/v1/e2ee/stream',
+    maxPayload: 16_384,
+    perMessageDeflate: false,
+    verifyClient,
+  })
+  class EncryptedSyncGateway implements OnGatewayConnection {
+    handleConnection(client: WebSocket, request: IncomingMessage) {
+      if (!encryptedDirect || encryptedSockets.size >= (options.maxSyncConnections ?? 100))
+        return client.close();
+      encryptedSockets.add(client);
+      client.once('close', () => encryptedSockets.delete(client));
+      try {
+        const stream = encryptedDirect.stream({
+          clientIp: request.socket.remoteAddress ?? '',
+          send: (frame) => client.send(JSON.stringify(frame)),
+          close: () => client.close(),
+        });
+        client.on('message', (raw) => {
+          try {
+            void stream.onFrame(JSON.parse(String(raw))).catch(stream.close);
+          } catch {
+            stream.close();
+          }
+        });
+        client.once('error', stream.close);
+        client.once('close', stream.close);
+      } catch {
+        client.close();
+      }
+    }
+  }
   @WebSocketGateway({
     path: '/v1/sync',
     maxPayload: 16_384,
     perMessageDeflate: false,
-    verifyClient: (info: { req: IncomingMessage }) => {
-      const accepted =
-        !context.draining && hostAllowed(info.req) && originAllowed(info.req.headers.origin);
-      if (!accepted)
-        log.warn('ws.upgrade_rejected', {
-          reason: context.draining ? 'draining' : 'origin_not_allowed',
-        });
-      return accepted;
-    },
+    verifyClient,
   })
   class SyncGateway implements OnGatewayConnection {
     handleConnection(client: WebSocket) {
@@ -247,8 +286,13 @@ async function startListener(
         PetController,
       ];
   @Module({
-    controllers,
-    providers: [{ provide: GATEWAY, useValue: context }, AuthGuard, ...(sync ? [SyncGateway] : [])],
+    controllers: encryptedDirect ? [...controllers, EncryptedDirectController] : controllers,
+    providers: [
+      { provide: GATEWAY, useValue: context },
+      AuthGuard,
+      ...(sync ? [SyncGateway] : []),
+      ...(encryptedDirect ? [EncryptedSyncGateway] : []),
+    ],
   })
   class GatewayModule {}
   const app = await NestFactory.create(GatewayModule, {
@@ -315,6 +359,7 @@ async function startListener(
     if (
       isDirectAccess &&
       !deviceProfile &&
+      !(encryptedDirect && request.method === 'POST' && pathname === '/v1/e2ee/rpc') &&
       !isDirectAccessRouteAllowed(request.method ?? '', pathname)
     ) {
       respond(response, 404, { error: 'not_found' });
@@ -502,6 +547,7 @@ async function startListener(
         }, 10_000);
         force.unref();
         try {
+          for (const socket of encryptedSockets) socket.terminate();
           await sync?.close();
           await Promise.allSettled([...context.active]);
           await app.close();

@@ -105,7 +105,14 @@ export interface DirectAccessSettingsUpdate {
   customEndpoints?: readonly string[];
 }
 
+/** Authenticated endpoints for the same Runtime key. No business credentials. */
+export type EncryptedRoute =
+  | { transport: 'hub'; relayUrl: string }
+  | { transport: 'direct-e2ee'; directUrl: string; tlsFingerprintSha256?: string };
+
 export interface AccountSessionView {
+  runtimeId?: string;
+  encryptedRoutes?: readonly EncryptedRoute[];
   account: AccountView;
   agent: AgentView;
   device?: DeviceGrantView;
