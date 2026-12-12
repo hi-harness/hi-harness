@@ -9,13 +9,21 @@ import { FeedbackToast, useResultToast } from '../../ui/result-toast.js';
 import { t } from '../../i18n/locale.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { SettingsFieldGroup } from '../settings/settings-field-group.js';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Icon } from '../../ui/components.js';
 import { HoverPopover, useRowPopover } from '../../ui/hover-popover.js';
 import type { RuntimeModelConfiguration, RuntimeModelProtocol } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { GptModelImport } from './gpt-model-import.js';
 import { UiSelect } from '../../ui/ui-select.js';
+import { modelDiscoveryError } from './model-discovery-error.js';
+import {
+  defaultProtocolForPreset,
+  isValidWorkspaceId,
+  presetsForProtocols,
+  resolvePresetApiKeyUrl,
+  resolvePresetBaseUrl,
+} from './model-provider-presets.js';
 
 const failure = (error: unknown) => {
   const code = error instanceof Error ? error.message : '';
@@ -364,24 +372,38 @@ function ModelForm({
   onSaved(): Promise<void>;
   onCancel(): void;
 }) {
+  const presets = presetsForProtocols(protocols);
+  const firstPreset = presets[0];
   const [name, setName] = useState(value?.name ?? ''),
     [model, setModel] = useState(value?.model ?? ''),
     [baseUrl, setBaseUrl] = useState(value?.baseUrl ?? '');
-  const [protocol, setProtocol] = useState<RuntimeModelProtocol>(value?.protocol ?? protocols[0]!);
+  const [protocol, setProtocol] = useState<RuntimeModelProtocol>(
+    value?.protocol ??
+      (firstPreset && defaultProtocolForPreset(firstPreset, protocols)) ??
+      protocols[0]!,
+  );
   const [key, setKey] = useState(''),
     [editingKey, setEditingKey] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const presets = [
-    { name: 'OpenAI', url: 'https://api.openai.com/v1', protocol: 'responses' },
-    { name: 'xAI', url: 'https://api.x.ai/v1', protocol: 'responses' },
-    { name: 'DeepSeek', url: 'https://api.deepseek.com/v1', protocol: 'chat-completions' },
-    { name: 'SiliconFlow', url: 'https://api.siliconflow.cn/v1', protocol: 'chat-completions' },
-  ].filter((p) => protocols.some((protocol) => protocol === p.protocol));
-  const [provider, setProvider] = useState(presets[0]?.url ?? 'custom');
+  const [provider, setProvider] = useState(firstPreset?.id ?? 'custom');
+  const [endpointId, setEndpointId] = useState(firstPreset?.endpoints?.[0]?.id);
+  const [workspaceId, setWorkspaceId] = useState('');
   const [ids, setIds] = useState<string[]>();
-  const url = provider === 'custom' ? baseUrl : provider;
+  const preset = presets.find((preset) => preset.id === provider);
+  const endpoint = preset?.endpoints?.find((endpoint) => endpoint.id === endpointId);
+  const invalidWorkspace =
+    Boolean(endpoint?.workspaceUrlTemplate && workspaceId) && !isValidWorkspaceId(workspaceId);
+  const workspaceErrorId = useId();
+  const url = preset ? (resolvePresetBaseUrl(preset, endpointId, workspaceId) ?? '') : baseUrl;
+  const apiKeyUrl = preset && resolvePresetApiKeyUrl(preset, endpointId);
   const [id] = useState(value?.id ?? crypto.randomUUID());
+  function clearDiscovery() {
+    setIds(undefined);
+    setModel('');
+    setName('');
+    setError('');
+  }
   async function submit() {
     if (busy) return;
     setBusy(true);
@@ -420,13 +442,13 @@ function ModelForm({
             const catalog = await client.discoverGptModels({ baseUrl: url, apiKey: key.trim() });
             if (catalog.length) setIds(catalog);
             else setError(t('settings.modelSettings.noAvailableModels'));
-          } catch {
-            setError(t('settings.modelSettings.gptDiscoveryFailed'));
+          } catch (e) {
+            setError(modelDiscoveryError(e));
           } finally {
             setBusy(false);
           }
         }}
-        submitDisabled={!key.trim() || !url.trim() || Boolean(ids && !model)}
+        submitDisabled={invalidWorkspace || !key.trim() || !url.trim() || Boolean(ids && !model)}
         submitLabel={
           ids
             ? t('settings.modelSettings.saveModel')
@@ -438,33 +460,75 @@ function ModelForm({
           value={provider}
           disabled={busy}
           options={[
-            ...presets.map((p) => ({ label: p.name, value: p.url })),
+            ...presets.map((preset) => ({
+              label: preset.labelKey ? t(preset.labelKey) : preset.label,
+              value: preset.id,
+            })),
             { label: t('settings.modelSettings.customCompatibleService'), value: 'custom' },
           ]}
           onChange={(next) => {
+            const nextPreset = presets.find((preset) => preset.id === next);
             setProvider(next);
-            setBaseUrl(next === 'custom' ? '' : next);
+            setBaseUrl('');
+            setEndpointId(nextPreset?.endpoints?.[0]?.id);
+            setWorkspaceId('');
             setKey('');
-            setModel('');
-            setName('');
-            setIds(undefined);
-            setError('');
+            setEditingKey(false);
+            clearDiscovery();
             setProtocol(
-              (presets.find((p) => p.url === next)?.protocol as RuntimeModelProtocol) ??
-                protocols[0]!,
+              (nextPreset && defaultProtocolForPreset(nextPreset, protocols)) ?? protocols[0]!,
             );
           }}
         />
+        {preset?.endpoints && preset.endpoints.length > 1 && (
+          <UiSelect
+            label={t('settings.modelSettings.regionOrSite')}
+            fieldDescription={
+              endpoint?.workspaceUrlTemplate
+                ? t('settings.modelSettings.endpointKeyRegionHint')
+                : ''
+            }
+            value={endpointId ?? ''}
+            disabled={busy}
+            options={preset.endpoints.map((endpoint) => ({
+              label: t(endpoint.labelKey),
+              value: endpoint.id,
+            }))}
+            onChange={(next) => {
+              setEndpointId(next);
+              clearDiscovery();
+            }}
+          />
+        )}
+        {endpoint?.workspaceUrlTemplate && (
+          <div className="settings-form-field">
+            <label className="settings-form-field">
+              {t('settings.modelSettings.workspaceIdOptional')}
+              <Input
+                variant="secondary"
+                placeholder={t('settings.modelSettings.workspaceIdPlaceholder')}
+                value={workspaceId}
+                disabled={busy}
+                aria-invalid={invalidWorkspace || undefined}
+                aria-describedby={invalidWorkspace ? workspaceErrorId : undefined}
+                onChange={(e) => {
+                  setWorkspaceId(e.target.value);
+                  clearDiscovery();
+                }}
+              />
+            </label>
+            {invalidWorkspace && (
+              <FeedbackToast blocking id={workspaceErrorId}>
+                {t('settings.modelSettings.invalidWorkspaceId')}
+              </FeedbackToast>
+            )}
+          </div>
+        )}
         <label className="settings-form-field">
           <span className="settings-key-heading">
             {t('settings.decisionSettings.apiKey')}{' '}
-            {provider === 'https://api.openai.com/v1' && (
-              <a
-                className="settings-key-link"
-                href="https://platform.openai.com/api-keys"
-                target="_blank"
-                rel="noreferrer"
-              >
+            {apiKeyUrl && (
+              <a className="settings-key-link" href={apiKeyUrl} target="_blank" rel="noreferrer">
                 {t('setup.openAiKeyLink')}
               </a>
             )}

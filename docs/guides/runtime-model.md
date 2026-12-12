@@ -14,7 +14,15 @@ If a managed Codex CLI download is interrupted, restart the Runtime and open Cod
 
 ## Add a custom model
 
-Open model settings and choose **Add model**. Enter the provider’s base URL, protocol, and exact model identifier. Use the credentials issued for that provider if required. Give the entry a recognizable display name. In the example below the display name is **Release assistant** and the model identifier is **release-assistant**. The example domain is illustrative.
+1. Open **Custom models**, choose **Add model**, and select a provider. All 28 built-in presets use the OpenAI Responses API. They are maintained for Codex CLI and also work with runtimes that support Responses, such as Pi. For a Chat Completions-only or privately hosted service, choose **Custom compatible service** at the bottom of the list. Enter the base URL and select the protocol if prompted.
+2. For providers with multiple sites, select the one that issued your key. For Alibaba Cloud Model Studio, select Beijing, Singapore, or Virginia. Leave **Workspace ID** blank to use the shared endpoint, or enter it to use your workspace endpoint.
+3. Enter your **API key**, choose **Verify key and get models**, select a model, and choose **Save model**.
+
+Use **Zhipu GLM / Z.AI (incl. Coding Plan)** with either a pay-as-you-go key or a GLM Coding Plan key. **MiniMax** also accepts both pay-as-you-go and Coding or Token Plan keys. Choose the dedicated preset for Alibaba Cloud Token Plan, Volcengine Ark Coding Plan, Kimi Code, Baidu Qianfan Token Plan, StepFun Step Plan, or Xiaomi Token Plan.
+
+OpenRouter, Hugging Face, Ollama Cloud, and Baidu Qianfan's global site have public model catalogs. An invalid API key may still load the list and be rejected when you send a message. To use Claude or Gemini, select **OpenRouter** or **Vercel AI Gateway**, enter a key for that gateway, and choose the model from its catalog.
+
+The saved example below shows the model ID and protocol for a custom compatible service.
 
 ![Custom models shows Release assistant, its model ID, Chat Completions protocol and a sample provider address.](../assets/model/example.png)
 

@@ -14,7 +14,15 @@
 
 ## 添加自定义模型
 
-打开模型设置，选择 **Add model**。填写服务的基础 URL、协议和准确的模型标识符，按提供方要求填写凭据，再取一个容易辨认的显示名称。示例的显示名称为 **Release assistant**，模型标识符为 **release-assistant**。图中服务地址仅供示意。
+1. 打开「自定义模型」，选择「添加模型」，再选择供应商。28 个内置预设均使用 OpenAI Responses API，面向 Codex CLI 维护，也可用于 Pi 等支持 Responses 的运行时。接入仅支持 Chat Completions 或私有部署的服务时，选择列表底部的「自定义兼容服务」，填写服务地址，并在出现协议选项时选择相应协议。
+2. 供应商有多个站点时，选择创建 API Key 的站点。阿里云百炼可选择北京、新加坡或弗吉尼亚。填写「工作空间 ID」可使用工作空间专属端点，留空则使用共享端点。
+3. 填写 API Key，点击「验证 Key 并获取模型」，选中模型后点击「保存模型」。
+
+「智谱 GLM / Z.AI（含 Coding Plan）」同时支持按量付费 Key 和 GLM Coding Plan Key。「MiniMax」同时支持按量付费 Key 和 Coding Plan 或 Token Plan Key。阿里云百炼 Token Plan、火山方舟 Coding Plan、Kimi Code、百度千帆 Token Plan、阶跃星辰 Step Plan 和小米 Token Plan 各有独立的套餐预设。
+
+OpenRouter、Hugging Face、Ollama Cloud 和百度千帆国际站的模型目录公开可读。API Key 无效时，也可能成功加载模型列表，直到发送消息才报错。要使用 Claude 或 Gemini，可选择「OpenRouter」或「Vercel AI Gateway」，填写所选网关的 API Key，再从目录中选择模型。
+
+下图展示了保存自定义兼容服务后，列表中的模型标识符和协议。
 
 ![自定义模型列表显示 Release assistant、模型标识符、Chat Completions 协议和服务地址。](../../assets/model/example.png)
 
