@@ -529,3 +529,26 @@ test('hhpair distinguishes Phase 1, Hub and Direct without a fallback parser', a
   );
   host.closeAll();
 });
+
+test('route selection retries handshakes only and never resends an ambiguous operation', async () => {
+  const received = [];
+  const channel = createAutoChannel([
+    {
+      kind: 'offline',
+      async exchange() {
+        throw new Error('offline');
+      },
+    },
+    {
+      kind: 'backup',
+      async exchange(frame) {
+        received.push(frame.type);
+        return frame;
+      },
+    },
+  ]);
+  for (const type of ['pair_req', 'rpc_req'])
+    await assert.rejects(channel.exchange({ type }), /offline/);
+  await channel.exchange({ type: 'client_hello' });
+  assert.deepEqual(received, ['client_hello']);
+});

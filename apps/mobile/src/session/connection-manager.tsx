@@ -37,6 +37,7 @@ import {
   saveHubDeviceIdentity,
 } from '../storage/credentials';
 import {
+  bindEncryptedProfile,
   clearScopedStorageForAccount,
   deleteSavedProfile,
   getActiveSavedProfile,
@@ -62,6 +63,8 @@ function toProfileRecord(profile: SavedRuntimeProfile, agentId: string): Connect
             ? { tlsFingerprintSha256: profile.tlsFingerprintSha256 }
             : {}),
           hostId: profile.hostId,
+          ...(profile.keyId ? { keyId: profile.keyId } : {}),
+          ...(profile.encryptedRoutes ? { encryptedRoutes: profile.encryptedRoutes } : {}),
           hostSignPublic: profile.hostSignPublic,
           hostDhPublic: profile.hostDhPublic,
         }
@@ -161,9 +164,12 @@ function trustFromProfile(
   return { trustMode: 'ca' };
 }
 
+function credentialKey(profile: Extract<SavedRuntimeProfile, { hostId: string }>) {
+  return profile.keyId ? profile.profileId + '.' + profile.keyId : profile.profileId;
+}
 function forgetCredential(profile: SavedRuntimeProfile) {
   return 'hostId' in profile
-    ? deleteHubDeviceIdentity(profile.profileId)
+    ? deleteHubDeviceIdentity(credentialKey(profile))
     : deleteDeviceToken(profile.profileId);
 }
 function scopedTransportFor(
@@ -172,7 +178,7 @@ function scopedTransportFor(
   agentId?: string,
 ) {
   if ('hostId' in profile) {
-    if (typeof credential === 'string' || profile.deviceId !== credential.id)
+    if (typeof credential === 'string' || (profile.keyId ?? profile.deviceId) !== credential.id)
       throw new Error('Invalid E2EE identity');
     return createHubAuthenticatedTransport({
       ...(profile.transportKind === 'direct-e2ee'
@@ -185,6 +191,7 @@ function scopedTransportFor(
         : { relayUrl: profile.endpoint }),
       hostId: profile.hostId,
       hostSignPublic: profile.hostSignPublic,
+      ...(profile.encryptedRoutes ? { encryptedRoutes: profile.encryptedRoutes } : {}),
       deviceIdentity: credential,
       ...(agentId ? { agentId } : {}),
     });
@@ -308,14 +315,15 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       ]).finally(() => bootstrapTransport.close?.());
       if (attemptIdRef.current !== expectedAttempt) return false;
 
+      const verified = 'hostId' in profile ? bindEncryptedProfile(profile, sessionInfo) : profile;
       const agents = agentsResponse.items;
       const chosenAgent =
-        agents.find((item) => item.agentId === (preferredAgentId ?? profile.activeAgentId)) ??
+        agents.find((item) => item.agentId === (preferredAgentId ?? verified.activeAgentId)) ??
         agents[0];
       const resolvedAgentId = chosenAgent?.agentId ?? 'default';
 
       const updatedProfile: SavedRuntimeProfile = {
-        ...profile,
+        ...verified,
         accountId: sessionInfo.account?.accountId ?? meInfo.accountId,
         accountName:
           sessionInfo.account?.displayName ||
@@ -328,19 +336,23 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
         lastConnectedAt: new Date().toISOString(),
       };
 
-      if (
-        'hostId' in profile &&
-        profile.accountId &&
-        profile.accountId !== updatedProfile.accountId
-      )
-        throw new GatewayClientError(401, 'unauthorized', 'E2EE account changed', '');
       const scopedTransport = await scopedTransportFor(updatedProfile, credential, resolvedAgentId);
       if (attemptIdRef.current !== expectedAttempt) {
         scopedTransport.close?.();
         return false;
       }
       try {
+        if ('hostId' in updatedProfile && typeof credential !== 'string' && !('keyId' in profile)) {
+          const key = credentialKey(updatedProfile);
+          await saveHubDeviceIdentity(key, credential);
+          if (attemptIdRef.current !== expectedAttempt) {
+            scopedTransport.close?.();
+            await deleteHubDeviceIdentity(key);
+            return false;
+          }
+        }
         upsertSavedProfile(updatedProfile);
+        lastAttemptRef.current = { type: 'restore', profileId: updatedProfile.profileId };
       } catch (error) {
         scopedTransport.close?.();
         throw error;
@@ -422,7 +434,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       try {
         const credential =
           'hostId' in profile
-            ? await loadHubDeviceIdentity(profile.profileId)
+            ? await loadHubDeviceIdentity(credentialKey(profile))
             : await loadDeviceToken(profile.profileId);
         if (attemptIdRef.current !== attempt) return;
         if (!credential) {
@@ -486,20 +498,16 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
           const invite = ticket;
           setConnectingHostLabel(invite.hostName);
           const transportKind = invite.transport;
-          const profileId = transportKind + '.' + invite.hostId;
-          const previous = await loadHubDeviceIdentity(profileId);
-          if (attemptIdRef.current !== attempt) return false;
           const deviceName = defaultDeviceName();
           const paired = await pairHubWithUri(rawUri, {
             platform: detectDevicePlatform(),
             deviceName,
             signal: controller.signal,
-            ...(previous ? { deviceIdentity: previous } : {}),
           });
           if (attemptIdRef.current !== attempt) return false;
           const profile: SavedRuntimeProfile = {
-            profileId,
-            runtimeId: invite.hostId,
+            profileId: '',
+            runtimeId: '',
             transportKind,
             hostId: invite.hostId,
             hostName: invite.hostName,
@@ -517,10 +525,6 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
             isActive: true,
             lastConnectedAt: new Date().toISOString(),
           };
-          await saveHubDeviceIdentity(profileId, paired.deviceIdentity);
-          if (attemptIdRef.current !== attempt) return false;
-          lastAttemptRef.current = { type: 'restore', profileId };
-          setActiveProfile(profile);
           return await establishAuthenticatedSession(profile, paired.deviceIdentity, attempt);
         } catch (error) {
           if (attemptIdRef.current !== attempt) return false;
@@ -789,7 +793,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       try {
         const credential =
           'hostId' in current.profile
-            ? await loadHubDeviceIdentity(current.profile.profileId)
+            ? await loadHubDeviceIdentity(credentialKey(current.profile))
             : current.token;
         if (attempt !== attemptIdRef.current) return;
         if (!credential) {
@@ -851,12 +855,13 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     attemptIdRef.current++;
     abortRef.current?.abort();
     lastAttemptRef.current = null;
-    current?.transport.close?.();
-    if (current && !('hostId' in current.profile)) {
+    if (current) {
       try {
         await createDeviceClient(current.transport).logout();
       } catch {
         // Best-effort server logout
+      } finally {
+        current.transport.close?.();
       }
     }
 

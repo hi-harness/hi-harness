@@ -49,6 +49,20 @@ function relayOrigin(value, policy = {}) {
     throw new Error("insecure_relay_origin");
   return url.origin;
 }
+function validateRoute(input, policy) {
+  if (input.transport === "hub") {
+    if (input.directUrl !== void 0 || input.tlsFingerprintSha256 !== void 0)
+      throw new Error("invalid_transport");
+    relayOrigin(input.relayUrl ?? "", policy);
+  } else if (input.transport === "direct-e2ee") {
+    if (input.relayUrl !== void 0 || !relayOrigin(input.directUrl ?? "").startsWith("https://"))
+      throw new Error("invalid_direct_origin");
+    const pin = input.tlsFingerprintSha256;
+    if (pin !== void 0 && (typeof pin !== "string" || !SPKI_FP_PATTERN.test(pin) || toBase64Url(fromBase64Url(pin)) !== pin))
+      throw new Error("invalid_tls_fingerprint");
+  } else
+    throw new Error("invalid_transport");
+}
 function validate(input, policy) {
   if (input?.v !== 1 || typeof input.hostId !== "string" || !/^[a-f0-9]{24}$/.test(input.hostId) || typeof input.hostName !== "string" || !input.hostName.trim() || input.hostName.length > 64 || /[\x00-\x1f]/.test(input.hostName))
     throw new Error("invalid_host");
@@ -63,18 +77,7 @@ function validate(input, policy) {
   }
   if (typeof input.expiresAt !== "string" || !Number.isFinite(Date.parse(input.expiresAt)) || new Date(input.expiresAt).toISOString() !== input.expiresAt || Date.parse(input.expiresAt) <= Date.now())
     throw new Error("invalid_or_expired_invite");
-  if (input.transport === "hub") {
-    if (input.directUrl !== void 0 || input.tlsFingerprintSha256 !== void 0)
-      throw new Error("invalid_transport");
-    relayOrigin(input.relayUrl ?? "", policy);
-  } else if (input.transport === "direct-e2ee") {
-    if (input.relayUrl !== void 0 || !relayOrigin(input.directUrl ?? "").startsWith("https://"))
-      throw new Error("invalid_direct_origin");
-    const pin = input.tlsFingerprintSha256;
-    if (pin !== void 0 && (typeof pin !== "string" || !SPKI_FP_PATTERN.test(pin) || toBase64Url(fromBase64Url(pin)) !== pin))
-      throw new Error("invalid_tls_fingerprint");
-  } else
-    throw new Error("invalid_transport");
+  validateRoute(input, policy);
   const { v, transport, hostId, hostName, hostSignPublic, hostDhPublic, pairCode, relayUrl, directUrl, tlsFingerprintSha256, expiresAt } = input;
   const invite = {
     v,

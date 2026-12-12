@@ -51,3 +51,15 @@ Open an independent draft PR. Do not merge.
   pairing on Direct and reconnecting on Hub, simultaneous HTTP and WSS, revocation across
   routes, and turning off Direct while Hub remains usable. 22 related tests passed. These
   tests used loopback, local certificates and temporary accounts.
+- Mobile profiles now derive their primary key from the authenticated Runtime and account.
+  Public routes and the grant ID are distinct from the device key ID. The transport selects
+  alternatives during handshake only. No ambiguous write or one-use pairing is resent.
+- Initial Android run revealed a loopback HTTP relay advertised alongside a working pinned
+  Direct route. Filter unsupported alternatives at the client boundary. The new test covers
+  this and preserves pinning. A second run used an external Codex profile, since the debug
+  conversation fixture lacks full chat endpoints.
+- Android 16 arm64 emulator, actual Expo debug build, paired over pinned Direct E2EE and
+  reopened the same grant after force-stop. Chromium 147 used the shared browser SDK via
+  a local Hub and sent a unique prompt to the same Runtime. Real Codex replied
+  `PHASE3-637fee`. The browser received sync events and Android displayed the same reply.
+  This is a browser SDK probe, not the final Web product. iOS build in progress.

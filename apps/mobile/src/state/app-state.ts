@@ -8,7 +8,7 @@
  * and completely wiped on sign-out or device revocation.
  */
 
-import type { MessageQuoteInput, MessageReference } from '@hi-harness/contracts';
+import type { MessageQuoteInput, MessageReference, EncryptedRoute } from '@hi-harness/contracts';
 
 export interface RuntimeScope {
   readonly runtimeId: string;
@@ -25,6 +25,8 @@ export type ProfileSecurity =
   | {
       readonly transportKind: 'hub' | 'direct-e2ee';
       readonly hostId: string;
+      readonly keyId?: string;
+      readonly encryptedRoutes?: readonly EncryptedRoute[];
       readonly hostSignPublic: string;
       readonly hostDhPublic: string;
       readonly trustMode?: never;

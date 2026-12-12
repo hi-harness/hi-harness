@@ -315,6 +315,59 @@ test('SQLite migration preserves existing Direct pins and keeps Hub secrets prof
   };
   profiles.upsertSavedProfile(selfHosted);
   assert.deepEqual(profiles.getActiveSavedProfile(), selfHosted);
+  const accountSession = {
+    runtimeId: 'real-runtime',
+    account: { accountId: 'alice' },
+    device: { deviceId: 'grant' },
+    encryptedRoutes: [
+      { transport: 'hub', relayUrl: 'https://relay.example' },
+      {
+        transport: 'direct-e2ee',
+        directUrl: 'https://host.example',
+        tlsFingerprintSha256: 'A'.repeat(43),
+      },
+    ],
+  };
+  const fresh = { ...hub, profileId: '', accountId: '', runtimeId: '' };
+  const bound = profiles.bindEncryptedProfile(fresh, accountSession);
+  const filtered = profiles.bindEncryptedProfile(fresh, {
+    ...accountSession,
+    encryptedRoutes: [
+      { transport: 'hub', relayUrl: 'http://127.0.0.1:8765' },
+      {
+        transport: 'direct-e2ee',
+        directUrl: 'https://host.example',
+        tlsFingerprintSha256: 'invalid',
+      },
+      { ...accountSession.encryptedRoutes[0], token: 'ignored' },
+    ],
+  });
+  assert.deepEqual(filtered.encryptedRoutes, [accountSession.encryptedRoutes[0]]);
+  assert.equal(bound.keyId, identity.id);
+  assert.equal(bound.deviceId, 'grant');
+  assert.equal(bound.profileId, 'real-runtime::alice');
+  profiles.upsertSavedProfile(bound);
+  assert.deepEqual(profiles.getActiveSavedProfile(), bound);
+  const fromDirect = profiles.bindEncryptedProfile(
+    { ...fresh, transportKind: 'direct-e2ee', endpoint: 'https://host.example' },
+    accountSession,
+  );
+  profiles.upsertSavedProfile(fromDirect);
+  assert.equal(
+    profiles.listSavedProfiles().filter((p) => p.profileId === bound.profileId).length,
+    1,
+  );
+  const otherSession = { ...accountSession, account: { accountId: 'bob' } };
+  assert.notEqual(profiles.bindEncryptedProfile(fresh, otherSession).profileId, bound.profileId);
+  assert.throws(() => profiles.bindEncryptedProfile(bound, otherSession), /identity changed/);
+  assert.throws(
+    () => profiles.bindEncryptedProfile(bound, { ...accountSession, runtimeId: 'other' }),
+    /identity changed/,
+  );
+  assert.throws(
+    () => profiles.bindEncryptedProfile({ ...fresh, hostDhPublic: 'forged' }, accountSession),
+    /key changed/,
+  );
   await creds.saveDeviceToken('direct', 'device-token');
   await creds.saveHubDeviceIdentity(hub.profileId, identity);
   assert.deepEqual(await creds.loadHubDeviceIdentity(hub.profileId), identity);

@@ -1,6 +1,8 @@
+import type { EncryptedRoute } from '@hi-harness/contracts';
 import { createGatewayClient, GatewayClientError, type SyncOptions } from '@hi-harness/client-sdk';
 import {
   createHubRelayChannel,
+  createAutoChannel,
   createSecureTransport,
   generateIdentity,
   parseHubPairingUri,
@@ -57,6 +59,7 @@ function openChannel(
   return { channel, baseUrl };
 }
 export interface HubConnection extends ChannelOptions, Endpoint {
+  encryptedRoutes?: readonly EncryptedRoute[];
   hostId: string;
   hostSignPublic: string;
   deviceIdentity: Identity;
@@ -115,7 +118,27 @@ export async function createHubAuthenticatedTransport(
   files: HubFileIO,
 ): Promise<MobileAuthenticatedTransport> {
   const { hostId, hostSignPublic, deviceIdentity, agentId } = config;
-  const { channel, baseUrl } = openChannel(config, deviceIdentity.id, config);
+  const { channel: primary, baseUrl } = openChannel(config, deviceIdentity.id, config);
+  const channels = [primary];
+  for (const route of config.encryptedRoutes ?? []) {
+    const endpoint =
+      route.transport === 'hub'
+        ? { relayUrl: route.relayUrl }
+        : {
+            directUrl: route.directUrl,
+            ...(route.tlsFingerprintSha256
+              ? { tlsFingerprintSha256: route.tlsFingerprintSha256 }
+              : {}),
+          };
+    if (
+      route.transport === 'hub'
+        ? route.relayUrl === config.relayUrl
+        : route.directUrl === config.directUrl
+    )
+      continue;
+    channels.push(openChannel({ ...endpoint, hostId }, deviceIdentity.id, config).channel);
+  }
+  const channel = channels.length === 1 ? primary : createAutoChannel(channels);
   const secure = await createSecureTransport({
     channel,
     hostId,

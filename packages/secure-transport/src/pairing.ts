@@ -1,3 +1,4 @@
+import type { EncryptedRoute } from '@hi-harness/contracts';
 import { parsePairingUri } from '@hi-harness/client-sdk';
 import { fromBase64Url, toBase64Url } from './crypto.js';
 const SPKI_FP_PATTERN = /^[A-Za-z0-9_-]{43}$/;
@@ -31,6 +32,51 @@ export function relayOrigin(value: string, policy: RelayPolicy = {}) {
     throw new Error('insecure_relay_origin');
   return url.origin;
 }
+function validateRoute(
+  input: Pick<HubPairingInvite, 'transport' | 'directUrl' | 'relayUrl' | 'tlsFingerprintSha256'>,
+  policy: RelayPolicy,
+) {
+  if (input.transport === 'hub') {
+    if (input.directUrl !== undefined || input.tlsFingerprintSha256 !== undefined)
+      throw new Error('invalid_transport');
+    relayOrigin(input.relayUrl ?? '', policy);
+  } else if (input.transport === 'direct-e2ee') {
+    if (input.relayUrl !== undefined || !relayOrigin(input.directUrl ?? '').startsWith('https://'))
+      throw new Error('invalid_direct_origin');
+    const pin = input.tlsFingerprintSha256;
+    if (
+      pin !== undefined &&
+      (typeof pin !== 'string' ||
+        !SPKI_FP_PATTERN.test(pin) ||
+        toBase64Url(fromBase64Url(pin)) !== pin)
+    )
+      throw new Error('invalid_tls_fingerprint');
+  } else throw new Error('invalid_transport');
+}
+
+// An advertised alternative can be unusable under a client's stricter local TLS policy.
+// Discard it independently of the authenticated connection and never carry extra fields to storage.
+export function encryptedRoutes(value: unknown): EncryptedRoute[] {
+  if (!Array.isArray(value)) return [];
+  const routes = new Map<string, EncryptedRoute>();
+  for (const input of value.slice(0, 32)) {
+    try {
+      validateRoute(input, {});
+    } catch {
+      continue;
+    }
+    if (input.transport === 'hub')
+      routes.set(input.relayUrl, { transport: 'hub', relayUrl: input.relayUrl });
+    else
+      routes.set(input.directUrl, {
+        transport: 'direct-e2ee',
+        directUrl: input.directUrl,
+        ...(input.tlsFingerprintSha256 ? { tlsFingerprintSha256: input.tlsFingerprintSha256 } : {}),
+      });
+  }
+  return [...routes.values()];
+}
+
 function validate(input: HubPairingInvite, policy: RelayPolicy) {
   if (
     input?.v !== 1 ||
@@ -58,22 +104,7 @@ function validate(input: HubPairingInvite, policy: RelayPolicy) {
     Date.parse(input.expiresAt) <= Date.now()
   )
     throw new Error('invalid_or_expired_invite');
-  if (input.transport === 'hub') {
-    if (input.directUrl !== undefined || input.tlsFingerprintSha256 !== undefined)
-      throw new Error('invalid_transport');
-    relayOrigin(input.relayUrl ?? '', policy);
-  } else if (input.transport === 'direct-e2ee') {
-    if (input.relayUrl !== undefined || !relayOrigin(input.directUrl ?? '').startsWith('https://'))
-      throw new Error('invalid_direct_origin');
-    const pin = input.tlsFingerprintSha256;
-    if (
-      pin !== undefined &&
-      (typeof pin !== 'string' ||
-        !SPKI_FP_PATTERN.test(pin) ||
-        toBase64Url(fromBase64Url(pin)) !== pin)
-    )
-      throw new Error('invalid_tls_fingerprint');
-  } else throw new Error('invalid_transport');
+  validateRoute(input, policy);
   const {
     v,
     transport,

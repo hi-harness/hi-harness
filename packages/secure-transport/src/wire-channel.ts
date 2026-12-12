@@ -108,8 +108,8 @@ export function createHubRelayChannel({
 }
 
 /**
- * Automatic channel failover: tries channels in priority order (e.g. [Direct, HubRelay]).
- * If the primary channel fails with a network/availability error, falls back seamlessly.
+ * Select a path during handshake or stream setup. Only a caller that knows the
+ * operation can decide whether to repeat it after losing a response.
  */
 export function createAutoChannel(channels: readonly WireChannel[]): WireChannel {
   if (channels.length === 0) {
@@ -131,6 +131,8 @@ export function createAutoChannel(channels: readonly WireChannel[]): WireChannel
           return result;
         } catch (err) {
           lastError = err;
+          // The encrypted RPC may contain a write that already completed. Pairing is single-use.
+          if (envelope.type !== 'client_hello') throw err;
           // Do not mask application/auth rejections (401/403/429) as transport outages.
           const status = (err as { status?: number } | null)?.status;
           if (signal?.aborted || (status && status >= 400 && status < 500 && status !== 408)) {

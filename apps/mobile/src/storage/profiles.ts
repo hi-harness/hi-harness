@@ -1,3 +1,5 @@
+import { encryptedRoutes } from '@hi-harness/secure-transport/client';
+import type { AccountSessionView } from '@hi-harness/contracts';
 import * as SQLite from 'expo-sqlite';
 import type { ProfileSecurity } from '../state/app-state';
 
@@ -19,6 +21,8 @@ export type SavedRuntimeProfile = ProfileSecurity & {
 interface ProfileRow {
   transport_kind: string;
   host_id: string | null;
+  key_id: string | null;
+  encrypted_routes: string | null;
   host_sign_public: string | null;
   host_dh_public: string | null;
   profile_id: string;
@@ -88,6 +92,8 @@ export function getMobileDatabase(): SQLite.SQLiteDatabase {
       for (const [name, definition] of Object.entries({
         transport_kind: "TEXT NOT NULL DEFAULT 'direct'",
         host_id: 'TEXT',
+        key_id: 'TEXT',
+        encrypted_routes: 'TEXT',
         host_sign_public: 'TEXT',
         host_dh_public: 'TEXT',
       })) {
@@ -110,6 +116,10 @@ function securityFromRow(row: ProfileRow): ProfileSecurity {
         ? { tlsFingerprintSha256: row.tls_fingerprint_sha256 }
         : {}),
       hostId: row.host_id,
+      ...(row.key_id ? { keyId: row.key_id } : {}),
+      ...(row.encrypted_routes
+        ? { encryptedRoutes: encryptedRoutes(JSON.parse(row.encrypted_routes)) }
+        : {}),
       hostSignPublic: row.host_sign_public,
       hostDhPublic: row.host_dh_public,
     };
@@ -142,6 +152,41 @@ export function profileIdFor(runtimeId: string, accountId: string): string {
   return `${runtimeId}::${accountId}`;
 }
 
+// Pairing invitations do not identify an account. Only the authenticated response can select a profile.
+export function bindEncryptedProfile(
+  profile: Extract<SavedRuntimeProfile, { hostId: string }>,
+  session: AccountSessionView,
+): SavedRuntimeProfile {
+  const { runtimeId, account, device } = session;
+  if (
+    !runtimeId ||
+    !account.accountId ||
+    !device?.deviceId ||
+    (profile.accountId && profile.accountId !== account.accountId) ||
+    (profile.keyId && (profile.runtimeId !== runtimeId || profile.deviceId !== device.deviceId))
+  )
+    throw new Error('Encrypted session identity changed');
+  const profileId = profileIdFor(runtimeId, account.accountId);
+  const existing = listSavedProfiles().find((item) => item.profileId === profileId);
+  if (
+    existing &&
+    'hostId' in existing &&
+    (existing.hostSignPublic !== profile.hostSignPublic ||
+      existing.hostDhPublic !== profile.hostDhPublic)
+  )
+    throw new Error('Runtime key changed');
+  return {
+    ...profile,
+    profileId,
+    runtimeId,
+    accountId: account.accountId,
+    keyId: profile.keyId ?? profile.deviceId,
+    deviceId: device.deviceId,
+    ...(existing?.activeAgentId ? { activeAgentId: existing.activeAgentId } : {}),
+    encryptedRoutes: encryptedRoutes(session.encryptedRoutes),
+  };
+}
+
 export function listSavedProfiles(): SavedRuntimeProfile[] {
   const db = getMobileDatabase();
   const rows = db.getAllSync<ProfileRow>(
@@ -168,11 +213,13 @@ export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
       `INSERT INTO connection_profiles (
         profile_id, runtime_id, host_name, endpoint, trust_mode, tls_fingerprint_sha256,
         account_id, account_name, account_email, device_id, device_name, active_agent_id,
-        is_active, last_connected_at, transport_kind, host_id, host_sign_public, host_dh_public
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        is_active, last_connected_at, transport_kind, host_id, host_sign_public, host_dh_public, key_id, encrypted_routes
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(profile_id) DO UPDATE SET
         transport_kind = excluded.transport_kind,
         host_id = excluded.host_id,
+        key_id=excluded.key_id,
+        encrypted_routes=excluded.encrypted_routes,
         host_sign_public = excluded.host_sign_public,
         host_dh_public = excluded.host_dh_public,
         host_name = excluded.host_name,
@@ -205,6 +252,10 @@ export function upsertSavedProfile(profile: SavedRuntimeProfile): void {
         'hostId' in profile ? profile.hostId : null,
         'hostId' in profile ? profile.hostSignPublic : null,
         'hostId' in profile ? profile.hostDhPublic : null,
+        'hostId' in profile ? (profile.keyId ?? null) : null,
+        'hostId' in profile && profile.encryptedRoutes
+          ? JSON.stringify(profile.encryptedRoutes)
+          : null,
       ],
     );
   });
