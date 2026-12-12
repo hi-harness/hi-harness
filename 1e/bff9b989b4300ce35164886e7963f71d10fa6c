@@ -1,0 +1,55 @@
+apps/mobile/app.json
+  s_d040bfccbcf61d::t_04692d4500b4c3 6
+scripts/dev/ci-scope.mjs
+  s_d040bfccbcf61d::t_d89877780c5084 83-89
+scripts/dev/ci-scope.unit.test.mjs
+  s_d040bfccbcf61d::t_04692d4500b4c3 21
+apps/mobile/src/features/chat/MessageList.tsx
+  s_d040bfccbcf61d::t_d89877780c5084 1-18,118,120,129-132,153,187,193,240-243,259
+  s_d040bfccbcf61d::t_671c08fbaa9914 30,77-78,106-108,117,119,121-128,133-152,154-160,188-190,194,239,249,254,260-262,266
+apps/mobile/src/features/chat/MessageItem.tsx
+  s_d040bfccbcf61d::t_d89877780c5084 131-134,167-171
+  s_d040bfccbcf61d::t_671c08fbaa9914 2,31,35,129-130,135-136,146,155
+apps/mobile/src/App.tsx
+  s_d040bfccbcf61d::t_6d288c730a9fdc 334
+apps/mobile/src/ui/StatusLabel.tsx
+  s_d040bfccbcf61d::t_04692d4500b4c3 1,37-41
+apps/mobile/src/session/chat-coordinator.tsx
+  s_d040bfccbcf61d::t_6d288c730a9fdc 105,108,857,865,867,931,936
+  s_d040bfccbcf61d::t_d89877780c5084 330-347,576,873
+apps/mobile/src/features/chat/chat-projection.ts
+  s_d040bfccbcf61d::t_d046cbc5596f8b 102-103
+  s_d040bfccbcf61d::t_d89877780c5084 104-106
+  s_d040bfccbcf61d::t_04692d4500b4c3 3,101,107-133
+  s_d040bfccbcf61d::t_8b750fc230ecaf 134
+apps/mobile/src/features/chat/SidechatSheets.tsx
+  s_d040bfccbcf61d::t_04692d4500b4c3 23,77
+apps/mobile/src/features/chat/LiveChatScreen.tsx
+  s_d040bfccbcf61d::t_43934a45d1a572 282,698
+  s_d040bfccbcf61d::t_d89877780c5084 169,174-176,180-196,285,290-293,295,299,301,363-367,644-655,666-668,670-680,685-694
+  s_d040bfccbcf61d::t_6d288c730a9fdc 6,27,34,45,60,102-103,109,155,158,161,163,166-168,170-173,177-179,268,273,279-281,283-284,286-289,294,296-298,300,302-306,361-362,414,562,640,643
+  s_d040bfccbcf61d::t_547b2d0b41886b 197
+apps/mobile/tests/chat-projection.unit.test.mjs
+  s_d040bfccbcf61d::t_d89877780c5084 27-34,38-45,49-51,53-56
+  s_d040bfccbcf61d::t_43934a45d1a572 52
+  s_d040bfccbcf61d::t_04692d4500b4c3 8-10,18-26,35-37,46-48,57
+  s_d040bfccbcf61d::t_c6bc0a853a4c75 58
+apps/mobile/src/i18n/locale.tsx
+  s_d040bfccbcf61d::t_6d288c730a9fdc 131-134,428-431
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "1ebff9b989b4300ce35164886e7963f71d10fa6c",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
