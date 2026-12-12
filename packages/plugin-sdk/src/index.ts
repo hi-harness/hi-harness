@@ -3,6 +3,8 @@ export type { ChannelAdapter, JsonValue, PluginManifest } from './author.js';
 export type * from './api.js';
 export { registerMediaModelSettings } from './media-model-settings.js';
 export type * from './ports.js';
+export type { PluginTrial } from './trial.js';
+export { parsePluginTrialInput, inspectPluginTrial } from './local-trial.js';
 export { createPluginHost } from './host.js';
 export { createAgentDefineProvider } from './agent-definitions.js';
 export type * from './authorization.js';
@@ -13,7 +15,12 @@ export type { ChannelWorker, ChannelWorkerContext } from './channel-worker.js';
 export { createDecisionProviderCatalog, decisionHttpFields } from './decision-config.js';
 export { createPluginRegistry } from './registry.js';
 export type { PluginRegistry, PluginCatalogEntry } from './registry.js';
-export { loadInstalledPlugins } from './loader.js';
+export { loadInstalledPlugins, prepareExtension } from './loader.js';
+export {
+  checkPluginRuntimeApi,
+  pluginRuntimeApiVersion,
+  PluginRuntimeCompatibilityError,
+} from './runtime-compatibility.js';
 export type { InstalledPlugins } from './loader.js';
 export { petContentDigest, validatePetAtlas } from './pets.js';
 export type { PetCatalogPort } from './pets.js';

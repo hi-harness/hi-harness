@@ -1,5 +1,11 @@
 # @hi-harness/gateway
 
+`POST /v1/plugins/install` 的 `reviewPermissions: true` 请求返回受限的审批或失败信息，不返回 npm 输出或插件异常。`POST /v1/plugins/uninstall` 接受 `{ target, by?, purge? }`，其中 `by` 可为 `id` 或 `package`。两个入口都要求插件管理和 Runtime 安装权限。
+
+桌面针对 npm 插件和试装的配置保存、启停，以及安装、升级、回退、撤权、结束试装和卸载确认均附带 `installationId`。首次安装传 `null`，过期目标返回 HTTP 409。重新授权使用 `POST /v1/plugins/update` 的独立命令 `{ reapprove, installationId, permissions }`，仅对匹配的实例和完整撤权集合生效。
+
+同一安装入口接受 `{ spec, rollback: true, reviewPermissions: true, allow? }` 回退历史版本，或 `{ trial, inspect?: true }` 检查与试装本地包。检查时不执行插件。试装请求体上限 12 MiB，文件解码后及解压后各限 8 MiB、512 项。卸载入口接受 `{ trialId }` 结束当前会话的桌面试装。`POST /v1/plugins/update` 接受 `{ revoke, permissions }` 撤销指定插件权限并停用。上述操作均复用安装授权。
+
 `GET /v1/background-budget` 返回当前账号跨 Agent 的本机预算快照；`POST` 接受 `{limit?, timezone?}`（limit 为 1/2/5/10 亿或 null），不接受客户端指定主体。复用账号鉴权；原生工具专用凭据不可访问。配置校验和周期策略由后台预算服务负责，不受历史统计日期过滤影响。
 
 成功登录或恢复已验证的桌面账号会话后，通知 Runtime Service 后台预热当前 PA 的技能目录。登录、会话响应和鉴权不等待预热。
@@ -134,6 +140,8 @@ GET /v1/tasks/:taskId 按认证范围读取单条 Task，未找到或无权查�
 本机桌面宿主持配置凭据读取登录方式时也能取得当前未登录空间的标识。邮箱认证提交 transferGuest 表示主动转入，网关重新核实设备凭据；匿名注册、其他账号会话及公网部署均不能凭空间标识认领本机数据。
 
 `POST /v1/plugins/install` 要求账号认证、插件管理及 Runtime 安装权限。接收 `{spec, allow?}` 或主聊的 `{conversationId, clientMessageId, text}`。本机桌面可用独立设备凭据授权安装，目标账号和助手始终由会话认证确定。原生工具凭据不能安装代码。
+
+桌面安装请求可加 `reviewPermissions: true`。需要新增权限时返回 `{state: "approval_required", version, requiredPermissions}`，确认后用精确版本和 `allow` 重试。普通安装请求继续通过 HTTP 403 报告缺少权限。更新确认使用 `POST /v1/plugins/update` 的 `{name, version, allow}`，保留插件的启停状态。两个入口都要求调用者原有的管理权限。
 
 `POST /v1/plugins/update` 使用相同权限，接收 `{name?, checkOnly?, allow?}` 或相同格式的主聊请求。空对象更新当前助手的全部 npm 插件，`checkOnly: true` 只检查。主聊文本必须匹配更新命令。
 

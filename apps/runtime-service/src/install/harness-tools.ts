@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { checkPluginRuntimeApi } from '@hi-harness/plugin-sdk';
 import { readLocalCodexLogin } from '@hi-harness/credentials';
 import {
   installableHarnessKinds,
@@ -8,6 +9,7 @@ import {
   type InstallableHarnessKind,
 } from '@hi-harness/contracts';
 import { execFile } from 'node:child_process';
+import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
 import { delimiter, dirname, isAbsolute, join, basename } from 'node:path';
@@ -42,6 +44,7 @@ import {
 } from './codex.js';
 import { antigravityRelease, antigravityCliVersion } from './antigravity.js';
 import { installEnvironment } from './environment.js';
+import { createNpmBootstrap } from './npm-bootstrap.js';
 import type { RuntimeLaunchInput } from '../launch/control.js';
 
 const exec = promisify(execFile);
@@ -97,6 +100,22 @@ function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   };
 }
 
+const curlDownload = [
+  '--disable',
+  '--fail',
+  '--silent',
+  '--show-error',
+  '--location',
+  '--proto',
+  '=https',
+  '--proto-redir',
+  '=https',
+  '--connect-timeout',
+  '15',
+  '--retry',
+  '2',
+];
+
 async function fetchArchive(
   url: string,
   archive: string,
@@ -104,52 +123,35 @@ async function fetchArchive(
   algorithm: 'sha256' | 'sha512',
   encoding: 'hex' | 'base64' = algorithm === 'sha256' ? 'hex' : 'base64',
 ) {
-  await exec(
-    systemTool('curl'),
-    [
-      '--disable',
-      '--fail',
-      '--silent',
-      '--show-error',
-      '--location',
-      '--proto',
-      '=https',
-      '--proto-redir',
-      '=https',
-      '--connect-timeout',
-      '15',
-      '--retry',
-      '2',
-      '--max-time',
-      '600',
-      '--output',
-      archive,
-      url,
-    ],
-    { env: installEnvironment(dirname(archive)), timeout: 900000, windowsHide: true },
-  );
+  await exec(systemTool('curl'), [...curlDownload, '--max-time', '600', '--output', archive, url], {
+    env: installEnvironment(dirname(archive)),
+    timeout: 900000,
+    windowsHide: true,
+  });
   if ((await hashLocalFile(archive, algorithm, encoding)) !== hash)
     throw new Error('harness_install_integrity');
 }
 
-async function downloadNpm(scratch: string) {
-  // A packaged Runtime can supply Node without npm. Bootstrap the official installer in scratch.
-  const archive = join(scratch, 'npm.tgz');
-  await fetchArchive(
-    'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz',
-    archive,
-    'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
-    'sha512',
-  );
-  await exec(systemTool('tar'), ['-xf', archive, '-C', scratch], {
-    env: installEnvironment(scratch),
-    windowsHide: true,
-  });
-  return join(scratch, 'package/bin/npm-cli.js');
-}
+const bootstrapNpm = createNpmBootstrap(
+  'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
+  async (scratch) => {
+    const { stdout } = await exec(
+      systemTool('curl'),
+      [...curlDownload, '--max-time', '60', 'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz'],
+      {
+        encoding: 'buffer',
+        maxBuffer: 8 * 1024 * 1024,
+        env: installEnvironment(scratch),
+        timeout: 90_000,
+        windowsHide: true,
+      },
+    );
+    return stdout;
+  },
+);
 
 async function npmInstaller(scratch: string, local?: string) {
-  const npm = local ?? (await downloadNpm(scratch));
+  const npm = local ?? (await bootstrapNpm(scratch));
   async function installWith(node: string, prefix: string, packages: string[]) {
     await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages], {
       cwd: scratch,
@@ -168,18 +170,62 @@ async function npmInstaller(scratch: string, local?: string) {
   return installWith;
 }
 
-export async function latestPluginVersion(name: string, registry = 'https://registry.npmjs.org/') {
+async function readRelease(url: URL) {
+  const signal = AbortSignal.timeout(15_000);
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const response = await fetch(url, {
+        headers: { accept: 'application/json' },
+        redirect: 'error',
+        signal,
+      });
+      if (response.ok) return await response.json();
+      await response.body?.cancel();
+      if (
+        attempt ||
+        ![408, 500, 502, 503, 504].includes(response.status) ||
+        response.headers.has('retry-after')
+      )
+        throw new Error('Could not read npm plugin release');
+    } catch (error) {
+      const code = ((error as Error).cause as NodeJS.ErrnoException | undefined)?.code;
+      if (
+        attempt ||
+        !code ||
+        ![
+          'EAI_AGAIN',
+          'ECONNRESET',
+          'ETIMEDOUT',
+          'UND_ERR_SOCKET',
+          'UND_ERR_CONNECT_TIMEOUT',
+        ].includes(code)
+      )
+        throw error;
+    }
+    await delay(250, undefined, { signal });
+  }
+}
+
+async function pluginRelease(name: string, version: string | undefined, registry: string) {
   if (pluginPackageSpec(name)?.name !== name) throw new Error('Invalid registry package name');
-  const response = await fetch(new URL(name + '/latest', registry), {
-    headers: { accept: 'application/json' },
-    redirect: 'error',
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error('Could not read npm latest version');
+  const response = await readRelease(new URL(name + '/' + (version ?? 'latest'), registry));
   const metadata = z
-    .object({ name: z.literal(name), version: z.string() })
-    .parse(await response.json());
-  return metadata.version;
+    .object({
+      name: z.literal(name),
+      version: z.string(),
+      hhPlugin: z.object({ runtimeApi: z.string().optional() }).optional(),
+    })
+    .parse(response);
+  if (
+    pluginPackageSpec(name + '@' + metadata.version)?.version !== metadata.version ||
+    (version && version !== metadata.version)
+  )
+    throw new Error('Invalid npm plugin version');
+  return { version: metadata.version, runtimeApi: metadata.hhPlugin?.runtimeApi };
+}
+
+export function latestPluginRelease(name: string, registry = 'https://registry.npmjs.org/') {
+  return pluginRelease(name, undefined, registry);
 }
 
 export async function installPluginPackage(
@@ -189,6 +235,8 @@ export async function installPluginPackage(
 ) {
   const parsed = pluginPackageSpec(spec);
   if (!parsed) throw new Error('Invalid registry package name');
+  const release = await pluginRelease(parsed.name, parsed.version, registry);
+  checkPluginRuntimeApi(release.runtimeApi);
   await installPrivateDirectory(target, async (stage, scratch) => {
     const local = join(
       dirname(process.execPath),
@@ -207,7 +255,7 @@ export async function installPluginPackage(
       '--omit=dev',
       '--save-exact',
       '--',
-      parsed.name + '@' + (parsed.version ?? 'latest'),
+      parsed.name + '@' + release.version,
     ]);
   });
 }

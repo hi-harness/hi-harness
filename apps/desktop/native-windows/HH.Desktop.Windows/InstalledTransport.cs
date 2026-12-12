@@ -153,19 +153,14 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
                     type, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException();
                 if (path == "/hh-pet-archive/import" && e.Request.Headers.Contains("x-hh-pet-expected-digest"))
                     request.Headers.Add("x-hh-pet-expected-digest", e.Request.Headers.GetHeader("x-hh-pet-expected-digest"));
-                // WebView request streams are apartment-bound. Read them on the UI thread.
                 var input = e.Request.Content ?? (attachment ? Stream.Null : throw new InvalidDataException());
-                int max = zip || attachment ? 20 * 1024 * 1024 :
-                    path == "/hh-api/v1/chat/skills" ? 1024 * 1024 : 128 * 1024;
-                var bytes = new MemoryStream();
-                byte[] chunk = new byte[8192];
-                int count;
-                while ((count = input.Read(chunk)) != 0)
+                request.Content = InstalledRequestBody.Read(input, path, zip || attachment);
+                if (request.Content == null)
                 {
-                    if (bytes.Length + count > max) throw new InvalidDataException();
-                    bytes.Write(chunk, 0, count);
+                    e.Response = env.CreateWebResourceResponse(new MemoryStream("{\"error\":\"too_large\"}"u8.ToArray()),
+                        413, "Payload Too Large", "Content-Type: application/json\r\nCache-Control: no-store");
+                    return;
                 }
-                request.Content = new ByteArrayContent(bytes.ToArray());
                 request.Content.Headers.ContentType = new MediaTypeHeaderValue(type);
             }
             using var installClient = request.Method == HttpMethod.Post &&

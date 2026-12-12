@@ -285,6 +285,10 @@ export type PluginMigration = (
   to: number,
 ) => JsonValue | Promise<JsonValue>;
 export interface PluginRegistration {
+  /** npm packages expose tools through plugins_discover and plugins_execute. */
+  toolExposure?: 'discovery';
+  /** A dev launch owns these settings only for its lifetime. */
+  developmentTrial?: { sourceFingerprint: string; removable?: boolean };
   loadChannel?(): Promise<PackageChannel>;
   migrate?: PluginMigration;
   definition: PluginDefinition;
@@ -316,6 +320,7 @@ export interface PluginHost {
     context: RequestContext,
     spec: string,
     allow?: readonly string[],
+    installationId?: string | null,
   ): Promise<import('@hi-harness/contracts').PluginInstallation>;
   update(
     context: RequestContext,
@@ -324,7 +329,32 @@ export interface PluginHost {
   uninstall(
     context: RequestContext,
     target: string,
+    options?: import('@hi-harness/contracts').PluginUninstallOptions,
   ): Promise<import('@hi-harness/contracts').PluginUninstallResult>;
+  rollback(
+    context: RequestContext,
+    name: string,
+    version: string,
+    allow?: readonly string[],
+    installationId?: string,
+  ): Promise<import('@hi-harness/contracts').PluginVersionSwitch>;
+  reapprove(
+    context: RequestContext,
+    id: string,
+    installationId: string,
+    permissions: readonly string[],
+  ): Promise<PluginView>;
+  revokePermissions(
+    context: RequestContext,
+    id: string,
+    permissions: readonly string[],
+    installationId?: string,
+  ): Promise<PluginView>;
+  startTrial(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').PluginTrialInput,
+  ): Promise<import('@hi-harness/contracts').PluginInstallation>;
+  stopTrial(context: RequestContext, id: string, installationId?: string): Promise<void>;
   register(registration: PluginRegistration): void;
   initialize(context: RequestContext): Promise<void>;
   list(context: RequestContext): Promise<readonly PluginView[]>;
@@ -332,9 +362,10 @@ export interface PluginHost {
     context: RequestContext,
     pluginId: string,
     config: Readonly<Record<string, JsonValue>>,
+    installationId?: string,
   ): Promise<PluginView>;
-  enable(context: RequestContext, pluginId: string): Promise<PluginView>;
-  disable(context: RequestContext, pluginId: string): Promise<PluginView>;
+  enable(context: RequestContext, pluginId: string, installationId?: string): Promise<PluginView>;
+  disable(context: RequestContext, pluginId: string, installationId?: string): Promise<PluginView>;
   ui(
     context: RequestContext,
     platform: import('@hi-harness/contracts').PluginPlatform,

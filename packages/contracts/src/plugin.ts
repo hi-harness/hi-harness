@@ -116,7 +116,48 @@ export interface PluginUiSnapshot {
   items: readonly PluginUiView[];
 }
 
+export interface PluginDiagnosticsEvent {
+  at: string;
+  event: 'activate' | 'disable' | 'update' | 'rollback' | 'revoke' | 'error';
+  code?:
+    | PluginInstallFailure['error']
+    | 'hook_failed'
+    | 'resource_failed'
+    | 'cleanup_failed'
+    | 'check_failed'
+    | 'http_failed'
+    | 'tool_failed';
+}
+export interface PluginDetails {
+  author?: string;
+  runtimeApi?: string;
+  history: readonly string[];
+  permissions: readonly string[];
+  revoked: readonly string[];
+  addedPermissions: readonly string[];
+  removedPermissions: readonly string[];
+  activationMs?: number;
+  diagnostics: readonly PluginDiagnosticsEvent[];
+}
+
+export type PluginTrialInput =
+  | { archive: string }
+  | { files: readonly { path: string; data: string }[] };
+export interface PluginTrialReview {
+  name: string;
+  version: string;
+  kind: 'extension' | 'channel';
+  permissions: readonly string[];
+  runtimeApi?: string;
+  pluginId?: string;
+}
+
 export interface PluginView {
+  /** Opaque confirmation target for a managed instance in the current Runtime. */
+  installationId?: string;
+  details?: PluginDetails;
+  /** Present only for an explicit, nonpersistent development trial. */
+  developmentTrial?: { sourceFingerprint: string; removable?: boolean };
   manifest: PluginManifest;
   state: 'registered' | 'enabling' | 'enabled' | 'disabling' | 'error';
   desiredEnabled: boolean;
@@ -197,6 +238,10 @@ export function pluginInstallCommand(text: string) {
   return match && pluginPackageSpec(match[1]!) ? match[1] : undefined;
 }
 
+export type PluginVersionSwitch = Omit<PluginInstallation, 'state'> & {
+  state: 'enabled' | 'disabled';
+};
+
 export interface PluginInstallation {
   name: string;
   version: string;
@@ -204,9 +249,47 @@ export interface PluginInstallation {
   state: 'enabled';
 }
 
+/** The desktop can review a grant before retrying this exact package version. */
+export interface PluginInstallApproval {
+  state: 'approval_required';
+  version: string;
+  requiredPermissions: string[];
+}
+
+export type PluginInstallReason =
+  | 'download_failed'
+  | 'activation_failed'
+  | 'invalid_package'
+  | 'conflict';
+export interface PluginInstallFailure {
+  state: 'failed';
+  error: PluginInstallReason | 'incompatible_runtime' | 'restore_failed';
+  requiredRuntimeApi?: string;
+  runtimeApiVersion?: string;
+}
+
+/** Safe to return through a review request. Do not expose npm output or plugin exceptions. */
+export class PluginInstallError extends ApplicationError {
+  constructor(
+    code: ApplicationError['code'],
+    message: string,
+    readonly failure: Omit<PluginInstallFailure, 'state'>,
+  ) {
+    super(code, message);
+  }
+}
+
 // Installation grants are scoped to one package. Collection access is never a wildcard.
+export class PluginInstallationChangedError extends ApplicationError {
+  constructor() {
+    super('conflict', 'The reviewed plugin installation has changed');
+  }
+}
 export class PluginPermissionError extends ApplicationError {
-  constructor(readonly permissions: string[]) {
+  constructor(
+    readonly permissions: string[],
+    readonly version?: string,
+  ) {
     super(
       'forbidden',
       'Required permissions: ' +
@@ -216,13 +299,19 @@ export class PluginPermissionError extends ApplicationError {
     );
   }
 }
+const basicGrants = [
+  'http:register',
+  'tools:register',
+  'storage:read',
+  'storage:write',
+  'prompt:transform',
+] as const;
+export function isBasicPluginPermission(permission: string) {
+  return basicGrants.some((basic) => basic === permission);
+}
 export const pluginPermissionSchema = z.union([
   z.enum([
-    'http:register',
-    'tools:register',
-    'storage:read',
-    'storage:write',
-    'prompt:transform',
+    ...basicGrants,
     'hooks:listen',
     'channel:register',
     'channels:invoke',
@@ -236,14 +325,63 @@ export const pluginPermissionSchema = z.union([
     .regex(/^storage:intercept:[a-z][a-z0-9_-]{0,79}$/)
     .refine((value) => value !== 'storage:intercept:plugin_registry_v1'),
 ]);
-export const pluginPermissionsSchema = z
+const maxDeclaredPermissions = 32;
+const permissionList = z
   .array(pluginPermissionSchema)
   .min(1)
-  .max(32)
   .refine((items) => new Set(items).size === items.length);
+export const pluginPermissionsSchema = permissionList.max(maxDeclaredPermissions);
+// Legacy manifests may also grant basic capabilities absent from hhPlugin.permissions.
+export const pluginGrantsSchema = permissionList
+  .max(maxDeclaredPermissions + basicGrants.length)
+  .refine(
+    (items) =>
+      items.filter((item) => !isBasicPluginPermission(item)).length <= maxDeclaredPermissions,
+  );
+// Installation IDs are scoped to a Runtime instance. CLI commands without a prior review
+// target the current installation. Desktop confirmations always carry their original target.
+const installationId = z.uuid();
+export const pluginCommandSchemas = {
+  configure: z.strictObject({
+    config: z.record(z.string(), z.json()),
+    installationId: installationId.optional(),
+  }),
+  toggle: z.strictObject({ installationId: installationId.optional() }),
+  install: z.strictObject({
+    spec: z.string(),
+    allow: pluginGrantsSchema.optional(),
+    reviewPermissions: z.literal(true).optional(),
+    rollback: z.literal(true).optional(),
+    installationId: installationId.nullable().optional(),
+  }),
+  update: z.strictObject({
+    name: z.string().optional(),
+    checkOnly: z.boolean().optional(),
+    allow: pluginGrantsSchema.optional(),
+    version: z.string().optional(),
+    installationId: installationId.optional(),
+  }),
+  revoke: z.strictObject({
+    revoke: z.string(),
+    permissions: pluginGrantsSchema,
+    installationId: installationId.optional(),
+  }),
+  reapprove: z.strictObject({
+    reapprove: z.string(),
+    permissions: pluginGrantsSchema,
+    installationId,
+  }),
+  uninstall: z.strictObject({
+    target: z.string(),
+    by: z.enum(['id', 'package']).optional(),
+    purge: z.boolean().optional(),
+    installationId: installationId.optional(),
+  }),
+  stopTrial: z.strictObject({ trialId: z.string(), installationId: installationId.optional() }),
+};
 function permissions(arg: string) {
   if (!arg.startsWith('--allow=')) return;
-  return pluginPermissionsSchema.safeParse(arg.slice(8).split(',')).data;
+  return pluginGrantsSchema.safeParse(arg.slice(8).split(',')).data;
 }
 export function pluginInstallOptions(text: string) {
   const spec = pluginInstallCommand(text);
@@ -263,9 +401,12 @@ export function pluginInstallOptions(text: string) {
 }
 
 export interface PluginUpdateOptions {
+  installationId?: string;
   allow?: string[];
   name?: string;
   checkOnly?: boolean;
+  /** Apply a named grant only to the version the user reviewed. */
+  version?: string;
 }
 
 /** The installed version is the version observed before this command. */
@@ -275,8 +416,22 @@ export interface PluginUpdateResult {
   currentVersion: string;
   latestVersion?: string;
   status: 'current' | 'available' | 'updated' | 'failed';
-  error?: 'check_failed' | 'update_failed' | 'approval_required' | 'restore_failed';
+  reason?: PluginInstallReason;
+  error?:
+    | 'check_failed'
+    | 'update_failed'
+    | 'approval_required'
+    | 'restore_failed'
+    | 'incompatible_runtime';
+  requiredRuntimeApi?: string;
+  runtimeApiVersion?: string;
   requiredPermissions?: string[];
+}
+
+export interface PluginUninstallOptions {
+  installationId?: string;
+  by?: 'id' | 'package';
+  purge?: boolean;
 }
 
 export interface PluginUninstallResult {
@@ -284,6 +439,7 @@ export interface PluginUninstallResult {
   pluginId: string;
   version: string;
   status: 'uninstalled';
+  data: 'retained' | 'purged';
 }
 
 export function pluginUpdateOptions(args: readonly string[]): PluginUpdateOptions | undefined {
@@ -307,11 +463,20 @@ export function pluginUpdateCommand(text: string) {
 }
 
 export function pluginUninstallOptions(args: readonly string[]) {
-  if (args.length !== 1) return;
-  const target = args[0]!.trim();
+  const target = args[0];
   if (!target || target.length > 214 || /\s/.test(target)) return;
-  if (pluginPackageSpec(target)?.name === target || /^[a-z][a-z0-9-]{0,63}$/.test(target))
-    return { target };
+  const options: PluginUninstallOptions = {};
+  for (const flag of args.slice(1)) {
+    if (flag === '--purge' && !options.purge) options.purge = true;
+    else if (flag === '--id' && !options.by) options.by = 'id';
+    else if (flag === '--package' && !options.by) options.by = 'package';
+    else return;
+  }
+  if (
+    (options.by !== 'id' && pluginPackageSpec(target)?.name === target) ||
+    (options.by !== 'package' && /^[a-z][a-z0-9-]{0,63}$/.test(target))
+  )
+    return { target, ...options };
 }
 
 export function pluginUninstallCommand(text: string) {

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, request } from 'node:http';
@@ -12,6 +12,7 @@ import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
+import { createChatClient } from '../../packages/client-sdk/dist/index.js';
 
 test('the native development service keeps its scope when its port changes', () => {
   const service = (port, file, token) =>
@@ -87,6 +88,48 @@ test(
   },
 );
 
+test('Windows client bridge preserves large plugin trials and limits unrelated requests', async (t) => {
+  if (
+    process.platform !== 'win32' &&
+    !/^10\./m.test(spawnSync('dotnet', ['--list-sdks'], { encoding: 'utf8' }).stdout)
+  )
+    return t.skip('Requires .NET 10');
+  const dir = await mkdtemp(join(tmpdir(), 'hh-windows-request-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await copyFile('tests/desktop/windows-request-body.cs', join(dir, 'Program.cs'));
+  await copyFile(
+    'apps/desktop/native-windows/HH.Desktop.Windows/InstalledRequestBody.cs',
+    join(dir, 'InstalledRequestBody.cs'),
+  );
+  const project = join(dir, 'Check.csproj');
+  await writeFile(
+    project,
+    `<Project Sdk="Microsoft.NET.Sdk">
+      <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <OutputType>Exe</OutputType>
+        <Nullable>enable</Nullable>
+      </PropertyGroup>
+    </Project>`,
+  );
+  const payloads = [];
+  const client = createChatClient({
+    async request(route, method, body) {
+      assert.equal(route, '/v1/plugins/install');
+      assert.equal(method, 'POST');
+      const file = join(dir, 'trial-' + payloads.length + '.json');
+      await writeFile(file, JSON.stringify(body));
+      payloads.push(file);
+    },
+  });
+  await client.inspectPluginTrial({ archive: Buffer.alloc(96 * 1024).toString('base64') });
+  await client.startPluginTrial({
+    files: [{ path: 'entry.js', data: Buffer.alloc(8 * 1024 * 1024).toString('base64') }],
+  });
+  assert.equal(payloads.length, 2);
+  execFileSync('dotnet', ['run', '--project', project, '--', ...payloads], { stdio: 'inherit' });
+});
+
 test('Windows client bridge forwards Runtime, grouped task and Goal draft requests', async (t) => {
   const start = async (handler) => {
     const server = createServer(handler).listen(0, '127.0.0.1');
@@ -94,8 +137,13 @@ test('Windows client bridge forwards Runtime, grouped task and Goal draft reques
     t.after(() => new Promise((resolve) => server.close(resolve)));
     return 'http://127.0.0.1:' + server.address().port;
   };
-  const gateway = await start((request, response) => {
+  const gateway = await start(async (request, response) => {
     response.setHeader('content-type', 'application/json');
+    if (request.url === '/v1/plugins/install') {
+      const chunks = [];
+      for await (const chunk of request) chunks.push(chunk);
+      return response.end(JSON.stringify({ size: Buffer.concat(chunks).length }));
+    }
     response.end(JSON.stringify({ route: request.url, method: request.method }));
   });
   const accounts = desktopAccounts({ url: gateway, token: 'gateway' }, 'workspace', {
@@ -118,6 +166,20 @@ test('Windows client bridge forwards Runtime, grouped task and Goal draft reques
     cookie: 'hh_desktop_session=' + Buffer.from(json).toString('base64url'),
     'x-hh-identity': createHash('sha256').update(json).digest('hex'),
   };
+  const post = (route, body) =>
+    fetch(origin + '/hh-api/v1/plugins/' + route, {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  const archive = Buffer.alloc(96 * 1024).toString('base64');
+  for (const trial of [{ trial: { archive }, inspect: true }, { trial: { archive } }]) {
+    const uploaded = await post('install', trial);
+    assert.equal(uploaded.status, 200);
+    assert.equal((await uploaded.json()).size, Buffer.byteLength(JSON.stringify(trial)));
+  }
+  assert.equal((await post('install', { spec: archive })).status, 413);
+  assert.equal((await post('update', { trial: { archive } })).status, 413);
   for (const [method, route] of [
     ['GET', '/v1/runtime-profiles?kind=codex&view=main'],
     ...['codex', 'pi', 'opencode', 'openclaw', 'claude-code'].map((kind) => [

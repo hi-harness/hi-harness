@@ -4,7 +4,7 @@ import {
   acpEntryIdentity,
   harnessKinds,
   installPluginPackage,
-  latestPluginVersion,
+  latestPluginRelease,
 } from '../install/harness-tools.js';
 import { runPluginCommandFromChat } from '../plugins/install-command.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
@@ -52,6 +52,7 @@ import { createDiagnosticService } from '@hi-harness/diagnostics';
 import { createDesktopDiagnosticReports } from './desktop-diagnostic-reports.js';
 import {
   localDirectoryHasEntries,
+  removePrivateFile,
   readLocalConfigText,
   writePrivateTextFile,
 } from '@hi-harness/fs';
@@ -648,23 +649,45 @@ async function startWithProvider(
   const pluginSecrets = createRuntimeSecretStore(
     join(config.storage.dataRoot, 'auth', 'plugin-secrets.json'),
   );
+  // Keep package credentials separately so a purge never enumerates or removes other owners' keys.
+  const packageSecretFile = (context: RequestContext, dataId: string) => {
+    const hash = createHash('sha256')
+      .update(JSON.stringify([dataScopeKey(context.scope), dataId]))
+      .digest('hex');
+    return join(config.storage.dataRoot, 'auth', 'plugin-data', hash + '.json');
+  };
   // A custom installer may use private package names. Never send them to npm by default.
   const lookupVersion =
     dependencies.latestPluginVersion ??
-    (dependencies.installPluginPackage ? undefined : latestPluginVersion);
+    (dependencies.installPluginPackage ? undefined : latestPluginRelease);
   const plugins = createPluginHost({
     packages: {
       root: resolve(config.storage.dataRoot, 'plugins', 'npm'),
       install: dependencies.installPluginPackage ?? installPluginPackage,
       ...(lookupVersion && { latestVersion: lookupVersion }),
     },
-    mountChannel(context, plugin, restore) {
+    mountChannel(context, plugin, restore, trial, dataId) {
       if (!ingestion) throw new ApplicationError('unavailable', 'Channel host is not ready');
-      return ingestion.channels.mountPackage(context, plugin, restore);
+      return ingestion.channels.mountPackage(context, plugin, restore, trial, dataId);
+    },
+    purgeChannel(context, dataId) {
+      if (!ingestion) throw new ApplicationError('unavailable', 'Channel host is not ready');
+      return ingestion.channels.purgePackage(context, dataId);
     },
     displayLanguage: () => readAppDisplayLanguage(deviceEnvironmentFile),
-    secrets: (context, pluginId) =>
-      createScopedSecretStore(pluginSecrets, context, 'plugin', pluginId),
+    secrets: (context, dataId) =>
+      createScopedSecretStore(
+        dataId.startsWith('npm:')
+          ? createRuntimeSecretStore(packageSecretFile(context, dataId))
+          : pluginSecrets,
+        context,
+        'plugin',
+        dataId,
+      ),
+    async purgeSecrets(context, dataId) {
+      // Pre-namespace installations used a shared file with irreversible hashed key names.
+      if (dataId.startsWith('npm:')) await removePrivateFile(packageSecretFile(context, dataId));
+    },
     ideaBindings(pluginId, ideaId) {
       const service = nativeRuntime?.followups;
       if (!service) throw new ApplicationError('unavailable', 'Goal follow-ups are unavailable');
@@ -702,6 +725,10 @@ async function startWithProvider(
   try {
     for (const registration of registrations) {
       const id = registration.definition.manifest.id;
+      if (registration.developmentTrial) {
+        plugins.register(registration);
+        continue;
+      }
       plugins.register({
         ...registration,
         ...(config.pluginDefaults?.[id] ? { defaults: config.pluginDefaults[id] } : {}),

@@ -538,7 +538,12 @@ export function desktopAccounts(
           if (!request.headers['content-type']?.startsWith('application/json'))
             throw error('invalid_request');
           const chunks = [];
-          const limit = path === '/hh-api/v1/chat/skills' ? 1024 * 1024 : 128 * 1024;
+          const limit =
+            path === '/hh-api/v1/plugins/install'
+              ? 12 * 1024 * 1024
+              : path === '/hh-api/v1/chat/skills'
+                ? 1024 * 1024
+                : 128 * 1024;
           let length = 0;
           for await (const chunk of request) {
             length += chunk.length;
@@ -550,6 +555,8 @@ export function desktopAccounts(
           } catch {
             throw error('invalid_request');
           }
+          if (path === '/hh-api/v1/plugins/install' && length > 128 * 1024 && !body?.trial)
+            throw error('too_large', 413);
         }
         const requestedGeneration = generation;
         const identity = selected(request);

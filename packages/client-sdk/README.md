@@ -1,5 +1,21 @@
 # @hi-harness/client-sdk
 
+`hh plugin create @example/hello-harness` 在当前目录新建 `hello-harness/`。也可省略 npm 作用域。目录名和插件 ID 相同，支持小写字母开头、最多 64 位的小写字母、数字和连字符。路径已存在时拒绝写入。生成的扩展包含可配置的问候语、双语设置页和测试，无需安装依赖或连接 Runtime。
+
+```sh
+cd hello-harness
+npm test
+hh plugin validate .
+npm pack
+hh plugin validate example-hello-harness-0.1.0.tgz
+```
+
+修改 `ui/index.js` 后运行 `npm run build` 重算 UI 文件摘要，再验证和打包。修改版本时同步更新 `package.json` 和 `index.js`。
+
+`hh plugin list` 列出当前助手的插件实例。`hh plugin info <id>` 显示身份、授权、兼容性和诊断等信息。`hh plugin disable <id>` 和 `hh plugin enable <id>` 按清单 ID 停用和启用插件。四个命令使用 `HH_URL`、`HH_API_TOKEN` 和可选的 `HH_AGENT_ID`，输出不包含插件配置。
+
+`hh plugin validate [directory|file.tgz]` 在 CLI 所在机器上离线检查编译目录或 npm 压缩包。省略路径时检查当前目录，无需 Gateway 凭据。成功输出 JSON，失败返回非零退出码。详见[插件开发指南](../../docs/zh/developers/plugin.md)。
+
 `createIngestionClient` 支持本机 Gateway 连接参数，也可使用桌面宿主已有的请求通道，在当前账号和 PA 范围内查询活动记录及投递状态。
 `backgroundBudget()` 与 `saveBackgroundBudget({limit?, timezone?})` 读取/修改当前账号后台预算；快照包含全部助理的本周期来源用量，与 `modelUsage` 历史查询独立。
 
@@ -43,7 +59,7 @@ createChatClient({ request }) 已提供 Profile 查询、主聊创建/读取/发
 
 ChatTransport 可提供 connect；`client.watch(conversationId, {cursor?,limit?,onSnapshot,onState,onError})` 返回 refresh/close。传入初始 ChatSnapshot.cursor 后，WS 从该水位补齐，快照之后没有变化就不再 GET；没有游标或游标过期时重新对齐投影。支持完整 change 和轻量 invalidate 通知，只在当前会话变化时合并刷新；消息、Turn、Run、审批仍由服务端统一投影。空闲不定时 GET，读取失败退避重试，不重发业务命令。`client.close()` 清理全部订阅和重试，忽略迟到响应；切换账号/Agent 必须销毁旧 client、快照及游标，并使用新的可信 Transport。WS 服务端空闲检查只读取轻量持久游标。 显式调用订阅的 `refresh()` 会丢弃尚未返回的旧投影，并在同一同步连接上读取新投影，供会话切换执行器或模型后使用。`limit` 是每次读取时取值的函数，决定快照包含的最近消息条数（默认 200）；桌面滚到顶部且 `hasEarlier` 时加大 200 后 `refresh()`，并保持滚动位置。
 
-ChatClient 提供 pluginCatalog/plugins/configurePlugin/setPluginEnabled/pluginUi/pluginRequest，复用已有身份 Transport。pluginRequest 仅接受字面量相对路由，UI 不接收凭据；操作失败不自动重试。
+ChatClient 提供 pluginCatalog/plugins/configurePlugin/setPluginEnabled/pluginUi/pluginRequest，复用已有身份 Transport。对已选中的 npm 插件和试装，调用 `configurePlugin(id, config, installationId)` 和 `setPluginEnabled(id, enabled, installationId)` 时传回原列表项的实例 ID。pluginRequest 仅接受字面量相对路由，UI 不接收凭据；操作失败不自动重试。
 
 `setGoalState(goalId, state, expectedRevision)` 直接暂停、恢复或结束关注，返回已保存的 Goal；使用版本校验，不自动重试。
 
@@ -124,6 +140,10 @@ task(taskId) 通过 GET /v1/tasks/:taskId 读取单条可见任务及其 revisio
 技能客户端用 `syncSkills(sourceId)` 同步发行提供的来源，读取和删除时使用列表中的 `source` 与安装名。
 
 `hh install <package>[@version]` 调用 `chat.installPlugin(spec, allow?)`。主聊直接提交安装命令使用 `installPluginFromChat(conversationId, text, clientMessageId)`。两个入口均不自动重试。权限和包格式见[插件指南](../../docs/zh/developers/plugin.md)。
+
+`chat.reapprovePlugin(id, installationId, permissions)` 重新授权当前安装实例。传入插件列表返回的 `installationId` 和完整的 `details.revoked`。桌面操作发生 409 冲突后刷新列表重新确认，禁止自动重放。
+
+`hh uninstall <target> [--id|--package] [--purge]` 调用 `chat.uninstallPlugin(target, { by, purge })`。包名与另一插件的 ID 重名时须显式指定目标。卸载回执中的 `data` 为 `retained` 或 `purged`。
 
 `hh update [package] [--check]` 调用 `chat.updatePlugins({ name, checkOnly, allow })`，输出逐包结果。主聊使用 `updatePluginsFromChat(conversationId, text, clientMessageId)`。省略包名时处理当前助手的全部 npm 插件，`--check` 只查询版本。
 

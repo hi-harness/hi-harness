@@ -164,20 +164,21 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
     latestPluginVersion: async () => '1.1.0',
     async installPluginPackage(name, target) {
       pluginInstalls++;
+      const version = '1.0.0';
       const dir = join(target, 'node_modules', name);
       await mkdir(dir, { recursive: true });
       await writeFile(
         join(dir, 'package.json'),
         JSON.stringify({
           name,
-          version: '1.0.0',
+          version,
           hhPlugin: { kind: 'extension', entry: 'index.mjs' },
         }),
       );
       await writeFile(
         join(dir, 'index.mjs'),
         `export default {
-        manifest:{id:'scope-test',kind:'extension',version:'1',contractVersion:1,implementation:'implemented'},
+        manifest:{id:'scope-test',kind:'extension',version:${JSON.stringify(version)},contractVersion:1,implementation:'implemented'},
         async create(ctx){if(ctx.request.scope.accountId!==${JSON.stringify(employee)}) throw Error('Wrong account');}
       }`,
       );

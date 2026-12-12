@@ -7,16 +7,25 @@ import {
   pluginUninstallOptions,
   pluginUpdateCommand,
   pluginUpdateOptions,
+  type PluginView,
   type RecallMode,
 } from '@hi-harness/contracts';
 import { createChatClient } from './chat.js';
 import { createGatewayClient, GatewayClientError } from './client.js';
 import { createMemoryClient } from './memory.js';
 
+const uninstallUsage = 'hh uninstall <target> [--id|--package] [--purge]';
 const usage = `Usage
+  hh plugin create <name>                                  Create a new local extension project (name or @scope/name)
+  hh plugin list                                           List plugins for the selected assistant
+  hh plugin info <id>                                      Inspect a plugin by manifest ID
+  hh plugin enable <id>                                    Enable a plugin by manifest ID
+  hh plugin disable <id>                                   Disable a plugin by manifest ID
+  hh plugin validate [directory|file.tgz]                   Check a built plugin offline (default: current directory)
   hh install <package>[@version] [--allow=permission,...]    Install and enable a trusted npm plugin
   hh update [package] [--check] [--allow=permission,...]     Grant new permissions only for a named update
-  hh uninstall <package|pluginId>                            Uninstall a user-installed npm plugin
+  ${uninstallUsage}           Uninstall by plugin ID or package name
+                                                            Keep plugin-owned local data unless --purge is set
   hh memory generate --profile ID --text TEXT [--request-id ID] [--wait-seconds SECONDS]
   hh memory recall --query TEXT [--mode hybrid|keyword|vector|graph] [--top-k COUNT]
   hh chat send --text TEXT [--profile ID | --conversation ID] [--request-id ID] [--wait-seconds SECONDS]
@@ -201,9 +210,74 @@ async function send(args: string[]) {
   };
 }
 
+// Project only user-facing metadata. Runtime views also contain private configuration.
+function pluginSummary(view: PluginView) {
+  const { id, name, kind, version } = view.manifest;
+  return {
+    id,
+    name,
+    kind,
+    version,
+    state: view.state,
+    desiredEnabled: view.desiredEnabled,
+    source: view.developmentTrial ? 'trial' : view.packageName ? 'npm' : 'bundled',
+    packageName: view.packageName,
+  };
+}
+
+async function pluginCommand(command: string | undefined, args: string[]) {
+  if (command === 'validate') {
+    if (args.length > 1 || args[0]?.startsWith('-') || args[0] === '')
+      throw new Error('Usage: hh plugin validate [directory|file.tgz]');
+    const { validatePluginPackage } = await import('@hi-harness/plugin-sdk/validate');
+    return validatePluginPackage(args[0] ?? '.');
+  }
+  if (command === 'create') {
+    if (args.length !== 1 || !args[0]) throw new Error('Usage: hh plugin create <name>');
+    const { createPluginProject } = await import('@hi-harness/plugin-sdk/validate');
+    return createPluginProject(args[0]);
+  }
+  if (command === 'list') {
+    if (args.length) throw new Error('Usage: hh plugin list');
+    return (await clients().chat.plugins()).items.map(pluginSummary);
+  }
+  if (command !== 'info' && command !== 'enable' && command !== 'disable')
+    throw new Error('Unknown plugin command. Run hh --help for usage.');
+  const [id] = args;
+  if (args.length !== 1 || !id || !/^[a-z][a-z0-9-]{0,63}$/.test(id))
+    throw new Error('Usage: hh plugin ' + command + ' <id>');
+  const { chat } = clients();
+  if (command !== 'info')
+    return pluginSummary(await chat.setPluginEnabled(id, command === 'enable'));
+  const view = (await chat.plugins()).items.find((item) => item.manifest.id === id);
+  if (!view) throw new Error('Plugin not found: ' + id);
+  const { details } = view;
+  return {
+    ...pluginSummary(view),
+    description: view.manifest.description,
+    capabilities: view.manifest.capabilities ?? [],
+    configurationSource: view.configurationSource,
+    grants: view.grants,
+    storageCollections: view.storageCollections,
+    author: details?.author,
+    runtimeApi: details?.runtimeApi,
+    history: details?.history,
+    permissions: details?.permissions,
+    revoked: details?.revoked,
+    addedPermissions: details?.addedPermissions,
+    removedPermissions: details?.removedPermissions,
+    activationMs: details?.activationMs,
+    diagnostics: details?.diagnostics.map(({ at, event, code }) => ({ at, event, code })),
+  };
+}
+
 async function main([group, command, ...args]: string[]) {
   if (group === undefined || [group, command, ...args].includes('--help')) {
     console.log(usage);
+    return;
+  }
+  if (group === 'plugin') {
+    console.log(JSON.stringify(await pluginCommand(command, args)));
     return;
   }
   if (group === 'update') {
@@ -215,9 +289,10 @@ async function main([group, command, ...args]: string[]) {
     return;
   }
   if (group === 'uninstall') {
-    const input = command && args.length === 0 ? pluginUninstallOptions([command]) : undefined;
-    if (!input) throw new Error('Usage: hh uninstall <package|pluginId>');
-    console.log(JSON.stringify(await clients().chat.uninstallPlugin(input.target)));
+    const input = command && pluginUninstallOptions([command, ...args]);
+    if (!input) throw new Error('Usage: ' + uninstallUsage);
+    const { target, ...options } = input;
+    console.log(JSON.stringify(await clients().chat.uninstallPlugin(target, options)));
     return;
   }
   if (group === 'install') {

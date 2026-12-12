@@ -1,0 +1,176 @@
+import { useState } from 'react';
+import { pluginPackageSpec } from '@hi-harness/contracts/plugin';
+import type { PluginInstallFailure, PluginUpdateResult, PluginView } from '@hi-harness/contracts';
+import { client } from '../../host/chat-client.js';
+import { t } from '../../i18n/locale.js';
+
+export function packageError(name: string, result: PluginInstallFailure | PluginUpdateResult) {
+  const installing = 'state' in result;
+  const reason = !installing && result.error === 'update_failed' ? result.reason : result.error;
+  switch (reason) {
+    case 'incompatible_runtime':
+      if (result.requiredRuntimeApi && result.runtimeApiVersion)
+        return t(installing ? 'plugins.incompatibleInstall' : 'plugins.incompatibleRuntime', {
+          name,
+          required: result.requiredRuntimeApi,
+          current: result.runtimeApiVersion,
+        });
+      break;
+    case 'check_failed':
+      return t('plugins.checkFailed', { name });
+    case 'download_failed':
+      return t('plugins.downloadFailed', { name });
+    case 'invalid_package':
+      return t('plugins.invalidPackage', { name });
+    case 'conflict':
+      return t('plugins.packageConflict', { name });
+    case 'activation_failed':
+      return t('plugins.activationFailed', { name });
+    case 'restore_failed':
+      return t('plugins.restoreFailed', { name });
+  }
+  return installing ? t('plugins.installFailed') : t('plugins.updateFailed', { name });
+}
+
+export const grantLabels = {
+  install: 'plugins.installGrantSubmit',
+  update: 'plugins.updateGrantSubmit',
+  rollback: 'plugins.rollbackGrantSubmit',
+  reapprove: 'plugins.reapproveGrantSubmit',
+} as const;
+
+type InstallTarget =
+  | { action: 'install'; installationId: string | null }
+  | { action: 'rollback'; installationId: string };
+
+type PermissionReview = {
+  name: string;
+  version: string;
+  permissions: string[];
+} & (
+  | InstallTarget
+  | { action: 'update'; installationId: string }
+  | { action: 'reapprove'; installationId: string; id: string }
+);
+
+export function usePackageCommands(
+  instances: readonly PluginView[],
+  action: (id: string, run: () => Promise<void | 'unchanged'>) => Promise<boolean>,
+  setError: (value: { message: string }) => void,
+  setNotice: (message: string) => void,
+) {
+  const [installing, setInstalling] = useState(false);
+  const [installSpec, setInstallSpec] = useState('');
+  const [review, setReview] = useState<PermissionReview>();
+  function closeInstall() {
+    setInstalling(false);
+    setInstallSpec('');
+  }
+  async function submitInstall(spec: string, allow?: string[], target?: InstallTarget) {
+    const pkg = pluginPackageSpec(spec);
+    if (!pkg || (target?.action === 'rollback' && !pkg.version)) {
+      setError({ message: t('plugins.installInvalidSpec') });
+      return;
+    }
+    await action('__install__', async () => {
+      setReview(undefined);
+      const selected = target ?? {
+        action: 'install' as const,
+        installationId:
+          instances.find((v) => v.removable && v.packageName === pkg.name)?.installationId ?? null,
+      };
+      const installed =
+        selected.action === 'rollback'
+          ? await client.rollbackPlugin(pkg.name, pkg.version!, allow, selected.installationId)
+          : await client.installPluginWithReview(spec, allow, selected.installationId);
+      if (installed.state === 'approval_required') {
+        closeInstall();
+        setReview({
+          ...selected,
+          name: pkg.name,
+          version: installed.version,
+          permissions: installed.requiredPermissions,
+        });
+        return 'unchanged';
+      }
+      if (installed.state === 'failed') {
+        setError({ message: packageError(pkg.name, installed) });
+        if (installed.error !== 'restore_failed' && installing) return 'unchanged';
+        closeInstall();
+        return;
+      }
+      window.dispatchEvent(new Event('hh-speech-settings-changed'));
+      closeInstall();
+      setNotice(
+        t(
+          selected.action === 'rollback'
+            ? installed.state === 'disabled'
+              ? 'plugins.rollbackDisabled'
+              : 'plugins.rollbackSuccess'
+            : 'plugins.installSuccess',
+          { name: installed.name, version: installed.version },
+        ),
+      );
+    });
+  }
+  function confirmPermissions(review: PermissionReview) {
+    if (review.action === 'reapprove')
+      return action(review.id, async () => {
+        setReview(undefined);
+        await client.reapprovePlugin(review.id, review.installationId, review.permissions);
+        window.dispatchEvent(new Event('hh-speech-settings-changed'));
+        setNotice(t('plugins.reapproved', { name: review.name, version: review.version }));
+      });
+    if (review.action === 'update')
+      return updatePlugin(review.name, review.installationId, review.version, review.permissions);
+    return submitInstall(review.name + '@' + review.version, review.permissions, review);
+  }
+  function updatePlugin(name: string, installationId: string, version?: string, allow?: string[]) {
+    return action(name, async () => {
+      setReview(undefined);
+      const [result] = await client.updatePlugins({
+        installationId,
+        name,
+        ...(version && { version }),
+        ...(allow && { allow }),
+      });
+      if (
+        result?.error === 'approval_required' &&
+        result.latestVersion &&
+        result.requiredPermissions?.length
+      ) {
+        setReview({
+          action: 'update',
+          installationId,
+          name,
+          version: result.latestVersion,
+          permissions: result.requiredPermissions,
+        });
+        return 'unchanged';
+      } else if (result?.status === 'updated') {
+        window.dispatchEvent(new Event('hh-speech-settings-changed'));
+        setNotice(
+          t('plugins.updatedTo', { name, version: result.latestVersion ?? result.currentVersion }),
+        );
+      } else if (result?.status === 'current') {
+        setNotice(t('plugins.upToDate', { name, version: result.currentVersion }));
+      } else {
+        setError({
+          message: result ? packageError(name, result) : t('plugins.updateFailed', { name }),
+        });
+      }
+    });
+  }
+  return {
+    installing,
+    setInstalling,
+    installSpec,
+    setInstallSpec,
+    review,
+    setReview,
+    closeInstall,
+    submitInstall,
+    confirmPermissions,
+    updatePlugin,
+  };
+}

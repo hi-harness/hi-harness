@@ -2,6 +2,14 @@
 
 ## Publishing the plugin author SDK
 
+`hh plugin validate` checks author dependencies and built assets offline. The workspace host exposes `@hi-harness/plugin-sdk/validate` to the CLI. Only the root and `/browser` ship to npm. `pnpm check:workspace` limits bundled plugins to the SDK, contracts and their existing integration dependencies. `build:npm` checks the published JavaScript exports against the validator’s list.
+
+The loader checks the exported manifest version against `package.json`. Installed npm plugins have a private data identity per assistant. Uninstall drops configuration and grants. Retained records, credentials and channel state belong to the same package name, plugin ID and kind. Reinstallation checks the saved schema before committing a migration. Use `--purge` to remove Runtime-managed data.
+
+The PluginHost owns activation, disposal and each assistant's mutation queue. The package manager handles installation, version switches and removal. Registry lookups share four slots per host. Manual updates stage one package at a time per assistant outside the mutation queue. Before switching, the host checks the installation ID and the settings snapshot inside the queue. A stale candidate is discarded. Purge collects record IDs by cursor before deleting them in the same transaction. Permission and trial commands use the same instance registry. Desktop confirmations are bound to a Runtime-issued installation ID that changes on replacement, revocation and Runtime restart. Reapproval checks the exact revoked grants and activates the existing package.
+
+Development trials use per-assistant memory for settings, private records, credentials and npm channel state. Restarting the Runtime discards it. Shared hooks and external writes still affect their targets. See the [plugin guide](../../docs/developers/plugin.md).
+
 The public package `@hi-harness/plugin-sdk` ships the extension and channel authoring API and the browser entry point. The workspace build also includes the host APIs used by Runtime. Public declarations are generated from the same TypeScript contracts. See the [npm package README](npm/README.md) for an example.
 
 1. Update the version in [npm/package.json](npm/package.json). Run `pnpm --filter @hi-harness/plugin-sdk build:npm` from the repository root and inspect the release with `npm pack ./packages/plugin-sdk/dist/npm --dry-run`.
@@ -119,6 +127,10 @@ ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，�
 
 ## 运行中安装扩展和渠道
 
+`hh plugin create @example/hello-harness` 生成带配置、双语页面与测试的独立扩展。`hh plugin validate` 可离线校验目录或 npm 压缩包。桌面试装只加载通过检查的入口、相对依赖和 UI 文件，使用临时目录和独立的会话内数据。插件仍拥有 Runtime 进程的系统权限。
+
+宿主按助手保存最近 10 个可供回退的历史版本号。回退复用安装、权限审核及数据版本保护，不保存数据快照。撤销权限会停用插件，重新授权前不能直接启用。激活耗时和最近 20 条诊断事件仅保存在实例内存中。回归见[管理测试](../../tests/plugins/plugin-management.integration.test.mjs)。
+
 配置 `PluginHostDependencies.packages` 后，`install(context, spec)` 为当前作用域安装并启用可信 npm 扩展。发行目录保持静态，作用域目录由 `initialize(context)` 后的 `catalog(context)` 读取。新实例在启动和设置提交成功后发布。已停用的扩展恢复时不导入模块。工具通过稳定的 `plugins_discover` 和 `plugins_execute` 按插件 ID 路由，继续沿用可用性检查、调用排空和撤销。兼容范围及示例见[插件指南](../../docs/zh/developers/plugin.md)。
 
 `update(context, { name, checkOnly })` 通过 `packages.latestVersion` 查询已安装扩展，按 SemVer 判断是否有更新。检查模式只查询版本。更新时在独立目录安装精确版本，核对插件 ID，保留配置和启停状态。普通扩展先启动并提交新实例，再排空旧调用并释放资源。独占扩展、渠道和数据版本变化先停止旧实例，失败时尝试恢复，恢复失败单独报告。失败按包返回，其他插件继续更新。
@@ -128,3 +140,5 @@ ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，�
 通过 `hhPlugin.permissions` 申请额外权限。`hooks.on` 只异步通知已提交的新增消息、会话变更和事件。`storage.intercept` 只允许授权的集合。`resources.interval/listen/defer` 绑定当前激活周期，宿主在中止和排空调用后执行清理。`hhPlugin.schemaVersion` 升级时，私有数据转换和插件注册信息在同一事务中提交。详见[运行中安装测试](../../tests/plugins/npm-lifecycle.integration.test.mjs)。
 
 媒体模型配置支持插件级 `MediaService` 预设扩展、`MediaModelSettingsOptions.discoverModels` 模型发现回调，以及 `SpeechInputAdapters` / `SpeechOutputAdapters` 协议注入。内部供应商可在下游插件接入，不需要修改共用桌面界面，也不通过全局可变目录影响其他插件。具体二次开发示例见[模型供应商扩展](../../docs/zh/developers/plugin.md#在二次开发发行中扩展模型供应商)。
+
+宿主插件 API 当前为 `1.0.0`。npm 插件可用 `hhPlugin.runtimeApi` 声明兼容范围。Runtime 在导入入口前检查范围，本地压缩包试装复用同一个加载器。示例见[插件开发指南](../../docs/zh/developers/plugin.md)。

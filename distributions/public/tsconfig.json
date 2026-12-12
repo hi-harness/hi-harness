@@ -73,6 +73,9 @@
     },
     {
       "path": "../../packages/fs"
+    },
+    {
+      "path": "../../packages/plugin-sdk"
     }
   ]
 }

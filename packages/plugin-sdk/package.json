@@ -15,6 +15,10 @@
     "./browser": {
       "types": "./dist/browser.d.ts",
       "import": "./dist/browser.js"
+    },
+    "./validate": {
+      "types": "./dist/validate.d.ts",
+      "import": "./dist/validate.js"
     }
   },
   "files": [
@@ -35,7 +39,9 @@
     "fflate": "0.8.2",
     "sax": "1.6.1",
     "semver": "7.8.6",
-    "ws": "8.22.0"
+    "ws": "8.22.0",
+    "acorn": "8.16.0",
+    "acorn-walk": "8.3.5"
   },
   "devDependencies": {
     "@types/node": "22.20.5",

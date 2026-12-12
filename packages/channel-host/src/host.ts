@@ -19,7 +19,12 @@ import {
   type ChannelSyncStatus,
   type ChannelErrorCode,
 } from '@hi-harness/contracts';
-import { singleApplication, type ChannelRegistration } from '@hi-harness/plugin-sdk';
+import type { StorageTransaction, StorageTransactionOptions } from '@hi-harness/storage';
+import {
+  type PluginTrial,
+  singleApplication,
+  type ChannelRegistration,
+} from '@hi-harness/plugin-sdk';
 import { randomUUID, createHash } from 'node:crypto';
 import { createLogger } from '@hi-harness/observability';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -57,7 +62,7 @@ type ConnectionStart = {
 
 export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   const log = createLogger('channel-host');
-  const statusWrites = new Set<Promise<unknown>>();
+  const statusWrites = new Map<Promise<unknown>, string>();
   const watches = new Set<() => void>();
   const registrations = new Map<string, ChannelRegistration>();
   const deployments = new Map(
@@ -69,9 +74,26 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   for (const deployment of deployments.values()) deps.registry?.register(deployment);
   // Dynamic deployments belong to one assistant. Never publish them to the distribution registry.
   const mounted = new Map<string, ReturnType<typeof singleApplication>>();
+  // The SDK owns trial data across re-enables. This host borrows it only while mounted.
+  const trials = new Map<string, PluginTrial>();
+  function connectionRecords<T>(
+    context: RequestContext,
+    id: string,
+    operation: (tx: Pick<StorageTransaction, 'get' | 'put'>) => Promise<T>,
+    options?: StorageTransactionOptions,
+  ) {
+    // An expired trial must never fall back to the durable store.
+    if (!registrations.has(id)) return Promise.reject(new ChannelError('not_connected'));
+    const trial = trials.get(id);
+    return trial
+      ? trial.transaction(operation)
+      : deps.storage.transaction(context, operation, options);
+  }
   const retiring = new Set<string>();
   const packageKey = (context: RequestContext, pluginId: string) =>
     JSON.stringify([dataScopeKey(context.scope), context.principalId, pluginId]);
+  const packageConnectionId = (context: RequestContext, dataId: string) =>
+    'npm-' + createHash('sha256').update(packageKey(context, dataId)).digest('hex').slice(0, 40);
   const deploymentFor = (context: RequestContext, pluginId: string) =>
     deployments.get(pluginId) ?? mounted.get(packageKey(context, pluginId));
   function register(registration: ChannelRegistration) {
@@ -183,6 +205,16 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     JSON.stringify([context.principalId, id]);
   const groupKey = (context: RequestContext, id: string, groupId: string) =>
     JSON.stringify([context.principalId, id, groupId]);
+  async function purgeGroups(
+    tx: StorageTransaction,
+    collection: 'channel_checkpoints' | 'channel_sync',
+    context: RequestContext,
+    id: string,
+  ) {
+    // A read policy can hide records from lists, but must not silently exempt them from purge.
+    for await (const key of tx.channelGroupIds(collection, context.principalId, id))
+      await tx.delete(collection, key);
+  }
   const key = (context: RequestContext, id: string) =>
     JSON.stringify([
       context.scope.tenantId,
@@ -204,7 +236,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     return work;
   }
   async function save(context: RequestContext, connection: ChannelConnection) {
-    return deps.storage.transaction(context, async (tx) => {
+    return connectionRecords(context, connection.connectionId, async (tx) => {
       const id = localId(context, connection.connectionId);
       const previous = await tx.get<ChannelConnection & { presentation?: ChannelPresentation }>(
         'connections',
@@ -391,20 +423,18 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
 
   function persistStatus(context: RequestContext, id: string, status: ChannelSyncStatus) {
     const snapshot = structuredClone(status);
-    const work = deps.storage
-      .transaction(context, async (tx) => {
-        const recordId = groupKey(context, id, status.groupId);
-        const previous = await tx.get('channel_sync', recordId);
-        await tx.put('channel_sync', {
-          id: recordId,
-          expectedRevision: previous?.revision ?? null,
-          value: snapshot,
-        });
-      })
-      .catch(() =>
-        log.error('channel.sync.status_save_failed', { connectionId: id, groupId: status.groupId }),
-      );
-    statusWrites.add(work);
+    const work = connectionRecords(context, id, async (tx) => {
+      const recordId = groupKey(context, id, status.groupId);
+      const previous = await tx.get('channel_sync', recordId);
+      await tx.put('channel_sync', {
+        id: recordId,
+        expectedRevision: previous?.revision ?? null,
+        value: snapshot,
+      });
+    }).catch(() =>
+      log.error('channel.sync.status_save_failed', { connectionId: id, groupId: status.groupId }),
+    );
+    statusWrites.set(work, key(context, id));
     void work.finally(() => statusWrites.delete(work));
   }
 
@@ -414,7 +444,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   ): Promise<ChannelSyncStatus[]> {
     const current = active.get(key(context, id));
     if (current) return structuredClone([...current.statuses.values()]);
-    return deps.storage.transaction(context, async (tx) => {
+    return connectionRecords(context, id, async (tx) => {
       const result: ChannelSyncStatus[] = [];
       for (const group of collectionGroups(id) ?? [{ id: 'default' }]) {
         const saved = await tx.get<ChannelSyncStatus>(
@@ -431,7 +461,8 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     const identity = key(context, id);
     const current = background.get(identity);
     if (current) return current;
-    const saved = await deps.storage.transaction(context, (tx) =>
+    const registration = registrations.get(id);
+    const saved = await connectionRecords(context, id, (tx) =>
       tx.get<SavedBackgroundStatus>('channel_sync_background', localId(context, id)),
     );
     const loaded = background.get(identity);
@@ -447,7 +478,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       status.endedAt = new Date().toISOString();
       restored.lastFailure = status;
     }
-    background.set(identity, restored);
+    if (registrations.get(id) === registration) background.set(identity, restored);
     return restored;
   }
 
@@ -481,20 +512,18 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       active: [...state.active.values()],
       ...(state.lastFailure ? { lastFailure: state.lastFailure } : {}),
     });
-    const work = deps.storage
-      .transaction(context, async (tx) => {
-        const recordId = localId(context, id);
-        const previous = await tx.get('channel_sync_background', recordId);
-        await tx.put('channel_sync_background', {
-          id: recordId,
-          expectedRevision: previous?.revision ?? null,
-          value: snapshot,
-        });
-      })
-      .catch(() =>
-        log.error('channel.sync.status_save_failed', { connectionId: id, groupId: status.groupId }),
-      );
-    statusWrites.add(work);
+    const work = connectionRecords(context, id, async (tx) => {
+      const recordId = localId(context, id);
+      const previous = await tx.get('channel_sync_background', recordId);
+      await tx.put('channel_sync_background', {
+        id: recordId,
+        expectedRevision: previous?.revision ?? null,
+        value: snapshot,
+      });
+    }).catch(() =>
+      log.error('channel.sync.status_save_failed', { connectionId: id, groupId: status.groupId }),
+    );
+    statusWrites.set(work, key(context, id));
     void work.finally(() => statusWrites.delete(work));
   }
 
@@ -728,12 +757,36 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       options?: ConnectionStart,
     ): Promise<ChannelConnection>;
   } = {
-    async mountPackage(context, plugin, restore) {
+    async purgePackage(context, dataId) {
+      const id = packageConnectionId(context, dataId);
+      if (registrations.has(id)) throw new ChannelError('invalid_input');
+      const identity = key(context, id);
+      const recordId = localId(context, id);
+      await Promise.allSettled(
+        [...statusWrites].filter(([, owner]) => owner === identity).map(([work]) => work),
+      );
+      await deps.deleteIngressKey?.(context, id);
+      await deps.storage.transaction(
+        context,
+        async (tx) => {
+          await tx.delete('channel_checkpoints', recordId);
+          await purgeGroups(tx, 'channel_checkpoints', context, id);
+        },
+        { stream: 'events' },
+      );
+      await deps.storage.transaction(context, async (tx) => {
+        await tx.delete('connections', recordId);
+        await tx.delete('channel_sync_background', recordId);
+        await purgeGroups(tx, 'channel_sync', context, id);
+      });
+      background.delete(identity);
+    },
+    async mountPackage(context, plugin, restore, trial, dataId) {
       const pluginId = plugin.manifest.id;
       const address = packageKey(context, pluginId);
       if (closed || deployments.has(pluginId) || mounted.has(address))
         throw new ChannelError('invalid_input');
-      const id = 'npm-' + createHash('sha256').update(address).digest('hex').slice(0, 40);
+      const id = trial?.id ?? packageConnectionId(context, dataId ?? pluginId);
       const registration: ChannelRegistration = {
         connectionId: id,
         scope: context.scope,
@@ -743,6 +796,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       };
       const deployment = singleApplication({ registration, async close() {} });
       register(registration);
+      if (trial) trials.set(id, trial);
       mounted.set(address, deployment);
       async function stop() {
         if (mounted.get(address) !== deployment) return;
@@ -769,6 +823,13 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
           });
         } finally {
           registrations.delete(id);
+          if (trial) {
+            await trial.drain();
+            trials.delete(id);
+            background.delete(identity);
+            for (const [flowId, flow] of authorizationFlows)
+              if (flow.owner === identity) authorizationFlows.delete(flowId);
+          }
           mounted.delete(address);
           retiring.delete(id);
         }
@@ -776,7 +837,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       // Cold start uses restore() after all plugin hooks have been initialized.
       try {
         if (restore) {
-          const saved = await deps.storage.transaction(context, (tx) =>
+          const saved = await connectionRecords(context, id, (tx) =>
             tx.get<ChannelConnection>('connections', localId(context, id)),
           );
           if (saved && (saved.value.state === 'connected' || saved.value.state === 'connecting')) {
@@ -874,7 +935,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         }
       }
       return serial(context, id, async () => {
-        const saved = await deps.storage.transaction(context, (tx) =>
+        const saved = await connectionRecords(context, id, (tx) =>
           tx.get<ChannelConnection>('connections', localId(context, id)),
         );
         if (saved) return { ...saved.value, applicationId };
@@ -1122,12 +1183,14 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       }
     },
     async authorize(context, id, signal?: AbortSignal) {
-      if (!registrations.has(id) || !permitted(context, id)) throw new ChannelError('unauthorized');
-      const authorization = registrations.get(id)!.authorization;
+      const registration = registrations.get(id);
+      if (!registration || !permitted(context, id)) throw new ChannelError('unauthorized');
+      const authorization = registration.authorization;
       if (!authorization) throw new ChannelError('unsupported');
       if (signal?.aborted) throw new ChannelError('not_connected');
       await cancelAuthorization(context, id);
-      if (closed || signal?.aborted) throw new ChannelError('not_connected');
+      if (closed || signal?.aborted || registrations.get(id) !== registration || retiring.has(id))
+        throw new ChannelError('not_connected');
       const openingId = randomUUID();
       const abort = new AbortController();
       const entry = {
@@ -1262,8 +1325,9 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         const identity = key(context, id);
         if (closed || startSignal?.aborted || (retry && connectionRetries.get(identity) !== retry))
           throw new ChannelError('not_connected');
-        const plugin = registrations.get(id)?.plugin;
-        if (!plugin || !permitted(context, id)) throw new ChannelError('invalid_input');
+        const registration = registrations.get(id);
+        if (!registration || !permitted(context, id)) throw new ChannelError('invalid_input');
+        const { plugin } = registration;
         // An installed source must never start a configured connection owned by another plugin.
         if (expectedPluginId !== undefined && plugin.manifest.id !== expectedPluginId)
           throw new ChannelError('not_found');
@@ -1288,7 +1352,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         const starting: ChannelConnection = {
           connectionId: id,
           pluginId: plugin.manifest.id,
-          applicationId: registrations.get(id)?.applicationId ?? plugin.manifest.id,
+          applicationId: registration.applicationId ?? plugin.manifest.id,
           state: 'connecting',
         };
         // A newly created channel becomes durable only once its receiver is ready.
@@ -1350,6 +1414,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
             request: context,
             signal,
             reportSyncStatus: (status, kind = 'background') => {
+              if (registrations.get(id) !== registration) return;
               if (kind === 'poll') reportPoll(context, id, entry, status);
               else reportBackground(context, id, background, status);
             },
@@ -1358,11 +1423,13 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
               return deps.ingestBatch(context, values.map(ownedEvent));
             },
             async loadCheckpoint(connectionId, groupId) {
+              signal.throwIfAborted();
               if (connectionId !== id) throw new ChannelError('invalid_input');
               if (groupId !== undefined && !/^[a-zA-Z0-9_-]{1,100}$/.test(groupId))
                 throw new ChannelError('invalid_input');
-              return deps.storage.transaction(
+              return connectionRecords(
                 context,
+                id,
                 async (tx) =>
                   (
                     await tx.get<{ checkpoint: JsonValue }>(
@@ -1379,8 +1446,9 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                 throw new ChannelError('invalid_input');
               const writeSignal = runSignal ? AbortSignal.any([signal, runSignal]) : signal;
               writeSignal.throwIfAborted();
-              await deps.storage.transaction(
+              await connectionRecords(
                 context,
+                id,
                 async (tx) => {
                   writeSignal.throwIfAborted();
                   const recordId =
@@ -1407,7 +1475,8 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
             adapter.receive &&
             adapter.capabilities().ingress.includes('webhook')
           ) {
-            const secret = await deps.loadIngressKey(context, id);
+            const trial = trials.get(id);
+            const secret = trial?.ingressKey ?? (await deps.loadIngressKey(context, id));
             signal.throwIfAborted();
             if (!secret || ingress.has(secret)) throw new ChannelError('unavailable');
             activeEntry.ingressKey = secret;
@@ -1510,7 +1579,10 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         const result: ChannelConnection[] = [];
         for (const [id, { plugin }] of registrations) {
           if (!permitted(context, id)) continue;
-          const saved = await tx.get<ChannelConnection>('connections', localId(context, id));
+          const trial = trials.get(id);
+          const read = (records: Pick<StorageTransaction, 'get'>) =>
+            records.get<ChannelConnection>('connections', localId(context, id));
+          const saved = await (trial ? trial.transaction(read) : read(tx));
           if (!saved) continue;
           result.push({
             ...saved.value,
@@ -1666,7 +1738,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
           const id = registration.connectionId;
           try {
             if (closed || !permitted(context, id)) return;
-            const initial = await deps.storage.transaction(context, (tx) =>
+            const initial = await connectionRecords(context, id, (tx) =>
               tx.get<ChannelConnection & { presentation?: ChannelPresentation }>(
                 'connections',
                 localId(context, id),
@@ -1713,7 +1785,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
                   !permitted(context, id)
                 )
                   return;
-                const current = await deps.storage.transaction(context, (tx) =>
+                const current = await connectionRecords(context, id, (tx) =>
                   tx.get<ChannelConnection & { presentation?: ChannelPresentation }>(
                     'connections',
                     localId(context, id),
@@ -1780,7 +1852,12 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         }),
       );
       active.clear();
-      await Promise.allSettled([...statusWrites]);
+      await Promise.allSettled(statusWrites.keys());
+      registrations.clear();
+      mounted.clear();
+      await Promise.all([...trials.values()].map((trial) => trial.drain()));
+      trials.clear();
+      background.clear();
       clearInterval(watchdog);
       if (results.some((result) => result.status === 'rejected'))
         throw new Error('channel_stop_failed');

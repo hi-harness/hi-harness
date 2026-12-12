@@ -492,13 +492,16 @@ for (const verb of ['enable', 'disable', 'save']) {
   el(verb + '-plugin').onclick = () =>
     void pluginAction(async () => {
       const current = requireClient();
-      const id = selectedPlugin().manifest.id;
+      const { manifest, installationId } = selectedPlugin();
       const result = await current.request(
         'POST',
-        '/v1/plugins/' + id + '/' + (verb === 'save' ? 'config' : verb),
-        verb === 'save'
-          ? { config: JSON.parse(el<HTMLTextAreaElement>('plugin-config').value) }
-          : undefined,
+        '/v1/plugins/' + manifest.id + '/' + (verb === 'save' ? 'config' : verb),
+        {
+          ...(installationId && { installationId }),
+          ...(verb === 'save' && {
+            config: JSON.parse(el<HTMLTextAreaElement>('plugin-config').value),
+          }),
+        },
       );
       if (current === client) await refreshPlugins();
       return result;

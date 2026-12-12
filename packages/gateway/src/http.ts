@@ -1,5 +1,5 @@
 import {
-  pluginPermissionsSchema,
+  pluginCommandSchemas,
   ReplyStyleChangeSchema,
   OutputSettingsUpdateSchema,
   OutputPresenceSchema,
@@ -7,6 +7,7 @@ import {
   type OutputSettings,
 } from '@hi-harness/contracts';
 import { randomUUID } from 'node:crypto';
+import { dispatchPluginCommand } from './plugin-commands.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   All,
@@ -907,58 +908,8 @@ export class PluginController {
         'forbidden',
         'Installing code requires Runtime installation privileges',
       );
-    const input = await body(request, 4096);
-    const { spec, conversationId, clientMessageId, text } = input;
-    const allow =
-      input.allow === undefined ? undefined : pluginPermissionsSchema.safeParse(input.allow).data;
-    if (input.allow !== undefined && !allow)
-      throw new ApplicationError('invalid_request', 'Invalid plugin grants');
-    if (
-      action === 'update' &&
-      Object.keys(input).every((key) => key === 'name' || key === 'checkOnly' || key === 'allow')
-    ) {
-      const { name, checkOnly } = input;
-      if (
-        (name !== undefined && typeof name !== 'string') ||
-        (checkOnly !== undefined && typeof checkOnly !== 'boolean')
-      )
-        throw new ApplicationError(
-          'invalid_request',
-          'Expected a package name and optional checkOnly flag',
-        );
-      return host.update(request.context, {
-        ...(allow && { allow }),
-        ...(name !== undefined && { name }),
-        ...(checkOnly !== undefined && { checkOnly }),
-      });
-    }
-    if (
-      action === 'install' &&
-      Object.keys(input).every((k) => k === 'allow' || k === 'spec') &&
-      typeof spec === 'string'
-    )
-      return host.install(request.context, spec, allow);
-    if (
-      action === 'uninstall' &&
-      Object.keys(input).every((k) => k === 'target') &&
-      typeof input.target === 'string'
-    )
-      return host.uninstall(request.context, input.target);
-    if (
-      Object.keys(input).length === 3 &&
-      typeof text === 'string' &&
-      typeof conversationId === 'string' &&
-      typeof clientMessageId === 'string' &&
-      deps.runPluginCommandFromChat
-    ) {
-      await deps.runPluginCommandFromChat(
-        request.context,
-        { text, conversationId, clientMessageId },
-        action,
-      );
-      return {};
-    }
-    throw new ApplicationError('invalid_request', 'Invalid plugin command');
+    const input = await body(request, action === 'install' ? 12 * 1024 * 1024 : 4096);
+    return dispatchPluginCommand(host, request.context, action, input, deps);
   }
   @Get('ui') async ui(@Req() request: GatewayRequest) {
     const url = new URL(request.url!, 'http://localhost');
@@ -1027,21 +978,28 @@ export class PluginController {
   @HttpCode(200)
   async configure(@Req() request: GatewayRequest, @Param('id') id: string) {
     const host = await this.manage(request);
-    const input = await body(request);
-    const config = input['config'];
-    if (!config || typeof config !== 'object' || Array.isArray(config))
-      throw new ApplicationError('invalid_request', 'config must be an object');
-    return host.configure(request.context, id, config as Record<string, JsonValue>);
+    const input = pluginCommandSchemas.configure.safeParse(await body(request)).data;
+    if (!input) throw new ApplicationError('invalid_request', 'Invalid plugin configuration');
+    return host.configure(request.context, id, input.config, input.installationId);
+  }
+  private async toggle(request: GatewayRequest, id: string, action: 'enable' | 'disable') {
+    const host = await this.manage(request);
+    // Older debug clients send POST with no body at all.
+    const hasBody =
+      request.headers['transfer-encoding'] || Number(request.headers['content-length']);
+    const input = pluginCommandSchemas.toggle.safeParse(hasBody ? await body(request) : {}).data;
+    if (!input) throw new ApplicationError('invalid_request', 'Invalid plugin target');
+    return host[action](request.context, id, input.installationId);
   }
   @Post(':id/enable')
   @HttpCode(200)
   async enable(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return (await this.manage(request)).enable(request.context, id);
+    return this.toggle(request, id, 'enable');
   }
   @Post(':id/disable')
   @HttpCode(200)
   async disable(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return (await this.manage(request)).disable(request.context, id);
+    return this.toggle(request, id, 'disable');
   }
   @All(':id/http/*path') async pluginRoute(
     @Req() request: GatewayRequest,

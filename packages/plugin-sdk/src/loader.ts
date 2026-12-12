@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
+import { checkPluginRuntimeApi } from './runtime-compatibility.js';
 import { createHash } from 'node:crypto';
 import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -9,6 +10,7 @@ import {
   pluginPackageSpec,
   PluginPermissionError,
   pluginPermissionsSchema,
+  isBasicPluginPermission,
   pluginLocaleTagSchema,
   type PluginManifest,
   type PluginCatalogEntry,
@@ -248,8 +250,10 @@ const mime: Record<string, string> = {
   '.webp': 'image/webp',
   '.woff2': 'font/woff2',
 };
+type AssetReader = (path: string) => Promise<Uint8Array>;
+
 async function readUiAsset(
-  root: string,
+  root: string | AssetReader,
   files: NonNullable<PluginManifest['ui']>['files'],
   path: string,
   prefix = '',
@@ -257,9 +261,11 @@ async function readUiAsset(
   const file = files.find((file) => file.path === path);
   const contentType = mime[extname(path)];
   if (!file || !contentType) throw new ApplicationError('not_found', 'Plugin asset not found');
-  const bytes = await readPackageAsset(root, prefix + file.path);
+  const bytes = await (typeof root === 'string'
+    ? readPackageAsset(root, prefix + file.path)
+    : root(prefix + file.path));
   if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
-    throw new ApplicationError('unavailable', 'Plugin asset integrity check failed');
+    throw new ApplicationError('unavailable', 'Plugin asset integrity check failed: ' + file.path);
   return { bytes, contentType };
 }
 
@@ -632,6 +638,7 @@ const packageMetadata = z.object({
   version: z.string(),
   hhPlugin: z.strictObject({
     kind: z.enum(['extension', 'channel']),
+    runtimeApi: z.string().optional(),
     permissions: pluginPermissionsSchema.optional(),
     schemaVersion: z.number().int().nonnegative().optional(),
     exclusive: z.boolean().optional(),
@@ -674,19 +681,14 @@ const channelPresentation = z.object({
   userCreated: z.literal(false).optional(),
   nativeOnly: z.literal(false).optional(),
 });
-const basicPermissions = new Set([
-  'tools:register',
-  'http:register',
-  'prompt:transform',
-  'storage:read',
-  'storage:write',
-]);
-function checkPermissions(source: ExtensionSource) {
+export function checkPermissions(
+  source: Pick<ExtensionSource, 'permissions' | 'manifest' | 'schemaVersion'>,
+) {
   const { permissions = [], manifest } = source;
   const collections = permissions
     .filter((p) => p.startsWith('storage:intercept:'))
     .map((p) => p.slice('storage:intercept:'.length));
-  const elevated = (manifest.capabilities ?? []).filter((c) => !basicPermissions.has(c));
+  const elevated = (manifest.capabilities ?? []).filter((c) => !isBasicPluginPermission(c));
   if (manifest.kind === 'channel') {
     if (
       permissions.length !== 1 ||
@@ -711,6 +713,80 @@ function checkPermissions(source: ExtensionSource) {
 }
 export type ExtensionSource = z.infer<typeof sourceSchema>;
 
+export async function inspectPluginPackage(
+  read: AssetReader,
+  expected?: { name: string; version?: string | undefined; allowed: readonly string[] },
+) {
+  const raw = JSON.parse(new TextDecoder().decode(await read('package.json'))) as Record<
+    string,
+    unknown
+  >;
+  const metadata = packageMetadata.parse(raw);
+  checkPluginRuntimeApi(metadata.hhPlugin.runtimeApi);
+  if (
+    (expected && metadata.name !== expected.name) ||
+    (expected?.version && metadata.version !== expected.version) ||
+    !pluginPackageSpec(metadata.name + '@' + metadata.version)
+  )
+    throw new Error('Unexpected npm package identity or version');
+  const { entry, ui, kind, schemaVersion, exclusive } = metadata.hhPlugin;
+  const permissions =
+    metadata.hhPlugin.permissions ?? (kind === 'channel' ? ['channel:register'] : []);
+  if (expected) {
+    const missing = permissions.filter((p) => !expected.allowed.includes(p));
+    if (missing.length) throw new PluginPermissionError(missing, metadata.version);
+  }
+  const policy = {
+    ...(permissions.length && { permissions }),
+    ...(schemaVersion !== undefined && { schemaVersion }),
+    ...(exclusive !== undefined && { exclusive }),
+  };
+  if (ui) {
+    for (const file of ui.files) await readUiAsset(read, ui.files, file.path, 'ui/');
+  }
+  const bytes = await read(entry);
+  return { raw, metadata, policy, bytes };
+}
+
+export function inspectServerManifest(
+  value: unknown,
+  kind: 'channel' | 'extension',
+  version: string,
+) {
+  const parsed = serverManifest.parse(value);
+  if (parsed.kind !== kind) throw new Error('Plugin kind does not match package metadata');
+  if (parsed.version !== version)
+    throw new Error('Plugin manifest version does not match package.json');
+  return parsed;
+}
+
+// Display the author's name only. npm author strings may contain contact details.
+function packageInfo(raw: Record<string, unknown>) {
+  const author = raw.author;
+  const name =
+    typeof author === 'string'
+      ? author
+      : author && typeof author === 'object'
+        ? Reflect.get(author, 'name')
+        : undefined;
+  const label =
+    typeof name === 'string' ? name.split(/[<(]/, 1)[0]?.trim().slice(0, 160) : undefined;
+  const runtimeApi = (raw.hhPlugin as { runtimeApi?: unknown })?.runtimeApi;
+  return {
+    ...(label && { author: label }),
+    ...(typeof runtimeApi === 'string' && { runtimeApi: runtimeApi.slice(0, 256) }),
+  };
+}
+
+// Installations from older releases do not have the display fields in their settings.
+export async function installedPackageInfo(root: string, source: ExtensionSource) {
+  const bytes = await readPackageAsset(
+    resolve(root, source.directory, 'node_modules', source.name),
+    'package.json',
+  );
+  return packageInfo(JSON.parse(new TextDecoder().decode(bytes)));
+}
+
 async function packageDefinition(
   root: string,
   source: Pick<ExtensionSource, 'name' | 'directory'>,
@@ -718,35 +794,15 @@ async function packageDefinition(
   allowed: readonly string[] = [],
 ) {
   const directory = resolve(root, source.directory, 'node_modules', source.name);
-  const bytes = await readPackageAsset(directory, 'package.json');
-  const metadata = packageMetadata.parse(JSON.parse(new TextDecoder().decode(bytes)));
-  if (
-    metadata.name !== source.name ||
-    (version && metadata.version !== version) ||
-    !pluginPackageSpec(metadata.name + '@' + metadata.version)
-  )
-    throw new Error('Unexpected npm package identity');
-  const { entry, export: key, ui, kind, schemaVersion, exclusive } = metadata.hhPlugin;
-  const permissions =
-    metadata.hhPlugin.permissions ?? (kind === 'channel' ? ['channel:register'] : []);
-  const missing = permissions.filter((p) => !allowed.includes(p));
-  if (missing.length) throw new PluginPermissionError(missing);
-  const policy = {
-    ...(permissions.length && { permissions }),
-    ...(schemaVersion !== undefined && { schemaVersion }),
-    ...(exclusive !== undefined && { exclusive }),
-  };
-  // Validate the complete UI before publishing a page or running the extension.
-  if (ui) {
-    for (const file of ui.files) await readUiAsset(directory, ui.files, file.path, 'ui/');
-  }
-  // Validate the local entry's containment, size and file type before importing it.
-  await readPackageAsset(directory, entry);
+  const { raw, metadata, policy } = await inspectPluginPackage(
+    (path) => readPackageAsset(directory, path),
+    { name: source.name, version, allowed },
+  );
+  const { entry, export: key, ui, kind } = metadata.hhPlugin;
   const namespace = await import(pathToFileURL(resolve(directory, entry)).href);
   const definition = namespace[key] as PluginDefinition;
   if (typeof definition?.create !== 'function') throw new Error('Missing extension factory');
-  const parsed = serverManifest.parse(definition.manifest);
-  if (parsed.kind !== kind) throw new Error('Plugin kind does not match package metadata');
+  const parsed = inspectServerManifest(definition.manifest, kind, metadata.version);
   if (kind === 'channel') {
     const channel = definition as unknown as import('./api.js').PackageChannel;
     channelPresentation.parse(channel.presentation);
@@ -763,6 +819,7 @@ async function packageDefinition(
   }
   return {
     definition,
+    metadata: packageInfo(raw),
     source: {
       ...source,
       ...policy,
@@ -787,13 +844,13 @@ export async function prepareExtension(
   if (previous) {
     const missing = (source.manifest.capabilities ?? []).filter(
       (c) =>
-        basicPermissions.has(c) &&
+        isBasicPluginPermission(c) &&
         !previous.manifest.capabilities?.some((old) => old === c) &&
         !allowed.includes(c),
     );
-    if (missing.length) throw new PluginPermissionError(missing);
+    if (missing.length) throw new PluginPermissionError(missing, source.version);
   }
-  return { source, registration };
+  return { source, registration, metadata: loaded.metadata };
 }
 
 export function packageRegistration(
@@ -821,6 +878,7 @@ export function packageRegistration(
     return loaded;
   }
   return {
+    toolExposure: 'discovery',
     storageCollections,
     ...(source.manifest.kind === 'channel' && {
       async loadChannel() {

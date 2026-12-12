@@ -37,6 +37,13 @@ import type {
   ChannelConnectResult,
   AuthorizationStatus,
   PluginCatalogEntry,
+  PluginInstallApproval,
+  PluginInstallation,
+  PluginInstallFailure,
+  PluginTrialInput,
+  PluginTrialReview,
+  PluginVersionSwitch,
+  PluginUninstallOptions,
   PluginView,
   PluginUiSnapshot,
   PluginPlatform,
@@ -596,10 +603,55 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       );
     },
     installPlugin: (spec: string, allow?: string[]) =>
-      request<import('@hi-harness/contracts').PluginInstallation>('/v1/plugins/install', 'POST', {
+      request<PluginInstallation>('/v1/plugins/install', 'POST', {
         spec,
         ...(allow && { allow }),
       }),
+    installPluginWithReview: (spec: string, allow?: string[], installationId?: string | null) =>
+      request<PluginInstallation | PluginInstallApproval | PluginInstallFailure>(
+        '/v1/plugins/install',
+        'POST',
+        {
+          spec,
+          reviewPermissions: true,
+          ...(installationId !== undefined && { installationId }),
+          ...(allow && { allow }),
+        },
+      ),
+    inspectPluginTrial: (trial: PluginTrialInput) =>
+      request<PluginTrialReview>('/v1/plugins/install', 'POST', { trial, inspect: true }),
+    startPluginTrial: (trial: PluginTrialInput) =>
+      request<PluginInstallation>('/v1/plugins/install', 'POST', { trial }),
+    stopPluginTrial: async (trialId: string, installationId?: string) => {
+      await request('/v1/plugins/uninstall', 'POST', {
+        trialId,
+        ...(installationId !== undefined && { installationId }),
+      });
+    },
+    reapprovePlugin: (id: string, installationId: string, permissions: string[]) =>
+      request<PluginView>('/v1/plugins/update', 'POST', {
+        reapprove: id,
+        installationId,
+        permissions,
+      }),
+    revokePluginPermissions: (id: string, permissions: string[], installationId?: string) =>
+      request<PluginView>('/v1/plugins/update', 'POST', {
+        revoke: id,
+        permissions,
+        ...(installationId !== undefined && { installationId }),
+      }),
+    rollbackPlugin: (name: string, version: string, allow?: string[], installationId?: string) =>
+      request<PluginVersionSwitch | PluginInstallApproval | PluginInstallFailure>(
+        '/v1/plugins/install',
+        'POST',
+        {
+          spec: name + '@' + version,
+          rollback: true,
+          ...(installationId !== undefined && { installationId }),
+          reviewPermissions: true,
+          ...(allow && { allow }),
+        },
+      ),
     updatePlugins: (options: import('@hi-harness/contracts').PluginUpdateOptions = {}) =>
       request<import('@hi-harness/contracts').PluginUpdateResult[]>(
         '/v1/plugins/update',
@@ -614,13 +666,11 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       await request('/v1/plugins/install', 'POST', { conversationId, text, clientMessageId });
       return get(conversationId);
     },
-    uninstallPlugin: (target: string) =>
+    uninstallPlugin: (target: string, options: PluginUninstallOptions = {}) =>
       request<import('@hi-harness/contracts').PluginUninstallResult>(
         '/v1/plugins/uninstall',
         'POST',
-        {
-          target,
-        },
+        { target, ...options },
       ),
     async uninstallPluginFromChat(conversationId: string, text: string, clientMessageId: string) {
       await request('/v1/plugins/uninstall', 'POST', { conversationId, text, clientMessageId });
@@ -631,13 +681,16 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     deletePet: (id: string, contentDigest: string) =>
       request('/v1/pets/' + encodeURIComponent(id) + '/delete', 'POST', { contentDigest }),
     plugins: () => request<{ items: readonly PluginView[] }>('/v1/plugins'),
-    configurePlugin: (id: string, config: Record<string, JsonValue>) =>
-      request<PluginView>('/v1/plugins/' + encodeURIComponent(id) + '/config', 'POST', { config }),
-    setPluginEnabled: (id: string, enabled: boolean) =>
+    configurePlugin: (id: string, config: Record<string, JsonValue>, installationId?: string) =>
+      request<PluginView>('/v1/plugins/' + encodeURIComponent(id) + '/config', 'POST', {
+        config,
+        ...(installationId !== undefined && { installationId }),
+      }),
+    setPluginEnabled: (id: string, enabled: boolean, installationId?: string) =>
       request<PluginView>(
         '/v1/plugins/' + encodeURIComponent(id) + (enabled ? '/enable' : '/disable'),
         'POST',
-        {},
+        installationId === undefined ? {} : { installationId },
       ),
     pluginUi: (platform: PluginPlatform) =>
       request<PluginUiSnapshot>('/v1/plugins/ui?platform=' + platform + '&uiApiVersion=1'),

@@ -9,6 +9,7 @@ import {
 } from '@hi-harness/contracts';
 import type { ConversationService } from '@hi-harness/conversations';
 import type { PluginHost } from '@hi-harness/plugin-sdk';
+import { PluginRuntimeCompatibilityError, pluginRuntimeApiVersion } from '@hi-harness/plugin-sdk';
 
 function updateReceipt(results: PluginUpdateResult[], zh: boolean) {
   if (!results.length)
@@ -16,32 +17,48 @@ function updateReceipt(results: PluginUpdateResult[], zh: boolean) {
       ? '当前助手没有已安装的 npm 插件。'
       : 'This assistant has no installed npm extensions.';
   return results
-    .map(({ name, currentVersion, latestVersion, status, error, requiredPermissions }) => {
-      const label = name + '@' + currentVersion;
-      if (status === 'failed') {
-        if (error === 'approval_required')
-          return (
-            (zh ? '新增权限，请核对后执行 ' : 'Review new permissions before running ') +
-            'hh update ' +
-            name +
-            ' --allow=' +
-            requiredPermissions!.join(',')
-          );
-        if (error === 'restore_failed')
+    .map(
+      ({
+        name,
+        currentVersion,
+        latestVersion,
+        status,
+        error,
+        requiredPermissions,
+        requiredRuntimeApi,
+        runtimeApiVersion,
+      }) => {
+        const label = name + '@' + currentVersion;
+        if (status === 'failed') {
+          if (error === 'incompatible_runtime')
+            return zh
+              ? `${name}@${latestVersion} 需要 Runtime API ${requiredRuntimeApi}，当前是 ${runtimeApiVersion}。已保留原版本。`
+              : `${name}@${latestVersion} requires Runtime API ${requiredRuntimeApi}; this Runtime provides ${runtimeApiVersion}. The installed version was kept.`;
+          if (error === 'approval_required')
+            return (
+              (zh ? '新增权限，请核对后执行 ' : 'Review new permissions before running ') +
+              'hh update ' +
+              name +
+              ' --allow=' +
+              requiredPermissions!.join(',')
+            );
+          if (error === 'restore_failed')
+            return zh
+              ? label + ' 更新失败，旧版恢复也失败，请检查连接。'
+              : 'Could not restore ' + label + ' after the update failed.';
+          if (error === 'check_failed')
+            return zh ? label + ' 检查更新失败。' : 'Could not check ' + label + ' for updates.';
           return zh
-            ? label + ' 更新失败，旧版恢复也失败，请检查连接。'
-            : 'Could not restore ' + label + ' after the update failed.';
-        if (error === 'check_failed')
-          return zh ? label + ' 检查更新失败。' : 'Could not check ' + label + ' for updates.';
-        return zh
-          ? label + ' 更新失败，已保留原版本。'
-          : 'Could not update ' + label + '. The installed version was kept.';
-      }
-      if (status === 'current') return zh ? label + ' 无需更新。' : label + ' is up to date.';
-      const versions = label + ' → ' + latestVersion;
-      if (status === 'available') return (zh ? '有可用更新 ' : 'Update available for ') + versions;
-      return (zh ? '已更新 ' : 'Updated ') + versions;
-    })
+            ? label + ' 更新失败，已保留原版本。'
+            : 'Could not update ' + label + '. The installed version was kept.';
+        }
+        if (status === 'current') return zh ? label + ' 无需更新。' : label + ' is up to date.';
+        const versions = label + ' → ' + latestVersion;
+        if (status === 'available')
+          return (zh ? '有可用更新 ' : 'Update available for ') + versions;
+        return (zh ? '已更新 ' : 'Updated ') + versions;
+      },
+    )
     .join('\n');
 }
 
@@ -71,9 +88,16 @@ export async function runPluginCommandFromChat(
     if (update) {
       text = updateReceipt(await plugins.update(context, update), zh);
     } else if (uninstall) {
-      const removed = await plugins.uninstall(context, uninstall.target);
+      const { target, ...options } = uninstall;
+      const removed = await plugins.uninstall(context, target, options);
       const label = removed.name + '@' + removed.version + ' (' + removed.pluginId + ')';
-      text = zh ? '已卸载 ' + label + '。' : 'Uninstalled ' + label + '.';
+      const purged = removed.data === 'purged';
+      text = zh
+        ? '已卸载 ' + label + '。' + (purged ? '已删除插件的本地数据。' : '已保留插件的本地数据。')
+        : 'Uninstalled ' +
+          label +
+          '. Plugin-owned local data was ' +
+          (purged ? 'deleted.' : 'kept.');
     } else {
       const installed = await plugins.install(context, spec!, install?.allow);
       const label = installed.name + '@' + installed.version + ' (' + installed.pluginId + ')';
@@ -92,28 +116,37 @@ export async function runPluginCommandFromChat(
     }
   } catch (error) {
     const code = error instanceof ApplicationError ? error.code : 'unavailable';
-    text = update
-      ? zh
+    if (update) {
+      text = zh
         ? '插件更新请求失败（' + code + '）。'
-        : 'Plugin update request failed (' + code + ').'
-      : uninstall
-        ? error instanceof ApplicationError && error.code === 'forbidden'
-          ? zh
-            ? '系统内置插件无法卸载。'
-            : 'Built-in system plugins cannot be uninstalled.'
-          : zh
-            ? '插件 ' + uninstall.target + ' 卸载失败（' + code + '）。'
-            : 'Could not uninstall ' + uninstall.target + ' (' + code + ').'
-        : zh
-          ? '插件 ' + spec + ' 安装失败（' + code + '）。'
-          : 'Could not install ' + spec + ' (' + code + ').';
-    if (spec && error instanceof PluginPermissionError) {
+        : 'Plugin update request failed (' + code + ').';
+    } else if (uninstall) {
+      if (code === 'conflict' && !uninstall.by)
+        text = zh
+          ? uninstall.target + ' 同时匹配插件 ID 和包名。请用 --id 或 --package 指定卸载对象。'
+          : uninstall.target +
+            ' matches both a plugin ID and a package name. Specify --id or --package.';
+      else if (code === 'forbidden')
+        text = zh ? '系统内置插件无法卸载。' : 'Built-in system plugins cannot be uninstalled.';
+      else
+        text = zh
+          ? '插件 ' + uninstall.target + ' 卸载失败（' + code + '）。'
+          : 'Could not uninstall ' + uninstall.target + ' (' + code + ').';
+    } else if (error instanceof PluginPermissionError) {
       text =
         (zh ? '请核对权限后执行 ' : 'Review permissions before running ') +
         'hh install ' +
         spec +
         ' --allow=' +
         error.permissions.join(',');
+    } else if (error instanceof PluginRuntimeCompatibilityError) {
+      text = zh
+        ? `${spec} 需要 Runtime API ${error.required}，当前是 ${pluginRuntimeApiVersion}。`
+        : error.message;
+    } else {
+      text = zh
+        ? '插件 ' + spec + ' 安装失败（' + code + '）。'
+        : 'Could not install ' + spec + ' (' + code + ').';
     }
   }
   await conversations.appendExternalMessage(context, {
