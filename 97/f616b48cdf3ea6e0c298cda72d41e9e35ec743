@@ -1,0 +1,50 @@
+apps/mobile/tests/stability.unit.test.mjs
+  s_d040bfccbcf61d::t_efe47246ef2bcf 109,224-241,244-257
+  s_d040bfccbcf61d::t_e296285fccafb5 66,81-108
+  s_d040bfccbcf61d::t_b4af583536ed17 110,242-243
+apps/mobile/src/features/schedules/SchedulesScreen.tsx
+  s_d040bfccbcf61d::t_c834d08bdc8a83 204
+  s_d040bfccbcf61d::t_40968893e587f3 1,4,10,77-78,80-88,103,186,206-208,213,218,220-252
+  s_d040bfccbcf61d::t_912c2ef4ce75a1 79
+apps/mobile/src/i18n/locale.tsx
+  s_d040bfccbcf61d::t_40968893e587f3 240-242,548-550
+apps/mobile/modules/hh-direct-tls/android/src/main/java/com/hiharness/directtls/HhDirectTlsModule.kt
+  s_d040bfccbcf61d::t_3887dbe7756da8 203,211-215,217-227,281
+apps/mobile/src/features/work/WorkScreen.tsx
+  s_d040bfccbcf61d::t_c834d08bdc8a83 1,21,30,143-145,217,220,225,230,233,239-244,246-248,251-254,256-257,262,267,276,282,285-286,297,309,312-313,565,570,574,580-582,661,675-685,701
+apps/mobile/src/session/connection-manager.tsx
+  s_d040bfccbcf61d::t_bac146df9690ba 75,117,178,287,299-332,358,361-362,367,675,678,680,682,805
+  s_d040bfccbcf61d::t_915bb541933ace 676-677
+apps/mobile/src/state/app-state.ts
+  s_d040bfccbcf61d::t_bac146df9690ba 233-242,262,271
+apps/mobile/src/storage/profiles.ts
+  s_d040bfccbcf61d::t_bac146df9690ba 227-229
+apps/mobile/src/session/chat-coordinator.tsx
+  s_d040bfccbcf61d::t_bac146df9690ba 31,308-309,312,496,521,548,550
+  s_d040bfccbcf61d::t_6ee233cf4a0c3e 38-39,45,205-207,661-667,671,731,736,749,763,783
+  s_d040bfccbcf61d::t_d0419e6e684097 30
+apps/mobile/src/features/schedules/schedule-pages.ts
+  s_d040bfccbcf61d::t_239bb916bc89f1 1-43,45-66
+  s_d040bfccbcf61d::t_def4197c1ae1cb 44
+apps/mobile/tests/chat-projection.unit.test.mjs
+  s_d040bfccbcf61d::t_3887dbe7756da8 16,20-34
+  s_d040bfccbcf61d::t_cbfa3800bed923 35
+apps/mobile/src/features/chat/chat-projection.ts
+  s_d040bfccbcf61d::t_6ee233cf4a0c3e 12-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "97f616b48cdf3ea6e0c298cda72d41e9e35ec743",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
