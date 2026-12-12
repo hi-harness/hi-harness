@@ -15,9 +15,10 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
   const clients = new Set<WebSocket>();
   const tasks = new Set<Promise<void>>();
   let closing = false;
+  const maxConnections = options.maxSyncConnections ?? 100;
   function connect(ws: WebSocket) {
     const requestId = randomUUID();
-    if (closing || clients.size >= 100) {
+    if (closing || clients.size >= maxConnections) {
       log.warn('ws.rejected', {
         connectionId: requestId,
         reason: closing ? 'draining' : 'connection_limit',

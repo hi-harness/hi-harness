@@ -1,6 +1,7 @@
 import { desktopBridge, installedWindowsSync } from './desktop-bridge.js';
 import {
   createChatClient,
+  createDeviceClient,
   createIngestionClient,
   createMemoryClient,
   createSyncConnection,
@@ -139,6 +140,7 @@ const transport: ChatTransport = {
   },
 };
 export const client = createChatClient(transport);
+export const deviceClient = createDeviceClient(transport);
 export const ingestionClient = createIngestionClient(transport);
 export const memoryClient = createMemoryClient(transport);
 

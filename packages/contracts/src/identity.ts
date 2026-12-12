@@ -57,12 +57,65 @@ export interface AccountLoginProviderView {
   labels?: Readonly<Record<string, string>>;
 }
 
+export type DevicePlatform = 'desktop' | 'ios' | 'android' | 'web';
+export type DeviceGrantSource = 'pairing' | 'password';
+export type DirectAccessTrustMode = 'pin' | 'ca';
+
+export interface DeviceGrantView {
+  deviceId: string;
+  platform: DevicePlatform;
+  deviceName: string;
+  grantSource: DeviceGrantSource;
+  createdAt: string;
+  lastSeenAt: string;
+  current?: true;
+}
+
+export interface PairingTicketView {
+  pairingUri: string;
+  runtimeId: string;
+  hostName: string;
+  trustMode: DirectAccessTrustMode;
+  tlsFingerprintSha256?: string;
+  endpoints: readonly string[];
+  expiresAt: string;
+}
+
+export interface DirectAccessStatusView {
+  enabled: boolean;
+  listening: boolean;
+  listenAddress?: string;
+  port: number;
+  runtimeId: string;
+  hostName: string;
+  tlsMode: 'self_signed' | 'custom_cert';
+  trustMode: DirectAccessTrustMode;
+  tlsFingerprintSha256?: string;
+  discoveredEndpoints: readonly string[];
+  customEndpoints: readonly string[];
+  endpoints: readonly string[];
+  error?: string;
+}
+
+export interface DirectAccessSettingsUpdate {
+  enabled?: boolean;
+  port?: number;
+  host?: string;
+  customEndpoints?: readonly string[];
+}
+
 export interface AccountSessionView {
   account: AccountView;
   agent: AgentView;
+  device?: DeviceGrantView;
 }
 /** Only the trusted native transport / development proxy receives this response. */
 export interface AccountLoginResult extends AccountSessionView {
   token: string;
   expiresAt: string;
+}
+
+export interface DeviceLoginResult extends AccountLoginResult {
+  runtimeId: string;
+  device: DeviceGrantView;
 }

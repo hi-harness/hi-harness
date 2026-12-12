@@ -17,6 +17,8 @@ import {
   AccountController,
   AuthGuard,
   ConversationController,
+  DeviceManagementController,
+  DeviceOnboardingController,
   DrainInterceptor,
   HealthController,
   PluginController,
@@ -31,26 +33,81 @@ import { createSyncHandler } from './sync.js';
 import { createApplicationHandler } from './routes.js';
 import type { GatewayServices } from './ports.js';
 
+export function isDirectAccessRouteAllowed(method: string, pathname: string): boolean {
+  if (method === 'GET') {
+    return /^\/v1\/(?:status|me(?:\/reply-style)?|agents|auth\/session|notifications|schedules|goal-updates|goals-tasks\/version|sync\/(?:snapshot|changes)|conversations(?:\/main|\/[^/]+(?:\/(?:messages|artifacts(?:\/[^/]+\/preview)?))?)?|runs\/[^/]+|outputs\/(?:channels|review-models|settings|[^/]+)|goals(?:\/[^/]+(?:\/(?:tasks(?:\/counts)?|progress|conversation|edit-draft))?)?|tasks(?:\/(?:counts|[^/]+))?|events(?:\/(?:batches\/[^/]+|[^/]+(?:\/request)?))?|chat\/(?:sidechats|conversations(?:\/[^/]+(?:\/runs\/[^/]+)?)?)|runtime-profiles(?:\/[^/]+\/(?:models|sidechat-permission))?)$/.test(
+      pathname,
+    );
+  }
+  if (method === 'POST') {
+    return /^\/v1\/(?:devices\/(?:pair|login)|auth\/(?:logout|session\/reopen|profile)|me\/reply-style|agents(?:\/[^/]+\/name)?|conversations(?:\/[^/]+(?:\/(?:messages|artifacts|turns\/[^/]+\/(?:cancel|reconcile))))?|runs\/[^/]+\/cancel|outputs\/(?:settings|presence|[^/]+\/(?:claim|receipt))|goals(?:\/[^/]+\/(?:state|rules|tasks|attention|conversation))?|tasks(?:\/[^/]+\/(?:complete|confirm|state))?|chat\/(?:sidechats|conversations(?:\/(?:main|[^/]+\/(?:messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input)))?))$/.test(
+      pathname,
+    );
+  }
+  return false;
+}
+
+function parseRequestHost(hostHeader: string): { host: string; hostname: string } | null {
+  if (!hostHeader || /[\s/@\\]/.test(hostHeader)) return null;
+  const parsed = URL.parse(`https://${hostHeader}`);
+  if (!parsed || parsed.host.toLowerCase() !== hostHeader.toLowerCase()) return null;
+  return {
+    host: parsed.host.toLowerCase(),
+    hostname: parsed.hostname.toLowerCase(),
+  };
+}
+
 export async function startGateway(
   options: GatewayOptions,
   input?: GatewayDependencies | GatewayServices,
 ): Promise<GatewayHandle> {
+  const surface = options.surface ?? 'default';
+  const isDirectAccess = surface === 'direct_access';
   const dependencies = input && 'status' in input ? (input as GatewayDependencies) : undefined;
   const services = dependencies
     ? dependencies.services && { ...dependencies.services, authenticate: dependencies.authenticate }
     : (input as GatewayServices | undefined);
-  const hostStorageControl = dependencies?.hostStorage ?? services?.hostStorage;
+  const hostStorageControl = isDirectAccess
+    ? undefined
+    : (dependencies?.hostStorage ?? services?.hostStorage);
   const hostStorage = hostStorageControl ? createHostStorageHandler(hostStorageControl) : undefined;
   let serviceOrigin = options.publicUrl ?? '';
-  const nativeHandler = services && createApplicationHandler(services, () => serviceOrigin);
+  const nativeHandler =
+    !isDirectAccess && services
+      ? createApplicationHandler(services, () => serviceOrigin)
+      : undefined;
   const publicServices = services && { ...services };
-  if (publicServices) delete publicServices.authenticateNative;
+  if (publicServices) {
+    delete publicServices.authenticateNative;
+    if (isDirectAccess) {
+      delete publicServices.hostStorage;
+      delete publicServices.browserPairing;
+      delete publicServices.diagnostics;
+      delete publicServices.debugTraces;
+      delete publicServices.harnessInstallations;
+      delete publicServices.models;
+      delete publicServices.channels;
+      delete publicServices.decisions;
+      delete publicServices.backgroundBudget;
+      delete publicServices.modelUsage;
+      delete publicServices.modelObservation;
+      delete publicServices.memory;
+      delete publicServices.memoryStore;
+      delete publicServices.skills;
+    }
+  }
   const featureHandler =
-    options.publicUrl && publicServices
-      ? createApplicationHandler(publicServices, () => serviceOrigin)
+    (options.publicUrl || isDirectAccess) && publicServices
+      ? createApplicationHandler(publicServices, () => serviceOrigin, {
+          directAccess: isDirectAccess,
+        })
       : nativeHandler;
   validateGatewayAddress(options);
-  if (options.publicUrl && !dependencies?.authenticate && !services?.authenticate)
+  if (
+    (options.publicUrl || isDirectAccess) &&
+    !dependencies?.authenticate &&
+    !services?.authenticate
+  )
     throw new Error('Public Gateway requires service authentication');
   const httpsOptions = options.tls
     ? {
@@ -62,26 +119,67 @@ export async function startGateway(
   if (!Number.isInteger(options.port) || options.port < 0 || options.port > 65535)
     throw new Error('Gateway port must be an integer between 0 and 65535');
   let localOrigin = '';
+  const allowedHostSet = new Set(
+    (options.allowedHosts ?? []).map((entry) => entry.trim().toLowerCase()).filter(Boolean),
+  );
+  const isLoopbackAddress = (address: string | undefined) =>
+    address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1';
   const isLocalHost = (request: IncomingMessage) =>
+    !isDirectAccess &&
     localOrigin !== '' &&
     request.headers.host === new URL(localOrigin).host &&
-    (request.socket.localAddress === '127.0.0.1' ||
-      request.socket.localAddress === '::1' ||
-      request.socket.localAddress === '::ffff:127.0.0.1');
+    isLoopbackAddress(request.socket.localAddress);
+  const isLocalManagementRequest = (request: IncomingMessage) =>
+    isLocalHost(request) ||
+    (!isDirectAccess &&
+      serviceOrigin !== '' &&
+      request.headers.host === new URL(serviceOrigin).host &&
+      isLoopbackAddress(request.socket.localAddress) &&
+      isLoopbackAddress(request.socket.remoteAddress));
   const hostAllowed = (request: IncomingMessage) => {
     const host = request.headers.host;
     if (!host) return false;
+    if (isDirectAccess) {
+      const parsed = parseRequestHost(host);
+      if (!parsed) return false;
+      if (allowedHostSet.size > 0) {
+        return allowedHostSet.has(parsed.host) || allowedHostSet.has(parsed.hostname);
+      }
+      return serviceOrigin !== '' && parsed.host === new URL(serviceOrigin).host.toLowerCase();
+    }
     if (serviceOrigin && host === new URL(serviceOrigin).host) return true;
     return isLocalHost(request);
   };
   const log = createLogger('gateway');
-  const originAllowed = (origin: string | undefined) =>
-    !origin || origin === serviceOrigin || (options.allowedOrigins ?? []).includes(origin);
+  const allowedOriginSet = new Set(options.allowedOrigins ?? []);
+  const originAllowed = (origin: string | undefined) => {
+    if (!origin) return true;
+    if (serviceOrigin && origin === serviceOrigin) return true;
+    if (allowedOriginSet.has(origin)) return true;
+    if (isDirectAccess && localOrigin) {
+      const parsed = URL.parse(origin);
+      const localParsed = URL.parse(localOrigin);
+      if (
+        parsed &&
+        localParsed &&
+        parsed.protocol === 'https:' &&
+        parsed.origin === origin &&
+        parsed.port === localParsed.port &&
+        (allowedHostSet.has(parsed.host.toLowerCase()) ||
+          allowedHostSet.has(parsed.hostname.toLowerCase()))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
   const context: GatewayContext = {
     dependencies,
     active: new Set(),
     draining: false,
-    allowRegistration: !options.publicUrl,
+    allowRegistration: !options.publicUrl && !isDirectAccess,
+    surface,
+    isLocalRequest: isLocalManagementRequest,
     health: {
       service: 'hi-harness',
       status: 'ok',
@@ -114,14 +212,19 @@ export async function startGateway(
       sync?.connect(client);
     }
   }
+  const controllers = isDirectAccess
+    ? [ConversationController, AccountController, DeviceOnboardingController]
+    : [
+        HealthController,
+        AccountController,
+        DeviceOnboardingController,
+        DeviceManagementController,
+        ConversationController,
+        PluginController,
+        PetController,
+      ];
   @Module({
-    controllers: [
-      HealthController,
-      AccountController,
-      ConversationController,
-      PluginController,
-      PetController,
-    ],
+    controllers,
     providers: [{ provide: GATEWAY, useValue: context }, AuthGuard, ...(sync ? [SyncGateway] : [])],
   })
   class GatewayModule {}
@@ -175,49 +278,107 @@ export async function startGateway(
     if (request.method === 'OPTIONS') {
       response.writeHead(204, {
         'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Authorization, Content-Type, X-Agent-Id',
+        'Access-Control-Allow-Headers': isDirectAccess
+          ? 'Authorization, Content-Type, X-Agent-Id'
+          : 'Authorization, Content-Type, X-Agent-Id, X-HH-Host-Credential',
         'Access-Control-Max-Age': '600',
       });
       response.end();
       return;
     }
     const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
-    if (options.publicUrl && nativeCallbackPath(pathname)) {
+    if (isDirectAccess && !isDirectAccessRouteAllowed(request.method ?? '', pathname)) {
       respond(response, 404, { error: 'not_found' });
       return;
     }
-    if (
-      featureHandler &&
-      pathname.startsWith('/v1/') &&
-      (!dependencies ||
-        pathname === '/v1/debug/traces' ||
-        pathname === '/v1/sidechat-title/settings' ||
-        (!dependencies.outputs &&
-          services?.outputReviewModels &&
-          pathname === '/v1/outputs/review-models') ||
-        /^\/v1\/(browser|memories|memory-store|diagnostics|goals-tasks\/version|goal-updates|chat|memory(?:-documents)?|decision-settings|model-usage|background-budget|model-configurations|model-providers|harness-installations|runtime-profiles|runtime-hook|runtime-extension|runtime-tools|computer-use|goals|tasks|schedules|events|channel-applications|connections|authorization|delivery)(\/|$)/.test(
-          pathname,
-        ))
-    ) {
-      if (context.draining) {
-        response.writeHead(503);
-        response.end();
-        return;
-      }
-      const pending = featureHandler(request, response).catch((error: unknown) => {
-        request.httpError = error;
-        if (!response.headersSent) response.writeHead(503);
-        response.end();
-      });
-      context.active.add(pending);
-      void pending.finally(() => context.active.delete(pending));
+    if ((options.publicUrl || isDirectAccess) && nativeCallbackPath(pathname)) {
+      respond(response, 404, { error: 'not_found' });
       return;
     }
-    next();
+    const continueRequest = () => {
+      if (
+        featureHandler &&
+        pathname.startsWith('/v1/') &&
+        (!dependencies ||
+          pathname === '/v1/debug/traces' ||
+          pathname === '/v1/sidechat-title/settings' ||
+          (!dependencies.outputs &&
+            services?.outputReviewModels &&
+            pathname === '/v1/outputs/review-models') ||
+          /^\/v1\/(browser|memories|memory-store|diagnostics|goals-tasks\/version|goal-updates|chat|memory(?:-documents)?|decision-settings|model-usage|background-budget|model-configurations|model-providers|harness-installations|runtime-profiles|runtime-hook|runtime-extension|runtime-tools|computer-use|goals|tasks|schedules|events|channel-applications|connections|authorization|delivery)(\/|$)/.test(
+            pathname,
+          ))
+      ) {
+        if (context.draining) {
+          response.writeHead(503);
+          response.end();
+          return;
+        }
+        const pending = featureHandler(request, response).catch((error: unknown) => {
+          request.httpError = error;
+          if (!response.headersSent) response.writeHead(503);
+          response.end();
+        });
+        context.active.add(pending);
+        void pending.finally(() => context.active.delete(pending));
+        return;
+      }
+      next();
+    };
+    const authHeader = request.headers.authorization;
+    if (isDirectAccess) {
+      request.deviceSession = true;
+      continueRequest();
+      return;
+    }
+    if (
+      pathname.startsWith('/v1/') &&
+      dependencies?.sessionDevice &&
+      typeof authHeader === 'string' &&
+      authHeader.startsWith('Bearer ')
+    ) {
+      const check = dependencies
+        .sessionDevice(authHeader.slice(7))
+        .then((device) => {
+          if (device) {
+            request.deviceSession = true;
+            if (!isDirectAccessRouteAllowed(request.method ?? '', pathname)) {
+              request.httpErrorCode = 'forbidden';
+              respond(response, 403, {
+                error: publicError(
+                  new ApplicationError('forbidden', 'Device sessions cannot access this route'),
+                  request.requestId,
+                ),
+              });
+              return;
+            }
+          }
+          continueRequest();
+        })
+        .catch(() => {
+          if (!response.headersSent) {
+            respond(response, 503, {
+              error: publicError(
+                new ApplicationError('unavailable', 'Unable to verify device session scope'),
+                request.requestId,
+              ),
+            });
+          }
+        });
+      context.active.add(check);
+      void check.finally(() => context.active.delete(check));
+      return;
+    }
+    continueRequest();
   });
   const server = app.getHttpServer() as Server;
   server.requestTimeout = 10_000;
   server.headersTimeout = 10_000;
+  if (isDirectAccess) {
+    server.maxConnections = options.maxConnections ?? 128;
+  } else if (options.maxConnections !== undefined) {
+    server.maxConnections = options.maxConnections;
+  }
   try {
     await app.listen(options.port, options.host);
   } catch (error) {
@@ -230,8 +391,9 @@ export async function startGateway(
     await app.close();
     throw new Error('Gateway did not expose a TCP address');
   }
+  const scheme = httpsOptions ? 'https://' : 'http://';
   localOrigin =
-    'http://' +
+    scheme +
     (options.host.includes(':') ? '[' + options.host + ']' : options.host) +
     ':' +
     address.port;
@@ -240,7 +402,7 @@ export async function startGateway(
   // Keep their existing HTTP protocol off the public listener.
   let nativeUrl = localOrigin;
   let nativeServer: Server | undefined;
-  if (options.publicUrl && nativeHandler) {
+  if (!isDirectAccess && options.publicUrl && nativeHandler) {
     nativeServer = createServer((request, response) => {
       const route = request.url?.split('?')[0] ?? '';
       if (route === hostStoragePath) {

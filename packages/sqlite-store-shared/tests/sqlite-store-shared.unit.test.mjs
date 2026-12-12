@@ -1831,6 +1831,7 @@ describe('@hi-harness/sqlite-store-shared', () => {
           'account_profiles',
           'account_sessions',
           'accounts',
+          'device_grants',
           'local_guest_spaces',
           'migration_quarantine',
           'records',

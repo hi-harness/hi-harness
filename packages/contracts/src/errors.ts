@@ -1,6 +1,7 @@
 export type ErrorCode =
   | 'invalid_request'
   | 'unauthenticated'
+  | 'pairing_invalid'
   | 'forbidden'
   | 'not_found'
   | 'background_target_mismatch'

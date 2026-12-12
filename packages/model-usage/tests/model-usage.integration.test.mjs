@@ -151,7 +151,7 @@ test('v29 migration preserves historical counts and marks their unsupported sour
   await storage.close();
   const old = new DatabaseSync(path);
   old.exec(
-    'DROP TABLE local_guest_spaces; DROP INDEX records_followup_conversation; DROP INDEX records_followup_status; DROP INDEX model_usage_account_source_time; ALTER TABLE model_usage DROP COLUMN source; DROP TABLE prompt_captures; DROP TABLE prompt_capture_enabled; DROP TABLE account_avatars; DELETE FROM schema_migrations WHERE version>=30; PRAGMA user_version=29;',
+    'DROP INDEX account_sessions_device; ALTER TABLE account_sessions DROP COLUMN device_id; DROP TABLE device_grants; DROP TABLE local_guest_spaces; DROP INDEX records_followup_conversation; DROP INDEX records_followup_status; DROP INDEX model_usage_account_source_time; ALTER TABLE model_usage DROP COLUMN source; DROP TABLE prompt_captures; DROP TABLE prompt_capture_enabled; DROP TABLE account_avatars; DELETE FROM schema_migrations WHERE version>=30; PRAGMA user_version=29;',
   );
   old.close();
   storage = await openLegacyV1Fixture({ dataRoot: root });
@@ -160,7 +160,7 @@ test('v29 migration preserves historical counts and marks their unsupported sour
     store: storage.stats.usage,
     onError: assert.fail,
   });
-  assert.equal(storage.schemaVersion, 38);
+  assert.equal(storage.schemaVersion, 39);
   assert.equal(
     (await upgraded.report(context, { ...query, source: 'unknown' })).totals.totalTokens,
     12,

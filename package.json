@@ -45,7 +45,7 @@
     "site:build": "pnpm docs:build && node website/build.mjs",
     "build:runtime": "node scripts/build/runtime.mjs",
     "build:desktop": "node scripts/build/desktop.mjs",
-    "check:desktop:macos": "pnpm build:desktop && node --test --test-concurrency=2 tests/desktop/native-*.platform.test.mjs tests/desktop/companion-shutdown.platform.test.mjs tests/desktop/plugin-webkit.platform.test.mjs",
+    "check:desktop:macos": "pnpm build:desktop && pnpm typecheck && node scripts/build/copy-assets.mjs && node --test --test-concurrency=2 tests/desktop/native-*.platform.test.mjs tests/desktop/companion-shutdown.platform.test.mjs tests/desktop/plugin-webkit.platform.test.mjs",
     "check:desktop:windows": "pnpm build:desktop && pnpm build:runtime && node --test --test-name-pattern=\"Windows client bridge|installed Windows pipe|Windows manual update|Windows notification sources|Windows attachment|Windows message images\" tests/desktop/windows-runtime.platform.test.mjs tests/desktop/windows-update.platform.test.mjs tests/desktop/native-attachments.platform.test.mjs",
     "build:browser": "pnpm --filter @hi-harness/browser-extension build"
   },

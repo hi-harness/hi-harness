@@ -1,7 +1,11 @@
 import type {
   AccountLoginProviderView,
   AccountLoginResult,
+  DeviceGrantView,
+  DirectAccessSettingsUpdate,
+  DirectAccessStatusView,
   GatewayStatus,
+  PairingTicketView,
   RequestContext,
 } from '@hi-harness/contracts';
 import type { ConversationService } from '@hi-harness/conversations';
@@ -16,6 +20,27 @@ export interface GatewayOptions {
   allowedOrigins?: readonly string[];
   syncIntervalMs?: number;
   heartbeatMs?: number;
+  /**
+   * `'direct_access'` runs an isolated TLS Gateway for remote paired devices:
+   * allowlisted client routes only, independent HTTP/WS connection caps, and no host management.
+   */
+  surface?: 'default' | 'direct_access';
+  /** Allowed Host values (host[:port] or hostname) for `surface: 'direct_access'`. */
+  allowedHosts?: readonly string[];
+  /** Optional HTTP concurrent connection cap (default 128 on `direct_access`). */
+  maxConnections?: number;
+  /** Optional max concurrent WebSocket sync connections (default 100). */
+  maxSyncConnections?: number;
+}
+
+export interface DirectAccessGatewayPort {
+  runtimeId: string;
+  status(): Promise<DirectAccessStatusView>;
+  updateSettings(input: DirectAccessSettingsUpdate): Promise<DirectAccessStatusView>;
+  buildPairingTicket(
+    issued: { pairingCode: string; expiresAt: string },
+    extraEndpoint?: string,
+  ): Promise<PairingTicketView>;
 }
 
 export interface GatewayDependencies {
@@ -43,6 +68,12 @@ export interface GatewayDependencies {
   debug?: boolean;
   plugins?: PluginHost;
   canManageInstallations?(context: RequestContext, bearer: string): Promise<boolean>;
+  /** Verifies a host-management credential independently of any account session. */
+  canManageHost?(credential: string): Promise<boolean>;
+  /** Resolves the bound device grant (if any) for an authenticated bearer token. */
+  sessionDevice?(token: string): Promise<DeviceGrantView | null>;
+  /** Direct-access lifecycle, status, settings, and pairing ticket builder. */
+  directAccess?: DirectAccessGatewayPort;
   runPluginCommandFromChat?(
     context: RequestContext,
     input: { conversationId: string; clientMessageId: string; text: string },

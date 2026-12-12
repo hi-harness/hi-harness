@@ -50,7 +50,9 @@ import type {
   OutputIndexQuery,
   ScheduleTiming,
   StoredAccount,
+  StoredDeviceGrant,
   StoredRecord,
+  StoredSessionLookup,
   StoredScheduleQuery,
   TaskTiming,
 } from '../api.js';
@@ -196,6 +198,13 @@ export interface AccountBackendReader {
   displayName(tenantId: string, accountId: string): Promise<string | null>;
   avatarDataUrl(tenantId: string, accountId: string): Promise<string | null>;
   session(tokenHash: string, now: string): Promise<StoredAccount | null>;
+  sessionWithDevice(tokenHash: string, now: string): Promise<StoredSessionLookup | null>;
+  listDeviceGrants(tenantId: string, accountId: string): Promise<StoredDeviceGrant[]>;
+  getDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+  ): Promise<StoredDeviceGrant | null>;
   /** Narrow pre-write check for `claimGuest` to verify whether an email account owns local data. */
   hasLocalData(tenantId: string, accountId: string): Promise<boolean>;
 }

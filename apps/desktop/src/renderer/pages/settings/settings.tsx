@@ -18,6 +18,7 @@ import { PluginIcon, type PluginUiItem } from '../plugins/plugin-ui.js';
 
 export const settingsNavigation = [
   ['about', 'settings.nav.general', 'gear'],
+  ['devices', 'settings.nav.devices', 'link'],
   ['output-rules', 'settings.output.title', 'file-check'],
   ['connections', 'settings.nav.connections', 'plug-connection'],
   ['runtime', 'settings.nav.runtime', 'terminal'],

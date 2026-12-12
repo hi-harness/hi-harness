@@ -1,6 +1,12 @@
 import { prepareCached } from '../stmt-cache.js';
 import type { DatabaseSync } from 'node:sqlite';
-import type { AccountBackendReader, StoredAccount } from '@hi-harness/storage';
+import type { DeviceGrantSource, DevicePlatform } from '@hi-harness/contracts';
+import type {
+  AccountBackendReader,
+  StoredAccount,
+  StoredDeviceGrant,
+  StoredSessionLookup,
+} from '@hi-harness/storage';
 import { assertSqlIdentifier } from '../schema.js';
 
 const ACCOUNT_COLUMNS = `tenant_id AS tenantId, account_id AS accountId, username,
@@ -54,7 +60,7 @@ export function hasLocalDataInDatabase(
     db,
     `SELECT s.name, group_concat(c.name) AS cols FROM sqlite_schema s,
       pragma_table_info(s.name) c WHERE s.type='table' AND c.name IN ('tenant','account','tenant_id','account_id')
-      AND s.name NOT IN (?,'accounts','account_profiles','account_sessions','local_guest_spaces','output_index','output_index_scopes')
+      AND s.name NOT IN (?,'accounts','account_profiles','account_sessions','device_grants','local_guest_spaces','output_index','output_index_scopes')
       GROUP BY s.name`,
   ).all(table);
 
@@ -104,6 +110,25 @@ function toStoredAccount(row: Record<string, unknown> | undefined): StoredAccoun
     createdAt: String(row['createdAt']),
   };
 }
+
+function toStoredDeviceGrant(row: Record<string, unknown> | undefined): StoredDeviceGrant | null {
+  if (!row || row['deviceId'] === null || row['deviceId'] === undefined) return null;
+  return {
+    deviceId: String(row['deviceId']),
+    tenantId: String(row['tenantId']),
+    accountId: String(row['accountId']),
+    platform: String(row['platform']) as DevicePlatform,
+    deviceName: String(row['deviceName']),
+    grantSource: String(row['grantSource']) as DeviceGrantSource,
+    createdAt: String(row['createdAt']),
+    lastSeenAt: String(row['lastSeenAt']),
+    revokedAt: row['revokedAt'] === null ? null : String(row['revokedAt']),
+  };
+}
+
+const DEVICE_GRANT_COLUMNS = `device_id AS deviceId, tenant_id AS tenantId, account_id AS accountId,
+  platform, device_name AS deviceName, grant_source AS grantSource,
+  created_at AS createdAt, last_seen_at AS lastSeenAt, revoked_at AS revokedAt`;
 
 /**
  * Shared SQLite `AccountBackendReader` parameterized by `DatabaseSync` (`shared.sqlite` or unified v1 DB).
@@ -174,12 +199,82 @@ export function createSqliteAccountsReader(
     },
 
     async session(tokenHash: string, now: string): Promise<StoredAccount | null> {
+      const lookup = await this.sessionWithDevice(tokenHash, now);
+      return lookup?.account ?? null;
+    },
+
+    async sessionWithDevice(tokenHash: string, now: string): Promise<StoredSessionLookup | null> {
       const row = prepareCached(
         getDb(),
-        `SELECT ${ACCOUNT_COLUMNS} FROM accounts WHERE (tenant_id, account_id) IN
-        (SELECT tenant_id, account_id FROM account_sessions WHERE token_hash = ? AND expires_at > ?)`,
+        `SELECT a.tenant_id AS tenantId, a.account_id AS accountId, a.username,
+          a.password_hash AS passwordHash, a.external_provider AS externalProvider,
+          a.external_subject AS externalSubject, a.created_at AS createdAt,
+          s.device_id AS sessionDeviceId,
+          d.device_id AS grantDeviceId, d.platform AS grantPlatform,
+          d.device_name AS grantDeviceName, d.grant_source AS grantSource,
+          d.created_at AS grantCreatedAt, d.last_seen_at AS grantLastSeenAt,
+          d.revoked_at AS grantRevokedAt
+        FROM account_sessions s
+        JOIN accounts a ON a.tenant_id = s.tenant_id AND a.account_id = s.account_id
+        LEFT JOIN device_grants d
+          ON d.device_id = s.device_id
+          AND d.tenant_id = s.tenant_id
+          AND d.account_id = s.account_id
+        WHERE s.token_hash = ? AND s.expires_at > ?`,
       ).get(tokenHash, now);
-      return toStoredAccount(row);
+      if (!row) return null;
+      const account = toStoredAccount(row);
+      if (!account) return null;
+      const sessionDeviceId =
+        row['sessionDeviceId'] === null || row['sessionDeviceId'] === undefined
+          ? null
+          : String(row['sessionDeviceId']);
+      if (sessionDeviceId === null) {
+        return { account, device: null };
+      }
+      if (
+        row['grantDeviceId'] === null ||
+        row['grantDeviceId'] === undefined ||
+        row['grantRevokedAt'] !== null
+      ) {
+        return null;
+      }
+      const device: StoredDeviceGrant = {
+        deviceId: String(row['grantDeviceId']),
+        tenantId: account.tenantId,
+        accountId: account.accountId,
+        platform: String(row['grantPlatform']) as DevicePlatform,
+        deviceName: String(row['grantDeviceName']),
+        grantSource: String(row['grantSource']) as DeviceGrantSource,
+        createdAt: String(row['grantCreatedAt']),
+        lastSeenAt: String(row['grantLastSeenAt']),
+        revokedAt: null,
+      };
+      return { account, device };
+    },
+
+    async listDeviceGrants(tenantId: string, accountId: string): Promise<StoredDeviceGrant[]> {
+      return prepareCached(
+        getDb(),
+        `SELECT ${DEVICE_GRANT_COLUMNS} FROM device_grants
+         WHERE tenant_id = ? AND account_id = ? AND revoked_at IS NULL
+         ORDER BY last_seen_at DESC, created_at DESC, device_id ASC`,
+      )
+        .all(tenantId, accountId)
+        .map((row) => toStoredDeviceGrant(row)!);
+    },
+
+    async getDeviceGrant(
+      tenantId: string,
+      accountId: string,
+      deviceId: string,
+    ): Promise<StoredDeviceGrant | null> {
+      const row = prepareCached(
+        getDb(),
+        `SELECT ${DEVICE_GRANT_COLUMNS} FROM device_grants
+         WHERE tenant_id = ? AND account_id = ? AND device_id = ?`,
+      ).get(tenantId, accountId, deviceId);
+      return toStoredDeviceGrant(row);
     },
 
     async hasLocalData(tenantId: string, accountId: string): Promise<boolean> {

@@ -458,11 +458,25 @@ export async function migrateSqliteV2ToV2(
   await assertMigrationTargetAllowed(canonicalTarget, mode);
 
   const sourceMeta = await readSqliteV2Metadata(canonicalSource);
-  const sourceSchemaVersion = sourceMeta?.schemaVersion ?? SQLITE_V2_SCHEMA_VERSION;
-  if (sourceSchemaVersion !== SQLITE_V2_SCHEMA_VERSION) {
+  let sourceSchemaVersion = sourceMeta?.schemaVersion;
+  if (sourceSchemaVersion === undefined) {
+    const probeDb = openReadOnlySqlite(sourceSharedPath, busyTimeoutMs);
+    try {
+      const versionRow = probeDb.prepare('PRAGMA user_version').get();
+      const probed = Number(versionRow?.['user_version'] ?? 0);
+      sourceSchemaVersion = probed >= 1 ? probed : 1;
+    } finally {
+      closeQuietly(probeDb);
+    }
+  }
+  if (
+    !Number.isInteger(sourceSchemaVersion) ||
+    sourceSchemaVersion < 1 ||
+    sourceSchemaVersion > SQLITE_V2_SCHEMA_VERSION
+  ) {
     throw new ApplicationError(
       'invalid_request',
-      `storage_v2_unsupported_schema_version: source=${String(sourceSchemaVersion)} (supported=${SQLITE_V2_SCHEMA_VERSION})`,
+      `storage_v2_unsupported_schema_version: source=${String(sourceSchemaVersion)} (supported=1..${SQLITE_V2_SCHEMA_VERSION})`,
     );
   }
   const discoveredAgents = await discoverSourceV2Agents(canonicalSource);

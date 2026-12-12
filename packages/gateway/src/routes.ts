@@ -19,7 +19,11 @@ import { requestContext, type GatewayRequest } from './nest-context.js';
 import { featureRouteTemplate } from './route-template.js';
 
 const digest = (value: string) => createHash('sha256').update(value).digest();
-export function createApplicationHandler(services: GatewayServices, origin: () => string) {
+export function createApplicationHandler(
+  services: GatewayServices,
+  origin: () => string,
+  options?: { directAccess?: boolean },
+) {
   if (!services.authenticate && (!services.token || services.token.length < 32))
     throw new Error('Gateway token must contain at least 32 characters');
   const token = digest(`Bearer ${services.token}`);
@@ -325,7 +329,12 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
         )
       )
         return;
-      if (await routeRuntime(services, context, url, request, response, body)) return;
+      if (
+        await routeRuntime(services, context, url, request, response, body, {
+          directAccess: Boolean(options?.directAccess || request.deviceSession),
+        })
+      )
+        return;
       if (!services.channels || !services.events) {
         send(404, { error: 'not_found' });
         return;

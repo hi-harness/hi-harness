@@ -1,6 +1,8 @@
 import type { EventTarget } from '@hi-harness/contracts';
 import type {
   ConversationRun,
+  DeviceGrantSource,
+  DevicePlatform,
   DiagnosticRange,
   RequestContext,
   EventRecord,
@@ -65,11 +67,27 @@ export interface StoredAccount {
   externalSubject?: string | null;
   createdAt: string;
 }
+export interface StoredDeviceGrant {
+  deviceId: string;
+  tenantId: string;
+  accountId: string;
+  platform: DevicePlatform;
+  deviceName: string;
+  grantSource: DeviceGrantSource;
+  createdAt: string;
+  lastSeenAt: string;
+  revokedAt: string | null;
+}
 export interface StoredLoginSession {
   tokenHash: string;
   tenantId: string;
   accountId: string;
   expiresAt: string;
+  deviceId?: string | null;
+}
+export interface StoredSessionLookup {
+  account: StoredAccount;
+  device: StoredDeviceGrant | null;
 }
 export interface AccountStore {
   currentGuestId(tenantId: string): Promise<string>;
@@ -98,6 +116,12 @@ export interface AccountStore {
     now: string,
     passwordHash: string | null,
   ): Promise<boolean>;
+  createDeviceSession(input: {
+    grant: Omit<StoredDeviceGrant, 'deviceId' | 'revokedAt'> & { deviceId?: string };
+    session: Omit<StoredLoginSession, 'deviceId'>;
+    now: string;
+    expectedPasswordHash?: string | null;
+  }): Promise<StoredDeviceGrant | null>;
   changePassword(input: {
     expectedPasswordHash: string;
     passwordHash: string;
@@ -105,7 +129,26 @@ export interface AccountStore {
     now: string;
   }): Promise<boolean>;
   session(tokenHash: string, now: string): Promise<StoredAccount | null>;
+  sessionWithDevice(tokenHash: string, now: string): Promise<StoredSessionLookup | null>;
   revokeSession(tokenHash: string): Promise<void>;
+  listDeviceGrants(tenantId: string, accountId: string): Promise<StoredDeviceGrant[]>;
+  getDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+  ): Promise<StoredDeviceGrant | null>;
+  touchDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+    lastSeenAt: string,
+  ): Promise<void>;
+  revokeDeviceGrant(
+    tenantId: string,
+    accountId: string,
+    deviceId: string,
+    revokedAt: string,
+  ): Promise<boolean>;
 }
 export interface StoredRecord<T> {
   id: string;

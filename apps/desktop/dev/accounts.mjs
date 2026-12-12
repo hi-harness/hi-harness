@@ -113,7 +113,15 @@ export function desktopAccounts(
       return null;
     }
   }
-  async function upstream(identity, path, method = 'GET', body, signal, authorizeInstall = false) {
+  async function upstream(
+    identity,
+    path,
+    method = 'GET',
+    body,
+    signal,
+    authorizeInstall = false,
+    authorizeHost = false,
+  ) {
     const pluginPackageRequest =
       method === 'POST' &&
       (path === '/v1/plugins/install' ||
@@ -128,6 +136,7 @@ export function desktopAccounts(
       headers: {
         'content-type': 'application/json',
         ...(authorizeInstall ? { 'x-hh-install-credential': initial.token } : {}),
+        ...(authorizeHost ? { 'x-hh-host-credential': initial.token } : {}),
         ...(identity
           ? { authorization: 'Bearer ' + identity.token, 'x-agent-id': identity.agentId }
           : {}),
@@ -618,6 +627,14 @@ export function desktopAccounts(
               ['/v1/model-usage/operations', '/v1/model-usage/prompt-settings'].includes(target)) ||
             (request.method === 'GET' &&
               /^\/v1\/model-usage\/(?:prompt-settings|prompts\/[a-f0-9-]{36})$/.test(target));
+          const deviceManagementRoute =
+            (request.method === 'GET' &&
+              (target === '/v1/direct-access/status' || target === '/v1/devices')) ||
+            (request.method === 'POST' &&
+              (target === '/v1/direct-access/settings' ||
+                target === '/v1/devices/pairing' ||
+                target === '/v1/devices/pairing/clear' ||
+                /^\/v1\/devices\/[a-zA-Z0-9_-]{1,128}\/revoke$/.test(target)));
           if (
             target !== '/v1/sidechat-title/settings' &&
             !goalDraftRoute &&
@@ -627,6 +644,7 @@ export function desktopAccounts(
             !activityRoute &&
             !modelUsageRoute &&
             !runtimeProfileRoute &&
+            !deviceManagementRoute &&
             !/^\/v1\/(outputs\/(?:settings|review-models)|debug\/traces|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me(?:\/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions(?:\/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
               target,
             )
@@ -640,6 +658,7 @@ export function desktopAccounts(
               target === '/v1/plugins/update' ||
               target === '/v1/plugins/uninstall');
           let authorizeInstall = false;
+          let authorizeHost = false;
           if (
             ownsManagementTarget &&
             installedHost &&
@@ -655,6 +674,15 @@ export function desktopAccounts(
             if (pluginPackageRequest) authorizeInstall = true;
             else credential = initial;
           }
+          if (deviceManagementRoute && (ownsManagementTarget || !installedHost)) {
+            if (!identity.local) {
+              await upstream(identity, '/v1/auth/session');
+              thisIdentity();
+              if (!active || generation !== requestedGeneration)
+                throw error('identity_changed', 409);
+            }
+            authorizeHost = true;
+          }
           const value = await upstream(
             credential,
             target,
@@ -662,6 +690,7 @@ export function desktopAccounts(
             body,
             undefined,
             authorizeInstall,
+            authorizeHost,
           );
           if (retired.has(previous) || generation !== requestedGeneration)
             throw error('identity_changed', 409);

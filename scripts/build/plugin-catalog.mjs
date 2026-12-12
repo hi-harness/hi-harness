@@ -184,6 +184,7 @@ if (
   )
 )
   throw new Error('Distribution must select a valid default Pet');
+await mkdir(dirname(output), { recursive: true });
 await writeFile(
   output,
   JSON.stringify({ version: 1, desktop: composition.desktop, plugins }, null, 2) + '\n',
@@ -192,7 +193,6 @@ console.info('Installed plugin catalog built: ' + plugins.length);
 
 if (!runtimeOnly) {
   const distDir = dirname(output);
-  await mkdir(distDir, { recursive: true });
   await writeFile(
     join(distDir, 'bundled-plugin-catalog.txt'),
     relative(await realpath(distDir), await realpath(output)).replaceAll('\\', '/') + '\n',

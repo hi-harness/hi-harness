@@ -69,6 +69,7 @@ import { GoalActions, GoalPage } from '../pages/goals/goal-page.js';
 import { GoalStatusChip } from '../pages/goals/goal-status-chip.js';
 import { PartnerArchive } from '../pages/archive/partner-archive.js';
 import { OutputRulesSettings } from '../pages/settings/output-rules-settings.js';
+import { MultiDeviceAccessSettings } from '../pages/settings/multi-device-access.js';
 import { MemorySettingsPage } from '../pages/memory/memory-settings.js';
 import { useGoalPages, useGoalVersions } from '../pages/goals/goal-pages.js';
 import { client } from '../host/chat-client.js';
@@ -1635,6 +1636,14 @@ function PersonalAgentApp({
         <ModelUsagePanel page={settingsPage} onNavigate={navigate} />
       )}
       {settingsPage === 'output-rules' && <OutputRulesSettings key={connectionScope} />}
+      {settingsPage === 'devices' && (
+        <MultiDeviceAccessSettings
+          key={connectionScope}
+          session={{ account, agent }}
+          onAccountChange={setAccount}
+          onAgentChange={setAgent}
+        />
+      )}
       {settingsPage === 'memory-store' && <MemorySettingsPage />}
       {settingsPage === 'activity' && (
         <IngestionPanel

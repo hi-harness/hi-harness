@@ -99,6 +99,8 @@ export interface GatewayServices {
   token?: string;
   context?: RequestContext;
   authenticate?(token: string, agentId?: string): Promise<RequestContext>;
+  /** Optional host workspace lookup used to redact absolute host paths for remote device sessions. */
+  workspaceRoot?(context: RequestContext): Promise<string | undefined>;
   /** Scoped native credentials are accepted only by Runtime extension/tool/hook endpoints. */
   authenticateNative?(token: string, agentId?: string): Promise<RequestContext>;
   events?: EventService;

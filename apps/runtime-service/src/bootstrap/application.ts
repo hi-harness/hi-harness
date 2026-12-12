@@ -50,6 +50,7 @@ import {
 } from '@hi-harness/memory';
 import { createDiagnosticService } from '@hi-harness/diagnostics';
 import { createDesktopDiagnosticReports } from './desktop-diagnostic-reports.js';
+import { createDirectAccessManager, type DirectAccessManager } from './direct-access.js';
 import {
   localDirectoryHasEntries,
   readLocalConfigText,
@@ -558,14 +559,32 @@ async function startWithProvider(
       createHash('sha256').update(a).digest(),
       createHash('sha256').update(b).digest(),
     );
-  const authenticateAccount = async (
+  const authenticateAccountDetailed = async (
     token: string,
-  ): Promise<{ account: AccountRequestContext; providerId?: string }> => {
-    if (dependencies.authenticate) return { account: await dependencies.authenticate(token) };
+  ): Promise<{
+    account: AccountRequestContext;
+    providerId?: string;
+    authKind: 'local_static' | 'account_session' | 'device_session';
+    device: import('@hi-harness/contracts').DeviceGrantView | null;
+  }> => {
+    if (dependencies.authenticate) {
+      return {
+        account: await dependencies.authenticate(token),
+        authKind: 'account_session',
+        device: null,
+      };
+    }
     let selected: RuntimeServiceConfig['accounts'][number] | undefined;
     for (const account of config.accounts) if (sameToken(token, account.token)) selected = account;
-    if (selected) return { account: accountContext(await activeLocalAccount(selected)) };
-    const context = await accounts.authenticate(token);
+    if (selected) {
+      return {
+        account: accountContext(await activeLocalAccount(selected)),
+        authKind: 'local_static',
+        device: null,
+      };
+    }
+    const authenticatedSession = await accounts.authenticateSession(token);
+    const context = authenticatedSession.context;
     const account = await storage.accounts.get(context.scope.tenantId, context.scope.accountId);
     const login = dependencies.accountLoginProviders?.find(
       (provider) => provider.id === account?.externalProvider,
@@ -574,7 +593,46 @@ async function startWithProvider(
       throw new ApplicationError('unauthenticated', 'Account login provider is not installed');
     if (login?.isAuthenticated && !(await login.isAuthenticated(context)))
       throw new ApplicationError('unauthenticated', 'External account requires sign-in');
-    return { account: context, ...(login ? { providerId: login.id } : {}) };
+    return {
+      account: context,
+      ...(login ? { providerId: login.id } : {}),
+      authKind: authenticatedSession.device ? 'device_session' : 'account_session',
+      device: authenticatedSession.device,
+    };
+  };
+  const sessionDevice = async (
+    token: string,
+  ): Promise<import('@hi-harness/contracts').DeviceGrantView | null> => {
+    if (dependencies.authenticate) return null;
+    for (const account of config.accounts) if (sameToken(token, account.token)) return null;
+    try {
+      return (await accounts.authenticateSession(token)).device;
+    } catch (error) {
+      // Only a confirmed unauthenticated token is known not to be a valid device session.
+      // Any storage/infrastructure failure must propagate so Gateway fails closed (503).
+      if (error instanceof ApplicationError && error.code === 'unauthenticated') {
+        return null;
+      }
+      throw error;
+    }
+  };
+  const privateGatewayLocal =
+    !config.gateway.publicUrl &&
+    ['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1');
+  const canManageHost = async (credential: string): Promise<boolean> => {
+    if (dependencies.authenticate) return false;
+    return config.accounts.some(
+      (account) =>
+        (account.manageHarnesses === true ||
+          (privateGatewayLocal && account.manageHarnesses !== false)) &&
+        sameToken(account.token, credential),
+    );
+  };
+  const authenticateAccount = async (
+    token: string,
+  ): Promise<{ account: AccountRequestContext; providerId?: string }> => {
+    const { account, providerId } = await authenticateAccountDetailed(token);
+    return { account, ...(providerId ? { providerId } : {}) };
   };
   const defaultSkillSync = dependencies.syncDefaultSkills;
   const defaultSkillSyncReadyAfter = new Map<string, number>();
@@ -606,8 +664,11 @@ async function startWithProvider(
       })
       .finally(() => defaultSkillSyncReadyAfter.set(key, nextRefresh));
   }
-  const authenticate = async (token: string, agentId?: string): Promise<RequestContext> => {
-    const { account, providerId } = await authenticateAccount(token);
+  const authenticateResolved = async (
+    account: AccountRequestContext,
+    providerId: string | undefined,
+    agentId?: string,
+  ): Promise<RequestContext> => {
     const context = await agents.resolve(account, agentId);
     if (defaultSkillSync && defaultSkillSync.providerId === providerId) {
       try {
@@ -625,6 +686,18 @@ async function startWithProvider(
     await resumeAgent(context);
     dependencies.monitoring?.identify(context);
     return context;
+  };
+  const authenticate = async (token: string, agentId?: string): Promise<RequestContext> => {
+    const { account, providerId } = await authenticateAccount(token);
+    return authenticateResolved(account, providerId, agentId);
+  };
+  // Direct-access Gateway accepts ONLY active device-bound sessions on both HTTP and WSS.
+  const directAuthenticate = async (token: string, agentId?: string): Promise<RequestContext> => {
+    const { account, providerId, authKind } = await authenticateAccountDetailed(token);
+    if (authKind !== 'device_session') {
+      throw new ApplicationError('unauthenticated', 'Device session required');
+    }
+    return authenticateResolved(account, providerId, agentId);
   };
   const authorizeLocal = async (context: RequestContext): Promise<void> => {
     if (
@@ -982,6 +1055,7 @@ async function startWithProvider(
       )
     : undefined;
   let gateway: GatewayHandle | undefined;
+  let directAccessManager: DirectAccessManager | undefined;
   const attentionReads = createAttentionReadReceipts(storage);
   const browserConnection = browser?.open(config.storage.dataRoot, {
     storage,
@@ -2666,7 +2740,7 @@ async function startWithProvider(
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);
-    gateway = await startGateway(config.gateway, {
+    const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
       ...(dependencies.storageControlToken && storageController
         ? {
             hostStorage: {
@@ -2698,6 +2772,8 @@ async function startWithProvider(
         ? {
             services: {
               ...desktopGoals,
+              workspaceRoot: async (ctx) =>
+                (await agents.getDefinition(ctx).catch(() => undefined))?.workspace,
               ...(browserConnection && { browserPairing: browserConnection }),
               ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
@@ -2797,6 +2873,8 @@ async function startWithProvider(
         : {
             services: {
               ...desktopGoals,
+              workspaceRoot: async (ctx) =>
+                (await agents.getDefinition(ctx).catch(() => undefined))?.workspace,
               ...(browserConnection && { browserPairing: browserConnection }),
               ...(harnessInstallations ? { harnessInstallations } : {}),
               debugTraces,
@@ -2819,6 +2897,8 @@ async function startWithProvider(
             },
           }),
       authenticate,
+      sessionDevice,
+      canManageHost,
       agents,
       ...(nativeRuntime || opening
         ? {
@@ -2916,7 +2996,57 @@ async function startWithProvider(
             ? 'external'
             : 'unconfigured',
       },
+    };
+    if (!dependencies.authenticate) {
+      directAccessManager = await createDirectAccessManager({
+        dataRoot: config.storage.dataRoot,
+        ...(config.gateway.directAccess ? { initialConfig: config.gateway.directAccess } : {}),
+        ...(config.gateway.publicUrl ? { publicUrl: config.gateway.publicUrl } : {}),
+        ...(config.gateway.tls ? { gatewayTls: config.gateway.tls } : {}),
+        ...(config.gateway.allowedOrigins ? { allowedOrigins: config.gateway.allowedOrigins } : {}),
+        ...(config.gateway.syncIntervalMs !== undefined
+          ? { syncIntervalMs: config.gateway.syncIntervalMs }
+          : {}),
+        ...(config.gateway.heartbeatMs !== undefined
+          ? { heartbeatMs: config.gateway.heartbeatMs }
+          : {}),
+        ...(dependencies.discoverLocalIps
+          ? { discoverLocalIps: dependencies.discoverLocalIps }
+          : {}),
+        createDirectGatewayDependencies: () => {
+          const {
+            hostStorage: _hostStorage,
+            pets: _pets,
+            plugins: _plugins,
+            canManageInstallations: _canManageInstallations,
+            canManageHost: _canManageHost,
+            authorizePluginManagement: _authorizePluginManagement,
+            localGuestForToken: _localGuestForToken,
+            externalLogin: _externalLogin,
+            ...directDeps
+          } = baseGatewayDeps;
+          return {
+            ...directDeps,
+            authenticate: directAuthenticate,
+            ...(directAccessManager ? { directAccess: directAccessManager } : {}),
+            debug: false,
+          };
+        },
+      });
+    }
+    gateway = await startGateway(config.gateway, {
+      ...baseGatewayDeps,
+      ...(directAccessManager ? { directAccess: directAccessManager } : {}),
     });
+    if (directAccessManager) {
+      try {
+        await directAccessManager.startIfEnabled();
+      } catch (error) {
+        log.warn('direct_access.startup_failed', {
+          errorType: error instanceof Error ? error.name : 'Unknown',
+        });
+      }
+    }
     void browserConnection?.restore().catch((error) =>
       log.warn('browser_companion_restore_failed', {
         errorType: error instanceof Error ? error.name : 'Unknown',
@@ -3003,6 +3133,7 @@ async function startWithProvider(
             ['external_login', () => externalLogin?.close()],
             ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
+            ['direct_access', () => directAccessManager?.close() ?? Promise.resolve()],
             ['gateway', () => gateway!.close()],
             ['background_local_runtimes', () => backgroundLocalStart ?? Promise.resolve()],
             ['diagnostic_reports', () => diagnosticReports?.close()],
@@ -3052,6 +3183,7 @@ async function startWithProvider(
     externalLogin?.close();
     for (const close of [
       () => browserConnection?.close() ?? Promise.resolve(),
+      () => directAccessManager?.close() ?? Promise.resolve(),
       () => gateway?.close(),
       () => backgroundLocalStart ?? Promise.resolve(),
       () => diagnosticReports?.close(),

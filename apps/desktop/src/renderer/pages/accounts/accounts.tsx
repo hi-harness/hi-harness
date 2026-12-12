@@ -47,18 +47,23 @@ export async function changeIdentity(
     | 'externalLogin',
   input?: unknown,
   restartOnboarding = false,
+  options?: { skipOnboarding?: boolean; returnHash?: string },
 ) {
   const receipt = await accountRequest(action, input);
   if (receipt.replyStyleUnconfirmed) warnOnboardingStyle(true);
   try {
     if (
+      options?.skipOnboarding ||
       restartOnboarding ||
       action === 'local' ||
       action === 'externalLogin' ||
       action === 'register'
     ) {
       const { session } = await accountRequest('session');
-      if (
+      if (session && options?.skipOnboarding) {
+        const key = onboardingKey(session);
+        localStorage.setItem(key, 'dismissed');
+      } else if (
         session &&
         (restartOnboarding ||
           action === 'local' ||
@@ -77,7 +82,7 @@ export async function changeIdentity(
     }
   } finally {
     client.close();
-    reloadIdentity();
+    reloadIdentity(options?.returnHash ?? '#chat');
   }
 }
 

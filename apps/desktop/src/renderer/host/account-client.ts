@@ -143,9 +143,9 @@ try {
   /* Storage may be unavailable. */
 }
 changes?.addEventListener('message', () => location.reload());
-export function reloadIdentity() {
+export function reloadIdentity(nextHash = '#chat') {
   changes?.postMessage('changed');
-  history.replaceState(null, '', '#chat');
+  history.replaceState(null, '', nextHash);
   const root = document.getElementById('root');
   if (!desktopBridge() || !root || matchMedia('(prefers-reduced-motion: reduce)').matches) {
     location.reload();

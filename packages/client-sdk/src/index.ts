@@ -21,3 +21,18 @@ export {
 export { createSyncConnection, webSocketTransport } from './sync.js';
 export type { SyncState, SyncSocket, SyncTransport, SyncReceiver } from './sync.js';
 export type { ChatWatchOptions, ChatSubscription } from './chat-sync.js';
+export {
+  createDeviceClient,
+  loginDevice,
+  pairDevice,
+  pairWithTicket,
+  parsePairingUri,
+  type DeviceClient,
+  type DevicePasswordLoginInput,
+  type DirectTrustTransport,
+  type LoginDeviceOptions,
+  type PairDeviceInput,
+  type PairDeviceOptions,
+  type PairWithTicketOptions,
+  type ParsedPairingTicket,
+} from './device.js';

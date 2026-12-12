@@ -22,6 +22,7 @@ import {
 } from '@hi-harness/contracts';
 import type { GatewayServices } from './ports.js';
 import type { GatewayRequest } from './nest-context.js';
+import { redactDevicePayload } from './device-redaction.js';
 export async function routeRuntime(
   services: GatewayServices,
   context: RequestContext,
@@ -29,10 +30,19 @@ export async function routeRuntime(
   request: GatewayRequest,
   response: ServerResponse,
   body: (r: IncomingMessage) => Promise<JsonValue>,
+  options?: { directAccess?: boolean },
 ): Promise<boolean> {
+  const directAccess = options?.directAccess === true;
+  const workspaceRoot =
+    directAccess && services.workspaceRoot
+      ? await services.workspaceRoot(context).catch(() => undefined)
+      : undefined;
+  const redactionOptions = workspaceRoot ? { workspaceRoots: [workspaceRoot] } : undefined;
+  const sanitize = <T>(value: T): T =>
+    directAccess ? redactDevicePayload(value, redactionOptions) : value;
   const send = (value: unknown) => {
     response.writeHead(200);
-    response.end(JSON.stringify(value));
+    response.end(JSON.stringify(sanitize(value)));
   };
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
   const input = async () => {
@@ -1259,13 +1269,13 @@ export async function routeRuntime(
         : await conversations.get(context, id, limit);
     response.writeHead(value ? 200 : 404);
     const result = value && events === '0' ? { ...value, events: [] } : value;
-    response.end(JSON.stringify(result ?? { error: 'not_found' }));
+    response.end(JSON.stringify(result ? sanitize(result) : { error: 'not_found' }));
     return true;
   }
   if (parts.length === 5 && parts[3] === 'runs' && request.method === 'GET') {
     const value = await conversations.run(context, id, parts[4]!);
     response.writeHead(value ? 200 : 404);
-    response.end(JSON.stringify(value ?? { error: 'not_found' }));
+    response.end(JSON.stringify(value ? sanitize(value) : { error: 'not_found' }));
     return true;
   }
   if (parts.length !== 4 || request.method !== 'POST') return false;

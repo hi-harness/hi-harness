@@ -128,9 +128,57 @@ function parseFile(input: unknown): HhConfigFile {
     const gateway = record(file['gateway'], 'gateway');
     keys(
       gateway,
-      ['host', 'port', 'publicUrl', 'tls', 'allowedOrigins', 'syncIntervalMs', 'heartbeatMs'],
+      [
+        'host',
+        'port',
+        'publicUrl',
+        'tls',
+        'allowedOrigins',
+        'syncIntervalMs',
+        'heartbeatMs',
+        'directAccess',
+      ],
       'gateway',
     );
+    if (gateway['directAccess'] !== undefined) {
+      const direct = record(gateway['directAccess'], 'gateway.directAccess');
+      keys(
+        direct,
+        ['enabled', 'host', 'port', 'advertisedEndpoints', 'tls'],
+        'gateway.directAccess',
+      );
+      if (direct['enabled'] !== undefined && typeof direct['enabled'] !== 'boolean')
+        invalid('gateway.directAccess.enabled', 'expected a boolean');
+      if (direct['host'] !== undefined) text(direct['host'], 'gateway.directAccess.host');
+      if (direct['port'] !== undefined)
+        integer(direct['port'], 'gateway.directAccess.port', 0, 65535);
+      if (direct['advertisedEndpoints'] !== undefined) {
+        if (
+          !Array.isArray(direct['advertisedEndpoints']) ||
+          direct['advertisedEndpoints'].some((item) => typeof item !== 'string')
+        )
+          invalid('gateway.directAccess.advertisedEndpoints', 'expected an array of HTTPS origins');
+        for (const endpoint of direct['advertisedEndpoints'] as string[]) {
+          const parsed = URL.parse(endpoint);
+          if (
+            !parsed ||
+            parsed.protocol !== 'https:' ||
+            parsed.origin !== endpoint ||
+            ['0.0.0.0', '[::]'].includes(parsed.hostname)
+          )
+            invalid(
+              'gateway.directAccess.advertisedEndpoints',
+              'expected exact HTTPS origins without path/query',
+            );
+        }
+      }
+      if (direct['tls'] !== undefined) {
+        const tls = record(direct['tls'], 'gateway.directAccess.tls');
+        keys(tls, ['certFile', 'keyFile'], 'gateway.directAccess.tls');
+        text(tls.certFile, 'gateway.directAccess.tls.certFile');
+        text(tls.keyFile, 'gateway.directAccess.tls.keyFile');
+      }
+    }
     if (gateway['host'] !== undefined) text(gateway['host'], 'gateway.host');
     if (gateway['publicUrl'] !== undefined) text(gateway['publicUrl'], 'gateway.publicUrl');
     if (gateway['tls'] !== undefined) {
@@ -392,6 +440,27 @@ export function readConfig(
             tls: {
               certFile: path.resolve(options.cwd ?? process.cwd(), file.gateway.tls.certFile),
               keyFile: path.resolve(options.cwd ?? process.cwd(), file.gateway.tls.keyFile),
+            },
+          }
+        : {}),
+      ...(file.gateway?.directAccess
+        ? {
+            directAccess: {
+              ...file.gateway.directAccess,
+              ...(file.gateway.directAccess.tls
+                ? {
+                    tls: {
+                      certFile: path.resolve(
+                        options.cwd ?? process.cwd(),
+                        file.gateway.directAccess.tls.certFile,
+                      ),
+                      keyFile: path.resolve(
+                        options.cwd ?? process.cwd(),
+                        file.gateway.directAccess.tls.keyFile,
+                      ),
+                    },
+                  }
+                : {}),
             },
           }
         : {}),
