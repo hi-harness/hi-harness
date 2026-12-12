@@ -13,59 +13,31 @@ Started 2026-12-13 on `codex/phase3`. The branch starts at PR #323
 - One relay implementation. It carries ciphertext and owns no business state.
 - Keep business calls in the Client SDK. Separate accounts even on the same Runtime.
 
-## Stage 1 · architecture review gate
+## Stage 1 · in progress
 
-- [x] Pin source and attach isolated worktree.
-- [x] Bind encrypted clients to Identity and exercise revocation and restart.
-- [x] Share the restricted Gateway, Runtime-owned Direct and outbound Hub in headless mode.
-- [x] Consolidate the relay and verify the standalone entry point.
-- [x] Use Runtime + account profiles with multiple routes. Check native and browser crypto feasibility.
-- [x] Record verification and remaining risks, then pause for joint architecture review.
+The earlier checkpoint at `88fc9271` established connectivity. It did not finish the
+architecture. The following checklist supersedes that checkpoint.
 
-**Status on 2026-12-13** · Stage 1 ready for joint review. Local commits only.
-No product release, branch push, PR or merge.
+- [x] Verify the branch base and isolate Runtime data.
+- [x] Bind device keys to Identity and exercise live native and browser sessions.
+- [ ] Remove parallel connector plugins and their special management interfaces. Keep
+      encrypted Direct and outbound Hub on the standalone Runtime.
+- [ ] Integrate the one relay with the root workspace, lockfile and automated checks.
+- [ ] Run the actual Web app on the Client SDK, Contracts and Secure Transport. Retire
+      its local wire protocol, cryptography and business client.
+- [ ] Share a verified Runtime and account connection profile across Web and Mobile.
+      Check route changes, separate accounts and one device grant across routes.
+- [ ] Recheck Identity, Gateway and transport boundaries with the final code, then
+      deliver one architecture review bundle. No push, PR or merge in this stage.
 
-### Open these files for review
+## Stage 2 · after joint review
 
-1. [Identity](packages/identity/src/accounts.ts) owns one pending invitation per account,
-   including Phase 1 TLS. Key-bound sessions use the existing session and grant lifecycle.
-   [Runtime host](apps/runtime-service/src/bootstrap/remote-host.ts) owns a host key and
-   authenticated device metadata. Restoring metadata cannot restore a revoked grant.
-2. [Runtime access](apps/runtime-service/src/bootstrap/hub-access.ts) connects outbound to
-   [the relay](hub/service/server.mjs) and accepts encrypted Direct on the HTTPS listener.
-   Both use [one cryptographic endpoint](packages/secure-transport/src/server.ts). After
-   proof of possession the existing private loopback bridge resolves a memory-only handle
-   through the same restricted Gateway policy used for Direct TLS. The local administrative
-   Gateway stays separate. Plugin management is owner-scoped. Matching Hub settings reuse
-   the built-in connection.
-3. [Mobile](apps/mobile/src/session/connection-manager.tsx) stores a profile by verified
-   Runtime and account. Direct and Hub can reach the same device grant. The
-   [channel](packages/secure-transport/src/wire-channel.ts) can select a different route
-   during a handshake. Retrying a write with unknown outcome needs business semantics.
-   The browser probe uses the shared SDK. Shipping the Web UI on that SDK is Stage 2.
-
-### Decisions and remaining risks
-
-- Keep the restricted loopback bridge for now. It preserves the existing HTTP, WSS and
-  authorization behavior. Credentials for the Desktop and the host never cross the bridge.
-- Keep the two optional connector entry points for the development build. They no longer
-  create independent transport authorities. Prefer the built-in paths for the product.
-- The original Phase 1 TLS flow passed regression. An installation running an older
-  **unreleased #323 encrypted prototype** has a different binding format or host key.
-  This branch cannot restore those prototype bindings. Use isolated data for review.
-  Decide how to retire those development grants before testing an in-place upgrade.
-- Native checks used emulators and app links. The browser check ran a real SDK session in
-  Chromium, without the product Web UI. No physical device, public relay, external network,
-  release build, complete approval workflow or independent cryptography audit is claimed.
-  Verify route changes during an active run and secure-store write failure recovery in Stage 2.
-
-## Stage 2 · after review
-
-Finish Mobile and Web products on the shared SDK, Desktop and CLI controls, switching and recovery,
-cross-device workflows, operations, installation artifacts and real network verification.
-Open an independent draft PR. Do not merge.
+Product and connection UX, complete workflow acceptance, real public networks, operations,
+packaging and deployment. Open a separate draft PR. Do not merge.
 
 ## Log
+
+### Earlier connectivity checkpoint
 
 - 2026-12-13 · Checked GitHub pull refs and merge base. No upstream edits.
 - Identity now issues a key-bound Auth Session for an encrypted pairing. A single Identity
@@ -130,4 +102,8 @@ Open an independent draft PR. Do not merge.
   displayed that answer via pinned HTTPS/WSS Direct E2EE. See `browser-final.json`,
   `live-devices.json`, `android-final.png` and `ios-final.png` in the local evidence folder.
   Shut down the isolated Runtime, relay, Metro and both test devices. Rechecked #323 at
-  `c0e62463`. Pause here for architecture review.
+  `c0e62463`. This checkpoint was reopened for architecture work.
+
+### Architecture completion
+
+- 2026-12-13 · Reopened the first stage. Retain the restricted Gateway bridge and the existing Phase 1 TLS path.
