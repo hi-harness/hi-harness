@@ -20,7 +20,14 @@ function managedPackages(items: readonly PluginView[]) {
         !item.developmentTrial &&
         item.configurationSource !== 'file',
     )
-    .map((item) => JSON.stringify([item.manifest.id, item.packageName, item.manifest.version]))
+    .map((item) =>
+      JSON.stringify([
+        item.manifest.id,
+        item.packageName,
+        item.manifest.version,
+        item.installationId,
+      ]),
+    )
     .sort()
     .join('\n');
 }

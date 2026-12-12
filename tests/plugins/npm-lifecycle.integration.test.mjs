@@ -803,11 +803,23 @@ test('uninstall retains private data by package and schema, never restores grant
   await chat.setPluginEnabled('shared-id', false);
   await chat.configurePlugin('shared-id', { example: true });
   assert.equal((await files()).length, 2);
+  const old = (await chat.plugins()).items.find((p) => p.manifest.id === 'shared-id');
+  assert.ok(old.installationId);
   assert.equal((await chat.uninstallPlugin('original')).data, 'retained');
   await f.restart();
   await chat.installPlugin('unrelated', allow);
   assert.deepEqual(await read(chat), empty);
   await seed(chat, 'other');
+  // The first desktop confirmation is still open after a second client replaces the package.
+  await assert.rejects(
+    f.chat().uninstallPlugin('shared-id', {
+      by: 'id',
+      purge: true,
+      installationId: old.installationId,
+    }),
+    { status: 409 },
+  );
+  assert.deepEqual(await read(chat), { config: {}, record: 'other', secret: 'other' });
   await chat.uninstallPlugin('unrelated');
   await assert.rejects(chat.installPlugin('original'), { status: 403 });
   await assert.rejects(chat.installPlugin('original@2.0.0', allow), { status: 503 });
@@ -891,4 +903,80 @@ test('purge of legacy records is scoped, paginated and retryable after credentia
     assert.ok(await tx.get(records + '-other', 'row'));
     assert.deepEqual((await tx.get(registry, 'settings')).value, {});
   });
+});
+
+test('background version checks share bounded lookups without delaying revocation or reporting replaced instances', async (t) => {
+  const { install } = release(t, extension, () => config('1.0.0'));
+  const gate = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  let calls = 0,
+    active = 0,
+    peak = 0;
+  const service = await runtime(t, install, async () => {
+    calls++;
+    peak = Math.max(peak, ++active);
+    started.resolve();
+    await gate.promise;
+    active--;
+    return '1.1.0';
+  });
+  const chat = service.chat(),
+    cli = service.chat();
+  const names = Array.from({ length: 6 }, (_, i) => 'lookup-' + i);
+  for (const name of names) await chat.installPlugin(name);
+  const check = chat.updatePlugins({ checkOnly: true });
+  await started.promise;
+  const duplicate = cli.updatePlugins({ checkOnly: true, name: names[0] });
+  try {
+    // A blocked registry must never own the lifecycle queue.
+    const revoked = await Promise.race([
+      cli.revokePluginPermissions(names[0], ['storage:read']),
+      delay(3000, null, { ref: false }),
+    ]);
+    assert.equal(revoked?.state, 'registered');
+    await cli.uninstallPlugin(names[1]);
+    await cli.installPlugin(names[1]);
+    assert.ok(peak > 1 && peak <= 4);
+  } finally {
+    gate.resolve();
+  }
+  const [updates, single] = await Promise.all([check, duplicate]);
+  assert.deepEqual(
+    updates.map((u) => u.name),
+    names.filter((n) => n !== names[1]),
+  );
+  assert.equal(single[0].status, 'available');
+  assert.equal(calls, names.length);
+  assert.ok(peak <= 4);
+});
+
+test('observer and resource failures appear as safe diagnostic codes without blocking delivery', async (t) => {
+  const { install, trace } = release(
+    t,
+    () => ({
+      manifest,
+      async create(api) {
+        api.resources.listen(trace.bus, 'fail', async () => {
+          throw Error('private resource data');
+        });
+        api.hooks.on('message', async () => {
+          throw Error('private message data');
+        });
+      },
+    }),
+    () => ({ capabilities: ['hooks:listen'], permissions: ['hooks:listen'] }),
+  );
+  const service = await runtime(t, install, async () => '1.0.0');
+  const chat = service.chat();
+  const name = 'observer-failure';
+  await chat.installPlugin(name, ['hooks:listen']);
+  trace.bus.dispatchEvent(new Event('fail'));
+  const { conversationId } = await chat.mainConversation();
+  await chat.updatePluginsFromChat(conversationId, 'hh update ' + name, 'observer-test');
+  const item = (await chat.plugins()).items.find((p) => p.manifest.id === name);
+  assert.equal(item.state, 'enabled');
+  const events = item.details.diagnostics;
+  assert.ok(events.some((e) => e.code === 'hook_failed'));
+  assert.ok(events.some((e) => e.code === 'resource_failed'));
+  assert.doesNotMatch(JSON.stringify(events), /private (resource|message) data/);
 });

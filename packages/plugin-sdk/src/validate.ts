@@ -6,7 +6,12 @@ import { checkPermissions, inspectPluginPackage, inspectServerManifest } from '.
 import { pluginRuntimeApiVersion } from './runtime-compatibility.js';
 import { parseModule, staticManifest } from './static-entry.js';
 
-export { createPluginProject } from './create.js';
+export { parseModule, staticManifest };
+
+export async function createPluginProject(name: string) {
+  const { createPluginProject } = await import('./create.js');
+  return createPluginProject(name);
+}
 
 function checkFiles(files: unknown, path: string) {
   if (files === undefined) return;

@@ -122,6 +122,7 @@ export interface PluginDiagnosticsEvent {
   code?:
     | PluginInstallFailure['error']
     | 'hook_failed'
+    | 'resource_failed'
     | 'cleanup_failed'
     | 'check_failed'
     | 'http_failed'
@@ -152,6 +153,8 @@ export interface PluginTrialReview {
 }
 
 export interface PluginView {
+  /** Opaque confirmation target for a managed instance in the current Runtime. */
+  installationId?: string;
   details?: PluginDetails;
   /** Present only for an explicit, nonpersistent development trial. */
   developmentTrial?: { sourceFingerprint: string; removable?: boolean };
@@ -277,6 +280,11 @@ export class PluginInstallError extends ApplicationError {
 }
 
 // Installation grants are scoped to one package. Collection access is never a wildcard.
+export class PluginInstallationChangedError extends ApplicationError {
+  constructor() {
+    super('conflict', 'The reviewed plugin installation has changed');
+  }
+}
 export class PluginPermissionError extends ApplicationError {
   constructor(
     readonly permissions: string[],
@@ -316,6 +324,42 @@ export const pluginPermissionsSchema = z
   .min(1)
   .max(32)
   .refine((items) => new Set(items).size === items.length);
+// Installation IDs are scoped to a Runtime instance. CLI commands without a prior review
+// target the current installation. Desktop confirmations always carry their original target.
+const installationId = z.uuid();
+export const pluginCommandSchemas = {
+  install: z.strictObject({
+    spec: z.string(),
+    allow: pluginPermissionsSchema.optional(),
+    reviewPermissions: z.literal(true).optional(),
+    rollback: z.literal(true).optional(),
+    installationId: installationId.nullable().optional(),
+  }),
+  update: z.strictObject({
+    name: z.string().optional(),
+    checkOnly: z.boolean().optional(),
+    allow: pluginPermissionsSchema.optional(),
+    version: z.string().optional(),
+    installationId: installationId.optional(),
+  }),
+  revoke: z.strictObject({
+    revoke: z.string(),
+    permissions: pluginPermissionsSchema,
+    installationId: installationId.optional(),
+  }),
+  reapprove: z.strictObject({
+    reapprove: z.string(),
+    permissions: pluginPermissionsSchema,
+    installationId,
+  }),
+  uninstall: z.strictObject({
+    target: z.string(),
+    by: z.enum(['id', 'package']).optional(),
+    purge: z.boolean().optional(),
+    installationId: installationId.optional(),
+  }),
+  stopTrial: z.strictObject({ trialId: z.string(), installationId: installationId.optional() }),
+};
 function permissions(arg: string) {
   if (!arg.startsWith('--allow=')) return;
   return pluginPermissionsSchema.safeParse(arg.slice(8).split(',')).data;
@@ -338,6 +382,7 @@ export function pluginInstallOptions(text: string) {
 }
 
 export interface PluginUpdateOptions {
+  installationId?: string;
   allow?: string[];
   name?: string;
   checkOnly?: boolean;
@@ -365,6 +410,7 @@ export interface PluginUpdateResult {
 }
 
 export interface PluginUninstallOptions {
+  installationId?: string;
   by?: 'id' | 'package';
   purge?: boolean;
 }

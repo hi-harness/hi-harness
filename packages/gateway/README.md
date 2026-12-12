@@ -2,6 +2,8 @@
 
 `POST /v1/plugins/install` 的 `reviewPermissions: true` 请求返回受限的审批或失败信息，不返回 npm 输出或插件异常。`POST /v1/plugins/uninstall` 接受 `{ target, by?, purge? }`，其中 `by` 可为 `id` 或 `package`。两个入口都要求插件管理和 Runtime 安装权限。
 
+桌面安装、升级、回退、撤权、结束试装和卸载确认附带 `installationId`。首次安装传 `null`，过期目标返回 HTTP 409。重新授权使用 `POST /v1/plugins/update` 的独立命令 `{ reapprove, installationId, permissions }`，仅对匹配的实例和完整撤权集合生效。
+
 同一安装入口接受 `{ spec, rollback: true, reviewPermissions: true, allow? }` 回退历史版本，或 `{ trial, inspect?: true }` 检查与试装本地包。检查时不执行插件。试装请求体上限 12 MiB，文件解码后及解压后各限 8 MiB、512 项。卸载入口接受 `{ trialId }` 结束当前会话的桌面试装。`POST /v1/plugins/update` 接受 `{ revoke, permissions }` 撤销指定插件权限并停用。上述操作均复用安装授权。
 
 `GET /v1/background-budget` 返回当前账号跨 Agent 的本机预算快照；`POST` 接受 `{limit?, timezone?}`（limit 为 1/2/5/10 亿或 null），不接受客户端指定主体。复用账号鉴权；原生工具专用凭据不可访问。配置校验和周期策略由后台预算服务负责，不受历史统计日期过滤影响。

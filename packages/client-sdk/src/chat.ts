@@ -607,13 +607,14 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         spec,
         ...(allow && { allow }),
       }),
-    installPluginWithReview: (spec: string, allow?: string[]) =>
+    installPluginWithReview: (spec: string, allow?: string[], installationId?: string | null) =>
       request<PluginInstallation | PluginInstallApproval | PluginInstallFailure>(
         '/v1/plugins/install',
         'POST',
         {
           spec,
           reviewPermissions: true,
+          ...(installationId !== undefined && { installationId }),
           ...(allow && { allow }),
         },
       ),
@@ -621,18 +622,32 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       request<PluginTrialReview>('/v1/plugins/install', 'POST', { trial, inspect: true }),
     startPluginTrial: (trial: PluginTrialInput) =>
       request<PluginInstallation>('/v1/plugins/install', 'POST', { trial }),
-    stopPluginTrial: async (trialId: string) => {
-      await request('/v1/plugins/uninstall', 'POST', { trialId });
+    stopPluginTrial: async (trialId: string, installationId?: string) => {
+      await request('/v1/plugins/uninstall', 'POST', {
+        trialId,
+        ...(installationId !== undefined && { installationId }),
+      });
     },
-    revokePluginPermissions: (id: string, permissions: string[]) =>
-      request<PluginView>('/v1/plugins/update', 'POST', { revoke: id, permissions }),
-    rollbackPlugin: (name: string, version: string, allow?: string[]) =>
+    reapprovePlugin: (id: string, installationId: string, permissions: string[]) =>
+      request<PluginView>('/v1/plugins/update', 'POST', {
+        reapprove: id,
+        installationId,
+        permissions,
+      }),
+    revokePluginPermissions: (id: string, permissions: string[], installationId?: string) =>
+      request<PluginView>('/v1/plugins/update', 'POST', {
+        revoke: id,
+        permissions,
+        ...(installationId !== undefined && { installationId }),
+      }),
+    rollbackPlugin: (name: string, version: string, allow?: string[], installationId?: string) =>
       request<PluginVersionSwitch | PluginInstallApproval | PluginInstallFailure>(
         '/v1/plugins/install',
         'POST',
         {
           spec: name + '@' + version,
           rollback: true,
+          ...(installationId !== undefined && { installationId }),
           reviewPermissions: true,
           ...(allow && { allow }),
         },

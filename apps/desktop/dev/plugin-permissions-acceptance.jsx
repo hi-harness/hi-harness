@@ -63,8 +63,24 @@ async function verify(language, nativeBridge) {
   let failure;
   let loseReply = false;
   let deny = false;
+  let replaced = false;
   window.fetch = async (url, options) => {
-    if (url === '/hh-api/v1/plugins') return Response.json({ items: [] });
+    if (url === '/hh-api/v1/plugins')
+      return Response.json({
+        items: installed
+          ? [
+              {
+                manifest: { id: 'sample', kind: 'extension', version: installed },
+                state: 'enabled',
+                removable: true,
+                packageName: name,
+                installationId: 'sample-' + installed,
+              },
+            ]
+          : [],
+      });
+    if (url === '/hh-api/v1/plugins/update' && JSON.parse(options.body).checkOnly)
+      return Response.json([]);
     if (url === '/hh-api/v1/plugins/catalog') {
       if (failRefresh) throw new Error(privateDetail);
       return Response.json(
@@ -82,6 +98,7 @@ async function verify(language, nativeBridge) {
     const body = JSON.parse(options.body);
     posts.push(body);
     if (url === '/hh-api/v1/plugins/install') {
+      if (body.installationId !== null) throw new Error('Expected an absent installation');
       if (!body.reviewPermissions) throw new Error('Missing permission review');
       if (deny)
         return Response.json({ error: 'forbidden', message: privateDetail }, { status: 403 });
@@ -95,6 +112,8 @@ async function verify(language, nativeBridge) {
       return Response.json({ name, version: installed, pluginId: 'sample', state: 'enabled' });
     }
     if (url === '/hh-api/v1/plugins/uninstall') {
+      if (replaced) return Response.json({ error: 'conflict' }, { status: 409 });
+      if (body.installationId !== 'sample-' + installed) throw new Error('Wrong uninstall target');
       const version = installed;
       installed = undefined;
       return Response.json({
@@ -106,6 +125,7 @@ async function verify(language, nativeBridge) {
       });
     }
     if (url === '/hh-api/v1/plugins/update' && body.name === name) {
+      if (body.installationId !== 'sample-' + installed) throw new Error('Wrong update target');
       const update = {
         name,
         currentVersion: installed,
@@ -258,6 +278,13 @@ async function verify(language, nativeBridge) {
       }
     }
     await uninstall(true, true);
+    replaced = true;
+    await click('plugins.uninstall');
+    await click('plugins.confirmUninstall', document.querySelector('dialog[open]'));
+    expectToast('plugins.installationChanged');
+    if (!installed || document.querySelector('dialog[open]'))
+      throw new Error('Discard stale confirmation and refresh');
+    replaced = false;
     await uninstall(false);
     for (const [result, key] of [
       [mismatch, 'plugins.incompatibleInstall'],
@@ -296,6 +323,7 @@ async function verifyManagement(nativeBridge) {
   const name = '@fixture/sample';
   const permission = 'storage:intercept:events';
   const sample = {
+    installationId: 'sample-id',
     manifest: { id: 'sample', name: 'Sample', kind: 'extension', version: '2.0.0' },
     packageName: name,
     removable: true,
@@ -325,6 +353,7 @@ async function verifyManagement(nativeBridge) {
     },
   };
   const trial = {
+    installationId: 'trial-id',
     manifest: { id: 'trial', kind: 'extension', version: '3.0.0' },
     configurationSource: 'runtime',
     state: 'enabled',
@@ -364,6 +393,15 @@ async function verifyManagement(nativeBridge) {
       ]);
     }
     writes.push(body);
+    if (body.installationId !== (body.trialId ? 'trial-id' : 'sample-id'))
+      throw new Error('Missing selected installation');
+    if (url === '/hh-api/v1/plugins/update' && body.reapprove === 'sample') {
+      if (body.permissions.length !== 1 || body.permissions[0] !== permission)
+        throw new Error('Unexpected reapproval');
+      sample.details.revoked = [];
+      if (loseReply) throw new Error(privateDetail);
+      return ok(sample);
+    }
     if (url === '/hh-api/v1/plugins/update' && body.revoke === 'sample') {
       sample.details.revoked = body.permissions;
       sample.state = 'registered';
@@ -371,7 +409,8 @@ async function verifyManagement(nativeBridge) {
       return ok(sample);
     }
     if (url === '/hh-api/v1/plugins/install' && body.reviewPermissions) {
-      const version = body.rollback ? '1.0.0' : '2.0.0';
+      if (!body.rollback) throw new Error('Reapproval must never install');
+      const version = '1.0.0';
       if (body.spec !== name + '@' + version) throw new Error('Unexpected package');
       if (!body.allow)
         return ok({ state: 'approval_required', version, requiredPermissions: [permission] });
@@ -477,13 +516,13 @@ async function verifyManagement(nativeBridge) {
     if (!dialog().textContent.includes(t('plugins.permissionRevoked')))
       throw new Error('Show revoked permission');
     await click('plugins.reapprove', dialog());
-    if (writes.at(-1).allow || !dialog().textContent.includes(permission))
+    if (writes.length !== 1 || !dialog().textContent.includes(permission))
       throw new Error('Reapprove the current version explicitly');
     loseReply = true;
     await click('plugins.reapproveGrantSubmit', dialog());
     expectToast('plugins.actionUnconfirmed');
     loseReply = false;
-    if (writes.length !== 3 || sample.details.revoked.length)
+    if (writes.length !== 2 || !writes.at(-1).reapprove || sample.details.revoked.length)
       throw new Error('Reconcile lost reapproval without retry');
     await click('plugins.details', rows()[0]);
     await click('plugins.rollback', dialog());
@@ -497,7 +536,7 @@ async function verifyManagement(nativeBridge) {
     await click('plugins.rollbackGrantSubmit', dialog());
     expectToast('plugins.rollbackDisabled', { name, version: '1.0.0' }, 'default');
     if (
-      writes.length !== 5 ||
+      writes.length !== 4 ||
       !writes.at(-1).rollback ||
       hint() ||
       !rows()[0].textContent.includes('1.0.0')
@@ -505,7 +544,7 @@ async function verifyManagement(nativeBridge) {
       throw new Error('Clear obsolete update hint and refresh after rollback');
     await click('plugins.stopTrial', rows()[1]);
     await click('plugins.stopTrial', dialog());
-    if (writes.length !== 6 || writes.at(-1).trialId !== 'trial' || findButton('plugins.stopTrial'))
+    if (writes.length !== 5 || writes.at(-1).trialId !== 'trial' || findButton('plugins.stopTrial'))
       throw new Error('Stop only the selected local trial');
     canManage = false;
     await render(true, 'unauthorized');
@@ -524,7 +563,7 @@ async function verifyManagement(nativeBridge) {
       throw new Error('A reinstallation must not inherit an obsolete update hint');
     items = [];
     await render(true, 'empty');
-    if (checks !== 3 || writes.length !== 6)
+    if (checks !== 3 || writes.length !== 5)
       throw new Error('Skip update checks for empty profiles');
   } finally {
     window.setTimeout = originalSetTimeout;

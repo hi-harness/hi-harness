@@ -206,6 +206,12 @@ export type OutputIndexQuery =
   | { kind: 'resume'; after: string };
 
 export interface StorageTransaction {
+  /** Ownership-only keys for channel cleanup. Interceptors still govern each delete. */
+  channelGroupIds(
+    collection: 'channel_checkpoints' | 'channel_sync',
+    principalId: string,
+    connectionId: string,
+  ): AsyncIterable<string>;
   /** Runtime queue projections: no event or frozen delivery body is loaded. */
   eventInboxTargets(query: PageQuery): Promise<Page<{ key: string; target: EventTarget }>>;
   eventInboxPage(

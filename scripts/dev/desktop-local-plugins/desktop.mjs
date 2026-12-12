@@ -2,7 +2,6 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { distributionRoot } from '../distribution.mjs';
 import { parseLocalPluginArgs } from '../local-plugins.mjs';
-import { root } from '../workspaces.mjs';
 
 const { directories } = parseLocalPluginArgs([], process.env);
 if (directories.length === 0) {
@@ -10,9 +9,7 @@ if (directories.length === 0) {
   process.exit(1);
 }
 
-process.env.HH_PLUGIN_CATALOG = join(distributionRoot, 'dist/plugin-catalog.json');
-
-const { runDesktopHost } = await import(
-  pathToFileURL(join(root, 'distributions/local-host/dist/main.js')).href
-);
-runDesktopHost();
+// Keep the distribution's desktop setup. The supervisor starts our sibling runtime.js.
+process.env.HH_DEV_TRIAL_SOURCES = JSON.stringify(directories);
+delete process.env.HH_DEV_LOCAL_PLUGINS;
+await import(pathToFileURL(join(distributionRoot, 'dist/desktop.js')).href);

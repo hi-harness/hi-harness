@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { inspectPluginTrial } from '@hi-harness/plugin-sdk';
 import { validatePluginPackage } from '../../packages/plugin-sdk/dist/validate.js';
 import { pnpmCommand } from '../../scripts/dev/workspaces.mjs';
 
@@ -27,6 +28,21 @@ async function fixture(t) {
   };
   return { dir, root, pkg, entry, write, save, pack };
 }
+
+test('desktop trials bound the expanded tarball independently of offline validation', async (t) => {
+  const { pkg, write, save, pack } = await fixture(t);
+  pkg.files.push('unused.dat');
+  await save();
+  await write('unused.dat', Buffer.alloc(8 * 1024 * 1024));
+  const path = await pack();
+  const bytes = await readFile(path);
+  assert.ok(bytes.length < 8 * 1024 * 1024);
+  assert.equal((await validatePluginPackage(path)).valid, true);
+  await assert.rejects(inspectPluginTrial({ archive: bytes.toString('base64') }), {
+    code: 'invalid_request',
+  });
+});
+
 test('hh plugin validate checks the built directory and real archive without running the plugin or requiring a Runtime', async (t) => {
   const { root, dir, pkg, entry, save, write, pack } = await fixture(t);
   const marker = join(dir, 'imported');

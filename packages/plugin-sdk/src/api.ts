@@ -320,6 +320,7 @@ export interface PluginHost {
     context: RequestContext,
     spec: string,
     allow?: readonly string[],
+    installationId?: string | null,
   ): Promise<import('@hi-harness/contracts').PluginInstallation>;
   update(
     context: RequestContext,
@@ -335,17 +336,25 @@ export interface PluginHost {
     name: string,
     version: string,
     allow?: readonly string[],
+    installationId?: string,
   ): Promise<import('@hi-harness/contracts').PluginVersionSwitch>;
+  reapprove(
+    context: RequestContext,
+    id: string,
+    installationId: string,
+    permissions: readonly string[],
+  ): Promise<PluginView>;
   revokePermissions(
     context: RequestContext,
     id: string,
     permissions: readonly string[],
+    installationId?: string,
   ): Promise<PluginView>;
   startTrial(
     context: RequestContext,
     input: import('@hi-harness/contracts').PluginTrialInput,
   ): Promise<import('@hi-harness/contracts').PluginInstallation>;
-  stopTrial(context: RequestContext, id: string): Promise<void>;
+  stopTrial(context: RequestContext, id: string, installationId?: string): Promise<void>;
   register(registration: PluginRegistration): void;
   initialize(context: RequestContext): Promise<void>;
   list(context: RequestContext): Promise<readonly PluginView[]>;

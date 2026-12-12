@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, stat, symlink, writeFile } from 'node:fs/promises';
 import { createReadStream, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { dirname, isAbsolute, join, posix, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 function splitDirectories(value) {
@@ -44,16 +44,17 @@ async function packageMetadata(dir) {
   return JSON.parse(new TextDecoder().decode(await readPackageAsset(dir, 'package.json')));
 }
 
-async function loadLocalPluginDescriptor(pluginDir) {
+// A reuse probe runs in the desktop coordinator. Only the Runtime may import the plugin.
+async function inspectLocalPluginSource(pluginDir, verifyReuse = false) {
   const { readPackageAsset } = await import('@hi-harness/fs');
   const { checkPluginRuntimeApi } = await import('@hi-harness/plugin-sdk');
+  const { parseModule, staticManifest } = await import('@hi-harness/plugin-sdk/validate');
   const pkg = await packageMetadata(pluginDir);
   const descriptor = pkg.hhPlugin;
   if (!descriptor || typeof descriptor !== 'object')
     throw new Error(`Local plugin ${pluginDir} is missing package.json "hhPlugin" metadata`);
   checkPluginRuntimeApi(descriptor.runtimeApi);
   const entry = (descriptor.entry ?? 'extension.mjs').replace(/^\.\//, '');
-  const bytes = await readPackageAsset(pluginDir, entry);
   const entryPath = resolve(pluginDir, entry);
   const exportName = descriptor.export ?? 'default';
   const files = [];
@@ -63,27 +64,60 @@ async function loadLocalPluginDescriptor(pluginDir) {
     files.push({ path, sha256: createHash('sha256').update(data).digest('hex') });
   }
   // Two checkouts can share a manifest and version. Keep filesystem paths out of PluginView.
-  const sourceFingerprint = createHash('sha256')
-    .update(JSON.stringify([await realpath(pluginDir), pkg, files]))
-    .update(bytes)
-    .digest('hex');
-  const loaded = await import(pathToFileURL(entryPath).href);
-  const definition = loaded[exportName];
-  if (!definition?.manifest?.id)
-    throw new Error(`Local plugin ${entryPath} does not export "${exportName}" with a manifest`);
-  // Existing development-only directories may omit a package version.
-  if (pkg.version !== undefined && pkg.version !== definition.manifest.version)
-    throw new Error('Plugin manifest version does not match package.json');
+  const hash = createHash('sha256').update(JSON.stringify([await realpath(pluginDir), pkg, files]));
+  const pending = new Set([entry]);
+  let manifest;
+  let hasComputedImports = false;
+  let total = 0;
+  for (const path of pending) {
+    const bytes = await readPackageAsset(pluginDir, path);
+    total += bytes.length;
+    if (pending.size > 4096 || total > 64 * 1024 * 1024)
+      throw new Error('Plugin exceeds validation limits');
+    hash.update(JSON.stringify([path, createHash('sha256').update(bytes).digest('hex')]));
+    if (path.endsWith('.json')) continue;
+    const { program, imports, computed } = parseModule(new TextDecoder().decode(bytes), path);
+    if (verifyReuse && path === entry) manifest = staticManifest(program, exportName);
+    hasComputedImports ||= computed;
+    for (const specifier of imports) {
+      if (specifier.startsWith('./') || specifier.startsWith('../'))
+        pending.add(posix.join(posix.dirname(path), specifier));
+    }
+  }
+  if (verifyReuse) {
+    if (hasComputedImports || !manifest?.id)
+      throw new Error(
+        'Cannot verify dynamic plugin sources. Stop the running Runtime and restart with --local-plugin.',
+      );
+    checkVersion(pkg, manifest);
+  }
   return {
     pluginDir,
     pkg,
     descriptor,
     entryPath,
     exportName,
-    definition,
     files,
-    sourceFingerprint,
+    manifest,
+    sourceFingerprint: hash.digest('hex'),
   };
+}
+
+function checkVersion(pkg, manifest) {
+  // Existing development-only directories may omit a package version.
+  if (pkg.version !== undefined && pkg.version !== manifest.version)
+    throw new Error('Plugin manifest version does not match package.json');
+}
+
+async function loadLocalPluginDescriptor(pluginDir) {
+  const source = await inspectLocalPluginSource(pluginDir);
+  const { entryPath, exportName } = source;
+  const loaded = await import(pathToFileURL(entryPath).href);
+  const definition = loaded[exportName];
+  if (!definition?.manifest?.id)
+    throw new Error(`Local plugin ${entryPath} does not export "${exportName}" with a manifest`);
+  checkVersion(source.pkg, definition.manifest);
+  return { ...source, definition };
 }
 
 export async function resolveLocalPluginTrials(directories) {
@@ -91,8 +125,8 @@ export async function resolveLocalPluginTrials(directories) {
     throw new Error('Stop the running Runtime and start it with --local-plugin to test this .tgz.');
   return Promise.all(
     directories.map(async (dir) => {
-      const { definition, sourceFingerprint } = await loadLocalPluginDescriptor(dir);
-      return { id: definition.manifest.id, sourceFingerprint };
+      const { manifest, sourceFingerprint } = await inspectLocalPluginSource(dir, true);
+      return { id: manifest.id, sourceFingerprint };
     }),
   );
 }

@@ -74,7 +74,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
   for (const deployment of deployments.values()) deps.registry?.register(deployment);
   // Dynamic deployments belong to one assistant. Never publish them to the distribution registry.
   const mounted = new Map<string, ReturnType<typeof singleApplication>>();
-  // Retain the same isolated store for reconnects and late writes until this host closes.
+  // The SDK owns trial data across re-enables. This host borrows it only while mounted.
   const trials = new Map<string, PluginTrial>();
   function connectionRecords<T>(
     context: RequestContext,
@@ -82,6 +82,8 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     operation: (tx: Pick<StorageTransaction, 'get' | 'put'>) => Promise<T>,
     options?: StorageTransactionOptions,
   ) {
+    // An expired trial must never fall back to the durable store.
+    if (!registrations.has(id)) return Promise.reject(new ChannelError('not_connected'));
     const trial = trials.get(id);
     return trial
       ? trial.transaction(operation)
@@ -209,18 +211,9 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     context: RequestContext,
     id: string,
   ) {
-    // Seek to this exact JSON tuple prefix, including groups removed in earlier versions.
-    const prefix = groupKey(context, id, '').slice(0, -2);
-    let cursor = prefix;
-    for (;;) {
-      const page = await tx.list(collection, { cursor, limit: 100 });
-      for (const row of page.items) {
-        if (!row.id.startsWith(prefix)) return;
-        await tx.delete(collection, row.id);
-      }
-      if (!page.nextCursor) return;
-      cursor = page.nextCursor;
-    }
+    // A read policy can hide records from lists, but must not silently exempt them from purge.
+    for await (const key of tx.channelGroupIds(collection, context.principalId, id))
+      await tx.delete(collection, key);
   }
   const key = (context: RequestContext, id: string) =>
     JSON.stringify([
@@ -468,6 +461,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
     const identity = key(context, id);
     const current = background.get(identity);
     if (current) return current;
+    const registration = registrations.get(id);
     const saved = await connectionRecords(context, id, (tx) =>
       tx.get<SavedBackgroundStatus>('channel_sync_background', localId(context, id)),
     );
@@ -484,7 +478,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       status.endedAt = new Date().toISOString();
       restored.lastFailure = status;
     }
-    background.set(identity, restored);
+    if (registrations.get(id) === registration) background.set(identity, restored);
     return restored;
   }
 
@@ -793,7 +787,6 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       if (closed || deployments.has(pluginId) || mounted.has(address))
         throw new ChannelError('invalid_input');
       const id = trial?.id ?? packageConnectionId(context, dataId ?? pluginId);
-      if (trial) trials.set(id, trial);
       const registration: ChannelRegistration = {
         connectionId: id,
         scope: context.scope,
@@ -803,6 +796,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       };
       const deployment = singleApplication({ registration, async close() {} });
       register(registration);
+      if (trial) trials.set(id, trial);
       mounted.set(address, deployment);
       async function stop() {
         if (mounted.get(address) !== deployment) return;
@@ -829,6 +823,13 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
           });
         } finally {
           registrations.delete(id);
+          if (trial) {
+            await trial.drain();
+            trials.delete(id);
+            background.delete(identity);
+            for (const [flowId, flow] of authorizationFlows)
+              if (flow.owner === identity) authorizationFlows.delete(flowId);
+          }
           mounted.delete(address);
           retiring.delete(id);
         }
@@ -1182,12 +1183,14 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       }
     },
     async authorize(context, id, signal?: AbortSignal) {
-      if (!registrations.has(id) || !permitted(context, id)) throw new ChannelError('unauthorized');
-      const authorization = registrations.get(id)!.authorization;
+      const registration = registrations.get(id);
+      if (!registration || !permitted(context, id)) throw new ChannelError('unauthorized');
+      const authorization = registration.authorization;
       if (!authorization) throw new ChannelError('unsupported');
       if (signal?.aborted) throw new ChannelError('not_connected');
       await cancelAuthorization(context, id);
-      if (closed || signal?.aborted) throw new ChannelError('not_connected');
+      if (closed || signal?.aborted || registrations.get(id) !== registration || retiring.has(id))
+        throw new ChannelError('not_connected');
       const openingId = randomUUID();
       const abort = new AbortController();
       const entry = {
@@ -1420,6 +1423,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
               return deps.ingestBatch(context, values.map(ownedEvent));
             },
             async loadCheckpoint(connectionId, groupId) {
+              signal.throwIfAborted();
               if (connectionId !== id) throw new ChannelError('invalid_input');
               if (groupId !== undefined && !/^[a-zA-Z0-9_-]{1,100}$/.test(groupId))
                 throw new ChannelError('invalid_input');
@@ -1849,6 +1853,11 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       );
       active.clear();
       await Promise.allSettled(statusWrites.keys());
+      registrations.clear();
+      mounted.clear();
+      await Promise.all([...trials.values()].map((trial) => trial.drain()));
+      trials.clear();
+      background.clear();
       clearInterval(watchdog);
       if (results.some((result) => result.status === 'rejected'))
         throw new Error('channel_stop_failed');

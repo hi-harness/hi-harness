@@ -17,6 +17,7 @@ import {
   parseLocalPluginArgs,
   resolveLocalPluginTrials,
 } from '../../scripts/dev/local-plugins.mjs';
+import { launchWithLocalPlugins } from '../../scripts/dev/runtime-local-plugins.mjs';
 
 const exec = promisify(execFile);
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -153,10 +154,17 @@ test('createDevStack verifies requested local plugins when reusing an already-re
   t.after(() => rm(dir, { recursive: true, force: true }));
 
   const fixtureDir = join(dir, 'fixture-plugin');
-  await mkdir(fixtureDir, { recursive: true });
+  const marker = join(dir, 'executed');
+  const dependency = join(fixtureDir, 'lib', 'leaf.js');
+  await mkdir(join(fixtureDir, 'lib'), { recursive: true });
+  await writeFile(dependency, 'export const build = 1;');
+  await writeFile(join(fixtureDir, 'helper.js'), "export { build } from './lib/leaf.js';");
   await writeFile(
     join(fixtureDir, 'extension.mjs'),
-    `export const fixture = {
+    `import { writeFileSync } from 'node:fs';
+    import { build } from './helper.js';
+    writeFileSync(${JSON.stringify(marker)}, String(build));
+    export const fixture = {
       manifest: {
         id: 'fixture-reuse-local',
         kind: 'extension',
@@ -184,6 +192,7 @@ test('createDevStack verifies requested local plugins when reusing an already-re
   const requested = await resolveLocalPluginTrials([fixtureDir]);
   const id = 'fixture-reuse-local';
   assert.equal(requested[0].id, id);
+  await assert.rejects(access(marker), { code: 'ENOENT' });
   await assert.rejects(
     resolveLocalPluginTrials([join(dir, 'packed.tgz')]),
     /Stop the running Runtime/,
@@ -255,6 +264,7 @@ test('createDevStack verifies requested local plugins when reusing an already-re
 
   const trial = await createDevPluginCatalog(base, [fixtureDir]);
   t.after(trial.cleanup);
+  assert.equal(await readFile(marker, 'utf8'), '1');
   const matching = { manifest: { id }, developmentTrial: trial.catalogTrials.get(id) };
   items = [matching, { manifest: { id: 'extra' }, developmentTrial: wrong.catalogTrials.get(id) }];
   await assert.rejects(assertReusedRuntimeLocalPlugins(settings, requested), /--local-plugin/);
@@ -282,7 +292,66 @@ test('createDevStack verifies requested local plugins when reusing an already-re
   assert.equal(desktopStarts, 1);
   desktopDeferred.resolve({ code: 0, signal: null });
   await acceptedStack.close();
+  await writeFile(dependency, 'export const build = 2;');
+  const newHelper = await resolveLocalPluginTrials([fixtureDir]);
+  await assert.rejects(assertReusedRuntimeLocalPlugins(settings, newHelper), /--local-plugin/);
+  await writeFile(dependency, 'export const build = 1;');
+  assert.deepEqual(await resolveLocalPluginTrials([fixtureDir]), requested);
   await appendFile(join(fixtureDir, 'extension.mjs'), '\n// new build');
   const rebuilt = await resolveLocalPluginTrials([fixtureDir]);
   await assert.rejects(assertReusedRuntimeLocalPlugins(settings, rebuilt), /--local-plugin/);
+  await appendFile(dependency, '\nexport const load = path => import(path);');
+  await assert.rejects(resolveLocalPluginTrials([fixtureDir]), /Stop the running Runtime/);
+});
+
+test('development trials preserve distribution bindings and use the selected catalog', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hh-dev-distribution-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const pluginCatalog = join(directory, 'custom.json');
+  await writeFile(pluginCatalog, JSON.stringify({ version: 1, plugins: [] }));
+  const sources = [join(repoRoot, 'tests/fixtures/clock')];
+  const embedding = () => {};
+  const login = () => {};
+  const builtIn = { definition: { manifest: { id: 'distribution-extension' } } };
+  let launched;
+  const dispose = await launchWithLocalPlugins(
+    {
+      pluginCatalog,
+      launchRuntime(start, catalog) {
+        assert.notEqual(catalog, pluginCatalog);
+        start(
+          {
+            plugins: [builtIn],
+            authenticate: login,
+            configurePlugin(registration, dataRoot) {
+              assert.equal(registration, builtIn);
+              return { ...registration, dataRoot };
+            },
+          },
+          embedding,
+        );
+      },
+    },
+    sources,
+    (dependencies, accountEmbedding) => {
+      assert.equal(accountEmbedding, embedding);
+      launched = dependencies;
+    },
+  );
+  t.after(dispose);
+  assert.equal(launched.authenticate, login);
+  assert.deepEqual(launched.plugins, [builtIn]);
+  assert.equal(launched.configurePlugin(builtIn, directory).dataRoot, directory);
+  const extensions = launched.installedPlugins.extensions();
+  assert.deepEqual(
+    extensions.map(({ definition }) => definition.manifest.id),
+    ['test-clock'],
+  );
+  const trial = launched.configurePlugin(extensions[0], directory);
+  const [requested] = await resolveLocalPluginTrials(sources);
+  assert.equal(trial.developmentTrial.sourceFingerprint, requested.sourceFingerprint);
+  await assert.rejects(
+    launchWithLocalPlugins({ pluginCatalog }, sources, () => {}),
+    /launchRuntime/,
+  );
 });

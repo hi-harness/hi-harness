@@ -34,7 +34,7 @@ updatePrivateTextFile 用于私密文件的同步变换：跨进程加锁后读�
 
 公开入口见 api.ts/index.ts。相关回归见[file-credentials.integration.test.mjs](../../tests/accounts/file-credentials.integration.test.mjs)。
 
-`readNpmArchive` 仅读取本地 npm 包中的普通文件，限制条目数量、单文件大小和总大小，拒绝链接、路径逃逸与重复条目。校验过程不会解包到磁盘。
+`readNpmArchive` 仅读取本地 npm 包中的普通文件，限制条目数量、单文件大小和总大小，拒绝链接、路径逃逸与重复条目。调用方可通过 `{ maxFiles, maxBytes }` 进一步收紧普通文件数量和总大小。读取每个条目头时检查限额，超限即中止解压。校验过程不会解包到磁盘。
 
 readPackageAsset 接收可信包根目录和已经匹配 manifest 白名单的相对路径，检查普通文件、真实路径 containment 和 8 MiB 单文件上限，返回二进制。SHA-256 校验由 plugin-sdk 负责；不允许用它实现任意 HTTP 文件读取。
 

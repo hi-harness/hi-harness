@@ -14,7 +14,6 @@ import {
   removeDirectory,
 } from '@hi-harness/fs';
 import { prepareExtension } from './loader.js';
-import { validatePluginFiles } from './validate.js';
 
 const maxBytes = 8 * 1024 * 1024;
 const maxFiles = 512;
@@ -86,16 +85,12 @@ async function inspect(input: PluginTrialInput, root: string) {
     if ('archive' in input) {
       const archive = join(root, 'trial.tgz');
       await write(archive, Buffer.from(input.archive, 'base64'));
-      source = await readNpmArchive(archive);
-      if (
-        source.size > maxFiles ||
-        [...source.values()].reduce((sum, b) => sum + b.length, 0) > maxBytes
-      )
-        throw invalid();
+      source = await readNpmArchive(archive, { maxFiles, maxBytes });
     } else {
       source = new Map(input.files.map((file) => [file.path, Buffer.from(file.data, 'base64')]));
     }
     // Materialize only the validated module graph and declared UI, never arbitrary archive entries.
+    const { validatePluginFiles } = await import('./validate.js');
     const checked = new Map<string, Uint8Array>();
     const result = await validatePluginFiles(
       async (path) => {

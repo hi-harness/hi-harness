@@ -3,22 +3,58 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setImmediate } from 'node:timers/promises';
 import { createChannelHost } from '../../packages/channel-host/dist/index.js';
+import { createPluginHost } from '../../packages/plugin-sdk/dist/index.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { manifest } from '../fixtures/channel-applications.mjs';
+
+const context = {
+  scope: { tenantId: 't', accountId: 'a', agentId: 'pa' },
+  principalId: 'user',
+  requestId: 'test',
+  traceId: 'test',
+};
 
 test('purging an unmounted npm channel clears all its groups and preserves other owners and events', async (t) => {
   const dataRoot = await mkdtemp(join(tmpdir(), 'hh-channel-purge-'));
   const storage = await openSqliteStorage({ dataRoot });
-  const context = {
-    scope: { tenantId: 't', accountId: 'a', agentId: 'pa' },
-    principalId: 'user',
-    requestId: 'test',
-    traceId: 'test',
-  };
   const keys = new Set();
+  const plugins = createPluginHost({ storage });
+  const hooked = plugins.wrapStorage(storage);
+  const collections = ['channel_checkpoints', 'channel_sync'];
+  const deletions = [];
+  let blockHidden = true;
+  plugins.register({
+    definition: {
+      manifest: {
+        id: 'channel-filter',
+        kind: 'extension',
+        version: '1.0.0',
+        contractVersion: 1,
+        implementation: 'experimental',
+        capabilities: ['storage:intercept'],
+      },
+      async create(api) {
+        api.storage.intercept({
+          collections,
+          async afterRead({ record }) {
+            return record?.value.hidden ? null : (record?.value ?? null);
+          },
+          async beforeDelete({ collection, id, record }) {
+            if (!record?.value.hidden) return;
+            if (blockHidden) throw new Error('Deletion denied');
+            deletions.push([collection, id]);
+          },
+        });
+        return { async stop() {} };
+      },
+    },
+    grants: ['storage:intercept'],
+    storageCollections: collections,
+  });
   const host = createChannelHost({
-    storage,
+    storage: hooked,
     channels: [],
     async loadIngressKey(_context, id) {
       keys.add(id);
@@ -31,9 +67,11 @@ test('purging an unmounted npm channel clears all its groups and preserves other
   });
   t.after(async () => {
     await host.close();
+    await plugins.close();
     await storage.close();
     await rm(dataRoot, { recursive: true, force: true });
   });
+  await plugins.enable(context, 'channel-filter');
   let report;
   const plugin = {
     manifest,
@@ -85,10 +123,17 @@ test('purging an unmounted npm channel clears all its groups and preserves other
       context,
       async (tx) => {
         for (const id of [...preserved, ...groups])
-          await tx.put(collection, { id, expectedRevision: null, value: { checkpoint: id } });
+          await tx.put(collection, {
+            id,
+            expectedRevision: null,
+            value: { checkpoint: id, hidden: id === groups[0] },
+          });
       },
       { stream },
     );
+    const visible = await hooked.transaction(context, (tx) => tx.list(collection, { limit: 200 }));
+    assert.ok(!visible.items.some((item) => item.id === groups[0]));
+    assert.ok(visible.items.some((item) => item.id === groups[1]));
   }
   const timestamp = new Date().toISOString();
   const event = {
@@ -114,7 +159,23 @@ test('purging an unmounted npm channel clears all its groups and preserves other
   const status = { runId: 'one', groupId: 'mail', startedAt: timestamp, state: 'running' };
   report(status);
   await target.stop();
+  await assert.rejects(
+    hooked.transaction(context, async (tx) => {
+      for await (const _id of tx.channelGroupIds('channel_sync', 'other', target.id))
+        assert.fail('Cannot enumerate another principal');
+    }),
+    { code: 'forbidden' },
+  );
+  await assert.rejects(host.purgePackage(context, 'new-install'), { code: 'unavailable' });
+  assert.ok(
+    await storage.transaction(context, (tx) => tx.get('channel_checkpoints', base(target.id))),
+  );
+  blockHidden = false;
   await host.purgePackage(context, 'new-install');
+  assert.deepEqual(
+    deletions,
+    collections.map((collection) => [collection, groups[0]]),
+  );
   report(status);
   assert.deepEqual([...keys], [legacy.id]);
   await storage.transaction(context, async (tx) => {
@@ -128,5 +189,106 @@ test('purging an unmounted npm channel clears all its groups and preserves other
       );
     }
     assert.deepEqual((await tx.get('events', 'news')).value.received.event, event);
+  });
+});
+
+test('unmount drains trial writes, expires old callbacks and restores only the same trial on enable', async (t) => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'hh-channel-trial-'));
+  const storage = await openSqliteStorage({ dataRoot });
+  let transactions = 0;
+  const channels = createChannelHost({
+    storage: {
+      transaction(...args) {
+        transactions++;
+        return storage.transaction(...args);
+      },
+    },
+    channels: [],
+    async loadIngressKey() {
+      assert.fail('Trial credentials must stay in memory');
+    },
+  });
+  let trial;
+  const plugins = createPluginHost({
+    storage,
+    mountChannel(...args) {
+      trial = args[3];
+      return channels.mountPackage(...args);
+    },
+  });
+  const gate = Promise.withResolvers();
+  t.after(async () => {
+    gate.resolve();
+    await plugins.close();
+    await channels.close();
+    await storage.close();
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const stopped = Promise.withResolvers();
+  let current;
+  plugins.register({
+    definition: { manifest },
+    developmentTrial: { sourceFingerprint: 'test-channel' },
+    grants: [],
+    async loadChannel() {
+      return {
+        presentation: { name: 'News', description: 'Trial' },
+        async create(api) {
+          current = api;
+          return {
+            capabilities: () => ({ ingress: ['webhook'], outbound: false, resumable: true }),
+            async receive() {
+              return [];
+            },
+            async start() {},
+            async stop() {
+              stopped.resolve();
+            },
+          };
+        },
+      };
+    },
+  });
+  await plugins.enable(context, manifest.id);
+  const { connectionId: id } = await channels.add(context, manifest.id, manifest.id);
+  await channels.connect(context, id);
+  const old = current;
+  const secret = channels.ingressKey(context, id);
+  await old.saveCheckpoint(id, 'private', 'mail');
+  const status = {
+    runId: 'one',
+    groupId: 'mail',
+    startedAt: new Date().toISOString(),
+    state: 'running',
+  };
+  const pending = trial.transaction(() => gate.promise);
+  old.reportSyncStatus(status);
+  let disabled = false;
+  const disabling = plugins.disable(context, manifest.id).then(() => {
+    disabled = true;
+  });
+  await stopped.promise;
+  await setImmediate();
+  assert.equal(disabled, false, 'stop must wait for the queued status write');
+  gate.resolve();
+  await Promise.all([pending, disabling]);
+  const before = transactions;
+  await assert.rejects(old.loadCheckpoint(id, 'mail'), { name: 'AbortError' });
+  await assert.rejects(old.saveCheckpoint(id, 'late', 'mail'), { name: 'AbortError' });
+  old.reportSyncStatus({ ...status, runId: 'late' });
+  assert.equal(transactions, before);
+  assert.throws(() => channels.resolveIngress(id, secret));
+  await plugins.enable(context, manifest.id);
+  assert.notEqual(current, old);
+  assert.equal(await current.loadCheckpoint(id, 'mail'), 'private');
+  assert.equal(channels.ingressKey(context, id), secret);
+  const [snapshot] = await channels.diagnostics(context);
+  assert.deepEqual(
+    snapshot.groups.map((group) => [group.runId, group.error]),
+    [['one', 'interrupted']],
+  );
+  await storage.transaction(context, async (tx) => {
+    for (const collection of ['channel_sync_background', 'channel_checkpoints', 'connections'])
+      assert.deepEqual((await tx.list(collection, { limit: 10 })).items, []);
   });
 });

@@ -176,3 +176,51 @@ test('a desktop trial cannot replace or remove an installed package with the sam
   assert.deepEqual(await view(chat), original);
   assert.deepEqual(registry.calls, [name]);
 });
+
+test('stale desktop confirmations never change a replacement or replay old grants', async (t) => {
+  const { chat, service, registry } = await fixtures(t);
+  const cli = service.chat();
+  const allow = ['secrets:manage'];
+  const next = ['hooks:listen', 'storage:intercept:demo'];
+  await chat.installPlugin(name, allow);
+  const { installationId } = await chat.revokePluginPermissions(id, allow);
+  assert.ok(installationId);
+  const approve = () => chat.reapprovePlugin(id, installationId, allow);
+  await assert.rejects(service.chat(other).reapprovePlugin(id, installationId, allow), {
+    status: 403,
+  });
+  await assert.rejects(chat.reapprovePlugin(id, installationId, [...allow, 'http:register']), {
+    status: 409,
+  });
+  assert.equal((await approve()).state, 'enabled');
+  await assert.rejects(approve(), { status: 409 });
+  assert.equal(registry.calls.length, 1);
+  const pending = await cli.revokePluginPermissions(id, allow);
+  await assert.rejects(approve(), { status: 409 });
+  assert.equal((await cli.updatePlugins({ name, allow: next }))[0].status, 'updated');
+  const replacement = await view(chat);
+  assert.notEqual(replacement.installationId, pending.installationId);
+  assert.equal(replacement.state, 'registered');
+  await assert.rejects(chat.reapprovePlugin(id, pending.installationId, allow), { status: 409 });
+  await assert.rejects(
+    chat.uninstallPlugin(id, { by: 'id', purge: true, installationId: pending.installationId }),
+    { status: 409 },
+  );
+  await assert.rejects(chat.revokePluginPermissions(id, next, pending.installationId), {
+    status: 409,
+  });
+  await assert.rejects(chat.rollbackPlugin(name, '1.0.0', allow, pending.installationId), {
+    status: 409,
+  });
+  await assert.rejects(chat.installPluginWithReview(name + '@1.0.0', allow, null), { status: 409 });
+  assert.equal(registry.calls.length, 2);
+  assert.deepEqual(await view(chat), replacement);
+  await cli.uninstallPlugin(id, { by: 'id' });
+  await cli.installPlugin(name + '@2.0.0', next);
+  assert.notEqual((await view(chat)).installationId, replacement.installationId);
+  await assert.rejects(
+    chat.uninstallPlugin(id, { by: 'id', purge: true, installationId: replacement.installationId }),
+    { status: 409 },
+  );
+  assert.equal((await view(chat)).state, 'enabled');
+});

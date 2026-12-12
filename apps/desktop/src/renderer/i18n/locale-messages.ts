@@ -675,6 +675,7 @@ export const zhCN = {
   'plugins.description': '管理当前个人助理的扩展能力与界面。',
   'plugins.loading': '正在读取已安装插件…',
   'plugins.loadError': '无法读取插件列表，请检查连接或管理权限。',
+  'plugins.installationChanged': '插件已发生变化。请核对最新状态后重新确认。',
   'plugins.actionUnconfirmed': '未能确认操作结果。请检查与 Runtime 的连接，核对插件状态后再重试。',
   'plugins.permissionDenied': '当前账号缺少插件管理或安装权限。请联系管理员。',
   'plugins.refreshError': '插件列表未能刷新，显示的状态可能已过期。请恢复连接后刷新列表。',
@@ -736,6 +737,7 @@ export const zhCN = {
   'plugins.log.download': '下载失败',
   'plugins.log.error': '出错',
   'plugins.log.hook': '钩子运行失败',
+  'plugins.log.resource': '资源回调失败',
   'plugins.log.incompatible': '与当前 Runtime 不兼容',
   'plugins.log.invalid': '插件包无效',
   'plugins.log.restore': '恢复失败',
@@ -3973,6 +3975,8 @@ export const en = {
   'plugins.description': 'Manage extensions and interfaces for the current personal agent.',
   'plugins.loading': 'Loading installed plugins…',
   'plugins.loadError': 'Could not load plugins. Check your connection or management permissions.',
+  'plugins.installationChanged':
+    'The plugin has changed. Review its current state and confirm again.',
   'plugins.actionUnconfirmed':
     'Could not confirm the result. Check the Runtime connection and plugin status before trying again.',
   'plugins.permissionDenied':
@@ -4039,6 +4043,7 @@ export const en = {
   'plugins.log.download': 'Download failed',
   'plugins.log.error': 'Error',
   'plugins.log.hook': 'Hook failed',
+  'plugins.log.resource': 'Resource callback failed',
   'plugins.log.incompatible': 'Incompatible Runtime',
   'plugins.log.invalid': 'Invalid package',
   'plugins.log.restore': 'Restore failed',

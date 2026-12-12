@@ -66,6 +66,7 @@ export function createTrialState() {
     ingressKey: randomBytes(32).toString('base64url'),
     secrets,
     transaction,
+    drain: () => pending,
   };
 }
 export type PluginTrial = ReturnType<typeof createTrialState>;

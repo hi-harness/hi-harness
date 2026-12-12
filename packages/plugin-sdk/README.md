@@ -6,6 +6,8 @@
 
 The loader checks the exported manifest version against `package.json`. Installed npm plugins have a private data identity per assistant. Uninstall drops configuration and grants. Retained records, credentials and channel state belong to the same package name, plugin ID and kind. Reinstallation checks the saved schema before committing a migration. Use `--purge` to remove Runtime-managed data.
 
+The PluginHost owns activation, disposal and each assistant's mutation queue. The package manager handles installation, version switches and removal. Read-only version checks run outside that queue, with four concurrent registry lookups per host. Permission and trial commands use the same instance registry. Desktop confirmations are bound to a Runtime-issued installation ID that changes on replacement, revocation and Runtime restart. Reapproval checks the exact revoked grants and activates the existing package.
+
 Development trials use per-assistant memory for settings, private records, credentials and npm channel state. Restarting the Runtime discards it. Shared hooks and external writes still affect their targets. See the [plugin guide](../../docs/developers/plugin.md).
 
 The public package `@hi-harness/plugin-sdk` ships the extension and channel authoring API and the browser entry point. The workspace build also includes the host APIs used by Runtime. Public declarations are generated from the same TypeScript contracts. See the [npm package README](npm/README.md) for an example.

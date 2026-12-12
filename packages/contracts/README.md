@@ -1,5 +1,7 @@
 # @hi-harness/contracts
 
+`PluginView.installationId` 是 Runtime 签发的当前操作目标，换装、撤权或重启后失效。桌面确认时原样传回。新安装明确传入 `null` 表示预期当前没有安装该包。无预览的单步 CLI 命令可省略此字段。
+
 `PluginView.details` 提供可选的包信息、历史版本、权限变化、已撤权限和本次会话的诊断事件。`PluginTrialInput` 接受单个压缩包或相对路径文件集，`PluginTrialReview` 描述执行前可核对的声明。`developmentTrial.removable` 标识可在桌面结束的试装。
 
 `PluginInstallFailure` 描述可展示的安装失败原因，`PluginUpdateResult.reason` 细分更新失败。`pluginUninstallOptions` 在终端和主聊共用目标选择与数据清理参数。

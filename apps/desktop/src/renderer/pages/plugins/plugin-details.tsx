@@ -20,6 +20,7 @@ const diagnosticLabels = {
   conflict: 'plugins.log.conflict',
   restore_failed: 'plugins.log.restore',
   hook_failed: 'plugins.log.hook',
+  resource_failed: 'plugins.log.resource',
   cleanup_failed: 'plugins.log.cleanup',
   check_failed: 'plugins.log.check',
   http_failed: 'plugins.log.http',
@@ -59,9 +60,10 @@ export function PluginDetailsDialog({
   const [confirm, setConfirm] = useState<Confirmation>();
   const details = view?.details;
   const manifest = entry.manifest;
-  const packageName = entry.packageName ?? view?.packageName;
+  const packageName = view?.packageName ?? entry.packageName;
   const managed = Boolean(
     packageName &&
+      view?.installationId &&
       (entry.removable || view?.removable) &&
       view?.configurationSource !== 'file' &&
       !view?.developmentTrial,

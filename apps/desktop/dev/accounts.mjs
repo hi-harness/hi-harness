@@ -555,6 +555,8 @@ export function desktopAccounts(
           } catch {
             throw error('invalid_request');
           }
+          if (path === '/hh-api/v1/plugins/install' && length > 128 * 1024 && !body?.trial)
+            throw error('too_large', 413);
         }
         const requestedGeneration = generation;
         const identity = selected(request);

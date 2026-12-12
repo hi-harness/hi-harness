@@ -113,7 +113,7 @@ A successful check prints JSON. Review `warnings` for computed imports or defini
 
 **Try the build in the desktop app.** In **Settings → Plugins → Try local plugin**, choose a built folder or an npm `.tgz`. **Review files** sends the selected content to the connected Runtime, which checks the package without running it. A folder sends only `package.json`, the entry script and declared UI files. Bundle the entry first or use a packed archive for relative imports. An archive sends the whole file. Keep the selection and unpacked contents within 8 MiB and 512 files. No dependencies or install scripts run during setup.
 
-Check the Runtime, package identity and permissions before confirming trust and selecting **Start trial**. A trial cannot replace an existing ID. **End trial** or restart the Runtime to discard trial settings, private records and credentials. Disabling alone keeps that data. Use test accounts because the plugin can still access the host and external services.
+Check the Runtime, package identity and permissions before confirming trust and selecting **Start trial**. A trial cannot replace an existing ID. **End trial** or restart the Runtime to discard trial settings, private records and credentials. Disabling and enabling the same trial preserves that data. Ending a channel trial drains pending writes and releases its in-memory state. A new trial starts empty. Use test accounts because the plugin can still access the host and external services.
 
 **Start a development Runtime.** From the host checkout, start a development Runtime with one of these commands. The clock fixture works without an npm publication.
 
@@ -127,7 +127,7 @@ pnpm runtime:dev --local-plugin ./example-clock-1.2.3.tgz
 
 For the desktop use `pnpm dev --local-plugin <path>` on macOS or `pnpm desktop:windows:dev --local-plugin <path>` on Windows with a locally managed Runtime. Open **Settings → Plugins**, enable **Test clock**, then open its settings page. Repeat the flag to load multiple plugins with unique IDs.
 
-For directory trials, `pnpm dev` reuses an existing Runtime only when the full set of trial IDs matches and each trial has the same source fingerprint. The fingerprint covers the resolved directory path, `package.json` metadata, compiled entry and declared UI file contents. An installed npm plugin with the same ID cannot satisfy this check. If the sources differ, the check fails or you are testing a `.tgz`, stop the running Runtime and restart with all the intended `--local-plugin` flags.
+For directory trials, `pnpm dev` checks the running Runtime **without executing plugin code in the launcher**. Reuse requires an exact match of all trial IDs and source fingerprints. Each fingerprint covers the resolved directory path, `package.json` metadata, the compiled entry, its transitive relative imports and declared UI files. An installed npm plugin with the same ID cannot satisfy this check. If the sources differ, a computed import or dynamic manifest prevents verification, or you are testing a `.tgz`, stop the running Runtime and restart with all intended `--local-plugin` flags.
 
 Compile a source directory's JavaScript entry first. Directory loading computes UI digests from the working files. An archive installs into a temporary directory with dependency install scripts disabled and verifies the UI digests shipped in the archive. The archive trial uses the declared permissions. Only load trusted development packages. Use registry names with `hh install`.
 
@@ -143,7 +143,7 @@ Run these commands in a terminal or submit them directly in Main Chat. Use `./hh
 - `hh update` checks and updates all npm plugins installed for the selected assistant.
 - `hh update @example/clock` limits the update to one installed package. Add `--check` to preview it.
 
-After you open **Settings → Plugins** with installed npm plugins, an authorized desktop session checks for updates and repeats the check every 24 hours, even with Settings closed. A hint appears in Settings. You decide whether to install the update. Run `hh update --check` for a fresh result at any time.
+After you open **Settings → Plugins** with installed npm plugins, an authorized desktop session checks for updates and repeats the check every 24 hours, even with Settings closed. A hint appears in Settings. You decide whether to install the update. Run `hh update --check` for a fresh result at any time. Read-only checks share pending requests for the same package and run up to four registry lookups at a time. You can revoke access or disable a plugin while checks are pending. Results for replaced installations are discarded.
 
 The command queries npm’s `latest` tag. It skips bundled plugins and only installs higher versions according to SemVer. This includes major releases and extensions originally installed at an exact version. Review updates with `--check` before running new code. Configuration and enabled or disabled state are preserved. A failed check or activation leaves the previous version in place and other updates continue. Successful updates persist across restarts.
 
@@ -153,8 +153,8 @@ The CLI prints a JSON array with a status for each package. `current` means no n
 
 Run `hh plugin list` for the selected assistant, then use the manifest ID with `hh plugin info hello-harness`, `hh plugin disable hello-harness` or `hh plugin enable hello-harness`. These commands use your Runtime connection and omit configuration values from their output.
 
-- In **Settings → Plugins → Details**, check the package, source, version, author and Runtime API range when supplied. Compare permissions with the previous version. The latest activation time and up to 20 recent events are kept in memory. Diagnostics use host event codes and omit raw exceptions and command output.
-- For an installed npm plugin, choose **Revoke** to withdraw a permission. This stops the plugin and keeps it disabled across restarts. Use **Review permissions** to approve all required permissions again. Enabling alone cannot restore them.
+- In **Settings → Plugins → Details**, check the package, source, version, author and Runtime API range when supplied. Compare permissions with the previous version. The latest activation time and up to 20 recent events are kept in memory. Diagnostics include failed notification handlers and resource callbacks. They use host event codes and omit raw exceptions and command output.
+- For an installed npm plugin, choose **Revoke** to withdraw a permission. This stops the plugin and keeps it disabled across restarts. Use **Review permissions** to approve all required permissions again. Enabling alone cannot restore them. Approval restores the revoked permissions for the selected installation and enables it without downloading or switching versions.
 - **Roll back** downloads an exact version from the registry. The history keeps up to ten other versions successfully installed for this assistant. Check any permissions requested again. Successful changes keep the current configuration and enabled or disabled state. Rollback does not restore an earlier data snapshot. If the package is unavailable, incompatible or requires downgrading the data schema, the current version stays installed.
 
 ### Uninstall and manage local data
@@ -167,11 +167,11 @@ Run `hh uninstall <target> [--id|--package] [--purge]` in a terminal or Main Cha
 | `hh uninstall example-clock --id`         | Select the manifest ID and keep its private data.                               |
 | `hh uninstall example-clock --id --purge` | Select the manifest ID and permanently delete its Runtime-managed private data. |
 
-In **Settings → Plugins**, **Uninstall** targets the selected plugin by ID. The deletion checkbox starts unchecked. The desktop and Main Chat confirm whether the data was kept or deleted. The CLI reports `data` as `retained` or `purged`.
+In **Settings → Plugins**, **Uninstall** targets the selected installation. If the Runtime restarts, another client replaces the package, or permissions are revoked again, the Runtime rejects the old confirmation. Review the refreshed details before trying again. The deletion checkbox starts unchecked. The desktop and Main Chat confirm whether the data was kept or deleted. The CLI reports `data` as `retained` or `purged`.
 
 **By default**, the Runtime stops the plugin and removes its registration, settings and grants. It keeps private records and their schema version, plugin credentials, and local channel connections, checkpoints and sync state. A reinstall can reuse them only under the same account and assistant with the same npm package name, manifest ID and kind. Approve any required permissions again. A newer schema requires migration, and a downgrade is rejected.
 
-**To delete that data**, add `--purge` when uninstalling or check **Also permanently delete this plugin’s local data** before confirming. This also removes local channel webhook secrets. Shared event history, files the plugin wrote directly and data in external services remain. Revoke remote access separately. Older credentials in shared storage may remain on disk if only a one-way hash identifies them. The plugin loses access to those credentials.
+**To delete that data**, add `--purge` when uninstalling or check **Also permanently delete this plugin’s local data** before confirming. This also removes local channel webhook secrets, checkpoints and sync groups, including groups hidden by read hooks. Delete hooks still apply. Shared event history, files the plugin wrote directly and data in external services remain. Revoke remote access separately. Older credentials in shared storage may remain on disk if only a one-way hash identifies them. The plugin loses access to those credentials.
 
 ### Grant permissions to one package
 

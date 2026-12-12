@@ -1,10 +1,4 @@
 import {
-  PluginPermissionError,
-  PluginInstallError,
-  pluginPackageSpec,
-  type PluginInstallFailure,
-  type PluginInstallApproval,
-  pluginPermissionsSchema,
   ReplyStyleChangeSchema,
   OutputSettingsUpdateSchema,
   OutputPresenceSchema,
@@ -12,7 +6,7 @@ import {
   type OutputSettings,
 } from '@hi-harness/contracts';
 import { randomUUID } from 'node:crypto';
-import { inspectPluginTrial, parsePluginTrialInput } from '@hi-harness/plugin-sdk';
+import { dispatchPluginCommand } from './plugin-commands.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   All,
@@ -913,125 +907,7 @@ export class PluginController {
         'Installing code requires Runtime installation privileges',
       );
     const input = await body(request, action === 'install' ? 12 * 1024 * 1024 : 4096);
-    if (
-      action === 'install' &&
-      input.trial !== undefined &&
-      (input.inspect === undefined || input.inspect === true) &&
-      Object.keys(input).every((k) => k === 'trial' || k === 'inspect')
-    ) {
-      const trial = parsePluginTrialInput(input.trial);
-      return input.inspect ? inspectPluginTrial(trial) : host.startTrial(request.context, trial);
-    }
-    if (
-      action === 'uninstall' &&
-      typeof input.trialId === 'string' &&
-      Object.keys(input).length === 1
-    ) {
-      await host.stopTrial(request.context, input.trialId);
-      return { stopped: true };
-    }
-    if (
-      action === 'update' &&
-      typeof input.revoke === 'string' &&
-      Object.keys(input).length === 2
-    ) {
-      const permissions = pluginPermissionsSchema.safeParse(input.permissions);
-      if (!permissions.success)
-        throw new ApplicationError('invalid_request', 'Invalid plugin grants');
-      return host.revokePermissions(request.context, input.revoke, permissions.data);
-    }
-    const { spec, conversationId, clientMessageId, text } = input;
-    const allow =
-      input.allow === undefined ? undefined : pluginPermissionsSchema.safeParse(input.allow).data;
-    if (input.allow !== undefined && !allow)
-      throw new ApplicationError('invalid_request', 'Invalid plugin grants');
-    if (
-      action === 'update' &&
-      Object.keys(input).every((key) => ['name', 'checkOnly', 'allow', 'version'].includes(key))
-    ) {
-      const { name, checkOnly, version } = input;
-      if (
-        (name !== undefined && typeof name !== 'string') ||
-        (checkOnly !== undefined && typeof checkOnly !== 'boolean') ||
-        (version !== undefined && typeof version !== 'string')
-      )
-        throw new ApplicationError(
-          'invalid_request',
-          'Expected a package name and optional checkOnly flag',
-        );
-      return host.update(request.context, {
-        ...(version !== undefined && { version }),
-        ...(allow && { allow }),
-        ...(name !== undefined && { name }),
-        ...(checkOnly !== undefined && { checkOnly }),
-      });
-    }
-    if (
-      action === 'install' &&
-      Object.keys(input).every((k) =>
-        ['allow', 'spec', 'reviewPermissions', 'rollback'].includes(k),
-      ) &&
-      (input.rollback === undefined || input.rollback === true) &&
-      (input.reviewPermissions === undefined || input.reviewPermissions === true) &&
-      typeof spec === 'string'
-    ) {
-      try {
-        if (input.rollback) {
-          const pkg = pluginPackageSpec(spec);
-          if (!pkg?.version)
-            throw new ApplicationError(
-              'invalid_request',
-              'Expected a previously installed package version',
-            );
-          return await host.rollback(request.context, pkg.name, pkg.version, allow);
-        }
-        return await host.install(request.context, spec, allow);
-      } catch (error) {
-        if (!input.reviewPermissions) throw error;
-        if (error instanceof PluginInstallError)
-          return { state: 'failed', ...error.failure } satisfies PluginInstallFailure;
-        if (error instanceof ApplicationError) {
-          if (error.code === 'conflict')
-            return { state: 'failed', error: 'conflict' } satisfies PluginInstallFailure;
-          if (error.code === 'invalid_request')
-            return { state: 'failed', error: 'invalid_package' } satisfies PluginInstallFailure;
-          if (error.code === 'unknown_outcome')
-            return { state: 'failed', error: 'restore_failed' } satisfies PluginInstallFailure;
-        }
-        if (!(error instanceof PluginPermissionError) || !error.version) throw error;
-        return {
-          state: 'approval_required',
-          version: error.version,
-          requiredPermissions: error.permissions,
-        } satisfies PluginInstallApproval;
-      }
-    }
-    if (
-      action === 'uninstall' &&
-      Object.keys(input).every((k) => ['target', 'by', 'purge'].includes(k)) &&
-      typeof input.target === 'string' &&
-      (input.by === undefined || input.by === 'id' || input.by === 'package') &&
-      (input.purge === undefined || typeof input.purge === 'boolean')
-    )
-      return host.uninstall(request.context, input.target, {
-        ...(input.by !== undefined && { by: input.by }),
-        ...(input.purge !== undefined && { purge: input.purge }),
-      });
-    if (
-      Object.keys(input).length === 3 &&
-      typeof text === 'string' &&
-      typeof conversationId === 'string' &&
-      typeof clientMessageId === 'string' &&
-      deps.runPluginCommandFromChat
-    ) {
-      await deps.runPluginCommandFromChat(
-        request.context,
-        { text, conversationId, clientMessageId },
-        action,
-      );
-      return {};
-    }
-    throw new ApplicationError('invalid_request', 'Invalid plugin command');
+    return dispatchPluginCommand(host, request.context, action, input, deps);
   }
   @Get('ui') async ui(@Req() request: GatewayRequest) {
     const url = new URL(request.url!, 'http://localhost');
