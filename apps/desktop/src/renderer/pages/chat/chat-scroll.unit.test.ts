@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { canScrollVertically, forwardRailWheel, normalizeWheelDeltaY } from './chat-scroll.js';
+import {
+  canScrollVertically,
+  forwardRailWheel,
+  normalizeWheelDeltaY,
+  resolveFollowBottom,
+} from './chat-scroll.js';
 
 test('normalizeWheelDeltaY handles pixel, line, and page wheel modes', () => {
   assert.equal(normalizeWheelDeltaY(32, 0, 500), 32);
@@ -195,4 +200,103 @@ test('forwards wheel from outer rail blank area even when navigation can scroll,
     false,
   );
   assert.equal(scroller.scrollTop, 150);
+});
+
+test('resolveFollowBottom disengages on upward scroll, including sub-pixel steps and layout growth', () => {
+  const previous = { scrollTop: 2300, scrollHeight: 3100, clientHeight: 800 };
+
+  assert.equal(
+    resolveFollowBottom(previous, { scrollTop: 2100, scrollHeight: 3135, clientHeight: 800 }, true),
+    false,
+  );
+  assert.equal(
+    resolveFollowBottom(previous, { scrollTop: 2280, scrollHeight: 3100, clientHeight: 800 }, true),
+    false,
+  );
+  // Single 0.5px Retina upward scroll step from the bottom edge disengages immediately.
+  assert.equal(
+    resolveFollowBottom(
+      previous,
+      { scrollTop: 2299.5, scrollHeight: 3100, clientHeight: 800 },
+      true,
+    ),
+    false,
+  );
+});
+
+test('resolveFollowBottom keeps following on layout growth, bottom clamping, and rubber-band bounce', () => {
+  const previous = { scrollTop: 2300, scrollHeight: 3100, clientHeight: 800 };
+
+  // Content grew without user scrolling upward.
+  assert.equal(
+    resolveFollowBottom(previous, { scrollTop: 2300, scrollHeight: 3160, clientHeight: 800 }, true),
+    true,
+  );
+  // Content shrank (e.g. progress bubble unmounted) and browser clamped scrollTop to the new bottom.
+  assert.equal(
+    resolveFollowBottom(previous, { scrollTop: 2267, scrollHeight: 3067, clientHeight: 800 }, true),
+    true,
+  );
+  // Content shrank while the user was already scrolled up does not re-engage following.
+  assert.equal(
+    resolveFollowBottom(
+      { scrollTop: 2280, scrollHeight: 3100, clientHeight: 800 },
+      { scrollTop: 2267, scrollHeight: 3067, clientHeight: 800 },
+      false,
+    ),
+    false,
+  );
+  // macOS bottom overscroll bounce returning across frames from beyond maxScroll to the bottom edge.
+  assert.equal(
+    resolveFollowBottom(
+      { scrollTop: 2315, scrollHeight: 3100, clientHeight: 800 },
+      { scrollTop: 2308, scrollHeight: 3100, clientHeight: 800 },
+      true,
+    ),
+    true,
+  );
+  assert.equal(
+    resolveFollowBottom(
+      { scrollTop: 2308, scrollHeight: 3100, clientHeight: 800 },
+      { scrollTop: 2300, scrollHeight: 3100, clientHeight: 800 },
+      true,
+    ),
+    true,
+  );
+  // Welcome screen before content overflows stays ready to follow the first reply.
+  assert.equal(
+    resolveFollowBottom(
+      { scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
+      { scrollTop: 0, scrollHeight: 800, clientHeight: 800 },
+      true,
+    ),
+    true,
+  );
+});
+
+test('resolveFollowBottom re-engages only when scrolling back near the bottom', () => {
+  assert.equal(
+    resolveFollowBottom(
+      { scrollTop: 1500, scrollHeight: 3100, clientHeight: 800 },
+      { scrollTop: 1500, scrollHeight: 3200, clientHeight: 800 },
+      false,
+    ),
+    false,
+  );
+  assert.equal(
+    resolveFollowBottom(
+      { scrollTop: 1500, scrollHeight: 3100, clientHeight: 800 },
+      { scrollTop: 1900, scrollHeight: 3100, clientHeight: 800 },
+      false,
+    ),
+    false,
+  );
+  assert.equal(
+    resolveFollowBottom(
+      { scrollTop: 2240, scrollHeight: 3100, clientHeight: 800 },
+      { scrollTop: 2270, scrollHeight: 3100, clientHeight: 800 },
+      false,
+    ),
+    true,
+  );
 });

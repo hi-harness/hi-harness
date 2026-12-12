@@ -13,7 +13,12 @@ import {
 import { createPortal } from 'react-dom';
 import { Icon } from '../../ui/components.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
-import { forwardRailWheel } from './chat-scroll.js';
+import {
+  canScrollVertically,
+  FOLLOW_BOTTOM_THRESHOLD_PX,
+  forwardRailWheel,
+  resolveFollowBottom,
+} from './chat-scroll.js';
 import type { ChatNavigationTurn } from './chat-timeline.js';
 import './chat-messages.css';
 
@@ -51,7 +56,8 @@ export function ChatMessages({
   const navigation = useRef<HTMLElement>(null);
   const followBottom = useRef(true);
   const jumpFrame = useRef(0);
-  const scrollSize = useRef({ viewport: 0, content: 0 });
+  const scrollState = useRef({ scrollTop: 0, viewport: 0, content: 0 });
+  const scheduleMetrics = useRef<(() => void) | undefined>(undefined);
   /** 加载更早消息前距底部的距离，渲染后据此恢复位置。 */
   const earlierAnchor = useRef<number | undefined>(undefined);
   const reachTop = useRef({ hasEarlier, onReachTop });
@@ -86,7 +92,11 @@ export function ChatMessages({
         },
         navigation.current,
         scroller.current,
-        stopJump,
+        () => {
+          stopJump();
+          if (event.deltaY < 0 && scroller.current && canScrollVertically(scroller.current, -1))
+            followBottom.current = false;
+        },
       );
     }
     railElement.addEventListener('wheel', onWheel, { passive: false });
@@ -94,6 +104,14 @@ export function ChatMessages({
       railElement.removeEventListener('wheel', onWheel);
     };
   }, [hasTurns]);
+
+  function recordScrollState(element: HTMLDivElement) {
+    scrollState.current = {
+      scrollTop: element.scrollTop,
+      viewport: element.clientHeight,
+      content: element.scrollHeight,
+    };
+  }
 
   useLayoutEffect(() => {
     followBottom.current = true;
@@ -109,12 +127,17 @@ export function ChatMessages({
   }, [conversationId]);
   useLayoutEffect(() => {
     const element = scroller.current;
-    if (element && followBottom.current) element.scrollTop = element.scrollHeight;
+    if (!element || !followBottom.current) return;
+    element.scrollTop = element.scrollHeight;
+    recordScrollState(element);
   }, [conversationId, lastMessageText]);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element || earlierAnchor.current === undefined) return;
-    if (turns.length) element.scrollTop = element.scrollHeight - earlierAnchor.current;
+    if (turns.length) {
+      element.scrollTop = element.scrollHeight - earlierAnchor.current;
+      recordScrollState(element);
+    }
     earlierAnchor.current = undefined;
   }, [turns]);
 
@@ -127,10 +150,10 @@ export function ChatMessages({
       const content = element.scrollHeight;
       if (
         followBottom.current &&
-        (viewport !== scrollSize.current.viewport || content !== scrollSize.current.content)
+        (viewport !== scrollState.current.viewport || content !== scrollState.current.content)
       )
         element.scrollTop = content;
-      scrollSize.current = { viewport, content };
+      recordScrollState(element);
       const railContainer = rail.current?.offsetParent;
       // Compare with the full rail (8px inset + 40px rail + 8px gap), so the
       // compact rail cannot change its own breakpoint and oscillate on resize.
@@ -148,7 +171,10 @@ export function ChatMessages({
           `${Math.max(0, Math.min(300, room))}px`,
         );
       }
-      setShowBottom(element.scrollHeight - element.scrollTop - element.clientHeight >= 48);
+      setShowBottom(
+        element.scrollHeight - element.scrollTop - element.clientHeight >=
+          FOLLOW_BOTTOM_THRESHOLD_PX,
+      );
       const headerInset = parseFloat(getComputedStyle(element).scrollPaddingTop);
       const top = element.getBoundingClientRect().top + headerInset + 12;
       const anchors = element.querySelectorAll<HTMLElement>('[data-chat-turn]');
@@ -162,14 +188,22 @@ export function ChatMessages({
     function scheduleUpdate() {
       if (!frame) frame = requestAnimationFrame(update);
     }
+    scheduleMetrics.current = scheduleUpdate;
     function onScroll() {
       const viewport = element.clientHeight;
       if (!viewport) return;
       const content = element.scrollHeight;
       if (!jumpFrame.current) {
-        // 布局变化可能先于 ResizeObserver 触发滚动，保留用户原来的跟随状态。
-        if (viewport === scrollSize.current.viewport && content === scrollSize.current.content)
-          followBottom.current = content - element.scrollTop - viewport < 48;
+        followBottom.current = resolveFollowBottom(
+          {
+            scrollTop: scrollState.current.scrollTop,
+            clientHeight: scrollState.current.viewport,
+            scrollHeight: scrollState.current.content,
+          },
+          { scrollTop: element.scrollTop, clientHeight: viewport, scrollHeight: content },
+          followBottom.current,
+        );
+        scrollState.current.scrollTop = element.scrollTop;
         loadEarlierIfNeeded(element);
       }
       scheduleUpdate();
@@ -182,11 +216,15 @@ export function ChatMessages({
     element.addEventListener('scroll', onScroll, { passive: true });
     update();
     return () => {
+      if (scheduleMetrics.current === scheduleUpdate) scheduleMetrics.current = undefined;
       observer.disconnect();
       element.removeEventListener('scroll', onScroll);
       cancelAnimationFrame(frame);
     };
-  }, [turns, conversationId, panelOpen]);
+  }, [hasTurns, conversationId, panelOpen]);
+  useEffect(() => {
+    scheduleMetrics.current?.();
+  }, [turns]);
 
   const activeIndex = Math.max(
     0,
@@ -229,8 +267,12 @@ export function ChatMessages({
     cancelAnimationFrame(jumpFrame.current);
     jumpFrame.current = 0;
     const element = scroller.current;
-    if (element?.clientHeight)
-      followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
+    if (element?.clientHeight) {
+      followBottom.current =
+        element.scrollHeight - element.scrollTop - element.clientHeight <
+        FOLLOW_BOTTOM_THRESHOLD_PX;
+      recordScrollState(element);
+    }
   }
 
   function scrollToTarget(
@@ -275,7 +317,10 @@ export function ChatMessages({
         jumpFrame.current = requestAnimationFrame(step);
       } else {
         jumpFrame.current = 0;
-        followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
+        followBottom.current =
+          element.scrollHeight - element.scrollTop - element.clientHeight <
+          FOLLOW_BOTTOM_THRESHOLD_PX;
+        recordScrollState(element);
         setShowBottom(!followBottom.current);
         if (anchor) loadEarlierIfNeeded(element);
       }
@@ -447,7 +492,17 @@ export function ChatMessages({
           role="log"
           aria-label={t('desktop.messageList.messages')}
           aria-live="polite"
-          onWheel={stopJump}
+          onWheel={(event) => {
+            stopJump();
+            if (
+              !event.ctrlKey &&
+              event.deltaY < 0 &&
+              Math.abs(event.deltaY) >= Math.abs(event.deltaX) &&
+              scroller.current &&
+              canScrollVertically(scroller.current, -1)
+            )
+              followBottom.current = false;
+          }}
           onPointerDown={stopJump}
           onFocusCapture={stopJump}
           onKeyDown={(event) => {
@@ -455,6 +510,13 @@ export function ChatMessages({
               ['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown', ' '].includes(event.key)
             )
               stopJump();
+            if (
+              !event.defaultPrevented &&
+              ['ArrowUp', 'Home', 'PageUp'].includes(event.key) &&
+              scroller.current &&
+              canScrollVertically(scroller.current, -1)
+            )
+              followBottom.current = false;
           }}
         >
           <div ref={track} className="chat-messages-track">
