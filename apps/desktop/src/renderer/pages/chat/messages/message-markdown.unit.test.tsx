@@ -2,7 +2,8 @@ import { attachmentMarkdown } from '../attachments.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MessageMarkdown, UserMessage } from './message-markdown.js';
+import { MessageMarkdown, MessagePreview, UserMessage } from './message-markdown.js';
+import { chartScale } from './chart-data.js';
 
 test('assistant Markdown renders readable structure with inert source HTML and web-only links', () => {
   const text = [
@@ -92,4 +93,93 @@ test('local attachment paths survive spaces and Markdown delimiters without form
     <MessageMarkdown text="![bad](file:///etc/password) ![remote](https://example.com/a.png)" />,
   );
   assert.doesNotMatch(untrusted, /data-image-path=|<img/);
+});
+
+const weekly =
+  '| Week | Planned (tasks) | Done (tasks) |\n|---|---:|---:|\n| W1 | 5 | 4 |\n| W2 | 7 | 6.50 |';
+const marker = '\n\n<!-- chart:line -->';
+const assistant = (text: string) =>
+  renderToStaticMarkup(<MessageMarkdown assistantMessage text={text} />);
+
+test('a completed chart keeps the takeaway, labels, units and exact values in the reply', () => {
+  const text = 'More done.\n\n' + weekly + marker + '\n\n[Source](https://example.com)';
+  const html = assistant(text);
+  assert.match(html, /<p>More done\.<\/p>/);
+  assert.match(html, /aria-valuetext="Week W2, Planned \(tasks\) 7, Done \(tasks\) 6\.50"/);
+  assert.equal(html.match(/<polyline /g)?.length, 2);
+  assert.match(html, /<a href="https:\/\/example.com\/"/);
+  assert.doesNotMatch(html, /chart:line|NaN|Infinity/);
+  const preview = renderToStaticMarkup(<MessagePreview text={text} />);
+  assert.doesNotMatch(preview, /<button|<svg|chart:line/);
+  assert.match(preview, /More done\./);
+});
+
+test('only an explicit assistant marker immediately after a table opts it in', () => {
+  for (const text of [weekly, weekly + marker.slice(0, -1), weekly + '\n\nOther text' + marker]) {
+    const html = assistant(text);
+    assert.match(html, /<table>/);
+    assert.doesNotMatch(html, /<svg/);
+  }
+  const plain = renderToStaticMarkup(<MessageMarkdown text={weekly + marker} />);
+  assert.match(plain, /<table>/);
+  assert.doesNotMatch(plain, /<svg/);
+  assert.doesNotMatch(renderToStaticMarkup(<UserMessage text={weekly + marker} />), /<svg/);
+  const html = assistant(weekly + marker + '\n\n' + weekly + '\n\n<!-- chart:bar -->');
+  assert.equal(html.match(/<figure /g)?.length, 2);
+  assert.equal(html.match(/<rect /g)?.length, 4);
+});
+
+test('unusable chart data stays readable as a table without dropping or inventing points', () => {
+  for (const input of [
+    weekly.replace('6.50', ''),
+    weekly.replace('6.50', '6.50 ms'),
+    weekly.replace('6.50', '50%'),
+    weekly.replace('Done (tasks)', 'Time (hours)'),
+    weekly.replace('6.50', '1.00000000000000001'),
+    weekly.replace('W2', 'W1'),
+    weekly.replace('W2', '[W2](https://example.com)'),
+    weekly.replace('6.50', '8 | 9'),
+    weekly.replace('6.50', '9007199254740992'),
+    weekly.replace('6.50', '1,24'),
+    weekly.replace('6.50', '<b>6</b>'),
+    weekly.split('\n').slice(0, 3).join('\n'),
+    weekly + '\n' + Array.from({ length: 51 }, (_, i) => '| D' + i + ' | 2 | 3 |').join('\n'),
+  ]) {
+    const html = assistant(input + marker);
+    assert.match(html, /<table>/, input);
+    assert.match(html, /W1/);
+    assert.doesNotMatch(html, /<svg|chart:line/);
+  }
+});
+
+test('percentages and negative values are plotted without losing the original precision', () => {
+  const html = assistant(
+    '| 月份 | 变化 |\n|---|---|\n| 一月 | +2.5% |\n| 二月 | -1.20% |\n\n<!-- chart:bar -->',
+  );
+  assert.equal(html.match(/<rect /g)?.length, 2);
+  assert.match(html, /aria-valuetext="月份 二月, 变化 -1.20%"/);
+  assert.doesNotMatch(html, /NaN|Infinity|height="-/);
+});
+
+test('chart axes cover all values, keep bars anchored to zero and handle flat series', () => {
+  for (const numbers of [
+    [0, 0],
+    [2, 2],
+    [-8, -2],
+    [-1, 3],
+    [0.003, 0.004],
+    [1031, 1032],
+  ]) {
+    const rows = numbers.map((number) => ({
+      label: String(number),
+      values: [{ text: String(number), number }],
+    }));
+    for (const kind of ['line', 'bar'] as const) {
+      const { y, ticks } = chartScale(rows, kind);
+      if (kind === 'bar') assert.ok(ticks.includes(0));
+      assert.ok(ticks.length >= 2 && ticks.length <= 8);
+      for (const value of numbers) assert.ok(y(value) >= 0 && y(value) <= 100);
+      assert.ok(y(ticks[0]!) < y(ticks.at(-1)!));
+    }
+  }
 });

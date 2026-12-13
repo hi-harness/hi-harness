@@ -36,6 +36,16 @@ A new side chat initially uses the beginning of your first message as its title.
 
 Under **Settings → Models → Side chat title model**, you can pick a lightweight model. Leave the setting at its default to use the first turn’s model. If the opening harness cannot use the selected model or generation fails, the chat keeps its temporary title. In the default distribution, Codex and Pi support background title generation. DeepSeek Harness (DSH), Antigravity, Claude Code, and OpenCode keep the temporary title. You can rename the chat at any time. A generated title never replaces a name you set.
 
+## Inspect a chart in chat
+
+Try asking Main, “Over the last eight weeks I planned 8, 9, 10, 10, 12, 11, 12 and 12 tasks and completed 6, 8, 7, 9, 11, 8, 10 and 12. Compare the two trends in a line chart.”
+
+![The chart shows 7 tasks completed out of 10 planned in week 3. By week 8, all 12 planned tasks were complete.](../assets/model/chat-chart.png)
+
+In a chart reply, hover over a week or tap it to see the exact values. With the chart focused, use the arrow keys to move between weeks or Home and End to jump to either end. Switch between **Line**, **Bar** and **Table** to compare the same data without sending another message.
+
+Main and Goal can mark a Markdown table for chart display. It needs 2–52 distinct row labels and up to three numeric series in the same unit. Ordinary tables and tables with missing values stay as tables. Copying the reply preserves the Markdown data.
+
 ## Antigravity permissions
 
 Antigravity conversations offer **Request approval** and **Full access** in the chat permission menu. Request approval is the default and shows native requests requiring a decision; HH-managed tools retain their own authorization checks. Full access automatically allows native requests that offer a one-time approval. The actual file and network access depends on the runtime environment. Background contexts that explicitly require approval remain restricted.

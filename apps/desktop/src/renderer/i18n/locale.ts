@@ -25,7 +25,7 @@ function subscribe(listener: () => void) {
   };
 }
 export function useDesktopLanguage() {
-  return useSyncExternalStore(subscribe, desktopLanguage);
+  return useSyncExternalStore(subscribe, desktopLanguage, desktopLanguage);
 }
 
 export function isDesktopLanguage(value: unknown): value is DesktopLanguage {
