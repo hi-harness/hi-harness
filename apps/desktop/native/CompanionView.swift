@@ -82,6 +82,7 @@ struct CompanionPetView: View {
 }
 
 struct CompanionSpeechView: View {
+    static let size = CGSize(width: 280, height: 158)
     @ObservedObject var model: DesktopCompanion
     var body: some View {
         if let speech = model.speech {
@@ -97,8 +98,10 @@ struct CompanionSpeechView: View {
                             .help(DesktopLanguage.text("收起提醒，事项会保留", "Dismiss the reminder. The task will remain.")).accessibilityLabel(DesktopLanguage.text("收起桌宠提醒", "Dismiss pet reminder"))
                     }
                     Text(speech.title).font(.system(size: 13, weight: .medium)).lineLimit(2)
-                    if let detail = speech.body(previews: model.showNotificationPreviews) {
-                        Text(detail).font(.system(size: 11)).foregroundStyle(companionMuted).lineSpacing(2).lineLimit(2)
+                    ForEach(model.bubblePreviewItems) { item in
+                        Text(verbatim: item.bubblePreview)
+                            .font(.system(size: 12)).foregroundStyle(companionInk)
+                            .lineLimit(speech.items.count == 1 ? 2 : 1)
                     }
                     Button { model.openSpeech() } label: {
                         HStack(spacing: 5) {
@@ -115,7 +118,7 @@ struct CompanionSpeechView: View {
             }
             .foregroundStyle(companionInk)
             .padding(.horizontal, 8).padding(.vertical, 4)
-            .frame(width: 248, height: speech.items.count > 1 ? 116 : 148)
+            .frame(width: Self.size.width, height: Self.size.height)
             .preferredColorScheme(.light)
             .shadow(color: .black.opacity(0.08), radius: 6, y: 3)
             .onHover { model.speechHover($0) }
@@ -198,7 +201,8 @@ struct CompanionPanelView: View {
                     Button(model.isMuted ? DesktopLanguage.text("恢复提醒", "Resume notifications") : DesktopLanguage.text("安静一小时", "Mute for one hour")) { model.mute() }
                     Toggle(DesktopLanguage.text("系统通知", "System notifications"), isOn: Binding(get: { model.notificationsEnabled }, set: { model.setNotifications($0) }))
                     Toggle(DesktopLanguage.text("新结果提醒", "Notify about new results"), isOn: Binding(get: { model.resultNotificationsEnabled }, set: { model.setResultNotifications($0) }))
-                    Toggle(DesktopLanguage.text("通知中显示内容预览", "Show previews in notifications"), isOn: Binding(get: { model.showNotificationPreviews }, set: { model.setNotificationPreviews($0) }))
+                    Toggle(DesktopLanguage.text("桌宠气泡显示消息预览", "Show previews in pet bubbles"), isOn: Binding(get: { model.showBubblePreviews }, set: { model.setBubblePreviews($0) }))
+                    Toggle(DesktopLanguage.text("系统通知显示消息预览", "Show previews in system notifications"), isOn: Binding(get: { model.showNotificationPreviews }, set: { model.setNotificationPreviews($0) }))
                     Button(DesktopLanguage.text("管理宠物…", "Manage pets…")) { model.managePets() }
                     Button(model.petVisibilityMenuTitle) { model.togglePetVisibility() }
                 } label: { Image(systemName: "ellipsis").frame(width: 24, height: 24) }

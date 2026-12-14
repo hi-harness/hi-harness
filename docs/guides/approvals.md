@@ -12,6 +12,8 @@ _The proposal and next action are visible before you answer. Include feedback if
 
 Choose **Confirm and continue** to approve the proposed next step, or give feedback and request changes. Reopen the task if the result is uncertain. Check whether your reply was saved before submitting another decision.
 
+On macOS, the pet bubble previews the message while the app is in the background. A grouped reminder shows the first two previews, with requests needing your attention first. You can hide previews in Pet settings.
+
 ## Grant source access
 
 Review the provider account and the requested scopes when connecting a source. Disconnecting collection for one assistant and revoking the provider’s credentials have different effects. The [Feishu walkthrough](sources.md) shows both.
