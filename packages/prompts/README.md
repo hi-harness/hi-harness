@@ -18,7 +18,9 @@ Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只
 
 `conversation.background-budget-restrained@1.1.0` 与 `conversation.background-budget-near-limit@1.1.0` 是当前后台输入的预算提醒，不写入永久 System Prompt。前者精简非高优主动探查，后者只做高优必要核实和通知。
 
-桌面主聊使用基础 Markdown 排版和表格。绘图默认交付图片文件，字符画仅用于用户明确指定该格式的请求。本地 PNG、JPEG、GIF、WebP 可直接配图，其他图片格式通过文件链接交付。
+`conversation.system@1.28.0` lets Main and Goal replies opt a complete Markdown table into an interactive desktop chart. After the table and a blank line, use `<!-- chart:line -->` or `<!-- chart:bar -->` on its own line. The original table remains the source for copying, quoting and clients without chart support.
+
+桌面主聊使用基础 Markdown 排版和表格。其他配图默认交付图片文件，字符画仅用于用户明确指定该格式的请求。本地 PNG、JPEG、GIF、WebP 可直接配图，其他图片格式通过文件链接交付。
 
 产品名为 hi harness，默认助手中文名为小嗨，英文名为 hi bot。会话恢复、任务状态、事件分发和输出审核使用修订后的模板；固定历史版本及已有用户记忆按原文读取。
 

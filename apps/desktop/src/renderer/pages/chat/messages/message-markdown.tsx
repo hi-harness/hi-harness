@@ -7,6 +7,8 @@ import remarkGfm from 'remark-gfm';
 import type { Nodes, Root } from 'mdast';
 import { ChatImage } from '../attachments.js';
 import { Icon } from '../../../ui/components.js';
+import { chartData, markChartTables } from './chart-data.js';
+import { MessageChart } from './message-chart.js';
 
 declare global {
   interface Window {
@@ -265,11 +267,15 @@ function componentsFor(
       }
       return <>{alt}</>;
     },
-    table: ({ children }) => (
-      <div className="markdown-table" ref={observeTableWidth}>
-        <table>{children}</table>
-      </div>
-    ),
+    table: ({ node, children }) => {
+      const table = (
+        <div className="markdown-table" ref={observeTableWidth}>
+          <table>{children}</table>
+        </div>
+      );
+      const data = assistantMessage && node && chartData(node);
+      return data ? <MessageChart data={data}>{table}</MessageChart> : table;
+    },
   };
   return components;
 }
@@ -297,7 +303,11 @@ export const MessageMarkdown = memo(function MessageMarkdown({
   return (
     <div className="message-markdown">
       <Markdown
-        remarkPlugins={text.includes('[^') ? [remarkGfm, numberFootnoteIdentifiers] : [remarkGfm]}
+        remarkPlugins={[
+          remarkGfm,
+          ...(text.includes('[^') ? [numberFootnoteIdentifiers] : []),
+          ...(assistantMessage && text.includes('chart:') ? [markChartTables] : []),
+        ]}
         remarkRehypeOptions={{
           ...messageOptions,
           clobberPrefix: footnotePrefix,

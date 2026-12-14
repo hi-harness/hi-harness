@@ -1100,9 +1100,9 @@ export const promptManifest = [
   },
   {
     id: 'conversation.system',
-    version: '1.27.0',
+    version: '1.28.0',
     status: 'draft',
-    templatePath: 'templates/conversation/system.v1.27.0.md',
+    templatePath: 'templates/conversation/system.v1.28.0.md',
     variables: [],
   },
   {
