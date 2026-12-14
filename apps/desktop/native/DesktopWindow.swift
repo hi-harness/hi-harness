@@ -139,6 +139,9 @@ private final class DesktopTitlebarDragView: NSView {
     private let config: CollectorConfig
     private var window: NSWindow!
     private var titlebarDragHeight: NSLayoutConstraint?
+    private weak var compactPetButton: NSButton?
+    private var chatMessageFrames: [NSRect] = []
+    private var petDock = CompanionPetDock()
     private var windowButtonBounds: [ObjectIdentifier: NSRect] = [:]
     private var developerToolsWindow: NSWindow?
     private weak var developerToolsWebView: WKWebView?
@@ -357,6 +360,23 @@ private final class DesktopTitlebarDragView: NSView {
             topDrag.topAnchor.constraint(equalTo: content.topAnchor),
             dragHeight,
         ])
+        let expandPetLabel = DesktopLanguage.text("展开桌宠", "Expand desktop pet")
+        let petButton = NSButton(title: "", target: self, action: #selector(expandDockedPet))
+        petButton.image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: nil)
+        petButton.imagePosition = .imageOnly
+        petButton.isBordered = false
+        petButton.isHidden = true
+        petButton.toolTip = expandPetLabel
+        petButton.setAccessibilityLabel(expandPetLabel)
+        petButton.translatesAutoresizingMaskIntoConstraints = false
+        content.addSubview(petButton, positioned: .above, relativeTo: topDrag)
+        NSLayoutConstraint.activate([
+            petButton.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+            petButton.topAnchor.constraint(equalTo: content.topAnchor, constant: 3),
+            petButton.widthAnchor.constraint(equalToConstant: 26),
+            petButton.heightAnchor.constraint(equalToConstant: 24),
+        ])
+        compactPetButton = petButton
         content.layoutSubtreeIfNeeded()
         let inset = nativeTitlebarInset()
         dragHeight.constant = inset
@@ -456,9 +476,12 @@ private final class DesktopTitlebarDragView: NSView {
         companion.onUnreadChanged = { [weak self] in self?.publishUnread() }
         pets.onChanged = { [weak self] in self?.publishPetChanged() }
         companion.onPetVisibilityChanged = { [weak self] visible in
-            guard let self, let web = self.webView, self.location.allows(web.url) else { return }
+            guard let self else { return }
+            self.updatePetDock()
+            guard let web = self.webView, self.location.allows(web.url) else { return }
             web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-pet-visibility-changed', {detail: visible}));", arguments: ["visible": visible], in: nil, in: .page, completionHandler: nil)
         }
+        companion.onPetFrameChanged = { [weak self] in self?.updatePetDock() }
         companion.onManagePets = { [weak self] in
             guard let self else { return }
             self.window.makeKeyAndOrderFront(nil); NSApplication.shared.activate(ignoringOtherApps: true)
@@ -482,8 +505,40 @@ private final class DesktopTitlebarDragView: NSView {
     var isUpdateWindowActive: Bool {
         NSApp.isActive && window?.isKeyWindow == true && window?.isMiniaturized == false
     }
-    func windowDidBecomeKey(_ notification: Notification) { updates?.windowOpened(); queuePresence() }
-    func windowDidResignKey(_ notification: Notification) { queuePresence() }
+    func windowDidBecomeKey(_ notification: Notification) { updates?.windowOpened(); queuePresence(); updatePetDock() }
+    func windowDidResignKey(_ notification: Notification) { queuePresence(); updatePetDock() }
+    func windowDidMove(_ notification: Notification) { updatePetDock() }
+
+    @objc private func expandDockedPet() {
+        petDock.expand()
+        updatePetDock()
+    }
+
+    private func updatePetDock() {
+        guard let window, let web = webView, let button = compactPetButton,
+              let content = button.superview else { return }
+        var frames: [NSRect] = []
+        if NSApp.isActive && window.isKeyWindow && !window.isMiniaturized {
+            let visibleFrames = chatMessageFrames.map { frame in
+                let bounds = web.bounds
+                let y = web.isFlipped ? bounds.minY + frame.minY : bounds.maxY - frame.maxY
+                let rect = NSRect(x: bounds.minX + frame.minX, y: y, width: frame.width, height: frame.height)
+                return window.convertToScreen(web.convert(rect, to: nil))
+            }
+            let dockFrame = window.convertToScreen(content.convert(button.frame, to: nil))
+            if !dockFrame.isEmpty && !visibleFrames.contains(where: { $0.intersects(dockFrame) }) {
+                frames = visibleFrames
+            }
+        }
+        let compact = petDock.isCompact(pet: companion.visiblePetFrame, messages: frames)
+        button.isHidden = !compact
+        companion.setPetCompacted(compact)
+    }
+
+    private func clearChatPetFrames() {
+        chatMessageFrames = []
+        updatePetDock()
+    }
     @objc private func toggleDeveloperTools() {
         if let tools = developerToolsWindow {
             if tools.isKeyWindow {
@@ -555,6 +610,7 @@ private final class DesktopTitlebarDragView: NSView {
     private func updateNativeTitlebar(_ notification: Notification) {
         guard let changed = notification.object as? NSWindow, changed === window else { return }
         positionWindowButtons()
+        updatePetDock()
         let inset = nativeTitlebarInset()
         titlebarDragHeight?.constant = inset
         webView?.callAsyncJavaScript(
@@ -603,6 +659,7 @@ private final class DesktopTitlebarDragView: NSView {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView === self.webView else { return }
         cancelSpeechCapture()
+        clearChatPetFrames()
         companionPageReady = false; visibleTaskId = nil; visibleConversationId = nil; sync.close(); cancelAssets()
     }
     /// WKWebView only opens a file picker for `<input type="file">` through this delegate.
@@ -616,6 +673,7 @@ private final class DesktopTitlebarDragView: NSView {
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         if webView === developerToolsWebView { closeDeveloperTools(); return }
         guard webView === self.webView else { return }
+        clearChatPetFrames()
         onMonitoring?(["kind": "native_incident", "code": "web_content_process_terminated", "message": "WKWebView content process terminated"]); companionPageReady = false; visibleTaskId = nil; visibleConversationId = nil; sync.close(); cancelAssets() }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if onLaunchContentReady == nil {
@@ -1087,6 +1145,21 @@ private final class DesktopTitlebarDragView: NSView {
             guard id == nil || id!.range(of: "^[A-Za-z0-9_-]{1,160}$", options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
             visibleConversationId = id
             companion.viewingDidChange()
+            return NSNull()
+        case "chatPetOverlap":
+            guard let frames = input["frames"] as? [[String: Double]], frames.count <= 128 else {
+                throw BridgeError(code: "invalid_request")
+            }
+            chatMessageFrames = try frames.map { frame in
+                guard let left = frame["left"], let top = frame["top"],
+                      let right = frame["right"], let bottom = frame["bottom"],
+                      [left, top, right, bottom].allSatisfy({ $0.isFinite }),
+                      left >= 0, top >= 0, right > left, bottom > top else {
+                    throw BridgeError(code: "invalid_request")
+                }
+                return NSRect(x: left, y: top, width: right - left, height: bottom - top)
+            }
+            updatePetDock()
             return NSNull()
         case "companionOpen":
             guard let key = input["key"] as? String, key.count <= 600 else { throw BridgeError(code: "invalid_request") }

@@ -3109,6 +3109,7 @@ export function ChatView({
         ref={messageList}
         composerActions={composerActions}
         hasEarlier={!!chat?.hasEarlier}
+        reportPetOverlap={desktopMain && !hidden && !attention}
         onReachTop={() => {
           if (!chat) return;
           const loaded = historyLimit.current;

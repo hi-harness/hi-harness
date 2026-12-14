@@ -39,6 +39,12 @@ enum CollectorApp {
             model.show()
             precondition(model.petVisible && app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             precondition(model.petVisibilityMenuTitle == DesktopLanguage.text("隐藏宠物", "Hide pet"))
+            let pet = app.windows.first { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") }!
+            let expandedFrame = pet.frame
+            model.setPetCompacted(true)
+            precondition(model.petVisible && !pet.isVisible)
+            model.setPetCompacted(false)
+            precondition(pet.isVisible && pet.frame == expandedFrame)
             model.setPetVisible(false)
             precondition(!model.petVisible && !app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠", "hi harness pet") && $0.isVisible })
             model.togglePanel()

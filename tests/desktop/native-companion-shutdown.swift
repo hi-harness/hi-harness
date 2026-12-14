@@ -17,6 +17,16 @@ enum CollectorApp {
 
 @main struct CompanionShutdownTest {
     @MainActor static func main() {
+        var dock = CompanionPetDock()
+        let pet = CGRect(x: 10, y: 10, width: 100, height: 100)
+        let message = CGRect(x: 100, y: 100, width: 160, height: 60)
+        precondition(dock.isCompact(pet: pet, messages: [message]))
+        dock.expand()
+        precondition(!dock.isCompact(pet: pet, messages: [message]))
+        precondition(!dock.isCompact(pet: pet, messages: []))
+        precondition(dock.isCompact(pet: pet, messages: [message]))
+        precondition(!dock.isCompact(pet: nil, messages: [message]))
+
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

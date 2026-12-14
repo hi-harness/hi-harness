@@ -33,6 +33,9 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     var onPetVisibilityChanged: ((Bool) -> Void)?
+    var onPetFrameChanged: (() -> Void)?
+    private var petCompacted = false
+    var visiblePetFrame: NSRect? { petVisible ? pet?.frame : nil }
     var petVisibilityMenuTitle: String {
         petVisible ? DesktopLanguage.text("隐藏宠物", "Hide pet") : DesktopLanguage.text("展示宠物", "Show pet")
     }
@@ -664,6 +667,7 @@ private final class CompanionSpeechPanel: NSPanel {
         guard let pet else { return }
         let wasVisible = petVisible
         petVisible = true
+        guard !petCompacted else { return }
         if !wasVisible { pet.alphaValue = 0 }
         pet.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { context in
@@ -672,6 +676,17 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     func hidePet() { dismissSpeech(); pet?.orderOut(nil); petVisible = false; dismissPanel() }
+    func setPetCompacted(_ compacted: Bool) {
+        guard compacted != petCompacted else { return }
+        petCompacted = compacted
+        if compacted {
+            dismissSpeech()
+            dismissPanel()
+            pet?.orderOut(nil)
+        } else if petVisible {
+            pet?.orderFrontRegardless()
+        }
+    }
     private func clamped(_ point: NSPoint, size: NSSize) -> NSPoint {
         let screen = NSScreen.screens.first(where: { $0.visibleFrame.intersects(NSRect(origin: point, size: size)) }) ?? NSScreen.main ?? NSScreen.screens[0]
         let frame = screen.visibleFrame
@@ -681,6 +696,7 @@ private final class CompanionSpeechPanel: NSPanel {
         guard let pet else { return }
         defaults.set(NSStringFromPoint(pet.frame.origin), forKey: "companion.position")
         if speech != nil { positionSpeech() }
+        onPetFrameChanged?()
     }
     @discardableResult private func showSpeech(_ candidates: [CompanionItem]) -> Bool {
         guard !candidates.isEmpty, !isMuted, isForeground?() != true, pet?.isVisible == true, panel?.isVisible != true,
