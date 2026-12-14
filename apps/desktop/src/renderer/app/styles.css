@@ -1104,17 +1104,104 @@ button .hh-loading {
   border-radius: 4px;
   padding: 2px 4px;
 }
-.message-markdown pre {
-  padding: 12px;
+.message-markdown .code-block {
+  --code-keyword: #cf222e;
+  --code-string: #0a3069;
+  --code-function: #8250df;
+  --code-type: #953800;
+  --code-literal: #0550ae;
+  --code-attr: #116329;
+  --code-comment: #6e7781;
   background: var(--subtle);
   border-radius: 8px;
+}
+.message-markdown .code-block pre {
+  padding: 12px;
   overflow-x: auto;
   white-space: pre;
   overflow-wrap: normal;
 }
-.message-markdown pre code {
+.message-markdown .code-block pre code {
   padding: 0;
   background: none;
+}
+.message-markdown .code-block-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: var(--hh-divider-width) solid var(--line);
+  font:
+    11px/1.4 ui-monospace,
+    monospace;
+  color: var(--muted);
+}
+.message-markdown .code-block-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.message-markdown .code-block-copy:hover,
+.message-markdown .code-block-copy:focus-visible {
+  color: var(--ink);
+}
+.message-markdown .hljs-comment,
+.message-markdown .hljs-quote {
+  color: var(--code-comment);
+  font-style: italic;
+}
+.message-markdown .hljs-keyword,
+.message-markdown .hljs-selector-tag,
+.message-markdown .hljs-doctag,
+.message-markdown .hljs-name {
+  color: var(--code-keyword);
+}
+.message-markdown .hljs-string,
+.message-markdown .hljs-regexp {
+  color: var(--code-string);
+}
+.message-markdown .hljs-title,
+.message-markdown .hljs-title.function_,
+.message-markdown .hljs-section {
+  color: var(--code-function);
+}
+.message-markdown .hljs-title.class_,
+.message-markdown .hljs-type,
+.message-markdown .hljs-built_in,
+.message-markdown .hljs-symbol,
+.message-markdown .hljs-bullet,
+.message-markdown .hljs-link {
+  color: var(--code-type);
+}
+.message-markdown .hljs-number,
+.message-markdown .hljs-literal,
+.message-markdown .hljs-variable,
+.message-markdown .hljs-template-variable {
+  color: var(--code-literal);
+}
+.message-markdown .hljs-attr,
+.message-markdown .hljs-attribute,
+.message-markdown .hljs-property,
+.message-markdown .hljs-selector-attr,
+.message-markdown .hljs-selector-class,
+.message-markdown .hljs-selector-id {
+  color: var(--code-attr);
+}
+:root:is(.dark, [data-theme='dark']) .message-markdown .code-block {
+  --code-keyword: #ff7b72;
+  --code-string: #a5d6ff;
+  --code-function: #d2a8ff;
+  --code-type: #ffa657;
+  --code-literal: #79c0ff;
+  --code-attr: #7ee787;
+  --code-comment: #8b949e;
 }
 .message-markdown .markdown-table {
   overflow-x: auto;
