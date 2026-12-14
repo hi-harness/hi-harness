@@ -3,10 +3,10 @@ import Foundation
 struct CompanionPetDock {
     private var expandedForOverlap = false
 
-    mutating func isCompact(pet: CGRect?, messages: [CGRect]) -> Bool {
+    mutating func isCompact(pet: CGRect?, messages: [CGRect], canDock: Bool) -> Bool {
         let overlaps = pet.map { frame in messages.contains { $0.intersects(frame) } } ?? false
         if !overlaps { expandedForOverlap = false }
-        return overlaps && !expandedForOverlap
+        return canDock && overlaps && !expandedForOverlap
     }
 
     mutating func expand() {

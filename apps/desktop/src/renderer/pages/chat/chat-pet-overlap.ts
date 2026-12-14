@@ -1,17 +1,21 @@
-import { useLayoutEffect, type RefObject } from 'react';
+import { useEffect, type RefObject } from 'react';
 import { desktopBridge } from '../../host/desktop-bridge.js';
 import { desktopIdentity } from '../../host/account-client.js';
 
 type Bounds = Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>;
 const maxVisibleMessages = 128;
 
-export function visibleMessageBounds(viewport: Bounds, bubbles: Iterable<Bounds>) {
+export function visibleMessageBounds(
+  viewport: Bounds,
+  bubbles: Iterable<Bounds>,
+  composerTop = viewport.bottom,
+) {
   const frames: Bounds[] = [];
   for (const bubble of bubbles) {
     const left = Math.max(viewport.left, bubble.left);
     const top = Math.max(viewport.top, bubble.top);
     const right = Math.min(viewport.right, bubble.right);
-    const bottom = Math.min(viewport.bottom, bubble.bottom);
+    const bottom = Math.min(viewport.bottom, composerTop, bubble.bottom);
     if (left < right && top < bottom) frames.push({ left, top, right, bottom });
     if (frames.length === maxVisibleMessages) break;
   }
@@ -19,15 +23,17 @@ export function visibleMessageBounds(viewport: Bounds, bubbles: Iterable<Bounds>
 }
 
 export function useChatPetOverlap(
-  enabled: boolean,
   scroller: RefObject<HTMLDivElement | null>,
   track: RefObject<HTMLDivElement | null>,
+  composerRef: RefObject<HTMLDivElement | null> | null,
 ) {
-  useLayoutEffect(() => {
+  // The composer is a later sibling, so its ref is ready after layout effects.
+  useEffect(() => {
     const native = desktopBridge();
     const viewport = scroller.current;
     const messages = track.current;
-    if (!enabled || !native || !viewport || !messages) return;
+    const composer = composerRef?.current;
+    if (!composer || !native || !viewport || !messages) return;
     let scheduled = 0;
     let previous = '';
     const publish = (frames: Bounds[]) => {
@@ -45,10 +51,14 @@ export function useChatPetOverlap(
     }
     const measure = () => {
       scheduled = 0;
+      // Occlusion does not end an overlap. AppKit handles focus changes.
+      if (document.visibilityState !== 'visible') return;
       publish(
-        document.visibilityState === 'visible'
-          ? visibleMessageBounds(viewport.getBoundingClientRect(), bubbleBounds(messages))
-          : [],
+        visibleMessageBounds(
+          viewport.getBoundingClientRect(),
+          bubbleBounds(messages),
+          composer.getBoundingClientRect().top,
+        ),
       );
     };
     const schedule = () => {
@@ -57,6 +67,7 @@ export function useChatPetOverlap(
     const resize = new ResizeObserver(schedule);
     resize.observe(viewport);
     resize.observe(messages);
+    resize.observe(composer, { box: 'border-box' });
     const changes = new MutationObserver(schedule);
     changes.observe(messages, { childList: true, subtree: true });
     viewport.addEventListener('scroll', schedule, { passive: true });
@@ -70,5 +81,5 @@ export function useChatPetOverlap(
       cancelAnimationFrame(scheduled);
       publish([]);
     };
-  }, [enabled, scroller, track]);
+  }, [scroller, track, composerRef]);
 }

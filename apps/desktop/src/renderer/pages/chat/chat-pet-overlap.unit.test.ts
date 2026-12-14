@@ -16,3 +16,15 @@ test('reports just the visible parts of chat bubbles to the desktop pet', () => 
     ],
   );
 });
+
+test('clips partially covered bubbles and ignores messages behind the composer', () => {
+  const viewport = { left: 0, top: 28, right: 640, bottom: 480 };
+  const messages = [
+    { left: 24, top: 300, right: 510, bottom: 390 },
+    { left: 24, top: 400, right: 460, bottom: 435 },
+  ];
+  assert.deepEqual(visibleMessageBounds(viewport, messages, 350), [
+    { left: 24, top: 300, right: 510, bottom: 350 },
+  ]);
+  assert.deepEqual(visibleMessageBounds(viewport, messages, 300), []);
+});

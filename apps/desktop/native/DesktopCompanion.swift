@@ -684,6 +684,7 @@ private final class CompanionSpeechPanel: NSPanel {
             dismissPanel()
             pet?.orderOut(nil)
         } else if petVisible {
+            pet?.alphaValue = 1
             pet?.orderFrontRegardless()
         }
     }

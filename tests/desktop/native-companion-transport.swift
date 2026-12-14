@@ -105,9 +105,18 @@ enum CollectorApp {
                 // A newly selected PA never inherits the old PA's live items or responses.
                 let revision = accounts.identity.revision
                 _ = try await accounts.perform(["action": "selectAgent", "identity": revision, "input": ["agentId": "second"]])
+                model.hideForIdentityChange()
                 model.resetIdentity()
                 precondition(model.items.isEmpty && model.unreadCount == 0 && model.activeWork.isEmpty)
                 precondition(unreadChanges.last == CompanionUnread(main: false, goalIds: []))
+                try await until { !pet.isVisible && pet.alphaValue == 0 }
+                // The new chat can dock the pet synchronously as it is revealed.
+                model.onPetVisibilityChanged = { [weak model] visible in model?.setPetCompacted(visible) }
+                model.revealPet()
+                model.onPetVisibilityChanged = nil
+                precondition(model.petVisible && !pet.isVisible)
+                model.setPetCompacted(false)
+                precondition(pet.isVisible && pet.alphaValue == 1 && pet.frame == expandedFrame)
                 try await until { model.pendingCount == 1 && model.items.first?.key == "second-approval" }
                 precondition(model.items.allSatisfy { $0.conversationId == "second-chat" })
                 precondition(model.activeWork.isEmpty && model.runningCount == 0)

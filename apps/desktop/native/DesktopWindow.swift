@@ -360,14 +360,11 @@ private final class DesktopTitlebarDragView: NSView {
             topDrag.topAnchor.constraint(equalTo: content.topAnchor),
             dragHeight,
         ])
-        let expandPetLabel = DesktopLanguage.text("展开桌宠", "Expand desktop pet")
         let petButton = NSButton(title: "", target: self, action: #selector(expandDockedPet))
         petButton.image = NSImage(systemSymbolName: "pawprint.fill", accessibilityDescription: nil)
         petButton.imagePosition = .imageOnly
         petButton.isBordered = false
         petButton.isHidden = true
-        petButton.toolTip = expandPetLabel
-        petButton.setAccessibilityLabel(expandPetLabel)
         petButton.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(petButton, positioned: .above, relativeTo: topDrag)
         NSLayoutConstraint.activate([
@@ -377,6 +374,7 @@ private final class DesktopTitlebarDragView: NSView {
             petButton.heightAnchor.constraint(equalToConstant: 24),
         ])
         compactPetButton = petButton
+        updatePetButtonLabel()
         content.layoutSubtreeIfNeeded()
         let inset = nativeTitlebarInset()
         dragHeight.constant = inset
@@ -514,23 +512,24 @@ private final class DesktopTitlebarDragView: NSView {
         updatePetDock()
     }
 
+    private func updatePetButtonLabel() {
+        let label = DesktopLanguage.text("展开桌宠", "Expand desktop pet")
+        compactPetButton?.toolTip = label
+        compactPetButton?.setAccessibilityLabel(label)
+    }
+
     private func updatePetDock() {
         guard let window, let web = webView, let button = compactPetButton,
               let content = button.superview else { return }
-        var frames: [NSRect] = []
-        if NSApp.isActive && window.isKeyWindow && !window.isMiniaturized {
-            let visibleFrames = chatMessageFrames.map { frame in
-                let bounds = web.bounds
-                let y = web.isFlipped ? bounds.minY + frame.minY : bounds.maxY - frame.maxY
-                let rect = NSRect(x: bounds.minX + frame.minX, y: y, width: frame.width, height: frame.height)
-                return window.convertToScreen(web.convert(rect, to: nil))
-            }
-            let dockFrame = window.convertToScreen(content.convert(button.frame, to: nil))
-            if !dockFrame.isEmpty && !visibleFrames.contains(where: { $0.intersects(dockFrame) }) {
-                frames = visibleFrames
-            }
+        let frames = chatMessageFrames.map { frame in
+            let bounds = web.bounds
+            let y = web.isFlipped ? bounds.minY + frame.minY : bounds.maxY - frame.maxY
+            let rect = NSRect(x: bounds.minX + frame.minX, y: y, width: frame.width, height: frame.height)
+            return window.convertToScreen(web.convert(rect, to: nil))
         }
-        let compact = petDock.isCompact(pet: companion.visiblePetFrame, messages: frames)
+        let dockFrame = window.convertToScreen(content.convert(button.frame, to: nil))
+        let canDock = isUpdateWindowActive && !dockFrame.isEmpty && !frames.contains { $0.intersects(dockFrame) }
+        let compact = petDock.isCompact(pet: companion.visiblePetFrame, messages: frames, canDock: canDock)
         button.isHidden = !compact
         companion.setPetCompacted(compact)
     }
@@ -1067,6 +1066,7 @@ private final class DesktopTitlebarDragView: NSView {
         if method == "setDesktopLanguage" {
             guard let value = input["locale"] as? String, let language = DesktopLanguage(rawValue: value) else { throw BridgeError(code: "invalid_request") }
             language.save()
+            updatePetButtonLabel()
             if let webView { DesktopLanguage.install(in: webView.configuration) }
             return NSNull()
         }

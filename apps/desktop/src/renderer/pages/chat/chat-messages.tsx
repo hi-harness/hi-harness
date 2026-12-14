@@ -9,6 +9,7 @@ import {
   type CSSProperties,
   type ReactNode,
   type Ref,
+  type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../../ui/components.js';
@@ -30,7 +31,7 @@ export function ChatMessages({
   turns,
   lastMessageText,
   hasEarlier,
-  reportPetOverlap,
+  petOverlapComposer,
   onReachTop,
   children,
 }: {
@@ -42,7 +43,7 @@ export function ChatMessages({
   lastMessageText: string | undefined;
   /** 还有更早的消息未加载。 */
   hasEarlier: boolean;
-  reportPetOverlap: boolean;
+  petOverlapComposer: RefObject<HTMLDivElement | null> | null;
   /** 滚到顶部附近时加载更早的消息。 */
   onReachTop(): void;
   children: ReactNode;
@@ -51,7 +52,7 @@ export function ChatMessages({
   const rail = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
-  useChatPetOverlap(reportPetOverlap, scroller, track);
+  useChatPetOverlap(scroller, track, petOverlapComposer);
   const navigation = useRef<HTMLElement>(null);
   const followBottom = useRef(true);
   const jumpFrame = useRef(0);
@@ -444,7 +445,7 @@ export function ChatMessages({
           )}
         </div>
       )}
-      <div className="chat-messages-viewport">
+      <div className="chat-messages-viewport" data-pet-dock={petOverlapComposer ? '' : undefined}>
         <div
           ref={scroller}
           className="messages"

@@ -36,7 +36,7 @@ hi harness gives the Harness you already use that ability.
 
 hi bot is your desktop companion in hi harness. It keeps you up to date, brings important changes to your attention, and lets you weigh in without keeping a chat window open.
 
-On macOS, when the desktop pet covers a Main Chat message, it folds into the icon at the top of the window. Click the icon to bring the pet back.
+On macOS, the desktop pet folds into an icon at the top of the window when it covers a Main Chat message. Click the icon to bring the pet back. It stays expanded when you switch windows and can fold again once the overlap clears.
 
 https://github.com/user-attachments/assets/757df03d-48fa-49c3-8b6f-0ae78d23bb04
 
