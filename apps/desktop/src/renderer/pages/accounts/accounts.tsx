@@ -304,7 +304,9 @@ export function AccountPanel({
   const [name, setName] = useState('');
   const creationAttempt = useRef<{ name: string; key: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [signOutConfirm, setSignOutConfirm] = useState(false);
+  const signOutButton = useRef<HTMLButtonElement | null>(null);
   const [error, setError] = useState('');
   const [editingName, setEditingName] = useState<string>();
   const [draftName, setDraftName] = useState('');
@@ -318,6 +320,24 @@ export function AccountPanel({
   const [newPassword, setNewPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  useEffect(() => {
+    if (!signOutConfirm) return;
+    function onPointerDown(event: PointerEvent) {
+      if (signOutButton.current?.contains(event.target as Node)) return;
+      setSignOutConfirm(false);
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') {
+        setSignOutConfirm(false);
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [signOutConfirm]);
   useEffect(() => {
     let stale = false;
     void client
@@ -639,23 +659,26 @@ export function AccountPanel({
           </button>
         )}
         <button
+          ref={signOutButton}
           type="button"
           className={signOutConfirm ? 'danger' : undefined}
-          disabled={busy}
+          disabled={busy || signingOut}
           onBlur={() => setSignOutConfirm(false)}
           onClick={() => {
             if (!signOutConfirm) {
               setSignOutConfirm(true);
               return;
             }
-            setBusy(true);
+            setSignOutConfirm(false);
+            setSigningOut(true);
             void changeIdentity('logout').catch((failure) => {
               setError(errorText(failure));
-              setBusy(false);
+              setSigningOut(false);
+              setSignOutConfirm(false);
             });
           }}
         >
-          {busy ? (
+          {signingOut ? (
             <LoadingLabel>{t('settings.accounts.signingOut')}</LoadingLabel>
           ) : signOutConfirm ? (
             t('settings.accounts.confirmSignOut')
@@ -912,11 +935,13 @@ export function AccountMenu({
                       setSignOutConfirm(true);
                       return;
                     }
+                    setSignOutConfirm(false);
                     setBusy(true);
                     setError('');
                     void changeIdentity('logout').catch((failure) => {
                       setError(errorText(failure));
                       setBusy(false);
+                      setSignOutConfirm(false);
                     });
                   }}
                 >
