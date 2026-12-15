@@ -2,6 +2,8 @@
 
 An event can be judged correctly and still go to the wrong recipient. A scoring system needs separate evidence for those two outcomes. The runner freezes the opportunities to act before it starts HH, then measures each observed outcome against that list.
 
+Read the [trajectory and analysis design](TRAJECTORIES.md) for a worked example of tracing a failed delivery back to the decision and receipt.
+
 ## Run a selection
 
 From a checkout with the locked dependencies installed, build the public workspace once. The offline suite starts local services and uses synthetic data. It requires no model credentials.
@@ -21,20 +23,25 @@ Select by repeated --case, --suite, --scope, --stage or --tag. Values for one fi
 
 ## How to review the design
 
-```text
-cases/ + datasets/ -> core/catalog.mjs -> execution.json -> core/scheduler.mjs
-                              |                                     |
-                              |                           one worker per trial
-                              |                                     |
-                              |                      environments/ -> adapters/
-                              |                                     |
-                              v                                     v
-                         grading.json                        sealed evidence
-                              |                                     |
-                              +------> graders/ <-------------------+
-                                          |
-                                 core/metrics.mjs -> report.json
+```mermaid
+flowchart LR
+  C[Cases and datasets] --> P[Catalog and plan]
+  P --> E[Execution plan]
+  E --> W[Scheduler and workers]
+  W --> A[Environments and adapters]
+  A --> S[Sealed evidence]
+  P --> L[Grading plan]
+  L --> G[Offline graders]
+  S --> G
+  G --> R[Metrics and report]
+  W -. lifecycle .-> T[Trace writer]
+  A -. observations .-> T
+  T -. sealed streams .-> S
+  S -. verified trajectories .-> X[Offline analysis]
+  R -. checks .-> X
 ```
+
+Solid arrows show the current runner. Dashed arrows show the [proposed trajectory extension](TRAJECTORIES.md#where-traces-belong). Today the archive retains the latest observation per attempt. The extension preserves intermediate actions, including failed attempts, and links each check to the steps that explain it.
 
 - The CLI composes the modules. Discovery reads data and hashes trusted modules without evaluating case code. The scheduler handles concurrency and cancellation. It knows no HH product concepts.
 - Each worker receives a single execution record over IPC. It opens the declared environment, calls the adapter and closes the handle in a finally block. The parent owns the temporary directory and enforces setup, execution and cleanup timeouts. Each trial uses a fresh home and data root. No labels, grader parameters or sibling samples are sent to workers.
