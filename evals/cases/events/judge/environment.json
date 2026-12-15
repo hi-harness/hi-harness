@@ -1,0 +1,32 @@
+{
+  "builder": "decision",
+  "snapshot": {
+    "routing_rules": [
+      {
+        "target": {
+          "type": "goal_session",
+          "id": "payments"
+        },
+        "title": "Interface review",
+        "description": "Review the payments callback interface only.",
+        "progress": "",
+        "todo": []
+      },
+      {
+        "target": {
+          "type": "goal_session",
+          "id": "reconciliation"
+        },
+        "title": "Interface review",
+        "description": "Review the reconciliation exports interface only.",
+        "progress": "",
+        "todo": []
+      }
+    ],
+    "subscriptions": {
+      "subscribed": [],
+      "available": []
+    },
+    "user_profile": "I own the release checks for payments and reconciliation."
+  }
+}

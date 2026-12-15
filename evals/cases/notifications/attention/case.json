@@ -1,0 +1,22 @@
+{
+  "id": "notifications.attention",
+  "revision": 1,
+  "suites": ["offline", "notifications"],
+  "scope": "stage",
+  "adapter": "notification",
+  "environment": "./environment.json",
+  "dataset": {
+    "id": "notifications.attention",
+    "revision": 1,
+    "inputs": "./inputs.jsonl",
+    "labels": "./labels.jsonl"
+  },
+  "grader": {
+    "ref": "notification",
+    "revision": 1
+  },
+  "window": {
+    "deadlineMs": 15000,
+    "observeUntilMs": 15000
+  }
+}
