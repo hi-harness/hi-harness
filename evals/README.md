@@ -1,96 +1,151 @@
-# Evaluating HH through public interfaces
+# Evaluating HH Through Public Interfaces
 
-An event can be judged correctly and still go to the wrong recipient. A scoring system needs separate evidence for those two outcomes. The runner freezes the opportunities to act before it starts HH, then measures each observed outcome against that list.
+`evals/` is a standalone, black-box evaluation runner for HH. It tests both **isolated policy stages** (event routing, event delivery, memory recall, notification eligibility) and **end-to-end user tasks** (explicit Goal creation, Main agent autonomous Goal creation) without modifying product code or reading internal database tables.
 
-Read the [trajectory and analysis design](TRAJECTORIES.md) for a worked example of tracing a failed delivery back to the decision and receipt.
+Four design rules guide the runner:
+
+1. **Public interfaces only**: Every adapter drives HH through `@hh/client-sdk` or public package exports—no product hooks, private SQLite table queries, or eval-only prompts.
+2. **No label leakage**: Before execution starts, every run is split into an **execution plan** (inputs + environment) and a **grading plan** (ground-truth labels). Workers only ever see the execution plan.
+3. **Verifiable offline replay**: Every run writes a SHA-256 sealed archive (`evidence/` + `traces/`). You can re-score results or inspect step-by-step traces offline without starting HH or spending model tokens again.
+4. **Honest accounting for missing data**: Incomplete observations, timeouts, or degraded pipelines (such as an unavailable reranker) stay `unknown`; skipped cases stay `not_executed`; missing token or call counts stay `null`.
+
+For a worked example of diagnosing a failed delivery from traces, see [TRAJECTORIES.md](TRAJECTORIES.md).
 
 ## Run a selection
 
-From a checkout with the locked dependencies installed, build the public workspace once. The offline suite starts local services and uses synthetic data. It requires no model credentials.
+From a checkout with locked dependencies installed, build the workspace once. The `offline` suite starts disposable local services with synthetic data and needs no model credentials.
 
 ```sh
 pnpm typecheck
 node scripts/build/copy-assets.mjs
+
+# Inspect available cases
 node evals/run.mjs suite --list
 node evals/run.mjs suite --list --suite memory --stage memory-recall
+
+# Run the offline suite, re-score offline, and inspect traces
 scratch=$(mktemp -d)
 node evals/run.mjs suite --suite offline --parallel 2 --out "$scratch/run"
 node evals/run.mjs score --out "$scratch/run"
 node evals/run.mjs trace --out "$scratch/run" --case events.delivery --sample payments --channel agent
+
+# Typecheck and test the eval platform itself
 pnpm eval:check
 pnpm eval:test
 ```
 
-Select by repeated --case, --suite, --scope, --stage or --tag. Values for one filter form a union. Different filters intersect. A stage filter selects whole cases so related checks retain their denominators. Unknown names and empty selections fail before execution. Use --repeat for independent rounds. Every run requires a new output directory. The suite exits nonzero if any trial did not pass or a journal reported a collection error. Check the saved report for partial results. Score verifies and prints a report regardless of business outcomes.
+Selection and exit behavior:
 
-## How to review the design
+- Filter with repeatable `--case`, `--suite`, `--scope`, `--stage`, or `--tag`. Repeated values for the same flag form a union; different flags intersect.
+- Filtering by `--stage` selects whole cases so related checks keep their full denominators.
+- Unknown filter names and empty selections fail before execution starts.
+- Use `--repeat <n>` for independent rounds. Every run requires a fresh `--out` directory.
+- `suite` exits non-zero if any trial did not pass or a trace journal hit a collection error (check `report.json` for partial results). `score` verifies the archive and prints the report regardless of business outcomes.
+
+## Architecture
+
+### Where `evals/` sits in HH
+
+`evals/` is a peer consumer of HH's public interfaces alongside the Desktop app and the `hh` CLI:
+
+```text
+Gateway HTTP/WS + Public Package Exports
+        │
+        ▼
+@hh/client-sdk (shared public contract)
+   ├── apps/desktop
+   ├── hh CLI (thin wrapper for humans and external scripts)
+   └── evals/ (calls SDK directly for E2E, public package exports for stage checks)
+```
+
+- **End-to-end and Gateway cases** talk to a disposable HH Runtime Service through `@hh/client-sdk`, preserving request-level HTTP timing and `AbortSignal` cancellation.
+- **Stage-only policy cases** call public package exports directly so they run fast and offline without booting a full Gateway.
+
+### Execution and scoring flow
 
 ```mermaid
 flowchart LR
-  C[Cases and datasets] --> P[Catalog and plan]
-  P --> E[Execution plan]
-  E --> W[Scheduler and workers]
-  W --> A[Environments and adapters]
-  A --> S[Sealed evidence]
-  P --> L[Grading plan]
-  L --> G[Offline graders]
-  S --> G
-  G --> R[Metrics and report]
-  W -->|engineering| T[Trace writer]
-  A -->|agent| T
-  T -->|sealed journals| S
-  S -. verified trajectories .-> X[Offline analysis]
-  R -. checks .-> X
+  Cases["1. Cases and datasets (cases/ + datasets/)"] --> Plan["2. Discover and split (core/catalog.mjs)"]
+  Plan -->|"inputs and env only"| Exec["execution.json"]
+  Plan -->|"labels and grader refs"| Grade["grading.json"]
+
+  Exec --> Workers["3. Isolated workers (scheduler + child process)"]
+  Workers -->|"public SDK or exports"| HH["HH Runtime or package"]
+  HH -->|"observations and receipts"| Archive["4. Sealed archive (evidence/ + traces/ + seal.json)"]
+
+  Archive --> Scorer["5. Offline score and trace (score / trace)"]
+  Grade --> Scorer
+  Scorer --> Report["6. report.json (TP/FP/TN/FN, latency, tokens)"]
 ```
 
-Solid arrows show the runner. Dashed arrows show planned offline diagnosis. Every suite records [engineering and agent execution traces](TRAJECTORIES.md#two-channels-per-attempt). Use trace with --channel engineering or --channel agent, or omit the channel to see both in order. Select a trial with --trial or filter by --case and --sample. Trace reads the sealed archive offline and never calls HH.
+Every run records two trace channels per attempt (`engineering` and `agent`; see [TRAJECTORIES.md](TRAJECTORIES.md#two-channels-per-attempt)). Inspect them offline with `trace --channel engineering`, `--channel agent`, or omit `--channel` to interleave both in order. Filter by `--trial`, `--case`, or `--sample`. `trace` never calls HH.
 
-- The CLI composes the modules. Discovery reads data and hashes trusted modules without evaluating case code. The scheduler handles concurrency and cancellation. It knows no HH product concepts.
-- Each worker receives a single execution record over IPC. It opens the declared environment, calls the adapter and closes the handle in a finally block. The parent owns the temporary directory and enforces setup, execution and cleanup timeouts. Each trial uses a fresh home and data root. No labels, grader parameters or sibling samples are sent to workers.
-- The environment owns initialization and cleanup. Adapters drive the public SDK or exported package interfaces. Storage is supplied to the services that require it. Evidence comes from public responses and receiver receipts. There are no product hooks, private table queries or injected system prompts.
-- Scoring runs in another process after workers exit. It verifies the frozen plans and content-addressed evidence, then calls the selected grader for each opportunity. Scoring verifies the recorded runner and helper source hashes under core, trajectories, graders, adapters and environments. These hashes cover eval JavaScript only. They do not pin package builds, third-party services or models. Use the matching checkout for older scoring versions. The manifest records the Git revision and dirty state when available, or null in an exported tree. No archive code is executed.
-- Use a trusted checkout and private output location. Hash checks catch changes relative to the seal. A separate working directory does not provide an OS sandbox. Run live agents only with a disposable isolated profile whose permissions exclude the checkout, credentials unrelated to the trial and the archive.
+### Module responsibilities
 
-## Cancellation and diagnosis
+| Directory       | Role                                                                                        | Key boundary                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `cases/`        | Case definitions (`case.json`, `environment.json`, `inputs.jsonl`, `labels.jsonl`)          | Copy a folder and assign a new ID to add a case—no central registry edit required.               |
+| `datasets/`     | Versioned inputs and labels shared across multiple cases (e.g. `notes-v1`)                  | Bump `revision` when dataset contracts change.                                                   |
+| `environments/` | Provisions disposable local SQLite/Runtime instances or opt-in live endpoints               | Cleans up in `finally`; credentials stay in worker env vars and never enter frozen plans.        |
+| `adapters/`     | Drives HH through public SDKs or exports and returns structured observations                | No product hooks, private table reads, eval prompts, or access to ground-truth labels.           |
+| `graders/`      | Pure functions turning `(observation, check, params)` into `true`/`false`/`null` + evidence | Pure and offline; no network or side effects.                                                    |
+| `trajectories/` | Dual-channel JSONL journal (`engineering` + `agent`) and offline reader                     | Strict scalar allowlist strips raw prompts, tool arguments, response bodies, headers, and paths. |
+| `core/`         | Discovery, bounded scheduling, worker timeouts, SHA-256 sealing, and metrics                | Contains no HH product logic.                                                                    |
 
-Workers get 30 seconds for setup and the declared observation window plus three seconds for execution. A timeout or cancellation requests an abort and allows three seconds to enter cleanup. Cleanup has its own ten-second budget. The first stop reason stays on the trial, while engineering events record any forced shutdown. Forced termination targets the worker process group on POSIX and the process tree on Windows. Processes that deliberately detach from the group may escape.
+### Replay integrity and security boundary
 
-Check trial diagnostics and engineering events for the phase, local source file and line, error class, recognized error code, HTTP status and known failure hint when available. Raw messages and stacks can contain credentials and are excluded. Optional Main usage and Run detail failures appear as trace gaps.
+- **Offline scoring**: Runs in a separate process after all workers exit, verifying the frozen plans, content-addressed evidence, and recorded JS source hashes across `core/`, `trajectories/`, `graders/`, `adapters/`, and `environments/`. Archive data is never executed as code.
+- **What hashes cover**: Source hashes cover eval JavaScript only—not built workspace packages, external services, or models. The manifest also records the Git commit and dirty state when available (`null` in an exported tree). Check out the matching revision to replay older scoring versions.
+- **Isolation boundary**: Each worker runs in its own forked child process with a fresh temporary `HOME` and `TMPDIR`. This is **not** an OS sandbox. Run live agent cases only with a disposable isolated profile that cannot access the repo checkout, unrelated credentials, or the output archive.
 
-The root workspace check enforces public package imports in eval modules. The root check and full check run TypeScript with checkJs over the runner, adapters, environments, graders and trace implementation. Both the daily and full test paths include the eval tests.
+## Lifecycle, cancellation, and diagnosis
+
+- **Timeouts**: Workers get 30s for setup and `observeUntilMs + 3s` for execution. On timeout or cancellation, the parent requests an abort, allows 3s to enter cleanup, and gives cleanup its own 10s budget. The first stop reason stays on the trial while engineering events record any forced shutdown. Forced termination targets the worker process group on POSIX and the process tree on Windows (processes that deliberately detach may escape).
+- **Redacted diagnostics**: Trial diagnostics and engineering events record the failing phase, local source file and line, error class, recognized error code, HTTP status, and known failure hint when available. Raw error messages and stack traces are excluded to avoid leaking credentials. Optional Main usage and Run detail failures appear as explicit trace gaps.
+- **Repo integration**: The root workspace check enforces public package imports inside `evals/`. Both `pnpm check` and `pnpm check:full` run TypeScript with `checkJs` across the runner, adapters, environments, graders, and trace modules, and both daily and full test runs include `evals/tests/`.
 
 ## What each path measures
 
-| Case                    | Boundary                                                                                                   | Interpretation                                                                                                                                                  |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| goals.board             | End-to-end public Goal creation and list readback on a fresh HH Runtime                                    | Measures the explicit user action up to the Goal board API.                                                                                                     |
-| goals.main              | End-to-end Main message, matching human-triggered Run and Goal readback                                    | Measures autonomous creation. This path never pre-creates the requested Goal.                                                                                   |
-| events.judge            | Event Decision service with an HTTP JEV provider                                                           | Measures do, wait and record separately per candidate. The two prompts adapt synthetic examples from [#263](https://github.com/hi-harness/hi-harness/pull/263). |
-| events.delivery         | Real event ingestion, inbox and delivery with fixed upstream actions, immediate flush and a local receiver | Measures selection and receipt independently. A receiver receipt stops at acceptance.                                                                           |
-| notifications.attention | Public attention projection with frozen conversation snapshots                                             | Tests banner eligibility at the time boundary. OS delivery and user reads remain unobserved.                                                                    |
-| memory.create           | Explicit document write followed by public readback                                                        | Tests persistence. Automatic extraction requires a separate case.                                                                                               |
-| memory.keyword          | Public memory service using a fixed corpus and keyword-only retrieval                                      | Measures top-1 against the labeled corpus, including a no-answer query.                                                                                         |
-| memory.recall           | Public Memory SDK on an isolated Gateway with the same corpus and labels                                   | Includes the product recall pipeline. A partial result, including an unavailable reranker, remains unknown.                                                     |
+| Case                      | Boundary                                                                                                   | Interpretation                                                                                                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `goals.board`             | End-to-end public Goal creation and list readback on a fresh HH Runtime                                    | Measures the explicit user action up to the Goal board API.                                                                                                    |
+| `goals.main`              | End-to-end Main message, matching human-triggered Run, and Goal readback                                   | Measures autonomous creation. Never pre-creates the requested Goal.                                                                                            |
+| `events.judge`            | Event Decision service with an HTTP JEV provider                                                           | Measures `do`, `wait`, and `record` separately per candidate. Prompts adapt synthetic examples from [#263](https://github.com/hi-harness/hi-harness/pull/263). |
+| `events.delivery`         | Real event ingestion, inbox, and delivery with fixed upstream actions, immediate flush, and local receiver | Measures selection and receipt independently. A receiver receipt stops at acceptance.                                                                          |
+| `notifications.attention` | Public attention projection with frozen conversation snapshots                                             | Tests banner eligibility at the time boundary. OS delivery and user reads remain unobserved.                                                                   |
+| `memory.create`           | Explicit document write followed by public readback                                                        | Tests persistence. Automatic extraction requires a separate case.                                                                                              |
+| `memory.keyword`          | Public memory service using a fixed corpus and keyword-only retrieval                                      | Measures top-1 against the labeled corpus, including a no-answer query.                                                                                        |
+| `memory.recall`           | Public Memory SDK on an isolated Gateway with the same corpus and labels                                   | Includes the full product recall pipeline. Partial results (such as an unavailable reranker) stay `unknown`.                                                   |
 
-For events.judge, set HH_EVAL_JEV_URL to a trusted JEV endpoint. For goals.main, set HH_EVAL_RUNTIME_CONFIG to a dedicated HH runtime profile file and HH_EVAL_PROFILE to the profile ID. Those dependencies are opt-in. Missing configuration records not_executed. Running with no filters selects all cases, including live ones. The integration tests use HTTP fixtures for Main and JEV, and exercise the real local Runtime for the offline Goal board.
+Opt-in live cases:
+
+- `events.judge`: set `HH_EVAL_JEV_URL` to a trusted JEV endpoint.
+- `goals.main`: set `HH_EVAL_RUNTIME_CONFIG` to a dedicated HH runtime profile file and `HH_EVAL_PROFILE` to the profile ID.
+
+Missing configuration records `not_executed`. Running `suite` with no filters selects all cases, including live ones. Integration tests use HTTP fixtures for Main and JEV and exercise the real local Runtime for the offline Goal board.
 
 ## Add a case
 
-Copy [events/delivery](cases/events/delivery) under cases/ and assign a new ID. No registry edit is needed for existing capabilities.
+Copy [events/delivery](cases/events/delivery) under `cases/` and assign a new ID. No registry edit is needed when reusing existing builders, adapters, and graders.
 
-| File             | Responsibility                                                                                                            |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| case.json        | Stable ID, revision, suites, optional tags, scope, adapter, environment path, dataset, grader revision and timing window. |
-| environment.json | Builder and initial facts or explicitly replaced dependencies.                                                            |
-| inputs.jsonl     | One object with id and input per line.                                                                                    |
-| labels.jsonl     | One object with the same id and a list of checks. Each check fixes stage, unitId, predicate and expected boolean.         |
+| File               | Responsibility                                                                                                                                     |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `case.json`        | Stable `id`, `revision`, `suites`, optional `tags`, `scope` (`stage` or `e2e`), `adapter`, `environment`, `dataset`, `grader`, and `window`.       |
+| `environment.json` | Builder name and initial state or explicitly replaced dependencies.                                                                                |
+| `inputs.jsonl`     | One `{ id, input }` JSON object per line.                                                                                                          |
+| `labels.jsonl`     | One `{ id, checks }` JSON object per line, matching `inputs.jsonl` IDs. Each check fixes `stage`, `unitId`, `predicate`, and `expected` (boolean). |
 
-Local files are confined to the case directory. For reuse, dataset.shared points to a versioned directory under datasets/. Inputs come from that directory. Set dataset.sharedLabels to true to share labels too, as in [notes-v1](datasets/notes-v1). Joined IDs must match exactly. Each E2E sample must declare at least one check with stage task. Bump dataset and case revisions when changing the contract. Add a new trusted grader under graders/ when the evidence needs a different interpretation. It exports a numeric revision and a pure grade function returning observed, evidence pointers and optional diagnostics.
+Authoring rules:
+
+- Local files must stay inside the case directory.
+- To reuse inputs across cases, set `dataset.shared` to a versioned folder under `datasets/`. Set `dataset.sharedLabels: true` to share labels as well (see [notes-v1](datasets/notes-v1)). Joined sample IDs must match exactly.
+- Every `e2e` sample must declare at least one check with `stage: "task"`.
+- Bump `dataset.revision` and `case.revision` when changing the contract.
+- Add a new grader under `graders/` when evidence needs a new interpretation. Export a numeric `revision` and a pure `grade(observation, check, params)` function returning `{ observed, evidence, duplicates?, reason? }`.
 
 ## Reading the report
 
-The trial identity includes case and dataset revisions, sample ID, round, trial ID and attempt ID. There is no retry on a business failure. The report keeps pass, fail, unknown and not_executed separate. Confirmed end-to-end completion divides passing positive trials by all planned positive trials. Never use the number of green component tests as an agent success rate.
-
-Node metrics group opportunities by case, scope, stage and predicate. Each row separates not_executed from unknown. Executed opportunities equal planned minus not_executed. Coverage divides known outcomes by executed opportunities. The plannedCoverage field keeps the fraction of all planned opportunities with known outcomes. Undefined denominators produce null.
-
-Adapters may explicitly close a stage in completeByStage or confirm individual targets in observedUnits. A later timeout preserves those facts. For example, a complete routing decision can coexist with a partial delivery window. Count observed receipts and keep unobserved targets unknown until the window closes. Adapters without finer evidence use the overall completeness flag. Duplicate receipts are separate violations. Undefined ratios are null. The cost section distinguishes queue, setup, execution and endpoint latency. Operation token totals take precedence over their calls. Request attempts are deduplicated by operation and call ID. Missing measurements stay null, with known lower bounds reported separately. Main usage is limited to the correlated Run. Other operations and shared work are outside that boundary.
+- **Trial identity and verdicts**: Each trial records case/dataset revisions, `sampleId`, `round`, `trialId`, and `attemptId`. Business failures are never retried. Verdicts keep `pass`, `fail`, `unknown`, and `not_executed` separate. Confirmed end-to-end completion divides passing positive trials by all planned positive trials—never treat green component tests as an agent success rate.
+- **Stage metrics and coverage**: Checks are grouped by case, scope, stage, and predicate. Each row keeps `not_executed` separate from `unknown` (`executed = planned - not_executed`). `coverage` divides known outcomes by executed opportunities; `plannedCoverage` keeps the fraction of all planned opportunities with known outcomes. Undefined denominators stay `null`.
+- **Partial observations and duplicates**: Adapters can close individual stages (`completeByStage`) or confirm specific targets (`observedUnits`) so a later timeout preserves already-observed facts (e.g., a complete routing decision alongside a partial delivery window). Adapters without finer evidence fall back to the overall `complete` flag. Duplicate receipts are tracked as separate violations.
+- **Latency and token costs**: The cost section separates queue, setup, execution, and endpoint latency. Operation token totals take precedence over constituent call totals, and request attempts are deduplicated by operation and call ID. Missing measurements stay `null`, with known lower bounds reported separately. Main usage is scoped strictly to the correlated Run.
