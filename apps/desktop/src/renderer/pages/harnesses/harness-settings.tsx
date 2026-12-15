@@ -211,6 +211,45 @@ function RuntimeModelCatalog({ children }: { children: ReactNode }) {
   );
 }
 
+const runtimeGroupLabels = {
+  current: 'settings.harnessSettings.currentRuntime',
+  ready: 'settings.harnessSettings.readyRuntimes',
+  setup: 'settings.harnessSettings.setupRuntimes',
+  checking: 'settings.harnessSettings.checkingRuntimes',
+} as const;
+
+type RuntimeSettingsRow = [
+  kind: RuntimeKind,
+  group: keyof typeof runtimeGroupLabels,
+  row: ReactNode,
+  drawer: ReactNode,
+];
+
+function renderRuntimeGroups(rows: RuntimeSettingsRow[]) {
+  return (
+    <>
+      {(Object.keys(runtimeGroupLabels) as (keyof typeof runtimeGroupLabels)[]).map((group) => {
+        const items = rows.filter(([, rowGroup]) => rowGroup === group);
+        if (!items.length) return null;
+        const label = t(runtimeGroupLabels[group]);
+        return (
+          <section key={group} className="runtime-settings-group" aria-label={label}>
+            <h3>{label}</h3>
+            <div className="settings-group connection-list">
+              {items.map(([kind, , row]) => (
+                <Fragment key={kind}>{row}</Fragment>
+              ))}
+            </div>
+          </section>
+        );
+      })}
+      {rows.map(([kind, , , drawer]) => (
+        <Fragment key={kind}>{drawer}</Fragment>
+      ))}
+    </>
+  );
+}
+
 export function HarnessSettingsPanel({
   scope,
   codexWarning,
@@ -737,8 +776,8 @@ export function HarnessSettingsPanel({
           }),
           countSlot,
         )}
-      <div className="settings-group connection-list">
-        {runtimeKinds.map((kind) => {
+      {renderRuntimeGroups(
+        runtimeKinds.flatMap<RuntimeSettingsRow>((kind) => {
           const result = profiles[kind];
           const configured = result ?? [];
           const readyProfiles = configured.filter((profile) => profile.availability === 'ready');
@@ -752,7 +791,7 @@ export function HarnessSettingsPanel({
             localHarnesses &&
             !(kind in localHarnesses)
           )
-            return null;
+            return [];
           const catalog = ready && !isDsh && !profileErrors[kind] && (
             <RuntimeModelCatalog>
               {readyProfiles.map((profile) => {
@@ -856,9 +895,22 @@ export function HarnessSettingsPanel({
             </button>
           );
           const selectable = ready && !profileErrors[kind] && !needsAttention && !installCodex;
+          const selected = configured.some(
+            (profile) => profile.profileId === selection.currentProfileId,
+          );
           const current =
             selectable &&
             readyProfiles.some((profile) => profile.profileId === selection.currentProfileId);
+          const readyToUse =
+            !progress &&
+            (selectable || (useInstalledOpenCode && !needsAttention && !profileErrors[kind]));
+          const group = selected
+            ? 'current'
+            : readyToUse
+              ? 'ready'
+              : result === undefined && !profileErrors[kind] && !needsAttention && !progress
+                ? 'checking'
+                : 'setup';
           const switching =
             selection.pendingProfile?.kind === kind || (kind === 'opencode' && startingOpenCode);
           function describeRuntime() {
@@ -920,8 +972,10 @@ export function HarnessSettingsPanel({
                 {chooseLabel}
               </button>
             );
-          return (
-            <Fragment key={kind}>
+          return [
+            [
+              kind,
+              group,
               <SettingsListRow
                 name={harnessLabels[kind]}
                 logo={runtimeIcons[kind]}
@@ -992,7 +1046,8 @@ export function HarnessSettingsPanel({
                   ) : undefined)
                 }
                 onOpen={() => setSelectedKind(kind)}
-              />
+              />,
+              // A row can move groups while its drawer is showing a connection check.
               <OverlayPresence>
                 {selectedKind === kind && (
                   <Drawer
@@ -1516,11 +1571,11 @@ export function HarnessSettingsPanel({
                     )}
                   </Drawer>
                 )}
-              </OverlayPresence>
-            </Fragment>
-          );
-        })}
-      </div>
+              </OverlayPresence>,
+            ],
+          ];
+        }),
+      )}
       <p className="runtime-help">{t('desktop.chat.runtimeAppliesNext')}</p>
       {!localHarnesses?.canManage && !codexBridge && (
         <p className="runtime-help">

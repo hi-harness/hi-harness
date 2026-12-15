@@ -479,6 +479,14 @@ async function verify() {
     releaseSwitch();
     await waitFor(() => row().textContent.includes('Current runtime'));
     assert(
+      row().closest('section[aria-label="Current runtime"]'),
+      'The selected runtime did not move to the current group',
+    );
+    assert(
+      item('section[aria-label="Ready to use"] .settings-list-row', 'Pi'),
+      'The previous runtime did not return to the ready group',
+    );
+    assert(
       openCodeSelected === (openCodeHttp ? 'legacy' : 'local-acp'),
       'Selected a stale profile',
     );
@@ -501,6 +509,10 @@ async function verify() {
     const install = () => drawer()?.querySelector('footer .channel-connect');
     const zhLabel = unsupported ? '安装 2.x' : '安装';
     await waitFor(() => action()?.textContent === zhLabel);
+    assert(
+      row().closest('section[aria-label="待设置或不可用"]'),
+      'The missing runtime should be grouped by setup status',
+    );
     if (unsupported)
       assert(row().textContent.includes('已检测到 OpenCode 3.0.0'), 'Missing version warning');
     row().querySelector('.settings-list-row').click();
@@ -518,8 +530,13 @@ async function verify() {
       'Missing English installation guidance',
     );
     assert(!install().disabled && !installRequests.length, 'Missing explicit install action');
+    const openDrawer = drawer();
     install().click();
     await waitFor(() => action()?.textContent === 'Set as runtime' && openCodeLoginReads > 0);
+    assert(
+      drawer() === openDrawer && row().closest('section[aria-label="Ready to use"]'),
+      'The installed runtime did not move to the ready group with its drawer still open',
+    );
     assert(
       installRequests.join() === 'opencode' &&
         install()?.textContent === 'Set as runtime' &&

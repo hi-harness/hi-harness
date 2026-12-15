@@ -1,5 +1,7 @@
 # Choose a runtime and model
 
+In **Settings → Runtime**, the current runtime is listed first, followed by runtimes ready to use and runtimes that need setup or are unavailable. Open a runtime row for its connection status and settings.
+
 A runtime executes the agent and its tools. A model supplies its responses. Both need to be available before a chat can complete.
 
 ## Pick a starting point
