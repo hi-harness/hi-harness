@@ -1,12 +1,12 @@
-# Evaluating HH Through Public Interfaces
+# Evaluating hi harness Through Public Interfaces
 
-`evals/` is a standalone, black-box evaluation runner for HH. It tests both **isolated policy stages** (event routing, event delivery, memory recall, notification eligibility) and **end-to-end user tasks** (explicit Goal creation, Main agent autonomous Goal creation) without modifying product code or reading internal database tables.
+`evals/` is a standalone, black-box evaluation runner for hi harness. It tests both **isolated policy stages** (event routing, event delivery, memory recall, notification eligibility) and **end-to-end user tasks** (explicit Goal creation, Main agent autonomous Goal creation) without modifying product code or reading internal database tables.
 
 Four design rules guide the runner:
 
-1. **Public interfaces only**: Every adapter drives HH through `@hh/client-sdk` or public package exports—no product hooks, private SQLite table queries, or eval-only prompts.
+1. **Public interfaces only**: Every adapter drives hi harness through `@hi-harness/client-sdk` or public package exports—no product hooks, private SQLite table queries, or eval-only prompts.
 2. **No label leakage**: Before execution starts, every run is split into an **execution plan** (inputs + environment) and a **grading plan** (ground-truth labels). Workers only ever see the execution plan.
-3. **Verifiable offline replay**: Every run writes a SHA-256 sealed archive (`evidence/` + `traces/`). You can re-score results or inspect step-by-step traces offline without starting HH or spending model tokens again.
+3. **Verifiable offline replay**: Every run writes a SHA-256 sealed archive (`evidence/` + `traces/`). You can re-score results or inspect step-by-step traces offline without starting hi harness or spending model tokens again.
 4. **Honest accounting for missing data**: Incomplete observations, timeouts, or degraded pipelines (such as an unavailable reranker) stay `unknown`; skipped cases stay `not_executed`; missing token or call counts stay `null`.
 
 For a worked example of diagnosing a failed delivery from traces, see [TRAJECTORIES.md](TRAJECTORIES.md).
@@ -44,21 +44,21 @@ Selection and exit behavior:
 
 ## Architecture
 
-### Where `evals/` sits in HH
+### Where `evals/` sits in hi harness
 
-`evals/` is a peer consumer of HH's public interfaces alongside the Desktop app and the `hh` CLI:
+`evals/` is a peer consumer of hi harness's public interfaces alongside the Desktop app and the `hh` CLI:
 
 ```text
 Gateway HTTP/WS + Public Package Exports
         │
         ▼
-@hh/client-sdk (shared public contract)
+@hi-harness/client-sdk (shared public contract)
    ├── apps/desktop
    ├── hh CLI (thin wrapper for humans and external scripts)
    └── evals/ (calls SDK directly for E2E, public package exports for stage checks)
 ```
 
-- **End-to-end and Gateway cases** talk to a disposable HH Runtime Service through `@hh/client-sdk`, preserving request-level HTTP timing and `AbortSignal` cancellation.
+- **End-to-end and Gateway cases** talk to a disposable hi harness Runtime Service through `@hi-harness/client-sdk`, preserving request-level HTTP timing and `AbortSignal` cancellation.
 - **Stage-only policy cases** call public package exports directly so they run fast and offline without booting a full Gateway.
 
 ### Execution and scoring flow
@@ -70,15 +70,15 @@ flowchart LR
   Plan -->|"labels and grader refs"| Grade["grading.json"]
 
   Exec --> Workers["3. Isolated workers (scheduler + child process)"]
-  Workers -->|"public SDK or exports"| HH["HH Runtime or package"]
-  HH -->|"observations and receipts"| Archive["4. Sealed archive (evidence/ + traces/ + seal.json)"]
+  Workers -->|"public SDK or exports"| Product["hi harness Runtime or package"]
+  Product -->|"observations and receipts"| Archive["4. Sealed archive (evidence/ + traces/ + seal.json)"]
 
   Archive --> Scorer["5. Offline score and trace (score / trace)"]
   Grade --> Scorer
   Scorer --> Report["6. report.json (TP/FP/TN/FN, latency, tokens)"]
 ```
 
-Every run records two trace channels per attempt (`engineering` and `agent`; see [TRAJECTORIES.md](TRAJECTORIES.md#two-channels-per-attempt)). Inspect them offline with `trace --channel engineering`, `--channel agent`, or omit `--channel` to interleave both in order. Filter by `--trial`, `--case`, or `--sample`. `trace` never calls HH.
+Every run records two trace channels per attempt (`engineering` and `agent`; see [TRAJECTORIES.md](TRAJECTORIES.md#two-channels-per-attempt)). Inspect them offline with `trace --channel engineering`, `--channel agent`, or omit `--channel` to interleave both in order. Filter by `--trial`, `--case`, or `--sample`. `trace` never calls hi harness.
 
 ### Module responsibilities
 
@@ -87,10 +87,10 @@ Every run records two trace channels per attempt (`engineering` and `agent`; see
 | `cases/`        | Case definitions (`case.json`, `environment.json`, `inputs.jsonl`, `labels.jsonl`)          | Copy a folder and assign a new ID to add a case—no central registry edit required.               |
 | `datasets/`     | Versioned inputs and labels shared across multiple cases (e.g. `notes-v1`)                  | Bump `revision` when dataset contracts change.                                                   |
 | `environments/` | Provisions disposable local SQLite/Runtime instances or opt-in live endpoints               | Cleans up in `finally`; credentials stay in worker env vars and never enter frozen plans.        |
-| `adapters/`     | Drives HH through public SDKs or exports and returns structured observations                | No product hooks, private table reads, eval prompts, or access to ground-truth labels.           |
+| `adapters/`     | Drives hi harness through public SDKs or exports and returns structured observations        | No product hooks, private table reads, eval prompts, or access to ground-truth labels.           |
 | `graders/`      | Pure functions turning `(observation, check, params)` into `true`/`false`/`null` + evidence | Pure and offline; no network or side effects.                                                    |
 | `trajectories/` | Dual-channel JSONL journal (`engineering` + `agent`) and offline reader                     | Strict scalar allowlist strips raw prompts, tool arguments, response bodies, headers, and paths. |
-| `core/`         | Discovery, bounded scheduling, worker timeouts, SHA-256 sealing, and metrics                | Contains no HH product logic.                                                                    |
+| `core/`         | Discovery, bounded scheduling, worker timeouts, SHA-256 sealing, and metrics                | Contains no hi harness product logic.                                                            |
 
 ### Replay integrity and security boundary
 
@@ -108,7 +108,7 @@ Every run records two trace channels per attempt (`engineering` and `agent`; see
 
 | Case                      | Boundary                                                                                                   | Interpretation                                                                                                                                                 |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `goals.board`             | End-to-end public Goal creation and list readback on a fresh HH Runtime                                    | Measures the explicit user action up to the Goal board API.                                                                                                    |
+| `goals.board`             | End-to-end public Goal creation and list readback on a fresh hi harness Runtime                            | Measures the explicit user action up to the Goal board API.                                                                                                    |
 | `goals.main`              | End-to-end Main message, matching human-triggered Run, and Goal readback                                   | Measures autonomous creation. Never pre-creates the requested Goal.                                                                                            |
 | `events.judge`            | Event Decision service with an HTTP JEV provider                                                           | Measures `do`, `wait`, and `record` separately per candidate. Prompts adapt synthetic examples from [#263](https://github.com/hi-harness/hi-harness/pull/263). |
 | `events.delivery`         | Real event ingestion, inbox, and delivery with fixed upstream actions, immediate flush, and local receiver | Measures selection and receipt independently. A receiver receipt stops at acceptance.                                                                          |
@@ -120,7 +120,7 @@ Every run records two trace channels per attempt (`engineering` and `agent`; see
 Opt-in live cases:
 
 - `events.judge`: set `HH_EVAL_JEV_URL` to a trusted JEV endpoint.
-- `goals.main`: set `HH_EVAL_RUNTIME_CONFIG` to a dedicated HH runtime profile file and `HH_EVAL_PROFILE` to the profile ID.
+- `goals.main`: set `HH_EVAL_RUNTIME_CONFIG` to a dedicated hi harness runtime profile file and `HH_EVAL_PROFILE` to the profile ID.
 
 Missing configuration records `not_executed`. Running `suite` with no filters selects all cases, including live ones. Integration tests use HTTP fixtures for Main and JEV and exercise the real local Runtime for the offline Goal board.
 
