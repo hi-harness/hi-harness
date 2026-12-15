@@ -1,5 +1,6 @@
 import { pathToFileURL } from 'node:url';
-import { moduleRef } from './files.mjs';
+import { fieldsOf, limit } from '../trajectories/schema.mjs';
+import { digest, moduleRef } from './files.mjs';
 
 async function load(group, name, hash) {
   const { path } = await moduleRef(group, name, hash);
@@ -10,7 +11,19 @@ async function run(job, signal) {
   const result = { status: 'unknown' };
   let phase = 'setup';
   const started = performance.now();
-  let handle;
+  let handle,
+    checkpoint = 0,
+    emitted = 0;
+  function send(channel, kind, fields = {}) {
+    if (process.connected)
+      process.send({ phase: 'trace', channel, kind, fields: fieldsOf(fields) });
+  }
+  const engineering = (kind, fields) => send('engineering', kind, fields);
+  function trace(kind, fields) {
+    if (++emitted <= limit) send('agent', kind, fields);
+    else if (emitted === limit + 1) engineering('trace.truncated', { count: limit });
+  }
+  engineering('setup.started');
   try {
     const { open } = await load('environments', job.environment.builder, job.environmentHash);
     const { execute } = await load('adapters', job.adapter, job.adapterHash);
@@ -18,16 +31,26 @@ async function run(job, signal) {
       directory: process.cwd(),
       signal,
       trialId: job.trialId,
+      engineering,
     });
     result.setupMs = performance.now() - started;
+    engineering('setup.finished', {
+      setupMs: result.setupMs,
+      status: handle.unsupported ? 'unsupported' : 'ready',
+    });
     if (handle.unsupported)
       return Object.assign(result, { status: 'not_executed', reason: handle.unsupported });
     phase = 'execute';
+    engineering('execution.started');
     process.send({ phase });
     const begin = performance.now();
     try {
       signal.throwIfAborted();
       const capture = (observation) => {
+        engineering('observation.captured', {
+          checkpoint: ++checkpoint,
+          digest: digest(JSON.stringify(observation)),
+        });
         result.observation = observation;
         if (process.connected) process.send({ phase: 'progress', result });
       };
@@ -35,10 +58,15 @@ async function run(job, signal) {
         signal,
         window: job.window,
         capture,
+        trace,
       });
       result.observation = observation;
       result.usage = usage;
       result.status = 'observed';
+      engineering('observation.final', {
+        complete: observation.complete,
+        digest: digest(JSON.stringify(observation)),
+      });
     } finally {
       result.elapsedMs = performance.now() - begin;
     }
@@ -46,13 +74,22 @@ async function run(job, signal) {
     result.reason = signal.aborted ? 'cancelled' : phase + '_failed';
     if (error.code === 'ERR_MODULE_NOT_FOUND') result.reason = 'build_unavailable';
     if (error.status) result.httpStatus = error.status;
+    engineering(phase === 'execute' ? 'execution.failed' : 'setup.failed', {
+      reason: result.reason,
+      httpStatus: result.httpStatus,
+    });
   } finally {
+    if (phase === 'execute')
+      engineering('execution.finished', { status: result.status, elapsedMs: result.elapsedMs });
+    engineering('cleanup.started');
     if (process.connected) process.send({ phase: 'cleanup', result });
     try {
       await handle?.close?.();
+      engineering('cleanup.finished', { status: 'ok' });
     } catch {
       result.status = 'unknown';
       result.reason = 'cleanup_failed';
+      engineering('cleanup.failed');
     }
   }
   return result;

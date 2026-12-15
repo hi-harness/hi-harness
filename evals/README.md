@@ -16,6 +16,7 @@ node evals/run.mjs suite --list --suite memory --stage memory-recall
 scratch=$(mktemp -d)
 node evals/run.mjs suite --suite offline --parallel 2 --out "$scratch/run"
 node evals/run.mjs score --out "$scratch/run"
+node evals/run.mjs trace --out "$scratch/run" --case events.delivery --sample payments --channel agent
 node --test evals/tests/*.test.mjs
 ```
 
@@ -34,14 +35,14 @@ flowchart LR
   L --> G[Offline graders]
   S --> G
   G --> R[Metrics and report]
-  W -. lifecycle .-> T[Trace writer]
-  A -. observations .-> T
-  T -. sealed streams .-> S
+  W -->|engineering| T[Trace writer]
+  A -->|agent| T
+  T -->|sealed journals| S
   S -. verified trajectories .-> X[Offline analysis]
   R -. checks .-> X
 ```
 
-Solid arrows show the current runner. Dashed arrows show the [proposed trajectory extension](TRAJECTORIES.md#where-traces-belong). Today the archive retains the latest observation per attempt. The extension preserves intermediate actions, including failed attempts, and links each check to the steps that explain it.
+Solid arrows show the runner. Dashed arrows show planned offline diagnosis. Every suite records [engineering and agent execution traces](TRAJECTORIES.md#two-channels-per-attempt). Use trace with --channel engineering or --channel agent, or omit the channel to see both in order. Select a trial with --trial or filter by --case and --sample. Trace reads the sealed archive offline and never calls HH.
 
 - The CLI composes the modules. Discovery reads data and hashes trusted modules without evaluating case code. The scheduler handles concurrency and cancellation. It knows no HH product concepts.
 - Each worker receives a single execution record over IPC. It opens the declared environment, calls the adapter and closes the handle in a finally block. The parent owns the temporary directory and enforces setup, execution and cleanup timeouts. Each trial uses a fresh home and data root. No labels, grader parameters or sibling samples are sent to workers.

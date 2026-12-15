@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 // The parent owns the temporary root even if the worker fails to initialize.
-export async function dispatch(job, signal, environment) {
+export async function dispatch(job, signal, environment, record) {
   const cwd = await mkdtemp(join(tmpdir(), 'hh-eval-'));
   try {
     return await new Promise((resolve) => {
@@ -14,6 +14,10 @@ export async function dispatch(job, signal, environment) {
         execArgv: [],
         env: { PATH: process.env.PATH, HOME: cwd, TMPDIR: cwd, ...environment },
       });
+      record?.('engineering', 'worker.started', {
+        builder: job.environment.builder,
+        adapter: job.adapter,
+      });
       let result,
         reason,
         kill,
@@ -21,6 +25,7 @@ export async function dispatch(job, signal, environment) {
       function stop(why) {
         if (reason) return;
         reason = why;
+        record?.('engineering', 'worker.stopping', { reason });
         if (child.connected) child.send('abort', () => {});
         kill = setTimeout(() => child.kill('SIGKILL'), 3000);
       }
@@ -28,6 +33,10 @@ export async function dispatch(job, signal, environment) {
       let timer = setTimeout(() => stop('setup_timeout'), 30000);
       signal?.addEventListener('abort', cancel, { once: true });
       child.on('message', (data) => {
+        if (data.phase === 'trace') {
+          record?.(data.channel, data.kind, data.fields);
+          return;
+        }
         if (data.phase === 'execute') {
           clearTimeout(timer);
           timer = setTimeout(() => stop('timeout'), job.window.observeUntilMs + 3000);
@@ -41,7 +50,8 @@ export async function dispatch(job, signal, environment) {
         }
       });
       child.on('error', () => stop('worker_error'));
-      child.once('close', (code) => {
+      child.once('close', (code, signalName) => {
+        record?.('engineering', 'worker.closed', { code, signal: signalName, complete: done });
         clearTimeout(timer);
         clearTimeout(kill);
         signal?.removeEventListener('abort', cancel);
@@ -57,5 +67,6 @@ export async function dispatch(job, signal, environment) {
     });
   } finally {
     await rm(cwd, { recursive: true, force: true });
+    record?.('engineering', 'directory.removed');
   }
 }

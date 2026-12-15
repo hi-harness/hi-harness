@@ -21,11 +21,35 @@ async function suite(t, filters, env = {}) {
   });
   const { stdout } = await exec(process.execPath, [...command, 'score', '--out', out], { env: {} });
   assert.equal(stdout, await readFile(join(out, 'report.json'), 'utf8'));
-  return read(join(out, 'report.json'));
+  const { stdout: trace } = await exec(process.execPath, [...command, 'trace', '--out', out], {
+    env: {},
+  });
+  return { ...(await read(join(out, 'report.json'))), trace: JSON.parse(trace).trials };
 }
 
 test('public Goal API, event inbox, attention and memory run offline and replay exactly', async (t) => {
   const report = await suite(t, ['--suite', 'offline']);
+  for (const trial of report.trials) {
+    const { events, evidence } = report.trace.find((t) => t.attemptId === trial.attemptId);
+    assert.equal(evidence, trial.evidence);
+    assert.ok(events.every((event, i) => event.trialId === trial.trialId && event.seq === i + 1));
+    assert.equal(events[0].kind, 'attempt.queued');
+    assert.equal(events.at(-1).kind, 'attempt.finished');
+    assert.ok(events.some((e) => e.channel === 'agent'));
+    assert.ok(events.some((e) => e.kind === 'cleanup.finished'));
+  }
+  const delivery = report.trace.find(
+    (t) => t.caseId === 'events.delivery' && t.sampleId === 'payments',
+  );
+  const find = (kind) => delivery.events.find((e) => e.kind === kind);
+  assert.equal(find('route.decision').fields.source, 'fixed-actions');
+  assert.equal(find('receiver.accepted').fields.target, 'payments');
+  assert.equal(find('receiver.accepted').fields.requestId, find('event.ingested').fields.requestId);
+  assert.ok(find('observation.captured').seq < find('observation.final').seq);
+  assert.doesNotMatch(
+    JSON.stringify(report.trace),
+    /R-42|juniper|Alice|authorization|expected|grader/,
+  );
   assert.ok(report.trials.length > 0);
   assert.equal(report.counts.pass, report.trials.length);
   const delivered = report.metrics.find((m) => m.stage === 'event-delivery');
@@ -55,6 +79,11 @@ test('public Event Judge uses a local provider and measures do, wait and record 
   const report = await suite(t, ['--stage', 'event-judge'], {
     HH_EVAL_JEV_URL: 'http://127.0.0.1:' + server.address().port + '/judge',
   });
+  for (const { events } of report.trace) {
+    assert.equal(events.filter((e) => e.kind === 'judge.question').length, 2);
+    assert.equal(events.filter((e) => e.kind === 'judge.answer').length, 2);
+    assert.equal(events.filter((e) => e.kind === 'judge.decision').length, 2);
+  }
   assert.equal(report.metrics.find((m) => m.predicate === 'wait').precision, null);
   assert.ok(report.metrics.find((m) => m.predicate === 'do').TP > 0);
 });
@@ -82,8 +111,41 @@ test('Main Goal adapter correlates the human turn and excludes unrelated usage',
           trigger: { kind: 'human', messageId: id },
           status: 'succeeded',
           runId: id,
+          toolCalls: 1,
           endedAt: new Date().toISOString(),
         })),
+      });
+    if (req.url === '/v1/chat/conversations/thread/runs/user')
+      return send({
+        conversationId: 'thread',
+        runId: 'user',
+        trigger: { kind: 'human', messageId: 'user' },
+        endedAt: new Date().toISOString(),
+        recalledMemories: [{ memoryId: 'note', excerpt: 'private' }],
+        messages: [
+          {
+            seq: 1,
+            id: 'a',
+            role: 'assistant',
+            content: [
+              { type: 'tool_call', name: 'goals_create', callId: 'tc', arguments: 'private' },
+            ],
+          },
+          {
+            seq: 2,
+            id: 'b',
+            role: 'tool',
+            content: [
+              {
+                type: 'tool_result',
+                name: 'goals_create',
+                callId: 'tc',
+                isError: false,
+                content: 'private',
+              },
+            ],
+          },
+        ],
       });
     if (req.url === '/v1/model-usage/operations')
       return send({
@@ -100,6 +162,7 @@ test('Main Goal adapter correlates the human turn and excludes unrelated usage',
   await once(server, 'listening');
   t.after(() => server.close());
   const signal = new AbortController().signal;
+  const events = [];
   const { observation, usage } = await execute(
     {
       url: 'http://127.0.0.1:' + server.address().port,
@@ -108,8 +171,19 @@ test('Main Goal adapter correlates the human turn and excludes unrelated usage',
       signal,
     },
     { text: 'Create a goal' },
-    { window: { deadlineMs: 2000, observeUntilMs: 2000 }, signal, capture() {} },
+    {
+      window: { deadlineMs: 2000, observeUntilMs: 2000 },
+      signal,
+      capture() {},
+      trace: (kind, fields) => events.push({ kind, ...fields }),
+    },
   );
+  assert.doesNotMatch(JSON.stringify(events), /peer|private|fixture|Create a goal/);
+  assert.equal(events.find((e) => e.kind === 'memory.injected').memoryId, 'note');
+  assert.equal(events.find((e) => e.kind === 'tool.called').callId, 'tc');
+  assert.equal(events.find((e) => e.kind === 'tool.result').status, 'ok');
+  assert.equal(events.find((e) => e.kind === 'model.call').inputTokens, 21);
+  assert.equal(events.find((e) => e.kind === 'run.detail').complete, true);
   assert.equal(observation.runId, 'user');
   assert.equal(observation.goals[0].goalId, 'new');
   assert.deepEqual(

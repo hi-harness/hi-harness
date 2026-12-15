@@ -1,3 +1,4 @@
+import { verifyTrace } from '../trajectories/read.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -17,16 +18,16 @@ export async function freeze(out, plan, metadata) {
   await write(join(out, 'manifest.json'), manifest);
   return digest(bytes(manifest));
 }
-export async function seal(out, results, manifest) {
+export async function seal(out, results, manifest, traces) {
   const evidence = [];
   for (const result of results) {
     const hash = digest(bytes(result));
     await write(join(out, 'evidence', hash + '.json'), result);
     evidence.push(hash);
   }
-  await write(join(out, 'seal.json'), { manifest, evidence });
+  await write(join(out, 'seal.json'), { manifest, evidence, traces });
 }
-export async function restore(out) {
+export async function restore(out, { includeTraces = false } = {}) {
   const seal = await read(await confined(out, 'seal.json'));
   async function checked(path, expected) {
     const data = await readFile(await confined(out, path));
@@ -39,6 +40,14 @@ export async function restore(out) {
   const grading = await checked('grading.json', manifest.grading);
   assert.equal(grading.length, execution.length);
   assert.equal(seal.evidence.length, execution.length);
+  const schema = manifest.metadata.trace;
+  if (schema) {
+    assert.equal(schema.version, 1);
+    assert.ok(
+      Array.isArray(seal.traces) && seal.traces.length === execution.length,
+      'Missing trace index',
+    );
+  } else assert.equal(seal.traces, undefined);
   const trials = [];
   for (const [i, hash] of seal.evidence.entries()) {
     assert.match(hash, /^[a-f0-9]{64}$/);
@@ -46,7 +55,8 @@ export async function restore(out) {
     assert.equal(result.trialId, grading[i].trialId);
     assert.equal(result.trialId, execution[i].trialId);
     assert.equal(result.attemptId, execution[i].attemptId);
-    trials.push({ result, definition: grading[i], hash });
+    const trace = schema && (await verifyTrace(out, schema.suiteRunId, seal.traces[i], result));
+    trials.push({ result, definition: grading[i], hash, ...(includeTraces && { trace }) });
   }
   return { metadata: manifest.metadata, trials };
 }

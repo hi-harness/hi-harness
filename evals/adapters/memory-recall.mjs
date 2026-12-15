@@ -1,6 +1,7 @@
-import { memory } from './memory.mjs';
-export async function execute(handle, input) {
+import { memory, recordRecall } from './memory.mjs';
+export async function execute(handle, input, { trace }) {
   const result = await memory(handle).recall(input);
+  recordRecall(trace, result, 'gateway');
   return {
     observation: {
       ids: result.items.map((item) => item.memoryId),

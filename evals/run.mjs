@@ -1,12 +1,15 @@
 import { configure } from './environments/config.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { discover, select, plan } from './core/catalog.mjs';
 import { root, bytes, write, moduleRef } from './core/files.mjs';
-import { freeze, seal } from './core/archive.mjs';
+import { journals } from './trajectories/journal.mjs';
+import { selectTraces } from './trajectories/read.mjs';
+import { freeze, seal, restore } from './core/archive.mjs';
 import { schedule } from './core/scheduler.mjs';
 import { dispatch } from './core/process.mjs';
 
@@ -22,18 +25,33 @@ const { positionals, values } = parseArgs({
     stage: many,
     list: { type: 'boolean' },
     out: single,
+    trial: single,
+    sample: single,
+    channel: single,
     parallel: single,
     repeat: single,
   },
 });
-assert.equal(positionals.length, 1, 'Use suite or score');
+assert.equal(positionals.length, 1, 'Use suite, score or trace');
 const [command] = positionals;
-if (command === 'score') {
+if (command === 'trace') {
+  assert.ok(
+    values.out &&
+      Object.keys(values).every((k) => ['out', 'trial', 'channel', 'case', 'sample'].includes(k)),
+    'Trace requires --out and optional --trial, --case, --sample, --channel',
+  );
+  const archive = await restore(resolve(values.out), { includeTraces: true });
+  process.stdout.write(bytes(selectTraces(archive, values)));
+} else if (command === 'score') {
   assert.deepEqual(Object.keys(values), ['out']);
   const { score } = await import('./core/score.mjs');
   process.stdout.write(bytes(await score(resolve(values.out))));
 } else {
   assert.equal(command, 'suite');
+  assert.ok(
+    !['trial', 'sample', 'channel'].some((k) => k in values),
+    'Use trace for --trial, --sample and --channel',
+  );
   const selected = select(await discover(), values);
   if (values.list) {
     console.log(
@@ -61,10 +79,12 @@ if (command === 'score') {
       cwd: root,
       encoding: 'utf8',
     }).trim();
-    const metadata = { revision, node: process.version, scoring };
+    const trace = { version: 1, suiteRunId: randomUUID() };
+    const metadata = { revision, node: process.version, scoring, trace };
     const settings = await configure(selected);
     Object.assign(metadata, settings.metadata);
     const manifest = await freeze(out, frozen, metadata);
+    const journal = journals(out, trace.suiteRunId, frozen.execution);
     const controller = new AbortController();
     const cancel = () => controller.abort();
     process.once('SIGINT', cancel);
@@ -72,9 +92,13 @@ if (command === 'score') {
     const results = await schedule(frozen.execution, {
       parallel,
       signal: controller.signal,
-      execute: (job, signal) => dispatch(job, signal, settings.environmentFor(job)),
+      observe: (job, kind, fields) => journal.record(job, 'engineering', kind, fields),
+      execute: (job, signal) =>
+        dispatch(job, signal, settings.environmentFor(job), (channel, kind, fields) =>
+          journal.record(job, channel, kind, fields),
+        ),
     });
-    await seal(out, results, manifest);
+    await seal(out, results, manifest, journal.index());
     // Run the same offline entry point as a later replay, after all environments close.
     const report = JSON.parse(
       execFileSync(process.execPath, [fileURLToPath(import.meta.url), 'score', '--out', out], {

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 
 // Each queued job keeps its place in the denominator, including cancellation.
-export async function schedule(jobs, { parallel, signal, execute }) {
+export async function schedule(jobs, { parallel, signal, execute, observe }) {
   assert.ok(
     Number.isSafeInteger(parallel) && parallel >= 1 && parallel <= 8,
     'Parallelism must be 1–8',
   );
   const queuedAt = performance.now();
+  for (const job of jobs) observe?.(job, 'attempt.queued');
   const results = new Array(jobs.length);
   let cursor = 0;
   async function drain() {
@@ -16,12 +17,22 @@ export async function schedule(jobs, { parallel, signal, execute }) {
       const queueMs = performance.now() - queuedAt;
       let result;
       try {
+        if (!signal?.aborted) observe?.(job, 'attempt.admitted', { queueMs });
         result = signal?.aborted
           ? { status: 'not_executed', reason: 'cancelled' }
           : await execute(job, signal);
       } catch {
         result = { status: 'unknown', reason: 'worker_failed' };
       }
+      const { status, reason, httpStatus, setupMs, elapsedMs } = result;
+      observe?.(job, 'attempt.finished', {
+        status,
+        reason,
+        httpStatus,
+        queueMs,
+        setupMs,
+        elapsedMs,
+      });
       results[i] = { trialId: job.trialId, attemptId: job.attemptId, queueMs, ...result };
     }
   }

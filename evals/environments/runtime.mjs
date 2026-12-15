@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 
-export async function open(spec, { directory, signal }, runtimeConfigPath) {
+export async function open(spec, { directory, signal, engineering }, runtimeConfigPath) {
   const token = randomUUID();
   const catalog = fileURLToPath(
     new URL('../../distributions/public/dist/plugin-catalog.json', import.meta.url),
@@ -22,5 +22,5 @@ export async function open(spec, { directory, signal }, runtimeConfigPath) {
     { cwd: directory },
   );
   const service = await startRuntimeService(config);
-  return { url: service.url, token, signal, close: () => service.stop() };
+  return { url: service.url, token, signal, engineering, close: () => service.stop() };
 }

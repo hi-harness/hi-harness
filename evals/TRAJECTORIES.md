@@ -1,6 +1,6 @@
 # Execution trajectories and offline analysis
 
-**Design proposal for the public eval runner.** A trajectory is the ordered record of observable actions and outcomes for one attempt. It should answer three questions. What information was available at each step? What did the system do with it? Which independent receipt confirms the effect?
+**Collection contract for the public eval runner.** A trajectory is the ordered record of observable actions and outcomes for one attempt. It should answer three questions. What information was available at each step? What did the system do with it? Which independent receipt confirms the effect?
 
 ## Start from a failed check
 
@@ -29,7 +29,23 @@ console.log(record.observation.evaluation.decisions, record.observation.deliveri
 JS
 ```
 
-The [worker](core/worker.mjs) replaces its observation on each capture. The [archive](core/archive.mjs) seals one final or partial result per attempt. Check pointers are relative to its observation. This supports outcome replay. It cannot reconstruct overwritten intermediate observations. The rest of this document specifies the proposed extension.
+## Two channels per attempt
+
+| Channel     | Question                    | Observations                                                                                                                                                                                                                                  |
+| ----------- | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| engineering | Did the eval run correctly? | Queue, admission, worker, environment setup, adapter execution, observation checkpoints, cleanup, cancellation, timeout and terminal outcome.                                                                                                 |
+| agent       | What did the subject do?    | Correlated Main Run, public tools and results, memory injection when reported, model operations and calls when exposed, decisions, receipts, readbacks and projections. Fixed upstream actions and local receivers are identified explicitly. |
+
+The two channels share a sequence and monotonic clock in one JSONL journal per attempt. A setup failure may produce only engineering events. A successful HTTP request does not establish a correct decision. Agent events describe the observed public boundary, including deterministic stages. The adapter cannot see labels. The journal never receives raw prompts, tool arguments, response bodies, memory content, authorization headers or local paths. Treat identifiers and the separate plan and evidence files as sensitive.
+
+```sh
+node evals/run.mjs trace --out "$scratch/run" --case events.delivery --sample payments
+node evals/run.mjs trace --out "$scratch/run" --channel engineering
+trialId=$(node -p 'require(process.argv[1]).trials[0].trialId' "$scratch/run/report.json")
+node evals/run.mjs trace --out "$scratch/run" --trial "$trialId" --channel agent
+```
+
+The reader verifies the archive before filtering. The report and the two channels join on trial and attempt IDs. Each stream is indexed alongside its sealed result digest. The final observation remains the grading input. Trace gaps do not turn missing evidence into negative examples. Legacy runs have `trace_unavailable`. The following analysis, causal diagnosis and cross-version comparisons are future work.
 
 ## Where traces belong
 
@@ -49,73 +65,32 @@ flowchart LR
 ```
 
 - **Producers** receive an append-only recorder scoped to a trial and attempt. The scheduler emits queue, admission and cancellation events. The worker emits setup, execution and cleanup boundaries. Adapters emit only facts available through public APIs or declared receivers. No product-specific tracing hooks, private tables or answers enter the execution path.
-- **The parent writer** assigns sequence numbers, validates references, redacts and persists records incrementally outside the worker directory. It acknowledges durable writes. Bound queue depth and payload sizes. Record gaps and the affected coverage if collection fails. Product actions must never be repeated to repair telemetry.
-- **Graders** read sealed observations and labels. Each check cites the relevant event IDs and evidence pointers. A trajectory constraint, such as approval before delivery, affects grading only if the case declares it before execution. Equivalent successful paths are allowed.
-- **The analyzer** reads the archive and report offline. It emits versioned diagnostic views alongside the original report. It cannot change grades, create new opportunities, invoke a model or rerun the product.
+- **The parent writer** stamps and appends small allowlisted records outside the worker directory as IPC events arrive. A parent crash leaves an unsealed diagnostic prefix. A write failure prevents sealing. Never replay a product action to repair telemetry.
+- **Graders** consume the final or partial observation with its existing evidence pointers. Both score and trace verify journal integrity. Neither requires a live environment.
+- **A future analyzer** can join checks to the journal offline. Automatic diagnosis, version comparisons and step replay remain out of scope for collection.
 
-## Event and evidence contract
+## Version 1 on disk
 
-Use one trace per attempt. Keep the suite run ID distinct from HH Run IDs. The plan binds case, dataset and grader revisions, sample ID, round, trial ID and attempt ID. Retries keep the trial ID and receive a new attempt ID and trace. Never merge retries into a successful path.
+The manifest identifies the schema and suite run. The seal indexes `traces/<attemptId>.jsonl` in plan order alongside the evidence hashes. Each entry records trial ID, attempt ID, counts for total and agent events, terminal execution status and SHA-256 of the exact stream bytes. Both readers verify identity, digest, channel, sequence, monotonic time, counts and terminal status. Checksums assume a trusted seal.
 
-The following proposed record references the same receiver evidence used by the grader. IDs and times are illustrative.
+The following abbreviated pair shows how an action and its engineering checkpoint share one timeline. IDs and times are illustrative.
 
-```json
-{
-  "schemaVersion": 1,
-  "suiteRunId": "suite-42",
-  "trialId": "trial-7",
-  "attemptId": "attempt-1",
-  "traceId": "trace-7-1",
-  "eventId": "e10",
-  "seq": 10,
-  "spanId": "delivery-2",
-  "parentSpanId": "trial",
-  "links": ["e6"],
-  "stage": "event-delivery",
-  "kind": "receiver.accepted",
-  "source": "local-ledger",
-  "elapsedMs": 184,
-  "observedAt": "2026-12-15T07:00:00.184Z",
-  "status": "ok",
-  "correlation": {
-    "requestId": "a",
-    "deliveryId": "d2",
-    "target": "reconciliation"
-  },
-  "evidence": [{ "artifact": "result", "pointer": "/observation/deliveries/0" }]
-}
+```jsonl
+{"suiteRunId":"s1","trialId":"t1","attemptId":"a1","seq":7,"channel":"agent","kind":"event.ingested","atMs":123,"observedAt":"2026-12-15T07:00:00.123Z","fields":{"requestId":"payments","eventId":"e1","status":"persisted"}}
+{"suiteRunId":"s1","trialId":"t1","attemptId":"a1","seq":8,"channel":"engineering","kind":"observation.captured","atMs":124,"observedAt":"2026-12-15T07:00:00.124Z","fields":{"checkpoint":1,"digest":"..."}}
 ```
 
-A successful receipt can still violate the task. The label and verdict live in grading data. Keep the following distinctions when recording events.
+- Sequence is parent receipt order within one attempt. `atMs` is relative to the suite writer start. Use `sourceTime` and `messageSeq` for public Run history read after completion. Join tools by Run and call ID, decisions by request, question and target, and receipts by delivery and request. Never infer a causal edge from nearby timestamps.
+- Checkpoint hashes record that a capture occurred. Intermediate facts are emitted explicitly by the adapter. The archive does not keep a copy of each raw snapshot. Agent events are capped at 1,024 per attempt. The engineering event `trace.truncated` and the query flag `truncated` indicate overflow. An empty agent channel can mean that execution never began.
+- Main records status and tool count changes while polling. After Goal readback and usage collection, a public `chat.run` read with a one-second budget gathers message metadata, injected memory IDs and tool names, IDs and result status. This diagnostic read is included in adapter time, outside the business latency measurement. A mismatched conversation, Run or human trigger produces `run.unavailable`. A killed worker may leave only earlier summary events.
+- `model.operation` totals and `model.call` details overlap. Missing operation or call data produces explicit gap events. The public API determines visibility. Tool counts do not measure provider calls. Unrelated and background Runs are excluded.
+- Only trusted adapters choose event names. Use the scalar allowlist in [schema.mjs](trajectories/schema.mjs). Keep raw bodies, errors and secrets out of these fields. Use synthetic identifiers. Private plan, grading and evidence artifacts have their own data retention requirements.
 
-| Area                          | Evidence to retain                                                                                                                                                                                                                  |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ingress and context           | Input reference, release time, conversation and message IDs, candidate snapshot, visible context and actual model input references when exposed. Keep future turns inaccessible until released.                                     |
-| Decisions and agent actions   | Candidate IDs and actions, product Run and turn IDs, public model request and response metadata, tool call ID, sanitized arguments, result, error and retry links. Record fallback attempts individually.                           |
-| Goal, memory and notification | Creation receipt and independent readback, ranked memory IDs and K, partial channels, injection evidence when available, dispatch target and receiver receipt. Distinguish notification eligibility, acceptance and actual display. |
-| Resource use                  | Source, operation ID, call ID, model, input and output tokens, duration and attribution. Charge a shared call once. Preserve missing fields as unknown.                                                                             |
-
-Sequence orders writes within one trace. Use span parents for nesting and explicit links for batches, fan-out, retries and asynchronous receipts. Never join by nearest timestamp. Preserve producer time separately from monotonic elapsed time. Parallel spans can overlap. Use wall time between the declared endpoints for task latency.
-
-## Archive, privacy and failure handling
-
-Add a versioned trace index to the seal. Map each attempt to its stream digest, record count, last sequence, terminal state, per-source coverage and artifact digests. Write a temporary JSONL stream per attempt and seal it under its content hash after cleanup. Resolve artifact aliases through the index. Verify hashes, identity, sequence continuity and referenced records before analysis. Retain support for existing archives with explicit `trace_unavailable` coverage.
-
-Keep committed records after a worker crash. Mark missing terminal events, broken links, truncation and timeouts explicitly. An interrupted parent leaves an unsealed diagnostic prefix. Never treat that prefix as a verified complete run. A missing optional model trace leaves a verified delivery intact. A missing required receiver window prevents a negative delivery claim. Missing public capabilities remain visible.
-
-Default to allowlisted metadata and scoped pseudonymous IDs. Keep approved, redacted payloads in separate restricted artifacts. Exclude credentials, unrelated user content and hidden model reasoning. Keep traces outside product workspaces. Define access, retention and deletion for both source artifacts and derived views before exporting. Expired payloads must be visible as unavailable.
-
-## Analysis and acceptance
+## Proposed offline analysis and acceptance
 
 1. **Inspect one trial.** Start at a report check, follow its evidence to a timeline, then expand a span into observed inputs, actions, receipts, duration and cost. Show expected and observed facts side by side only in the offline view.
 2. **Diagnose a suite.** Group by case, stage and earliest supported divergence. Show affected trials, total eligible trials, unknowns and example evidence. Separate missing instrumentation, upstream failures, wrong decisions, wrong destinations and late or duplicate effects. If independent branches diverge, retain both. Label hypotheses separately from verified facts.
 3. **Compare runs.** Align matching case and dataset revisions, sample, variant, round and scope. Check input, environment, label, grader and metric hashes. Name the intended treatment change and flag other differences. Match steps by logical operation, target and occurrence. Surface new, removed, changed and incomparable steps, with check, token, call and latency deltas. Compare paired samples separately from unmatched samples.
 4. **Promote a regression.** Extract the redacted input and environment immediately before the suspect step into a fixed-stage case. Review its labels independently and keep the original end-to-end case linked. Re-execution creates a new run.
 
-## Delivery order
-
-**First, preserve evidence.** Start with the delivery case. Append the ingress receipt, selected targets, dispatch if publicly observable and receiver receipts. Expose a check-to-event lookup and coverage per source before relying on trajectory-based grades.
-
-**Then, compare and diagnose.** Extend collection to agent turns, tools, memory and usage. Add a trial timeline, a suite-level divergence report and paired version comparisons. Each derived view records the archive hashes and analyzer version so a reviewer can reproduce it.
-
-Acceptance requires a successful path, the misdelivery above, an interrupted worker, concurrent sibling trials, retries with shared calls, a missing optional trace, a modified stream and a legacy archive. Verify that every cited event resolves, cross-trial links are rejected, secrets are absent, incomplete evidence never creates a TN, and offline analysis leaves the verified report byte-identical.
+The next step is per-source coverage and check-to-event links. Preserve partial receipts when a separate source is unavailable. Include interrupted workers, concurrent trials, duplicate deliveries and independent failures in the acceptance set before grading intermediate steps.
