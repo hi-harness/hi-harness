@@ -154,3 +154,38 @@ test('only matched do material guides local recall and both initial and resumed 
   assert.equal(baseline.instruction, pack.instruction);
   assert.equal(baseline.continuation, pack.continuation);
 });
+
+test('identical checks for different subjects keep their own evidence in either order', async () => {
+  const check = (checkScope, id) => ({
+    ...past('Compare renewal conversion for paid accounts.'),
+    sourceId: 'message:' + id,
+    checkScope,
+  });
+  const read = async () => [check('RX42', 'a'), check('ｒｘ４２', 'copy'), check('RX43', 'b')];
+  const first = event('RX42 paid renewal conversion fell', 'one');
+  const second = event('RX43 paid renewal conversion rose', 'two');
+  for (const events of [
+    [first, second],
+    [second, first],
+  ]) {
+    const hits = await relatedMainInputs(read, context, 'main', events);
+    assert.deepEqual(
+      hits
+        .map(({ request_id, checkScope, messageId }) => [request_id, checkScope, messageId])
+        .sort(),
+      [
+        ['one', 'RX42', 'a'],
+        ['two', 'RX43', 'b'],
+      ],
+    );
+    const followup = await mainEventFollowup(read, context, {
+      conversation: { purpose: 'main', conversationId: 'main' },
+      eventBatch: { batch_id: 'updates', events },
+    });
+    assert.equal(followup.query, events.map((item) => item.event.body).join('\n'));
+  }
+  const combined = await relatedMainInputs(read, context, 'main', [
+    event('RX42 and RX43 paid renewal conversion changed'),
+  ]);
+  assert.deepEqual(combined.map((item) => item.checkScope).sort(), ['RX42', 'RX43']);
+});
