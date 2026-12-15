@@ -1,10 +1,37 @@
 import assert from 'node:assert/strict';
-import { fork } from 'node:child_process';
+import { execFile, fork } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { freeze, seal } from '../core/archive.mjs';
+import { discover, plan, select } from '../core/catalog.mjs';
+import { root } from '../core/files.mjs';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { supervise } from '../core/process.mjs';
 import { systemEnv } from '../core/platform.mjs';
 import { diagnostic } from '../core/diagnostics.mjs';
+
+test('offline scoring runs in a child with only the required OS environment', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'hh eval '));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const out = join(dir, 'archive');
+  const suite = plan(select(await discover(), { case: ['events.delivery'] }));
+  const manifest = await freeze(out, suite, { scoring: {} });
+  const results = suite.execution.map(({ trialId, attemptId }) => ({
+    trialId,
+    attemptId,
+    status: 'not_executed',
+  }));
+  await seal(out, results, manifest);
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [join(root, 'run.mjs'), 'score', '--out', out],
+    { env: systemEnv() },
+  );
+  assert.equal(JSON.parse(stdout).counts.not_executed, results.length);
+});
 
 async function cancel(hang) {
   const child = fork(new URL('./fixtures/slow-worker.mjs', import.meta.url), [], {

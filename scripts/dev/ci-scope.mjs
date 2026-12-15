@@ -119,6 +119,7 @@ export function checksFor(paths) {
     if (
       sharedDesktop ||
       matches(
+        'evals/{run,core/process,core/platform,tests/process.test,tests/fixtures/slow-worker}.mjs',
         'apps/desktop/native-windows/**',
         'apps/desktop/dev/windows*',
         'plugins/channels/windows-*/**',

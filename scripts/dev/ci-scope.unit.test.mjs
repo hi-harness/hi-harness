@@ -13,6 +13,8 @@ test('CI selects the union of checks for the changed paths', () => {
   assert.deepEqual(flags(['packages/harness-driver-pi/README.md']), ['docs']);
   assert.deepEqual(flags(['packages/prompts/src/index.ts']), ['core', 'macos', 'windows']);
   assert.deepEqual(flags(['scripts/build/runtime-assets.mjs']), ['core', 'windows']);
+  assert.deepEqual(flags(['evals/core/process.mjs']), ['core', 'windows']);
+  assert.deepEqual(flags(['evals/tests/fixtures/slow-worker.mjs']), ['core', 'windows']);
   assert.deepEqual(flags(['apps/desktop/dev/windows.mjs']), ['core', 'windows']);
   assert.deepEqual(flags(['apps/desktop/native/Client.swift']), ['core', 'macos']);
   assert.deepEqual(flags(['apps/desktop/native-windows/Client.cs']), ['core', 'windows']);
