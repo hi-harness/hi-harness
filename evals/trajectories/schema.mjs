@@ -1,8 +1,15 @@
 export const limit = 1024;
 export const channels = ['engineering', 'agent'];
 
+export const validKind = (kind) =>
+  typeof kind === 'string' && /^[a-z][a-z0-9_.-]{0,63}$/.test(kind);
+
 // Scalar metadata only. Keep bodies, configuration, headers and arbitrary errors out of IPC traces.
 const keys = new Set([
+  'errorName',
+  'errorCode',
+  'hint',
+  'location',
   'method',
   'adapter',
   'builder',

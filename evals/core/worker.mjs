@@ -1,5 +1,6 @@
+import { diagnostic } from './diagnostics.mjs';
 import { pathToFileURL } from 'node:url';
-import { fieldsOf, limit } from '../trajectories/schema.mjs';
+import { fieldsOf, limit, validKind } from '../trajectories/schema.mjs';
 import { digest, moduleRef } from './files.mjs';
 
 async function load(group, name, hash) {
@@ -15,8 +16,12 @@ async function run(job, signal) {
     checkpoint = 0,
     emitted = 0;
   function send(channel, kind, fields = {}) {
-    if (process.connected)
-      process.send({ phase: 'trace', channel, kind, fields: fieldsOf(fields) });
+    if (!process.connected) return;
+    if (!validKind(kind) || !fields || typeof fields !== 'object') {
+      process.send({ phase: 'trace', channel: 'engineering', kind: 'trace.invalid' });
+      return;
+    }
+    process.send({ phase: 'trace', channel, kind, fields: fieldsOf(fields) });
   }
   const engineering = (kind, fields) => send('engineering', kind, fields);
   function trace(kind, fields) {
@@ -72,11 +77,13 @@ async function run(job, signal) {
     }
   } catch (error) {
     result.reason = signal.aborted ? 'cancelled' : phase + '_failed';
-    if (error.code === 'ERR_MODULE_NOT_FOUND') result.reason = 'build_unavailable';
-    if (error.status) result.httpStatus = error.status;
+    if (error?.code === 'ERR_MODULE_NOT_FOUND') result.reason = 'build_unavailable';
+    const details = diagnostic(error);
+    if (details.httpStatus) result.httpStatus = details.httpStatus;
+    if (!signal.aborted) result.diagnostics = [{ phase, ...details }];
     engineering(phase === 'execute' ? 'execution.failed' : 'setup.failed', {
       reason: result.reason,
-      httpStatus: result.httpStatus,
+      ...details,
     });
   } finally {
     if (phase === 'execute')
@@ -86,10 +93,12 @@ async function run(job, signal) {
     try {
       await handle?.close?.();
       engineering('cleanup.finished', { status: 'ok' });
-    } catch {
+    } catch (error) {
+      const details = diagnostic(error);
       result.status = 'unknown';
-      result.reason = 'cleanup_failed';
-      engineering('cleanup.failed');
+      result.reason ??= 'cleanup_failed';
+      result.diagnostics = [...(result.diagnostics ?? []), { phase: 'cleanup', ...details }];
+      engineering('cleanup.failed', details);
     }
   }
   return result;

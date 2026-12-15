@@ -17,10 +17,11 @@ scratch=$(mktemp -d)
 node evals/run.mjs suite --suite offline --parallel 2 --out "$scratch/run"
 node evals/run.mjs score --out "$scratch/run"
 node evals/run.mjs trace --out "$scratch/run" --case events.delivery --sample payments --channel agent
-node --test evals/tests/*.test.mjs
+pnpm eval:check
+pnpm eval:test
 ```
 
-Select by repeated --case, --suite, --scope, --stage or --tag. Values for one filter form a union. Different filters intersect. A stage filter selects whole cases so related checks retain their denominators. Unknown names and empty selections fail before execution. Use --repeat for independent rounds. Every run requires a new output directory. The suite exits nonzero if any trial did not pass. Score verifies and prints a report regardless of business outcomes.
+Select by repeated --case, --suite, --scope, --stage or --tag. Values for one filter form a union. Different filters intersect. A stage filter selects whole cases so related checks retain their denominators. Unknown names and empty selections fail before execution. Use --repeat for independent rounds. Every run requires a new output directory. The suite exits nonzero if any trial did not pass or a journal reported a collection error. Check the saved report for partial results. Score verifies and prints a report regardless of business outcomes.
 
 ## How to review the design
 
@@ -47,8 +48,16 @@ Solid arrows show the runner. Dashed arrows show planned offline diagnosis. Ever
 - The CLI composes the modules. Discovery reads data and hashes trusted modules without evaluating case code. The scheduler handles concurrency and cancellation. It knows no HH product concepts.
 - Each worker receives a single execution record over IPC. It opens the declared environment, calls the adapter and closes the handle in a finally block. The parent owns the temporary directory and enforces setup, execution and cleanup timeouts. Each trial uses a fresh home and data root. No labels, grader parameters or sibling samples are sent to workers.
 - The environment owns initialization and cleanup. Adapters drive the public SDK or exported package interfaces. Storage is supplied to the services that require it. Evidence comes from public responses and receiver receipts. There are no product hooks, private table queries or injected system prompts.
-- Scoring runs in another process after workers exit. It verifies the frozen plans and content-addressed evidence, then calls the selected grader for each opportunity. Replay requires matching installed scoring and grader hashes. Check out the original revision to replay after those modules change. No archive code is executed.
+- Scoring runs in another process after workers exit. It verifies the frozen plans and content-addressed evidence, then calls the selected grader for each opportunity. Scoring verifies the recorded runner and helper source hashes under core, trajectories, graders, adapters and environments. These hashes cover eval JavaScript only. They do not pin package builds, third-party services or models. Use the matching checkout for older scoring versions. The manifest records the Git revision and dirty state when available, or null in an exported tree. No archive code is executed.
 - Use a trusted checkout and private output location. Hash checks catch changes relative to the seal. A separate working directory does not provide an OS sandbox. Run live agents only with a disposable isolated profile whose permissions exclude the checkout, credentials unrelated to the trial and the archive.
+
+## Cancellation and diagnosis
+
+Workers get 30 seconds for setup and the declared observation window plus three seconds for execution. A timeout or cancellation requests an abort and allows three seconds to enter cleanup. Cleanup has its own ten-second budget. The first stop reason stays on the trial, while engineering events record any forced shutdown. Forced termination targets the worker process group on POSIX and the process tree on Windows. Processes that deliberately detach from the group may escape.
+
+Check trial diagnostics and engineering events for the phase, local source file and line, error class, recognized error code, HTTP status and known failure hint when available. Raw messages and stacks can contain credentials and are excluded. Optional Main usage and Run detail failures appear as trace gaps.
+
+The root workspace check enforces public package imports in eval modules. The root check and full check run TypeScript with checkJs over the runner, adapters, environments, graders and trace implementation. Both the daily and full test paths include the eval tests.
 
 ## What each path measures
 
@@ -76,10 +85,12 @@ Copy [events/delivery](cases/events/delivery) under cases/ and assign a new ID. 
 | inputs.jsonl     | One object with id and input per line.                                                                                    |
 | labels.jsonl     | One object with the same id and a list of checks. Each check fixes stage, unitId, predicate and expected boolean.         |
 
-Local files are confined to the case directory. For reuse, dataset.shared points to a versioned directory under datasets/. Inputs come from that directory. Set dataset.sharedLabels to true to share labels too, as in [notes-v1](datasets/notes-v1). Joined IDs must match exactly. Bump dataset and case revisions when changing the contract. Add a new trusted grader under graders/ when the evidence needs a different interpretation. It exports a numeric revision and a pure grade function returning observed, evidence pointers and optional diagnostics.
+Local files are confined to the case directory. For reuse, dataset.shared points to a versioned directory under datasets/. Inputs come from that directory. Set dataset.sharedLabels to true to share labels too, as in [notes-v1](datasets/notes-v1). Joined IDs must match exactly. Each E2E sample must declare at least one check with stage task. Bump dataset and case revisions when changing the contract. Add a new trusted grader under graders/ when the evidence needs a different interpretation. It exports a numeric revision and a pure grade function returning observed, evidence pointers and optional diagnostics.
 
 ## Reading the report
 
 The trial identity includes case and dataset revisions, sample ID, round, trial ID and attempt ID. There is no retry on a business failure. The report keeps pass, fail, unknown and not_executed separate. Confirmed end-to-end completion divides passing positive trials by all planned positive trials. Never use the number of green component tests as an agent success rate.
 
-Node metrics group opportunities by case, scope, stage and predicate. True positives, false positives, true negatives and false negatives require complete observations. Missing evidence affects coverage, including negative cases. Duplicate receipts are separate violations. Undefined ratios are null. The cost section distinguishes queue, setup, execution and endpoint latency. Operation token totals take precedence over their calls. Request attempts are deduplicated by operation and call ID. Missing measurements stay null, with known lower bounds reported separately. Main usage is limited to the correlated Run. Other operations and shared work are outside that boundary.
+Node metrics group opportunities by case, scope, stage and predicate. Each row separates not_executed from unknown. Executed opportunities equal planned minus not_executed. Coverage divides known outcomes by executed opportunities. The plannedCoverage field keeps the fraction of all planned opportunities with known outcomes. Undefined denominators produce null.
+
+Adapters may explicitly close a stage in completeByStage or confirm individual targets in observedUnits. A later timeout preserves those facts. For example, a complete routing decision can coexist with a partial delivery window. Count observed receipts and keep unobserved targets unknown until the window closes. Adapters without finer evidence use the overall completeness flag. Duplicate receipts are separate violations. Undefined ratios are null. The cost section distinguishes queue, setup, execution and endpoint latency. Operation token totals take precedence over their calls. Request attempts are deduplicated by operation and call ID. Missing measurements stay null, with known lower bounds reported separately. Main usage is limited to the correlated Run. Other operations and shared work are outside that boundary.

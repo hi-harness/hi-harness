@@ -168,7 +168,12 @@ test('offline replay grades observations, rejects changed evidence and preserves
   await seal(out, results, manifest);
   const report = await score(out);
   const delivery = report.metrics.find((m) => m.stage === 'event-delivery');
-  assert.deepEqual([delivery.FN, delivery.FP, delivery.unknown], [1, 1, 4]);
+  assert.deepEqual(
+    [delivery.FN, delivery.FP, delivery.unknown, delivery.not_executed],
+    [1, 1, 0, 4],
+  );
+  assert.equal(delivery.coverage, 1);
+  assert.equal(delivery.plannedCoverage, 2 / 6);
   assert.equal(report.metrics.find((m) => m.stage === 'event-route').TP, 1);
   assert.equal(report.counts.not_executed, 2);
   const [file] = await readdir(join(out, 'evidence'));
@@ -195,4 +200,104 @@ test('a partial recall preserves uncertainty even with a plausible top hit', asy
   assert.equal(report.metrics[0].TP, 0);
   assert.equal(report.metrics[0].TN, 0);
   assert.equal(report.trials[0].reason, 'jev_not_available');
+});
+
+test('route evidence survives delivery timeout and skipped samples stay outside execution coverage', async (t) => {
+  const out = join(await scratch(t), 'run');
+  const p = plan(select(await discover(), { case: ['events.delivery'] }));
+  const manifest = await freeze(out, p, { scoring: {} });
+  const results = p.execution.map(({ trialId, attemptId }) => ({
+    trialId,
+    attemptId,
+    status: 'not_executed',
+  }));
+  Object.assign(results[0], {
+    status: 'unknown',
+    reason: 'timeout',
+    observation: {
+      complete: false,
+      completeByStage: { 'event-route': true, 'event-delivery': false },
+      evaluation: {
+        decisions: [
+          { target: { id: 'payments' }, tag: 'do' },
+          { target: { id: 'reconciliation' }, tag: 'record' },
+        ],
+      },
+      deliveries: [],
+      requestId: 'payments',
+    },
+  });
+  await seal(out, results, manifest);
+  const report = await score(out);
+  const route = report.metrics.find((m) => m.stage === 'event-route'),
+    delivery = report.metrics.find((m) => m.stage === 'event-delivery');
+  assert.deepEqual(
+    [route.TP, route.TN, route.unknown, route.not_executed, route.coverage],
+    [1, 1, 0, 4, 1],
+  );
+  assert.deepEqual(
+    [delivery.FN, delivery.TN, delivery.unknown, delivery.not_executed, delivery.coverage],
+    [0, 0, 2, 4, 0],
+  );
+  assert.equal(report.trials[0].verdict, 'unknown');
+});
+
+test('every E2E sample requires a task check', async (t) => {
+  const base = await scratch(t),
+    dest = join(base, 'cases', 'sample');
+  await cp(join(root, 'cases', 'goals', 'board'), dest, { recursive: true });
+  const labels = join(dest, 'labels.jsonl');
+  const row = JSON.parse(await readFile(labels, 'utf8'));
+  row.checks = row.checks.filter((c) => c.stage !== 'task');
+  await writeFile(labels, JSON.stringify(row) + '\n');
+  await assert.rejects(discover(base), /requires a task check/);
+});
+
+test('offline scoring rejects changed helper hashes', async (t) => {
+  const { codeHashes } = await import('../core/files.mjs');
+  const modules = await codeHashes();
+  for (const file of [
+    'core/archive.mjs',
+    'adapters/transport.mjs',
+    'environments/runtime.mjs',
+    'trajectories/read.mjs',
+  ])
+    assert.match(modules[file], /^[a-f0-9]{64}$/);
+  modules['adapters/transport.mjs'] = '0'.repeat(64);
+  const out = join(await scratch(t), 'run');
+  const manifest = await freeze(out, { execution: [], grading: [] }, { modules, scoring: {} });
+  await seal(out, [], manifest);
+  await assert.rejects(score(out), /Eval source changed: adapters\/transport/);
+});
+
+test('a source export can run without Git metadata', async (t) => {
+  const { gitState } = await import('../core/platform.mjs');
+  assert.deepEqual(gitState(await scratch(t)), { revision: null, dirty: null });
+});
+
+test('an interrupted receiver retains a proven misdelivery without inferring negative receipts', async (t) => {
+  const out = join(await scratch(t), 'run');
+  const p = plan(select(await discover(), { case: ['events.delivery'] }));
+  const manifest = await freeze(out, p, { scoring: {} });
+  const results = p.execution.map(({ trialId, attemptId }) => ({
+    trialId,
+    attemptId,
+    status: 'not_executed',
+  }));
+  Object.assign(results[0], {
+    status: 'unknown',
+    reason: 'timeout',
+    observation: {
+      complete: false,
+      completeByStage: { 'event-delivery': false },
+      observedUnits: { 'event-delivery': ['reconciliation'] },
+      deliveries: [{ target: 'reconciliation', requests: ['payments'] }],
+      requestId: 'payments',
+    },
+  });
+  await seal(out, results, manifest);
+  const report = await score(out);
+  const row = report.metrics.find((m) => m.stage === 'event-delivery');
+  assert.deepEqual([row.FP, row.FN, row.unknown, row.not_executed], [1, 0, 1, 4]);
+  assert.equal(report.trials[0].verdict, 'fail');
 });

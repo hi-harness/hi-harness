@@ -64,6 +64,7 @@ export function reduce(trials) {
           stage,
           predicate,
           planned: 0,
+          not_executed: 0,
           unknown: 0,
           TP: 0,
           FP: 0,
@@ -74,15 +75,19 @@ export function reduce(trials) {
       const row = groups.get(id);
       row.planned++;
       row.duplicates += check.duplicates ?? 0;
-      if (observed === null) row.unknown++;
+      if (t.verdict === 'not_executed') row.not_executed++;
+      else if (observed === null) row.unknown++;
       else row[observed ? (expected ? 'TP' : 'FP') : expected ? 'FN' : 'TN']++;
     }
   }
   const metrics = [...groups.values()].map((row) => {
     const { TP, FP, TN, FN, planned, unknown } = row;
+    const executed = planned - row.not_executed;
     return {
       ...row,
-      coverage: ratio(planned - unknown, planned),
+      executed,
+      coverage: ratio(executed - unknown, executed),
+      plannedCoverage: ratio(executed - unknown, planned),
       precision: ratio(TP, TP + FP),
       recall: ratio(TP, TP + FN),
       f1: ratio(2 * TP, 2 * TP + FP + FN),

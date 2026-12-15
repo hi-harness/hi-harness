@@ -31,7 +31,7 @@ test('an interrupted attempt retains its prefix, queued cancellations have no ag
     signal: controller.signal,
     observe: (job, kind, fields) => journal.record(job, 'engineering', kind, fields),
     async execute(job) {
-      journal.record(job, 'agent', 'event.ingested', {
+      await journal.record(job, 'agent', 'event.ingested', {
         requestId: 'one',
         payload: 'sensitive',
         token: 'private',
@@ -47,7 +47,7 @@ test('an interrupted attempt retains its prefix, queued cancellations have no ag
     results.map((r) => r.reason),
     ['worker_exit', 'cancelled', 'cancelled'],
   );
-  await seal(out, results, manifest, journal.index());
+  await seal(out, results, manifest, await journal.index());
   const archive = await restore(out, { includeTraces: true });
   const view = selectTraces(archive, { channel: 'agent' });
   assert.deepEqual(
@@ -59,7 +59,10 @@ test('an interrupted attempt retains its prefix, queued cancellations have no ag
   const engineering = selectTraces(archive, { channel: 'engineering', trial: first.trialId });
   assert.equal(engineering.trials.length, 1);
   assert.equal(engineering.trials[0].events.at(-1).fields.reason, 'worker_exit');
-  assert.equal((await score(out)).metrics[0].coverage, 0);
+  const row = (await score(out)).metrics[0];
+  assert.equal(row.coverage, 0);
+  assert.equal(row.unknown, 2);
+  assert.equal(row.not_executed, 4);
   const file = join(out, 'traces', first.attemptId + '.jsonl');
   await appendFile(file, ' ');
   await assert.rejects(score(out), /Archive changed: trace/);
@@ -78,7 +81,14 @@ test('a missing or swapped trace index cannot be downgraded to a legacy run', as
       dispatch({ ...job, adapterHash: 'invalid' }, signal, {}, (...e) => journal.record(job, ...e)),
   });
   assert.ok(results.every((r) => r.reason === 'setup_failed'));
-  await seal(out, results, manifest, journal.index());
+  assert.ok(
+    results.every(
+      (r) =>
+        r.diagnostics[0].errorName === 'AssertionError' &&
+        r.diagnostics[0].location.startsWith('files.mjs:'),
+    ),
+  );
+  await seal(out, results, manifest, await journal.index());
   const archive = await restore(out, { includeTraces: true });
   for (const { trace: events } of archive.trials) {
     assert.ok(events.some((e) => e.kind === 'setup.failed'));
@@ -123,4 +133,46 @@ test('missing public Run or call detail is an explicit gap, never a zero count',
     seen.map((e) => e.kind),
     ['run.unavailable', 'model.operation', 'calls.unavailable'],
   );
+});
+
+test('bad events and an unwritable journal stay local while sibling evidence seals', async (t) => {
+  const out = await scratch(t),
+    p = await cases();
+  const trace = { version: 1, suiteRunId: randomUUID() };
+  const manifest = await freeze(out, p, { scoring: {}, trace });
+  const journal = journals(out, trace.suiteRunId, p.execution);
+  const [bad, blocked] = p.execution;
+  await writeFile(join(out, 'traces', blocked.attemptId + '.jsonl'), 'pre-existing');
+  const results = await schedule(p.execution, {
+    parallel: 3,
+    observe: (job, kind, fields) => journal.record(job, 'engineering', kind, fields),
+    async execute(job) {
+      if (job === bad) journal.record(job, 'agent', 'INVALID');
+      journal.record(job, 'agent', 'event.ingested', { requestId: 'one' });
+      return {
+        status: 'observed',
+        observation: {
+          complete: true,
+          evaluation: { decisions: [] },
+          deliveries: [],
+          requestId: 'one',
+        },
+      };
+    },
+  });
+  await seal(out, results, manifest, await journal.index());
+  const report = await score(out);
+  assert.deepEqual(
+    report.trials.map((t) => t.traceError),
+    ['invalid_event', 'trace_write_failed', undefined],
+  );
+  const saved = await restore(out, { includeTraces: true });
+  const [a, b, c] = selectTraces(saved, {}).trials;
+  assert.ok(a.events.some((e) => e.kind === 'trace.invalid'));
+  assert.ok(a.events.some((e) => e.kind === 'event.ingested'));
+  assert.equal(b.events, null);
+  assert.equal(b.reason, 'trace_write_failed');
+  assert.equal(report.trials[1].diagnostics[0].errorCode, 'EEXIST');
+  assert.equal(c.events.at(-1).kind, 'attempt.finished');
+  assert.ok(c.events.some((e) => e.kind === 'event.ingested'));
 });

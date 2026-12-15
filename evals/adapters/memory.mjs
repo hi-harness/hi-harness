@@ -1,8 +1,9 @@
-import { createMemoryClient } from '../../packages/client-sdk/dist/index.js';
+import { createMemoryClient } from '@hi-harness/client-sdk';
 import { transport } from './transport.mjs';
 export function memory(handle) {
   return createMemoryClient(transport(handle));
 }
+/** @returns {import('@hi-harness/contracts').UpsertMemoryInput} */
 export function document({ id, content }) {
   return {
     memoryId: id,

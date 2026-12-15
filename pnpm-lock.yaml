@@ -8,21 +8,39 @@ importers:
 
   .:
     devDependencies:
+      '@hi-harness/client-sdk':
+        specifier: workspace:*
+        version: link:packages/client-sdk
       '@hi-harness/contracts':
         specifier: workspace:*
         version: link:packages/contracts
+      '@hi-harness/events':
+        specifier: workspace:*
+        version: link:packages/events
       '@hi-harness/execution':
         specifier: workspace:*
         version: link:packages/execution
       '@hi-harness/fs':
         specifier: workspace:*
         version: link:packages/fs
+      '@hi-harness/jev-client':
+        specifier: workspace:*
+        version: link:packages/jev-client
+      '@hi-harness/memory':
+        specifier: workspace:*
+        version: link:packages/memory
+      '@hi-harness/notifications':
+        specifier: workspace:*
+        version: link:packages/notifications
       '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:packages/plugin-sdk
       '@hi-harness/runtime-service':
         specifier: workspace:*
         version: link:apps/runtime-service
+      '@hi-harness/storage-sqlite':
+        specifier: workspace:*
+        version: link:plugins/storage/sqlite
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, realpath, writeFile } from 'node:fs/promises';
+import { readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -27,4 +27,19 @@ export async function moduleRef(group, name, sha) {
   const hash = digest(await readFile(path));
   if (sha !== undefined) assert.equal(hash, sha, 'Module changed: ' + name);
   return { path, hash };
+}
+
+// Pin the local runner, including helpers imported by dynamically loaded modules.
+// Package builds and remote providers remain outside this source inventory.
+export async function codeHashes(base = root) {
+  const files = ['run.mjs'];
+  for (const group of ['core', 'trajectories', 'adapters', 'environments', 'graders']) {
+    const names = await readdir(join(base, group), { recursive: true });
+    for (const name of names)
+      if (name.endsWith('.mjs')) files.push(group + '/' + name.split(sep).join('/'));
+  }
+  const entries = await Promise.all(
+    files.sort().map(async (name) => [name, digest(await readFile(await confined(base, name)))]),
+  );
+  return Object.fromEntries(entries);
 }

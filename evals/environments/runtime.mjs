@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
+import { readConfig, startRuntimeService } from '@hi-harness/runtime-service';
 
 export async function open(spec, { directory, signal, engineering }, runtimeConfigPath) {
   const token = randomUUID();

@@ -1,4 +1,4 @@
-import { projectAttention } from '../../packages/notifications/dist/index.js';
+import { projectAttention } from '@hi-harness/notifications';
 
 export async function execute(_, snapshot, { trace }) {
   const projection = projectAttention(snapshot);

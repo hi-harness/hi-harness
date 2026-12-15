@@ -20,7 +20,18 @@ export async function freeze(out, plan, metadata) {
 }
 export async function seal(out, results, manifest, traces) {
   const evidence = [];
-  for (const result of results) {
+  for (const [i, record] of results.entries()) {
+    const error = traces?.[i]?.error;
+    const details = traces?.[i]?.diagnostic;
+    const result = error
+      ? {
+          ...record,
+          traceError: error,
+          ...(details && {
+            diagnostics: [...(record.diagnostics ?? []), { phase: 'trace', ...details }],
+          }),
+        }
+      : record;
     const hash = digest(bytes(result));
     await write(join(out, 'evidence', hash + '.json'), result);
     evidence.push(hash);
@@ -32,7 +43,7 @@ export async function restore(out, { includeTraces = false } = {}) {
   async function checked(path, expected) {
     const data = await readFile(await confined(out, path));
     assert.equal(digest(data), expected, 'Archive changed: ' + path);
-    return JSON.parse(data);
+    return JSON.parse(data.toString());
   }
   const manifest = await checked('manifest.json', seal.manifest);
   assert.equal(manifest.version, 1);

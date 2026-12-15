@@ -1,7 +1,8 @@
+import { diagnostic } from '../core/diagnostics.mjs';
 import { recordRun, recordUsage } from './run-trace.mjs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createChatClient } from '../../packages/client-sdk/dist/index.js';
+import { createChatClient } from '@hi-harness/client-sdk';
 import { transport } from './transport.mjs';
 
 export async function execute(handle, { text }, { window, signal, capture, trace }) {
@@ -81,7 +82,8 @@ export async function execute(handle, { text }, { window, signal, capture, trace
           calls: calls?.map(({ id, status, usage }) => ({ id, status, usage })),
         }));
       usage = { operations, complete: !hasMore && operations.length === 1 };
-    } catch {
+    } catch (error) {
+      trace?.('usage.failed', { runId: run.runId, ...diagnostic(error) });
       usage = { complete: false, operations: [] };
     }
   }

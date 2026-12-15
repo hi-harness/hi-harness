@@ -1,4 +1,4 @@
-import { createChatClient } from '../../packages/client-sdk/dist/index.js';
+import { createChatClient } from '@hi-harness/client-sdk';
 import { transport } from './transport.mjs';
 
 // Exercise the user's explicit Goal creation action, including public readback.

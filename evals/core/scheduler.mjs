@@ -1,3 +1,4 @@
+import { diagnostic } from './diagnostics.mjs';
 import assert from 'node:assert/strict';
 
 // Each queued job keeps its place in the denominator, including cancellation.
@@ -21,11 +22,17 @@ export async function schedule(jobs, { parallel, signal, execute, observe }) {
         result = signal?.aborted
           ? { status: 'not_executed', reason: 'cancelled' }
           : await execute(job, signal);
-      } catch {
-        result = { status: 'unknown', reason: 'worker_failed' };
+      } catch (error) {
+        const details = diagnostic(error);
+        observe?.(job, 'worker.failed', details);
+        result = {
+          status: 'unknown',
+          reason: 'worker_failed',
+          diagnostics: [{ phase: 'dispatch', ...details }],
+        };
       }
       const { status, reason, httpStatus, setupMs, elapsedMs } = result;
-      observe?.(job, 'attempt.finished', {
+      await observe?.(job, 'attempt.finished', {
         status,
         reason,
         httpStatus,

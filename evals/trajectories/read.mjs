@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { confined, digest } from '../core/files.mjs';
-import { channels, fieldsOf } from './schema.mjs';
+import { channels, fieldsOf, validKind } from './schema.mjs';
 
 export async function verifyTrace(out, suiteRunId, entry, result) {
   const { trialId, attemptId } = result;
   assert.equal(entry.trialId, trialId);
   assert.equal(entry.attemptId, attemptId);
+  assert.equal(entry.error, result.traceError);
+  if (entry.error === 'trace_write_failed') {
+    assert.equal(entry.terminal, result.status);
+    assert.equal(entry.digest, undefined);
+    return null;
+  }
   assert.match(attemptId, /^[a-f0-9-]{36}$/);
   const file = await confined(out, 'traces/' + attemptId + '.jsonl');
   const data = await readFile(file);
@@ -24,6 +30,7 @@ export async function verifyTrace(out, suiteRunId, entry, result) {
     assert.ok(Number.isFinite(e.atMs) && e.atMs >= last);
     last = e.atMs;
     assert.ok(channels.includes(e.channel));
+    assert.ok(validKind(e.kind));
     assert.deepEqual(e.fields, fieldsOf(e.fields));
     return e;
   });
@@ -59,7 +66,7 @@ export function selectTraces({ metadata, trials }, filters) {
       evidence: hash,
       ...(trace && { truncated: trace.some((e) => e.kind === 'trace.truncated') }),
       events: trace?.filter((e) => !channel || channel === e.channel) ?? null,
-      ...(!trace && { reason: 'trace_unavailable' }),
+      ...((result.traceError || !trace) && { reason: result.traceError ?? 'trace_unavailable' }),
     })),
   };
 }

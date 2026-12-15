@@ -19,13 +19,13 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "pnpm build && pnpm test:daily",
-    "test:daily": "node scripts/dev/test.mjs unit integration",
+    "test:daily": "node scripts/dev/test.mjs unit integration && pnpm eval:test",
     "test:unit": "node scripts/dev/test.mjs unit",
     "test:integration": "node scripts/dev/test.mjs integration",
     "test:e2e": "node scripts/dev/test.mjs e2e",
     "test:platform": "node scripts/dev/test.mjs platform",
-    "check": "pnpm check:workspace && pnpm format:check && pnpm typecheck",
-    "check:full": "pnpm check:workspace && pnpm format:check && pnpm build && node scripts/dev/test.mjs unit integration e2e platform",
+    "check": "pnpm check:workspace && pnpm format:check && pnpm typecheck && pnpm eval:check",
+    "check:full": "pnpm check:workspace && pnpm format:check && pnpm build && pnpm eval:check && pnpm eval:test && node scripts/dev/test.mjs unit integration e2e platform",
     "clean": "tsc --build --clean && node scripts/build/clean.mjs",
     "demo:decision": "pnpm build && node --import ./scripts/dev/distribution.mjs --env-file-if-exists=.env.local scripts/dev/decision-demo.mjs",
     "desktop:dev": "pnpm --filter @hi-harness/design-tokens build && pnpm --filter @hi-harness/desktop dev",
@@ -51,7 +51,9 @@
     "mobile:check": "pnpm --filter @hi-harness/hub build && pnpm --filter @hi-harness/contracts build && pnpm --filter @hi-harness/client-sdk build && pnpm --filter @hi-harness/design-tokens build && pnpm --filter @hi-harness/secure-transport build && pnpm --filter @hi-harness/mobile typecheck && pnpm --filter @hi-harness/mobile test:unit && pnpm --filter @hi-harness/mobile bundle:check",
     "mobile:start": "pnpm --filter @hi-harness/mobile start",
     "hub:start": "pnpm --filter @hi-harness/hub start",
-    "build:web": "pnpm --filter @hi-harness/web build"
+    "build:web": "pnpm --filter @hi-harness/web build",
+    "eval:check": "tsc -p evals/tsconfig.json",
+    "eval:test": "node --test \"evals/tests/*.test.mjs\""
   },
   "devDependencies": {
     "@hi-harness/runtime-service": "workspace:*",
@@ -65,6 +67,12 @@
     "@hi-harness/execution": "workspace:*",
     "ws": "8.22.0",
     "yaml": "2.9.1",
-    "marked": "18.0.11"
+    "marked": "18.0.11",
+    "@hi-harness/client-sdk": "workspace:*",
+    "@hi-harness/events": "workspace:*",
+    "@hi-harness/notifications": "workspace:*",
+    "@hi-harness/memory": "workspace:*",
+    "@hi-harness/jev-client": "workspace:*",
+    "@hi-harness/storage-sqlite": "workspace:*"
   }
 }

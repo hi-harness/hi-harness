@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { access, readFile } from 'node:fs/promises';
+import { access, glob, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import ts from 'typescript';
 import {
@@ -272,6 +272,31 @@ for (const { directory, manifest } of workspaces) {
         );
       }
     }
+  }
+}
+
+// The root eval CLI composes public packages as dev dependencies. Its dynamic
+// loaders resolve local, hash-checked modules. Check literal imports here.
+const evalRoot = path.join(root, 'evals');
+const { devDependencies } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+for await (const file of glob('**/*.mjs', { cwd: evalRoot, exclude: ['**/node_modules/**'] })) {
+  const full = path.join(evalRoot, file);
+  const { importedFiles } = ts.preProcessFile(await readFile(full, 'utf8'), true, true);
+  for (const { fileName: ref } of importedFiles) {
+    if (ref.startsWith('node:')) continue;
+    if (ref.startsWith('.')) {
+      assert.ok(
+        path.resolve(path.dirname(full), ref).startsWith(evalRoot + path.sep),
+        `${full}: relative import crosses eval boundary`,
+      );
+      continue;
+    }
+    const name = ref.split('/').slice(0, 2).join('/');
+    const subpath = ref === name ? '.' : '.' + ref.slice(name.length);
+    assert.ok(
+      devDependencies[name] === 'workspace:*' && byName.get(name)?.manifest.exports?.[subpath],
+      `${full}: undeclared or private eval import ${ref}`,
+    );
   }
 }
 

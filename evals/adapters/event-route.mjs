@@ -1,7 +1,4 @@
-import {
-  createEventService,
-  createEventDecisionService,
-} from '../../packages/events/dist/index.js';
+import { createEventService, createEventDecisionService } from '@hi-harness/events';
 
 // Upstream actions are fixtures. Target inboxes and delivery use the public Event service.
 export async function execute(
@@ -11,6 +8,7 @@ export async function execute(
 ) {
   if (mergeWindowMs !== 0) throw Error('This adapter requires immediate flush');
   const deliveries = [];
+  let checkpoint;
   const service = createEventService({
     storage,
     snapshot: async () => snapshot,
@@ -35,6 +33,8 @@ export async function execute(
           target: delivery.target.id,
           requests,
         });
+        // A confirmed local acceptance remains observable even if a later delivery hangs.
+        checkpoint?.();
         return { batch_id: delivery.deliveryId, status: 'accepted' };
       },
     },
@@ -54,6 +54,22 @@ export async function execute(
       action: tag,
       source: 'fixed-actions',
     });
+  const routed = receipt.status === 'persisted' && evaluation.status === 'decided';
+  const snapshotOf = (delivered) => ({
+    receipt,
+    evaluation,
+    deliveries: [...deliveries],
+    observedUnits: {
+      'event-delivery': deliveries
+        .filter((d) => d.requests.includes(event.request_id))
+        .map((d) => d.target),
+    },
+    requestId: event.request_id,
+    complete: routed && delivered,
+    completeByStage: { 'event-route': routed, 'event-delivery': routed && delivered },
+  });
+  checkpoint = () => capture(snapshotOf(false));
+  checkpoint();
   await service.processDeliveries(context);
   trace('delivery.observed', {
     ...correlation,
@@ -62,13 +78,7 @@ export async function execute(
     count: deliveries.length,
   });
   return {
-    observation: {
-      receipt,
-      evaluation,
-      deliveries,
-      requestId: event.request_id,
-      complete: receipt.status === 'persisted' && evaluation.status === 'decided',
-    },
+    observation: snapshotOf(true),
     usage: { operations: [], complete: true },
   };
 }

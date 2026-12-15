@@ -1,4 +1,5 @@
-import { createChatClient } from '../../packages/client-sdk/dist/index.js';
+import { diagnostic } from '../core/diagnostics.mjs';
+import { createChatClient } from '@hi-harness/client-sdk';
 import { transport } from './transport.mjs';
 
 // This diagnostic read has its own small budget after the task window. Never copy
@@ -51,8 +52,8 @@ export async function recordRun(handle, receipt, run, trace) {
       count,
       complete: Boolean(detail.endedAt) && count === run.toolCalls,
     });
-  } catch {
-    trace('run.unavailable', { ...base, reason: 'detail_unavailable' });
+  } catch (error) {
+    trace('run.unavailable', { ...base, reason: 'detail_unavailable', ...diagnostic(error) });
   }
 }
 

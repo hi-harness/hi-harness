@@ -11,7 +11,7 @@ The [offline replay test](tests/platform.test.mjs) constructs a wrong delivery f
 | Routing decision | Select payments only    | payments = do, reconciliation = record               | Selection matches, one TP and one TN |
 | Receiver ledger  | Accept at payments only | The same request was accepted at reconciliation only | Delivery diverges, one FN and one FP |
 
-The first **observed** divergence lies between selection and acceptance. This case fixes the upstream decision, so it provides no evidence about model quality. Without a dispatch record, the exact cause remains unresolved. Inspect the dispatch target and downstream receiver mapping next. If the receiver window were incomplete, the observed misdelivery would still be an FP, but the missing payments receipt would be unknown. This requires per-source coverage. The current scorer uses one completeness flag for the entire observation.
+The first **observed** divergence lies between selection and acceptance. This case fixes the upstream decision, so it provides no evidence about model quality. Without a dispatch record, the exact cause remains unresolved. Inspect the dispatch target and downstream receiver mapping next. If the receiver window were incomplete, the observed misdelivery would still be an FP, but the missing payments receipt would be unknown. This requires per-source coverage. The delivery adapter checkpoints routing before delivery begins and records each accepted target. The scorer keeps these facts even if a later step times out.
 
 **What works today.** Run the offline suite in the [guide](README.md#run-a-selection) and verify its archive with the score command. The following example reads a real local result. The normal offline run should deliver correctly.
 
@@ -65,13 +65,13 @@ flowchart LR
 ```
 
 - **Producers** receive an append-only recorder scoped to a trial and attempt. The scheduler emits queue, admission and cancellation events. The worker emits setup, execution and cleanup boundaries. Adapters emit only facts available through public APIs or declared receivers. No product-specific tracing hooks, private tables or answers enter the execution path.
-- **The parent writer** stamps and appends small allowlisted records outside the worker directory as IPC events arrive. A parent crash leaves an unsealed diagnostic prefix. A write failure prevents sealing. Never replay a product action to repair telemetry.
+- **The parent writer** stamps and appends small allowlisted records outside the worker directory as IPC events arrive. A parent crash leaves an unsealed diagnostic prefix. Writes are serialized asynchronously per active attempt. An invalid event leaves an explicit gap. A journal write failure marks that attempt trace_write_failed in the evidence and index. Its diagnostic prefix stays unverified. Other attempts still seal when the output directory can store evidence and the seal. Never replay a product action to repair telemetry.
 - **Graders** consume the final or partial observation with its existing evidence pointers. Both score and trace verify journal integrity. Neither requires a live environment.
 - **A future analyzer** can join checks to the journal offline. Automatic diagnosis, version comparisons and step replay remain out of scope for collection.
 
 ## Version 1 on disk
 
-The manifest identifies the schema and suite run. The seal indexes `traces/<attemptId>.jsonl` in plan order alongside the evidence hashes. Each entry records trial ID, attempt ID, counts for total and agent events, terminal execution status and SHA-256 of the exact stream bytes. Both readers verify identity, digest, channel, sequence, monotonic time, counts and terminal status. Checksums assume a trusted seal.
+The manifest identifies the schema and suite run. The seal indexes `traces/<attemptId>.jsonl` in plan order alongside the evidence hashes. Each successfully written entry records trial ID, attempt ID, counts for total and agent events, terminal execution status and SHA-256 of the exact stream bytes. Both readers verify identity, digest, channel, sequence, monotonic time, counts and terminal status. Checksums assume a trusted seal.
 
 The following abbreviated pair shows how an action and its engineering checkpoint share one timeline. IDs and times are illustrative.
 

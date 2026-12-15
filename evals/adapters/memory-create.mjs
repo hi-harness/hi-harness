@@ -11,6 +11,7 @@ export async function execute(handle, input, { capture, trace }) {
   });
   capture({ receipt });
   const saved = await client.get(input.id);
+  if (!saved || !('content' in saved)) throw Error('Missing memory document');
   trace('memory.read', {
     stage: 'memory-create',
     memoryId: saved.memoryId,

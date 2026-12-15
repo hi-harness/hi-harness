@@ -1,3 +1,4 @@
+import { gitState, systemEnv } from './core/platform.mjs';
 import { configure } from './environments/config.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -6,15 +7,15 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { discover, select, plan } from './core/catalog.mjs';
-import { root, bytes, write, moduleRef } from './core/files.mjs';
+import { bytes, write, moduleRef, codeHashes } from './core/files.mjs';
 import { journals } from './trajectories/journal.mjs';
 import { selectTraces } from './trajectories/read.mjs';
 import { freeze, seal, restore } from './core/archive.mjs';
 import { schedule } from './core/scheduler.mjs';
 import { dispatch } from './core/process.mjs';
 
-const many = { type: 'string', multiple: true };
-const single = { type: 'string' };
+const many = /** @type {const} */ ({ type: 'string', multiple: true });
+const single = /** @type {const} */ ({ type: 'string', multiple: false });
 const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
@@ -75,12 +76,14 @@ if (command === 'trace') {
     const frozen = plan(selected, Number(values.repeat ?? 1));
     const scoring = {};
     for (const name of ['metrics', 'score']) scoring[name] = (await moduleRef('core', name)).hash;
-    const revision = execFileSync('git', ['rev-parse', 'HEAD'], {
-      cwd: root,
-      encoding: 'utf8',
-    }).trim();
     const trace = { version: 1, suiteRunId: randomUUID() };
-    const metadata = { revision, node: process.version, scoring, trace };
+    const metadata = {
+      ...gitState(),
+      modules: await codeHashes(),
+      node: process.version,
+      scoring,
+      trace,
+    };
     const settings = await configure(selected);
     Object.assign(metadata, settings.metadata);
     const manifest = await freeze(out, frozen, metadata);
@@ -98,17 +101,20 @@ if (command === 'trace') {
           journal.record(job, channel, kind, fields),
         ),
     });
-    await seal(out, results, manifest, journal.index());
+    const traces = await journal.index();
+    await seal(out, results, manifest, traces);
+    const traceErrors = traces.filter((t) => t.error).length;
+    if (traceErrors) console.error('Attempts with trace errors:', traceErrors);
     // Run the same offline entry point as a later replay, after all environments close.
     const report = JSON.parse(
       execFileSync(process.execPath, [fileURLToPath(import.meta.url), 'score', '--out', out], {
         encoding: 'utf8',
         maxBuffer: 64 * 1024 * 1024,
-        env: {},
+        env: systemEnv(),
       }),
     );
     await write(join(out, 'report.json'), report);
     console.log(bytes({ counts: report.counts, report: join(out, 'report.json') }));
-    if (report.counts.pass !== results.length) process.exitCode = 1;
+    if (traceErrors || report.counts.pass !== results.length) process.exitCode = 1;
   }
 }

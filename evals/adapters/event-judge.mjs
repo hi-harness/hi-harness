@@ -1,4 +1,4 @@
-import { createEventDecisionService } from '../../packages/events/dist/index.js';
+import { createEventDecisionService } from '@hi-harness/events';
 export async function execute({ snapshot, provider }, { event, receivedAt }, { trace }) {
   const common = { stage: 'event-judge', requestId: event.request_id, source: 'decision-service' };
   for (const rule of snapshot.routing_rules)

@@ -70,6 +70,11 @@ async function descriptor(folder, base) {
       ),
       'Unknown check field',
     );
+    if (scope === 'e2e')
+      assert.ok(
+        checks.some((c) => c.stage === 'task'),
+        'E2E sample requires a task check: ' + sampleId,
+      );
     const keys = new Set();
     for (const { stage, unitId, predicate, expected } of checks) {
       const key = JSON.stringify([stage, unitId, predicate]);

@@ -1,5 +1,5 @@
-import { createMemoryService, parseMemoryConfiguration } from '../../packages/memory/dist/index.js';
-import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { createMemoryService, parseMemoryConfiguration } from '@hi-harness/memory';
+import { openSqliteStorage } from '@hi-harness/storage-sqlite';
 import { document } from '../adapters/memory.mjs';
 
 export async function open({ notes }, { directory, trialId }) {

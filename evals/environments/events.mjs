@@ -1,4 +1,4 @@
-import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { openSqliteStorage } from '@hi-harness/storage-sqlite';
 
 export async function open({ snapshot, mergeWindowMs }, { directory, trialId }) {
   const storage = await openSqliteStorage({ dataRoot: directory });
