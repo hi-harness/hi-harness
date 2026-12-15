@@ -279,7 +279,10 @@ for (const { directory, manifest } of workspaces) {
 // loaders resolve local, hash-checked modules. Check literal imports here.
 const evalRoot = path.join(root, 'evals');
 const { devDependencies } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
-for await (const file of glob('**/*.mjs', { cwd: evalRoot, exclude: ['**/node_modules/**'] })) {
+for await (const file of glob(
+  ['run.mjs', '{core,adapters,environments,graders,trajectories}/**/*.mjs'],
+  { cwd: evalRoot, exclude: ['**/node_modules/**'] },
+)) {
   const full = path.join(evalRoot, file);
   const { importedFiles } = ts.preProcessFile(await readFile(full, 'utf8'), true, true);
   for (const { fileName: ref } of importedFiles) {

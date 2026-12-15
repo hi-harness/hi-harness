@@ -376,6 +376,23 @@ function createJevReranker(usageSink) {
   };
 }
 
+async function attachFromLines(service, ctx, items) {
+  const docCache = new Map();
+  for (const it of items) {
+    const start = it.sourceSpan?.start ?? 0;
+    if (start > 0) {
+      let doc = docCache.get(it.memoryId);
+      if (doc === undefined) {
+        doc = await service.get(ctx, it.memoryId).catch(() => null);
+        docCache.set(it.memoryId, doc);
+      }
+      if (doc?.content) {
+        it.fromLine = doc.content.slice(0, start).split(/\r?\n/).length;
+      }
+    }
+  }
+}
+
 function formatRecallContext(items) {
   const seen = new Set();
   const blocks = [];
@@ -917,6 +934,7 @@ async function processOne({ entry, idx }) {
       now: qDateIso,
     });
     const tRet = Math.round(performance.now() - t0);
+    await attachFromLines(a4.service, a4.ctx, rec.items);
     const ctxText = formatRecallContext(rec.items);
     const tok = countO200k(ctxText);
     await a4.service.close();
@@ -972,6 +990,7 @@ async function processOne({ entry, idx }) {
         maxContentChars: 12000,
         now: qDateIso,
       });
+      await attachFromLines(g.service, g.ctx, rec.items);
       arm5Snap = {
         rec,
         tRet: Math.round(performance.now() - t0),
@@ -1009,6 +1028,7 @@ async function processOne({ entry, idx }) {
           maxContentChars: 12000,
           now: qDateIso,
         });
+        await attachFromLines(gService, g.ctx, rec.items);
         arm6Snap = {
           rec,
           tRet: Math.round(performance.now() - t0),
@@ -1039,6 +1059,7 @@ async function processOne({ entry, idx }) {
             if (top5.length >= 5) break;
           }
         }
+        await attachFromLines(gService, g.ctx, top5);
         arm7Snap = { rec, top3: top5, tRet, ctxText: formatRecallContext(top5) };
       }
       await gService.close();

@@ -271,14 +271,27 @@ test('combined local and remote Top3 includes compact relative references and a 
   assert.equal(items[0].path, 'local/one');
   assert.equal(items[1].path, 'remote/memory/remote.md');
   assert.match(items[2].content, /全文见路径/);
-  assert.equal(result.recalledMemories[2].excerpt, items[2].content);
+  assert.ok(result.recalledMemories[2].excerpt.endsWith('…'));
+  assert.ok(items[2].content.startsWith(result.recalledMemories[2].excerpt.slice(0, -1)));
   for (const text of [result.text, result.initialText])
-    assert.ok(Buffer.byteLength(text, 'utf8') + 32 <= 3000);
+    assert.ok(Buffer.byteLength(text, 'utf8') + 32 <= 18000);
   assert.doesNotMatch(result.text, /memoryId|readPath|sourceUri/);
 });
 
+test('long recalled excerpts center around query matches instead of prefix-truncating', async () => {
+  const padding = 'Introductory filler text about unrelated weekend chores. '.repeat(25);
+  const longNote = `${padding}We used Mod Podge sealant for the newspaper flower vase.`;
+  const result = await compileMemoryInjection(context, {
+    query: 'What sealant did you recommend for the newspaper flower vase?',
+    recalls: [recall([{ memoryId: 'vase-doc', content: longNote, confidence: 0.9 }])],
+  });
+  const item = parse(result.text).items[0];
+  assert.match(item.content, /Mod Podge/);
+  assert.match(item.content, /全文见路径/);
+});
+
 test('a recalled excerpt follows the budget of each prompt when a previous item is omitted', async () => {
-  const first = { content: 'a'.repeat(2000), confidence: 0.95 };
+  const first = { content: 'a'.repeat(17000), confidence: 0.95 };
   const previous = await compileMemoryInjection(context, {
     query: 'q',
     recalls: [recall([first])],

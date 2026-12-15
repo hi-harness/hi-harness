@@ -149,3 +149,15 @@ Authoring rules:
 - **Stage metrics and coverage**: Checks are grouped by case, scope, stage, and predicate. Each row keeps `not_executed` separate from `unknown` (`executed = planned - not_executed`). `coverage` divides known outcomes by executed opportunities; `plannedCoverage` keeps the fraction of all planned opportunities with known outcomes. Undefined denominators stay `null`.
 - **Partial observations and duplicates**: Adapters can close individual stages (`completeByStage`) or confirm specific targets (`observedUnits`) so a later timeout preserves already-observed facts (e.g., a complete routing decision alongside a partial delivery window). Adapters without finer evidence fall back to the overall `complete` flag. Duplicate receipts are tracked as separate violations.
 - **Latency and token costs**: The cost section separates queue, setup, execution, and endpoint latency. Operation token totals take precedence over constituent call totals, and request attempts are deduplicated by operation and call ID. Missing measurements stay `null`, with known lower bounds reported separately. Main usage is scoped strictly to the correlated Run.
+
+## Regression suite (#263)
+
+The 19-case engineering regression suite introduced in [#263](https://github.com/hi-harness/hi-harness/pull/263) (`evals/suite.json`, `evals/harness/`, `evals/controlled/`, and `evals/cases/PUBLIC-*.json`) remains intact and runs through `evals/regression.mjs`:
+
+```sh
+node evals/regression.mjs suite --list
+node evals/regression.mjs suite --setup "$scratch/setup" --parallel 4 --out "$scratch/suite"
+node evals/regression.mjs score --full-suite --out "$scratch/suite"
+```
+
+Keep engineering regression results separate from capability metrics until those cases are migrated into the directory-based catalog.

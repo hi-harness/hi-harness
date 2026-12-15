@@ -18,7 +18,97 @@ export interface MemoryContextAssessor {
 export const memoryInjectionMinConfidence = 0.7;
 export const memoryInjectionTopK = 5;
 /** UTF-8 bytes bound byte/subword token counts; reserve includes framing. */
-export const memoryInjectionMaxTokens = 3000;
+export const memoryInjectionMaxTokens = 18000;
+const memoryInjectionPreviewBytes = 1024;
+const previewStopwords = new Set([
+  'what',
+  'when',
+  'where',
+  'which',
+  'who',
+  'whom',
+  'whose',
+  'why',
+  'how',
+  'many',
+  'much',
+  'did',
+  'does',
+  'have',
+  'has',
+  'had',
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'that',
+  'this',
+  'about',
+  'into',
+  'your',
+  'you',
+  'was',
+  'were',
+  'are',
+  'can',
+  'could',
+  'would',
+  'should',
+]);
+
+function centerExcerpt(content: string, query: string, maxBytes = memoryInjectionPreviewBytes) {
+  if (Buffer.byteLength(content, 'utf8') <= maxBytes) return content;
+  const rawTerms = query.toLowerCase().match(/[a-z0-9]{3,}|[\u4e00-\u9fff]{2,}/g) ?? [];
+  const terms = [...new Set(rawTerms.filter((w) => !previewStopwords.has(w)))];
+  const lower = content.toLowerCase();
+  const hits: number[] = [];
+  for (const term of terms) {
+    let idx = 0;
+    while ((idx = lower.indexOf(term, idx)) !== -1) {
+      hits.push(idx);
+      idx += term.length;
+    }
+  }
+  let center = 0;
+  if (hits.length > 0) {
+    hits.sort((a, b) => a - b);
+    let bestCount = 0;
+    let bestPos = hits[0]!;
+    for (let i = 0; i < hits.length; i++) {
+      let c = 0;
+      for (let j = i; j < hits.length && hits[j]! - hits[i]! <= maxBytes; j++) c++;
+      if (c > bestCount) {
+        bestCount = c;
+        bestPos = hits[Math.floor(i + c / 2)]!;
+      }
+    }
+    center = bestPos;
+  }
+  const chars = Array.from(content);
+  let charCenter = 0;
+  let utf16 = 0;
+  while (charCenter < chars.length && utf16 < center) {
+    utf16 += chars[charCenter]!.length;
+    charCenter++;
+  }
+  let start = Math.max(0, charCenter - Math.floor(maxBytes / 3));
+  let end = start;
+  let bytes = 0;
+  while (end < chars.length) {
+    const b = Buffer.byteLength(chars[end]!, 'utf8');
+    if (bytes + b > maxBytes) break;
+    bytes += b;
+    end++;
+  }
+  while (start > 0 && bytes < maxBytes - 32) {
+    const b = Buffer.byteLength(chars[start - 1]!, 'utf8');
+    if (bytes + b > maxBytes) break;
+    start--;
+    bytes += b;
+  }
+  return (start > 0 ? '…' : '') + chars.slice(start, end).join('') + '…（全文见路径）';
+}
 /** Optional relevance scoring must leave room for the surrounding conversation preparation. */
 const memoryRelevanceTimeoutMs = 5_000;
 const withinBudget = (text: string) =>
@@ -218,13 +308,8 @@ export async function compileMemoryInjection(
     const packed: typeof compact = [];
     for (const [index, item] of compact.entries()) {
       let content = item.content;
-      if (item.path && Buffer.byteLength(content, 'utf8') > 640) {
-        let preview = '';
-        for (const char of content) {
-          if (Buffer.byteLength(preview + char, 'utf8') > 384) break;
-          preview += char;
-        }
-        content = preview + '…（全文见路径）';
+      if (item.path && Buffer.byteLength(content, 'utf8') > memoryInjectionPreviewBytes) {
+        content = centerExcerpt(content, input.query, memoryInjectionPreviewBytes);
       }
       if (!withinBudget(encode([...packed, { ...item, content }]))) {
         if (!item.path) continue;

@@ -260,7 +260,7 @@ export function withMemoryRead(
         {
           name: 'memory_get',
           description:
-            '读取召回记忆全文。path 使用注入中的相对路径：local/<memoryId> 或 remote/memory/<file>.md。不是文件系统路径；from 从1起，lines最多120。',
+            '读取召回记忆全文。path 使用注入中的相对路径：local/<memoryId> 或 remote/memory/<file>.md。不是文件系统路径；from 从1起（可传 memory_search 返回的 fromLine），lines最多120。',
           inputSchema: z.toJSONSchema(input, { target: 'draft-7', io: 'input' }) as Record<
             string,
             JsonValue
@@ -441,9 +441,28 @@ export function withMemoryRead(
           const visibleChunks = new Set(visible.map((item) => item.chunkId));
           const found = result.items.filter((item) => visibleChunks.has(item.chunkId));
           const history = new Map<string, number | undefined>();
+          const docCache = new Map<string, string | undefined>();
           const items = await Promise.all(
             found.map(async (item) => {
-              const output = searchResultItem(item);
+              let fromLine = 1;
+              if (item.sourceSpan.start > 0) {
+                let docContent = docCache.get(item.memoryId);
+                if (!docCache.has(item.memoryId)) {
+                  const full =
+                    typeof reader.store.get === 'function'
+                      ? await reader.store.get(context, item.memoryId).catch(() => null)
+                      : null;
+                  docContent = full && 'content' in full ? full.content : undefined;
+                  docCache.set(item.memoryId, docContent);
+                }
+                if (docContent) {
+                  fromLine = docContent.slice(0, item.sourceSpan.start).split(/\r?\n/).length;
+                }
+              }
+              const output = {
+                ...searchResultItem(item),
+                ...(fromLine > 1 ? { fromLine } : {}),
+              };
               if (!item.memoryId.startsWith(generatedMemoryIdPrefix)) {
                 history.set(item.memoryId, undefined);
                 return output;
@@ -538,7 +557,7 @@ export function withMemoryRead(
             : doc.content;
         const all = content.split(/\r?\n/);
         const excerpt = all.slice(from - 1, from - 1 + lines).join('\n');
-        let text = excerpt.slice(0, 12000);
+        let text = excerpt.slice(0, 18000);
         if (/[\uD800-\uDBFF]$/.test(text)) text = text.slice(0, -1);
         const returned = from > all.length ? 0 : text.split('\n').length;
         return {
