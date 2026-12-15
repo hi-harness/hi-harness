@@ -1,4 +1,6 @@
-# @hh/fs
+# @hi-harness/fs
+
+`createPrivateDirectory(path, { exclusive: true })` 在已有的父目录中创建新目录。文件、目录或符号链接占用同名路径时创建失败。默认模式仍递归创建缺失的父目录。
 
 `resolveWorkspaceFile` 供桌面宿主定位已授权根目录内的普通文件。调用方负责按身份与会话选根；定位和有界读取共用对子路径、链接及文件类型的检查。
 
@@ -12,7 +14,7 @@ publishPrivateTextSnapshot 按文件加跨进程锁，支持字符串和分块�
 
 `localFileRevision` 使用文件标识和纳秒级修改时间比较本地原子发布，不读取文件内容；路径不存在返回 null。
 
-本地存储清理凭据包含设备号、inode 和创建时间，暂存前后都要核对。只有设备号和 inode 的旧凭据仍可用于打开已有实例。持有这类旧凭据时，清理和覆盖保留原文件，并报告校验失败。
+本地存储清理凭据统一使用重启稳定的 inode（`ino:<inode>`）和捕获时间（`capturedAt`）核验身份，同时兼容旧版 `<dev>:<ino>` 与 `v2:<dev>:<ino>:<birthtimeNs>` 凭据；暂存前后都会核对同挂载点、inode 匹配及目标创建时间不晚于 `capturedAt`，校验失败或路径越界时保留原文件。
 
 产品文件 IO 边界，不承担数据库事务。实现包括异步/同步 UTF-8 读取、可选配置读取、受信包资源读取、目录/文件准备和私密文件写入。同步读取仅用于要求同步注册的原生插件加载器。
 
@@ -31,6 +33,8 @@ readLocalConfigText 检查普通文件、UTF-8 和读取上限（默认 1 MiB）
 updatePrivateTextFile 用于私密文件的同步变换：跨进程加锁后读取最新内容，再使用既有私密原子写替换文件；仅获取锁时等待，写入结果未知时不重放变换。更新目录设为 0700，文件为 0600，拒绝对符号链接更新；进程崩溃遗留的锁按 proper-lockfile 的过期机制恢复。该方法不实现草案 FileStore 的全部能力。
 
 公开入口见 api.ts/index.ts。相关回归见[file-credentials.integration.test.mjs](../../tests/accounts/file-credentials.integration.test.mjs)。
+
+`readNpmArchive` 仅读取本地 npm 包中的普通文件，限制条目数量、单文件大小和总大小，拒绝链接、路径逃逸与重复条目。调用方可通过 `{ maxFiles, maxBytes }` 进一步收紧普通文件数量和总大小。读取每个条目头时检查限额，超限即中止解压。校验过程不会解包到磁盘。
 
 readPackageAsset 接收可信包根目录和已经匹配 manifest 白名单的相对路径，检查普通文件、真实路径 containment 和 8 MiB 单文件上限，返回二进制。SHA-256 校验由 plugin-sdk 负责；不允许用它实现任意 HTTP 文件读取。
 

@@ -1,4 +1,10 @@
-# @hh/gateway
+# @hi-harness/gateway
+
+`POST /v1/plugins/install` 的 `reviewPermissions: true` 请求返回受限的审批或失败信息，不返回 npm 输出或插件异常。`POST /v1/plugins/uninstall` 接受 `{ target, by?, purge? }`，其中 `by` 可为 `id` 或 `package`。两个入口都要求插件管理和 Runtime 安装权限。
+
+桌面针对 npm 插件和试装的配置保存、启停，以及安装、升级、回退、撤权、结束试装和卸载确认均附带 `installationId`。首次安装传 `null`，过期目标返回 HTTP 409。重新授权使用 `POST /v1/plugins/update` 的独立命令 `{ reapprove, installationId, permissions }`，仅对匹配的实例和完整撤权集合生效。
+
+同一安装入口接受 `{ spec, rollback: true, reviewPermissions: true, allow? }` 回退历史版本，或 `{ trial, inspect?: true }` 检查与试装本地包。检查时不执行插件。试装请求体上限 12 MiB，文件解码后及解压后各限 8 MiB、512 项。卸载入口接受 `{ trialId }` 结束当前会话的桌面试装。`POST /v1/plugins/update` 接受 `{ revoke, permissions }` 撤销指定插件权限并停用。上述操作均复用安装授权。
 
 `GET /v1/background-budget` 返回当前账号跨 Agent 的本机预算快照；`POST` 接受 `{limit?, timezone?}`（limit 为 1/2/5/10 亿或 null），不接受客户端指定主体。复用账号鉴权；原生工具专用凭据不可访问。配置校验和周期策略由后台预算服务负责，不受历史统计日期过滤影响。
 
@@ -12,7 +18,7 @@
 
 唯一 NestJS HTTP/WS 入口，只绑定 loopback。核心 API 用 Controller/Guard/Filter，原生 WebSocket 由 WebSocketGateway + WsAdapter 提供；release Runtime/Goal/Event/Channel 路由作为同一 Nest 应用的中间件接入，共用认证、Origin、日志、RT 与 drain。
 
-POST /v1/diagnostics/export 接受 from/to 时间范围，以当前账号和 Agent 导出诊断 ZIP（JSON 返回文件名、Base64、字节数和缺失项提示）。与渠道配置解耦，仅接受账号认证；不接受原生扩展凭据、客户端指定路径或作用域。超限返回 413，重复导出返回 409。筛选与容量约束见 @hh/diagnostics。
+POST /v1/diagnostics/export 接受 from/to 时间范围，以当前账号和 Agent 导出诊断 ZIP（JSON 返回文件名、Base64、字节数和缺失项提示）。与渠道配置解耦，仅接受账号认证；不接受原生扩展凭据、客户端指定路径或作用域。超限返回 413，重复导出返回 409。筛选与容量约束见 @hi-harness/diagnostics。
 
 GET /v1/diagnostics/upload 返回当前身份的上传能力和最近任务；POST 同路径接受 from/to，以 202 返回后台任务。沿用账号认证、Agent 隔离和标准错误，不接受原生扩展凭据。任务不随 HTTP 请求或页面关闭取消；进度由 GET 获取，界面只在任务运行期间继续查询。
 
@@ -24,6 +30,8 @@ GET /v1/diagnostics/upload 返回当前身份的上传能力和最近任务；PO
 
 GET /v1/chat/conversations/main 返回主聊元数据及已选 Runtime，POST 同路径打开指定 Runtime 的主聊；完整应用与独立采集服务共用这组桌面接口。
 
+`POST /v1/chat/conversations/:id/messages?response=receipt` 与默认发送接口共用身份、请求体和交付语义，仅返回 `messageId` 和可选的 `steering`；省略该查询参数时返回 ChatSnapshot。
+
 POST /v1/chat/conversations/:id/reconcile 请求核对该会话结果未知的执行并返回当前 ChatSnapshot；受理不代表结果已确定，最终状态沿已有同步更新。没有未知执行时返回 409，不创建新消息或执行。
 
 POST /v1/chat/conversations/:id/steer 接受 runId/clientMessageId/text，沿可信身份调用会话服务及 Execution，返回含持久交付回执的 ChatSnapshot；原执行已结束或身份不匹配拒绝，不降级到 messages。该路由与现有聊天 API 共用认证、日志模板及同步。
@@ -34,7 +42,7 @@ GET /v1/goals/:id/conversation 校验目标归属后读取或创建会话元数�
 
 功能路由的 HTTP 401 区分连接认证失败 `unauthenticated` 与来源授权失败 `unauthorized`；客户端按错误码提示检查连接配置或重新授权来源。
 
-通过 @hh/observability 记录 HTTP 结束/中断与 rtMs、WS 连接/认证/关闭/错误。记录身份和路由模板，不写 token、请求正文或查询串。HTTP/WS 有大小、Origin、心跳、慢消费者与关闭控制。WS 同步落库后的消息、Turn 和 run.updated 过程事件，不是独立业务执行通道。
+通过 @hi-harness/observability 记录 HTTP 结束/中断与 rtMs、WS 连接/认证/关闭/错误。记录身份和路由模板，不写 token、请求正文或查询串。HTTP/WS 有大小、Origin、心跳、慢消费者与关闭控制。WS 同步落库后的消息、Turn 和 run.updated 过程事件，不是独立业务执行通道。
 
 WS 默认保留完整事件模式。桌面原生桥和开发代理在 auth 中指定 `mode: "invalidate"`，服务只发送持久游标及受影响的 conversationIds，避免传送 Agent 全部历史和 Run 明细；首次无游标时要求重读当前投影。两种模式共用认证复核、游标过期和补齐规则。
 
@@ -52,6 +60,8 @@ POST /v1/goals 只接受 title、description、rules，复用绑定当前主体�
 
 Computer Use 应用授权的列表与撤销接口在完整应用和独立功能服务中均经当前账号认证接入；不提供直接创建授权的 HTTP 接口。相关回归见[persistent-grants.integration.test.mjs](../../tests/policy/persistent-grants.integration.test.mjs)。
 目标动态通过 GET /v1/goal-updates 查询，沿普通账号和 PA 鉴权。动态没有客户端写入接口。
+
+`GET /v1/chat/conversations/:id/approvals?runId=…` 只返回当前身份在该会话、该执行中尚未处理的审批。向同一路径 POST 决定时可附带 `runId`，执行已变化时返回 409。
 
 GET /v1/notifications 在账号与 PA 认证后，通过 Notifications 包从已提交的会话变化更新提醒投影，包含持久游标、运行／排队数和提醒候选；不发送通知、不审批或重试。桌面以同作用域 WS 变化刷新它，通知权限、静音和原生交付属于桌面宿主。
 
@@ -96,7 +106,7 @@ GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认�
 
 本地 Memory 增加只读 POST /v1/memories/list、/graph，以及 GET /v1/memories/:memoryId/conflicts，全部复用产品认证和 Agent 归属。详见 [Memory 接入指南](../../docs/api/memory-store-integration.md)。
 
-`POST /v1/memory-store/maintenance` 发起一次 Memory 图谱整理并返回 202；`GET /v1/memory-store/maintenance` 返回最近一次的状态。只提供手动触发。
+`POST /v1/memory-store/maintenance` 发起一次 Memory 图谱整理并返回 202；`GET /v1/memory-store/maintenance` 返回最近一次的状态，`trigger` 区分手动请求和新事实入库后的每日自动整理。
 `GET /v1/me/workspace` 按已认证的当前 Agent 返回其定义中的绝对 workspace，供本机原生附件桥保存及读取文件；不接受客户端指定目录或作用域。未配置 Agent 定义服务时明确不可用，不影响原有 `/v1/me` 身份接口。
 
 `GET /v1/conversations/:id/artifacts` 读取会话产物，`GET /v1/conversations/:id/artifacts/:artifactId/preview` 读取受权预览；沿用账号/Agent 认证，不接受原生工具专用凭据。预览按 ID 解析保存记录，不接受客户端任意路径。
@@ -130,3 +140,11 @@ GET /v1/tasks/:taskId 按认证范围读取单条 Task，未找到或无权查�
 技能路由按当前发行注册的来源 ID 校验读取、删除和同步请求。同步入口沿用 `POST /v1/skills/<来源 ID>-sync` 和桌面 `/v1/chat/skills/` 别名。无注册来源时仅接受内置和个人来源，内置技能只读。
 
 本机桌面宿主持配置凭据读取登录方式时也能取得当前未登录空间的标识。邮箱认证提交 transferGuest 表示主动转入，网关重新核实设备凭据；匿名注册、其他账号会话及公网部署均不能凭空间标识认领本机数据。
+
+`POST /v1/plugins/install` 要求账号认证、插件管理及 Runtime 安装权限。接收 `{spec, allow?}` 或主聊的 `{conversationId, clientMessageId, text}`。本机桌面可用独立设备凭据授权安装，目标账号和助手始终由会话认证确定。原生工具凭据不能安装代码。
+
+桌面安装请求可加 `reviewPermissions: true`。需要新增权限时返回 `{state: "approval_required", version, requiredPermissions}`，确认后用精确版本和 `allow` 重试。普通安装请求继续通过 HTTP 403 报告缺少权限。更新确认使用 `POST /v1/plugins/update` 的 `{name, version, allow}`，保留插件的启停状态。两个入口都要求调用者原有的管理权限。
+
+`POST /v1/plugins/update` 使用相同权限，接收 `{name?, checkOnly?, allow?}` 或相同格式的主聊请求。空对象更新当前助手的全部 npm 插件，`checkOnly: true` 只检查。主聊文本必须匹配更新命令。
+
+`allow` 是具体权限字符串数组，只允许在安装或指定包的更新中使用。`--check` 和批量更新都不能授权。主聊的权限必须写入用户直接提交的命令，由 Runtime 再次解析。

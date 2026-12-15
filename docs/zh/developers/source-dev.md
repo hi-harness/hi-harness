@@ -24,6 +24,50 @@ pnpm dev
 pnpm runtime:dev
 ```
 
+**设置 → 记忆**会显示当前 Runtime 提供的设置。自动生成的开发配置未提供图谱抽取和向量模型设置。如果读取设置失败，可在对应区域点击**重新读取设置**。
+
+## 通过 Direct 或 Hub 配对设备
+
+移动端默认跟随系统语言。系统语言为中文时显示简体中文，其他语言显示英文。可在「设置 → 通用 → 语言」选择「简体中文」「English」或「跟随系统」。重启或升级后会保留手动选择。
+
+移动端登录页可离线查看「隐私政策」。连接后，打开「设置 → 通用 → 关于」可查看同一份政策和已安装 App 的版本号与构建号。
+
+在管理此 Runtime 的桌面端登录正式账号，打开「设置 → 多端连接」。可以把服务名称设为「家里 Mac」，留空则使用电脑名称。Direct 和 Hub 可以同时开启，共用这个 Runtime 和当前登录的账号。
+
+- **Direct 自部署**。在同一局域网内开启 Direct，有多个地址时选择手机可访问的地址，再扫码配对。默认监听端口为 7443，默认由这个 Runtime 的本地根证书签发服务证书。手机会核对配对码中的服务公钥指纹。需要公网访问时，展开 Direct 设置，填写 `https://runtime.example.com` 这样的 HTTPS 地址。选择「自定义证书」可导入 PEM 证书链和匹配的未加密 PEM 私钥。仍可使用原部署配置中的证书。浏览器需要信任证书链。使用反向代理时，透传 TLS，或让代理和 Direct 使用同一受信证书并通过 HTTPS 和 WSS 回源。不要转发管理端口。
+- **Hub 中继**。在 Hub 设置中填写独立中继的地址，例如 `https://hub.example.com`，以及它提供的 Host Token。保存后打开 Hub 开关，等状态显示「已连接」再扫码。更换地址需重新输入对应的令牌。如果之前误把 Hub 地址保存在 Direct 中，请手动删除对应行并保存 Direct 设置。桌面会从加密直连配对地址中排除冲突项。
+
+请先完成一次配对再生成下一张配对码。新配对码会作废当前账号尚未使用的旧配对码。使用两个独立设备身份分别配对，会生成两份授权。单次配对后，已授权的设备也可在可用的加密路径间切换。在「已授权设备」中可单独撤销授权。
+
+iOS 客户端会在能识别机型时上报硬件型号（例如 `iPhone 16 Pro`）。原来显示为 `iPhone` 的加密登录会在重新连接时补充型号。桌面端设置的别名会与型号一起显示。
+
+桌面通过 Client SDK 设备客户端的 `directAccessStatus()`、`updateDirectAccess()`、`updateHubAccess()` 和 `createPairing()` 操作。Runtime 将主机设置保存在私有文件中，状态和邀请都不包含 Host Token 或私钥。旧客户端仍可使用原有的 TLS 配对方式。
+
+Direct 使用「自动自签」时，选择手机能访问的地址，展开「安装自签根证书」，切换 **iOS** 或 **Android** 查看说明。两端共用同一张**证书二维码**，只下载公开的根证书，不会消耗配对码或授予账号访问权。在 hi harness App 内请扫**配对码**。
+
+每个 Runtime 使用独立的根证书。根证书不变时，新增域名、更换内网地址或续签服务证书都无需重新安装。Hub 无需安装此根证书。域名匹配且证书链已受客户端信任的自定义证书可以直接配对。若自定义证书由其他私有 CA 签发，请联系该 CA 的管理员。
+
+### iPhone 首次信任 Direct 自签证书
+
+iPhone 需要信任这个 Runtime 的根证书时，请完成「安装」和「开启完全信任」两步。
+
+1. 用 iPhone **系统相机**扫描证书二维码，在 Safari 中打开下载地址。首次访问可能出现安全警告。仅在确认是自己的 Runtime 时继续。
+2. 打开「设置 → 通用 → VPN 与设备管理」，选择刚下载的描述文件。也可以在「设置」首页点「已下载描述文件」直达。安装前查看证书详情，逐位核对根证书的 **SHA-256 指纹**和桌面显示是否一致。指纹不同或不能核对时请停止。信任根证书会影响整台设备。
+3. 点击「安装」，再到「设置 → 通用 → 关于本机 → 证书信任设置」，为桌面所示名称的根证书开启完全信任。
+4. 回到 hi harness App，扫描 Direct **配对码**。
+
+停止使用时可在「设置 → 通用 → VPN 与设备管理」移除对应的描述文件。
+
+### Android 使用 Direct
+
+**使用 hi harness App** 时，直接扫 Direct **配对码**。App 会用配对码中的指纹校验服务端公钥，通常无需安装根证书。
+
+**仅当浏览器需要且支持用户安装的根证书时**，按以下步骤操作。
+
+1. 用手机相机扫证书二维码，从自己的 Runtime 下载 `.cer` 文件。
+2. 安装前逐位核对根证书的完整 **SHA-256 指纹**与桌面显示是否一致。指纹不符或无法核对时，请勿安装。
+3. 在系统设置中搜索「安装证书」，选择「CA 证书」，再选择刚下载的文件。不同品牌的菜单名称可能不同。装好后用浏览器重新打开 Direct 地址。其他 App 可能使用不同的信任设置。
+
 ## 验证改动
 
 运行 `pnpm check` 和覆盖这次改动的测试。`pnpm check:full` 会构建工作区并执行更全面的检查。原生部分的覆盖范围取决于宿主平台。
@@ -40,6 +84,8 @@ pnpm runtime:dev
 
 验证桌面外观时，先确认全新安装默认选中蓝色。在「设置 → 通用」切换主题色和明暗模式后重新打开应用，检查色块、侧栏选中图标以及聊天发送和停止按钮的颜色。首次引导时，在输入名字后、提交前切换中英文，进入 Agent 选择页后再次切换，检查品牌标识位置和内容的淡入淡出。在中英文目标页检查标题上方与最后一张示例卡片下方的留白，缩短窗口后滚动到最后一张卡片。进入伙伴面板，检查图标页签，以及执行记录和定时任务筛选项与文字等宽的选中线。选择支持视线动作的宠物，移出后在 250 毫秒内移回，检查悬停姿态是否连贯。切换注视和待机动作时，检查宠物周围是否露出相邻帧。在「输出规则」修改起止时间并恢复默认时段，在「模型设置」检查对话、事件处理、图像生成各组的选择器和配置入口。打开「创建目标」，确认初始焦点位于标题，按 Tab 可进入关闭按钮和表单。
 
+在「事项」用名为 Nova 的助理验证筛选、任务卡片和详情，中文显示「Nova负责」，英文显示「Assigned to Nova」。选择该筛选后应只显示助理事项。展开状态分组，检查目标行和任务卡片逐级缩进。收起相邻分组，检查分隔线上下的留白。分别在中英文界面聚焦「搜索会话」，确认只有外框显示焦点环，文字光标仍可见。打开目标的「更多 → 查看规则、任务与定时」，用鼠标关闭弹窗后，焦点应回到更多按钮但不显示描边；用 Tab 导航时仍应显示焦点提示。
+
 ## 桌面端使用统计
 
 生产构建启动时初始化 Mixpanel，事件发往欧盟接收地址。客户端在本地保存随机设备标识，同一设备上的多个账号共用该标识。统计不关联登录账号，关闭自动页面统计、自动采集、会话回放和基于 IP 的定位。
@@ -48,7 +94,7 @@ pnpm runtime:dev
 - `screen_viewed` 在可见页面变化时记录。主聊、目标会话和旁聊分别统计，设置分类使用导航标识。
 - `query_sent` 在用户主动发送且通过校验时记录，包括追加消息和活动记录中的「加以关注」。事件记录发起页面和请求类型，不含消息正文、账号标识、会话标识或网址。聊天接口返回会话快照，无法确定结果数，省略 `result_count`。
 
-桌面端通过 `@hh/contracts` 的 `DesktopAnalytics` 接口发出 `onAppOpened`、`onScreenViewed` 和 `onQuerySent` 三种通知。更换插件时，在发行包的 `hhDesktopAnalytics.entry` 指定导出 `createDesktopAnalytics` 的 TypeScript 模块。hi harness 选择 `@hh/observability-mixpanel`。可选的 `endpoint` 为原生客户端放行指定的 HTTPS 路径，本地适配器可省略该字段。
+桌面端通过 `@hi-harness/contracts` 的 `DesktopAnalytics` 接口发出 `onAppOpened`、`onScreenViewed` 和 `onQuerySent` 三种通知。更换插件时，在发行包的 `hhDesktopAnalytics.entry` 指定导出 `createDesktopAnalytics` 的 TypeScript 模块。hi harness 选择 `@hi-harness/observability-mixpanel`。可选的 `endpoint` 为原生客户端放行指定的 HTTPS 路径，本地适配器可省略该字段。
 
 Vite 开发模式和未配置 `hhDesktopAnalytics` 的发行版跳过统计。构建桌面端后，在已安装 Chrome 的环境里执行 `node --test tests/desktop/desktop-analytics.platform.test.mjs`。测试在本机截获 SDK 请求，阻止对外发送。
 
@@ -64,6 +110,8 @@ Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼�
 
 在服务主机配置账号凭据和 Harness 配置档。macOS 上进入产物目录，运行 `HH_CONFIG=/absolute/path/hh.json ./hh-runtime`。Windows 上将 `HH_CONFIG` 设置为配置文件的绝对路径，再启动 `hh-runtime.cmd`。直接提供 HTTPS 时，参见[配置与数据](../reference/config.md)。
 
+在 macOS 上，Runtime Service 启动本地 Codex、Pi、OpenCode 和 OpenClaw 时，会从服务用户的交互式登录 zsh 读取 `PATH`，把其中的绝对目录追加到执行器原有的搜索路径后面。这样从桌面启动服务时，任务也能找到在 `~/.zshrc` 中配置的 `pnpm` 等工具。服务只读取 `PATH`，成功后缓存到服务重启。若 shell 出错或超时，执行器会使用原有环境启动。
+
 ## 使用命令行客户端
 
 启动 Runtime Service 后，将 `HH_URL` 设为服务的 HTTP(S) 地址，将 `HH_API_TOKEN` 设为账号令牌。可通过 `HH_AGENT_ID` 选择 Agent。在 Runtime 产物目录中运行 macOS 的 `./hh` 或 Windows 的 `hh.cmd`。从源码运行时，在仓库根目录先执行一次 `pnpm exec tsc --build packages/client-sdk`，再用 `pnpm hh` 代替 `./hh`。
@@ -74,12 +122,12 @@ Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼�
 ./hh chat send --profile codex --text "Cedarviolet 项目使用哪份检查清单？"
 ```
 
-生成命令打开旁聊，等待后台提炼出引用该消息的记忆。服务可能判断一条消息没有长期记忆价值。请配置可用的生成模型并启用 Memory Store。Chat 使用所选 Runtime 的记忆设置，包括已配置的相关性评估或本地召回回退。
+生成命令打开旁聊，等待后台提炼出引用该消息的记忆。服务可能判断一条消息没有长期记忆价值。请配置可用的生成模型并启用 Memory Store。启用后，主聊、旁聊和 Goal 会话在对话中自动检索相同的账号范围本地记忆；记忆不再按 Goal 隔离。
 
 命令以 JSON 输出结果。召回保留服务端的部分结果状态。生成默认最多等待 20 分钟，Chat 默认最多等待 2 分钟。使用 `--wait-seconds 0` 可在提交后立即返回，重试时可通过 `--request-id` 复用同一提交标识。客户端超时后，服务端继续执行。
 
 ## 制作 macOS 安装包
 
-在 Apple 芯片的 Mac 上准备官方独立版 Node.js 22.x（22.22.3 或更高版本）、Xcode Command Line Tools，以及 PATH 中的 Swift 6.2 或更高版本。运行 `pnpm package:mac:unsigned` 构建本地验证包。DMG 和 SHA-256 校验文件位于 `.runtime/macos-dist/unsigned/`。安装包包含桌面端、运行服务、本地启动器和 Node.js。
+在 Apple 芯片的 Mac 上准备官方独立版 Node.js 22.x（22.22.3 或更高版本）、Xcode Command Line Tools，以及 PATH 中的 Swift 6.2 或更高版本。运行 `pnpm package:mac:unsigned` 构建本地验证包。DMG 和 SHA-256 校验文件位于 `.runtime/macos-dist/unsigned/`。安装包包含桌面端、运行服务、本地启动器和 Node.js。本地验证包和 Developer ID 签名包都在签名前合并 JavaScript 依赖和插件，以缩小 DMG 体积。
 
 正式分发时，配置 Developer ID 签名身份，运行 `pnpm package:mac:signed` 并完成公证。默认手动更新，发行配置位于 `distributions/public/config/desktop-release.json`。

@@ -8,16 +8,18 @@ import {
   type MemorySource,
   type RecallChannelStatus,
   type RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   MemorySearchFilter,
   MemoryStore,
   StoredMemoryFactHit,
   StoredMemoryHit,
+  StoredMemoryVectorHit,
 } from './memory-api.js';
 import type {
   EmbeddingProvider,
   MemoryConfiguration,
+  MemoryRecallC4cTrace,
   MemoryReranker,
   MemoryRerankCandidate,
   MemoryRelevanceAssessment,
@@ -58,6 +60,7 @@ export interface RetrievalOptions {
   rerankEnabled?: boolean;
   rerankUnavailableReason?: string;
   authorizeGoal?: (context: RequestContext, goalId: string) => Promise<void>;
+  onRecallTrace?: (trace: MemoryRecallC4cTrace) => void;
 }
 
 /**
@@ -66,6 +69,7 @@ export interface RetrievalOptions {
  * Tuned on local recall evaluations (synthetic notes, real work queries, LoCoMo).
  */
 const RRF_K = 10;
+const VECTOR_SCAN_LIMIT = 30_000;
 const CHANNEL_WEIGHT: Record<Channel, number> = {
   keyword: 1,
   vector: 0.75,
@@ -77,8 +81,47 @@ const COVERAGE_TOP = 10;
 const COVERAGE_LIFT = 0.3;
 /** Below this many search terms a query is a follow-up that needs its conversation context. */
 const SHORT_QUERY_TERMS = 8;
-const GTE_HYBRID_VECTOR_FLOOR = 0.75;
-const GTE_HYBRID_KEYWORD_FLOOR = 0.03;
+/** Minimum background sample count required before applying dynamic Z-score gating. */
+const VECTOR_ZSCORE_MIN_SAMPLES = 6;
+/** Standard deviations above the trimmed background mean required to pass vector gating. */
+const VECTOR_ZSCORE_K = 1.5;
+const LOCAL_ONNX_HYBRID_VECTOR_FLOOR = 0.75;
+const LOCAL_ONNX_HYBRID_KEYWORD_FLOOR = 0.03;
+
+/**
+ * Estimates the irrelevant background similarity floor from the lower 90% of scores
+ * so any embedding model or corpus scale self-calibrates without a hardcoded constant.
+ */
+export function computeDynamicVectorFloor(scores: readonly number[], k = VECTOR_ZSCORE_K): number {
+  if (scores.length < VECTOR_ZSCORE_MIN_SAMPLES) return 0;
+  const sorted = [...scores].sort((a, b) => a - b);
+  const bgCount = Math.max(4, Math.floor(sorted.length * 0.9));
+  let sum = 0;
+  for (let i = 0; i < bgCount; i++) sum += sorted[i]!;
+  const mean = sum / bgCount;
+  let sq = 0;
+  for (let i = 0; i < bgCount; i++) {
+    const diff = sorted[i]! - mean;
+    sq += diff * diff;
+  }
+  const std = Math.sqrt(sq / bgCount);
+  return mean + k * std;
+}
+
+/** Latin words and codes as written, so case still tells an acronym from an ordinary word. */
+const writtenWords =
+  /(?:(?!\p{Script=Han})[\p{L}\p{N}_])+(?:[.:/-](?:(?!\p{Script=Han})[\p{L}\p{N}_])+)*/gu;
+
+/** An acronym, code or identifier (two capitals, or letters joined with digits or _.:/-) the context never mentions. */
+function introducesIdentifier(query: string, context: string): boolean {
+  const known = new Set(tokenizeMemoryText(context));
+  return Array.from(query.normalize('NFKC').matchAll(writtenWords), ([word]) => word).some(
+    (word) =>
+      /\p{L}/u.test(word) &&
+      /\p{Lu}.*\p{Lu}|\d|[_.:/-]/u.test(word) &&
+      !known.has(word.toLowerCase()),
+  );
+}
 
 const hitKey = (hit: StoredMemoryHit) =>
   `${hit.memoryId}\u0000${hit.revision}\u0000${hit.chunk.chunkId}`;
@@ -151,26 +194,30 @@ export async function recallMemory(
     options.config.retrieval.maxCandidatesPerChannel,
   );
   // A short follow-up ("发布") names too little to search on, so it borrows the conversation
-  // context; a full question searches on its own words, where context only dilutes the ranking.
+  // context. A full question, or a short one that brings up a new acronym or code ("RSI 是什么口径"),
+  // searches on its own words, where unrelated context only dilutes the ranking.
   // The relevance selector sees the context either way; dates are read from the query alone.
   const ownTerms = tokenizeMemoryText(input.query);
   const searchText =
-    input.context && ownTerms.length < SHORT_QUERY_TERMS
+    input.context &&
+    ownTerms.length < SHORT_QUERY_TERMS &&
+    !introducesIdentifier(input.query, input.context)
       ? `${input.context}\n${input.query}`
       : input.query;
   const queryTerms = searchText === input.query ? ownTerms : tokenizeMemoryText(searchText);
   const configuredVectorFloor = input.minVectorScore ?? options.config.retrieval.minVectorScore;
   const model = options.config.embedding;
-  const useGteHybridDefaults =
+  const useLocalOnnxHybridDefaults =
     input.mode === 'hybrid' &&
-    options.embedding?.model === 'towing/gte-small-zh' &&
     model?.provider === 'local-onnx' &&
     model.dtype === 'q8' &&
-    model.dimensions === 512;
+    ((options.embedding?.model === 'towing/gte-small-zh' && model.dimensions === 512) ||
+      (options.embedding?.model === 'Xenova/multilingual-e5-small' && model.dimensions === 384));
+  const useDynamicVectorGate = configuredVectorFloor === undefined;
   const minVectorScore =
-    configuredVectorFloor ?? (useGteHybridDefaults ? GTE_HYBRID_VECTOR_FLOOR : 0);
+    configuredVectorFloor ?? (useLocalOnnxHybridDefaults ? LOCAL_ONNX_HYBRID_VECTOR_FLOOR : 0);
   const minKeywordCoverage =
-    input.minKeywordCoverage ?? (useGteHybridDefaults ? GTE_HYBRID_KEYWORD_FLOOR : 0);
+    input.minKeywordCoverage ?? (useLocalOnnxHybridDefaults ? LOCAL_ONNX_HYBRID_KEYWORD_FLOOR : 0);
   const graphExpected =
     input.mode === 'graph' ||
     (input.mode === 'hybrid' &&
@@ -250,6 +297,7 @@ export async function recallMemory(
     const key = hitKey(hit);
     if (!noise.has(key)) {
       const document = readStoredDocument(hit.document);
+      if (noise.size >= 2 * options.config.retrieval.maxCandidatesPerChannel) noise.clear();
       noise.set(
         key,
         classifyMemoryChunkNoise({
@@ -332,26 +380,45 @@ export async function recallMemory(
         } else if (channel === 'vector') {
           const provider = options.embedding!;
           const vectors = await embedQuery();
+          // Only fuse once the entire scan succeeds. Periodically discard the tail using the same ordering
+          // as the final ranking. A later, better segment can re-enter for its chunk.
+          const best = new Map<string, { hit: StoredMemoryHit; score: number }>();
+          const scannedScores: number[] = [];
+          const top = () =>
+            [...best.values()]
+              .sort((a, b) => b.score - a.score || hitKey(a.hit).localeCompare(hitKey(b.hit)))
+              .slice(0, readLimit);
+          const visit = (hit: StoredMemoryVectorHit) => {
+            if (classify(hit) === 'empty') return;
+            const score = bestQuerySimilarity(vectors, hit.vector);
+            if (useDynamicVectorGate) scannedScores.push(score);
+            if (!(score > minVectorScore)) return;
+            const key = hitKey(hit);
+            if ((best.get(key)?.score ?? -Infinity) >= score) return;
+            best.set(key, { hit, score });
+            if (best.size >= 2 * readLimit) {
+              const keep = top();
+              best.clear();
+              for (const row of keep) best.set(hitKey(row.hit), row);
+            }
+          };
+          // Legacy providers still return a bounded array. SQLite streams and returns [].
           const hits = await options.storage.vectorCandidates(
             context.scope,
             provider.profile,
             filter,
-            20000,
+            VECTOR_SCAN_LIMIT,
+            visit,
           );
-          const best = new Map<string, { hit: StoredMemoryHit; score: number }>();
-          for (const hit of hits) {
-            if (classify(hit) === 'empty') continue;
-            const score = bestQuerySimilarity(vectors, hit.vector);
-            const previous = best.get(hitKey(hit));
-            if (score > minVectorScore && (!previous || previous.score < score))
-              best.set(hitKey(hit), { hit, score });
-          }
+          for (const hit of hits) visit(hit);
+          const effectiveVectorFloor = useDynamicVectorGate
+            ? Math.max(minVectorScore, computeDynamicVectorFloor(scannedScores))
+            : minVectorScore;
           fuse(
             channel,
-            [...best.values()]
-              .sort((a, b) => b.score - a.score || hitKey(a.hit).localeCompare(hitKey(b.hit)))
-              .map((entry) => entry.hit)
-              .slice(0, readLimit),
+            top()
+              .filter((entry) => entry.score > effectiveVectorFloor)
+              .map((entry) => entry.hit),
           );
         } else if (channel === 'graph') {
           paths = (await rankGraph()).paths;
@@ -414,9 +481,10 @@ export async function recallMemory(
         weight = null;
         if (latest?.status === 'active' && latest.revision === rank.hit.revision) {
           const { type, source } = readStoredDocument(rank.hit.document);
-          weight = usesRecallAgeWeight(type)
-            ? recallAgeWeight(source.factOccurredAt ?? source.occurredAt ?? latest.createdAt, now)
-            : 1;
+          weight =
+            !options.config.retrieval.disableAgeWeight && usesRecallAgeWeight(type)
+              ? recallAgeWeight(source.factOccurredAt ?? source.occurredAt ?? latest.createdAt, now)
+              : 1;
         }
         weights.set(revisionKey, weight);
       }
@@ -435,7 +503,7 @@ export async function recallMemory(
       const { type, source } = readStoredDocument(rank.hit.document);
       const occurred = localDate(source.factOccurredAt ?? source.occurredAt);
       if (!occurred) continue;
-      if (!usesRecallAgeWeight(type)) {
+      if (!options.config.retrieval.disableAgeWeight && !usesRecallAgeWeight(type)) {
         const age = Math.max(0, (Date.parse(anchor) - Date.parse(occurred)) / 86_400_000);
         rank.score *= 1 + (analysis.current ? 0.2 : 0.1) * (Math.max(0, 1 - age / 30) - 0.5);
       }
@@ -625,6 +693,10 @@ export async function recallMemory(
               ...(document.evidenceConfidence === undefined
                 ? {}
                 : { evidenceConfidence: document.evidenceConfidence }),
+              ...(document.source.occurredAt ? { occurredAt: document.source.occurredAt } : {}),
+              ...(document.source.factOccurredAt
+                ? { factOccurredAt: document.source.factOccurredAt }
+                : {}),
               ...(document.title ? { title: document.title } : {}),
               headingPath: hit.chunk.headingPath,
               content: hit.chunk.content,
@@ -641,6 +713,12 @@ export async function recallMemory(
         const request = {
           query: input.query,
           ...(input.context === undefined ? {} : { context: input.context }),
+          ...(input.now === undefined ? {} : { now: input.now }),
+          ...(analysis.timeWindow === undefined
+            ? {}
+            : {
+                timeWindow: { from: analysis.timeWindow.from, to: analysis.timeWindow.to },
+              }),
           candidates: pool,
         };
         const assessments: readonly MemoryRelevanceAssessment[] = !pool.length
@@ -693,6 +771,66 @@ export async function recallMemory(
   }
   if (rerank.state !== 'used')
     items.sort((a, b) => b.rankScore - a.rankScore || a.chunkId.localeCompare(b.chunkId));
+  if (options.onRecallTrace) {
+    const preTopK = [...ranked.values()]
+      .sort((a, b) => b.score - a.score || hitKey(a.hit).localeCompare(hitKey(b.hit)))
+      .slice(0, 50)
+      .map((rank, index) => {
+        const doc = readStoredDocument(rank.hit.document);
+        return {
+          memoryId: rank.hit.memoryId,
+          chunkId: rank.hit.chunk.chunkId,
+          rank: index,
+          score: rank.score,
+          ageWeight: rank.ageWeight,
+          evidenceConfidence: doc.evidenceConfidence ?? 1,
+          channels: [...rank.channels],
+          content: rank.hit.chunk.content,
+        };
+      });
+    options.onRecallTrace({
+      stage: 'C4c',
+      requestId: context.requestId,
+      query: input.query,
+      mode: input.mode,
+      channels: {
+        keyword: {
+          state: channels.keyword.state,
+          ...('candidateCount' in channels.keyword
+            ? { candidateCount: channels.keyword.candidateCount }
+            : {}),
+        },
+        vector: {
+          state: channels.vector.state,
+          ...('candidateCount' in channels.vector
+            ? { candidateCount: channels.vector.candidateCount }
+            : {}),
+        },
+        graph: {
+          state: channels.graph.state,
+          ...('candidateCount' in channels.graph
+            ? { candidateCount: channels.graph.candidateCount }
+            : {}),
+        },
+        temporal: {
+          state: channels.temporal.state,
+          ...('candidateCount' in channels.temporal
+            ? { candidateCount: channels.temporal.candidateCount }
+            : {}),
+        },
+      },
+      candidatesBeforeTopK: preTopK,
+      topKItems: items.map((entry, rank) => ({
+        rank,
+        memoryId: entry.memoryId,
+        chunkId: entry.chunkId,
+        rankScore: entry.rankScore,
+        matchedBy: [...entry.matchedBy],
+        sourceOccurredAt: entry.source.occurredAt ?? null,
+        content: entry.content,
+      })),
+    });
+  }
   return {
     requestId: context.requestId,
     mode: input.mode,

@@ -6,7 +6,7 @@ import { desktopLanguage, t } from '../../i18n/locale.js';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useMemo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import type { GoalSummary, Task } from '@hh/contracts';
+import type { GoalSummary, Task } from '@hi-harness/contracts';
 import { Checkbox } from '@heroui/react/checkbox';
 import { ToggleButton } from '@heroui/react/toggle-button';
 import { ToggleButtonGroup } from '@heroui/react/toggle-button-group';
@@ -15,6 +15,7 @@ import { client } from '../../host/chat-client.js';
 import { Drawer, Icon } from '../../ui/components.js';
 import { MessageMarkdown } from '../chat/messages/message-markdown.js';
 import {
+  assigneeLabel,
   itemTaskGroups,
   itemTaskGroup,
   matchesTaskFilter,
@@ -320,7 +321,13 @@ export function ItemsPage({
                     className="item-open tab-card-hit"
                     aria-haspopup="dialog"
                     aria-label={item.title}
-                    aria-describedby={`item-status-${item.taskId} item-assignee-${item.taskId}`}
+                    aria-describedby={[
+                      `item-status-${item.taskId}`,
+                      `item-assignee-${item.taskId}`,
+                      item.description.trim() && `item-preview-${item.taskId}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                     onClick={(event) => {
                       event.currentTarget.focus({ preventScroll: true });
                       setSelectedId(item.taskId);
@@ -336,16 +343,16 @@ export function ItemsPage({
                       <span className="item-card-description">
                         <span className="item-assignee" id={`item-assignee-${item.taskId}`}>
                           <Icon name="person" />
-                          {t(
-                            item.worker === 'agent'
-                              ? 'desktop.task.assistant'
-                              : 'desktop.task.mine',
-                          )}
+                          <span className="item-assignee-label">
+                            {assigneeLabel(item.worker, agentName)}
+                          </span>
                         </span>
                         {item.description.trim() && (
                           <>
                             <span className="item-card-divider" aria-hidden="true" />
-                            <span className="item-preview">{item.description}</span>
+                            <span className="item-preview" id={`item-preview-${item.taskId}`}>
+                              {item.description}
+                            </span>
                           </>
                         )}
                       </span>
@@ -459,7 +466,7 @@ export function ItemsPage({
                       if (filter === option.id) setCheckedIds(new Set());
                     }}
                   >
-                    {t(option.labelKey)}
+                    {t(option.labelKey, { name: agentName })}
                   </ToggleButton>
                 ))}
               </ToggleButtonGroup>
@@ -512,7 +519,7 @@ export function ItemsPage({
                       )}
                     </summary>
                     {expanded[state] && (
-                      <>
+                      <div className="task-state-content">
                         {tasks.loading && (
                           <p className="items-empty" role="status">
                             <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
@@ -536,7 +543,7 @@ export function ItemsPage({
                             !tasks.failed && (
                               <p className="items-empty">{t('desktop.task.empty')}</p>
                             )}
-                      </>
+                      </div>
                     )}
                   </details>
                 );
@@ -564,9 +571,7 @@ export function ItemsPage({
               </div>
               <div className="item-detail-field">
                 <dt>{t('desktop.items.assignee')}</dt>
-                <dd>
-                  {t(selected.worker === 'agent' ? 'desktop.task.assistant' : 'desktop.task.mine')}
-                </dd>
+                <dd>{assigneeLabel(selected.worker, agentName)}</dd>
               </div>
               {selected.description.trim() && (
                 <div className="item-detail-field">

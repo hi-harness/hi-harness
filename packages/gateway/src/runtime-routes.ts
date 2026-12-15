@@ -5,21 +5,81 @@ import {
   SessionReferenceListSchema,
   SessionReferenceProjectsSchema,
   SessionReferencePrepareSchema,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   isRuntimeKind,
+  isInstallableHarnessKind,
   ChannelError,
   ApplicationError,
+  CHAT_ATTACHMENT_MAX_BYTES,
+  CHAT_ATTACHMENT_MAX_PER_MESSAGE,
   SidechatCommandSchema,
+  SidechatTitleSettingsSchema,
   MessageQuoteInputSchema,
   MessageEventReferenceSchema,
   type JsonValue,
   type RequestContext,
   type Task,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
+import { projectChatInlineImages } from '@hi-harness/notifications';
+import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import type { GatewayServices } from './ports.js';
 import type { GatewayRequest } from './nest-context.js';
+import { redactDevicePayload } from './device-redaction.js';
+
+export function projectDeviceMessage(
+  message: Record<string, unknown>,
+  conversationId?: string,
+): Record<string, unknown> {
+  const text = message['text'];
+  if (typeof text !== 'string') return message;
+  const id = conversationId ?? message.conversationId;
+  const messageId = message.id ?? message.messageId;
+  const extracted = text.includes('/.hh-attachments/') ? extractAttachmentViews(text) : undefined;
+  const body = extracted?.text ?? text;
+  const projected =
+    message.role === 'assistant' && typeof id === 'string' && typeof messageId === 'string'
+      ? projectChatInlineImages(body, id, messageId)
+      : body;
+  if (!extracted && projected === text) return message;
+  const attachments =
+    Array.isArray(message.attachments) && message.attachments.length
+      ? message.attachments
+      : extracted?.attachments;
+  return {
+    ...message,
+    text: projected,
+    ...(attachments?.length ? { attachments } : {}),
+  };
+}
+
+async function readBinaryBody(request: IncomingMessage, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(request.headers['content-length']);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw new ApplicationError('too_large', 'Attachment exceeds 20 MiB limit');
+  }
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: true })) {
+    const bytes = Buffer.from(chunk as Uint8Array);
+    total += bytes.length;
+    if (total > maxBytes) {
+      throw new ApplicationError('too_large', 'Attachment exceeds 20 MiB limit');
+    }
+    chunks.push(bytes);
+  }
+  return Buffer.concat(chunks);
+}
+
+function attachmentDispositionHeader(filename: string): string {
+  const asciiFallback = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  const encoded = encodeURIComponent(filename).replace(
+    /[!'()*]/g,
+    (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase(),
+  );
+  return `attachment; filename="${asciiFallback || 'attachment'}"; filename*=UTF-8''${encoded}`;
+}
 export async function routeRuntime(
   services: GatewayServices,
   context: RequestContext,
@@ -27,10 +87,22 @@ export async function routeRuntime(
   request: GatewayRequest,
   response: ServerResponse,
   body: (r: IncomingMessage) => Promise<JsonValue>,
+  options?: { directAccess?: boolean },
 ): Promise<boolean> {
-  const send = (value: unknown) => {
-    response.writeHead(200);
-    response.end(JSON.stringify(value));
+  const directAccess = options?.directAccess === true;
+  const workspaceRoot =
+    directAccess && services.workspaceRoot
+      ? await services.workspaceRoot(context).catch(() => undefined)
+      : undefined;
+  const redactionOptions = {
+    ...(workspaceRoot ? { workspaceRoots: [workspaceRoot] } : {}),
+    transformMessage: projectDeviceMessage,
+  };
+  const sanitize = <T>(value: T): T =>
+    directAccess ? redactDevicePayload(value, redactionOptions) : value;
+  const send = (value: unknown, status = 200) => {
+    response.writeHead(status);
+    response.end(JSON.stringify(sanitize(value)));
   };
   const parts = url.pathname.split('/').filter(Boolean).map(decodeURIComponent);
   const input = async () => {
@@ -45,6 +117,28 @@ export async function routeRuntime(
     const bearer = request.headers.authorization?.slice(7) ?? '';
     if (parts.length === 2 && request.method === 'GET') {
       send({ ...(await service.status()), canManage: await service.canManage(context, bearer) });
+      return true;
+    }
+    if (
+      parts.length === 4 &&
+      parts[3] === 'status' &&
+      request.method === 'GET' &&
+      isInstallableHarnessKind(kind)
+    ) {
+      send({
+        ...(await service.status(kind)),
+        canManage: await service.canManage(context, bearer),
+      });
+      return true;
+    }
+    if (
+      parts.length === 4 &&
+      parts[3] === 'setup' &&
+      request.method === 'GET' &&
+      kind === 'dsh' &&
+      service.setupStatus
+    ) {
+      send(await service.setupStatus(kind, await service.canManage(context, bearer)));
       return true;
     }
     if (
@@ -66,7 +160,17 @@ export async function routeRuntime(
       send(await service.codexStatus(context, url.searchParams.get('view') === 'selected'));
       return true;
     }
+    if (parts.length === 5 && request.method === 'POST' && parts[4] === 'cancel') {
+      if (kind === 'dsh' && parts[3] === 'configure' && service.cancelConfigure) {
+        send(await service.cancelConfigure('dsh'));
+        return true;
+      }
+    }
     if (parts.length === 4 && request.method === 'POST') {
+      if (kind === 'dsh' && parts[3] === 'configure' && service.startConfigure) {
+        send(await service.startConfigure('dsh'));
+        return true;
+      }
       if (kind === 'codex' && (parts[3] === 'select' || parts[3] === 'update')) {
         const value = await input();
         if (typeof value.value !== 'string' || value.value.length > 4096)
@@ -75,10 +179,7 @@ export async function routeRuntime(
         send({});
         return true;
       }
-      if (
-        parts[3] === 'install' &&
-        (kind === 'pi' || kind === 'codex' || kind === 'openclaw' || kind === 'opencode')
-      ) {
+      if (parts[3] === 'install' && isInstallableHarnessKind(kind)) {
         send(await service.install(kind));
         return true;
       }
@@ -89,10 +190,155 @@ export async function routeRuntime(
     send(await services.updates.list(context, url.searchParams.get('cursor') ?? undefined));
     return true;
   }
+  if (
+    services.updates &&
+    request.method === 'GET' &&
+    parts[0] === 'v1' &&
+    parts[1] === 'goal-updates' &&
+    parts[2] === 'v2'
+  ) {
+    if (parts.length === 4 && parts[3] === 'feed') {
+      const cursor = url.searchParams.get('cursor') ?? undefined;
+      const timezone = url.searchParams.get('tz') ?? undefined;
+      const rawDays = url.searchParams.get('days');
+      const rawLimit = url.searchParams.get('limit');
+      const rawAfterSeq = url.searchParams.get('afterSeq');
+      const days = rawDays === null ? undefined : Number(rawDays);
+      const limit = rawLimit === null ? undefined : Number(rawLimit);
+      const afterSeq = rawAfterSeq === null ? undefined : Number(rawAfterSeq);
+      if (
+        (days !== undefined && (!Number.isSafeInteger(days) || days < 1 || days > 14)) ||
+        (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)) ||
+        (afterSeq !== undefined && (!Number.isSafeInteger(afterSeq) || afterSeq < 0))
+      ) {
+        throw new ChannelError('invalid_input');
+      }
+      send(
+        await services.updates.feedV2(context, {
+          ...(cursor ? { cursor } : {}),
+          ...(timezone ? { timezone } : {}),
+          ...(days !== undefined ? { days } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+          ...(afterSeq !== undefined ? { afterSeq } : {}),
+        }),
+      );
+      return true;
+    }
+    if (parts[3] === 'items' && parts[4]) {
+      const progressId = parts[4];
+      if (parts.length === 5) {
+        send(await services.updates.getDetail(context, progressId));
+        return true;
+      }
+      if (parts.length === 8 && parts[5] === 'attachments' && parts[6] && parts[7] === 'preview') {
+        if (url.search) throw new ChannelError('invalid_input');
+        send(await services.updates.previewAttachment(context, progressId, parts[6]));
+        return true;
+      }
+      if (parts.length === 6 && parts[5] === 'cover') {
+        if (url.search) throw new ChannelError('invalid_input');
+        const image = await services.updates.readCover(context, progressId);
+        send({
+          kind: 'image',
+          mimeType: image.mimeType,
+          base64: Buffer.from(image.bytes).toString('base64'),
+        });
+        return true;
+      }
+      if (parts.length === 7 && parts[5] === 'inline-images' && parts[6] !== undefined) {
+        if (url.search || !/^(?:0|[1-9]\d*)$/.test(parts[6]))
+          throw new ChannelError('invalid_input');
+        const index = Number(parts[6]);
+        const image = await services.updates.readInlineImage(context, progressId, index);
+        send({
+          kind: 'image',
+          mimeType: image.mimeType,
+          base64: Buffer.from(image.bytes).toString('base64'),
+        });
+        return true;
+      }
+    }
+  }
+  if (
+    services.updates &&
+    request.method === 'GET' &&
+    parts.length === 4 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'tasks' &&
+    parts[2] &&
+    parts[3] === 'progress'
+  ) {
+    const cursor = url.searchParams.get('cursor') ?? undefined;
+    const rawLimit = url.searchParams.get('limit');
+    const limit = rawLimit === null ? undefined : Number(rawLimit);
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)) {
+      throw new ChannelError('invalid_input');
+    }
+    const goalId = url.searchParams.get('goalId') ?? undefined;
+    if (goalId !== undefined && !/^[a-zA-Z0-9_-]{1,128}$/.test(goalId)) {
+      throw new ChannelError('invalid_input');
+    }
+    send(
+      await services.updates.listByTask(context, parts[2], {
+        ...(cursor ? { cursor } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+        ...(goalId ? { goalId } : {}),
+      }),
+    );
+    return true;
+  }
   const text = (v: JsonValue | undefined) => {
     if (typeof v !== 'string' || !v.trim()) throw new ChannelError('invalid_input');
     return v;
   };
+  if (
+    services.chatInlineImages &&
+    request.method === 'GET' &&
+    parts.length === 7 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'conversations' &&
+    parts[3] === 'messages' &&
+    parts[5] === 'inline-images'
+  ) {
+    const index = Number(parts[6]);
+    if (!Number.isSafeInteger(index) || index < 0 || String(index) !== parts[6] || url.search) {
+      throw new ApplicationError('invalid_request', 'Invalid chat image reference');
+    }
+    const image = await services.chatInlineImages.read(context, parts[2]!, parts[4]!, index);
+    response.writeHead(200, {
+      'Content-Type': image.mimeType,
+      'Content-Length': String(image.bytes.byteLength),
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, no-store',
+    });
+    response.end(image.bytes);
+    return true;
+  }
+  if (services.chatAttachments && parts[0] === 'v1' && parts[1] === 'attachments') {
+    if (parts.length === 2 && request.method === 'POST') {
+      const headerName = request.headers['x-attachment-name'];
+      const rawName =
+        url.searchParams.get('name') ??
+        (typeof headerName === 'string' ? decodeURIComponent(headerName) : undefined) ??
+        'attachment';
+      const bytes = await readBinaryBody(request, CHAT_ATTACHMENT_MAX_BYTES);
+      send(await services.chatAttachments.upload(context, { name: rawName, bytes }), 201);
+      return true;
+    }
+    if (parts.length === 4 && parts[3] === 'content' && request.method === 'GET') {
+      const attachment = await services.chatAttachments.read(context, parts[2]!);
+      response.writeHead(200, {
+        'Content-Type': attachment.mimeType,
+        'Content-Length': String(attachment.sizeBytes),
+        'Content-Disposition': attachmentDispositionHeader(attachment.name),
+        'X-Content-Type-Options': 'nosniff',
+        'Cache-Control': 'private, max-age=3600',
+      });
+      response.end(Buffer.from(attachment.bytes));
+      return true;
+    }
+    return false;
+  }
   if (services.sessionReferences && parts[0] === 'v1' && parts[1] === 'references') {
     if (parts.length === 3 && request.method === 'GET') {
       send(await services.sessionReferences.preview(context, parts[2]!));
@@ -154,12 +400,12 @@ export async function routeRuntime(
       (parts.length === 2 || (parts.length === 3 && parts[2] === 'test'))
     ) {
       const value =
-        (await input()) as unknown as import('@hh/contracts').SaveDecisionModelConfiguration;
+        (await input()) as unknown as import('@hi-harness/contracts').SaveDecisionModelConfiguration;
       if (parts.length === 2 && 'mode' in value && services.decisions.saveProcessing) {
         send(
           await services.decisions.saveProcessing(
             context,
-            value as unknown as import('@hh/contracts').SaveEventProcessingSettings,
+            value as unknown as import('@hi-harness/contracts').SaveEventProcessingSettings,
           ),
         );
         return true;
@@ -172,13 +418,33 @@ export async function routeRuntime(
       return true;
     }
   }
+  if (
+    services.outputReviewModels &&
+    url.pathname === '/v1/outputs/review-models' &&
+    request.method === 'GET'
+  ) {
+    send(await services.outputReviewModels(context));
+    return true;
+  }
+  if (services.sidechatTitleSettings && url.pathname === '/v1/sidechat-title/settings') {
+    if (request.method === 'GET') {
+      send(await services.sidechatTitleSettings(context));
+      return true;
+    }
+    if (request.method === 'POST') {
+      const parsed = SidechatTitleSettingsSchema.safeParse(await input());
+      if (!parsed.success) throw new ChannelError('invalid_input');
+      send(await services.sidechatTitleSettings(context, parsed.data));
+      return true;
+    }
+  }
   if (services.models && parts[0] === 'v1' && parts[1] === 'model-configurations') {
     if (parts.length === 3 && request.method === 'POST') {
       if (parts[2] === 'discover-gpt') {
         send(
           await services.models.discoverGptModels(
             context,
-            (await input()) as unknown as import('@hh/contracts').ModelCatalogCredential,
+            (await input()) as unknown as import('@hi-harness/contracts').ModelCatalogCredential,
           ),
         );
         return true;
@@ -201,7 +467,7 @@ export async function routeRuntime(
       send(
         await services.models.save(
           context,
-          (await input()) as unknown as import('@hh/contracts').SaveRuntimeModelConfiguration,
+          (await input()) as unknown as import('@hi-harness/contracts').SaveRuntimeModelConfiguration,
         ),
       );
       return true;
@@ -841,15 +1107,39 @@ export async function routeRuntime(
         limit: Number(url.searchParams.get('limit') ?? 20),
         ...(url.searchParams.has('cursor') ? { cursor: url.searchParams.get('cursor')! } : {}),
       };
+      const rawScope = parts[3] === 'progress' ? url.searchParams.get('scope') : null;
+      if (
+        rawScope !== null &&
+        rawScope !== 'all' &&
+        rawScope !== 'goal_only' &&
+        rawScope !== 'legacy_only'
+      ) {
+        throw new ChannelError('invalid_input');
+      }
       const result =
         parts[3] === 'tasks'
           ? await goals.listTasks(page, { goalId: parts[2]! })
-          : await goals.listProgress({ goalId: parts[2]!, ...page });
+          : await goals.listProgress({
+              goalId: parts[2]!,
+              ...page,
+              ...(rawScope ? { scope: rawScope } : {}),
+            });
       if (result.isError) {
         const error = result.output as { error?: string };
         if (error.error !== 'not_found') throw new ChannelError('invalid_input');
         response.writeHead(404);
         response.end(JSON.stringify(result.output));
+      } else if (parts[3] === 'progress' && services.updates) {
+        const pageOut = result.output as {
+          items?: Array<{ progressId: string; content: string; legacy?: boolean }>;
+          nextCursor?: string;
+          scopeApplied?: string;
+          hasLegacy?: boolean;
+        };
+        const safeItems = Array.isArray(pageOut.items)
+          ? await services.updates.projectTimeline(pageOut.items)
+          : [];
+        send({ ...pageOut, items: safeItems });
       } else send(result.output);
       return true;
     }
@@ -914,11 +1204,14 @@ export async function routeRuntime(
   if (url.pathname === '/v1/sidechats' && request.method === 'GET') {
     const count = url.searchParams.get('limit');
     const before = url.searchParams.get('before'),
-      onlyId = url.searchParams.get('id');
+      onlyId = url.searchParams.get('id'),
+      archived = url.searchParams.get('archived');
     if (
       (count !== null && (!/^\d{1,3}$/.test(count) || Number(count) < 1 || Number(count) > 100)) ||
       (before !== null && (before.length > 160 || !before)) ||
-      (onlyId !== null && (onlyId.length > 160 || !onlyId))
+      (onlyId !== null && (onlyId.length > 160 || !onlyId)) ||
+      (archived !== null && archived !== '1') ||
+      (count === null && archived !== null)
     )
       throw new ChannelError('invalid_input');
     send(
@@ -926,7 +1219,12 @@ export async function routeRuntime(
         context,
         count === null
           ? undefined
-          : { limit: Number(count), ...(before ? { before } : {}), ...(onlyId ? { onlyId } : {}) },
+          : {
+              limit: Number(count),
+              ...(before ? { before } : {}),
+              ...(onlyId ? { onlyId } : {}),
+              ...(archived === '1' ? { archived: true } : {}),
+            },
       ),
     );
     return true;
@@ -940,6 +1238,54 @@ export async function routeRuntime(
   }
   if (url.pathname === '/v1/history-sources' && request.method === 'GET') {
     send(await conversations.historySources(context));
+    return true;
+  }
+  if (request.method === 'GET' && url.pathname === '/v1/history-sessions') {
+    const profileId = text(url.searchParams.get('profileId') ?? undefined);
+    const cursor = url.searchParams.get('cursor');
+    const query = url.searchParams.get('query');
+    const limitParam = url.searchParams.get('limit');
+    if (
+      (cursor !== null && (!cursor || cursor.length > 512)) ||
+      (query !== null && query.length > 200) ||
+      (limitParam !== null &&
+        (!/^\d{1,3}$/.test(limitParam) || Number(limitParam) < 1 || Number(limitParam) > 100))
+    )
+      throw new ChannelError('invalid_input');
+    send(
+      await conversations.historySessions(context, profileId, {
+        ...(cursor ? { cursor } : {}),
+        ...(query ? { query } : {}),
+        ...(limitParam ? { limit: Number(limitParam) } : {}),
+      }),
+    );
+    return true;
+  }
+  if (request.method === 'POST' && url.pathname === '/v1/history-sessions/resume') {
+    const value = await input();
+    if (
+      Object.keys(value).some(
+        (key) =>
+          !['profileId', 'nativeSessionId', 'nativeSessionVersion', 'title', 'cwd'].includes(key),
+      )
+    )
+      throw new ChannelError('invalid_input');
+    const optionalString = (field: JsonValue | undefined, max: number) => {
+      if (field === undefined) return undefined;
+      if (typeof field !== 'string' || !field.trim() || field.length > max)
+        throw new ChannelError('invalid_input');
+      return field;
+    };
+    send(
+      await conversations.resumeHistorySession(context, text(value.profileId), {
+        nativeSessionId: text(value.nativeSessionId),
+        ...(optionalString(value.nativeSessionVersion, 512)
+          ? { nativeSessionVersion: optionalString(value.nativeSessionVersion, 512)! }
+          : {}),
+        ...(optionalString(value.title, 200) ? { title: optionalString(value.title, 200)! } : {}),
+        ...(optionalString(value.cwd, 4096) ? { cwd: optionalString(value.cwd, 4096)! } : {}),
+      }),
+    );
     return true;
   }
   if (request.method === 'POST' && url.pathname === '/v1/history-sessions/create') {
@@ -1047,7 +1393,7 @@ export async function routeRuntime(
       !['ask', 'auto', 'full'].includes(v.permission as string)
     )
       throw new ChannelError('invalid_input');
-    let model: import('@hh/contracts').RuntimeModelSelection | null | undefined;
+    let model: import('@hi-harness/contracts').RuntimeModelSelection | null | undefined;
     if (v.model === null) model = null;
     else if (v.model !== undefined) {
       if (!v.model || typeof v.model !== 'object' || Array.isArray(v.model))
@@ -1103,10 +1449,16 @@ export async function routeRuntime(
         profileId: text(v.profileId),
         ...(model !== undefined ? { model } : {}),
         ...(v.permission !== undefined
-          ? { permission: v.permission as import('@hh/contracts').RuntimePermission | null }
+          ? { permission: v.permission as import('@hi-harness/contracts').RuntimePermission | null }
           : {}),
       }),
     );
+    return true;
+  }
+  if (parts.length === 4 && parts[3] === 'approvals' && request.method === 'GET') {
+    if (!conversations.pendingApprovals) return false;
+    const runId = text(url.searchParams.get('runId'));
+    send({ runId, requests: await conversations.pendingApprovals(context, id, runId) });
     return true;
   }
   if (parts.length === 4 && parts[3] === 'file-roots' && request.method === 'GET') {
@@ -1160,32 +1512,85 @@ export async function routeRuntime(
         : await conversations.get(context, id, limit);
     response.writeHead(value ? 200 : 404);
     const result = value && events === '0' ? { ...value, events: [] } : value;
-    response.end(JSON.stringify(result ?? { error: 'not_found' }));
+    response.end(JSON.stringify(result ? sanitize(result) : { error: 'not_found' }));
     return true;
   }
   if (parts.length === 5 && parts[3] === 'runs' && request.method === 'GET') {
     const value = await conversations.run(context, id, parts[4]!);
     response.writeHead(value ? 200 : 404);
-    response.end(JSON.stringify(value ?? { error: 'not_found' }));
+    response.end(JSON.stringify(value ? sanitize(value) : { error: 'not_found' }));
     return true;
   }
   if (parts.length !== 4 || request.method !== 'POST') return false;
   if (parts[3] === 'messages') {
+    const projection = url.searchParams.get('response');
+    if (projection !== null && projection !== 'receipt') throw new ChannelError('invalid_input');
     const v = await input();
     const references = MessageReferencesSchema.optional().safeParse(v.references);
     if (!references.success) throw new ChannelError('invalid_input');
+    const clientMessageId = text(v.clientMessageId);
+    const quote = v.quote !== undefined ? MessageQuoteInputSchema.parse(v.quote) : undefined;
+    const eventReference =
+      v.eventReference !== undefined
+        ? MessageEventReferenceSchema.parse(v.eventReference)
+        : undefined;
+    let prepared: import('./ports.js').PreparedChatAttachments | undefined;
+    if (v.attachmentIds !== undefined) {
+      if (
+        !Array.isArray(v.attachmentIds) ||
+        v.attachmentIds.length === 0 ||
+        v.attachmentIds.length > CHAT_ATTACHMENT_MAX_PER_MESSAGE ||
+        v.attachmentIds.some((item) => typeof item !== 'string')
+      ) {
+        throw new ChannelError('invalid_input');
+      }
+      if (!services.chatAttachments) {
+        throw new ApplicationError('unavailable', 'Chat attachments unavailable');
+      }
+      const attachmentIds = v.attachmentIds as string[];
+      const target = await conversations.get(context, id, 1);
+      if (!target) {
+        throw new ApplicationError('not_found', 'Conversation not found');
+      }
+      prepared = await services.chatAttachments.prepareForConversation(context, id, attachmentIds);
+    }
+    const attachmentLines = prepared?.lines ?? [];
+    const rawText =
+      typeof v.text === 'string'
+        ? v.text
+        : attachmentLines.length > 0 && v.text === undefined
+          ? ''
+          : text(v.text);
+    const combinedText =
+      attachmentLines.length > 0
+        ? [rawText.trim(), ...attachmentLines].filter(Boolean).join('\n')
+        : text(rawText);
+    const rawDisplayText =
+      v.displayText === undefined
+        ? undefined
+        : typeof v.displayText === 'string'
+          ? v.displayText
+          : text(v.displayText);
+    const combinedDisplayText =
+      rawDisplayText === undefined
+        ? undefined
+        : attachmentLines.length > 0
+          ? [rawDisplayText.trim(), ...attachmentLines].filter(Boolean).join('\n')
+          : text(rawDisplayText);
+    const message = {
+      conversationId: id,
+      clientMessageId,
+      text: combinedText,
+      ...(prepared ? { bindAttachments: prepared.bind } : {}),
+      ...(combinedDisplayText === undefined ? {} : { displayText: combinedDisplayText }),
+      ...(v.references === undefined ? {} : { references: references.data! }),
+      ...(quote !== undefined ? { quote } : {}),
+      ...(eventReference !== undefined ? { eventReference } : {}),
+    };
     send(
-      await conversations.append(context, {
-        conversationId: id,
-        clientMessageId: text(v.clientMessageId),
-        text: text(v.text),
-        ...(v.displayText === undefined ? {} : { displayText: text(v.displayText) }),
-        ...(v.references === undefined ? {} : { references: references.data! }),
-        ...(v.quote !== undefined ? { quote: MessageQuoteInputSchema.parse(v.quote) } : {}),
-        ...(v.eventReference !== undefined
-          ? { eventReference: MessageEventReferenceSchema.parse(v.eventReference) }
-          : {}),
-      }),
+      projection === 'receipt'
+        ? await conversations.append(context, message, 'receipt')
+        : await conversations.append(context, message),
     );
     return true;
   }
@@ -1228,7 +1633,7 @@ export async function routeRuntime(
         conversationId: id,
         runId: text(v.runId),
         requestId: text(v.requestId),
-        answers: v.answers as import('@hh/contracts').RuntimeUserInputAnswers,
+        answers: v.answers as import('@hi-harness/contracts').RuntimeUserInputAnswers,
       }),
     );
     return true;
@@ -1237,7 +1642,13 @@ export async function routeRuntime(
     const v = await input();
     if (v.decision !== 'allow' && v.decision !== 'deny' && v.decision !== 'allow-always')
       throw new ChannelError('invalid_input');
-    await conversations.respondApproval(context, id, text(v.approvalId), v.decision);
+    await conversations.respondApproval(
+      context,
+      id,
+      text(v.approvalId),
+      v.decision,
+      v.runId === undefined ? undefined : text(v.runId),
+    );
     send({ status: 'accepted' });
     return true;
   }
@@ -1251,7 +1662,11 @@ function legacyDesktopGoals(
 ): import('./ports.js').DesktopGoals | undefined {
   const tools = services.tools;
   if (!tools) return undefined;
-  const invoke = (name: string, input: JsonValue, owner?: import('@hh/contracts').TaskOwner) =>
+  const invoke = (
+    name: string,
+    input: JsonValue,
+    owner?: import('@hi-harness/contracts').TaskOwner,
+  ) =>
     tools.invoke(context, {
       name,
       input,

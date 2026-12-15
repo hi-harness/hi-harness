@@ -1,4 +1,4 @@
-import type { ChunkingOptions, RequestContext } from '@hh/contracts';
+import type { ChunkingOptions, RequestContext } from '@hi-harness/contracts';
 import type {
   MemoryIndexJob,
   MemoryJobResult,
@@ -85,7 +85,39 @@ export interface MemoryConfiguration {
     noiseFilter?: boolean;
     /** Explicit cosine floor for chunk and fact vectors. Omission uses the retrieval defaults. */
     minVectorScore?: number | undefined;
+    /** Internal evaluation switch to disable 7-day/30-day age decay. */
+    disableAgeWeight?: boolean | undefined;
   };
+}
+
+export interface MemoryRecallC4cTrace {
+  stage: 'C4c';
+  requestId: string;
+  query: string;
+  mode: 'keyword' | 'vector' | 'graph' | 'hybrid';
+  channels: Record<
+    'keyword' | 'vector' | 'graph' | 'temporal',
+    { state: string; candidateCount?: number }
+  >;
+  candidatesBeforeTopK: {
+    memoryId: string;
+    chunkId: string;
+    rank: number;
+    score: number;
+    ageWeight: number;
+    evidenceConfidence: number;
+    channels: string[];
+    content: string;
+  }[];
+  topKItems: {
+    rank: number;
+    memoryId: string;
+    chunkId: string;
+    rankScore: number;
+    matchedBy: string[];
+    sourceOccurredAt: string | null;
+    content: string;
+  }[];
 }
 export interface EmbeddingProvider {
   readonly provider: EmbeddingConfiguration['provider'];
@@ -136,6 +168,8 @@ export interface MemoryRerankCandidate {
     type: string | null;
     /** Evidence reliability, separate from the reranker's relevance estimate. */
     evidenceConfidence?: number;
+    occurredAt?: string;
+    factOccurredAt?: string;
     title?: string;
     headingPath: readonly string[];
     content: string;
@@ -150,12 +184,24 @@ export interface MemoryReranker {
   readonly model?: string;
   assess?(
     context: RequestContext,
-    input: { query: string; context?: string; candidates: readonly MemoryRerankCandidate[] },
+    input: {
+      query: string;
+      context?: string;
+      now?: string;
+      timeWindow?: { from: string; to: string };
+      candidates: readonly MemoryRerankCandidate[];
+    },
   ): Promise<readonly MemoryRelevanceAssessment[]>;
   readonly profile: string;
   select(
     context: RequestContext,
-    input: { query: string; context?: string; candidates: readonly MemoryRerankCandidate[] },
+    input: {
+      query: string;
+      context?: string;
+      now?: string;
+      timeWindow?: { from: string; to: string };
+      candidates: readonly MemoryRerankCandidate[];
+    },
   ): Promise<readonly string[]>;
   close(): Promise<void>;
 }

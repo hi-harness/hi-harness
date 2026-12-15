@@ -1,4 +1,5 @@
-import type { MemoryDateRange, MemoryQueryAnalysis } from '@hh/contracts';
+import * as chrono from 'chrono-node';
+import type { MemoryDateRange, MemoryQueryAnalysis } from '@hi-harness/contracts';
 
 /**
  * Deterministic local-date buckets, half-open [from, to).
@@ -252,6 +253,55 @@ const CURRENT = /现在|当前|目前|如今|最新|现行|now\b|current|latest/
 const HISTORY = /之前|以前|原来|原先|历史|变更|改过|旧的|改成|previous|history|changed|used to/iu;
 const CAUSAL = /为什么|为何|为啥|原因|导致|怎么会|因为|\bwhy\b|\bcause/iu;
 
+const BACKWARD_SPAN =
+  /^(?:(?:in|during|over)\s+the\s+)?(?:past|last)\s+(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|a|an|few|several)\s+(?:days?|weeks?|months?|years?)$/iu;
+
+function chronoDate(comp: chrono.ParsedComponents): string | undefined {
+  const y = comp.get('year');
+  const m = comp.get('month');
+  const d = comp.get('day');
+  if (y == null || y < 1900 || y > 2199 || m == null || d == null) return undefined;
+  const formatted = `${y}-${pad(m)}-${pad(d)}`;
+  return utc(formatted) !== undefined ? formatted : undefined;
+}
+
+function resolveWithChrono(
+  text: string,
+  anchor: string,
+): { range: MemoryDateRange; literal: string } | undefined {
+  const anchorUtc = utc(anchor);
+  if (anchorUtc === undefined) return undefined;
+  const hit = chrono.parse(text, new Date(anchorUtc + 12 * 3_600_000), { forwardDate: false })[0];
+  if (!hit) return undefined;
+  const from = chronoDate(hit.start);
+  if (!from) return undefined;
+  if (hit.end) {
+    const endDay = chronoDate(hit.end);
+    if (!endDay) return undefined;
+    const to = shift(endDay, 1);
+    return from < to ? { range: { from, to, precision: 'range' }, literal: hit.text } : undefined;
+  }
+  if (BACKWARD_SPAN.test(hit.text.trim())) {
+    const to = shift(anchor, 1);
+    return from < to ? { range: { from, to, precision: 'range' }, literal: hit.text } : undefined;
+  }
+  if (hit.start.isCertain('day') || hit.start.isCertain('weekday'))
+    return { range: oneDay(from), literal: hit.text };
+  if (hit.start.isCertain('month')) {
+    if (/^(?:past|last)\s+month$/iu.test(hit.text.trim())) {
+      const to = shift(anchor, 1);
+      return from < to ? { range: { from, to, precision: 'range' }, literal: hit.text } : undefined;
+    }
+    const resolved = month(hit.start.get('year')!, hit.start.get('month')!);
+    return resolved ? { range: resolved, literal: hit.text } : undefined;
+  }
+  if (hit.start.isCertain('year')) {
+    const resolved = year(hit.start.get('year')!);
+    return resolved ? { range: resolved, literal: hit.text } : undefined;
+  }
+  return undefined;
+}
+
 /** Deterministic query understanding: time window and intent flags, no model call. */
 export function analyzeQuery(
   query: string,
@@ -271,7 +321,13 @@ export function analyzeQuery(
   const literal = QUERY_TIME.exec(text)?.[0];
   const anchor = localDate(options.now) ?? today();
   const range = literal ? resolveTimeLiteral(literal, anchor) : undefined;
-  if (literal && range) analysis.timeWindow = { ...range, source: 'query', literal };
+  if (literal && range) {
+    analysis.timeWindow = { ...range, source: 'query', literal };
+    return analysis;
+  }
+  const fallback = resolveWithChrono(text, anchor);
+  if (fallback)
+    analysis.timeWindow = { ...fallback.range, source: 'query', literal: fallback.literal };
   return analysis;
 }
 

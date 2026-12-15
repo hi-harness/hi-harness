@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { DataScope } from '@hh/contracts';
+import type { DataScope } from '@hi-harness/contracts';
 import {
   applyMutationBatchesToSqlite,
   applyMutationBatchToSqlite,
@@ -11,7 +11,7 @@ import {
   readDataVersion,
   readSqliteMaxSeq,
   runQuickCheck,
-} from '@hh/sqlite-store-shared';
+} from '@hi-harness/sqlite-store-shared';
 import type {
   AgentStreamDomain,
   BackendApplyOptions,
@@ -24,7 +24,7 @@ import type {
   StorageBackendReader,
   StorageBackendWriter,
   StreamKey,
-} from '@hh/storage';
+} from '@hi-harness/storage';
 import { SqliteV2Layout } from './layout.js';
 
 export interface SqliteV2BackendOptions {
@@ -51,7 +51,7 @@ export interface SqliteV2Backend extends StorageBackend {
 
 /**
  * Creates and initializes a SQLite v2 `1 + 3N` `StorageBackend` backed by `SqliteV2Layout`'s
- * persistent per-file RO/RW connection pool and `@hh/sqlite-store-shared` readers/writer.
+ * persistent per-file RO/RW connection pool and `@hi-harness/sqlite-store-shared` readers/writer.
  */
 export async function createSqliteV2Backend(
   options: SqliteV2BackendOptions,
@@ -64,7 +64,12 @@ export async function createSqliteV2Backend(
     ...(options.busyTimeoutMs !== undefined ? { busyTimeoutMs: options.busyTimeoutMs } : {}),
   });
 
-  await layout.initialize();
+  try {
+    await layout.initialize();
+  } catch (error) {
+    await layout.close().catch(() => undefined);
+    throw error;
+  }
 
   const records = createSqliteRecordsReader(
     (scope: RecordScope, domain: RecordStreamDomain): DatabaseSync | null => {
@@ -89,6 +94,10 @@ export async function createSqliteV2Backend(
 
   const memory = createSqliteMemoryReader({
     getDb: (scope: DataScope) => layout.getReadOnlyDb(scope, 'memory'),
+    forEachDb: async (visitor) => {
+      await layout.refreshAgentsIfShared();
+      layout.forEachReadOnlyDb('memory', visitor);
+    },
     listAllDbs: async () => {
       await layout.refreshAgentsIfShared();
       return layout.listAllReadOnlyDbs('memory');
@@ -117,10 +126,10 @@ export async function createSqliteV2Backend(
       await layout.refreshAgentsIfShared();
       const targetDomain: AgentStreamDomain = entityType === 'goal_progress' ? 'main' : 'memory';
       let globalMax = 0;
-      for (const db of layout.listAllReadOnlyDbs(targetDomain)) {
+      layout.forEachReadOnlyDb(targetDomain, (db) => {
         const candidate = readSqliteMaxSeq(db, entityType);
         if (candidate > globalMax) globalMax = candidate;
-      }
+      });
       return globalMax;
     },
 

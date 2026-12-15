@@ -1,7 +1,52 @@
 import type { ContextPack, ToolDefinition } from './domain.js';
 import type { JsonValue } from './common.js';
 
-export const runtimeKinds = ['codex', 'pi', 'openclaw', 'opencode', 'claude-code'] as const;
+export const runtimeKinds = [
+  'codex',
+  'pi',
+  'openclaw',
+  'opencode',
+  'claude-code',
+  'antigravity',
+  'dsh',
+] as const;
+export const installableHarnessKinds = [
+  'codex',
+  'pi',
+  'openclaw',
+  'opencode',
+  'claude-code',
+  'antigravity',
+  'dsh',
+] as const;
+export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
+export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>>;
+export interface NativeCliSetupStatus {
+  kind: 'dsh';
+  installed: boolean;
+  /** For DSH: whether provider/credentials are configured in the Runtime environment. */
+  providerConfigured?: boolean;
+  /** True while a local interactive sign-in or configuration flow is running. */
+  actionPending?: boolean;
+  modelReady: boolean;
+  host: string;
+  user: string;
+  /** Environment home directory (e.g. DSH_HOME) used by the Runtime Service, for administrators. */
+  configHome?: string;
+  /** Safe setup or sign-in command hint for the Runtime host. */
+  commandHint?: string;
+  canManage: boolean;
+  localRuntime: boolean;
+}
+export interface NativeCliActionResult {
+  status: 'completed' | 'cancelled' | 'started' | 'failed';
+  setup: NativeCliSetupStatus;
+}
+export function isInstallableHarnessKind(
+  value: string | undefined,
+): value is InstallableHarnessKind {
+  return installableHarnessKinds.some((kind) => kind === value);
+}
 /** Built-in kinds are listed for product settings. Registered drivers own their identifiers. */
 export type RuntimeKind = string;
 export function isRuntimeKind(value: string): boolean {
@@ -13,6 +58,8 @@ export interface RuntimeCapabilities {
   kind: RuntimeKind;
   version: string;
   supportsResume: boolean;
+  /** The native runtime can start a turn (e.g. OpenClaw `chat.send` with observable `chat` events). Missing means unsupported. */
+  supportsTurnStart?: boolean;
   supportsSteer: boolean;
   /** Safe to append without creating an unobserved native follow-up. Missing means unsupported. */
   supportsCurrentRunSteer?: boolean;
@@ -118,7 +165,8 @@ export type RuntimeFailureReason =
   | 'runtime_failed'
   | 'runtime_timeout'
   | 'runtime_wake_interrupted'
-  | 'runtime_connection_lost';
+  | 'runtime_connection_lost'
+  | 'image_input_unsupported';
 
 /** Observed model usage; cache/reasoning counts are subsets, not extra tokens. */
 export interface RuntimeTokenUsage {
@@ -157,6 +205,12 @@ export type RuntimeEvent = {
   | { type: 'approval_required'; approvalRef: string; request: RuntimeApproval }
   | { type: 'approval_resolved'; approvalRef: string; decision: 'allow' | 'deny' | 'expired' }
   | {
+      type: 'steer_updated';
+      inputId: string;
+      attemptId?: string;
+      receipt: RuntimeControlReceipt;
+    }
+  | {
       type: 'terminal';
       state: 'succeeded' | 'failed' | 'cancelled' | 'unknown_outcome';
       failureReason?: RuntimeFailureReason;
@@ -173,6 +227,11 @@ export type RuntimeControlReceipt = {
   nativeInputId?: string;
   reason?: string;
 };
+
+export interface RuntimeSteerOptions {
+  inputId?: string;
+  attemptId?: string;
+}
 
 export type RuntimeApprovalDecision = 'allow' | 'deny' | 'allow-always';
 export interface ComputerUseAppGrant {
@@ -252,7 +311,11 @@ export interface RuntimeAdapter {
   updateSessionSystemPrompt?(session: RuntimeSession, context: ContextPack): Promise<void>;
   send(input: RuntimeRunInput): Promise<RuntimeRunHandle>;
   observe(handle: RuntimeRunHandle, afterSequence?: number): AsyncIterable<RuntimeEvent>;
-  steer(handle: RuntimeRunHandle, instruction: string): Promise<RuntimeControlReceipt>;
+  steer(
+    handle: RuntimeRunHandle,
+    instruction: string,
+    options?: RuntimeSteerOptions,
+  ): Promise<RuntimeControlReceipt>;
   interrupt(handle: RuntimeRunHandle): Promise<RuntimeControlReceipt>;
   respondUserInput?(
     handle: RuntimeRunHandle,

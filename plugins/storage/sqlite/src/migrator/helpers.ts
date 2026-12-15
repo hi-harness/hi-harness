@@ -1,7 +1,11 @@
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import { ApplicationError, assertDataScope, type DataScope } from '@hh/contracts';
-import { getAvailableDiskSpaceBytes, prepareLocalDatabaseFile, writePrivateTextFile } from '@hh/fs';
+import { ApplicationError, assertDataScope, type DataScope } from '@hi-harness/contracts';
+import {
+  getAvailableDiskSpaceBytes,
+  prepareLocalDatabaseFile,
+  writePrivateTextFile,
+} from '@hi-harness/fs';
 import {
   assertSqlIdentifier,
   configureSqliteConnection,
@@ -9,8 +13,9 @@ import {
   outputIndexTriggersSql,
   runQuickCheck,
   seedOutputIndexSql,
-} from '@hh/sqlite-store-shared';
-import { EVENT_COLLECTIONS } from '@hh/storage';
+  SQLITE_V2_SCHEMA_VERSION,
+} from '@hi-harness/sqlite-store-shared';
+import { EVENT_COLLECTIONS } from '@hi-harness/storage';
 import { computeAgentDirName } from '../layout.js';
 import type { SqliteV2MigrationProgress } from './types.js';
 
@@ -23,6 +28,7 @@ export const SORTED_EVENT_COLLECTIONS: readonly string[] = [...EVENT_COLLECTIONS
 /** Authoritative tables stored in `shared.sqlite` in FK-safe insert order. */
 export const SHARED_AUTHORITATIVE_TABLES = [
   'accounts',
+  'device_grants',
   'account_sessions',
   'account_profiles',
   'account_avatars',
@@ -67,6 +73,7 @@ export const PA_MEMORY_AUTHORITATIVE_TABLES = [
 /** All authoritative base tables across the v2 `1 + 3N` layout (deduplicated). */
 export const ALL_AUTHORITATIVE_TABLES: readonly string[] = [
   'accounts',
+  'device_grants',
   'account_sessions',
   'account_profiles',
   'account_avatars',
@@ -192,6 +199,7 @@ export async function createTargetSqliteDb(
       busyTimeoutMs,
     });
     db.exec(schemaSql);
+    db.exec(`PRAGMA user_version = ${SQLITE_V2_SCHEMA_VERSION};`);
     if (options.dropOutputTriggers) {
       db.exec(dropOutputIndexTriggersSql());
     }
@@ -225,6 +233,7 @@ export async function createBulkStagingTargetDb(
        PRAGMA foreign_keys = OFF;`,
     );
     db.exec(tablesSql);
+    db.exec(`PRAGMA user_version = ${SQLITE_V2_SCHEMA_VERSION};`);
     return db;
   } catch (error) {
     closeQuietly(db);
@@ -406,14 +415,30 @@ export function countTableRows(
 }
 
 export function readSqliteSequence(db: DatabaseSync, tableName: string): number {
+  let maxSeq = 0;
   const hasSeqTable = Boolean(
     db
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")
       .get(),
   );
-  if (!hasSeqTable) return 0;
-  const row = db.prepare('SELECT seq FROM sqlite_sequence WHERE name = ?').get(tableName);
-  return row ? Number(row['seq'] ?? 0) : 0;
+  if (hasSeqTable) {
+    const row = db.prepare('SELECT seq FROM sqlite_sequence WHERE name = ?').get(tableName);
+    maxSeq = Math.max(maxSeq, row ? Number(row['seq'] ?? 0) : 0);
+  }
+  const hasHwmTable = Boolean(
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sequence_high_water_marks'",
+      )
+      .get(),
+  );
+  if (hasHwmTable) {
+    const row = db
+      .prepare('SELECT max_seq FROM sequence_high_water_marks WHERE table_name = ?')
+      .get(tableName);
+    maxSeq = Math.max(maxSeq, row ? Number(row['max_seq'] ?? 0) : 0);
+  }
+  return maxSeq;
 }
 
 export function advanceSqliteSequence(
@@ -422,6 +447,21 @@ export function advanceSqliteSequence(
   minSeq: number,
 ): void {
   if (!Number.isSafeInteger(minSeq) || minSeq <= 0) return;
+  const hasHwmTable = Boolean(
+    targetDb
+      .prepare(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sequence_high_water_marks'",
+      )
+      .get(),
+  );
+  if (hasHwmTable) {
+    targetDb
+      .prepare(
+        `INSERT INTO sequence_high_water_marks (table_name, max_seq) VALUES (?, ?)
+         ON CONFLICT(table_name) DO UPDATE SET max_seq = MAX(max_seq, excluded.max_seq)`,
+      )
+      .run(tableName, minSeq);
+  }
   const hasSeqTable = Boolean(
     targetDb
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")

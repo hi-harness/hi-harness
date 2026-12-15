@@ -1,11 +1,13 @@
 import {
+  pluginCommandSchemas,
   ReplyStyleChangeSchema,
   OutputSettingsUpdateSchema,
   OutputPresenceSchema,
   OutputReceiptSchema,
   type OutputSettings,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { randomUUID } from 'node:crypto';
+import { dispatchPluginCommand } from './plugin-commands.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   All,
@@ -29,9 +31,9 @@ import {
   type NestInterceptor,
 } from '@nestjs/common';
 import { finalize } from 'rxjs';
-import { isPrivateTempDirectoryError } from '@hh/fs';
-import { createLogger } from '@hh/observability';
-import { projectAttention } from '@hh/notifications';
+import { isPrivateTempDirectoryError } from '@hi-harness/fs';
+import { createLogger } from '@hi-harness/observability';
+import { projectAttention } from '@hi-harness/notifications';
 import {
   ApplicationError,
   petAssetMime,
@@ -39,12 +41,17 @@ import {
   petZipMaxBytes,
   MessageReferencesSchema,
   assertDataScope,
+  type DeviceLoginResult,
+  type DevicePlatform,
+  type DirectAccessSettingsUpdate,
+  type DirectAccessStatusView,
+  type HubAccessSettingsUpdate,
   type ErrorCode,
   type JsonValue,
   type RequestContext,
   type AccountLoginResult,
   type SaveConversationArtifactsInput,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type { GatewayDependencies } from './api.js';
 import {
   GATEWAY,
@@ -52,6 +59,8 @@ import {
   type GatewayContext,
   type GatewayRequest,
 } from './nest-context.js';
+import { redactDevicePayload } from './device-redaction.js';
+import { projectDeviceMessage } from './runtime-routes.js';
 
 const log = createLogger('gateway', { prefix: 'http' });
 /** Finish/close listeners include denied, OPTIONS and unmatched requests; exactly one RT log. */
@@ -115,6 +124,8 @@ export function observeHttp(
 export const statusCodes: Record<ErrorCode, number> = {
   invalid_request: 400,
   unauthenticated: 401,
+  pairing_invalid: 401,
+  plugin_upgrade_required: 403,
   forbidden: 403,
   not_found: 404,
   background_target_mismatch: 404,
@@ -122,7 +133,10 @@ export const statusCodes: Record<ErrorCode, number> = {
   local_data_conflict: 409,
   codex_thread_busy: 409,
   sidechat_running: 409,
+  sidechat_model_required: 409,
   cursor_expired: 409,
+  harness_cli_missing: 503,
+  harness_startup_failed: 503,
   unavailable: 503,
   unknown_outcome: 503,
   too_large: 413,
@@ -312,6 +326,20 @@ export class DrainInterceptor implements NestInterceptor {
     );
   }
 }
+@Controller('v1/e2ee')
+export class EncryptedDirectController {
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
+  @Post('rpc')
+  async rpc(@Req() request: GatewayRequest, @Res() response: ServerResponse) {
+    // A 20 MiB attachment is base64-encoded twice inside the encrypted envelope.
+    const frame = await body(request, 40 * 1024 * 1024);
+    const result = await this.gateway.dependencies!.encryptedDirect!.rpc(
+      frame,
+      request.socket.remoteAddress ?? '',
+    );
+    respond(response, result.status, result.body);
+  }
+}
 @Controller('healthz')
 export class HealthController {
   constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
@@ -329,6 +357,21 @@ export class ConversationController {
   constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
   private get deps() {
     return this.gateway.dependencies!;
+  }
+  @Post('client/device-profile')
+  @HttpCode(200)
+  async deviceProfile(@Req() request: GatewayRequest) {
+    if (!this.deps.updateDeviceProfile) throw new ApplicationError('not_found', 'Route not found');
+    const profile = await body(request, 4096);
+    if (
+      typeof profile['deviceName'] !== 'string' ||
+      (profile['deviceModel'] !== undefined && typeof profile['deviceModel'] !== 'string')
+    )
+      throw new ApplicationError('invalid_request', 'Invalid device profile');
+    return this.deps.updateDeviceProfile(request.headers.authorization!.slice(7), {
+      deviceName: profile['deviceName'],
+      ...(profile['deviceModel'] !== undefined ? { deviceModel: profile['deviceModel'] } : {}),
+    });
   }
   @Get('status') status(@Req() request: GatewayRequest) {
     return { ...this.deps.status, scope: request.context.scope };
@@ -376,8 +419,18 @@ export class ConversationController {
       throw new ApplicationError('invalid_request', 'Invalid reply style setting');
     return this.deps.agents.changeReplyStyle(request.context, result.data);
   }
-  @Get('conversations/main') main(@Req() request: GatewayRequest) {
-    return this.deps.conversations.main(request.context);
+  private async redactIfDevice<T>(request: GatewayRequest, value: T): Promise<T> {
+    if (!request.deviceSession) return value;
+    const def = this.deps.agents
+      ? await this.deps.agents.getDefinition(request.context).catch(() => undefined)
+      : undefined;
+    return redactDevicePayload(value, {
+      ...(def?.workspace ? { workspaceRoots: [def.workspace] } : {}),
+      transformMessage: projectDeviceMessage,
+    });
+  }
+  @Get('conversations/main') async main(@Req() request: GatewayRequest) {
+    return this.redactIfDevice(request, await this.deps.conversations.main(request.context));
   }
   @Post('agents/:agentId/name')
   @HttpCode(200)
@@ -397,40 +450,52 @@ export class ConversationController {
       title: string(input, 'title'),
     });
   }
-  @Get('conversations/:id') get(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return this.deps.conversations.get(request.context, id);
+  @Get('conversations/:id') async get(@Req() request: GatewayRequest, @Param('id') id: string) {
+    return this.redactIfDevice(request, await this.deps.conversations.get(request.context, id));
   }
   @Post('conversations/:id/artifacts')
   @HttpCode(200)
   async saveArtifacts(@Req() request: GatewayRequest, @Param('id') id: string) {
     // Conversations validates the complete untrusted payload before opening its transaction.
-    return this.deps.conversations.saveArtifacts(
-      request.context,
-      id,
-      (await body(request)) as unknown as SaveConversationArtifactsInput,
+    return this.redactIfDevice(
+      request,
+      await this.deps.conversations.saveArtifacts(
+        request.context,
+        id,
+        (await body(request)) as unknown as SaveConversationArtifactsInput,
+      ),
     );
   }
   @Get('conversations/:id/artifacts')
-  listArtifacts(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return this.deps.conversations.listArtifacts(request.context, id);
+  async listArtifacts(@Req() request: GatewayRequest, @Param('id') id: string) {
+    return this.redactIfDevice(
+      request,
+      await this.deps.conversations.listArtifacts(request.context, id),
+    );
   }
   @Get('conversations/:id/artifacts/:artifactId/preview')
-  previewArtifact(
+  async previewArtifact(
     @Req() request: GatewayRequest,
     @Param('id') id: string,
     @Param('artifactId') artifactId: string,
   ) {
-    return this.deps.conversations.previewArtifact(request.context, id, artifactId);
+    return this.redactIfDevice(
+      request,
+      await this.deps.conversations.previewArtifact(request.context, id, artifactId),
+    );
   }
-  @Get('conversations/:id/messages') history(
+  @Get('conversations/:id/messages') async history(
     @Req() request: GatewayRequest,
     @Param('id') id: string,
   ) {
     const query = new URL(request.url!, 'http://localhost').searchParams;
-    return this.deps.conversations.history(request.context, id, {
-      afterSeq: Number(query.get('afterSeq') ?? '0'),
-      limit: Number(query.get('limit') ?? '100'),
-    });
+    return this.redactIfDevice(
+      request,
+      await this.deps.conversations.history(request.context, id, {
+        afterSeq: Number(query.get('afterSeq') ?? '0'),
+        limit: Number(query.get('limit') ?? '100'),
+      }),
+    );
   }
   @Post('conversations/:id/messages')
   @HttpCode(202)
@@ -461,8 +526,8 @@ export class ConversationController {
   ) {
     return this.deps.conversations.reconcileTurn(request.context, id, turnId);
   }
-  @Get('runs/:id') run(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return this.deps.conversations.getRun(request.context, id);
+  @Get('runs/:id') async run(@Req() request: GatewayRequest, @Param('id') id: string) {
+    return this.redactIfDevice(request, await this.deps.conversations.getRun(request.context, id));
   }
   @Post('runs/:id/cancel')
   @HttpCode(202)
@@ -480,6 +545,26 @@ export class ConversationController {
     return this.deps.attentionReads
       ? this.deps.attentionReads.annotate(request.context, attention)
       : attention;
+  }
+  @Post('notifications/read')
+  @HttpCode(200)
+  async markNotificationsRead(@Req() request: GatewayRequest) {
+    if (!this.deps.attentionReads)
+      throw new ApplicationError('unavailable', 'Notification read receipts unavailable');
+    const input = await body(request);
+    const conversationId = string(input, 'conversationId');
+    const rawIds = input['messageIds'];
+    if (
+      conversationId.length > 160 ||
+      !Array.isArray(rawIds) ||
+      rawIds.length === 0 ||
+      rawIds.length > 100 ||
+      rawIds.some((item) => typeof item !== 'string' || !item.trim() || item.length > 160)
+    )
+      throw new ApplicationError('invalid_request', 'Invalid notification read receipt');
+    const messageIds = [...new Set((rawIds as string[]).map((item) => item.trim()))];
+    await this.deps.attentionReads.mark(request.context, conversationId, messageIds);
+    return { ok: true };
   }
   private outputs() {
     if (!this.deps.outputs) throw new ApplicationError('unavailable', 'Output service unavailable');
@@ -524,13 +609,16 @@ export class ConversationController {
     if (!input.success) throw new ApplicationError('invalid_request', 'Invalid output receipt');
     return this.outputs().receipt(request.context, id, input.data.deliveryId, input.data.state);
   }
-  @Get('sync/snapshot') snapshot(@Req() request: GatewayRequest) {
-    return this.deps.conversations.snapshot(request.context);
+  @Get('sync/snapshot') async snapshot(@Req() request: GatewayRequest) {
+    return this.redactIfDevice(request, await this.deps.conversations.snapshot(request.context));
   }
-  @Get('sync/changes') changes(@Req() request: GatewayRequest) {
-    return this.deps.conversations.changes(
-      request.context,
-      new URL(request.url!, 'http://localhost').searchParams.get('cursor') ?? '',
+  @Get('sync/changes') async changes(@Req() request: GatewayRequest) {
+    return this.redactIfDevice(
+      request,
+      await this.deps.conversations.changes(
+        request.context,
+        new URL(request.url!, 'http://localhost').searchParams.get('cursor') ?? '',
+      ),
     );
   }
   @Post('debug/external-message') async external(@Req() request: GatewayRequest) {
@@ -622,6 +710,8 @@ export class AccountController {
     return this.deps.localGuestForToken?.(header.slice(7));
   }
   @Get('providers') async providers(@Req() request: GatewayRequest) {
+    if (this.gateway.surface === 'direct_access')
+      throw new ApplicationError('not_found', 'Route not found');
     const guest = await this.localGuest(request);
     return {
       items: this.deps.externalLogin?.providers ?? [],
@@ -629,12 +719,16 @@ export class AccountController {
     };
   }
   @Post('external/start') @HttpCode(200) async startExternal(@Req() request: GatewayRequest) {
+    if (this.gateway.surface === 'direct_access')
+      throw new ApplicationError('not_found', 'Route not found');
     const provider = this.deps.externalLogin;
     if (!provider)
       throw new ApplicationError('not_implemented', 'External login is not configured');
     return provider.begin(string(await body(request), 'providerId'));
   }
   @Post('external/complete') @HttpCode(200) async completeExternal(@Req() request: GatewayRequest) {
+    if (this.gateway.surface === 'direct_access')
+      throw new ApplicationError('not_found', 'Route not found');
     const provider = this.deps.externalLogin;
     if (!provider)
       throw new ApplicationError('not_implemented', 'External login is not configured');
@@ -648,12 +742,17 @@ export class AccountController {
     return this.signIn(request, 'register');
   }
   @Post('login') @HttpCode(200) login(@Req() request: GatewayRequest) {
+    if (this.gateway.surface === 'direct_access')
+      throw new ApplicationError('not_found', 'Route not found');
     return this.signIn(request, 'login');
   }
   @Get('session') @UseGuards(AuthGuard) async session(@Req() request: GatewayRequest) {
     const deps = this.deps;
     const account = await deps.accounts.account(request.context);
     if (!account) throw new ApplicationError('unauthenticated', 'Account is unavailable');
+    const bearer = request.headers.authorization?.startsWith('Bearer ')
+      ? request.headers.authorization.slice(7)
+      : '';
     if (
       account.providerId &&
       new URL(request.url!, 'http://localhost').searchParams.get('verifyProvider') === '1'
@@ -661,7 +760,7 @@ export class AccountController {
       const verified = await deps.verifyAccountSession?.(request.context, account.providerId);
       if (verified === false) {
         // The guard already authenticated this bearer. Retire only that hi harness session.
-        await deps.accounts.logout(request.headers.authorization!.slice(7));
+        await deps.accounts.logout(bearer);
         throw new ApplicationError(
           'unauthenticated',
           'External account authorization is no longer valid',
@@ -671,8 +770,15 @@ export class AccountController {
     const agent = (await deps.agents.list(request.context)).find(
       (item) => item.agentId === request.context.scope.agentId,
     )!;
+    const device = bearer && deps.sessionDevice ? await deps.sessionDevice(bearer) : null;
     deps.onAccountSession?.(request.context);
-    return { account, agent };
+    return {
+      account,
+      agent,
+      ...(device ? { device } : {}),
+      ...(device && deps.directAccess ? { runtimeId: deps.directAccess.runtimeId } : {}),
+      ...(device && deps.encryptedRoutes ? { encryptedRoutes: await deps.encryptedRoutes() } : {}),
+    };
   }
   @Post('session/reopen')
   @HttpCode(200)
@@ -709,12 +815,347 @@ export class AccountController {
   @UseGuards(AuthGuard)
   async password(@Req() request: GatewayRequest): Promise<AccountLoginResult> {
     const input = await body(request);
-    const result = await this.deps.accounts.changePassword(request.context, {
-      currentPassword: string(input, 'currentPassword'),
-      newPassword: string(input, 'newPassword'),
+    const bearer = request.headers.authorization?.startsWith('Bearer ')
+      ? request.headers.authorization.slice(7)
+      : '';
+    const device = bearer && this.deps.sessionDevice ? await this.deps.sessionDevice(bearer) : null;
+    const result = await this.deps.accounts.changePassword(
+      request.context,
+      {
+        currentPassword: string(input, 'currentPassword'),
+        newPassword: string(input, 'newPassword'),
+      },
+      device?.deviceId ?? null,
+    );
+    const agent = (await this.deps.agents.list(request.context)).find(
+      (item) => item.agentId === request.context.scope.agentId,
+    )!;
+    return { ...result, agent, ...(device ? { device } : {}) };
+  }
+}
+
+async function optionalBody(request: IncomingMessage, maxBytes = 128 * 1024) {
+  const hasContent =
+    Number(request.headers['content-length'] ?? 0) > 0 ||
+    request.headers['transfer-encoding'] !== undefined;
+  if (!hasContent) return {};
+  return body(request, maxBytes);
+}
+
+@Controller('v1/devices')
+export class DeviceOnboardingController {
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
+  private get deps() {
+    if (this.gateway.draining) throw new ApplicationError('unavailable', 'Gateway is draining');
+    const deps = this.gateway.dependencies;
+    if (!deps?.accounts || !deps.agents)
+      throw new ApplicationError('not_implemented', 'Device authentication is not configured');
+    return { ...deps, accounts: deps.accounts, agents: deps.agents };
+  }
+  private parseDevice(input: Record<string, JsonValue>) {
+    const deviceId = input['deviceId'] !== undefined ? string(input, 'deviceId') : undefined;
+    return {
+      ...(deviceId ? { deviceId } : {}),
+      platform: string(input, 'platform') as DevicePlatform,
+      deviceName: string(input, 'deviceName'),
+    };
+  }
+  private async finishDeviceSignIn(
+    request: GatewayRequest,
+    result: {
+      account: import('@hi-harness/contracts').AccountView;
+      device: import('@hi-harness/contracts').DeviceGrantView;
+      token: string;
+      expiresAt: string;
+    },
+  ): Promise<DeviceLoginResult> {
+    const deps = this.deps;
+    const context = await authenticated(deps, result.token, request.requestId);
+    request.context = context;
+    await deps.conversations.main(context);
+    const agent = await deps.agents.ensureDefault(context);
+    deps.onAccountSession?.(context);
+    return {
+      ...result,
+      agent,
+      runtimeId: deps.directAccess?.runtimeId ?? '',
+    };
+  }
+  @Post('pair')
+  @HttpCode(200)
+  async pair(@Req() request: GatewayRequest): Promise<DeviceLoginResult> {
+    const input = await body(request, 16 * 1024);
+    const clientKey = request.socket?.remoteAddress;
+    const result = await this.deps.accounts.exchangePairing({
+      pairingCode: string(input, 'pairingCode'),
+      device: this.parseDevice(input),
+      ...(clientKey ? { clientKey } : {}),
     });
-    const { agent } = await this.session(request);
-    return { ...result, agent };
+    return this.finishDeviceSignIn(request, result);
+  }
+  @Post('login')
+  @HttpCode(200)
+  async login(@Req() request: GatewayRequest): Promise<DeviceLoginResult> {
+    const input = await body(request, 16 * 1024);
+    const result = await this.deps.accounts.loginDevice({
+      credentials: {
+        username: string(input, 'username'),
+        password: string(input, 'password'),
+      },
+      device: this.parseDevice(input),
+    });
+    return this.finishDeviceSignIn(request, result);
+  }
+}
+
+function assertLoopbackSurface(gateway: GatewayContext, request: GatewayRequest) {
+  if (gateway.draining) throw new ApplicationError('unavailable', 'Gateway is draining');
+  if (gateway.surface === 'direct_access' || !gateway.isLocalRequest(request)) {
+    throw new ApplicationError('not_found', 'Route not found');
+  }
+  const deps = gateway.dependencies;
+  if (!deps) throw new ApplicationError('not_found', 'Route not found');
+  return deps;
+}
+async function assertHostCredential(
+  deps: GatewayDependencies,
+  request: GatewayRequest,
+  allowBearerFallback: boolean,
+): Promise<void> {
+  const header =
+    request.headers['x-hh-host-credential'] ?? request.headers['x-hh-install-credential'];
+  let credential = typeof header === 'string' ? header : '';
+  if (!credential && allowBearerFallback && request.headers.authorization?.startsWith('Bearer ')) {
+    credential = request.headers.authorization.slice(7);
+  }
+  if (!credential || !(await deps.canManageHost?.(credential))) {
+    throw new ApplicationError('forbidden', 'Host management credential required');
+  }
+}
+async function rejectDeviceSession(
+  deps: GatewayDependencies,
+  request: GatewayRequest,
+): Promise<void> {
+  const bearer = request.headers.authorization?.startsWith('Bearer ')
+    ? request.headers.authorization.slice(7)
+    : '';
+  if (bearer && deps.sessionDevice && (await deps.sessionDevice(bearer))) {
+    throw new ApplicationError('forbidden', 'Device sessions cannot access host management');
+  }
+}
+
+async function requireRemoteManagement(gateway: GatewayContext, request: GatewayRequest) {
+  const deps = assertLoopbackSurface(gateway, request);
+  await rejectDeviceSession(deps, request);
+  await assertHostCredential(deps, request, false);
+  return deps;
+}
+
+function withHubStatus(deps: GatewayDependencies, status: DirectAccessStatusView) {
+  const hub = deps.encryptedDevices?.hubStatus?.();
+  return {
+    ...status,
+    ...(hub ? { hub } : {}),
+    ...(deps.encryptedDevices?.hubEnabled ? { hubEnabled: true } : {}),
+  };
+}
+
+function settingsObject(value: JsonValue): value is Record<string, JsonValue> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+function hubSettings(value: JsonValue): HubAccessSettingsUpdate {
+  if (
+    !settingsObject(value) ||
+    !Object.keys(value).length ||
+    Object.keys(value).some((key) => !['enabled', 'relayUrl', 'hostToken'].includes(key)) ||
+    (value['enabled'] !== undefined && typeof value['enabled'] !== 'boolean') ||
+    (value['relayUrl'] !== undefined &&
+      (typeof value['relayUrl'] !== 'string' || value['relayUrl'].length > 2048)) ||
+    (value['hostToken'] !== undefined &&
+      (typeof value['hostToken'] !== 'string' || !/^[!-~]{1,4096}$/.test(value['hostToken'])))
+  )
+    throw new ApplicationError('invalid_request', 'Invalid Hub settings');
+  return value as HubAccessSettingsUpdate;
+}
+
+function directTls(value: JsonValue): NonNullable<DirectAccessSettingsUpdate['tls']> {
+  if (settingsObject(value)) {
+    const source = value['source'];
+    if ((source === 'configured' || source === 'self_signed') && Object.keys(value).length === 1)
+      return { source };
+    if (
+      source === 'imported' &&
+      typeof value['certPem'] === 'string' &&
+      typeof value['keyPem'] === 'string'
+    )
+      return { source, certPem: value['certPem'], keyPem: value['keyPem'] };
+  }
+  throw new ApplicationError('invalid_request', 'Invalid TLS settings');
+}
+
+@Controller('v1')
+export class DeviceManagementController {
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
+  @Get('direct-access/status')
+  async directAccessStatus(@Req() request: GatewayRequest): Promise<DirectAccessStatusView> {
+    const deps = assertLoopbackSurface(this.gateway, request);
+    await rejectDeviceSession(deps, request);
+    await assertHostCredential(deps, request, true);
+    if (!deps.directAccess)
+      throw new ApplicationError('not_implemented', 'Direct access is not configured');
+    const status = await deps.directAccess.status();
+    return withHubStatus(deps, status);
+  }
+  @Post('direct-access/settings')
+  @HttpCode(200)
+  async updateDirectAccessSettings(
+    @Req() request: GatewayRequest,
+  ): Promise<DirectAccessStatusView> {
+    const deps = assertLoopbackSurface(this.gateway, request);
+    await rejectDeviceSession(deps, request);
+    await assertHostCredential(deps, request, true);
+    if (!deps.directAccess)
+      throw new ApplicationError('not_implemented', 'Direct access is not configured');
+    const input = await body(request);
+    const update: DirectAccessSettingsUpdate = {};
+    // Legacy Direct CLI commands support a standalone host bearer. New settings also
+    // require a signed-in owner and the separate credential from the desktop bridge.
+    if (
+      input['hub'] !== undefined ||
+      input['tls'] !== undefined ||
+      input['serviceName'] !== undefined
+    ) {
+      await assertHostCredential(deps, request, false);
+      const auth = request.headers.authorization;
+      if (!auth?.startsWith('Bearer ')) throw new ApplicationError('forbidden', 'Account required');
+      const owner = await authenticated(deps, auth.slice(7), request.requestId);
+      const account = await deps.accounts?.account(owner);
+      if (!account || account.kind === 'local' || owner.principalId !== owner.scope.accountId)
+        throw new ApplicationError('forbidden', 'Signed-in account owner required');
+      if (input['hub'] !== undefined) {
+        if (!deps.encryptedDevices?.updateHub)
+          throw new ApplicationError('not_implemented', 'Hub management is unavailable');
+        if (Object.keys(input).length !== 1)
+          throw new ApplicationError('invalid_request', 'Update one connection at a time');
+        const settings = hubSettings(input['hub']);
+        if (settings.hostToken === auth.slice(7))
+          throw new ApplicationError('invalid_request', 'Use a separate Hub credential');
+        await deps.encryptedDevices.updateHub(settings);
+        return withHubStatus(deps, await deps.directAccess.status());
+      }
+      if (input['serviceName'] !== undefined) {
+        const name = string(input, 'serviceName');
+        if (name.length > 64 || /[\x00-\x1f]/.test(name))
+          throw new ApplicationError('invalid_request', 'Invalid service name');
+        update.serviceName = name.trim();
+      }
+      if (input['tls'] !== undefined) update.tls = directTls(input['tls']);
+    }
+    if (input['enabled'] !== undefined) {
+      if (typeof input['enabled'] !== 'boolean')
+        throw new ApplicationError('invalid_request', 'enabled must be a boolean');
+      update.enabled = input['enabled'];
+    }
+    if (input['port'] !== undefined) {
+      if (
+        typeof input['port'] !== 'number' ||
+        !Number.isInteger(input['port']) ||
+        input['port'] < 0 ||
+        input['port'] > 65535
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'port must be an integer between 0 and 65535',
+        );
+      update.port = input['port'];
+    }
+    if (input['host'] !== undefined) {
+      if (typeof input['host'] !== 'string' || !input['host'].trim())
+        throw new ApplicationError('invalid_request', 'host must be a non-empty string');
+      update.host = input['host'].trim();
+    }
+    if (input['customEndpoints'] !== undefined) {
+      if (
+        !Array.isArray(input['customEndpoints']) ||
+        input['customEndpoints'].length > 16 ||
+        input['customEndpoints'].some((item) => typeof item !== 'string')
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'customEndpoints must be an array of strings',
+        );
+      update.customEndpoints = input['customEndpoints'] as string[];
+    }
+    const status = await deps.directAccess.updateSettings(update);
+    return withHubStatus(deps, status);
+  }
+  @Post('devices/:deviceId/rename')
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  async renameDevice(@Req() request: GatewayRequest, @Param('deviceId') deviceId: string) {
+    const deps = await requireRemoteManagement(this.gateway, request);
+    if (!deps.encryptedDevices)
+      throw new ApplicationError('unavailable', 'Encrypted access is inactive');
+    const input = await body(request, 4096);
+    if (typeof input['alias'] !== 'string')
+      throw new ApplicationError('invalid_request', 'Invalid alias');
+    return {
+      device: await deps.encryptedDevices.rename(request.context, deviceId, input['alias']),
+    };
+  }
+  @Post('devices/pairing')
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  async createPairing(@Req() request: GatewayRequest) {
+    const deps = await requireRemoteManagement(this.gateway, request);
+    if (!deps.accounts || !deps.directAccess)
+      throw new ApplicationError('not_implemented', 'Device pairing is not configured');
+    const input = await optionalBody(request, 4096);
+    const endpoint = input['endpoint'] !== undefined ? string(input, 'endpoint') : undefined;
+    if (input['transport'] !== undefined) {
+      const transport = input['transport'];
+      if (
+        !deps.encryptedDevices ||
+        (transport !== 'direct-e2ee' && transport !== 'hub') ||
+        (transport === 'hub' && endpoint !== undefined)
+      )
+        throw new ApplicationError('invalid_request', 'Unsupported pairing transport');
+      return deps.encryptedDevices.invite(request.context, transport, endpoint);
+    }
+    const issued = await deps.accounts.createPairing(request.context);
+    return deps.directAccess.buildPairingTicket(issued, endpoint);
+  }
+  @Post('devices/pairing/clear')
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  async clearPairing(@Req() request: GatewayRequest) {
+    const deps = await requireRemoteManagement(this.gateway, request);
+    if (!deps.accounts)
+      throw new ApplicationError('not_implemented', 'Device pairing is not configured');
+    await deps.accounts.clearPairing(request.context);
+    return { ok: true };
+  }
+  @Get('devices')
+  @UseGuards(AuthGuard)
+  async listDevices(@Req() request: GatewayRequest) {
+    const deps = assertLoopbackSurface(this.gateway, request);
+    await rejectDeviceSession(deps, request);
+    if (!deps.accounts)
+      throw new ApplicationError('not_implemented', 'Device management is not configured');
+    const grants = await deps.accounts.listDevices(request.context);
+    const profiles = await deps.encryptedDevices?.profiles(request.context);
+    return { items: grants.map((grant) => ({ ...grant, ...profiles?.get(grant.deviceId) })) };
+  }
+  @Post('devices/:deviceId/revoke')
+  @HttpCode(200)
+  @UseGuards(AuthGuard)
+  async revokeDevice(@Req() request: GatewayRequest, @Param('deviceId') deviceId: string) {
+    const deps = await requireRemoteManagement(this.gateway, request);
+    if (!deps.accounts)
+      throw new ApplicationError('not_implemented', 'Device management is not configured');
+    const revoked = await deps.accounts.revokeDevice(request.context, deviceId);
+    return { revoked };
   }
 }
 @Controller('v1/pets')
@@ -864,13 +1305,56 @@ export class PluginController {
     return host;
   }
   private async manage(request: GatewayRequest) {
-    const authorize = this.gateway.dependencies!.authorizePluginManagement;
+    const deps = this.gateway.dependencies!;
+    const bearer = request.headers.authorization?.startsWith('Bearer ')
+      ? request.headers.authorization.slice(7)
+      : '';
+    if (bearer && deps.sessionDevice && (await deps.sessionDevice(bearer))) {
+      throw new ApplicationError('forbidden', 'Device sessions cannot manage plugins');
+    }
+    const authorize = deps.authorizePluginManagement;
     if (!authorize) throw new ApplicationError('forbidden', 'Plugin management is not granted');
     await authorize(request.context);
     return this.host();
   }
   @Get('catalog') async catalog(@Req() request: GatewayRequest) {
-    return (await this.manage(request)).catalog();
+    const host = await this.manage(request);
+    await host.initialize(request.context);
+    return host.catalog(request.context);
+  }
+  @Post('install')
+  @HttpCode(200)
+  async install(@Req() request: GatewayRequest) {
+    return this.packageCommand(request, 'install');
+  }
+  @Post('update')
+  @HttpCode(200)
+  async update(@Req() request: GatewayRequest) {
+    return this.packageCommand(request, 'update');
+  }
+  @Post('uninstall')
+  @HttpCode(200)
+  async uninstall(@Req() request: GatewayRequest) {
+    return this.packageCommand(request, 'uninstall');
+  }
+  private async packageCommand(
+    request: GatewayRequest,
+    action: 'install' | 'update' | 'uninstall',
+  ) {
+    const host = await this.manage(request);
+    const deps = this.gateway.dependencies!;
+    const credential =
+      request.headers['x-hh-install-credential'] ?? request.headers.authorization!.slice(7);
+    if (
+      typeof credential !== 'string' ||
+      !(await deps.canManageInstallations?.(request.context, credential))
+    )
+      throw new ApplicationError(
+        'forbidden',
+        'Installing code requires Runtime installation privileges',
+      );
+    const input = await body(request, action === 'install' ? 12 * 1024 * 1024 : 4096);
+    return dispatchPluginCommand(host, request.context, action, input, deps);
   }
   @Get('ui') async ui(@Req() request: GatewayRequest) {
     const url = new URL(request.url!, 'http://localhost');
@@ -881,7 +1365,10 @@ export class PluginController {
       url.searchParams.get('uiApiVersion') !== '1'
     )
       throw new ApplicationError('invalid_request', 'Unsupported plugin UI platform or version');
-    return this.host().ui(request.context, platform as import('@hh/contracts').PluginPlatform);
+    return this.host().ui(
+      request.context,
+      platform as import('@hi-harness/contracts').PluginPlatform,
+    );
   }
   @Post(':id/ideas/:idea/start')
   @HttpCode(200)
@@ -936,21 +1423,28 @@ export class PluginController {
   @HttpCode(200)
   async configure(@Req() request: GatewayRequest, @Param('id') id: string) {
     const host = await this.manage(request);
-    const input = await body(request);
-    const config = input['config'];
-    if (!config || typeof config !== 'object' || Array.isArray(config))
-      throw new ApplicationError('invalid_request', 'config must be an object');
-    return host.configure(request.context, id, config as Record<string, JsonValue>);
+    const input = pluginCommandSchemas.configure.safeParse(await body(request)).data;
+    if (!input) throw new ApplicationError('invalid_request', 'Invalid plugin configuration');
+    return host.configure(request.context, id, input.config, input.installationId);
+  }
+  private async toggle(request: GatewayRequest, id: string, action: 'enable' | 'disable') {
+    const host = await this.manage(request);
+    // Older debug clients send POST with no body at all.
+    const hasBody =
+      request.headers['transfer-encoding'] || Number(request.headers['content-length']);
+    const input = pluginCommandSchemas.toggle.safeParse(hasBody ? await body(request) : {}).data;
+    if (!input) throw new ApplicationError('invalid_request', 'Invalid plugin target');
+    return host[action](request.context, id, input.installationId);
   }
   @Post(':id/enable')
   @HttpCode(200)
   async enable(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return (await this.manage(request)).enable(request.context, id);
+    return this.toggle(request, id, 'enable');
   }
   @Post(':id/disable')
   @HttpCode(200)
   async disable(@Req() request: GatewayRequest, @Param('id') id: string) {
-    return (await this.manage(request)).disable(request.context, id);
+    return this.toggle(request, id, 'disable');
   }
   @All(':id/http/*path') async pluginRoute(
     @Req() request: GatewayRequest,

@@ -44,6 +44,13 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
     ['tasks', 'toast'],
     ['tasks', 'confirmation'],
     ['runtime', 'error'],
+    ['runtime', 'acp'],
+    ['runtime', 'acp-member'],
+    ['runtime', 'acp-profiles'],
+    ['runtime', 'acp-setup'],
+    ['runtime', 'acp-setup-remote'],
+    ['references', 'main'],
+    ['references', 'history'],
     ['skills', 'skills'],
     ['skills', 'search'],
   ]) {

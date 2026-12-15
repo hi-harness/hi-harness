@@ -257,7 +257,6 @@ button:disabled {
     background 160ms ease,
     transform 160ms ease;
 }
-.account-switch:hover,
 .account-switch[aria-expanded='true'] {
   background: var(--hover);
 }
@@ -404,7 +403,7 @@ button:disabled {
   :is(.switch, .checkbox):focus-visible :is(.switch__control, .checkbox__control),
   :is(.range-calendar__cell:focus-visible, .range-calendar__cell[data-focus-visible='true'])
     .range-calendar__cell-button
-) {
+):not(:where(.search-field__input, .search-field__clear-button)) {
   --tw-ring-offset-width: 0px;
   --tw-ring-shadow: var(--tw-ring-inset,) 0 0 0 1px var(--tw-ring-color, var(--focus));
 }
@@ -416,7 +415,7 @@ button:disabled {
 .ui-select:focus-visible {
   box-shadow: var(--hh-focus-ring);
 }
-.detail-head .icon-button:focus-visible,
+.detail-head .icon-button:focus-visible:not(:where([data-pointer-navigation] .goal-more)),
 .drawer-head .icon-button:focus-visible,
 .memory-modal-head .icon-button:focus-visible,
 .run-modal-actions .icon-button:focus-visible,
@@ -998,6 +997,11 @@ button .hh-loading {
   font-size: 14px;
   line-height: 1.6;
 }
+.message-markdown .katex-display {
+  overflow-x: auto;
+  padding-block: 0.25em;
+}
+
 .message-markdown > :first-child {
   margin-top: 0;
 }
@@ -2816,6 +2820,8 @@ button.processing-bubble > svg:last-child {
 .runs-tabs {
   display: flex;
   gap: 0;
+  width: 100%;
+  min-width: 0;
   margin: 0;
   padding: 2px;
   border-radius: 999px;
@@ -2829,24 +2835,30 @@ button.processing-bubble > svg:last-child {
 }
 .runs-tabs [role='tab'] {
   position: relative;
-  flex: 1;
+  flex: 1 1 auto;
+  width: auto;
   min-width: 0;
-  height: var(--hh-button-height-sm);
+  min-height: var(--hh-button-height-sm);
   border-radius: inherit;
-  display: grid;
-  place-items: center;
-  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px calc(var(--spacing) * 1.5);
   color: var(--muted);
 }
 .runs-tabs [role='tab']:is([aria-selected='true'], :hover, :focus-visible) {
   color: var(--ink);
   background: none;
 }
-.runs-tabs .hh-icon {
-  width: 18px;
-  height: 18px;
+.runs-tab-label {
   position: relative;
   z-index: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: max(12px, var(--hh-font-size-sm));
+  line-height: 1.4;
 }
 .runs-list {
   --run-history-row-padding: var(--hh-space-2);
@@ -4705,6 +4717,7 @@ button.processing-bubble > svg:last-child {
 .channel-account-expiry {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   column-gap: 2px;
   color: var(--muted);
@@ -5093,6 +5106,17 @@ button.processing-bubble > svg:last-child {
 }
 .plugin-state {
   white-space: nowrap;
+}
+/* Keep the action row at its resting width while the update runs. */
+.plugin-actions .settings-row-action[aria-busy='true'] {
+  --hh-disabled-opacity: 1;
+  position: relative;
+  & > .plugin-update-label {
+    visibility: hidden;
+  }
+  & > .hh-spinner {
+    position: absolute;
+  }
 }
 .plugin-state.danger {
   color: #aa4436;
@@ -6346,11 +6370,21 @@ button.processing-bubble > svg:last-child {
   line-height: 1.5;
   overflow-wrap: anywhere;
 }
+.goal-task-progress,
 .goal-task-dependency {
   font-size: 12px;
   color: var(--muted);
   line-height: 1.5;
   overflow-wrap: anywhere;
+}
+.goal-task-progress {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.goal-task details[open] .goal-task-progress {
+  display: none;
 }
 .goal-rule-actions .goal-rule-delete {
   margin-right: auto;
@@ -8219,6 +8253,9 @@ button.processing-bubble > svg:last-child {
   font-size: 12px;
 }
 @container (max-width: 580px) {
+  .market-card small {
+    -webkit-line-clamp: unset;
+  }
   .market-grid:not(.market-features) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }

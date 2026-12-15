@@ -3,6 +3,7 @@ import {
   candidateSchema,
   type MemoryCandidate,
   type MemoryDocument,
+  type MemoryGenerationC4bTargetTrace,
   type MemoryRequest,
   type MemorySource,
 } from './generation-api.js';
@@ -20,6 +21,7 @@ const target = z.strictObject({
 const operation = z.strictObject({
   type: z.enum(['add', 'edit']),
   memory_type: candidateSchema.shape.type,
+  check_scope: z.string().nullish(),
   description: z.string().trim().min(1).max(150),
   content: candidateSchema.shape.content,
   confidence: z.number().min(0.4).max(0.95),
@@ -51,7 +53,11 @@ const forget = z.strictObject({
 export const operationsSchema = z
   .array(
     z.union([
-      operation.extend({ global: z.boolean(), edit_target: operation.shape.edit_target.unwrap() }),
+      operation.extend({
+        global: z.boolean(),
+        edit_target: operation.shape.edit_target.unwrap(),
+        check_scope: operation.shape.check_scope.unwrap(),
+      }),
       deletion,
     ]),
   )
@@ -72,12 +78,16 @@ export function operationContext(request: MemoryRequest) {
     .map((m) => ({
       memory_path: wikiFileName(m.memoryId),
       memory_type: m.type,
+      check_scope: m.checkScope,
       title: m.title,
       description: m.description,
       content: m.content,
       confidence: m.confidence,
       global: existing.promotedIds.includes(m.memoryId),
-      evidence: m.evidence.map(({ sourceId, quote }) => ({ sourceId, quote })),
+      // Keep full provenance in storage, not obsolete instructions in the next extraction.
+      evidence: (m.checkScope && m.changes?.length ? m.evidence.slice(-1) : m.evidence).map(
+        ({ sourceId, quote }) => ({ sourceId, quote }),
+      ),
       occur_date: m.occurDate ?? m.occurredAt,
       valid_to: m.validToDate ?? m.validTo,
       update_time: m.updatedAt ?? m.createdAt,
@@ -144,10 +154,21 @@ export function parseOperations(output: unknown, request: MemoryRequest) {
       return [];
     }
     const key = String(index);
-    const profile = op.memory_type === 'user' || op.memory_type === 'reflection';
-    // Non-profile memories cannot be pinned. Some models spell an unused flag as false.
-    if (!profile && op.global === false) op.global = null;
-    if (profile !== (op.global != null) || (op.type === 'edit') !== !!op.edit_target)
+    const canBeGlobal =
+      op.memory_type === 'user' ||
+      op.memory_type === 'reflection' ||
+      op.memory_type === 'observation';
+    // Unpinned observations and experiences omit global so false and null match.
+    if (
+      (op.memory_type === 'observation' || op.memory_type === 'experience') &&
+      op.global === false
+    )
+      op.global = null;
+    if (
+      (!canBeGlobal && op.global != null) ||
+      ((op.memory_type === 'user' || op.memory_type === 'reflection') && op.global == null) ||
+      (op.type === 'edit') !== !!op.edit_target
+    )
       throw Error('memory_invalid_operation');
     byKey.set(key, op);
     const seen = new Set<string>();
@@ -228,6 +249,7 @@ export function planOperation(
 ) {
   const changes: MemoryDocument[] = [];
   const removals: { memoryId: string; confidence: number }[] = [];
+  const targetDetails: MemoryGenerationC4bTargetTrace[] = [];
   const trusted = sources.some(
     (s) => s.role === 'user' && s.origin === 'session' && s.preferenceEligible,
   );
@@ -247,6 +269,18 @@ export function planOperation(
     validToDate: candidate.validTo?.slice(0, 10) ?? null,
     ...(op.global == null ? {} : { global: op.global }),
   };
+  // A bad or missing scope disables proactive reuse without losing the memory.
+  const scope = op.check_scope?.trim();
+  if (
+    scope &&
+    scope.length >= 2 &&
+    scope.length <= 48 &&
+    trusted &&
+    op.memory_type === 'user' &&
+    op.global === false &&
+    candidate.evidence.some(({ quote }) => quote.includes(scope))
+  )
+    result.checkScope = scope;
   const targets = [...op.target];
   if (op.edit_target && !targets.some((t) => t.memory_path === op.edit_target))
     targets.push({
@@ -263,19 +297,47 @@ export function planOperation(
       throw Error('memory_untrusted_target');
     const fresh = independentSources(old, sources);
     const isNewer =
+      fresh.length > 0 &&
       Math.max(...fresh.map((s) => Date.parse(s.sourceTime))) >=
-      Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
+        Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
+    const prior = old.confidence ?? old.initialConfidence ?? initialConfidence(old);
     if (!fresh.length || !isNewer) {
       if (t.type === 'conflict') obsolete = true;
+      targetDetails.push({
+        targetMemoryId: old.memoryId,
+        relation: t.type,
+        priorConfidence: prior,
+        afterConfidence: prior,
+        deletedByThreshold: false,
+        isNewer,
+        obsolete: t.type === 'conflict',
+      });
       continue;
     }
-    const prior = old.confidence ?? old.initialConfidence ?? initialConfidence(old);
     const merge = t.type === 'merge';
     const confidence = merge ? prior + op.confidence * (1 - prior) : prior * (1 - op.confidence);
     if (!merge && confidence < conflictDeletionThreshold) {
       removals.push({ memoryId: old.memoryId, confidence });
+      targetDetails.push({
+        targetMemoryId: old.memoryId,
+        relation: t.type,
+        priorConfidence: prior,
+        afterConfidence: confidence,
+        deletedByThreshold: true,
+        isNewer: true,
+        obsolete: false,
+      });
       continue;
     }
+    targetDetails.push({
+      targetMemoryId: old.memoryId,
+      relation: t.type,
+      priorConfidence: prior,
+      afterConfidence: confidence,
+      deletedByThreshold: false,
+      isNewer: true,
+      obsolete: false,
+    });
     const edit = t.memory_path === op.edit_target;
     const change: MemoryDocument = {
       ...old,
@@ -306,8 +368,14 @@ export function planOperation(
       if (change.type === 'user') change.preferenceScope = 'situational';
     }
     if (edit || !merge) delete change.automaticPreference;
+    if (!merge || (edit && !result.checkScope)) delete change.checkScope;
     changes.push(change);
   }
-  if (obsolete) return { changes: [], removals: [], addition: undefined };
-  return { changes, removals, addition: op.type === 'add' && !hasMerge ? result : undefined };
+  if (obsolete) return { changes: [], removals: [], addition: undefined, targetDetails };
+  return {
+    changes,
+    removals,
+    addition: op.type === 'add' && !hasMerge ? result : undefined,
+    targetDetails,
+  };
 }

@@ -76,3 +76,54 @@ test('query analysis finds the time window and intent flags deterministically', 
   );
   assert.equal(analyzeQuery('DAU 口径', { now }).timeWindow, undefined);
 });
+
+test('chrono-node fallback resolves English relative weekdays, months and backward spans', () => {
+  assert.deepEqual(
+    analyzeQuery('I received a piece of jewelry last Saturday from whom?', {
+      now: '2023-03-09T15:47:00Z',
+    }).timeWindow,
+    {
+      from: '2023-03-04',
+      to: '2023-03-05',
+      precision: 'day',
+      source: 'query',
+      literal: 'last Saturday',
+    },
+  );
+  assert.deepEqual(
+    analyzeQuery('What trips did I take in the past three months?', {
+      now: '2023-06-01T10:00:00Z',
+    }).timeWindow,
+    {
+      from: '2023-03-01',
+      to: '2023-06-02',
+      precision: 'range',
+      source: 'query',
+      literal: 'past three months',
+    },
+  );
+  assert.deepEqual(
+    analyzeQuery('What sports events did I watch in January?', {
+      now: '2023-01-30T10:00:00Z',
+    }).timeWindow,
+    {
+      from: '2023-01-01',
+      to: '2023-02-01',
+      precision: 'month',
+      source: 'query',
+      literal: 'January',
+    },
+  );
+  assert.deepEqual(
+    analyzeQuery('Which event did I mention two weeks ago?', {
+      now: '2023-07-01T10:00:00Z',
+    }).timeWindow,
+    {
+      from: '2023-06-17',
+      to: '2023-06-18',
+      precision: 'day',
+      source: 'query',
+      literal: 'two weeks ago',
+    },
+  );
+});

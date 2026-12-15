@@ -3,26 +3,26 @@ import { copyFile, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs
 import { dirname, join } from 'node:path';
 
 // Shared pins for development fixtures and the optional desktop model download.
-export const bundledMemoryModelPath = 'models/gte-small-zh';
-// GTE-small-zh q8: same size class and latency as BGE-small, better ranking on near-identical
-// identifiers in the local recall evaluation. GTE uses no query or document prefix.
+export const bundledMemoryModelPath = 'models/multilingual-e5-small';
+// Multilingual-e5-small q8: 384d bilingual (zh/en) model with balanced cross-lingual recall.
+// E5 models require "query: " and "passage: " prefixes with mean pooling.
 export const memoryModelManifest = {
   version: 1,
-  model: 'towing/gte-small-zh',
-  revision: '1c3bfeb9cff22ec8ae2cd6c3f689e52c1f25aeac',
-  dimensions: 512,
+  model: 'Xenova/multilingual-e5-small',
+  revision: '761b726dd34fb83930e26aab4e9ac3899aa1fa78',
+  dimensions: 384,
   maxInputTokens: 512,
-  queryPrefix: '',
-  documentPrefix: '',
-  pooling: 'cls',
+  queryPrefix: 'query: ',
+  documentPrefix: 'passage: ',
+  pooling: 'mean',
   normalize: true,
   files: {
-    'config.json': '26a36178a4981e7b7e3051f9bda895883c8189548c2a11af40bb4d858334b784',
-    'tokenizer.json': '8e8184f15735871c9ce79b8b4a9b55c4daa10fe0f7aa8aa41c71ea90c045b523',
-    'tokenizer_config.json': '958973d827db4a98b9b1c953e5f006bcf63c58e83af9440c31b04a6fc82dba32',
-    'special_tokens_map.json': '5d5b662e421ea9fac075174bb0688ee0d9431699900b90662acd44b2a350503a',
-    'vocab.txt': 'fc4b55153cc8633a75d9142e721f05e26c833b186b356b1b9251f3f789ed75e4',
-    'onnx/model_quantized.onnx': '697f3b20b8a4f8e245e8aca75b0bfe33a56d60bd0c1de9ad5c94a1e08d2d48dc',
+    'config.json': 'cb99455288675345e1a4f411438d5d0adbba5fbd3a67ea4fb03c015433b996c1',
+    'tokenizer.json': '0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39',
+    'tokenizer_config.json': 'a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b',
+    'special_tokens_map.json': 'd05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7',
+    'sentencepiece.bpe.model': 'cfc8146abe2a0488e9e2a0c56de7952f7c11ab059eca145a0a727afce0db2865',
+    'onnx/model_quantized.onnx': 'f80102d3f2a1229f387d3c81909990d8945513e347b0eab049f7de3c6f98c193',
   },
 };
 const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -70,12 +70,24 @@ export async function prepareMemoryModel(
       if (error.code !== 'ENOENT') throw error;
     }
     if (existing && hash(existing) === expected) continue;
-    const response = await fetchFile(
+    const primaryBase = process.env.HF_ENDPOINT?.replace(/\/+$/, '') || 'https://hf-mirror.com';
+    const urls = [
+      `${primaryBase}/${manifest.model}/resolve/${manifest.revision}/${name}`,
       `https://huggingface.co/${manifest.model}/resolve/${manifest.revision}/${name}`,
-      { signal: AbortSignal.timeout(120_000) },
-    );
-    if (!response.ok) throw new Error(`Model download failed (${response.status}): ${name}`);
-    const bytes = Buffer.from(await response.arrayBuffer());
+    ];
+    let bytes;
+    let lastError;
+    for (const url of [...new Set(urls)]) {
+      try {
+        const response = await fetchFile(url, { signal: AbortSignal.timeout(120_000) });
+        if (!response.ok) throw new Error(`Model download failed (${response.status}): ${name}`);
+        bytes = Buffer.from(await response.arrayBuffer());
+        break;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (!bytes) throw lastError ?? new Error(`Model download failed: ${name}`);
     if (hash(bytes) !== expected) throw new Error(`Model checksum mismatch: ${name}`);
     await writeAtomic(file, bytes);
   }

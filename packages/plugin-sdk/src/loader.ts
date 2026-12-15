@@ -1,17 +1,23 @@
+import { isDeepStrictEqual } from 'node:util';
+import { checkPluginRuntimeApi } from './runtime-compatibility.js';
 import { createHash } from 'node:crypto';
 import { dirname, extname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { readLocalConfigText, readPackageAsset } from '@hh/fs';
+import { readLocalConfigText, readPackageAsset } from '@hi-harness/fs';
 import {
   ApplicationError,
   pluginDisplayLocalizationSchema,
+  pluginPackageSpec,
+  PluginPermissionError,
+  pluginPermissionsSchema,
+  isBasicPluginPermission,
   pluginLocaleTagSchema,
   type PluginManifest,
   type PluginCatalogEntry,
   type DesktopDecisionContribution,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { z } from 'zod';
-import type { StorageFormatRegistration } from '@hh/storage';
+import type { StorageFormatRegistration } from '@hi-harness/storage';
 import type {
   AgentDefineProviderPlugin,
   DecisionProviderPlugin,
@@ -30,6 +36,7 @@ const assetPath = z
   .regex(/^[a-zA-Z0-9_/-]+(?:\.[a-zA-Z0-9_-]+)*$/)
   .refine((path) => path.split('/').every((part) => part !== '' && part !== '.' && part !== '..'));
 const capability = z.enum([
+  'hooks:listen',
   'tools:register',
   'events:read',
   'channels:deliver',
@@ -243,11 +250,32 @@ const mime: Record<string, string> = {
   '.webp': 'image/webp',
   '.woff2': 'font/woff2',
 };
+type AssetReader = (path: string) => Promise<Uint8Array>;
+
+async function readUiAsset(
+  root: string | AssetReader,
+  files: NonNullable<PluginManifest['ui']>['files'],
+  path: string,
+  prefix = '',
+) {
+  const file = files.find((file) => file.path === path);
+  const contentType = mime[extname(path)];
+  if (!file || !contentType) throw new ApplicationError('not_found', 'Plugin asset not found');
+  const bytes = await (typeof root === 'string'
+    ? readPackageAsset(root, prefix + file.path)
+    : root(prefix + file.path));
+  if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
+    throw new ApplicationError('unavailable', 'Plugin asset integrity check failed: ' + file.path);
+  return { bytes, contentType };
+}
+
 /** Local installation authority. Neither the catalog path nor module specifiers come from HTTP. */
 export async function loadInstalledPlugins(
   filename: string,
   resolvePackage: (specifier: string) => string,
+  options?: { loadPets?: boolean | undefined },
 ): Promise<InstalledPlugins> {
+  const loadPets = options?.loadPets ?? true;
   const text = await readLocalConfigText(filename);
   let value: unknown;
   try {
@@ -261,11 +289,13 @@ export async function loadInstalledPlugins(
   const all = parsed.data.plugins;
   if (new Set(all.map((entry) => entry.manifest.id)).size !== all.length)
     throw new Error('Duplicate installed plugin ID');
-  const pets = await prepareInstalledPets(
-    all.filter((entry) => !('module' in entry)),
-    dirname(filename),
-    parsed.data.desktop?.defaultPetId,
-  );
+  const pets = loadPets
+    ? await prepareInstalledPets(
+        all.filter((entry) => !('module' in entry)),
+        dirname(filename),
+        parsed.data.desktop?.defaultPetId,
+      )
+    : undefined;
   const entries = all
     .filter((entry) => 'module' in entry)
     .map((entry) => ({
@@ -387,14 +417,17 @@ export async function loadInstalledPlugins(
     entries.filter((entry) => entry.manifest.kind === kind && entry.manifest.contractVersion === 1);
   return {
     register(registry) {
-      pets.register(registry);
+      pets?.register(registry);
       for (const entry of entries)
         registry.register({
           manifest: entry.manifest,
           installation: () => ({ ...statuses.get(entry.manifest.id)! }),
         });
     },
-    pets: (registry) => pets.port(registry),
+    pets: (registry) => {
+      if (!pets) throw new Error('Installed plugin catalog loaded without pets');
+      return pets.port(registry);
+    },
     async storages(isEnabled = () => true): Promise<StoragePluginRegistration[]> {
       const storageEntries = entries.filter(
         (entry) => entry.manifest.kind === 'storage' && isEnabled(entry.manifest.id),
@@ -493,15 +526,8 @@ export async function loadInstalledPlugins(
         ...(entry.manifest.ui
           ? {
               async readAsset(path: string) {
-                const file = entry.manifest.ui!.files.find((file) => file.path === path);
-                const contentType = mime[extname(path)];
-                if (!file || !contentType)
-                  throw new ApplicationError('not_found', 'Plugin asset not found');
                 const root = resolve(dirname(fileURLToPath(url(entry))), entry.assets ?? '.');
-                const bytes = await readPackageAsset(root, file.path);
-                if (createHash('sha256').update(bytes).digest('hex') !== file.sha256)
-                  throw new ApplicationError('unavailable', 'Plugin asset integrity check failed');
-                return { bytes, contentType };
+                return readUiAsset(root, entry.manifest.ui!.files, path);
               },
             }
           : {}),
@@ -568,6 +594,317 @@ export async function loadInstalledPlugins(
       const plugin = (await load(entry)) as DecisionProviderPlugin;
       if (typeof plugin.parseConfig !== 'function') throw new Error('Invalid decision parser');
       return plugin;
+    },
+  };
+}
+
+// Runtime-installed packages run as trusted Node code. Only grant scoped extension APIs.
+const packageUi = ui.refine(
+  ({ entries, contributions }) =>
+    entries.desktop?.endsWith('.js') &&
+    Object.keys(entries).length === 1 &&
+    contributions.length > 0 &&
+    contributions.every(
+      (item) => item.kind === 'page' && item.target === 'app.navigation' && item.mode === 'append',
+    ),
+  'An npm UI may only append desktop settings pages',
+);
+const serverManifest = manifest.omit({ ui: true }).extend({
+  kind: z.enum(['extension', 'channel']),
+  contractVersion: z.literal(1),
+  implementation: z.enum(['implemented', 'experimental']),
+  capabilities: z
+    .array(
+      z.enum([
+        'hooks:listen',
+        'storage:intercept',
+        'events:read',
+        'channels:invoke',
+        'channels:deliver',
+        'channels:manage',
+        'secrets:manage',
+        'tools:register',
+        'http:register',
+        'prompt:transform',
+        'storage:read',
+        'storage:write',
+      ]),
+    )
+    .optional(),
+});
+const packageManifest = serverManifest.extend({ ui: packageUi.optional() });
+const packageMetadata = z.object({
+  name: z.string(),
+  version: z.string(),
+  hhPlugin: z.strictObject({
+    kind: z.enum(['extension', 'channel']),
+    runtimeApi: z.string().optional(),
+    permissions: pluginPermissionsSchema.optional(),
+    schemaVersion: z.number().int().nonnegative().optional(),
+    exclusive: z.boolean().optional(),
+    ui: packageUi.optional(),
+    entry: z
+      .string()
+      .transform((value) => value.replace(/^\.\//, ''))
+      .pipe(assetPath.regex(/\.(?:cjs|mjs|js)$/)),
+    export: z
+      .string()
+      .regex(/^[a-zA-Z_$][\w$]*$/)
+      .default('default'),
+  }),
+});
+const sourceSchema = z.strictObject({
+  directory: z.uuid(),
+  name: z.string(),
+  version: z.string(),
+  manifest: packageManifest,
+  permissions: pluginPermissionsSchema.optional(),
+  schemaVersion: z.number().int().nonnegative().optional(),
+  exclusive: z.boolean().optional(),
+});
+const channelPresentation = z.object({
+  name: z.string().min(1),
+  description: z.string(),
+  summary: z.string(),
+  logo: z.string(),
+  categories: z.array(z.string()).optional(),
+  abilities: z.array(z.string()),
+  permissions: z.array(z.string()),
+  sources: z.array(
+    z.object({
+      id: z.string().min(1),
+      name: z.string(),
+      icon: z.enum(['mail', 'message', 'calendar', 'document', 'notification', 'computer']),
+      eventApp: z.string().optional(),
+    }),
+  ),
+  userCreated: z.literal(false).optional(),
+  nativeOnly: z.literal(false).optional(),
+});
+export function checkPermissions(
+  source: Pick<ExtensionSource, 'permissions' | 'manifest' | 'schemaVersion'>,
+) {
+  const { permissions = [], manifest } = source;
+  const collections = permissions
+    .filter((p) => p.startsWith('storage:intercept:'))
+    .map((p) => p.slice('storage:intercept:'.length));
+  const elevated = (manifest.capabilities ?? []).filter((c) => !isBasicPluginPermission(c));
+  if (manifest.kind === 'channel') {
+    if (
+      permissions.length !== 1 ||
+      permissions[0] !== 'channel:register' ||
+      manifest.capabilities?.length ||
+      source.schemaVersion
+    )
+      throw new Error('Invalid channel permissions');
+  } else if (
+    elevated.some((c) =>
+      c === 'storage:intercept' ? !collections.length : !permissions.includes(c),
+    ) ||
+    permissions.some(
+      (p) =>
+        !(manifest.capabilities ?? []).some((c) =>
+          c === 'storage:intercept' ? p.startsWith('storage:intercept:') : p === c,
+        ),
+    )
+  )
+    throw new Error('Package permissions do not match its manifest');
+  return collections;
+}
+export type ExtensionSource = z.infer<typeof sourceSchema>;
+
+export async function inspectPluginPackage(
+  read: AssetReader,
+  expected?: { name: string; version?: string | undefined; allowed: readonly string[] },
+) {
+  const raw = JSON.parse(new TextDecoder().decode(await read('package.json'))) as Record<
+    string,
+    unknown
+  >;
+  const metadata = packageMetadata.parse(raw);
+  checkPluginRuntimeApi(metadata.hhPlugin.runtimeApi);
+  if (
+    (expected && metadata.name !== expected.name) ||
+    (expected?.version && metadata.version !== expected.version) ||
+    !pluginPackageSpec(metadata.name + '@' + metadata.version)
+  )
+    throw new Error('Unexpected npm package identity or version');
+  const { entry, ui, kind, schemaVersion, exclusive } = metadata.hhPlugin;
+  const permissions =
+    metadata.hhPlugin.permissions ?? (kind === 'channel' ? ['channel:register'] : []);
+  if (expected) {
+    const missing = permissions.filter((p) => !expected.allowed.includes(p));
+    if (missing.length) throw new PluginPermissionError(missing, metadata.version);
+  }
+  const policy = {
+    ...(permissions.length && { permissions }),
+    ...(schemaVersion !== undefined && { schemaVersion }),
+    ...(exclusive !== undefined && { exclusive }),
+  };
+  if (ui) {
+    for (const file of ui.files) await readUiAsset(read, ui.files, file.path, 'ui/');
+  }
+  const bytes = await read(entry);
+  return { raw, metadata, policy, bytes };
+}
+
+export function inspectServerManifest(
+  value: unknown,
+  kind: 'channel' | 'extension',
+  version: string,
+) {
+  const parsed = serverManifest.parse(value);
+  if (parsed.kind !== kind) throw new Error('Plugin kind does not match package metadata');
+  if (parsed.version !== version)
+    throw new Error('Plugin manifest version does not match package.json');
+  return parsed;
+}
+
+// Display the author's name only. npm author strings may contain contact details.
+function packageInfo(raw: Record<string, unknown>) {
+  const author = raw.author;
+  const name =
+    typeof author === 'string'
+      ? author
+      : author && typeof author === 'object'
+        ? Reflect.get(author, 'name')
+        : undefined;
+  const label =
+    typeof name === 'string' ? name.split(/[<(]/, 1)[0]?.trim().slice(0, 160) : undefined;
+  const runtimeApi = (raw.hhPlugin as { runtimeApi?: unknown })?.runtimeApi;
+  return {
+    ...(label && { author: label }),
+    ...(typeof runtimeApi === 'string' && { runtimeApi: runtimeApi.slice(0, 256) }),
+  };
+}
+
+// Installations from older releases do not have the display fields in their settings.
+export async function installedPackageInfo(root: string, source: ExtensionSource) {
+  const bytes = await readPackageAsset(
+    resolve(root, source.directory, 'node_modules', source.name),
+    'package.json',
+  );
+  return packageInfo(JSON.parse(new TextDecoder().decode(bytes)));
+}
+
+async function packageDefinition(
+  root: string,
+  source: Pick<ExtensionSource, 'name' | 'directory'>,
+  version?: string,
+  allowed: readonly string[] = [],
+) {
+  const directory = resolve(root, source.directory, 'node_modules', source.name);
+  const { raw, metadata, policy } = await inspectPluginPackage(
+    (path) => readPackageAsset(directory, path),
+    { name: source.name, version, allowed },
+  );
+  const { entry, export: key, ui, kind } = metadata.hhPlugin;
+  const namespace = await import(pathToFileURL(resolve(directory, entry)).href);
+  const definition = namespace[key] as PluginDefinition;
+  if (typeof definition?.create !== 'function') throw new Error('Missing extension factory');
+  const parsed = inspectServerManifest(definition.manifest, kind, metadata.version);
+  if (kind === 'channel') {
+    const channel = definition as unknown as import('./api.js').PackageChannel;
+    channelPresentation.parse(channel.presentation);
+    if (channel.toolExposure === 'direct')
+      throw new Error('Dynamic channels must use tool discovery');
+    if (
+      channel.authorization &&
+      (channel.authorization.accountWide ||
+        ['begin', 'status', 'revoke'].some(
+          (key) => typeof Reflect.get(channel.authorization!, key) !== 'function',
+        ))
+    )
+      throw new Error('Invalid channel authorization');
+  }
+  return {
+    definition,
+    metadata: packageInfo(raw),
+    source: {
+      ...source,
+      ...policy,
+      version: metadata.version,
+      manifest: { ...parsed, ...(ui && { ui }) },
+    },
+  };
+}
+
+export async function prepareExtension(
+  root: string,
+  directory: string,
+  name: string,
+  version?: string,
+  allowed: readonly string[] = [],
+  previous?: ExtensionSource,
+) {
+  const loaded = await packageDefinition(root, { directory, name }, version, allowed);
+  const { source } = loaded;
+  const registration = packageRegistration(root, source, loaded.definition);
+  // Legacy packages declare their basic grants in the JS manifest only.
+  if (previous) {
+    const missing = (source.manifest.capabilities ?? []).filter(
+      (c) =>
+        isBasicPluginPermission(c) &&
+        !previous.manifest.capabilities?.some((old) => old === c) &&
+        !allowed.includes(c),
+    );
+    if (missing.length) throw new PluginPermissionError(missing, source.version);
+  }
+  return { source, registration, metadata: loaded.metadata };
+}
+
+export function packageRegistration(
+  root: string,
+  saved: ExtensionSource,
+  loaded?: PluginDefinition,
+): PluginRegistration {
+  const source = sourceSchema.parse(saved);
+  if (pluginPackageSpec(source.name + '@' + source.version)?.name !== source.name)
+    throw new Error('Invalid stored package');
+  const files = source.manifest.ui?.files;
+  const storageCollections = checkPermissions(source);
+  async function load() {
+    if (!loaded) {
+      const current = await packageDefinition(
+        root,
+        { name: source.name, directory: source.directory },
+        source.version,
+        source.permissions,
+      );
+      if (!isDeepStrictEqual(current.source, source))
+        throw new Error('Installed plugin metadata changed');
+      loaded = current.definition;
+    }
+    return loaded;
+  }
+  return {
+    toolExposure: 'discovery',
+    storageCollections,
+    ...(source.manifest.kind === 'channel' && {
+      async loadChannel() {
+        return (await load()) as unknown as import('./api.js').PackageChannel;
+      },
+    }),
+    async migrate(value, from, to) {
+      const definition = await load();
+      if (typeof definition.migrate !== 'function') throw new Error('Missing plugin migration');
+      return definition.migrate(value, from, to);
+    },
+    ...(files && {
+      readAsset: (path: string) =>
+        readUiAsset(
+          resolve(root, source.directory, 'node_modules', source.name),
+          files,
+          path,
+          'ui/',
+        ),
+    }),
+    grants: source.manifest.capabilities ?? [],
+    definition: {
+      manifest: source.manifest as PluginManifest,
+      async create(context) {
+        return (await load()).create(context);
+      },
     },
   };
 }

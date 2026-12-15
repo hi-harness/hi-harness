@@ -1,5 +1,5 @@
-import { withModelUsageSource } from '@hh/model-usage';
-import { isPrivateTempDirectoryError } from '@hh/fs';
+import { withModelUsageSource } from '@hi-harness/model-usage';
+import { isPrivateTempDirectoryError } from '@hi-harness/fs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
@@ -10,7 +10,7 @@ import {
   channelSettingsChangeSchema,
   channelDiscoverySchema,
   type JsonValue,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { createHostStorageHandler, hostStoragePath } from './host-storage.js';
 import { routeRuntime } from './runtime-routes.js';
 import { routeMemoryStore } from './memory-routes.js';
@@ -19,7 +19,11 @@ import { requestContext, type GatewayRequest } from './nest-context.js';
 import { featureRouteTemplate } from './route-template.js';
 
 const digest = (value: string) => createHash('sha256').update(value).digest();
-export function createApplicationHandler(services: GatewayServices, origin: () => string) {
+export function createApplicationHandler(
+  services: GatewayServices,
+  origin: () => string,
+  options?: { directAccess?: boolean },
+) {
   if (!services.authenticate && (!services.token || services.token.length < 32))
     throw new Error('Gateway token must contain at least 32 characters');
   const token = digest(`Bearer ${services.token}`);
@@ -187,7 +191,7 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
           request.method === 'POST'
             ? await services.backgroundBudget.update(
                 context,
-                (await body(request)) as import('@hh/contracts').BackgroundBudgetUpdate,
+                (await body(request)) as import('@hi-harness/contracts').BackgroundBudgetUpdate,
               )
             : await services.backgroundBudget.snapshot(context),
         );
@@ -224,7 +228,7 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
               ? {
                   source: url.searchParams.get(
                     'source',
-                  ) as import('@hh/contracts').ModelUsageSource,
+                  ) as import('@hi-harness/contracts').ModelUsageSource,
                 }
               : {}),
           }),
@@ -325,7 +329,21 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
         )
       )
         return;
-      if (await routeRuntime(services, context, url, request, response, body)) return;
+      if (
+        await routeRuntime(services, context, url, request, response, body, {
+          directAccess: Boolean(options?.directAccess || request.deviceSession),
+        })
+      )
+        return;
+      // The direct listener can list the account's Activity without managing channels.
+      if (services.events && request.method === 'GET' && url.pathname === '/v1/events') {
+        const limit = Number(url.searchParams.get('limit') ?? 50);
+        if (!Number.isInteger(limit) || limit < 1 || limit > 200)
+          throw new ChannelError('invalid_input');
+        const cursor = url.searchParams.get('cursor');
+        send(200, await services.events.list(context, { limit, ...(cursor ? { cursor } : {}) }));
+        return;
+      }
       if (!services.channels || !services.events) {
         send(404, { error: 'not_found' });
         return;
@@ -485,14 +503,6 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
         });
         return;
       }
-      if (request.method === 'GET' && url.pathname === '/v1/events') {
-        const limit = Number(url.searchParams.get('limit') ?? 50);
-        if (!Number.isInteger(limit) || limit < 1 || limit > 200)
-          throw new ChannelError('invalid_input');
-        const cursor = url.searchParams.get('cursor');
-        send(200, await services.events.list(context, { limit, ...(cursor ? { cursor } : {}) }));
-        return;
-      }
       // The decided events behind one Run trigger, so the Run can show what it received.
       if (
         request.method === 'GET' &&
@@ -559,13 +569,18 @@ export function createApplicationHandler(services: GatewayServices, origin: () =
               ? 404
               : code === 'forbidden'
                 ? 403
-                : code === 'rate_limited' && template === '/v1/diagnostics/reports'
+                : code === 'rate_limited' &&
+                    (template === '/v1/diagnostics/reports' ||
+                      template === '/v1/chat/attachments' ||
+                      template === '/v1/attachments')
                   ? 429
                   : code === 'too_large'
                     ? 413
                     : code === 'unavailable' ||
                         code === 'unknown_outcome' ||
                         code === 'cli_install_failed' ||
+                        code === 'harness_cli_missing' ||
+                        code === 'harness_startup_failed' ||
                         code === 'temp_dir_unavailable'
                       ? 503
                       : 409,

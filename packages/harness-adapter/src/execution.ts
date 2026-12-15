@@ -4,7 +4,9 @@ import type {
   UserInputAnswers,
   ApprovalDecision,
   ApprovalRequest,
+  ControlReceipt,
   DriverExecution,
+  DiagnosticConversation,
   RunEvent,
   RunHandle,
   RunReceipt,
@@ -46,6 +48,14 @@ export class Execution implements DriverExecution, RunHandle {
       resolve: (answers: UserInputAnswers) => void;
     }
   >();
+  private readonly steers = new Map<
+    string,
+    {
+      attemptId: string | undefined;
+      rejected?: Map<string | undefined, ControlReceipt>;
+      receipt?: ControlReceipt;
+    }
+  >();
   private acknowledge!: (receipt: RunReceipt) => void;
   private rejectAcknowledgement!: (reason: unknown) => void;
   private acknowledged = false;
@@ -55,6 +65,8 @@ export class Execution implements DriverExecution, RunHandle {
     readonly sessionId: string,
     readonly nativeSessionId: string,
     private readonly userInputDeniedReason?: string,
+    readonly diagnosticActivity?: string,
+    readonly diagnosticConversation?: DiagnosticConversation,
   ) {
     this.accepted = new Promise((resolve, reject) => {
       this.acknowledge = resolve;
@@ -113,8 +125,59 @@ export class Execution implements DriverExecution, RunHandle {
     this.observeAccepted = undefined;
     this.emit({ type: 'run.started', nativeRunId });
   }
+  releaseSteers(): void {
+    this.steers.clear();
+  }
+  steerReceipt(inputId: string, attemptId?: string): ControlReceipt | undefined {
+    const entry = this.steers.get(inputId);
+    if (!entry) return undefined;
+    const prior = entry.rejected?.get(attemptId);
+    if (prior) return structuredClone(prior);
+    if (
+      entry.receipt?.status === 'not_supported' &&
+      attemptId !== undefined &&
+      entry.attemptId !== attemptId
+    )
+      return undefined;
+    return structuredClone(entry.receipt ?? { status: 'unknown' });
+  }
+  beginSteer(inputId: string, attemptId?: string): ControlReceipt | undefined {
+    const receipt = this.steerReceipt(inputId, attemptId);
+    if (receipt) return receipt;
+    const existing = this.steers.get(inputId);
+    if (existing?.receipt?.status === 'not_supported') {
+      // Retain earlier rejections so a delayed duplicate cannot become a fresh retry.
+      (existing.rejected ??= new Map()).set(existing.attemptId, existing.receipt);
+      existing.attemptId = attemptId;
+      delete existing.receipt;
+    } else {
+      this.steers.set(inputId, { attemptId });
+    }
+    return undefined;
+  }
+  completeSteer(
+    inputId: string,
+    attemptId: string | undefined,
+    receipt: ControlReceipt,
+  ): ControlReceipt {
+    const entry = this.steers.get(inputId);
+    if (!entry) return receipt;
+    if (entry.attemptId !== attemptId)
+      return structuredClone(entry.rejected?.get(attemptId) ?? receipt);
+    if (entry.receipt && entry.receipt.status !== 'unknown') return structuredClone(entry.receipt);
+    entry.receipt = structuredClone(receipt);
+    return receipt;
+  }
   emit(event: Payload): void {
     if (this.ended) return;
+    if (event.type === 'steer.updated') {
+      const entry = this.steers.get(event.inputId);
+      if (!entry) return;
+      if (entry.attemptId !== event.attemptId) return;
+      if (entry.receipt && entry.receipt.status !== 'unknown') return;
+      if (event.receipt.status === 'unknown') return;
+      entry.receipt = structuredClone(event.receipt);
+    }
     if (event.type === 'text.delta' || event.type === 'text.replace')
       this.firstText(event.text, event.type);
     this.buffer.push(

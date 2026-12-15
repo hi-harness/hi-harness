@@ -6,7 +6,7 @@ import {
   type MemoryFact,
   type MemoryLinkType,
   type MemoryQueryAnalysis,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type { StoredMemoryFact, StoredMemoryFactHit } from './memory-api.js';
 import { tokenizeMemoryText } from './chunking.js';
 import { entityAliases, groundedPersonNames, normalizeEntityName } from './links.js';
@@ -27,7 +27,13 @@ const HOP_DECAY = 0.7;
 const SEMANTIC_LINK = 0.8;
 const TEMPORAL_LINK_DAYS = 3;
 /** Generic concepts connect unrelated facts; they never bridge, as in the server evidence graph. */
-const UNBRIDGEABLE = new Set(['CONCEPT:term', 'CONCEPT:topic']);
+const UNBRIDGEABLE = new Set([
+  'CONCEPT:term',
+  'CONCEPT:topic',
+  'ACTOR:other',
+  'CONCEPT:other',
+  'RESOURCE:other',
+]);
 
 export function cosine(a: readonly number[], b: readonly number[]): number {
   if (a.length !== b.length || a.length === 0)

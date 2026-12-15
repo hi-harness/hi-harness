@@ -1,3 +1,4 @@
+import { inferenceModelCatalog } from './inference-model-catalog.js';
 import { z } from 'zod';
 import {
   ApplicationError,
@@ -5,17 +6,15 @@ import {
   type OutputGateObserver,
   goalContactDenial,
   type JsonValue,
-  type OutputReviewModel,
-  type OutputReviewModelOption,
   type RequestContext,
-} from '@hh/contracts';
-import { createOutputService, builtinOutputDeclarations } from '@hh/notifications';
-import { deliverCard, presentArtifactsInput } from '@hh/tools';
-import { createPromptService } from '@hh/prompts';
-import type { ConversationService } from '@hh/conversations';
-import type { SqliteStorageHandle } from '@hh/storage';
-import type { ConfiguredRuntimeHost } from '@hh/runtime';
-import type { SchedulerService } from '@hh/scheduler';
+} from '@hi-harness/contracts';
+import { createOutputService, builtinOutputDeclarations } from '@hi-harness/notifications';
+import { deliverCard, presentArtifactsInput } from '@hi-harness/tools';
+import { createPromptService } from '@hi-harness/prompts';
+import type { ConversationService } from '@hi-harness/conversations';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
+import type { ConfiguredRuntimeHost } from '@hi-harness/runtime';
+import type { SchedulerService } from '@hi-harness/scheduler';
 import { artifactItems } from '../artifacts.js';
 
 const reviewPromptVersion = '1.5.0';
@@ -27,21 +26,17 @@ const verdict = z.object({
   quote: z.string().min(1).max(480).optional(),
 });
 export function createUnifiedOutput(options: {
-  taskReceiptKey?: (
-    context: RequestContext,
-    task: import('@hh/contracts').Task,
-  ) => Promise<string | undefined>;
-  readOutputReplies?: import('@hh/channel-host').ChannelHost['readOutputReplies'];
+  readOutputReplies?: import('@hi-harness/channel-host').ChannelHost['readOutputReplies'];
   onOutputGate?: OutputGateObserver;
   storage: SqliteStorageHandle;
   conversations: ConversationService;
   runtimes: ConfiguredRuntimeHost;
   scheduler(): SchedulerService | undefined;
   channels?: (
-    context: import('@hh/contracts').RequestContext,
-  ) => Promise<import('@hh/contracts').OutputChannel[]>;
+    context: import('@hi-harness/contracts').RequestContext,
+  ) => Promise<import('@hi-harness/contracts').OutputChannel[]>;
   reviewModelPriority?: readonly string[];
-  models?: ReturnType<typeof import('@hh/runtime').createRuntimeModelSettings>;
+  models?: ReturnType<typeof import('@hi-harness/runtime').createRuntimeModelSettings>;
 }) {
   const { storage, conversations, runtimes } = options;
   const priority = [...(options.reviewModelPriority ?? []), 'deepseek-flash', 'gpt-6-luna'];
@@ -51,41 +46,7 @@ export function createUnifiedOutput(options: {
       sources.push(
         runtimes.nativeInferenceModels(context, profileId).then((models) => [...models]),
       );
-    // Leave time for inference when catalog discovery shares the 15-second review deadline.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = automatic
-      ? new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('catalog_timeout')), 2500);
-        })
-      : undefined;
-    const results = await Promise.allSettled(
-      sources.map((source) => (timeout ? Promise.race([source, timeout]) : source)),
-    ).finally(() => clearTimeout(timer));
-    const choices: OutputReviewModelOption[] = [];
-    let incomplete = false;
-    for (const result of results) {
-      if (result.status === 'rejected') {
-        incomplete = true;
-        continue;
-      }
-      for (const m of result.value) {
-        if (m.available === false) continue;
-        let selection: OutputReviewModel;
-        if (m.configurationId) selection = { model: m.id, configurationId: m.configurationId };
-        else if (m.accountProviderId)
-          selection = { model: m.id, accountProviderId: m.accountProviderId };
-        else if (profileId)
-          selection = { model: m.id, profileId, ...(m.provider ? { provider: m.provider } : {}) };
-        else continue;
-        choices.push({
-          selection,
-          label: [m.name, m.sourceName ?? ('profileId' in selection ? profileId : undefined)]
-            .filter(Boolean)
-            .join(' · '),
-        });
-      }
-    }
-    return { options: choices, incomplete };
+    return inferenceModelCatalog(sources, profileId, automatic);
   }
   async function selectReviewer(context: RequestContext) {
     let mainProfileId: string | undefined;
@@ -147,8 +108,8 @@ export function createUnifiedOutput(options: {
   }
   async function replySource(
     context: RequestContext,
-    input: import('@hh/contracts').OutputInput,
-    origin: import('@hh/contracts').ToolOrigin,
+    input: import('@hi-harness/contracts').OutputInput,
+    origin: import('@hi-harness/contracts').ToolOrigin,
     signal: AbortSignal,
   ) {
     if (!options.readOutputReplies) return null;
@@ -157,11 +118,11 @@ export function createUnifiedOutput(options: {
     const trigger = origin.trigger;
     const events = await storage.transaction(context, async (tx) => {
       if (eventId) {
-        const row = await tx.get<import('@hh/contracts').EventRecord>('events', eventId);
+        const row = await tx.get<import('@hi-harness/contracts').EventRecord>('events', eventId);
         return row ? [row.value.received.event] : [];
       }
       if (trigger?.kind !== 'event') return [];
-      const batch = await tx.get<import('@hh/events').EventDelivery>(
+      const batch = await tx.get<import('@hi-harness/events').EventDelivery>(
         'event_deliveries',
         trigger.sourceId,
       );
@@ -239,7 +200,7 @@ export function createUnifiedOutput(options: {
       let deadline: string | undefined;
       let sourceKey: string | undefined;
       let sourceFact: { timestamp: string; body: JsonValue } | undefined;
-      function sourceIdentity(event: import('@hh/contracts').Event) {
+      function sourceIdentity(event: import('@hi-harness/contracts').Event) {
         return JSON.stringify([
           event.client.app,
           event.client.detail['connection_id'] ?? null,
@@ -247,7 +208,6 @@ export function createUnifiedOutput(options: {
         ]);
       }
       let obligationKey: string | undefined;
-      let receiptKey: string | undefined;
       let evidence: JsonValue = { trigger: (origin.trigger as unknown as JsonValue) ?? null };
       if (input.itemRef) {
         const item = input.itemRef;
@@ -271,18 +231,6 @@ export function createUnifiedOutput(options: {
           )
             deadline = task.dueAt ?? undefined;
           evidence = task as unknown as JsonValue;
-          if (
-            input.reason === 'task_followup' &&
-            input.content.type === 'text' &&
-            !input.content.purpose &&
-            !input.actions?.length &&
-            !input.recheck &&
-            !input.latestUsefulAt &&
-            task.worker === 'agent' &&
-            ['done', 'awaiting_confirmation'].includes(task.state) &&
-            task.conversationId === origin.conversationId
-          )
-            receiptKey = await options.taskReceiptKey?.(context, task);
           // A saved confirmation is a trusted reason to contact the user, never an approval itself.
           if (!direct && task.state === 'awaiting_confirmation') {
             direct = true;
@@ -296,7 +244,7 @@ export function createUnifiedOutput(options: {
           evidence = goal as unknown as JsonValue;
         } else {
           const event = await storage.transaction(context, (tx) =>
-            tx.get<import('@hh/contracts').EventRecord>('events', item.id),
+            tx.get<import('@hi-harness/contracts').EventRecord>('events', item.id),
           );
           if (!event) return { direct, valid: false, reason: 'item_not_found', evidence: null };
           const source = event.value.received.event;
@@ -309,7 +257,7 @@ export function createUnifiedOutput(options: {
       if (!direct && !sourceKey && origin.trigger?.kind === 'event') {
         const batchId = origin.trigger.sourceId;
         const batch = await storage.transaction(context, (t) =>
-          t.get<import('@hh/events').EventDelivery>('event_deliveries', batchId),
+          t.get<import('@hi-harness/events').EventDelivery>('event_deliveries', batchId),
         );
         const sources = batch?.value.batch.events.filter((e) => e.decision_result.tag === 'do');
         if (sources?.length === 1) {
@@ -327,7 +275,6 @@ export function createUnifiedOutput(options: {
         ...(goalId ? { goalId } : {}),
         ...(deadline ? { deadline } : {}),
         ...(obligationKey ? { obligationKey } : {}),
-        ...(receiptKey ? { receiptKey } : {}),
       };
     },
     messages: (context, query) => conversations.outputMessages(context, query),

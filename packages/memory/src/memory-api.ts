@@ -6,7 +6,7 @@ import type {
   MemoryFactStatus,
   MemoryPredicate,
   RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 export type MemoryIndexKind = 'vector' | 'graph';
 export type MemoryIndexState = 'pending' | 'processing' | 'ready' | 'failed' | 'disabled';
@@ -126,7 +126,7 @@ export interface StoredMemoryFactHit extends StoredMemoryHit {
 export interface MemoryIndexJob {
   jobId: string;
   kind: MemoryIndexKind;
-  backgroundPauseReason?: import('@hh/contracts').BackgroundPauseReason;
+  backgroundPauseReason?: import('@hi-harness/contracts').BackgroundPauseReason;
   profile: string;
   claimToken: string;
   context: RequestContext;
@@ -177,12 +177,13 @@ export interface MemoryStore {
     filter: MemorySearchFilter,
     limit: number,
   ): Promise<readonly StoredMemoryHit[]>;
-  /** Refuses over-capacity scans; no silent truncation before vector ranking. */
+  /** Visit each segment or return an array. Reject overflow in either mode. */
   vectorCandidates(
     scope: DataScope,
     profile: string,
     filter: MemorySearchFilter,
     limit: number,
+    visit?: (hit: StoredMemoryVectorHit) => void,
   ): Promise<readonly StoredMemoryVectorHit[]>;
   /** Refuses over-capacity reads; recall walks the bounded fact set in memory. */
   graphCandidates(
@@ -234,7 +235,7 @@ export interface MemoryStore {
   graphFailures(
     scope: DataScope,
     profile: string,
-  ): Promise<readonly import('@hh/contracts').MemoryGraphFailure[]>;
+  ): Promise<readonly import('@hi-harness/contracts').MemoryGraphFailure[]>;
   retryFailedGraph(
     scope: DataScope,
     profile: string,

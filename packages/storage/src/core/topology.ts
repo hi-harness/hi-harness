@@ -2,8 +2,8 @@ import {
   ApplicationError,
   type StorageInstanceCleanupProof,
   type StorageInstanceType,
-} from '@hh/contracts';
-import { readOptionalTextFile, writePrivateTextFile } from '@hh/fs';
+} from '@hi-harness/contracts';
+import { readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
 import type { StorageBackend } from './backend.js';
 import { SerialQueue } from './serial-queue.js';
 
@@ -943,6 +943,12 @@ export class TopologyCoordinator {
             throw new ApplicationError(
               'conflict',
               `Cannot promote auxiliary storage instance "${targetId}" to primary`,
+            );
+          }
+          if (!this.backends.has(targetId)) {
+            throw new ApplicationError(
+              'conflict',
+              `Cannot switch primary to "${targetId}": target_backend_detached`,
             );
           }
           const nowIso = this.now();

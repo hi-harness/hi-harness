@@ -7,7 +7,12 @@ export function originalDocument(chunk) {
     expectedRevision: null,
     content: '[' + chunk.time + ' ' + chunk.source + ' ' + chunk.role + ']\n' + chunk.text,
     format: 'text',
-    source: { kind: 'original', id: chunk.source, occurredAt: chunk.time },
+    source: {
+      kind: 'original',
+      id: chunk.role === 'event' ? 'event:' + chunk.source : chunk.source,
+      occurredAt: chunk.time,
+      ...(chunk.conversation ? { conversationId: chunk.conversation } : {}),
+    },
     buildGraph: false,
   };
 }

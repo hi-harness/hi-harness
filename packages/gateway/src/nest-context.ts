@@ -1,5 +1,5 @@
 import type { IncomingMessage } from 'node:http';
-import type { RequestContext } from '@hh/contracts';
+import type { RequestContext } from '@hi-harness/contracts';
 import type { GatewayDependencies, HealthSnapshot } from './api.js';
 
 export const GATEWAY = Symbol('GATEWAY');
@@ -8,12 +8,13 @@ export interface GatewayRequest extends IncomingMessage {
   routeTemplate?: string;
   requestId: string;
   context: RequestContext;
+  deviceSession?: boolean;
   httpError?: unknown;
   httpErrorCode?: string;
   runtimeConnection?: {
     trigger: 'activation' | 'retry';
     outcome: 'ready' | 'recovering' | 'unavailable';
-    failureCode?: import('@hh/contracts').ChatProfile['connectionFailure'];
+    failureCode?: import('@hi-harness/contracts').ChatProfile['connectionFailure'];
   };
 }
 
@@ -27,4 +28,6 @@ export interface GatewayContext {
   active: Set<Promise<void>>;
   draining: boolean;
   allowRegistration: boolean;
+  surface: 'default' | 'direct_access';
+  isLocalRequest(request: IncomingMessage): boolean;
 }

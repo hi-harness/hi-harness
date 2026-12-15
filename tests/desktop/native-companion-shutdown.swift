@@ -17,6 +17,20 @@ enum CollectorApp {
 
 @main struct CompanionShutdownTest {
     @MainActor static func main() {
+        var dock = CompanionPetDock()
+        let pet = CGRect(x: 10, y: 10, width: 100, height: 100)
+        let message = CGRect(x: 100, y: 100, width: 160, height: 60)
+        precondition(!dock.isCompact(pet: pet, messages: [message], canDock: false))
+        precondition(dock.isCompact(pet: pet, messages: [message], canDock: true))
+        dock.expand()
+        precondition(!dock.isCompact(pet: pet, messages: [message], canDock: true))
+        // Losing key status must not end a manual expansion over the same text.
+        precondition(!dock.isCompact(pet: pet, messages: [message], canDock: false))
+        precondition(!dock.isCompact(pet: pet, messages: [message], canDock: true))
+        precondition(!dock.isCompact(pet: pet, messages: [], canDock: false))
+        precondition(dock.isCompact(pet: pet, messages: [message], canDock: true))
+        precondition(!dock.isCompact(pet: nil, messages: [message], canDock: true))
+
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         Task { @MainActor in

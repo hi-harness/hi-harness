@@ -148,18 +148,21 @@ internal sealed class DesktopWindow : Window
     }
     private Window? startupPet;
     private DispatcherTimer? startupAnimation;
+    private System.Windows.Controls.TextBlock? startupPetLabel;
+    private bool storageStartupPetShown;
 
-    private void ShowStartupPet()
+    private void ShowStartupPet(bool forStorageRestart = false)
     {
         var image = new System.Windows.Controls.Image { Source = Icon, Width = 164, Height = 164 };
         var content = new System.Windows.Controls.StackPanel();
         content.Children.Add(image);
+        startupPetLabel = new System.Windows.Controls.TextBlock { Text = PetText("startup.loading"),
+            Foreground = System.Windows.Media.Brushes.White, FontSize = 13, TextWrapping = TextWrapping.Wrap };
         content.Children.Add(new System.Windows.Controls.Border {
             Background = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromArgb(210, 35, 42, 52)),
             CornerRadius = new CornerRadius(12), Padding = new Thickness(12, 4, 12, 4),
             HorizontalAlignment = HorizontalAlignment.Center,
-            Child = new System.Windows.Controls.TextBlock { Text = PetText("startup.loading"),
-                Foreground = System.Windows.Media.Brushes.White, FontSize = 13, TextWrapping = TextWrapping.Wrap }
+            Child = startupPetLabel
         });
         startupPet = new Window {
             Width = 184, SizeToContent = SizeToContent.Height, WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize,
@@ -167,6 +170,7 @@ internal sealed class DesktopWindow : Window
             ShowInTaskbar = false, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.CenterScreen,
             Content = content
         };
+        if (forStorageRestart && IsVisible) startupPet.Owner = this;
         try {
             var frames = StartupPetCache.Read(petData) ?? PetAppearance.Bundled(petAssets).Clip("waiting");
             image.Source = frames[0].Image;
@@ -193,6 +197,31 @@ internal sealed class DesktopWindow : Window
         startupAnimation = null;
         startupPet?.Close();
         startupPet = null;
+        startupPetLabel = null;
+        storageStartupPetShown = false;
+    }
+
+    private void UpdateStorageStartupProgress(InstalledRuntime.StorageMigrationProgress? progress)
+    {
+        if (closed) return;
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => UpdateStorageStartupProgress(progress));
+            return;
+        }
+        if (progress == null)
+        {
+            if (storageStartupPetShown) CloseStartupPet();
+            else if (startupPetLabel != null) startupPetLabel.Text = PetText("startup.loading");
+            return;
+        }
+        if (startupPet == null)
+        {
+            ShowStartupPet(forStorageRestart: true);
+            storageStartupPetShown = true;
+        }
+        if (startupPetLabel != null && runtime != null)
+            startupPetLabel.Text = runtime.FormatStorageProgress(progress);
     }
     private readonly Uri entry;
     private readonly InstalledRuntime? runtime;
@@ -267,6 +296,10 @@ internal sealed class DesktopWindow : Window
             runtime.ScopeChanged += Codex.Reset;
             runtime.CodexReady += NotifyCodexReady;
             runtime.EmbeddingReady += NotifyEmbeddingReady;
+            runtime.StorageReady += NotifyStorageReady;
+            runtime.StorageRecovered += NotifyStorageRecovered;
+            runtime.StorageDesktopRestart += HandleStorageDesktopRestart;
+            runtime.StorageStartupProgress += UpdateStorageStartupProgress;
         } else if (runtime == null) {
             devHttp = new(new SocketsHttpHandler { UseProxy = false, UseCookies = false, AllowAutoRedirect = false });
             if (devTools is [var node, var hostEntry])
@@ -329,6 +362,7 @@ internal sealed class DesktopWindow : Window
                 if (runtime.PairedDevice != null) notifications = new WindowsNotifications(runtime, this);
             }
             Pets = new WindowsPets(runtime, this, petData, petAssets);
+            if (notifications != null) notifications.Attention += Pets.UpdateAttention;
             Pets.SelectionChanged += identity => PetCore?.PostWebMessageAsJson(JsonSerializer.Serialize(new { petChanged = identity }));
             ready = true;
             InitializeWebView();
@@ -429,6 +463,11 @@ internal sealed class DesktopWindow : Window
             ? companionConversation : null;
 
     internal bool PetVisible => pet?.IsVisible == true;
+    internal void RefreshPetAttention()
+    {
+        if (notifications != null) notifications.RefreshAttention();
+        else Pets?.RefreshDevAttention();
+    }
     internal bool PetReading => pet?.Reading == true;
     internal void SetPetVisibility(bool visible)
     {
@@ -436,12 +475,7 @@ internal sealed class DesktopWindow : Window
         var file = Path.Combine(petData, "pet-hidden");
         if (visible)
         {
-            if (pet == null)
-            {
-                pet = new CompanionWindow(petData, this, Pets);
-                if (notifications != null) notifications.Attention += pet.Update;
-                else Pets.DevAttention += pet.Update;
-            }
+            pet ??= new CompanionWindow(petData, this, Pets);
             pet.Show();
             File.Delete(file);
         }
@@ -449,8 +483,6 @@ internal sealed class DesktopWindow : Window
         {
             if (pet != null)
             {
-                if (notifications != null) notifications.Attention -= pet.Update;
-                else Pets.DevAttention -= pet.Update;
                 pet.Close();
                 pet = null;
             }
@@ -668,6 +700,29 @@ internal sealed class DesktopWindow : Window
         if (!closed) PetCore?.PostWebMessageAsJson("{\"codexReady\":true}");
     }
 
+    private void NotifyStorageReady()
+    {
+        if (closed) return;
+        if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke(NotifyStorageReady); return; }
+        PetCore?.PostWebMessageAsJson("{\"storageReady\":true}");
+    }
+
+    private void NotifyStorageRecovered()
+    {
+        if (closed) return;
+        if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke(NotifyStorageRecovered); return; }
+        PetCore?.PostWebMessageAsJson("{\"storageRecovered\":true}");
+    }
+
+    private void HandleStorageDesktopRestart()
+    {
+        if (closed || exiting) return;
+        if (!Dispatcher.CheckAccess()) { _ = Dispatcher.BeginInvoke(HandleStorageDesktopRestart); return; }
+        runtime?.Log.Event("desktop.reloading_for_storage");
+        DisposeWebView();
+        if (ready && !Hidden) InitializeWebView();
+    }
+
     protected override void OnClosing(CancelEventArgs e)
     {
         if (!exiting && tray.Visible)
@@ -713,11 +768,19 @@ internal sealed class DesktopWindow : Window
         releaseTimer.Stop();
         if (runtime != null) runtime.ScopeChanged -= ClearHiddenDraft;
         hiddenDraft = null;
+        if (notifications != null && Pets != null) notifications.Attention -= Pets.UpdateAttention;
         notifications?.Dispose();
         pet?.Close();
         Pets?.Dispose();
         if (runtime != null && Codex != null) runtime.ScopeChanged -= Codex.Reset;
-        if (runtime != null) { runtime.CodexReady -= NotifyCodexReady; runtime.EmbeddingReady -= NotifyEmbeddingReady; }
+        if (runtime != null) {
+            runtime.CodexReady -= NotifyCodexReady;
+            runtime.EmbeddingReady -= NotifyEmbeddingReady;
+            runtime.StorageReady -= NotifyStorageReady;
+            runtime.StorageRecovered -= NotifyStorageRecovered;
+            runtime.StorageDesktopRestart -= HandleStorageDesktopRestart;
+            runtime.StorageStartupProgress -= UpdateStorageStartupProgress;
+        }
         Codex?.Dispose();
         devHttp?.Dispose();
         DisposeWebView();

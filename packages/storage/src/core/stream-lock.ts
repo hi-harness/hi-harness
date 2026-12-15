@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { ApplicationError } from '@hh/contracts';
+import { ApplicationError } from '@hi-harness/contracts';
 import { KeyedSerialQueue } from './serial-queue.js';
 import type { StreamKey } from './stream-key.js';
 
@@ -26,6 +26,11 @@ export class StreamLockManager {
       nextHeld.add(streamKey);
       return this.heldStreams.run(nextHeld, () => fn());
     });
+  }
+
+  /** Returns true when the current async execution context already holds `streamKey`. */
+  isHeld(streamKey: StreamKey): boolean {
+    return Boolean(this.heldStreams.getStore()?.has(streamKey));
   }
 
   /** Count of streamKeys with active or queued work. */

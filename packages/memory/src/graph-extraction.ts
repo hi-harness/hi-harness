@@ -1,4 +1,4 @@
-import { currentModelUsageSource } from '@hh/model-usage';
+import { currentModelUsageSource } from '@hi-harness/model-usage';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -6,8 +6,8 @@ import {
   memoryEntitySubtypes,
   memoryPredicates,
   type MemoryEntityType,
-} from '@hh/contracts';
-import { createPromptService } from '@hh/prompts';
+} from '@hi-harness/contracts';
+import { createPromptService } from '@hi-harness/prompts';
 import type { MemoryIndexJob, StoredMemoryEntityRef, StoredMemoryFact } from './memory-api.js';
 import type {
   GraphExtractor,
@@ -178,7 +178,7 @@ export function createGraphExtractor(
   options: {
     noiseFilter?: boolean;
     complete?: MemoryModelCompletion;
-    usage?: Pick<import('@hh/model-usage').ModelUsageService, 'observe'>;
+    usage?: Pick<import('@hi-harness/model-usage').ModelUsageService, 'observe'>;
   } = {},
 ): GraphExtractor {
   const invoke = (context: MemoryIndexJob['context'], prompt: string, signal: AbortSignal) => {
@@ -367,8 +367,10 @@ function facts(
     const entity = entitySchema.safeParse(value);
     if (!entity.success || !Object.hasOwn(memoryEntitySubtypes, entity.data.type)) continue;
     const type = entity.data.type as MemoryEntityType;
-    if (!(memoryEntitySubtypes[type] as readonly string[]).includes(entity.data.subtype)) continue;
-    if (!entities.has(entity.data.id)) entities.set(entity.data.id, { ...entity.data, type });
+    const subtype =
+      entity.data.subtype.trim().toLowerCase().replace(/\s+/g, '_').slice(0, 64) || 'other';
+    if (!entities.has(entity.data.id))
+      entities.set(entity.data.id, { ...entity.data, type, subtype });
   }
   type GroundedFact = Omit<z.infer<typeof factSchema>, 'evidenceRanges'> & {
     quotes: { start: number; end: number; text: string }[];

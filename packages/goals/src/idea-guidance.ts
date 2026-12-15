@@ -6,13 +6,13 @@ import {
   type IdeaMaterial,
   type PrepareFollowup,
   type ToolOrigin,
-} from '@hh/contracts';
-import type { ConversationService } from '@hh/conversations';
-import type { SchedulerService } from '@hh/scheduler';
-import type { SqliteStorageHandle } from '@hh/storage';
+} from '@hi-harness/contracts';
+import type { ConversationService } from '@hi-harness/conversations';
+import type { SchedulerService } from '@hi-harness/scheduler';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
 import { createGoalFollowups, activeGoalFollowups, ownedGoalFollowup } from './followups.js';
 import { followupCopy } from './followup-copy.js';
-import { createPromptService } from '@hh/prompts';
+import { createPromptService } from '@hi-harness/prompts';
 import type { GoalTaskService } from './operations.js';
 type FollowupDraft = GoalFollowupDraft<JsonValue>;
 export interface LegacyFollowupSource {
@@ -146,7 +146,11 @@ export function createIdeaGuidance(ports: {
         await (await forDraft(context, input.draftId)).confirmFromChat(context, input, origin),
       );
     },
-    async promptDrafts(request: RequestContext, conversationId: string) {
+    async promptDrafts(
+      request: RequestContext,
+      conversationId: string,
+      requestOutputAvailable = true,
+    ) {
       const rows = await activeGoalFollowups<JsonValue>(ports.storage, request, conversationId);
       const enabled = new Set<string>();
       const ids = new Set(
@@ -167,6 +171,7 @@ export function createIdeaGuidance(ports: {
           text: (
             await prompts.render({
               id: 'goal.followup',
+              requestOutputAvailable,
               version: '1.8.0',
               variables: { drafts: JSON.stringify([draft]) },
             })

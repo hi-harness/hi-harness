@@ -2,10 +2,14 @@ import { FeedbackToast } from '../../ui/result-toast.js';
 import { TextArea } from '@heroui/react/textarea';
 import { Input } from '@heroui/react/input';
 import { EmbeddingSettings } from './embedding-settings.js';
+import { isMissingMemorySettings, MemorySettingsLoadError } from './memory-settings-load.js';
 import { t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useState } from 'react';
-import type { MemoryDirectGenerationConfig, MemoryGenerationModelSelection } from '@hh/client-sdk';
+import type {
+  MemoryDirectGenerationConfig,
+  MemoryGenerationModelSelection,
+} from '@hi-harness/client-sdk';
 import { client, memoryClient } from '../../host/chat-client.js';
 import { graphSettingsChanged } from './memory-panel.js';
 import { SettingsFieldGroup } from '../settings/settings-field-group.js';
@@ -16,7 +20,7 @@ import type {
   MemoryGraphModelSelection,
   MemoryServiceStatus,
   RuntimeModelConfiguration,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 const protocols = () =>
   [
@@ -506,7 +510,8 @@ function GraphSettings({
   revision: number;
   onModelChange(value: string): Promise<void>;
 }) {
-  const [graph, setGraph] = useState<MemoryServiceStatus['graph']>();
+  const [graph, setGraph] = useState<MemoryServiceStatus['graph'] | null>();
+  const [loadFailed, setLoadFailed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -514,10 +519,22 @@ function GraphSettings({
     let active = true;
     void memoryClient.status().then(
       (status) => {
-        if (active) setGraph(status.graph);
+        if (!active) return;
+        if (!status?.graph) {
+          setLoadFailed(true);
+          return;
+        }
+        setGraph(status.graph);
+        setLoadFailed(false);
       },
-      () => {
-        if (active) setError(t('settings.memorySettings.couldNotLoadGraphStatus'));
+      (failure: unknown) => {
+        if (!active) return;
+        if (isMissingMemorySettings(failure)) {
+          setGraph(null);
+          setLoadFailed(false);
+        } else {
+          setLoadFailed(true);
+        }
       },
     );
     return () => {
@@ -573,7 +590,7 @@ function GraphSettings({
               role="switch"
               aria-label={t('settings.memorySettings.enableGraph')}
               checked={graph.configuredEnabled}
-              disabled={saving}
+              disabled={saving || loadFailed}
               onClick={() =>
                 void update(async () => {
                   const result = await memoryClient.setGraphEnabled({
@@ -592,7 +609,7 @@ function GraphSettings({
               {...(detail ? { fieldDescription: detail } : {})}
               value={selected}
               options={choices}
-              disabled={saving || !graph.configuredEnabled || deployment}
+              disabled={saving || loadFailed || !graph.configuredEnabled || deployment}
               onChange={(choice) => void update(() => onModelChange(choice))}
             />
           </div>
@@ -603,9 +620,21 @@ function GraphSettings({
           )}
         </>
       )}
-      {!graph && !error && (
+      {loadFailed ? (
+        <MemorySettingsLoadError
+          message={t('settings.memorySettings.couldNotLoadGraphStatus')}
+          retry={() => {
+            setLoadFailed(false);
+            setRefresh((count) => count + 1);
+          }}
+        />
+      ) : graph === null ? (
+        <p className="memory-settings-hint" role="status">
+          {t('settings.memorySettings.graphSettingsUnavailable')}
+        </p>
+      ) : graph === undefined ? (
         <LoadingLabel>{t('settings.memorySettings.loadingGraphStatus')}</LoadingLabel>
-      )}
+      ) : null}
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </SettingsFieldGroup>
   );

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ApplicationError, assertDataScope, type DataScope } from '@hh/contracts';
+import { ApplicationError, assertDataScope, type DataScope } from '@hi-harness/contracts';
 import {
   isLocalRegularFile,
   listDirectories,
@@ -10,21 +10,26 @@ import {
   recoverInterruptedDirectorySwap,
   resolveCanonicalPath,
   writePrivateTextFile,
-} from '@hh/fs';
+} from '@hi-harness/fs';
 import {
   configureSqliteConnection,
+  DEVICE_GRANTS_INDEX_STATEMENTS,
+  DEVICE_GRANTS_TABLE_SQL,
   PA_EVENTS_SCHEMA_SQL,
+  PA_MAIN_RUNTIME_INDEX_STATEMENTS,
   PA_MAIN_SCHEMA_SQL,
+  ORIGINAL_CONVERSATION_INDEX_SQL,
   PA_MEMORY_SCHEMA_SQL,
   SHARED_SCHEMA_SQL,
-} from '@hh/sqlite-store-shared';
+  SQLITE_V2_SCHEMA_VERSION,
+} from '@hi-harness/sqlite-store-shared';
 import {
   parseStreamKey,
   toPhysicalAgentDomain,
   type AgentStreamDomain,
   type PhysicalAgentDomain,
   type StreamKey,
-} from '@hh/storage';
+} from '@hi-harness/storage';
 
 const AGENT_DOMAINS: readonly PhysicalAgentDomain[] = ['main', 'events', 'memory'];
 
@@ -62,8 +67,18 @@ export interface SqliteV2LayoutStats {
   readonly closed: boolean;
 }
 
+type SlotDomain = 'shared' | PhysicalAgentDomain;
+
+const SCHEMA_SENTINEL_TABLES: Readonly<Record<SlotDomain, string>> = {
+  shared: 'accounts',
+  main: 'records',
+  events: 'records',
+  memory: 'memory_documents',
+};
+
 interface FileSlot {
   readonly fileKey: string;
+  readonly domain: SlotDomain;
   readonly filePath: string;
   readonly schemaSql: string;
   existsOnDisk: boolean;
@@ -137,6 +152,73 @@ function closeQuietly(db: DatabaseSync): void {
   }
 }
 
+function isSchemaInitialized(db: DatabaseSync, domain: SlotDomain): boolean {
+  const versionRow = db.prepare('PRAGMA user_version').get();
+  if (Number(versionRow?.['user_version'] ?? 0) >= SQLITE_V2_SCHEMA_VERSION) {
+    return true;
+  }
+  // Backward compatibility for existing v2 DBs created before PRAGMA user_version was stamped.
+  const sentinel = SCHEMA_SENTINEL_TABLES[domain];
+  const tableRow = db
+    .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
+    .get(sentinel);
+  return tableRow !== undefined;
+}
+
+function hasTable(db: DatabaseSync, tableName: string): boolean {
+  return (
+    db
+      .prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1")
+      .get(tableName) !== undefined
+  );
+}
+
+function hasColumn(db: DatabaseSync, tableName: string, columnName: string): boolean {
+  const rows = db.prepare(`PRAGMA table_info(${tableName})`).all() as { name?: unknown }[];
+  return rows.some((row) => row.name === columnName);
+}
+
+function upgradeSharedV1ToV2(rw: DatabaseSync): void {
+  rw.exec(DEVICE_GRANTS_TABLE_SQL);
+  if (!hasColumn(rw, 'account_sessions', 'device_id')) {
+    rw.exec(
+      'ALTER TABLE account_sessions ADD COLUMN device_id TEXT REFERENCES device_grants(device_id);',
+    );
+  }
+  for (const statement of DEVICE_GRANTS_INDEX_STATEMENTS) {
+    rw.exec(statement);
+  }
+}
+
+function initializeSchemaAtomically(rw: DatabaseSync, domain: SlotDomain, schemaSql: string): void {
+  const versionRow = rw.prepare('PRAGMA user_version').get();
+  if (Number(versionRow?.['user_version'] ?? 0) >= SQLITE_V2_SCHEMA_VERSION) {
+    return;
+  }
+  rw.exec('BEGIN IMMEDIATE;');
+  try {
+    const recheck = rw.prepare('PRAGMA user_version').get();
+    const currentVersion = Number(recheck?.['user_version'] ?? 0);
+    if (currentVersion < SQLITE_V2_SCHEMA_VERSION) {
+      const sentinel = SCHEMA_SENTINEL_TABLES[domain];
+      if (!hasTable(rw, sentinel)) {
+        rw.exec(schemaSql);
+      } else if (domain === 'shared') {
+        upgradeSharedV1ToV2(rw);
+      }
+      rw.exec(`PRAGMA user_version = ${SQLITE_V2_SCHEMA_VERSION};`);
+    }
+    rw.exec('COMMIT;');
+  } catch (error) {
+    try {
+      rw.exec('ROLLBACK;');
+    } catch {
+      // Best-effort rollback if SQLite already aborted the transaction.
+    }
+    throw error;
+  }
+}
+
 /**
  * Manages the physical SQLite v2 `1 + 3N` directory layout and persistent per-file RO/RW handle pool:
  * - `<instanceRoot>/shared.sqlite`
@@ -205,11 +287,17 @@ export class SqliteV2Layout {
     }
   }
 
-  private getOrCreateSlot(fileKey: string, filePath: string, schemaSql: string): FileSlot {
+  private getOrCreateSlot(
+    fileKey: string,
+    domain: SlotDomain,
+    filePath: string,
+    schemaSql: string,
+  ): FileSlot {
     let slot = this.slots.get(fileKey);
     if (!slot) {
       slot = {
         fileKey,
+        domain,
         filePath,
         schemaSql,
         existsOnDisk: false,
@@ -223,13 +311,21 @@ export class SqliteV2Layout {
     return slot;
   }
 
-  private openReadOnlyHandle(slot: FileSlot): DatabaseSync {
+  private openReadOnlyHandle(slot: FileSlot): DatabaseSync | null {
     const ro = new DatabaseSync(slot.filePath, { readOnly: true });
     try {
       configureSqliteConnection(ro, {
         readOnly: true,
         busyTimeoutMs: this.busyTimeoutMs,
       });
+      if (!isSchemaInitialized(ro, slot.domain)) {
+        closeQuietly(ro);
+        if (this.exclusive) {
+          slot.existsOnDisk = false;
+          return null;
+        }
+        throw new ApplicationError('unavailable', 'storage_initializing');
+      }
     } catch (error) {
       closeQuietly(ro);
       throw error;
@@ -261,14 +357,24 @@ export class SqliteV2Layout {
     this.assertOpen();
     this.instanceRoot = path.dirname(resolvedSharedPath);
 
-    await this.ensureSharedRw();
-    await this.discoverAgents();
+    try {
+      await this.ensureSharedRw();
+      await this.discoverAgents();
+    } catch (error) {
+      await this.close().catch(() => undefined);
+      throw error;
+    }
     this.initialized = true;
   }
 
   private async ensureSharedRw(): Promise<DatabaseSync> {
     this.assertOpen();
-    const slot = this.getOrCreateSlot(SHARED_FILE_KEY, this.sharedDbPath, SHARED_SCHEMA_SQL);
+    const slot = this.getOrCreateSlot(
+      SHARED_FILE_KEY,
+      'shared',
+      this.sharedDbPath,
+      SHARED_SCHEMA_SQL,
+    );
     if (slot.rw) return slot.rw;
 
     const pending = this.inFlightInit.get(SHARED_FILE_KEY);
@@ -289,7 +395,7 @@ export class SqliteV2Layout {
           synchronous: this.synchronous,
           busyTimeoutMs: this.busyTimeoutMs,
         });
-        rw.exec(slot.schemaSql);
+        initializeSchemaAtomically(rw, 'shared', slot.schemaSql);
       } catch (error) {
         closeQuietly(rw);
         throw error;
@@ -357,7 +463,12 @@ export class SqliteV2Layout {
     const agentDir = computeAgentDirName(scope);
     const fileKey = `${agentDir}:${physicalDomain}`;
     const filePath = path.join(this.agentsDir, agentDir, DOMAIN_FILENAMES[physicalDomain]);
-    const slot = this.getOrCreateSlot(fileKey, filePath, DOMAIN_SCHEMAS[physicalDomain]);
+    const slot = this.getOrCreateSlot(
+      fileKey,
+      physicalDomain,
+      filePath,
+      DOMAIN_SCHEMAS[physicalDomain],
+    );
     if (slot.rw) return slot.rw;
 
     const pending = this.inFlightInit.get(fileKey);
@@ -382,7 +493,12 @@ export class SqliteV2Layout {
           synchronous: this.synchronous,
           busyTimeoutMs: this.busyTimeoutMs,
         });
-        rw.exec(slot.schemaSql);
+        initializeSchemaAtomically(rw, physicalDomain, slot.schemaSql);
+        // Existing split databases already have the current table layout.
+        if (physicalDomain === 'memory') rw.exec(ORIGINAL_CONVERSATION_INDEX_SQL);
+        if (physicalDomain === 'main') {
+          for (const sql of PA_MAIN_RUNTIME_INDEX_STATEMENTS) rw.exec(sql);
+        }
       } catch (error) {
         closeQuietly(rw);
         throw error;
@@ -438,7 +554,11 @@ export class SqliteV2Layout {
       throw new ApplicationError('unavailable', 'SqliteV2Layout is not initialized');
     }
     if (slot.ro) return slot.ro;
-    return this.openReadOnlyHandle(slot);
+    const ro = this.openReadOnlyHandle(slot);
+    if (!ro) {
+      throw new ApplicationError('unavailable', 'storage_initializing');
+    }
+    return ro;
   }
 
   /**
@@ -474,6 +594,10 @@ export class SqliteV2Layout {
           readOnly: true,
           busyTimeoutMs: this.busyTimeoutMs,
         });
+        if (!isSchemaInitialized(ro, physicalDomain)) {
+          closeQuietly(ro);
+          throw new ApplicationError('unavailable', 'storage_initializing');
+        }
       } catch (error) {
         closeQuietly(ro);
         throw error;
@@ -485,7 +609,12 @@ export class SqliteV2Layout {
       throw error;
     }
 
-    const slot = this.getOrCreateSlot(fileKey, filePath, DOMAIN_SCHEMAS[physicalDomain]);
+    const slot = this.getOrCreateSlot(
+      fileKey,
+      physicalDomain,
+      filePath,
+      DOMAIN_SCHEMAS[physicalDomain],
+    );
     if (slot.ro) {
       closeQuietly(ro);
       return slot.ro;
@@ -510,7 +639,7 @@ export class SqliteV2Layout {
   }
 
   /**
-   * Scans `<instanceRoot>/agents/` via `@hh/fs` to discover persisted PA scopes and existing
+   * Scans `<instanceRoot>/agents/` via `@hi-harness/fs` to discover persisted PA scopes and existing
    * domain `.sqlite` files across restarts.
    */
   async discoverAgents(): Promise<readonly DataScope[]> {
@@ -542,7 +671,7 @@ export class SqliteV2Layout {
       for (const { domain, filePath, exists } of domainChecks) {
         if (exists) {
           const fileKey = `${dirName}:${domain}`;
-          const slot = this.getOrCreateSlot(fileKey, filePath, DOMAIN_SCHEMAS[domain]);
+          const slot = this.getOrCreateSlot(fileKey, domain, filePath, DOMAIN_SCHEMAS[domain]);
           slot.existsOnDisk = true;
         }
       }
@@ -625,6 +754,54 @@ export class SqliteV2Layout {
       if (db) result.push(db);
     }
     return result;
+  }
+
+  /**
+   * Visits every materialized PA database for `domain` without inflating the persistent `slot.ro`
+   * pool: reuses an already-cached `slot.ro` when open, otherwise opens a temporary RO handle
+   * (verified via `isSchemaInitialized`) and closes it immediately in `finally`.
+   */
+  forEachReadOnlyDb(domain: AgentStreamDomain, visitor: (db: DatabaseSync) => void): void {
+    this.assertOpen();
+    const physicalDomain = toPhysicalAgentDomain(domain);
+    for (const scope of this.sortedDiscoveredScopes()) {
+      const agentDir = computeAgentDirName(scope);
+      const fileKey = `${agentDir}:${physicalDomain}`;
+      const slot = this.slots.get(fileKey);
+      if (!slot || !slot.existsOnDisk) continue;
+      if (slot.ro) {
+        visitor(slot.ro);
+        continue;
+      }
+      let tempRo: DatabaseSync;
+      try {
+        tempRo = new DatabaseSync(slot.filePath, { readOnly: true });
+      } catch (error) {
+        if (isSqliteCantOpenError(error)) {
+          if (this.exclusive) {
+            slot.existsOnDisk = false;
+          }
+          continue;
+        }
+        throw error;
+      }
+      try {
+        configureSqliteConnection(tempRo, {
+          readOnly: true,
+          busyTimeoutMs: this.busyTimeoutMs,
+        });
+        if (!isSchemaInitialized(tempRo, slot.domain)) {
+          if (this.exclusive) {
+            slot.existsOnDisk = false;
+            continue;
+          }
+          throw new ApplicationError('unavailable', 'storage_initializing');
+        }
+        visitor(tempRo);
+      } finally {
+        closeQuietly(tempRo);
+      }
+    }
   }
 
   /** Returns pool diagnostics (handle open counts and active handles). */

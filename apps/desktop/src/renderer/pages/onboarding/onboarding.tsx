@@ -9,7 +9,7 @@ import {
   desktopCodexBridge,
   windowsCodexBridge,
 } from '../../host/desktop-bridge.js';
-import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
+import { localizeChannelPresentation } from '@hi-harness/plugin-sdk/browser';
 import { desktopAgentName, desktopLanguage, t } from '../../i18n/locale.js';
 import {
   HarnessSetupProgress,
@@ -30,10 +30,11 @@ import {
 } from 'react';
 import {
   runtimeKinds,
+  isInstallableHarnessKind,
   type AccountSessionView,
   type ChatProfile,
   type RuntimeKind,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { LocalNameForm } from '../accounts/account-form.js';
 import { changeIdentity, useAccountLoginOptions } from '../accounts/accounts.js';
 import { accountRequest, desktopIdentity } from '../../host/account-client.js';
@@ -92,11 +93,41 @@ type AgentScan = {
   detectionDone: boolean;
   codexDone: boolean;
 };
-function beginAgentScan(key: string, native: boolean): AgentScan {
-  const catalog = runtimeKinds.map((kind) => ({ kind, read: client.profiles(kind, 'selection') }));
-  const detection = client.harnessInstallations();
+export function scanSelectionProfiles(
+  readProfiles: typeof client.profiles = (...args) => client.profiles(...args),
+): { kind: RuntimeKind; read: ReturnType<typeof client.profiles> }[] {
+  const allProfiles = readProfiles(undefined, 'selection');
+  return runtimeKinds.map((kind) => ({
+    kind,
+    read:
+      kind === 'dsh'
+        ? readProfiles(kind).then((items) => items.filter((item) => item.kind === kind))
+        : allProfiles.then(
+            (items) => items.filter((item) => item.kind === kind),
+            () =>
+              readProfiles(kind, 'selection').then((items) =>
+                items.filter((item) => item.kind === kind),
+              ),
+          ),
+  }));
+}
+
+export function beginAgentScan(
+  key: string,
+  native: boolean,
+  deps: {
+    readProfiles?: typeof client.profiles;
+    readInstallations?: typeof client.harnessInstallations;
+    readCodexStatus?: typeof onboardingCodexStatus;
+  } = {},
+): AgentScan {
+  const readProfiles = deps.readProfiles ?? ((...args) => client.profiles(...args));
+  const readInstallations = deps.readInstallations ?? (() => client.harnessInstallations());
+  const readCodexStatus = deps.readCodexStatus ?? onboardingCodexStatus;
+  const catalog = scanSelectionProfiles(readProfiles);
+  const detection = readInstallations();
   const codex = native
-    ? onboardingCodexStatus().catch(async (error) => {
+    ? readCodexStatus().catch(async (error) => {
         if (!(await detection).canManage) return undefined;
         throw error;
       })
@@ -333,6 +364,43 @@ function AccountStep({
   );
 }
 
+const prewarmedCodexIdentities = new Set<string>();
+
+export function maybePrewarmStep2Codex({
+  hasBridge,
+  identity,
+  codex,
+  codexAction,
+  selectedProfileId,
+  selectedProfileKind,
+  hasReadyCodex,
+  prewarmed = prewarmedCodexIdentities,
+  startDefault = (retry) => client.startDesktopDefault(retry),
+}: {
+  hasBridge: boolean;
+  identity: string | null | undefined;
+  codex: { state: 'ready' | 'missing' | 'failed' | 'login'; signedIn?: boolean } | undefined;
+  codexAction: string | undefined;
+  selectedProfileId?: string | undefined;
+  selectedProfileKind: RuntimeKind | undefined;
+  hasReadyCodex: boolean;
+  prewarmed?: Set<string>;
+  startDefault?: (retry: boolean) => Promise<unknown>;
+}): boolean {
+  if (!hasBridge) return false;
+  if (codex?.state !== 'ready' || codex.signedIn !== true) return false;
+  if (codexAction) return false;
+  const targetsCodex = selectedProfileKind
+    ? selectedProfileKind === 'codex' && selectedProfileId === 'codex'
+    : hasReadyCodex;
+  if (!targetsCodex) return false;
+  const key = identity ?? '';
+  if (prewarmed.has(key)) return false;
+  prewarmed.add(key);
+  void startDefault(false).catch(() => {});
+  return true;
+}
+
 function AgentSelection({
   agentName,
   initialProfile,
@@ -422,7 +490,8 @@ function AgentSelection({
     return (
       pendingKinds.includes(kind) ||
       (kind === 'codex' && codexPending) ||
-      ((kind === 'pi' || kind === 'openclaw' || kind === 'opencode') &&
+      (kind !== 'codex' &&
+        isInstallableHarnessKind(kind) &&
         installed[kind] === undefined &&
         detectionPending)
     );
@@ -431,7 +500,10 @@ function AgentSelection({
   const ready = profiles.filter(
     (item) =>
       !checkingKind(item.kind) &&
-      installed[item.kind] !== false &&
+      (item.kind === 'antigravity' ||
+        item.kind === 'claude-code' ||
+        item.kind === 'dsh' ||
+        installed[item.kind] !== false) &&
       (item.availability === 'ready' || (item.kind === 'codex' && codex?.state === 'ready')) &&
       (item.kind !== 'codex' ||
         !bridge ||
@@ -448,6 +520,33 @@ function AgentSelection({
         ? codexAction !== 'install' && item.kind === 'codex'
         : item.profileId === selection || item.kind === selection,
     )?.profileId ?? '';
+  const identity = desktopIdentity();
+  const hasDesktopBridge = Boolean(desktopCodexBridge());
+  const selectedProfile = selected
+    ? selectable.find((item) => item.profileId === selected)
+    : undefined;
+  const selectedProfileId = selectedProfile?.profileId;
+  const selectedProfileKind = selectedProfile?.kind;
+  const hasReadyCodex = ready.some((item) => item.kind === 'codex' && item.profileId === 'codex');
+  useEffect(() => {
+    maybePrewarmStep2Codex({
+      hasBridge: hasDesktopBridge,
+      identity,
+      codex,
+      codexAction,
+      selectedProfileId,
+      selectedProfileKind,
+      hasReadyCodex,
+    });
+  }, [
+    hasDesktopBridge,
+    identity,
+    codex,
+    codexAction,
+    selectedProfileId,
+    selectedProfileKind,
+    hasReadyCodex,
+  ]);
   function goBack() {
     if (busy || codexAction) return;
     onBack(selected || (typeof selection === 'string' ? selection : initialProfile));
@@ -497,7 +596,16 @@ function AgentSelection({
           if (current()) setInstalled(detected);
         } catch {
           if (!current()) return;
-          setUnverified((previous) => [...previous, 'pi', 'codex', 'openclaw', 'opencode']);
+          setUnverified((previous) => [
+            ...previous,
+            'pi',
+            'codex',
+            'openclaw',
+            'opencode',
+            'antigravity',
+            'claude-code',
+            'dsh',
+          ]);
         } finally {
           if (current()) setDetectionPending(false);
         }
@@ -554,11 +662,7 @@ function AgentSelection({
   }, [refreshCodex]);
 
   async function connect(kind: RuntimeKind) {
-    if (
-      actionPending.current ||
-      (kind !== 'pi' && kind !== 'codex' && kind !== 'openclaw' && kind !== 'opencode')
-    )
-      return;
+    if (actionPending.current || !isInstallableHarnessKind(kind)) return;
     actionPending.current = true;
     setError('');
     try {
@@ -677,7 +781,7 @@ function AgentSelection({
                 : ready.filter((item) => item.kind === kind);
             const progress = setup.active[kind];
             const managed = kind === 'openclaw' || kind === 'opencode';
-            const supportsSetup = managed || kind === 'pi' || kind === 'codex';
+            const supportsSetup = isInstallableHarnessKind(kind) && kind !== 'claude-code';
             const installedCli = installed[kind];
             const checking = checkingKind(kind);
             const statusUnverified =
@@ -687,7 +791,9 @@ function AgentSelection({
               ? 'settings.onboarding.checking'
               : statusUnverified
                 ? 'settings.onboarding.unverified'
-                : (nativeCodex && codex?.state === 'missing') || (managed && !installedCli)
+                : (nativeCodex && codex?.state === 'missing') ||
+                    ((managed || kind === 'dsh' || kind === 'claude-code') &&
+                      installedCli === false)
                   ? 'settings.onboarding.notInstalled'
                   : profiles.some((item) => item.kind === kind) ||
                       (nativeCodex && codex?.state === 'failed')
@@ -700,7 +806,8 @@ function AgentSelection({
                 supportsSetup &&
                 !item &&
                 installedCli !== undefined &&
-                (installedCli || installed.canManage);
+                (installedCli || installed.canManage) &&
+                (kind !== 'dsh' || !installedCli);
               const showInstallActionOnly =
                 showSetupAction && installedCli === false && !checking && !statusUnverified;
               const applyingLocal = activeCodex?.state === 'login' && codexAction === 'local';

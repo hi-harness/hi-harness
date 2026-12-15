@@ -1,6 +1,6 @@
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import { t } from '../../i18n/locale.js';
-import type { Task } from '@hh/contracts';
+import type { Task } from '@hi-harness/contracts';
 
 export const taskStatusOrder = ['awaiting_confirmation', 'open', 'done', 'closed'] as const;
 const taskStatusKeys: Record<Task['state'], MessageKey> = {
@@ -11,8 +11,20 @@ const taskStatusKeys: Record<Task['state'], MessageKey> = {
   closed: 'desktop.task.closed',
 };
 
+export function taskProgressPreview(task: Pick<Task, 'worker' | 'state' | 'description'>) {
+  if (task.worker !== 'agent' || task.state !== 'in_progress') return '';
+  return task.description.trim().split('\n', 1)[0]?.trim() ?? '';
+}
+
 export function taskStatusLabel(state: Task['state']) {
   return t(taskStatusKeys[state]);
+}
+
+/** The assistant label names the configured assistant instead of a fixed product name. */
+export function assigneeLabel(worker: Task['worker'], agentName: string) {
+  return t(worker === 'agent' ? 'desktop.task.assistant' : 'desktop.task.mine', {
+    name: agentName,
+  });
 }
 
 /** Started tasks remain visible in Pending until the product exposes a separate progress group. */

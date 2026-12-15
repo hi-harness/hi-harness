@@ -3,8 +3,8 @@ import {
   dataScopeKey,
   type RequestContext,
   type SourceConversation,
-} from '@hh/contracts';
-import type { StorageService, StorageTransaction } from '@hh/storage';
+} from '@hi-harness/contracts';
+import type { StorageService, StorageTransaction } from '@hi-harness/storage';
 import type { MemoryService } from './api.js';
 import { isMemoryRecallEligible, type MemoryDocument, type MemoryType } from './generation-api.js';
 
@@ -232,8 +232,11 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
     flush,
     async filterForConversation(
       context: RequestContext,
-      items: readonly import('@hh/contracts').MemoryRecallItem[],
-      conversation: Pick<import('@hh/contracts').ConversationView, 'conversationId' | 'goalId'>,
+      items: readonly import('@hi-harness/contracts').MemoryRecallItem[],
+      conversation: Pick<
+        import('@hi-harness/contracts').ConversationView,
+        'conversationId' | 'goalId'
+      >,
     ) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
@@ -295,6 +298,10 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
       const result = await store.recall(context, {
         query: Array.from(query.trim()).slice(0, 4096).join(''),
         mode,
+        ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
+        rerank: false,
+        minVectorScore: 0,
+        minKeywordCoverage: 0,
         ...(goalId ? { goalId } : {}),
         topK: Math.max(1, Math.min(50, limit * 3)),
         filter: { sourceKinds: [generatedMemorySourceKind], ...(type ? { types: [type] } : {}) },

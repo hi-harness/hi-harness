@@ -1,4 +1,4 @@
-# @hh/distribution-public
+# @hi-harness/distribution-public
 
 hi harness 通过 `package.json` 的 `hhDesktopAnalytics` 选择[桌面埋点适配器](src/desktop-analytics.ts)和欧盟接收地址，适配器向 [Mixpanel 插件](../../plugins/observability/mixpanel/README.md)传入项目令牌。插件只在构建桌面前端时引入，独立 Runtime 无需安装该 SDK。
 
@@ -8,6 +8,8 @@ hi harness 选择插件包、构建安装清单，并启动通用 Runtime Servic
 
 `plugin-packages.json` 是受信部署输入；清单中的模块路径基于发行包，随 pnpm deploy 一起移动。`src/runtime.ts` / `src/desktop.ts` 选择本发行清单；`hh.json.pluginCatalog` 可显式替换服务清单。账号登录与账号模型通过 RuntimeServiceDependencies 注入，不依赖来源连接。
 
+开发模式的 `--local-plugin` 使用发行入口 `src/index.ts` 导出的 `pluginCatalog` 和 `launchRuntime(start, catalog)`。正式启动和试装共用发行提供的启动函数。试装时开发脚本传入临时合并清单，在保留发行账号、浏览器及其他注入的同时，为临时插件登记隔离状态。正式入口仍拒绝开发参数。
+
 验收包括工作区边界、未选插件不加载、独立登录和实际部署闭包检查。
 
 构建输入 distributions/public/config/desktop-ingestion.json 选择初次安装的来源；macos 的空对象表示由插件生成本机标识，飞书的空对象表示随包安装官方 CLI，用户首次连接时创建应用并授权。Gmail 通过 Composio 连接。删除安装默认项不会删除已存配置。
@@ -16,4 +18,4 @@ hi harness 选择插件包、构建安装清单，并启动通用 Runtime Servic
 
 通用 JEV 协议和默认小嗨形象随应用发布。登录表单根据已安装提供方声明的独占策略展示邮箱切换入口；默认使用邮箱。
 
-本仓提供 @hh/memory-access 的后端接口与工具适配，供发行按需接入。默认插件清单保持独立。
+本仓提供 @hi-harness/memory-access 的后端接口与工具适配，供发行按需接入。默认插件清单保持独立。

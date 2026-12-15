@@ -5,8 +5,8 @@ import {
   dataScopeKey,
   type RequestContext,
   type SyncServerMessage,
-} from '@hh/contracts';
-import { createLogger } from '@hh/observability';
+} from '@hi-harness/contracts';
+import { createLogger } from '@hi-harness/observability';
 import type { GatewayDependencies, GatewayOptions } from './api.js';
 import { authenticated, publicError } from './http.js';
 
@@ -15,9 +15,10 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
   const clients = new Set<WebSocket>();
   const tasks = new Set<Promise<void>>();
   let closing = false;
+  const maxConnections = options.maxSyncConnections ?? 100;
   function connect(ws: WebSocket) {
     const requestId = randomUUID();
-    if (closing || clients.size >= 100) {
+    if (closing || clients.size >= maxConnections) {
       log.warn('ws.rejected', {
         connectionId: requestId,
         reason: closing ? 'draining' : 'connection_limit',

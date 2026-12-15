@@ -3,7 +3,7 @@ import { chmod, mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { ApplicationError } from '@hh/contracts';
+import { ApplicationError } from '@hi-harness/contracts';
 import { createSqliteV2Backend } from '../../../plugins/storage/sqlite/dist/index.js';
 import { StorageManager, TopologyCoordinator } from '../dist/core/index.js';
 
@@ -470,6 +470,127 @@ describe('TransactionRecorder conversation overlay order, joins, latestHumanAt, 
         committed.cards.map((r) => r.id),
         ['msg-card-2'],
       );
+    });
+  });
+
+  it('treats delete-and-reinsert conversation-work puts as appended insertions matching post-commit SQLite order', async () => {
+    await withManager(async (manager, ctx) => {
+      const convId = 'conv-work-reinsert';
+      // Seed three ordered work rows: work-1 (oldest) -> work-2 (anchor) -> work-3 (latest).
+      await manager.transaction(ctx, async (tx) => {
+        await tx.put('conversation-work', {
+          id: 'work-1',
+          expectedRevision: null,
+          value: {
+            phase: 'settled',
+            view: {
+              conversationId: convId,
+              messageId: 'm-1',
+              runId: 'run-1',
+              state: 'cancelled',
+              updatedAt: '2026-12-08T01:00:00.000Z',
+            },
+          },
+        });
+        await tx.put('conversation-work', {
+          id: 'work-2',
+          expectedRevision: null,
+          value: {
+            phase: 'settled',
+            view: {
+              conversationId: convId,
+              messageId: 'm-2',
+              runId: 'run-2',
+              state: 'succeeded',
+              updatedAt: '2026-12-08T02:00:00.000Z',
+            },
+          },
+        });
+        await tx.put('conversation-work', {
+          id: 'work-3',
+          expectedRevision: null,
+          value: {
+            phase: 'settled',
+            view: {
+              conversationId: convId,
+              messageId: 'm-3',
+              runId: 'run-3',
+              state: 'succeeded',
+              updatedAt: '2026-12-08T03:00:00.000Z',
+            },
+          },
+        });
+      });
+
+      // Delete and recreate the oldest row (`work-1`) in one transaction: commit emits
+      // record.delete('work-1') followed by record.put('work-1'), placing it after work-2 and work-3.
+      const inTx = await manager.transaction(ctx, async (tx) => {
+        await tx.delete('conversation-work', 'work-1');
+        await tx.put('conversation-work', {
+          id: 'work-1',
+          expectedRevision: null,
+          value: {
+            phase: 'settled',
+            view: {
+              conversationId: convId,
+              messageId: 'm-1-recreated',
+              runId: 'run-1-recreated',
+              state: 'cancelled',
+              updatedAt: '2026-12-08T04:00:00.000Z',
+            },
+          },
+        });
+
+        const windowRows = await tx.conversationRows({
+          kind: 'work',
+          conversationId: convId,
+          windowMessageIds: ['unrelated-msg'],
+        });
+        const historyExceptions = await tx.conversationRows({
+          kind: 'work',
+          conversationId: convId,
+          historyExceptionsAfter: 'work-2',
+        });
+        const allWork = await tx.conversationRows({
+          kind: 'work',
+          conversationId: convId,
+        });
+        return { windowRows, historyExceptions, allWork };
+      });
+
+      // Immediately after commit, pure SQLite queries (zero overlay) MUST return identical rows & order!
+      const postCommit = await manager.transaction(ctx, async (tx) => ({
+        windowRows: await tx.conversationRows({
+          kind: 'work',
+          conversationId: convId,
+          windowMessageIds: ['unrelated-msg'],
+        }),
+        historyExceptions: await tx.conversationRows({
+          kind: 'work',
+          conversationId: convId,
+          historyExceptionsAfter: 'work-2',
+        }),
+        allWork: await tx.conversationRows({
+          kind: 'work',
+          conversationId: convId,
+        }),
+      }));
+
+      assert.deepEqual(
+        inTx.allWork.map((r) => r.id),
+        ['work-2', 'work-3', 'work-1'],
+      );
+      assert.deepEqual(
+        inTx.windowRows.map((r) => r.id),
+        ['work-1'],
+      );
+      assert.deepEqual(
+        inTx.historyExceptions.map((r) => r.id),
+        ['work-1'],
+      );
+      assert.deepEqual(inTx.allWork, postCommit.allWork);
+      assert.deepEqual(inTx.windowRows, postCommit.windowRows);
+      assert.deepEqual(inTx.historyExceptions, postCommit.historyExceptions);
     });
   });
 });

@@ -22,8 +22,12 @@ export { readTextFile } from './read-text.js';
 export {
   canonicalWorkspaceRoot,
   resolveWorkspaceFile,
+  statWorkspaceFile,
   readWorkspaceText,
   readWorkspaceBytes,
+  readWorkspaceFileWithMeta,
+  toAuthorizedRelativePath,
+  sniffSafeImageMimeType,
   WorkspaceReadError,
 } from './workspace-read.js';
 export { readLogWindow, streamLogWindow } from './log-window.js';
@@ -68,6 +72,7 @@ export {
   type DirectorySwapJournal,
   type DirectorySwapRecoveryResult,
   type PublishStagedPrivateDirectoryOptions,
+  type RecoverInterruptedDirectorySwapOptions,
   type StorageProcessLockRecord,
 } from './private-files.js';
 export { readTextFileSync } from './read-text-sync.js';
@@ -82,6 +87,7 @@ export {
   syncDirectoryCopies,
   removeDirectory,
 } from './local.js';
+export { readNpmArchive } from './npm-archive.js';
 export { readPackageAsset } from './package-asset.js';
 export {
   copyInstallPayload,
@@ -93,15 +99,23 @@ export {
   PrivateTempDirectoryError,
   withPrivateTempDirectory,
 } from './private-install.js';
-export { projectDirectory, resolveCanonicalPath } from './local.js';
+export { projectDirectory, resolveCanonicalPath, resolveContainedLocalPath } from './local.js';
 
+export {
+  cleanupInterruptedArchiveInstalls,
+  withInstallDownloadDirectory,
+} from './interrupted-install.js';
 export { createPrivateFile, readLocalFileChunks } from './private-stream.js';
 export {
+  cleanupAbandonedStagedCleanupTarget,
   computeStableFileKey,
+  extractPrivatePathInode,
   identifyPrivatePath,
   privatePathsOverlap,
   verifyAndCleanupPrivateDirectory,
   verifyAndCleanupPrivateFile,
+  verifyCleanupProofIdentity,
+  type CleanupAbandonedStagedTargetOptions,
   type PrivatePathIdentity,
   type VerifyAndCleanupPrivateDirectoryOptions,
   type VerifyAndCleanupPrivateFileOptions,

@@ -132,11 +132,10 @@ struct CompanionSpeechView: View {
 
 private struct CompanionRow: View {
     let item: CompanionItem
-    let dismiss: () -> Void
-    let open: () -> Void
+    @ObservedObject var model: DesktopCompanion
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button(action: open) {
+            Button { model.open(item) } label: {
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: item.symbol)
                         .font(.system(size: 14, weight: .medium))
@@ -147,26 +146,44 @@ private struct CompanionRow: View {
                         Text(item.displaySource)
                             .font(.system(size: 10, weight: .medium)).foregroundStyle(companionMuted).lineLimit(1)
                         Text(item.displayTitle).font(.system(size: 13, weight: .medium)).foregroundStyle(companionInk).lineLimit(2)
-                        Text(item.displaySummary).font(.system(size: 12)).foregroundStyle(companionMuted).lineSpacing(3).lineLimit(2)
+                        if let context = model.confirmationContexts[item.key] {
+                            Text(verbatim: context).font(.system(size: 12)).foregroundStyle(companionInk)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(item.displaySummary).font(.system(size: 12)).foregroundStyle(companionMuted).lineSpacing(3).lineLimit(2)
+                        }
                     }
                     Spacer(minLength: 0)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
             HStack {
-                Button(action: open) {
+                Button { model.open(item) } label: {
                     HStack(spacing: 4) {
                         Text(item.kind == "approval" ? DesktopLanguage.text("查看请求", "Review request") : item.requiresAction ? DesktopLanguage.text("查看详情", "View details") : DesktopLanguage.text("查看结果", "View result"))
                         Image(systemName: "arrow.up.right").font(.system(size: 8, weight: .medium))
                     }.foregroundStyle(companionBlue)
                 }
                 Spacer()
+                if model.submittedApprovals.contains(item.key) {
+                    Text(DesktopLanguage.text("已提交", "Submitted")).foregroundStyle(companionMuted)
+                } else if model.confirmationContexts[item.key] != nil {
+                    Button(model.confirming == item.key ? DesktopLanguage.text("确认中…", "Approving…") : DesktopLanguage.text("确认一次", "Approve once")) {
+                        model.confirmOnce(item)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.small).tint(companionBlue)
+                    .disabled(model.confirming != nil || model.connection != "connected" || model.confirmationFailures.contains(item.key))
+                }
                 if item.canDismiss {
-                    Button(DesktopLanguage.text("不再提醒", "Dismiss reminder"), action: dismiss)
+                    Button(DesktopLanguage.text("不再提醒", "Dismiss reminder"), action: { model.dismissReminder(item) })
                         .foregroundStyle(companionMuted)
                         .help(DesktopLanguage.text("仅关闭这条提醒，执行记录仍保留在会话中。", "This dismisses the reminder. The session keeps the run record."))
                 }
             }.buttonStyle(.plain).font(.system(size: 10, weight: .medium))
                 .padding(.leading, 42).padding(.top, 2)
+            if model.confirmationFailures.contains(item.key) {
+                Text(DesktopLanguage.text("未能确认结果，请查看请求。", "Could not verify approval. Review the request."))
+                    .font(.system(size: 11)).foregroundStyle(.red).padding(.leading, 42)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -255,7 +272,7 @@ struct CompanionPanelView: View {
                         if model.pendingCount > 0 {
                             sectionLabel(DesktopLanguage.text("需要你处理", "Needs your attention"), count: model.pendingCount)
                             ForEach(model.items.filter(\.requiresAction)) { item in
-                                CompanionRow(item: item, dismiss: { model.dismissReminder(item) }) { model.open(item) }
+                                CompanionRow(item: item, model: model)
                             }
                         }
                         if model.resultCount > 0 {
@@ -265,7 +282,7 @@ struct CompanionPanelView: View {
                                 Button(DesktopLanguage.text("标为已读", "Mark as read")) { model.markResultsRead() }.font(.system(size: 10)).buttonStyle(.plain).foregroundStyle(companionMuted)
                             }.padding(.top, model.pendingCount > 0 ? 8 : 0)
                             ForEach(model.items.filter { !$0.requiresAction }) { item in
-                                CompanionRow(item: item, dismiss: { model.dismissReminder(item) }) { model.open(item) }
+                                CompanionRow(item: item, model: model)
                             }
                         }
                     }

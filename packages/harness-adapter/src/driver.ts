@@ -16,6 +16,7 @@ export type {
   HookEvent,
   ShellEnvironment,
   CustomModel,
+  CustomModelCompat,
   HarnessModel,
   ModelSelection,
   HarnessInfo,
@@ -24,6 +25,7 @@ export type {
   RunFailureReason,
   TokenUsage,
   ControlReceipt,
+  SteerOptions,
   ApprovalDecision,
   ApprovalRequest,
   UserInputAnswers,
@@ -56,7 +58,12 @@ export { customModels, customCatalog, nativeModelRef } from './models.js';
 export { UserInputDeniedError } from './execution.js';
 export { isOrdinaryCommandExit } from './api.js';
 
-export { WorkspaceError } from './workspace.js';
+export {
+  WorkspaceError,
+  formatReferenceTurn,
+  formatReferenceContent,
+  referenceTurnSeparator,
+} from './workspace.js';
 export type {
   HistoryMetadata,
   Workspace,

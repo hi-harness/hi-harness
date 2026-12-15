@@ -146,3 +146,62 @@ test('graph deduplicates exact fact identity while retaining condition, time, qu
   const otherSource = await extractor.extract({ ...original, memoryId: 'another-memory' });
   assert(otherSource.every((entry) => !results.some((old) => old.factId === entry.factId)));
 });
+
+test('graph accepts open daily-life subtypes and normalizes casing', async (t) => {
+  const content = '用户喜欢在西雅图的蓝瓶咖啡馆喝燕麦拿铁。';
+  const { endpoint } = mockGraphResponse(
+    t,
+    [
+      {
+        statement: '用户喜欢在蓝瓶咖啡馆喝燕麦拿铁。',
+        subject: 'u',
+        predicate: 'prefers',
+        object: 'd',
+        polarity: 'affirmed',
+        status: 'current',
+        evidenceRanges: [[1, 1]],
+      },
+      {
+        statement: '行号越界应被丢弃。',
+        subject: 'u',
+        predicate: 'prefers',
+        value: 'invalid',
+        polarity: 'affirmed',
+        status: 'current',
+        evidenceRanges: [[1, 2]],
+      },
+      {
+        statement: '用户常去西雅图的蓝瓶咖啡馆。',
+        subject: 'u',
+        predicate: 'participates_in',
+        object: 'p',
+        polarity: 'affirmed',
+        status: 'current',
+        evidenceRanges: [[1, 1]],
+      },
+      {
+        statement: '西雅图咖啡相关记录。',
+        subject: 'x',
+        predicate: 'related_to',
+        object: 'd',
+        polarity: 'affirmed',
+        status: 'current',
+        evidenceRanges: [[1, 1]],
+      },
+    ],
+    [
+      { id: 'u', name: '用户', type: 'ACTOR', subtype: 'person' },
+      { id: 'd', name: '燕麦拿铁', type: 'RESOURCE', subtype: 'Food' },
+      { id: 'p', name: '蓝瓶咖啡馆', type: 'CONCEPT', subtype: 'Coffee Shop' },
+      { id: 'x', name: '西雅图', type: 'CONCEPT', subtype: '   ' },
+    ],
+  );
+  const extractor = createGraphExtractor(configuration(endpoint));
+  t.after(() => extractor.close());
+  const results = await extractor.extract(job(content));
+  assert.equal(results.length, 3);
+  assert.equal(results[0].object.subtype, 'food');
+  assert.equal(results[1].object.subtype, 'coffee_shop');
+  assert.equal(results[2].subject.subtype, 'other');
+  assert.equal(results[0].quotes[0].text, content);
+});

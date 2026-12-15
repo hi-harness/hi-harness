@@ -14,7 +14,7 @@ import { LanguageSettings } from '../settings/language-settings.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useLaunchContent } from '../../app/launch-content.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { AccountSessionView, AccountView, AgentView } from '@hh/contracts';
+import type { AccountSessionView, AccountView, AgentView } from '@hi-harness/contracts';
 import {
   accountRequest,
   desktopIdentity,
@@ -47,18 +47,23 @@ export async function changeIdentity(
     | 'externalLogin',
   input?: unknown,
   restartOnboarding = false,
+  options?: { skipOnboarding?: boolean; returnHash?: string },
 ) {
   const receipt = await accountRequest(action, input);
   if (receipt.replyStyleUnconfirmed) warnOnboardingStyle(true);
   try {
     if (
+      options?.skipOnboarding ||
       restartOnboarding ||
       action === 'local' ||
       action === 'externalLogin' ||
       action === 'register'
     ) {
       const { session } = await accountRequest('session');
-      if (
+      if (session && options?.skipOnboarding) {
+        const key = onboardingKey(session);
+        localStorage.setItem(key, 'dismissed');
+      } else if (
         session &&
         (restartOnboarding ||
           action === 'local' ||
@@ -77,7 +82,7 @@ export async function changeIdentity(
     }
   } finally {
     client.close();
-    reloadIdentity();
+    reloadIdentity(options?.returnHash ?? '#chat');
   }
 }
 
@@ -204,14 +209,19 @@ export function AccountGate({
       pending = true;
       lastCheck = Date.now();
       const identity = desktopIdentity();
+      let verifyProviderAfterInitial = false;
       try {
-        const value = await accountRequest('session');
+        const value = await accountRequest(
+          'session',
+          initial ? { verifyProvider: false } : undefined,
+        );
         if (!active || desktopIdentity() !== identity) return;
         if (initial) {
           rememberIdentity(value);
           rememberLoginAccount(value.session?.account);
           setStatus(value);
           refreshSession = hasSetup(value.session?.account.providerId);
+          verifyProviderAfterInitial = Boolean(value.session?.account.providerId);
           if (refreshSession)
             timer = window.setInterval(() => void check(), presentation!.sessionRefreshMs);
         } else if (!value.session || value.revision !== identity) {
@@ -226,6 +236,7 @@ export function AccountGate({
         if (active && initial) setError(errorText(failure));
       } finally {
         pending = false;
+        if (verifyProviderAfterInitial && active) void check(false, true);
       }
     }
     const verify = () => void check(false, true);
@@ -820,7 +831,6 @@ export function AccountMenu({
         className="account-switch"
         ref={trigger}
         aria-label={t('settings.accounts.accountMenu') + ': ' + label}
-        data-ui-tooltip={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls="account-dropdown"

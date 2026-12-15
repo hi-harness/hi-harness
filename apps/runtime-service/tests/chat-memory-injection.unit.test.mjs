@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DecisionProviderError } from '@hh/contracts';
+import { DecisionProviderError } from '@hi-harness/contracts';
 import { compileMemoryInjection } from '../dist/bootstrap/memory/memory-context.js';
 import * as recallDecision from '../dist/bootstrap/memory/memory-recall-decision.js';
 const context = {
@@ -54,7 +54,7 @@ test('automatic recall uses native Codex Luna and degrades locally without spend
   let nativeFailure = false;
   const nativeCalls = [];
   const configuredCalls = [];
-  const assess = recallDecision.createMainMemoryAssessor({
+  const assess = recallDecision.createChatMemoryAssessor({
     selection: async () => selection,
     runtimes: {
       list: () => [
@@ -268,9 +268,31 @@ test('combined local and remote Top3 includes compact relative references and a 
   assert.equal(items[0].path, 'local/one');
   assert.equal(items[1].path, 'remote/memory/remote.md');
   assert.match(items[2].content, /全文见路径/);
+  assert.equal(result.recalledMemories[2].excerpt, items[2].content);
   for (const text of [result.text, result.initialText])
     assert.ok(Buffer.byteLength(text, 'utf8') + 32 <= 3000);
   assert.doesNotMatch(result.text, /memoryId|readPath|sourceUri/);
+});
+
+test('a recalled excerpt follows the budget of each prompt when a previous item is omitted', async () => {
+  const first = { content: 'a'.repeat(2000), confidence: 0.95 };
+  const previous = await compileMemoryInjection(context, {
+    query: 'q',
+    recalls: [recall([first])],
+  });
+  // The note fits the per-item limit but shares the initial prompt budget with the first item.
+  const note = { memoryId: 'note', content: '📌'.repeat(145) + 'Approved.', confidence: 0.9 };
+  const result = await compileMemoryInjection(context, {
+    query: 'q',
+    previous: previous.hashes,
+    recalls: [recall([first, note])],
+  });
+
+  const packed = parse(result.initialText).items[1].content;
+  assert.doesNotMatch(packed, /Approved/);
+  assert.equal(result.initialRecalledMemories[1].excerpt, packed);
+  assert.equal(parse(result.text).items[0].content, note.content);
+  assert.equal(result.recalledMemories[0].excerpt, note.content);
 });
 
 test('dated memories carry their age so recent matters read differently from earlier ones', async () => {
@@ -301,4 +323,21 @@ test('dated memories carry their age so recent matters read differently from ear
   });
   assert.equal(parse(undated.text).items[0].when, undefined);
   assert.doesNotMatch(undated.text, /一周内的事/);
+});
+
+test('compileMemoryInjection forwards now and candidate occurredAt to assessor', async () => {
+  let seen;
+  await compileMemoryInjection(context, {
+    query: 'What did I do last Saturday?',
+    now: '2026-12-08T10:00:00Z',
+    recalls: [recall([{ content: 'Visited museum', occurredAt: '2026-12-05T14:00:00Z' }])],
+    assessor: {
+      async assess(_ctx, input) {
+        seen = input;
+        return [{ id: '0', confidence: 0.9 }];
+      },
+    },
+  });
+  assert.equal(seen.now, '2026-12-08T10:00:00Z');
+  assert.equal(seen.candidates[0].snippets[0].occurredAt, '2026-12-05T14:00:00Z');
 });

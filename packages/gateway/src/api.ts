@@ -1,31 +1,62 @@
 import type {
   AccountLoginProviderView,
   AccountLoginResult,
+  DeviceGrantView,
+  DirectAccessSettingsUpdate,
+  DirectAccessStatusView,
+  HubAccessSettingsUpdate,
+  HubAccessStatusView,
   GatewayStatus,
+  PairingTicketView,
   RequestContext,
-} from '@hh/contracts';
-import type { ConversationService } from '@hh/conversations';
-import type { PluginHost } from '@hh/plugin-sdk';
-import type { AgentDirectory, AccountAuthentication } from '@hh/identity';
+} from '@hi-harness/contracts';
+import type { ConversationService } from '@hi-harness/conversations';
+import type { PluginHost } from '@hi-harness/plugin-sdk';
+import type { AgentDirectory, AccountAuthentication } from '@hi-harness/identity';
 
 export interface GatewayOptions {
   host: string;
   publicUrl?: string;
   tls?: { certFile: string; keyFile: string };
+  /** Public issuer of the automatic Direct certificate, only on its own HTTPS listener. */
+  directRoot?: import('node:crypto').X509Certificate;
   port: number;
   allowedOrigins?: readonly string[];
   syncIntervalMs?: number;
   heartbeatMs?: number;
+  /**
+   * `'direct_access'` runs an isolated TLS Gateway for remote paired devices:
+   * allowlisted client routes only, independent HTTP/WS connection caps, and no host management.
+   */
+  surface?: 'default' | 'direct_access';
+  /** Allowed Host values (host[:port] or hostname) for `surface: 'direct_access'`. */
+  allowedHosts?: readonly string[];
+  /** Optional HTTP concurrent connection cap (default 128 on `direct_access`). */
+  maxConnections?: number;
+  /** Optional max concurrent WebSocket sync connections (default 100). */
+  maxSyncConnections?: number;
+}
+
+export interface DirectAccessGatewayPort {
+  runtimeId: string;
+  status(): Promise<DirectAccessStatusView>;
+  updateSettings(input: DirectAccessSettingsUpdate): Promise<DirectAccessStatusView>;
+  buildPairingTicket(
+    issued: { pairingCode: string; expiresAt: string },
+    extraEndpoint?: string,
+  ): Promise<PairingTicketView>;
 }
 
 export interface GatewayDependencies {
-  outputs?: import('@hh/contracts').OutputService;
+  outputs?: import('@hi-harness/contracts').OutputService;
   attentionReads?: Pick<
-    ReturnType<typeof import('@hh/notifications').createAttentionReadReceipts>,
-    'annotate' | 'subscribe'
+    ReturnType<typeof import('@hi-harness/notifications').createAttentionReadReceipts>,
+    'annotate' | 'subscribe' | 'mark'
   >;
   conversations: ConversationService;
-  readAttention?(context: RequestContext): Promise<import('@hh/contracts').AttentionSnapshot>;
+  readAttention?(
+    context: RequestContext,
+  ): Promise<import('@hi-harness/contracts').AttentionSnapshot>;
   authenticate(token: string, agentId?: string): Promise<RequestContext>;
   agents?: AgentDirectory;
   accounts?: AccountAuthentication;
@@ -40,10 +71,59 @@ export interface GatewayDependencies {
   status: GatewayStatus;
   debug?: boolean;
   plugins?: PluginHost;
-  pets?: import('@hh/plugin-sdk').PetCatalogPort;
+  canManageInstallations?(context: RequestContext, bearer: string): Promise<boolean>;
+  /** Verifies a host-management credential independently of any account session. */
+  canManageHost?(credential: string): Promise<boolean>;
+  /** Resolves the bound device grant (if any) for an authenticated bearer token. */
+  sessionDevice?(token: string): Promise<DeviceGrantView | null>;
+  /** Direct-access lifecycle, status, settings, and pairing ticket builder. */
+  directAccess?: DirectAccessGatewayPort;
+  encryptedRoutes?(): Promise<readonly import('@hi-harness/contracts').EncryptedRoute[]>;
+  encryptedDirect?: {
+    rpc(frame: unknown, ip: string): Promise<{ status: number; body: unknown }>;
+    stream(callbacks: { send(frame: unknown): void; close(): void; clientIp: string }): {
+      onFrame(frame: unknown): Promise<void>;
+      close(): void;
+    };
+  };
+  encryptedDevices?: {
+    hubEnabled: boolean;
+    hubStatus?(): HubAccessStatusView;
+    updateHub?(input: HubAccessSettingsUpdate): Promise<void>;
+    invite(
+      owner: RequestContext,
+      transport: 'direct-e2ee' | 'hub',
+      endpoint?: string,
+    ): Promise<Pick<PairingTicketView, 'pairingUri' | 'expiresAt'>>;
+    profiles(
+      owner: RequestContext,
+    ): Promise<
+      ReadonlyMap<
+        string,
+        { deviceName: string; online: boolean; alias?: string; deviceModel?: string }
+      >
+    >;
+    rename(
+      owner: RequestContext,
+      id: string,
+      alias: string,
+    ): Promise<
+      false | Pick<DeviceGrantView, 'deviceId' | 'deviceName' | 'alias' | 'deviceModel' | 'online'>
+    >;
+  };
+  updateDeviceProfile?(
+    token: string,
+    profile: { deviceName: string; deviceModel?: string },
+  ): Promise<{ ok: true }>;
+  runPluginCommandFromChat?(
+    context: RequestContext,
+    input: { conversationId: string; clientMessageId: string; text: string },
+    action: 'install' | 'update' | 'uninstall',
+  ): Promise<void>;
+  pets?: import('@hi-harness/plugin-sdk').PetCatalogPort;
   resolvePetArchive?(
     context: RequestContext,
-    reference: import('@hh/contracts').PetReleaseReference,
+    reference: import('@hi-harness/contracts').PetReleaseReference,
   ): Promise<{ bytes: Uint8Array; pluginId: string; version: string }>;
   /** Explicit admin decision; ordinary authenticated callers do not inherit management access. */
   authorizePluginManagement?(context: RequestContext): Promise<void>;
@@ -74,6 +154,12 @@ export interface ExternalAccountLogin {
 export interface GatewayHandle {
   url: string;
   nativeUrl: string;
+  /** In-process only. Refresh the running Direct listener without dropping sync sockets. */
+  refreshDirectAccess?(
+    allowedHosts: readonly string[],
+    allowedOrigins: readonly string[],
+    root?: GatewayOptions['directRoot'],
+  ): Promise<void>;
   close(): Promise<void>;
 }
 
