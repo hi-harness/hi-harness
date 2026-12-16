@@ -136,6 +136,10 @@ export function GoalDetailFrame({
   inline,
   ...props
 }: ComponentProps<typeof Drawer> & { inline: boolean }) {
+  const titleElement = useRef<HTMLHeadingElement>(null);
+  useLayoutEffect(() => {
+    if (inline && props.focusTitleOnOpen) titleElement.current?.focus({ preventScroll: true });
+  }, [inline, props.focusTitleOnOpen]);
   if (!inline) return <Drawer {...props} />;
   const { title, actions, children, onBack, backLabel, onClose } = props;
   return (
@@ -146,7 +150,9 @@ export function GoalDetailFrame({
           icon="back"
           onClick={onBack ?? onClose}
         />
-        <h2>{title}</h2>
+        <h2 ref={titleElement} tabIndex={-1}>
+          {title}
+        </h2>
         {actions}
       </header>
       {children}
@@ -179,6 +185,13 @@ export function GoalPage({
   starters?: ReactNode;
   onMore?: (() => void) | undefined;
 }) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const hasDetail = Boolean(detail);
+  useLayoutEffect(() => {
+    if (hasDetail) return;
+    trigger.current?.focus({ preventScroll: true });
+    trigger.current = null;
+  }, [hasDetail]);
   const [wide, setWide] = useState(() => matchMedia(goalSidebarResizeQuery).matches);
   const { column, handle, width } = useResizableColumn<HTMLElement>({
     enabled: wide,
@@ -219,7 +232,10 @@ export function GoalPage({
               type="button"
               className="goal-page-row tab-card-hit"
               aria-current={goal.goalId === selectedId ? true : undefined}
-              onClick={() => onOpen(goal.goalId)}
+              onClick={(event) => {
+                trigger.current = event.currentTarget;
+                onOpen(goal.goalId);
+              }}
             >
               <span className="goal-page-body tab-card-body">
                 <TopicIcon kind="goal" size="compact" />
