@@ -657,3 +657,41 @@ test('global observation persists user responsibilities and multi-account disamb
   assert.match(await user(), /harness-adapter/);
   assert.match(await user(), /tangmeng\.dev@gmail\.com/);
 });
+
+test('edit targeting a conflicted entry replaces the stale memory without losing the new fact', async (t) => {
+  const { send, list } = await setup(t);
+  await send(
+    'eggs-1',
+    'I have 30 dozen eggs in my fridge.',
+    [
+      {
+        memory_type: 'observation',
+        title: 'Egg stock',
+        description: '30 dozen eggs in fridge',
+        content: 'User has 30 dozen eggs in the fridge.',
+        confidence: 0.9,
+      },
+    ],
+    { sourceTime: '2026-12-07T10:00:00Z' },
+  );
+  await send(
+    'eggs-2',
+    'I only have 20 dozen eggs left in my fridge now.',
+    [
+      {
+        type: 'edit',
+        memory_type: 'observation',
+        edit_target: 'M1',
+        title: 'Egg stock',
+        description: '20 dozen eggs in fridge',
+        content: 'User has 20 dozen eggs in the fridge.',
+        confidence: 0.9,
+        target: [{ memory_path: 'M1', type: 'conflict', global: false }],
+      },
+    ],
+    { sourceTime: '2026-12-08T10:00:00Z' },
+  );
+  const docs = await list();
+  assert.equal(docs.length, 1);
+  assert.match(docs[0].content, /20 dozen eggs/);
+});

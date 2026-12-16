@@ -86,6 +86,7 @@ test('organizer keeps single actions as observations without a suggested batch q
   assert.match(systemPrompt, /User ate tomatoes today/);
   assert.match(systemPrompt, /User believes eating tomatoes daily is healthy/);
   assert.equal(batches[0].request.outputSchema.type, 'array');
+  assert.match(systemPrompt, /Simultaneous-Truth Test/);
   assert.doesNotMatch(systemPrompt, /同一主题合并/);
 });
 
