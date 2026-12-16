@@ -317,31 +317,98 @@ function compactExistingContextWithStats(
   };
 }
 
-/** Split recent user messages or events into bounded clauses for per-clause pre-recall. */
+function splitPreRecallClauses(text: string): string[] {
+  const seen = new Set<string>();
+  const clauses: string[] = [];
+  const parts = text
+    .split(/\r?\n+|(?<=[.!?。！？])\s+/)
+    .map((part) => Array.from(part.trim()).slice(0, 360).join(''))
+    .filter((part) => part.length >= 3);
+  for (const part of parts) {
+    if (seen.has(part)) continue;
+    seen.add(part);
+    clauses.push(part);
+  }
+  return clauses;
+}
+
+/** Pick evenly-spaced items across [0, items.length - 1], preserving first and last. */
+function pickEvenly<T>(items: readonly T[], limit: number): T[] {
+  if (limit <= 0 || items.length === 0) return [];
+  if (items.length <= limit) return [...items];
+  if (limit === 1) return [items[items.length - 1]!];
+  const picked: T[] = [];
+  for (let i = 0; i < limit; i++) {
+    const idx = Math.round((i * (items.length - 1)) / (limit - 1));
+    picked.push(items[idx]!);
+  }
+  return picked;
+}
+
+/** Interleave per-group clause lists round-robin up to limit with global deduplication. */
+function interleaveClauses(lists: readonly (readonly string[])[], limit: number): string[] {
+  if (limit <= 0 || lists.length === 0) return [];
+  const selected = lists.length > limit ? pickEvenly(lists, limit) : lists;
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  const maxLen = Math.max(0, ...selected.map((list) => list.length));
+  for (let rank = 0; rank < maxLen && merged.length < limit; rank++) {
+    for (const list of selected) {
+      const clause = list[rank];
+      if (!clause || seen.has(clause)) continue;
+      seen.add(clause);
+      merged.push(clause);
+      if (merged.length >= limit) break;
+    }
+  }
+  return merged;
+}
+
+function groupBatchSessions(messages: readonly MemorySource[]): { messages: MemorySource[] }[] {
+  const byConversation = new Map<string, MemorySource[]>();
+  for (const message of messages) {
+    const key = message.conversationId ?? '';
+    const list = byConversation.get(key) ?? [];
+    list.push(message);
+    byConversation.set(key, list);
+  }
+  return [...byConversation.values()].map((group) => ({ messages: group }));
+}
+
+/** Split all incremental user turns and admitted events into balanced clauses for per-clause pre-recall. */
 export function extractPreRecallClauses(
   sessions: readonly { messages: readonly MemorySource[] }[],
   events: readonly MemorySource[],
   maxClauses = 24,
 ): string[] {
-  const newest = sessions
-    .flatMap(({ messages }) => messages)
-    .filter(({ role }) => role === 'user')
-    .slice(-4);
-  const sources = newest.length ? newest : events.slice(-2);
-  const seen = new Set<string>();
-  const clauses: string[] = [];
-  for (const source of sources) {
-    const parts = source.text
-      .split(/\r?\n+|(?<=[.!?。！？])\s+/)
-      .map((part) => Array.from(part.trim()).slice(0, 360).join(''))
-      .filter((part) => part.length >= 3);
-    for (const part of parts) {
-      if (seen.has(part)) continue;
-      seen.add(part);
-      clauses.push(part);
-    }
+  if (maxClauses <= 0) return [];
+  const rawSessionTurnLists: string[][][] = [];
+  for (const session of sessions) {
+    const turnLists = session.messages
+      .filter(({ role }) => role === 'user')
+      .map((message) => splitPreRecallClauses(message.text))
+      .filter((clauses) => clauses.length > 0);
+    if (turnLists.length > 0) rawSessionTurnLists.push(turnLists);
   }
-  return clauses.slice(-maxClauses);
+  const eventGroups = events
+    .map((event) => splitPreRecallClauses(event.text))
+    .filter((clauses) => clauses.length > 0);
+  const totalGroups = rawSessionTurnLists.length + eventGroups.length;
+  if (totalGroups === 0) return [];
+
+  const perGroupShare = Math.max(1, Math.ceil(maxClauses / totalGroups));
+  const sessionGroups = rawSessionTurnLists.map((turnLists) => {
+    const bounded = turnLists.length > maxClauses ? pickEvenly(turnLists, maxClauses) : turnLists;
+    if (bounded.length <= perGroupShare) {
+      return interleaveClauses(bounded, maxClauses);
+    }
+    const prioritized = pickEvenly(bounded, perGroupShare);
+    const prioritizedSet = new Set(prioritized);
+    const ordered = [...prioritized, ...bounded.filter((list) => !prioritizedSet.has(list))];
+    return interleaveClauses(ordered, maxClauses);
+  });
+
+  return interleaveClauses([...sessionGroups, ...eventGroups], maxClauses);
 }
 
 /** Interleave per-clause recall lists round-robin so no single noisy clause crowds out others. */
@@ -1224,7 +1291,10 @@ export function createMemoryService(
         const hasForgetting = originals.some((s) => forgetSubject(s));
         const batchRecall =
           batches.length > 1
-            ? await recallForSources([{ messages: batch.request.sessions }], batch.request.events)
+            ? await recallForSources(
+                groupBatchSessions(batch.request.sessions),
+                batch.request.events,
+              )
             : initialRecall;
         const batchQuery = batchRecall.query;
         const batchRelated = batchRecall.related;
