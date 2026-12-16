@@ -5,7 +5,7 @@ import {
   type RecalledMemorySummary,
   type RequestContext,
 } from '@hi-harness/contracts';
-import type { MemoryReranker } from '@hi-harness/memory';
+import { findHanPreviewAnchor, type MemoryReranker } from '@hi-harness/memory';
 
 export interface MemoryContextAssessor {
   assess?(
@@ -70,8 +70,10 @@ function centerExcerpt(content: string, query: string, maxBytes = memoryInjectio
       idx += term.length;
     }
   }
-  let center = 0;
-  if (hits.length > 0) {
+  let center: number;
+  if (hits.length === 0) {
+    center = findHanPreviewAnchor(content, query);
+  } else {
     hits.sort((a, b) => a - b);
     let bestCount = 0;
     let bestPos = hits[0]!;

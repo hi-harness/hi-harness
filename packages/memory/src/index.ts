@@ -1,7 +1,7 @@
 export type * from './api.js';
 export type * from './ports.js';
 export { parseMemoryConfiguration, resolveChunkingOptions } from './config.js';
-export { chunkMemory, tokenizeMemoryText } from './chunking.js';
+export { chunkMemory, findHanPreviewAnchor, tokenizeMemoryText } from './chunking.js';
 export { createEmbeddingProvider, type EmbeddingTransport } from './embedding.js';
 export { requestModelJson } from './llm.js';
 export { createGraphExtractor } from './graph-extraction.js';

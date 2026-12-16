@@ -278,6 +278,36 @@ test('combined local and remote Top3 includes compact relative references and a 
   assert.doesNotMatch(result.text, /memoryId|readPath|sourceUri/);
 });
 
+test('Chinese recall questions find matching phrases beyond the preview prefix', async () => {
+  // ASCII padding isolates query matching from the byte cost of the preceding text.
+  const padding = 'Review the attached schedule. '.repeat(36);
+  const query = '我们之前的项目代号是什么？';
+  for (const intro of ['', '我们之前确认了日期。我们之前核对过排期。']) {
+    const content = intro + padding + '项目代号是 NEBULA。';
+    const result = await compileMemoryInjection(context, {
+      query,
+      recalls: [recall([{ memoryId: 'project', content, confidence: 0.95 }])],
+    });
+    for (const text of [result.initialText, result.text]) {
+      assert.match(parse(text).items[0].content, /项目代号是 NEBULA/);
+    }
+  }
+});
+
+test('Chinese preview fallback preserves exact hits and ignores isolated characters', async () => {
+  const content =
+    '交接记录。' + 'Review the attached schedule. '.repeat(36) + '项目代号是 NEBULA。';
+  const preview = async (query) => {
+    const result = await compileMemoryInjection(context, {
+      query,
+      recalls: [recall([{ memoryId: 'project', content, confidence: 0.95 }])],
+    });
+    return parse(result.text).items[0].content;
+  };
+  assert.ok((await preview('交接记录，之前的项目代号是什么？')).startsWith('交接记录'));
+  assert.ok((await preview('号码在哪里？')).startsWith('交接记录'));
+});
+
 test('long recalled excerpts center around query matches instead of prefix-truncating', async () => {
   const padding = 'Introductory filler text about unrelated weekend chores. '.repeat(25);
   const longNote = `${padding}We used Mod Podge sealant for the newspaper flower vase.`;
