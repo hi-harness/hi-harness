@@ -477,10 +477,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     profileId: string,
     pack: ConversationRunRequest['context'],
     freshRunId?: string,
+    continuationOnly = false,
   ): Promise<ConversationSession> {
     const key = freshRunId ? backgroundKey(context, freshRunId) : identity(context, id);
     const opening = openings.get(key);
     if (opening) {
+      if (continuationOnly) throw new ContinuationUnavailable();
       await opening;
       return open(context, id, profileId, pack, freshRunId);
     }
@@ -503,6 +505,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       return current.view;
     const pending = (async () => {
       const conversation = await conversations.get(context, id);
+      if (continuationOnly && live.get(key) !== current) throw new ContinuationUnavailable();
       if (
         conversation.purpose === 'history' &&
         current?.unconfirmedRunId &&
@@ -598,6 +601,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         current.configurationWithoutModel = runtimeSessionConfigurationKey(pack.runtime, false);
         return current.view;
       }
+      // Only a new session needs the full history. Try both in-place updates first.
+      if (continuationOnly) throw new ContinuationUnavailable();
       const selectedProfile = profile(context, profileId);
       const historyRoot =
         selectedProfile.kind === 'codex' ? conversation.historySession : undefined;
@@ -1042,23 +1047,22 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (
         request.historyMode === 'continuation' &&
         (!retained ||
-          retained.configuration !== runtimeSessionConfigurationKey(request.context.runtime) ||
           !request.context.continuation ||
           !request.context.continuationKey ||
           retained.continuationKey !== request.context.continuationKey)
       )
         throw new ContinuationUnavailable();
-      const session =
-        retained?.view ??
-        (await open(
-          context,
-          request.owner.conversationId,
-          request.runtimeProfileId,
-          request.context,
-          fresh ? id : undefined,
-        ).catch((error: unknown) => {
-          throw new ConversationPreparationError(error);
-        }));
+      const session = await open(
+        context,
+        request.owner.conversationId,
+        request.runtimeProfileId,
+        request.context,
+        fresh ? id : undefined,
+        request.historyMode === 'continuation',
+      ).catch((error: unknown) => {
+        if (error instanceof ContinuationUnavailable) throw error;
+        throw new ConversationPreparationError(error);
+      });
       const sessionKey = fresh
         ? backgroundKey(context, id)
         : identity(context, request.owner.conversationId);
@@ -1108,9 +1112,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         request.trigger ?? { kind: 'human', messageId: request.triggerMessageId },
       );
       const entry = retained ?? live.get(sessionKey);
+      // A full recompile can still resolve to the original session and its known baseline.
+      const needsRestore =
+        request.historyMode === 'restore' &&
+        (!request.context.continuation || entry?.contextSnapshot === undefined);
       const continued =
         request.historyMode === 'continuation' ||
-        (request.historyMode !== 'restore' &&
+        (!needsRestore &&
           !fresh &&
           request.binding?.bindingId === session.sessionId &&
           (Boolean(request.background) ||
