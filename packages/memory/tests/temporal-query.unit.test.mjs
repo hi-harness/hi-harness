@@ -77,6 +77,39 @@ test('query analysis finds the time window and intent flags deterministically', 
   assert.equal(analyzeQuery('DAU 口径', { now }).timeWindow, undefined);
 });
 
+test('relative years and months retain the more specific date in a query', () => {
+  const now = '2026-01-02T09:00:00+08:00';
+  for (const [literal, from, to, precision] of [
+    ['去年12月', '2025-12-01', '2026-01-01', 'month'],
+    ['去年12月15日', '2025-12-15', '2025-12-16', 'day'],
+    ['今年3月8号', '2026-03-08', '2026-03-09', 'day'],
+    ['上个月15号', '2025-12-15', '2025-12-16', 'day'],
+    ['本月3日至下月2日', '2026-01-03', '2026-02-03', 'range'],
+  ]) {
+    assert.deepEqual(analyzeQuery(`查${literal}的会议`, { now }).timeWindow, {
+      ...range(from, to, precision),
+      source: 'query',
+      literal,
+    });
+  }
+  assert.equal(resolveTimeLiteral('去年2月29日', '2026-01-02'), undefined);
+  assert.equal(resolveTimeLiteral('上个月15号'), undefined);
+});
+
+test('大前天 and 大后天 stay distinct from 前天 and 后天 across New Year', () => {
+  const now = '2026-01-01T09:00:00+08:00';
+  for (const [literal, from] of [
+    ['大前天', '2025-12-29'],
+    ['前天', '2025-12-30'],
+    ['后天', '2026-01-03'],
+    ['大后天', '2026-01-04'],
+  ]) {
+    const window = analyzeQuery(`查${literal}的安排`, { now }).timeWindow;
+    assert.equal(window?.literal, literal);
+    assert.equal(window.from, from);
+  }
+});
+
 test('query ranges include both endpoints and keep the matched text', () => {
   const now = '2026-11-11T09:00:00+08:00';
   for (const [query, literal, from, to] of [

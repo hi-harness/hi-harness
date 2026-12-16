@@ -108,6 +108,9 @@ export function today(now = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+const RELATIVE_YEAR_DATE = /(去年|今年|明年)(\d{1,2})月(?:(\d{1,2})[日号]|份)?/;
+const RELATIVE_MONTH_DATE = /(上个?月|下个?月|本月|这个月)(\d{1,2})[日号]/;
+
 /** Resolve one time literal. Returns undefined when the literal is ambiguous or needs a missing anchor. */
 export function resolveTimeLiteral(raw: string, anchor?: string): MemoryDateRange | undefined {
   let text = raw.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -161,9 +164,11 @@ export function resolveTimeLiteral(raw: string, anchor?: string): MemoryDateRang
     昨晚: () => oneDay(shift(anchor, -1)),
     yesterday: () => oneDay(shift(anchor, -1)),
     'last night': () => oneDay(shift(anchor, -1)),
+    大前天: () => oneDay(shift(anchor, -3)),
     前天: () => oneDay(shift(anchor, -2)),
     明天: () => oneDay(shift(anchor, 1)),
     tomorrow: () => oneDay(shift(anchor, 1)),
+    大后天: () => oneDay(shift(anchor, 3)),
     后天: () => oneDay(shift(anchor, 2)),
     本周: () => week(anchor, 0),
     这周: () => week(anchor, 0),
@@ -199,6 +204,20 @@ export function resolveTimeLiteral(raw: string, anchor?: string): MemoryDateRang
     明年: () => year(anchorYear + 1),
     'next year': () => year(anchorYear + 1),
   };
+  const yearDate = text.match(RELATIVE_YEAR_DATE);
+  if (yearDate?.[0] === text) {
+    const start = relative[yearDate[1]!]?.()?.from;
+    if (!start) return undefined;
+    const y = Number(start.slice(0, 4));
+    const m = Number(yearDate[2]);
+    return yearDate[3] ? day(y, m, Number(yearDate[3])) : month(y, m);
+  }
+  const monthDate = text.match(RELATIVE_MONTH_DATE);
+  if (monthDate?.[0] === text) {
+    const start = relative[monthDate[1]!]?.()?.from;
+    if (!start) return undefined;
+    return day(Number(start.slice(0, 4)), Number(start.slice(5, 7)), Number(monthDate[2]));
+  }
   const named = relative[text];
   if (named) return named();
   // A bare 「周二」 in a message plans ahead: the next such day on or after the message day.
@@ -240,8 +259,10 @@ const QUERY_TIME = new RegExp(
     String.raw`(?:上|下|本|这)个?(?:周|星期|礼拜)[一二三四五六日天1-7]`,
     String.raw`(?:最近|近|过去)(?:\d{1,3}|[零一二两三四五六七八九十]{1,3})(?:天|日)`,
     String.raw`(?:\d{1,3}|[零一二两三四五六七八九十]{1,3})个?(?:天|日|周|星期|月|年)前`,
-    '今天|今日|今晚|今早|昨天|昨日|昨晚|前天|明天|明早|明晚|后天',
+    '今天|今日|今晚|今早|昨天|昨日|昨晚|大?前天|明天|明早|明晚|大?后天',
     '本周|这周|这星期|本星期|上周|上星期|上礼拜|下周|下星期',
+    RELATIVE_YEAR_DATE.source,
+    RELATIVE_MONTH_DATE.source,
     '本月|这个月|上个月|上月|下个月|下月|今年|去年|明年',
     String.raw`\d{4}年`,
     String.raw`\d{1,2}月(?:份)?`,
