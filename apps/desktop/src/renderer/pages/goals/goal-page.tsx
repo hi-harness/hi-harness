@@ -1,7 +1,15 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from 'react';
 import type { GoalSummary } from '@hi-harness/contracts';
 import { Button } from '@heroui/react/button';
 import { Input } from '@heroui/react/input';
@@ -124,7 +132,31 @@ export function GoalActions({
   );
 }
 
+export function GoalDetailFrame({
+  inline,
+  ...props
+}: ComponentProps<typeof Drawer> & { inline: boolean }) {
+  if (!inline) return <Drawer {...props} />;
+  const { title, actions, children, onBack, backLabel, onClose } = props;
+  return (
+    <section className="goal-page-main goal-page-detail goal-detail-dialog" aria-label={title}>
+      <header className="goal-page-detail-head">
+        <IconButton
+          label={(onBack && backLabel) || t('settings.detail.back')}
+          icon="back"
+          onClick={onBack ?? onClose}
+        />
+        <h2>{title}</h2>
+        {actions}
+      </header>
+      {children}
+    </section>
+  );
+}
+
 export function GoalPage({
+  selectedId,
+  detail,
   goals,
   loaded,
   error,
@@ -135,6 +167,8 @@ export function GoalPage({
   starters,
   onMore,
 }: {
+  selectedId?: string;
+  detail?: ReactNode;
   goals: readonly GoalSummary[];
   loaded: boolean;
   error: string;
@@ -184,7 +218,7 @@ export function GoalPage({
             <button
               type="button"
               className="goal-page-row tab-card-hit"
-              aria-haspopup="dialog"
+              aria-current={goal.goalId === selectedId ? true : undefined}
               onClick={() => onOpen(goal.goalId)}
             >
               <span className="goal-page-body tab-card-body">
@@ -204,7 +238,7 @@ export function GoalPage({
     );
   }
   return (
-    <section className="page goal-page card-tab">
+    <section className="page goal-page card-tab" data-detail={detail ? '' : undefined}>
       <div className="goal-page-scroll">
         <aside
           ref={column}
@@ -268,16 +302,18 @@ export function GoalPage({
             )}
           </div>
         </aside>
-        <section className="goal-page-main" aria-labelledby="goal-starters-title">
-          <div className="goal-starters">
-            <header className="goal-starters-heading">
-              <TopicIcon kind="goal" />
-              <h2 id="goal-starters-title">{t('desktop.goal.create')}</h2>
-              <p>{t('desktop.goal.createDescription')}</p>
-            </header>
-            {starters && <div className="card-tab-grid idea-card-grid">{starters}</div>}
-          </div>
-        </section>
+        {detail || (
+          <section className="goal-page-main" aria-labelledby="goal-starters-title">
+            <div className="goal-starters">
+              <header className="goal-starters-heading">
+                <TopicIcon kind="goal" />
+                <h2 id="goal-starters-title">{t('desktop.goal.create')}</h2>
+                <p>{t('desktop.goal.createDescription')}</p>
+              </header>
+              {starters && <div className="card-tab-grid idea-card-grid">{starters}</div>}
+            </div>
+          </section>
+        )}
       </div>
       {handle}
     </section>
