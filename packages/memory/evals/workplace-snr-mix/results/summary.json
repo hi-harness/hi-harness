@@ -1,0 +1,173 @@
+{
+  "tier_30": {
+    "no_memory": {
+      "checkpoint": 30,
+      "active_memories": 0,
+      "bloat_ratio": 0,
+      "recall_hit_rate": 0,
+      "rubric_score": 0.0833,
+      "all_criteria_pass_rate": 0,
+      "contradictions": 1,
+      "retrieval_p50_ms": 0,
+      "retrieval_p95_ms": 0
+    },
+    "L0_append": {
+      "checkpoint": 30,
+      "active_memories": 30,
+      "bloat_ratio": 1.67,
+      "recall_hit_rate": 1,
+      "rubric_score": 0.8565,
+      "all_criteria_pass_rate": 0.6111,
+      "contradictions": 0,
+      "retrieval_p50_ms": 6.7,
+      "retrieval_p95_ms": 28.32
+    },
+    "L3_no_decay": {
+      "checkpoint": 30,
+      "active_memories": 21,
+      "bloat_ratio": 1.17,
+      "recall_hit_rate": 0.8889,
+      "rubric_score": 0.8796,
+      "all_criteria_pass_rate": 0.7222,
+      "contradictions": 2,
+      "retrieval_p50_ms": 7.51,
+      "retrieval_p95_ms": 10.87
+    },
+    "L4_full": {
+      "checkpoint": 30,
+      "active_memories": 21,
+      "bloat_ratio": 1.17,
+      "recall_hit_rate": 0.9444,
+      "rubric_score": 0.9491,
+      "all_criteria_pass_rate": 0.8333,
+      "contradictions": 0,
+      "retrieval_p50_ms": 6.56,
+      "retrieval_p95_ms": 30.97
+    },
+    "oracle": {
+      "checkpoint": 30,
+      "active_memories": 0,
+      "bloat_ratio": 0,
+      "recall_hit_rate": 1,
+      "rubric_score": 0.9352,
+      "all_criteria_pass_rate": 0.8333,
+      "contradictions": 1,
+      "retrieval_p50_ms": 0,
+      "retrieval_p95_ms": 0
+    }
+  },
+  "tier_200": {
+    "no_memory": {
+      "checkpoint": 200,
+      "active_memories": 0,
+      "bloat_ratio": 0,
+      "recall_hit_rate": 0,
+      "rubric_score": 0.0694,
+      "all_criteria_pass_rate": 0,
+      "contradictions": 0,
+      "retrieval_p50_ms": 0,
+      "retrieval_p95_ms": 0
+    },
+    "L0_append": {
+      "checkpoint": 200,
+      "active_memories": 200,
+      "bloat_ratio": 11.11,
+      "recall_hit_rate": 1,
+      "rubric_score": 0.9074,
+      "all_criteria_pass_rate": 0.7778,
+      "contradictions": 0,
+      "retrieval_p50_ms": 36.31,
+      "retrieval_p95_ms": 65.34
+    },
+    "L3_no_decay": {
+      "checkpoint": 200,
+      "active_memories": 125,
+      "bloat_ratio": 6.94,
+      "recall_hit_rate": 0.9444,
+      "rubric_score": 0.9352,
+      "all_criteria_pass_rate": 0.7778,
+      "contradictions": 1,
+      "retrieval_p50_ms": 17.45,
+      "retrieval_p95_ms": 23.98
+    },
+    "L4_full": {
+      "checkpoint": 200,
+      "active_memories": 111,
+      "bloat_ratio": 6.17,
+      "recall_hit_rate": 0.9444,
+      "rubric_score": 0.9352,
+      "all_criteria_pass_rate": 0.7778,
+      "contradictions": 1,
+      "retrieval_p50_ms": 16.65,
+      "retrieval_p95_ms": 23.35
+    },
+    "oracle": {
+      "checkpoint": 200,
+      "active_memories": 0,
+      "bloat_ratio": 0,
+      "recall_hit_rate": 1,
+      "rubric_score": 0.9815,
+      "all_criteria_pass_rate": 0.9444,
+      "contradictions": 1,
+      "retrieval_p50_ms": 0,
+      "retrieval_p95_ms": 0
+    }
+  },
+  "tier_1000": {
+    "no_memory": {
+      "checkpoint": 1000,
+      "active_memories": 0,
+      "bloat_ratio": 0,
+      "recall_hit_rate": 0,
+      "rubric_score": 0.1111,
+      "all_criteria_pass_rate": 0,
+      "contradictions": 0,
+      "retrieval_p50_ms": 0,
+      "retrieval_p95_ms": 0
+    },
+    "L0_append": {
+      "checkpoint": 1000,
+      "active_memories": 1000,
+      "bloat_ratio": 55.56,
+      "recall_hit_rate": 1,
+      "rubric_score": 0.9444,
+      "all_criteria_pass_rate": 0.7778,
+      "contradictions": 0,
+      "retrieval_p50_ms": 264.91,
+      "retrieval_p95_ms": 351.61
+    },
+    "L3_no_decay": {
+      "checkpoint": 1000,
+      "active_memories": 159,
+      "bloat_ratio": 8.83,
+      "recall_hit_rate": 0.9444,
+      "rubric_score": 0.9074,
+      "all_criteria_pass_rate": 0.7778,
+      "contradictions": 0,
+      "retrieval_p50_ms": 28.73,
+      "retrieval_p95_ms": 57.75
+    },
+    "L4_full": {
+      "checkpoint": 1000,
+      "active_memories": 140,
+      "bloat_ratio": 7.78,
+      "recall_hit_rate": 0.9444,
+      "rubric_score": 0.875,
+      "all_criteria_pass_rate": 0.6667,
+      "contradictions": 2,
+      "retrieval_p50_ms": 23.35,
+      "retrieval_p95_ms": 30.61
+    },
+    "oracle": {
+      "checkpoint": 1000,
+      "active_memories": 0,
+      "bloat_ratio": 0,
+      "recall_hit_rate": 1,
+      "rubric_score": 0.9815,
+      "all_criteria_pass_rate": 0.9444,
+      "contradictions": 1,
+      "retrieval_p50_ms": 0,
+      "retrieval_p95_ms": 0
+    }
+  }
+}
