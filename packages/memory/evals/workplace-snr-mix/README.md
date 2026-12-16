@@ -11,13 +11,13 @@ All three tiers share the **exact same 18 core cases (30 core turns)** distribut
 - Speaker and group provenance isolation
 - Long-term user preference evolution
 
-Only the background noise ratio varies across tiers:
+Background volume and composition vary across tiers:
 
-| Tier        | Total Turns | Core Turns | Background Turns | Signal Ratio | Background Composition                                                       |
-| ----------- | ----------: | ---------: | ---------------: | -----------: | ---------------------------------------------------------------------------- |
-| `tier_30`   |          30 |         30 |                0 |       100.0% | Clean signal baseline                                                        |
-| `tier_200`  |         200 |         30 |              170 |        15.0% | Work-like distractor discussions and events                                  |
-| `tier_1000` |       1,000 |         30 |              970 |         3.0% | High-noise workplace mix (chatter, CI, PR, tickets, scheduler ticks, errors) |
+| Tier        | Total Turns | Core Turns | Background Turns | Signal Ratio | Background Composition                                                              |
+| ----------- | ----------: | ---------: | ---------------: | -----------: | ----------------------------------------------------------------------------------- |
+| `tier_30`   |          30 |         30 |                0 |       100.0% | Clean signal baseline                                                               |
+| `tier_200`  |         200 |         30 |              170 |        15.0% | 170 work-like distractor discussions and events                                     |
+| `tier_1000` |       1,000 |         30 |              970 |         3.0% | 89 work-like distractors + 881 synthetic workplace noise turns (IM/CI/tickets/cron) |
 
 All 18 probes are evaluated at the end of each stream against ground-truth-grounded atomic rubric items (3–4 verifiable criteria per case).
 
@@ -49,7 +49,7 @@ Observed with bounded recency decay (`[0.85, 1.0]`), hybrid FTS + local ONNX emb
 | Tier        | Arm           | Active Memories (Bloat) | Top-5 Recall | Rubric Coverage | All-Criteria Pass | Retrieval p50 / p95 |
 | ----------- | ------------- | ----------------------: | -----------: | --------------: | ----------------: | ------------------: |
 | `tier_30`   | `no_memory`   |               0 (0.00x) |         0.0% |            8.3% |              0.0% |                   - |
-| `tier_30`   | `L0_append`   |              30 (1.67x) |       100.0% |           85.7% |             61.1% |     6.70 / 28.32 ms |
+| `tier_30`   | `L0_append`   |              30 (1.67x) |       100.0% |           85.6% |             61.1% |     6.70 / 28.32 ms |
 | `tier_30`   | `L3_no_decay` |              21 (1.17x) |        88.9% |           88.0% |             72.2% |     7.51 / 10.87 ms |
 | `tier_30`   | `L4_full`     |              21 (1.17x) |        94.4% |           94.9% |             83.3% |     6.56 / 30.97 ms |
 | `tier_30`   | `oracle`      |                       - |       100.0% |           93.5% |             83.3% |                   - |
@@ -57,9 +57,9 @@ Observed with bounded recency decay (`[0.85, 1.0]`), hybrid FTS + local ONNX emb
 | `tier_200`  | `L0_append`   |            200 (11.11x) |       100.0% |           90.7% |             77.8% |    36.31 / 65.34 ms |
 | `tier_200`  | `L3_no_decay` |             125 (6.94x) |        94.4% |           93.5% |             77.8% |    17.45 / 23.98 ms |
 | `tier_200`  | `L4_full`     |             111 (6.17x) |        94.4% |           93.5% |             77.8% |    16.65 / 23.35 ms |
-| `tier_200`  | `oracle`      |                       - |       100.0% |           98.2% |             94.4% |                   - |
+| `tier_200`  | `oracle`      |                       - |       100.0% |           98.1% |             94.4% |                   - |
 | `tier_1000` | `no_memory`   |               0 (0.00x) |         0.0% |           11.1% |              0.0% |                   - |
 | `tier_1000` | `L0_append`   |          1,000 (55.56x) |       100.0% |           94.4% |             77.8% |  264.91 / 351.61 ms |
 | `tier_1000` | `L3_no_decay` |             159 (8.83x) |        94.4% |           90.7% |             77.8% |    28.73 / 57.75 ms |
 | `tier_1000` | `L4_full`     |             140 (7.78x) |        94.4% |           87.5% |             66.7% |    23.35 / 30.61 ms |
-| `tier_1000` | `oracle`      |                       - |       100.0% |           98.2% |             94.4% |                   - |
+| `tier_1000` | `oracle`      |                       - |       100.0% |           98.1% |             94.4% |                   - |

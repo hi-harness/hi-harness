@@ -7,7 +7,7 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -31,6 +31,16 @@ const {
   createMemoryService: createGenerationService,
 } = await import(pathToFileURL(join(REPO_ROOT, 'packages/memory/dist/generation.js')).href);
 
+const VALID_TIERS = new Set(['tier_30', 'tier_200', 'tier_1000']);
+const VALID_ARMS = new Set([
+  'no_memory',
+  'L0_append',
+  'L1_filter',
+  'L3_no_decay',
+  'L4_full',
+  'oracle',
+]);
+
 function parseArgs() {
   const args = process.argv.slice(2);
   const out = {
@@ -40,6 +50,7 @@ function parseArgs() {
     embeddingRoot: process.env.HH_MEMORY_EMBEDDING_ROOT ?? '',
     arms: ['no_memory', 'L0_append', 'L3_no_decay', 'L4_full', 'oracle'],
     skipAnswer: false,
+    mergeExisting: false,
     batchSize: 10,
   };
   for (let i = 0; i < args.length; i++) {
@@ -47,9 +58,24 @@ function parseArgs() {
     else if (args[i] === '--data-dir' && args[i + 1]) out.dataDir = resolve(args[++i]);
     else if (args[i] === '--out-dir' && args[i + 1]) out.outDir = resolve(args[++i]);
     else if (args[i] === '--embedding-root' && args[i + 1]) out.embeddingRoot = resolve(args[++i]);
-    else if (args[i] === '--arms' && args[i + 1]) out.arms = args[++i].split(',');
+    else if (args[i] === '--arms' && args[i + 1]) out.arms = args[++i].split(',').filter(Boolean);
     else if (args[i] === '--retrieval-only') out.skipAnswer = true;
-    else if (args[i] === '--batch-size' && args[i + 1]) out.batchSize = Number(args[++i]) || 10;
+    else if (args[i] === '--merge-existing') out.mergeExisting = true;
+    else if (args[i] === '--batch-size' && args[i + 1]) out.batchSize = Number(args[++i]);
+    else throw new Error(`Unknown or incomplete argument: ${args[i]}`);
+  }
+  if (!VALID_TIERS.has(out.tier)) {
+    throw new Error(
+      `Invalid --tier "${out.tier}". Expected one of: ${[...VALID_TIERS].join(', ')}`,
+    );
+  }
+  if (!out.arms.length || out.arms.some((a) => !VALID_ARMS.has(a))) {
+    throw new Error(
+      `Invalid --arms "${out.arms.join(',')}". Expected subset of: ${[...VALID_ARMS].join(', ')}`,
+    );
+  }
+  if (!Number.isInteger(out.batchSize) || out.batchSize < 1) {
+    throw new Error(`Invalid --batch-size "${out.batchSize}". Expected a positive integer.`);
   }
   return out;
 }
@@ -69,17 +95,20 @@ function percentile(values, p) {
 }
 
 function askCodexJson(prompt) {
-  const raw = execFileSync(
-    'codex',
-    ['exec', '--skip-git-repo-check', '-s', 'read-only', '-C', EVAL_DIR, prompt],
-    { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024, timeout: 300_000 },
-  );
-  const match = raw.match(/\{[\s\S]*\}/);
-  if (!match) return {};
+  const isolatedDir = mkdtempSync(join(tmpdir(), 'hh-snr-codex-'));
   try {
+    const raw = execFileSync(
+      'codex',
+      ['exec', '--skip-git-repo-check', '-s', 'read-only', '-C', isolatedDir, prompt],
+      { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024, timeout: 300_000 },
+    );
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (!match) {
+      throw new Error(`codex exec did not return a JSON object: ${raw.slice(0, 300)}`);
+    }
     return JSON.parse(match[0]);
-  } catch {
-    return {};
+  } finally {
+    rmSync(isolatedDir, { recursive: true, force: true });
   }
 }
 
@@ -156,7 +185,6 @@ async function createMemoryEnv(arm, nowRef, embeddingRoot) {
   const memConfigObj = {
     enabled: true,
     graph: { enabled: false },
-    rerank: { enabled: false },
     retrieval: {
       candidateMultiplier: 3,
       maxCandidatesPerChannel: 150,
@@ -166,10 +194,14 @@ async function createMemoryEnv(arm, nowRef, embeddingRoot) {
   };
 
   let embeddingProvider;
-  if (embeddingRoot && existsSync(join(embeddingRoot, 'model', 'memory-model.json'))) {
-    const manifest = JSON.parse(
-      readFileSync(join(embeddingRoot, 'model', 'memory-model.json'), 'utf8'),
-    );
+  if (embeddingRoot) {
+    const manifestPath = join(embeddingRoot, 'model', 'memory-model.json');
+    if (!existsSync(manifestPath)) {
+      throw new Error(
+        `Embedding model manifest not found at ${manifestPath}. Pass a valid --embedding-root or omit it to run FTS-only.`,
+      );
+    }
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
     const embCfg = {
       provider: 'local-onnx',
       model: manifest.model ?? 'towing/gte-small-zh',
@@ -186,6 +218,10 @@ async function createMemoryEnv(arm, nowRef, embeddingRoot) {
         ),
       ),
     });
+  } else {
+    console.warn(
+      '  [warn] --embedding-root not set; running in FTS-only mode without local ONNX embeddings.',
+    );
   }
 
   const parsedConfig = parseMemoryConfiguration(memConfigObj, rootDir, {});
@@ -240,10 +276,15 @@ async function createMemoryEnv(arm, nowRef, embeddingRoot) {
     usage,
     async waitForVectors() {
       if (!embeddingProvider) return;
+      let status;
       for (let i = 0; i < 600; i++) {
-        const status = await store.status(ctx);
+        status = await store.status(ctx);
         if (status.embedding?.state !== 'rebuilding') break;
-        await new Promise((r) => setTimeout(r, 10));
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      const state = status?.embedding?.state;
+      if (state === 'rebuilding' || state === 'failed' || state === 'error') {
+        throw new Error(`Embedding index did not reach ready state (state=${String(state)})`);
       }
     },
     async close() {
@@ -479,9 +520,10 @@ async function main() {
 
   mkdirSync(options.outDir, { recursive: true });
   const outPath = join(options.outDir, `${options.tier}_results.json`);
-  const out = existsSync(outPath)
-    ? JSON.parse(readFileSync(outPath, 'utf8'))
-    : { tier: options.tier, arms: {} };
+  const out =
+    options.mergeExisting && existsSync(outPath)
+      ? JSON.parse(readFileSync(outPath, 'utf8'))
+      : { tier: options.tier, generated_at: new Date().toISOString(), arms: {} };
   for (const arm of options.arms) {
     out.arms[arm] = await runArm(options.tier, arm, stream, probes, checkpoints, options);
     writeFileSync(outPath, JSON.stringify(out, null, 2));
