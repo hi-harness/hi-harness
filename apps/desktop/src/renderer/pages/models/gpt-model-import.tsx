@@ -8,6 +8,7 @@ import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { LoadingLabel } from '../../ui/loading.js';
+import { modelDiscoveryError } from './model-discovery-error.js';
 
 const openAiBaseUrl = 'https://api.openai.com/v1';
 
@@ -44,15 +45,7 @@ export function GptModelImport({
           );
           if (active) setModels(ids);
         } catch (e) {
-          if (active)
-            setError(
-              t(
-                e instanceof Error &&
-                  ['forbidden', 'invalid_request', 'not_found'].includes(e.message)
-                  ? 'settings.modelSettings.gptKeyRejected'
-                  : 'settings.modelSettings.gptDiscoveryFailed',
-              ),
-            );
+          if (active) setError(modelDiscoveryError(e));
         }
       },
       usingSaved ? 0 : 650,

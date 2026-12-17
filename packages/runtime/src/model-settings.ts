@@ -95,6 +95,36 @@ function protocolsFor(provider: AccountModelProvider, kind: string) {
   return Object.hasOwn(provider.runtimes, kind) ? provider.runtimes[kind] : undefined;
 }
 
+function catalogErrorCode(status?: number) {
+  if (status === 401 || status === 403) return 'forbidden';
+  if (status === 429) return 'rate_limited';
+  return 'unavailable';
+}
+
+function catalogModelIds(payload: unknown) {
+  const openAi = z.object({ data: z.array(z.object({ id: z.string() })) }).safeParse(payload);
+  if (openAi.success) return openAi.data.data.map(({ id }) => id);
+
+  const codex = z
+    .object({
+      models: z.array(
+        z.object({
+          slug: z.string(),
+          supported_in_api: z.boolean().optional(),
+          visibility: z.string().optional(),
+        }),
+      ),
+    })
+    .safeParse(payload);
+  if (!codex.success) throw new ApplicationError('unavailable', 'Invalid OpenAI model catalog');
+  return codex.data.models
+    .filter(
+      ({ supported_in_api, visibility }) =>
+        supported_in_api !== false && (visibility === undefined || visibility === 'list'),
+    )
+    .map(({ slug }) => slug);
+}
+
 export function createSidechatTitleSettings(
   storage: StorageService,
   catalog: OutputService['reviewModels'],
@@ -242,24 +272,25 @@ export function createRuntimeModelSettings(options: {
         throw new ApplicationError('unavailable', 'OpenAI model catalog unreachable');
       });
       if (!response.ok) {
-        const code =
-          response.status === 401 || response.status === 403
-            ? 'forbidden'
-            : response.status === 429
-              ? 'rate_limited'
-              : 'unavailable';
-        throw new ApplicationError(code, 'OpenAI model catalog request failed');
+        throw new ApplicationError(
+          catalogErrorCode(response.status),
+          'OpenAI model catalog request failed',
+        );
       }
-      const catalog = z
-        .object({ data: z.array(z.object({ id: z.string() })) })
-        .safeParse(await response.json().catch(() => null));
-      if (!catalog.success)
-        throw new ApplicationError('unavailable', 'Invalid OpenAI model catalog');
+      const payload = await response.json().catch(() => null);
+      const failure = z
+        .object({ success: z.literal(false), code: z.number().optional() })
+        .safeParse(payload);
+      if (failure.success)
+        throw new ApplicationError(
+          catalogErrorCode(failure.data.code),
+          'OpenAI model catalog request failed',
+        );
       return [
         ...new Set(
-          catalog.data.data
-            .map((m) => m.id)
-            .filter((id) => text.safeParse(id).success && (base !== openAiUrl || isGptModel(id))),
+          catalogModelIds(payload).filter(
+            (id) => text.safeParse(id).success && (base !== openAiUrl || isGptModel(id)),
+          ),
         ),
       ].sort();
     },
