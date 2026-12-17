@@ -1,4 +1,10 @@
-import { decisions, type Runtime, type Snapshot, type Conversation } from './runtime';
+import {
+  decisions,
+  type Runtime,
+  type Snapshot,
+  type Conversation,
+  type TaskItem,
+} from './runtime';
 export function demo(t: (zh: string, en: string) => string): Runtime {
   const conversations: Conversation[] = [
     { conversationId: 'main', purpose: 'main', title: t('主聊', 'Main chat') },
@@ -69,6 +75,35 @@ export function demo(t: (zh: string, en: string) => string): Runtime {
       },
     },
   ];
+  const review: TaskItem = {
+    title: t('确认首页文案', 'Review homepage copy'),
+    state: 'awaiting_confirmation',
+    goalId: 'launch',
+    conversationId: null,
+    taskId: 'review',
+    worker: 'agent',
+    revision: 1,
+    confirmation: {
+      confirmationId: crypto.randomUUID(),
+      createdAt: new Date().toISOString(),
+      question: t('可以发布新的首页文案吗？', 'Is the new homepage copy ready to publish?'),
+      context: t('文案已根据访谈反馈修改。', 'The text incorporates the interview feedback.'),
+      recommendation: t(
+        '沿用第一版标题，缩短正文。',
+        'Keep the original title and use the shorter text.',
+      ),
+      nextAction: t('把文案交给设计师。', 'Send the copy to the designer.'),
+    },
+  };
+  const layout: TaskItem = {
+    title: t('适配移动端', 'Adapt mobile layout'),
+    state: 'done',
+    taskId: 'layout',
+    worker: 'agent',
+    revision: 1,
+    goalId: 'launch',
+    conversationId: null,
+  };
   const save = (id: string, patch: Partial<Snapshot>) =>
     chats.set(id, { ...chats.get(id)!, ...patch });
   return {
@@ -115,10 +150,33 @@ export function demo(t: (zh: string, en: string) => string): Runtime {
     },
     async work() {
       return [
-        [{ title: conversations[2]!.title, state: 'active', goalId: 'launch' }],
-        [{ title: t('适配移动端', 'Adapt mobile layout'), state: 'done' }],
-        [{ title: t('确认首页文案', 'Review homepage copy'), state: 'awaiting_confirmation' }],
+        [
+          {
+            title: conversations[2]!.title,
+            description: answer,
+            state: 'active',
+            goalId: 'launch',
+          },
+        ],
+        review.confirmation ? [layout] : [review, layout],
+        review.confirmation ? [review] : [],
       ];
+    },
+    async progress() {
+      return [
+        {
+          updateId: 'layout',
+          title: layout.title,
+          content: answer,
+          goalTitle: conversations[2]!.title,
+          conversationId: 'goal',
+          publishedAt: new Date().toISOString(),
+        },
+      ];
+    },
+    async confirmTask(_, reply) {
+      review.state = reply.decision === 'approve' ? 'done' : 'in_progress';
+      review.confirmation = null;
     },
     async feed() {
       return conversations.map((c) => ({

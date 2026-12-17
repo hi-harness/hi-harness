@@ -10,6 +10,7 @@
     "react-native-web": "0.21.4",
     "@hi-harness/client-sdk": "workspace:*",
     "@hi-harness/contracts": "workspace:*",
+    "@hi-harness/design-tokens": "workspace:*",
     "@hi-harness/secure-transport": "workspace:*"
   },
   "devDependencies": {

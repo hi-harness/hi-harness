@@ -77,9 +77,11 @@ export function ApprovalCard({ request: r, decision, onDecision }: ApprovalCardP
       {r.type === 'shell_command' && (
         <>
           <CodeBlock text={r.command} />
-          <Label variant="mono" style={{ color: c.inkMuted }}>
-            {r.cwd}
-          </Label>
+          {!!r.cwd && (
+            <Label variant="mono" style={{ color: c.inkMuted }}>
+              {r.cwd}
+            </Label>
+          )}
         </>
       )}
       {r.type === 'tool_call' && (
