@@ -1,0 +1,87 @@
+apps/desktop/dev/antigravity-acceptance.js
+  s_84d74b5a68653e::t_e6f7b8e70ca96a 1-139
+apps/desktop/src/renderer/pages/chat/chat.tsx
+  s_84d74b5a68653e::t_086ca6e97b228a 196-204,986,3651,3657,3664,3681,3685,3694-3696
+apps/desktop/src/renderer/pages/harnesses/gemini-setup-card.tsx
+  s_84d74b5a68653e::t_f927a34a5505a5 8,19,25-29,33-34,45-48,51-59,61,63-65,69-70,72-73,75-79,81-83,87-92,96,102-121,124,133-141,163-181,186,211,217-221,232-236,257,277,280
+apps/runtime-service/src/harnesses.ts
+  s_84d74b5a68653e::t_12bc8866d7d589 15,93,103,110,116,118-122,132,143-144
+apps/runtime-service/src/install/antigravity.ts
+  s_84d74b5a68653e::t_c7f6745ea98f78 3,9,15,20,25,30,35,40,45,50
+apps/runtime-service/src/install/gemini-setup.ts
+  s_84d74b5a68653e::t_71478e6cc9eea1 6,15,20-21,32-35,37-43,47-59,64,99-110,117,125,128-129,136,138,141,146,162-163,169,172-173,180,192,194-197,207,214,217,219,222-223,228,240,242-243,259-260,263-286,288-310
+docs/developers/request.md
+  s_84d74b5a68653e::t_51c9e0f8e455b8 13-18
+docs/reference/runtimes.md
+  s_84d74b5a68653e::t_f8762483ceada5 21,23,27,29,31-33
+docs/zh/developers/request.md
+  s_84d74b5a68653e::t_396c96774f9a9d 13-18
+docs/zh/reference/runtimes.md
+  s_84d74b5a68653e::t_8fdc65dd216bb3 15-23,27,29,31-33
+packages/client-sdk/src/chat.ts
+  s_84d74b5a68653e::t_4a743df6441bdf 505,509-512,514
+packages/conversations/src/runtime.ts
+  s_84d74b5a68653e::t_902d5ca538b9ae 184-190,283,285,377,1562
+packages/credentials/README.md
+  s_84d74b5a68653e::t_f60b4df012f30d 14-15
+packages/credentials/src/file.ts
+  s_84d74b5a68653e::t_a8fb3df66ae8db 2-6,10-23,53,59,85-101
+packages/credentials/src/index.ts
+  s_84d74b5a68653e::t_6b21032f880ae1 5-9
+packages/fs/README.md
+  s_84d74b5a68653e::t_d3e473bb248a3c 35-36
+packages/fs/src/index.ts
+  s_84d74b5a68653e::t_c784329101f655 2-7
+packages/fs/src/local.ts
+  s_84d74b5a68653e::t_29a2ae2efcc1f7 22-33,51-52,60
+packages/fs/src/private-files.ts
+  s_84d74b5a68653e::t_22465424724627 26,167,169-170,175-178
+packages/harness-adapter/src/acp-session-driver.ts
+  s_84d74b5a68653e::t_52690f807d3352 251,282-288,893,909,914,925,947-950,963,1100
+packages/harness-adapter/src/driver-acp.ts
+  s_84d74b5a68653e::t_d8f25357b1af55 43
+packages/harness-adapter/src/gemini-models.ts
+  s_84d74b5a68653e::t_2944dd1d6b2b4b 1-74
+packages/harness-driver-antigravity/README.md
+  s_84d74b5a68653e::t_a6155161635d4b 10-12
+packages/harness-driver-antigravity/src/adapters/antigravity-settings.ts
+  s_84d74b5a68653e::t_700a1c038349e2 1-134
+packages/harness-driver-antigravity/src/adapters/antigravity.ts
+  s_84d74b5a68653e::t_fcb81b13b62f11 1-12,15,36-39,42-43,55-69,77-87,90-160
+packages/harness-driver-antigravity/src/contract.ts
+  s_84d74b5a68653e::t_f6d8b11435584f 12-15
+packages/harness-driver-antigravity/tests/driver.integration.test.mjs
+  s_84d74b5a68653e::t_a136909d1c6aec 2-4,9-13,91-266
+packages/harness-driver-antigravity/tests/fixtures/mock-acp.mjs
+  s_84d74b5a68653e::t_39f21aecfbfed1 1-3,18-33,53-67,69-86,152-153,179-186,205-215
+packages/harness-driver-gemini/src/adapters/gemini.ts
+  s_84d74b5a68653e::t_4c9a9369f1a16d 8,157-160,167
+packages/harness-driver-gemini/tests/driver.integration.test.mjs
+  s_84d74b5a68653e::t_347da5cf43ea5c 200-219
+packages/runtime/src/api.ts
+  s_84d74b5a68653e::t_21d7b063a865e1 102-103,282,288
+packages/runtime/src/host.ts
+  s_84d74b5a68653e::t_173286515d845b 811-859,1155-1157
+scripts/dev/check-workspace.mjs
+  s_84d74b5a68653e::t_f520efb8dbf599 217
+tests/accounts/file-credentials.integration.test.mjs
+  s_84d74b5a68653e::t_b3d96f62d692c2 11-15,90,96-120,132-135
+tests/harness/sidechat-runtimes.e2e.test.mjs
+  s_84d74b5a68653e::t_95457c17f4fa92 234-238,249,384
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "f02e9a971cf1bb75e830e99d3bde19c4c5c428f2",
+  "prompts": {},
+  "sessions": {
+    "s_84d74b5a68653e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a278f3-836e-7141-8fc6-788380fcc5ff",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
