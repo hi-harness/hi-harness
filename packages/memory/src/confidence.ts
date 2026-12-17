@@ -30,10 +30,12 @@ export function updateConfidence(
   return relation === 'contradict' ? current * (1 - weight) : current + weight * (1 - current);
 }
 
+export function unseenMessages(previous: MemoryDocument, sources: readonly MemorySource[]) {
+  const seen = new Set(previous.sources.flatMap((s) => [s.sourceId, s.sourceRef]));
+  return sources.filter((s) => !seen.has(s.sourceId) && (!s.sourceRef || !seen.has(s.sourceRef)));
+}
+
 export function independentSources(previous: MemoryDocument, sources: readonly MemorySource[]) {
-  const seen = new Set(previous.sources.flatMap((s) => [s.sourceId, s.sourceRef, s.text.trim()]));
-  return sources.filter(
-    (s) =>
-      !seen.has(s.sourceId) && (!s.sourceRef || !seen.has(s.sourceRef)) && !seen.has(s.text.trim()),
-  );
+  const texts = new Set(previous.sources.map((s) => s.text.trim()));
+  return unseenMessages(previous, sources).filter((s) => !texts.has(s.text.trim()));
 }

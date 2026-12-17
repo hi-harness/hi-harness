@@ -10,6 +10,7 @@ import {
 import {
   conflictDeletionThreshold,
   independentSources,
+  unseenMessages,
   initialConfidence,
   untrustedMaxConfidence,
 } from './confidence.js';
@@ -400,11 +401,27 @@ export function planOperation(
       continue;
     }
     if (t.type === 'merge') appliedMerge = true;
-    const fresh = independentSources(old, sources);
-    const isNewer =
-      fresh.length > 0 &&
-      Math.max(...fresh.map((s) => Date.parse(s.sourceTime))) >=
-        Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
+    const merge = t.type === 'merge';
+    const edit = merge && t.memory_path === op.edit_target;
+    const latest = Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
+    const independent = independentSources(old, sources);
+    let fresh = independent;
+    // A user can switch back to an earlier value verbatim. Record the new
+    // message for ordering, but do not count its text as independent support.
+    if (!fresh.length && edit && old.type === 'user' && old.content !== candidate.content) {
+      fresh = unseenMessages(old, sources).filter(
+        (s) =>
+          s.role === 'user' &&
+          s.origin === 'session' &&
+          s.preferenceEligible &&
+          Date.parse(s.sourceTime) > latest &&
+          !old.sources.some(
+            (prior) =>
+              Date.parse(prior.sourceTime) === latest && prior.text.trim() === s.text.trim(),
+          ),
+      );
+    }
+    const isNewer = fresh.some((s) => Date.parse(s.sourceTime) >= latest);
     const prior = old.confidence ?? old.initialConfidence ?? initialConfidence(old);
     if (!fresh.length || !isNewer) {
       if (t.type === 'conflict') obsolete = true;
@@ -419,10 +436,11 @@ export function planOperation(
       });
       continue;
     }
-    const merge = t.type === 'merge';
-    const confidence = merge
-      ? prior + effectiveConfidence * (1 - prior)
-      : prior * (1 - effectiveConfidence);
+    const confidence = !independent.length
+      ? prior
+      : merge
+        ? prior + effectiveConfidence * (1 - prior)
+        : prior * (1 - effectiveConfidence);
     if (!merge && confidence < conflictDeletionThreshold) {
       removals.push({ memoryId: old.memoryId, confidence });
       targetDetails.push({
@@ -445,7 +463,6 @@ export function planOperation(
       isNewer: true,
       obsolete: false,
     });
-    const edit = merge && t.memory_path === op.edit_target;
     const change: MemoryDocument = {
       ...old,
       ...(edit
