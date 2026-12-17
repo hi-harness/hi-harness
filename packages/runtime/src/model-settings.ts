@@ -317,6 +317,11 @@ export function createRuntimeModelSettings(options: {
       if (!parsed.success)
         throw new ApplicationError('invalid_request', 'Invalid model configuration');
       const value = parsed.data;
+      if (value.protocol !== 'responses' && typeof value.maxOutputTokens === 'number')
+        throw new ApplicationError(
+          'invalid_request',
+          'Output token limits require the Responses API protocol',
+        );
       const previous = value.expectedRevision === null ? null : await get(context, value.id);
       if (previous && previous.revision !== value.expectedRevision)
         throw new ApplicationError(
@@ -331,7 +336,12 @@ export function createRuntimeModelSettings(options: {
         baseUrl: value.baseUrl,
       };
       if (typeof value.maxOutputTokens === 'number') next.maxOutputTokens = value.maxOutputTokens;
-      else if (value.maxOutputTokens === undefined && previous?.value.maxOutputTokens !== undefined)
+      else if (
+        value.maxOutputTokens === undefined &&
+        value.protocol === 'responses' &&
+        previous?.value.protocol === 'responses' &&
+        previous.value.maxOutputTokens !== undefined
+      )
         next.maxOutputTokens = previous.value.maxOutputTokens;
       const store = secretStore(context);
       if (typeof value.apiKey === 'string') {

@@ -171,17 +171,50 @@ test('the output token limit is validated and can be preserved, updated, or clea
   }
 });
 
-test('a Chat Completions model keeps its direct endpoint and does not claim the Responses-only limit', async (t) => {
+test('a Chat Completions configuration rejects an output token limit and keeps its direct endpoint', async (t) => {
   const f = await fixture(t);
-  await f.settings.api.save(
-    context,
-    draft(f.baseUrl, { protocol: 'chat-completions', maxOutputTokens: 2048 }),
+  await assert.rejects(
+    f.settings.api.save(
+      context,
+      draft(f.baseUrl, { protocol: 'chat-completions', maxOutputTokens: 2048 }),
+    ),
+    { code: 'invalid_request' },
   );
+  assert.deepEqual(await f.settings.api.list(context), []);
+  const saved = await f.settings.api.save(
+    context,
+    draft(f.baseUrl, { protocol: 'chat-completions', maxOutputTokens: null }),
+  );
+  assert.equal(saved.maxOutputTokens, undefined);
   const target = { kind: 'pi', protocols: ['responses', 'chat-completions'] };
   const [selection] = await f.settings.registry.list(context, target);
   const binding = await f.settings.registry.resolve(context, target, selection, 'conversation-3');
   assert.equal(binding.model.baseUrl, f.baseUrl);
   assert.equal(binding.model.apiKey, 'synthetic-model-credential');
+  assert.equal(binding.model.maxOutputTokens, undefined);
+});
+
+test('switching a capped Responses configuration to Chat Completions clears the limit', async (t) => {
+  const f = await fixture(t);
+  const first = await f.settings.api.save(context, draft(f.baseUrl, { maxOutputTokens: 2048 }));
+  const switched = await f.settings.api.save(context, {
+    id: first.id,
+    expectedRevision: first.revision,
+    name: first.name,
+    model: first.model,
+    protocol: 'chat-completions',
+    baseUrl: first.baseUrl,
+  });
+  assert.equal(switched.protocol, 'chat-completions');
+  assert.equal(switched.maxOutputTokens, undefined);
+  assert.equal('maxOutputTokens' in switched, false);
+  const [listed] = await f.settings.api.list(context);
+  assert.equal(listed.protocol, 'chat-completions');
+  assert.equal(listed.maxOutputTokens, undefined);
+  const target = { kind: 'pi', protocols: ['responses', 'chat-completions'] };
+  const [selection] = await f.settings.registry.list(context, target);
+  const binding = await f.settings.registry.resolve(context, target, selection, 'conversation-4');
+  assert.equal(binding.model.baseUrl, f.baseUrl);
   assert.equal(binding.model.maxOutputTokens, undefined);
 });
 
