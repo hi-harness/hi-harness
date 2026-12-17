@@ -695,3 +695,183 @@ test('edit targeting a conflicted entry replaces the stale memory without losing
   assert.equal(docs.length, 1);
   assert.match(docs[0].content, /20 dozen eggs/);
 });
+
+test('read-only session context aids pre-recall and disambiguation but cannot be cited as evidence', async (t) => {
+  const { send, svc, list, calls, setReply } = await setup(t);
+  await send('beichen-old', '北辰项目当前计划在下周三上线。', [
+    {
+      memory_type: 'observation',
+      title: '北辰项目排期',
+      description: '北辰项目计划下周三上线',
+      content: '北辰项目当前计划在下周三上线。',
+      confidence: 0.9,
+    },
+  ]);
+  const [oldMem] = await list();
+
+  setReply([
+    {
+      type: 'add',
+      memory_type: 'observation',
+      title: '非法引用前文',
+      description: '试图直接引用只读前文',
+      content: '北辰项目需要重点关注。',
+      confidence: 0.9,
+      target: [],
+      occur_date: null,
+      valid_to: null,
+      update_time: '2026-12-08 01:15:00',
+      evidence: [{ sourceId: 'prior-beichen', quote: '刚才在讨论北辰项目上线排期。' }],
+    },
+    {
+      type: 'add',
+      memory_type: 'observation',
+      title: '北辰项目改期',
+      description: '北辰项目上线改为周五',
+      content: '用户将北辰项目的上线时间调整为本周五。',
+      confidence: 0.9,
+      target: [{ memory_path: 'M1', type: 'conflict', global: false }],
+      occur_date: null,
+      valid_to: null,
+      update_time: '2026-12-08 01:15:00',
+      evidence: [{ sourceId: 'beichen-new', quote: '把上线时间改到周五吧。' }],
+    },
+  ]);
+
+  await svc.generate(ctx, {
+    environment: { now: '2026-12-07T17:15:00Z', timezone: 'Asia/Shanghai', goals: [], user: '' },
+    events: [],
+    sessions: [
+      {
+        conversationId: 'one',
+        contextMessages: [
+          {
+            role: 'user',
+            origin: 'session',
+            preferenceEligible: true,
+            sourceId: 'prior-beichen',
+            sourceTime: '2026-12-07T17:01:00Z',
+            receivedAt: '2026-12-07T17:01:00Z',
+            timezone: 'Asia/Shanghai',
+            text: '刚才在讨论北辰项目上线排期。',
+          },
+        ],
+        messages: [
+          {
+            role: 'user',
+            origin: 'session',
+            preferenceEligible: true,
+            sourceId: 'beichen-new',
+            sourceTime: '2026-12-07T17:15:00Z',
+            receivedAt: '2026-12-07T17:15:00Z',
+            timezone: 'Asia/Shanghai',
+            text: '把上线时间改到周五吧。',
+          },
+        ],
+      },
+    ],
+  });
+
+  const lastPayload = calls.at(-1);
+  assert.equal(lastPayload.session_context.length, 1);
+  assert.equal(lastPayload.session_context[0].sourceId, 'prior-beichen');
+  assert.ok(
+    lastPayload.existing_memories.some((m) => m.title === '北辰项目排期'),
+    'prior session context should help pre-recall existing Beichen memory',
+  );
+  const docs = await list();
+  assert.equal(docs.length, 1);
+  assert.notEqual(docs[0].memoryId, oldMem.memoryId);
+  assert.match(docs[0].content, /本周五/);
+  assert.deepEqual(
+    docs[0].evidence.map((e) => e.sourceId),
+    ['beichen-new'],
+  );
+});
+
+test('verbose prior session context is bounded and never dilutes primary incremental pre-recall', async (t) => {
+  const { send, storage, store } = await setup(t);
+  await send('primary-target', 'Alpha milestone launch date is May 10.', [
+    {
+      memory_type: 'observation',
+      title: 'Alpha milestone',
+      description: 'Alpha milestone launch date is May 10',
+      content: 'Alpha milestone launch date is May 10.',
+      confidence: 0.9,
+    },
+  ]);
+  const observedRecallCalls = [];
+  const baseProjection = createMemoryGenerationProjection(storage, store);
+  const instrumentedProjection = {
+    ...baseProjection,
+    async recallIds(c, query, limit, mode, type, goalId) {
+      observedRecallCalls.push({ query, limit });
+      return baseProjection.recallIds(c, query, limit, mode, type, goalId);
+    },
+  };
+  const traces = [];
+  const svc = createMemoryService(
+    storage,
+    {
+      model: 'fixture',
+      contextWindow: 128000,
+      async generate() {
+        return { output: [] };
+      },
+    },
+    {
+      recallProjection: instrumentedProjection,
+      onTrace: (ev) => {
+        if (ev.stage === 'C4a') traces.push(ev);
+      },
+    },
+  );
+
+  // 10 noisy prior user turns (~20 clauses) paired with 1 short incremental turn
+  const noisyContext = Array.from({ length: 10 }, (_, i) => ({
+    role: 'user',
+    origin: 'session',
+    preferenceEligible: true,
+    sourceId: `prior-noise:${i}`,
+    sourceTime: '2026-12-07T17:01:00Z',
+    receivedAt: '2026-12-07T17:01:00Z',
+    timezone: 'Asia/Shanghai',
+    text: `Prior topic ${i} first sentence about weather.\nPrior topic ${i} second sentence about lunch.`,
+  }));
+
+  await svc.generate(ctx, {
+    environment: { now: '2026-12-07T17:15:00Z', timezone: 'Asia/Shanghai', goals: [], user: '' },
+    events: [],
+    sessions: [
+      {
+        conversationId: 'one',
+        contextMessages: noisyContext,
+        messages: [
+          {
+            role: 'user',
+            origin: 'session',
+            preferenceEligible: true,
+            sourceId: 'inc-1',
+            sourceTime: '2026-12-07T17:15:00Z',
+            receivedAt: '2026-12-07T17:15:00Z',
+            timezone: 'Asia/Shanghai',
+            text: 'Update Alpha milestone launch date to May 15.',
+          },
+        ],
+      },
+    ],
+  });
+
+  // Primary clause keeps full preRecallLimit (12), and secondary context is capped to <= 4 clauses
+  assert.equal(observedRecallCalls[0].query, 'Update Alpha milestone launch date to May 15.');
+  assert.equal(observedRecallCalls[0].limit, 12);
+  assert.ok(
+    observedRecallCalls.length <= 5,
+    `expected <= 1 primary + 4 secondary recall calls, got ${observedRecallCalls.length}`,
+  );
+  assert.equal(traces.length, 1);
+  assert.ok(
+    traces[0].preRecallIds.length >= 1,
+    'primary recall hit must survive alongside noisy prior context',
+  );
+});

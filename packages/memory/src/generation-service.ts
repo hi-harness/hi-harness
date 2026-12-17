@@ -364,7 +364,10 @@ function interleaveClauses(lists: readonly (readonly string[])[], limit: number)
   return merged;
 }
 
-function groupBatchSessions(messages: readonly MemorySource[]): { messages: MemorySource[] }[] {
+function groupBatchSessions(
+  messages: readonly MemorySource[],
+  contextMessages?: readonly MemorySource[],
+): { messages: MemorySource[]; contextMessages?: MemorySource[] }[] {
   const byConversation = new Map<string, MemorySource[]>();
   for (const message of messages) {
     const key = message.conversationId ?? '';
@@ -372,7 +375,17 @@ function groupBatchSessions(messages: readonly MemorySource[]): { messages: Memo
     list.push(message);
     byConversation.set(key, list);
   }
-  return [...byConversation.values()].map((group) => ({ messages: group }));
+  const contextByConversation = new Map<string, MemorySource[]>();
+  for (const message of contextMessages ?? []) {
+    const key = message.conversationId ?? '';
+    const list = contextByConversation.get(key) ?? [];
+    list.push(message);
+    contextByConversation.set(key, list);
+  }
+  return [...byConversation.entries()].map(([key, group]) => {
+    const ctx = contextByConversation.get(key);
+    return ctx?.length ? { messages: group, contextMessages: ctx } : { messages: group };
+  });
 }
 
 /** Split all incremental user turns and admitted events into balanced clauses for per-clause pre-recall. */
@@ -1210,37 +1223,78 @@ export function createMemoryService(
       );
       const goalId = goalIds.size === 1 ? [...goalIds][0] : undefined;
       const recallForSources = async (
-        sessions: readonly { messages: readonly MemorySource[] }[],
+        sessions: readonly {
+          messages: readonly MemorySource[];
+          contextMessages?: readonly MemorySource[] | undefined;
+        }[],
         events: readonly MemorySource[],
       ) => {
-        const clauses = extractPreRecallClauses(sessions, events);
-        const queryText = clauses.join('\n');
-        if (!projection || clauses.length === 0) {
+        const primaryClauses = extractPreRecallClauses(sessions, events);
+        const primarySet = new Set(primaryClauses);
+        const recentContextSessions = sessions
+          .map((session) => ({
+            messages: (session.contextMessages ?? [])
+              .filter(({ role }) => role === 'user')
+              .slice(-4),
+          }))
+          .filter((session) => session.messages.length > 0);
+        const contextClauses = extractPreRecallClauses(recentContextSessions, [], 4).filter(
+          (clause) => !primarySet.has(clause),
+        );
+        const queryText = [...primaryClauses, ...contextClauses].join('\n');
+        if (!projection || (primaryClauses.length === 0 && contextClauses.length === 0)) {
           return { query: queryText, related: [] as string[], effectiveLimit: preRecallLimit };
         }
-        if (clauses.length === 1) {
-          const single = await projection.recallIds(
-            context,
-            clauses[0]!,
-            preRecallLimit,
-            preRecallMode,
-            undefined,
-            goalId,
+        const runClauseRecall = async (clauses: readonly string[], limit: number) => {
+          if (clauses.length === 0 || limit <= 0) return [] as string[];
+          if (clauses.length === 1) {
+            return projection.recallIds(
+              context,
+              clauses[0]!,
+              limit,
+              preRecallMode,
+              undefined,
+              goalId,
+            );
+          }
+          const perClauseLimit = Math.max(3, Math.ceil(limit / clauses.length) + 1);
+          const lists = await Promise.all(
+            clauses.map((clause) =>
+              projection.recallIds(
+                context,
+                clause,
+                perClauseLimit,
+                preRecallMode,
+                undefined,
+                goalId,
+              ),
+            ),
           );
-          return { query: queryText, related: single, effectiveLimit: preRecallLimit };
-        }
-        const effectiveLimit = Math.min(48, Math.max(preRecallLimit, clauses.length * 2));
-        const perClauseLimit = Math.max(3, Math.ceil(effectiveLimit / clauses.length) + 1);
-        const lists = await Promise.all(
-          clauses.map((clause) =>
-            projection.recallIds(context, clause, perClauseLimit, preRecallMode, undefined, goalId),
-          ),
-        );
-        return {
-          query: queryText,
-          related: roundRobinMergeIds(lists, effectiveLimit),
-          effectiveLimit,
+          return roundRobinMergeIds(lists, limit);
         };
+        const primaryLimit =
+          primaryClauses.length <= 1
+            ? preRecallLimit
+            : Math.min(48, Math.max(preRecallLimit, primaryClauses.length * 2));
+        const primaryRelated = await runClauseRecall(primaryClauses, primaryLimit);
+        if (contextClauses.length === 0) {
+          return { query: queryText, related: primaryRelated, effectiveLimit: primaryLimit };
+        }
+        const totalLimit = Math.min(48, Math.max(primaryLimit, primaryRelated.length + 6));
+        const remaining = totalLimit - primaryRelated.length;
+        if (remaining <= 0) {
+          return { query: queryText, related: primaryRelated, effectiveLimit: totalLimit };
+        }
+        const secondaryRelated = await runClauseRecall(contextClauses, Math.min(remaining, 8));
+        const merged = [...primaryRelated];
+        const seen = new Set(primaryRelated);
+        for (const id of secondaryRelated) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          merged.push(id);
+          if (merged.length >= totalLimit) break;
+        }
+        return { query: queryText, related: merged, effectiveLimit: totalLimit };
       };
       const initialRecall = await recallForSources(parsedInput.sessions, parsedInput.events);
       const related = initialRecall.related;
@@ -1292,7 +1346,7 @@ export function createMemoryService(
         const batchRecall =
           batches.length > 1
             ? await recallForSources(
-                groupBatchSessions(batch.request.sessions),
+                groupBatchSessions(batch.request.sessions, batch.request.sessionContext),
                 batch.request.events,
               )
             : initialRecall;
