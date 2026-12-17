@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { createHarness } from '@hi-harness/harness-adapter';
 import { ClaudeCodeDriver } from '@hi-harness/harness-driver-claude-code';
+import { ClaudeCodeClient } from '../dist/adapters/protocol.js';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'mock-claude.mjs');
 
@@ -21,6 +24,43 @@ function makeHarness(cwd, extra = {}) {
     command: process.execPath,
     commandArgs: [fixture],
     ...extra,
+  });
+}
+
+for (const order of ['output first', 'exit first', 'no result', 'inherited pipe']) {
+  test(`Claude Code settles the last turn on exit: ${order}`, { timeout: 5000 }, async (t) => {
+    const child = Object.assign(new EventEmitter(), {
+      stdin: new PassThrough(),
+      stdout: new PassThrough(),
+      stderr: new PassThrough(),
+      exitCode: null,
+    });
+    t.mock.method(ClaudeCodeClient, 'start', async () => ({
+      client: new ClaudeCodeClient(child),
+      info: {},
+    }));
+    const driver = new ClaudeCodeDriver({ cwd: process.cwd(), timeoutMs: 30_000 });
+    t.after(() => driver.dispose());
+    const id = await driver.create({ tools: [] });
+    child.stdin.once('data', () => {
+      const line = JSON.stringify({ type: 'result', subtype: 'success', result: '中文答复' });
+      if (order === 'output first') child.stdout.write(line + '\n');
+      child.exitCode = 0;
+      child.emit('exit', 0, null);
+      if (order === 'inherited pipe') return;
+      if (order === 'exit first') child.stdout.write(line + '\n');
+      child.stdout.end();
+      child.stderr.end();
+      child.emit('close', 0, null);
+    });
+    const result = await driver.run(id, 'Hello', async () => null);
+    if (order === 'no result' || order === 'inherited pipe') {
+      assert.equal(result.status, 'unknown');
+      assert.equal(result.failureReason, 'runtime_connection_lost');
+    } else {
+      assert.equal(result.status, 'completed');
+      assert.equal(result.text, '中文答复');
+    }
   });
 }
 

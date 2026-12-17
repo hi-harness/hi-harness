@@ -55,6 +55,8 @@ DSH can receive a file as an ACP resource link. For a PNG added or dropped into 
 
 ## Interpret the result
 
+For Claude Code, a complete success result from the CLI can reach the adapter just after the process exits. The adapter reads the remaining output before reporting a lost connection. If the process exits during a dispatched turn without a result, the outcome is `unknown`.
+
 A lost connection can leave the caller uncertain whether a tool produced a side effect. Preserve the session and run identity. Use the driver’s reconciliation capability if available. Repeating an instruction that may already have succeeded could perform it twice.
 
 ## Read subscription limits

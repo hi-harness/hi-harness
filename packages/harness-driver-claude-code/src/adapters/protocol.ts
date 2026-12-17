@@ -87,6 +87,7 @@ interface PendingControlRequest {
 }
 
 const maxStderrChars = 4096;
+const stdioDrainTimeoutMs = 1_500;
 
 function extractStartupError(message: ClaudeStreamMessage): string | undefined {
   if (message.type !== 'result' || !message.is_error) return undefined;
@@ -112,6 +113,7 @@ export class ClaudeCodeClient {
   private stderrText = '';
   private startupError?: string;
   private closed = false;
+  private exited = false;
   private stopping = false;
   private readonly exitPromise: Promise<void>;
 
@@ -122,8 +124,10 @@ export class ClaudeCodeClient {
     if (onControlRequest) this.onControlRequest = onControlRequest;
 
     this.exitPromise = new Promise<void>((resolve) => {
+      let drainTimer: ReturnType<typeof setTimeout> | undefined;
       const finish = (reason: RunFailureReason, detail: string) => {
         if (this.closed) return;
+        clearTimeout(drainTimer);
         this.closed = true;
         const message = this.startupError || detail;
         const error = new ClaudeTransportError(reason, message);
@@ -136,15 +140,21 @@ export class ClaudeCodeClient {
         finish('runtime_connection_lost', `Failed to launch Claude Code CLI: ${error.message}`);
       });
 
-      child.once('exit', (code, signal) => {
+      const finishExit = (code: number | null, signal: NodeJS.Signals | null) => {
         const detail = this.stderrText.trim()
           ? `Claude Code CLI exited (${code ?? signal ?? 'unknown'}): ${this.stderrText.trim()}`
           : `Claude Code CLI exited (${code ?? signal ?? 'unknown'})`;
         finish('runtime_connection_lost', detail);
+      };
+      child.once('close', finishExit);
+      child.once('exit', (code, signal) => {
+        this.exited = true;
+        // A final result can still be in stdout. Bound the wait if a descendant inherited a pipe.
+        if (!this.closed) drainTimer = setTimeout(finishExit, stdioDrainTimeoutMs, code, signal);
       });
 
       child.stdin.on('error', (error) => {
-        if (this.stopping || this.closed) return;
+        if (this.stopping || this.closed || this.exited) return;
         finish('runtime_connection_lost', `Claude Code stdin error: ${error.message}`);
       });
     });
@@ -160,7 +170,7 @@ export class ClaudeCodeClient {
   }
 
   get alive(): boolean {
-    return !this.closed && this.child.exitCode === null && !this.child.killed;
+    return !this.closed && !this.exited && this.child.exitCode === null && !this.child.killed;
   }
 
   static async start(
