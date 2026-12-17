@@ -411,7 +411,13 @@ export function createSchedulerService(deps: {
       const value = { ...row.value };
       delete value.pending;
       clearBackgroundPause(value);
-      if (cancelled && !value.deleted && value.state !== 'completed') {
+      // A retry can retire its frozen occurrence, but only its own version of the plan.
+      if (
+        cancelled &&
+        value.version === pending.delivery.scheduleVersion &&
+        !value.deleted &&
+        value.state !== 'completed'
+      ) {
         value.state = 'cancelled';
         value.nextFireAt = null;
       } else if (value.nextFireAt === pending.delivery.plannedAt) {

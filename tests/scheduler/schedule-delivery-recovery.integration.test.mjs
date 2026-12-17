@@ -126,6 +126,59 @@ test('unknown delivery freezes target, policy, version and body across edit and 
   assert.equal((await restarted.get(context, plan.scheduleId)).instruction, 'Replacement');
 });
 
+for (const edit of ['target', 'time', 'none']) {
+  test(`cancelled retry affects only the frozen schedule version (edit: ${edit})`, async (t) => {
+    const attempts = [];
+    const f = await fixture(t, {
+      dispatch: async (_ctx, delivery) => {
+        attempts.push(delivery);
+        if (attempts.length === 1) throw Error('lost receipt');
+        return delivery.target.type === 'goal_session' ? 'cancelled' : 'accepted';
+      },
+    });
+    const plan = await f.scheduler.create(context, {
+      ...fields,
+      operationId: 'retry',
+      target: { type: 'goal_session', id: 'old' },
+    });
+    const id = plan.scheduleId;
+    f.advance(10_000);
+    await assert.rejects(f.scheduler.processDue(context), /lost receipt/);
+    if (edit !== 'none') {
+      await f.scheduler.update(
+        context,
+        id,
+        plan.version,
+        edit === 'target'
+          ? { target: { type: 'main_session', id: 'main' } }
+          : { rule: { kind: 'interval', seconds: 20 } },
+      );
+    }
+    f.advance(1000);
+    await f.scheduler.processDue(context);
+    assert.equal(attempts.length, 2);
+    assert.deepEqual(attempts[1], attempts[0]);
+    const current = await f.scheduler.get(context, id);
+    assert.equal(current.lastFiredAt, null);
+    if (edit === 'none') {
+      assert.equal(current.state, 'cancelled');
+      assert.equal(current.nextFireAt, null);
+      return;
+    }
+    assert.equal(current.state, 'active');
+    const untilNext = edit === 'target' ? 9000 : 19_000;
+    assert.equal(current.nextFireAt, new Date(f.now() + untilNext).toISOString());
+    f.advance(untilNext);
+    await f.scheduler.processDue(context);
+    assert.equal(attempts.length, 3);
+    assert.notEqual(attempts[2].requestId, attempts[0].requestId);
+    assert.equal(attempts[2].scheduleVersion, plan.version + 1);
+    assert.deepEqual(attempts[2].target, current.target);
+    const next = await f.scheduler.get(context, id);
+    assert.equal(next.state, edit === 'target' ? 'active' : 'cancelled');
+  });
+}
+
 test('deferred Goal parks without reads and only matching wake resumes it; expiry skips one occurrence', async (t) => {
   let paused = true;
   let calls = 0;
