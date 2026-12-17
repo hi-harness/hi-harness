@@ -314,6 +314,72 @@ test('forgetting retires the previous document, its sources, wiki, recall and gl
   assert.deepEqual(state.value.attentionSources, []);
 });
 
+for (const clarified of [false, true]) {
+  test(`forgetting a shared title ${clarified ? 'respects the clarified target' : 'leaves ambiguous matches alone'}`, async (t) => {
+    let now = Date.parse(stamp);
+    t.mock.method(Date, 'now', () => now);
+    const { send, svc, setReply, list, user, store } = await setup(t);
+    const preference = { title: 'Weekly report', global: true };
+    await send('pine', 'Pine uses tables.', [preference]);
+    // Let both preferences enter the resident index before the request.
+    now += 24 * 60 * 60 * 1000;
+    await send('yew', 'Yew uses lists.', [preference]);
+    assert.match(await user(), /Yew/);
+    const pine = (await list()).find((m) => m.content.includes('Pine'));
+    const request = 'Forget weekly report.';
+    const texts = clarified ? [request, 'Only remove Pine. Keep Yew.'] : [request];
+    const messages = texts.map((text, i) => ({
+      sourceId: 'request-' + i,
+      role: 'user',
+      origin: 'session',
+      preferenceEligible: true,
+      sourceTime: stamp,
+      receivedAt: stamp,
+      timezone: 'UTC',
+      text,
+    }));
+    setReply(
+      clarified
+        ? [
+            {
+              type: 'delete',
+              content: request,
+              confidence: 0.9,
+              global: true,
+              update_time: '2026-12-07 17:00:00',
+              target: [
+                {
+                  type: 'conflict',
+                  memory_path: pine.memoryId.replaceAll(':', '-') + '.md',
+                  global: true,
+                },
+              ],
+            },
+          ]
+        : [],
+    );
+    await svc.generate(ctx, {
+      environment: { now: stamp, timezone: 'UTC', goals: [], user: '' },
+      events: [],
+      sessions: [{ conversationId: 'one', messages }],
+    });
+    const remaining = await list();
+    const profile = await user();
+    for (const [query, expected] of [
+      ['Pine', !clarified],
+      ['Yew', true],
+    ]) {
+      assert.equal(
+        remaining.some((m) => m.content.includes(query)),
+        expected,
+      );
+      assert.equal(profile.includes(query), expected, profile);
+      const hits = await store.recall(ctx, { query, mode: 'keyword', rerank: false });
+      assert.equal(hits.items.length, expected ? 1 : 0);
+    }
+  });
+}
+
 test('forget needs a direct, matching current-user request and protects unrelated and manual records', async (t) => {
   const { send, svc, list } = await setup(t);
   await send('a', 'I enjoy playing board games on rainy days.', [

@@ -90,16 +90,22 @@ export function planForgetting(
   const excluded = new Set<string>();
   for (const { source, subject } of requests) {
     excluded.add(source.sourceId);
+    const targets = suggested.get(source.sourceId);
+    const exact: MemoryDocument[] = [];
+    const selected: MemoryDocument[] = [];
     for (const doc of documents) {
       if (!inScope(doc, source)) continue;
-      // A model path alone never grants permission to remove a record. Require
-      // the requested subject in its text or a grounded quote as well.
-      const pointed = suggested.get(source.sourceId)?.has(doc.memoryId);
-      const anchored = pointed && groundedTarget(doc, subject);
-      if (!matches(doc, subject) && !anchored) continue;
-      forgottenIds.add(doc.memoryId);
-      for (const old of doc.sources) excluded.add(old.sourceId);
+      const direct = matches(doc, subject);
+      if (direct) exact.push(doc);
+      if (targets?.has(doc.memoryId) && (direct || groundedTarget(doc, subject)))
+        selected.push(doc);
     }
+    // A shared title alone cannot identify which memory the user meant.
+    const resolved = selected.length ? selected : exact;
+    if (resolved.length !== 1) continue;
+    const doc = resolved[0]!;
+    forgottenIds.add(doc.memoryId);
+    for (const old of doc.sources) excluded.add(old.sourceId);
   }
   // An acknowledgement can repeat the very detail the user asked us to forget.
   const replying = new Set<string>();
