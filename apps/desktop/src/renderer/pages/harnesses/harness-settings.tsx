@@ -57,28 +57,10 @@ import { SettingsListRow } from '../settings/settings-list-row.js';
 import type { CodexCliAvailability, CodexLoginStatus } from '@hi-harness/contracts';
 import { codexReleaseLabel, codexStatusSummary } from './codex-status.js';
 
-export const harnessLabels = {
-  dsh: 'DeepSeek Harness',
-  pi: 'Pi',
-  codex: 'Codex',
-  'claude-code': 'Claude Code',
-  openclaw: 'OpenClaw',
-  opencode: 'OpenCode',
-  antigravity: 'Antigravity',
-  gemini: 'Gemini CLI',
-};
-
-export const runtimeIcons = {
-  dsh: './source-deepseek.svg',
-  pi: './source-pi.svg',
-  codex: './source-codex.png',
-  'claude-code': './source-claude.svg',
-  openclaw: './source-openclaw.svg',
-  opencode: './source-opencode.png',
-  antigravity: './source-antigravity.svg',
-  gemini: './source-gemini.svg',
-};
-
+import { harnessLabels, runtimeIcons } from './runtime-labels.js';
+import { checkRuntimeReady } from './runtime-readiness.js';
+import { rememberHarnessInstallations } from '../models/use-runtime-catalogs.js';
+export { harnessLabels, runtimeIcons };
 const descriptions = {
   pi: 'settings.harnessSettings.usesInstalledPi',
   'claude-code': 'settings.harnessSettings.usesYourConfiguredClaudeCode',
@@ -475,6 +457,7 @@ export function HarnessSettingsPanel({
     void refreshSettingsRead(cache.local, () => client.harnessInstallations()).then(
       (value) => {
         if (!active) return;
+        rememberHarnessInstallations(desktopIdentity(), value);
         startTransition(() => {
           setLocalHarnesses(value);
           setLocalError(false);
@@ -590,34 +573,31 @@ export function HarnessSettingsPanel({
   }
 
   function selectProfile(profile: ChatProfile) {
-    selection.onSelectProfile(profile, async () => {
-      if (selection.desktopMain && profile.desktopDefaultConnection) {
-        if (profile.availability === 'ready') return true;
-        const identity = desktopIdentity();
-        const status = await client.startDesktopDefault(false);
-        if (identity !== desktopIdentity()) return false;
-        setProfiles((current) => ({
-          ...current,
-          codex: current.codex?.map((item) =>
-            item.profileId === status.profileId ? status : item,
-          ) ?? [status],
-        }));
-        return status.availability === 'ready';
-      }
-      if (selection.desktopMain && profile.kind === 'pi') return profile.availability === 'ready';
-      const kind = profile.kind;
-      const items = await refreshSettingsRead((cache.profiles[kind] ??= {}), () =>
-        client.profiles(kind),
-      ).catch((error: unknown) => {
-        setProfileErrors((current) => ({ ...current, [kind]: true }));
-        throw error;
-      });
-      setProfiles((current) => ({ ...current, [kind]: items }));
-      setProfileErrors((current) => ({ ...current, [kind]: false }));
-      return items.some(
-        (item) => item.profileId === profile.profileId && item.availability === 'ready',
-      );
-    });
+    selection.onSelectProfile(profile, () =>
+      checkRuntimeReady(profile, {
+        useReadyPi: Boolean(selection.desktopMain),
+        onDefault(status) {
+          setProfiles((current) => ({
+            ...current,
+            codex: current.codex?.map((item) =>
+              item.profileId === status.profileId ? status : item,
+            ) ?? [status],
+          }));
+        },
+        async probe() {
+          const kind = profile.kind;
+          const items = await refreshSettingsRead((cache.profiles[kind] ??= {}), () =>
+            client.profiles(kind),
+          ).catch((error: unknown) => {
+            setProfileErrors((current) => ({ ...current, [kind]: true }));
+            throw error;
+          });
+          setProfiles((current) => ({ ...current, [kind]: items }));
+          setProfileErrors((current) => ({ ...current, [kind]: false }));
+          return items;
+        },
+      }),
+    );
   }
 
   async function retryDefaultConnection() {
@@ -677,6 +657,7 @@ export function HarnessSettingsPanel({
         if (!status.unsupportedOpenCode) delete next.unsupportedOpenCode;
       }
       local.value = next;
+      rememberHarnessInstallations(desktopIdentity(), next);
       setLocalHarnesses(next);
       setLocalError(false);
       setProfiles((previous) => ({ ...previous, [kind]: items }));
@@ -720,6 +701,7 @@ export function HarnessSettingsPanel({
       if (status) {
         const next = { ...cache.local.value, ...status };
         cache.local.value = next;
+        rememberHarnessInstallations(desktopIdentity(), next);
         setLocalHarnesses(next);
       }
       setProfiles((current) => ({ ...current, [kind]: items }));

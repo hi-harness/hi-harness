@@ -41,6 +41,7 @@ import type {
   Snapshot,
   SteerOptions,
   HarnessModel,
+  HarnessRateLimit,
   Tool,
   AtomicCapability,
   CapabilityContext,
@@ -417,6 +418,11 @@ export class Harness {
       if (!this.driver.listModels) throw new Error('Model discovery unsupported');
       return structuredClone(await this.driver.listModels());
     });
+  }
+
+  async readRateLimits(): Promise<readonly HarnessRateLimit[]> {
+    this.active();
+    return (await this.driver.readRateLimits?.()) ?? [];
   }
 
   async reconnect(): Promise<HarnessInfo> {

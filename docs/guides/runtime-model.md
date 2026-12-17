@@ -30,6 +30,14 @@ Open model settings and choose **Add model**. Enter the provider’s base URL, p
 
 _Check the model ID and protocol on the saved row. A saved row alone does not test connectivity._
 
+## Change the next run
+
+Click the model name beside Send. Choose an installed runtime on the left rail to browse its models, then select a model or a thinking level to apply it. Star a model to find it under Favorites. Codex and Pi keep their standalone approval/permission shield beside `+` on the left of the composer; enabling Full access requires a second click.
+
+The picker stays open after a selection. Hover over a model and click a level to choose both at once. Search includes collapsed models. Press ⌘1–9 on Mac or Ctrl+1–9 on Windows to select a numbered model without leaving the picker. Click the message field to start typing. Escape clears a search first, then closes the picker and returns focus to the model button.
+
+New goals follow the main chat. For example, choosing Pi in the Friday release goal saves that goal’s runtime, model and access settings together. Changing the main chat later leaves that goal’s check-ins and event follow-ups on Pi. Changing just the model, thinking level or access mode also saves an independent choice. A run already in progress keeps its original settings. History sessions keep their original runtime.
+
 ## Verify the selection
 
 Claude Code and Antigravity list the models reported by their CLIs on the Runtime host. Claude Code uses its local permissions unless you select a session permission mode. Antigravity shows the available reasoning levels and keeps each model’s original execution ID.
@@ -54,6 +62,12 @@ In v1.2.0, the chat permission menu offers **Request approval** and **Full acces
 - **Full access** requires confirmation. hi harness approves native requests that offer a one-time approval, even when the CLI lacks Auto mode.
 
 The host still controls file and network access. hi harness tools keep their own authorization checks, and background tasks that explicitly require approval still ask.
+
+## Check subscription limits
+
+Open the desktop pet panel on macOS or Windows. Hover over **Usage** beside the close button for a preview, or click to keep it open. Choose **All runtimes** or filter by runtime. Click the icon again, click outside the popover, or press Esc to return to your messages without losing your place.
+
+Each time you open Usage, the panel requests the remaining percentages and reset times from connected runtimes. Codex reports subscription windows and any separate model limits. **Unavailable** means the runtime has no connection or supplies no balance. A reported **0%** means the window is exhausted.
 
 ## Check background usage
 

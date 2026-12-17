@@ -357,6 +357,12 @@ button:disabled {
 .account-dropdown-options button:focus-visible {
   background: var(--hover);
 }
+.account-dropdown-options button.danger,
+.account-dropdown-options button.danger svg,
+.account-actions > button.danger,
+.account-actions > button.danger svg {
+  color: var(--danger);
+}
 .account-dropdown-card > p {
   margin: 8px 12px;
   font-size: 12px;
@@ -6467,10 +6473,7 @@ button.processing-bubble > svg:last-child {
   background: var(--muted);
 }
 .task-urgency-blue {
-  background: var(--accent);
-}
-.task-urgency-green {
-  background: var(--success);
+  background: var(--desktop-preset-blue);
 }
 .task-urgency-orange {
   background: var(--warning);

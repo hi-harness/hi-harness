@@ -32,6 +32,7 @@ import {
   type GoalContextSnapshot,
   type DecidedEventsBatch,
   type ContextPack,
+  type MemoryContextWindow,
   type ConversationRun,
   type ConversationView,
   type MessageView,
@@ -103,6 +104,7 @@ export async function compileConversationContext(
     previousGoalContextSnapshot?: GoalContextSnapshot;
     previousContextSnapshot?: ContextPack['contextSnapshot'];
     previousMemoryContext?: readonly string[];
+    previousMemoryContextWindow?: MemoryContextWindow;
     /** Who the user is (name, team), resolved by the host. Empty or absent leaves the section out. */
     userIdentity?: string;
     /** Local raw and generated memory recalled for this turn by the Runtime Service. */

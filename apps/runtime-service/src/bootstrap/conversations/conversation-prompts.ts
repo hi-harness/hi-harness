@@ -74,13 +74,14 @@ export async function transformConversationPrompt(
     if (memory.recalledTags) {
       memory.recalledTags.setTurnQuery(context, input.conversation.conversationId, effectiveQuery);
     }
+    const previousMemory = input.previousMemoryContextWindow ?? input.previousMemoryContext;
     return observePreparation('context.inject_memory', () =>
       compileMemoryInjection(context, {
         query: effectiveQuery,
         now: input.trigger.createdAt,
         recalls: [...(local ? [local] : []), ...pluginRecalls],
         ...(recent ? { context: recent } : {}),
-        ...(input.previousMemoryContext ? { previous: input.previousMemoryContext } : {}),
+        ...(previousMemory ? { previous: previousMemory } : {}),
         ...(memory.assessor ? { assessor: memory.assessor } : {}),
         ...(memory.recalledTags
           ? {
@@ -131,9 +132,20 @@ export async function transformConversationPrompt(
         .join('\n\n'),
     );
     const injection = await injectMemory(native.memoryRecalls);
+    const keepSilentBackgroundWindow = Boolean(
+      input.background && !injection.recalledMemories.length,
+    );
+    const nextWindow = keepSilentBackgroundWindow
+      ? input.previousMemoryContextWindow
+      : injection.window;
+    const nextHashes = keepSilentBackgroundWindow
+      ? (input.previousMemoryContextWindow?.entries.map((entry) => entry.hash) ??
+        input.previousMemoryContext)
+      : injection.hashes;
     return {
       ...pack,
-      memoryContext: injection.hashes,
+      ...(nextHashes ? { memoryContext: nextHashes, initialMemoryContext: nextHashes } : {}),
+      ...(nextWindow ? { memoryContextWindow: nextWindow } : {}),
       ...(injection.recalledMemories.length
         ? {
             recalledMemories: injection.recalledMemories,
@@ -166,10 +178,20 @@ export async function transformConversationPrompt(
         ),
     injectMemory(prompt.memoryRecalls),
   ]);
+  const keepSilentBackgroundWindow = Boolean(
+    input.background && !injection.recalledMemories.length,
+  );
+  const nextWindow = keepSilentBackgroundWindow
+    ? input.previousMemoryContextWindow
+    : injection.window;
+  const nextHashes = keepSilentBackgroundWindow
+    ? (input.previousMemoryContextWindow?.entries.map((entry) => entry.hash) ??
+      input.previousMemoryContext)
+    : injection.hashes;
   return {
     ...pack,
-    memoryContext: injection.hashes,
-    initialMemoryContext: injection.initialHashes,
+    ...(nextHashes ? { memoryContext: nextHashes, initialMemoryContext: nextHashes } : {}),
+    ...(nextWindow ? { memoryContextWindow: nextWindow } : {}),
     ...(injection.recalledMemories.length ? { recalledMemories: injection.recalledMemories } : {}),
     ...(injection.initialRecalledMemories.length
       ? { initialRecalledMemories: injection.initialRecalledMemories }

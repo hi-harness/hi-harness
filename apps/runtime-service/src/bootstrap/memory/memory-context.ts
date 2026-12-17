@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto';
 import { clipMemoryPreview } from '@hi-harness/memory';
 import {
   DecisionProviderError,
+  type MemoryContextWindow,
+  type MemoryContextWindowEntry,
   type PromptMemoryRecall,
   type RecalledMemorySummary,
   type RequestContext,
@@ -20,6 +22,10 @@ export const memoryInjectionMinConfidence = 0.7;
 export const memoryInjectionTopK = 5;
 /** UTF-8 bytes bound byte/subword token counts; reserve includes framing. */
 export const memoryInjectionMaxTokens = 18000;
+/** Number of subsequent conversation turns a recalled memory stays suppressed. */
+export const memoryDeduplicationWindowTurns = 6;
+/** Maximum elapsed wall-clock time (ms) a recalled memory stays suppressed. */
+export const memoryDeduplicationWindowMs = 30 * 60 * 1000;
 const memoryInjectionPreviewBytes = 1024;
 const previewStopwords = new Set([
   'what',
@@ -133,6 +139,58 @@ const memoryExcerpt = (text: string) => {
     : normalized;
 };
 
+function normalizePreviousWindow(
+  previous?: readonly string[] | MemoryContextWindow,
+): MemoryContextWindow {
+  if (!previous) return { turn: 0, entries: [] };
+  if (Array.isArray(previous)) {
+    const unique = [...new Set(previous)];
+    return {
+      turn: unique.length ? 1 : 0,
+      entries: unique.map((hash) => ({ hash, turn: 1, injectedAt: '' })),
+    };
+  }
+  const window = previous as MemoryContextWindow;
+  const turn = Number.isFinite(window.turn) && window.turn >= 0 ? Math.floor(window.turn) : 0;
+  const deduped = new Map<string, MemoryContextWindowEntry>();
+  for (const entry of window.entries) {
+    if (!entry?.hash || !Number.isFinite(entry.turn)) continue;
+    const existing = deduped.get(entry.hash);
+    if (
+      !existing ||
+      entry.turn > existing.turn ||
+      (entry.turn === existing.turn && entry.injectedAt > existing.injectedAt)
+    ) {
+      deduped.set(entry.hash, {
+        hash: entry.hash,
+        turn: Math.floor(entry.turn),
+        injectedAt: typeof entry.injectedAt === 'string' ? entry.injectedAt : '',
+      });
+    }
+  }
+  return { turn, entries: [...deduped.values()] };
+}
+
+function pruneMemoryWindowEntries(
+  entries: readonly MemoryContextWindowEntry[],
+  currentTurn: number,
+  windowTurns: number,
+  nowMs: number | undefined,
+  windowMs: number,
+): MemoryContextWindowEntry[] {
+  if (windowTurns <= 0) return [];
+  const active: MemoryContextWindowEntry[] = [];
+  for (const entry of entries) {
+    if (currentTurn - entry.turn > windowTurns) continue;
+    if (nowMs !== undefined && entry.injectedAt) {
+      const injectedMs = Date.parse(entry.injectedAt);
+      if (Number.isFinite(injectedMs) && nowMs - injectedMs > windowMs) continue;
+    }
+    active.push(entry);
+  }
+  return active;
+}
+
 /** One budget for all recall sources. User text is never parsed or rewritten. */
 export async function compileMemoryInjection(
   context: RequestContext,
@@ -142,7 +200,9 @@ export async function compileMemoryInjection(
     now?: string;
     context?: string;
     recalls: readonly PromptMemoryRecall[];
-    previous?: readonly string[];
+    previous?: readonly string[] | MemoryContextWindow;
+    windowTurns?: number;
+    windowMs?: number;
     assessor?: MemoryContextAssessor;
     useLocalRrfFallback?: boolean;
     assignTag?: (readPath: string) => string;
@@ -150,12 +210,27 @@ export async function compileMemoryInjection(
 ): Promise<{
   text: string;
   hashes: readonly string[];
+  window: MemoryContextWindow;
   initialText: string;
   initialHashes: readonly string[];
   recalledMemories: readonly RecalledMemorySummary[];
   initialRecalledMemories: readonly RecalledMemorySummary[];
 }> {
-  const previous = new Set(input.previous);
+  const windowTurns = Math.max(0, input.windowTurns ?? memoryDeduplicationWindowTurns);
+  const windowMs = Math.max(0, input.windowMs ?? memoryDeduplicationWindowMs);
+  const nowIso = input.now ?? '';
+  const nowMs = nowIso ? Date.parse(nowIso) : Number.NaN;
+  const hasNowMs = Number.isFinite(nowMs);
+  const previousWindow = normalizePreviousWindow(input.previous);
+  const currentTurn = previousWindow.turn + 1;
+  const activeEntries = pruneMemoryWindowEntries(
+    previousWindow.entries,
+    currentTurn,
+    windowTurns,
+    hasNowMs ? nowMs : undefined,
+    windowMs,
+  );
+  const activeHashes = new Set(activeEntries.map((entry) => entry.hash));
   const statuses = input.recalls.map(({ source, partial, reason }) => ({
     source,
     partial,
@@ -186,9 +261,17 @@ export async function compileMemoryInjection(
   for (const item of candidates) if (!unique.has(item.hash)) unique.set(item.hash, item);
   const items = [...unique.values()];
   const unscored = items.filter((item) => item.confidence === undefined);
+  // Skip LLM assessment when every unscored item is already covered by the active dedup window.
+  // When total candidates fit within TopK, already-windowed items cannot displace new slots either.
+  const unscoredToAssess =
+    items.length <= memoryInjectionTopK
+      ? unscored.filter((item) => !activeHashes.has(item.hash))
+      : unscored.some((item) => !activeHashes.has(item.hash))
+        ? unscored
+        : [];
   const relevant = new Set<string>();
   let assessmentUnavailable = false;
-  if (unscored.length && input.assessor?.assess) {
+  if (unscoredToAssess.length && input.assessor?.assess) {
     try {
       const assess = input.assessor.assess.bind(input.assessor);
       const assessed = await assessWithTimeout((signal) =>
@@ -198,7 +281,7 @@ export async function compileMemoryInjection(
             query: input.query,
             ...(input.context ? { context: input.context } : {}),
             ...(input.now === undefined ? {} : { now: input.now }),
-            candidates: unscored.map((item, index) => ({
+            candidates: unscoredToAssess.map((item, index) => ({
               id: String(index),
               snippets: [
                 {
@@ -217,7 +300,7 @@ export async function compileMemoryInjection(
       );
       const ids = new Set<string>();
       for (const { id, confidence } of assessed) {
-        const item = unscored.find((_, index) => String(index) === id);
+        const item = unscoredToAssess.find((_, index) => String(index) === id);
         if (
           !item ||
           ids.has(id) ||
@@ -228,7 +311,7 @@ export async function compileMemoryInjection(
         ids.add(id);
       }
       for (const { id, confidence, relevant: judgedRelevant } of assessed) {
-        const item = unscored[Number(id)]!;
+        const item = unscoredToAssess[Number(id)]!;
         if (confidence !== undefined) item.confidence = confidence;
         if (judgedRelevant) relevant.add(item.hash);
       }
@@ -243,7 +326,7 @@ export async function compileMemoryInjection(
             : 'memory_relevance_unavailable',
       });
     }
-  } else if (unscored.length) {
+  } else if (unscoredToAssess.length) {
     assessmentUnavailable = true;
     statuses.push({ source: 'recall', partial: true, reason: 'memory_relevance_unavailable' });
   }
@@ -257,16 +340,16 @@ export async function compileMemoryInjection(
   // Unscored local hits retain the store's RRF order after stable sorting and deduplication.
   // A successful rejection must never be overridden, and remote hits have no local rank.
   const useRrf = input.useLocalRrfFallback && assessmentUnavailable && !eligible.length;
-  const initial = (useRrf ? unscored.filter((item) => item.source === 'local') : eligible).slice(
+  const ranked = (useRrf ? unscored.filter((item) => item.source === 'local') : eligible).slice(
     0,
     memoryInjectionTopK,
   );
   // Do not backfill remembered slots with progressively weaker candidates on later turns.
-  const selected = initial.filter((item) => !previous.has(item.hash));
+  const selected = ranked.filter((item) => !activeHashes.has(item.hash));
   const partial = statuses.filter((status) => status.partial);
   const pathTags = new Map<string, string>();
   let localTagIndex = 1;
-  for (const item of initial) {
+  for (const item of selected) {
     if (!item.readPath || pathTags.has(item.readPath)) continue;
     pathTags.set(
       item.readPath,
@@ -353,19 +436,27 @@ export async function compileMemoryInjection(
     }
     return text;
   };
-  const emitted: string[] = [],
-    initialEmitted: string[] = [];
-  const recalledMemories: RecalledMemorySummary[] = [],
-    initialRecalledMemories: RecalledMemorySummary[] = [];
-  const text = render(selected, emitted, recalledMemories),
-    initialText = render(initial, initialEmitted, initialRecalledMemories);
+  const emitted: string[] = [];
+  const recalledMemories: RecalledMemorySummary[] = [];
+  const text = render(selected, emitted, recalledMemories);
+  const recordedAt = hasNowMs ? nowIso : '';
+  const nextEntries: MemoryContextWindowEntry[] = [
+    ...activeEntries,
+    ...emitted.map((hash) => ({ hash, turn: currentTurn, injectedAt: recordedAt })),
+  ];
+  const window: MemoryContextWindow = {
+    turn: currentTurn,
+    entries: nextEntries,
+  };
+  const hashes = nextEntries.map((entry) => entry.hash);
   return {
     text,
-    hashes: [...previous, ...emitted],
-    initialText,
-    initialHashes: initialEmitted,
+    hashes,
+    window,
+    initialText: text,
+    initialHashes: hashes,
     recalledMemories,
-    initialRecalledMemories,
+    initialRecalledMemories: recalledMemories,
   };
 }
 

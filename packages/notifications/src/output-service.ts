@@ -201,6 +201,19 @@ function nextWindow(now: Date, settings: OutputSettings): Date | undefined {
   if (!(start > end ? minute >= start || minute < end : minute >= start && minute < end)) return;
   const next = new Date(now);
   next.setHours(settings.quietEnd, settings.quietEndMinute, 0, 0);
+  if (next <= now && minute < end) {
+    // setHours chooses the earlier occurrence of a repeated local time. If we are
+    // already in the later occurrence, use its offset before advancing a day.
+    const repeated = new Date(
+      +next + (now.getTimezoneOffset() - next.getTimezoneOffset()) * 60_000,
+    );
+    if (
+      repeated > now &&
+      repeated.getHours() === settings.quietEnd &&
+      repeated.getMinutes() === settings.quietEndMinute
+    )
+      return repeated;
+  }
   if (next <= now) next.setDate(next.getDate() + 1);
   return next;
 }

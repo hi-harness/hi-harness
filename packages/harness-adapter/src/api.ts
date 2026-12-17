@@ -91,6 +91,14 @@ export interface ModelSelection {
   provider?: string;
   reasoningEffort?: string;
 }
+/** A subscription window reported by the provider. Missing limits have no inferred balance. */
+export interface HarnessRateLimit {
+  name?: string;
+  remainingPercent: number;
+  windowMinutes?: number;
+  /** Unix time in seconds. */
+  resetsAt?: number;
+}
 /** A native catalog entry is not proof of account entitlement or successful inference. */
 export interface HarnessModel extends ModelSelection {
   name: string;
@@ -385,6 +393,7 @@ export interface DriverPort {
     permission?: boolean;
   };
   listModels?(): Promise<readonly HarnessModel[]>;
+  readRateLimits?(): Promise<readonly HarnessRateLimit[]>;
   subscribeSubagents?(listener: (activity: SubagentActivity) => void): () => void;
   readSubagentResult?(nativeThreadId: string): Promise<RunResult | null>;
   describe?(): Promise<HarnessInfo>;

@@ -1361,6 +1361,14 @@ export async function routeRuntime(
     send(await conversations.models(context, text(parts[2])));
     return true;
   }
+  if (
+    url.pathname === '/v1/runtime-profiles/quotas' &&
+    request.method === 'GET' &&
+    services.runtimes
+  ) {
+    send(await services.runtimes.quotas(context));
+    return true;
+  }
   if (url.pathname === '/v1/runtime-profiles' && request.method === 'GET') {
     const kinds = url.searchParams.getAll('kind');
     const [kind] = kinds;

@@ -235,6 +235,8 @@ conversation.system@1.17.0 在 3.4 节补充：用户直接发起的轮次，第
 新事件有实质增量时先维护对应 Task 的定义、验收、时间、状态和 Markdown 操作入口，再反馈；允许当前有效会议节点、相容审批批次范围与每单事实，不追加执行流水，不因一单结束整批 done。Main/Goal 保留原话、分工、授权、硬截止/暂定复核与 Main 的用户反馈责任；路由受理不等于 Task 创建成功，用户请求创建须取得实际记录并反馈，agent 不等于无需知情。完整流程归 hh-goal/reference/entities.md 与 playbooks/messages.md。
 
 原已发布 task-board@1.1.0 / task-due@1.2.0 保留供固定版本读取；新增 `conversation.task-board@1.2.0` 与 `conversation.task-due@1.3.0`，分别由 Context 和 Runtime Service task-nudge 接入，去掉 human 绝对“不代做”的冲突，并同步实际完成核验、复核维护与通知去重语义。以上授权、协作、默认复核、回执及交接均为模型约定，不是服务端审批门禁、自动延期或自动执行保证；worker 必填不证明授权，模板接线不证明真实模型行为已验收。
+`memory.organize@1.22.0` 在 `Merge & Conflict` 中引入“实体+属性匹配 + 同真测试（Simultaneous-Truth Test）”规则：先核对是否指向同一实体的同一属性，避免跨主题误合并/误删；再判断新旧陈述能否同时成立，区分独立历史事件与互斥当前状态，并要求同步将所有残留过时副本（sibling entries）标为 `conflict`，同时明确冲突替代应使用 `add`（`edit_target: null`）+ `conflict`。旧模板 `1.21.0` 已移除。
+
 `memory.organize@1.19.0` 区分用户画像、单次事实、协作经历和反思，允许用自然语言表达反思。主动遗忘使用 `delete`，宿主根据本批用户原话和存量目标核验。新增和编辑继续保留原始引文。冲突降权后低于 0.3 的旧记忆由宿主删除。
 
 Global changes use `memory.global-index@1.0.0` to order the managed section of USER.md. Legacy candidate responses use `memory.adjudicate@1.13.0` for evidence and conflict handling.

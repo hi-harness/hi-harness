@@ -916,3 +916,98 @@ test('Gemini setup rejected API key preserves prior OAuth config and saved crede
   assert.ok(logLines.includes('AIza-rejected-key|gemini-api-key'));
   assert.ok(logLines.includes('AIza-valid-existing-9999|gemini-api-key'));
 });
+
+test(
+  'macOS login-shell PATH searches all directories for opencode before falling back to opencode2',
+  { skip: process.platform !== 'darwin' },
+  async (t) => {
+    const dir = await temporary(t);
+    const empty = join(dir, 'empty');
+    const first = join(dir, 'first');
+    const second = join(dir, 'second');
+    for (const bin of [empty, first, second]) await mkdir(bin, { recursive: true });
+    const alias = join(first, cliName('opencode2'));
+    const primary = join(second, cliName('opencode'));
+    await writeFile(
+      alias,
+      await cliFixture("console.log(process.argv.includes('--version') ? '1.19.5' : 'serve')"),
+      { mode: 0o700 },
+    );
+    await writeFile(
+      primary,
+      await cliFixture("console.log(process.argv.includes('--version') ? '1.19.6' : 'serve')"),
+      { mode: 0o700 },
+    );
+    usePath(t, empty);
+    const manager = createHarnessInstallations(
+      dir,
+      dir,
+      {},
+      { darwinLoginPathDirs: async () => [first, second] },
+    );
+    const found = await manager.discover('opencode', true);
+    assert.equal(found?.command, primary);
+    assert.equal(found?.version, '1.19.6');
+  },
+);
+
+test('probe cache invalidates an expired positive entry when an unchanged executable stops passing', async (t) => {
+  const dir = await temporary(t);
+  const bin = join(dir, 'bin');
+  await mkdir(bin, { recursive: true });
+  const failFlag = join(dir, 'fail-flag');
+  const countFile = join(dir, 'probe-count.txt');
+  const wrapper = join(bin, cliName('opencode'));
+  await writeFile(
+    wrapper,
+    await cliFixture(
+      `const fs = require('node:fs');
+if (process.argv.includes('--version')) fs.appendFileSync(${JSON.stringify(countFile)}, '1\\n');
+if (fs.existsSync(${JSON.stringify(failFlag)})) process.exit(1);
+console.log(process.argv.includes('--version') ? '1.19.6' : 'serve');`,
+    ),
+    { mode: 0o700 },
+  );
+  usePath(t, bin);
+  let currentTime = 1_000;
+  const manager = createHarnessInstallations(
+    dir,
+    dir,
+    {},
+    { now: () => currentTime, probeCacheTtlMs: 10_000 },
+  );
+  const readCount = async () =>
+    (await readFile(countFile, 'utf8')).trim().split('\n').filter(Boolean).length;
+
+  // Initial probe succeeds and caches within TTL.
+  const initial = await manager.discover('opencode', true);
+  assert.equal(initial?.command, wrapper);
+  assert.equal(initial?.version, '1.19.6');
+  assert.equal(await readCount(), 1);
+
+  currentTime += 5_000;
+  const cached = await manager.discover('opencode', true);
+  assert.equal(cached?.version, '1.19.6');
+  assert.equal(await readCount(), 1);
+
+  // Break the unchanged executable's external dependency and advance past TTL.
+  await writeFile(failFlag, 'broken');
+  currentTime += 10_000;
+  await manager.discover('opencode', true);
+  // Wait for the background refresh triggered on expiry to observe the failure and evict the entry.
+  for (let i = 0; i < 100 && (await readCount()) < 2; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok((await readCount()) >= 2);
+
+  // After the failed refresh, discovery must no longer report the runtime as ready.
+  const afterFailure = await manager.discover('opencode', true);
+  assert.equal(afterFailure, undefined);
+
+  // Once the dependency recovers, discovery succeeds again.
+  await rm(failFlag, { force: true });
+  const recovered = await manager.discover('opencode', true);
+  assert.equal(recovered?.command, wrapper);
+  assert.equal(recovered?.version, '1.19.6');
+});

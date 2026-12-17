@@ -9,6 +9,7 @@ import { channel } from 'node:diagnostics_channel';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { readCodexDesktopProjects } from './codex-desktop-projects.js';
+import { codexRateLimits } from './codex-rate-limits.js';
 import { isOrdinaryCommandExit } from '@hi-harness/harness-adapter/driver';
 import type {
   ApprovalDecision,
@@ -793,6 +794,22 @@ export class CodexDriver implements DriverPort {
       ...(snapshot.model ? { allowProviderModelFallback: false } : {}),
     };
   }
+  async readRateLimits() {
+    const { modelProvider } = this.options;
+    if (modelProvider && modelProvider !== 'openai') return [];
+    // A quota preview must not start or retry a disconnected transport.
+    const { rpc, ready } = this.transport;
+    if (rpc.closed || this.reconnecting || this.disposed) return [];
+    await ready;
+    if (this.rpc !== rpc || rpc.closed || this.disposed) return [];
+    const result = await rpc.request(
+      'account/rateLimits/read',
+      { excludeResetCreditDetails: true },
+      5000,
+    );
+    return this.rpc === rpc && !this.disposed ? codexRateLimits(result) : [];
+  }
+
   async listModels(): Promise<readonly HarnessModel[]> {
     const started = performance.now();
     const rpc = await this.connected();
