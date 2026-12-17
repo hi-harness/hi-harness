@@ -70,9 +70,6 @@
   border-inline-start: var(--hh-card-border-width) solid transparent;
   overflow-y: auto;
 }
-.goal-page-row[aria-current] {
-  background: var(--app);
-}
 .goal-page-detail-head {
   display: flex;
   align-items: center;
@@ -104,6 +101,13 @@
   --tab-card-padding: var(--hh-space-2);
   padding: 0;
   border-radius: var(--hh-control-radius);
+}
+.goal-page-item:has(> .goal-page-row[aria-current='true']) {
+  --tab-card-surface: var(--default);
+
+  &::before {
+    border-color: var(--focus);
+  }
 }
 .goal-page-item:has(> .goal-actions > .goal-more[aria-expanded='true']) {
   z-index: 2;
