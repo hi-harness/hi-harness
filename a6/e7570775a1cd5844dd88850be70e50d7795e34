@@ -1,0 +1,25 @@
+.agentdocs/index.md
+  s_d040bfccbcf61d::t_e586bed4b885c6 3-4
+apps/desktop/README.md
+  s_d040bfccbcf61d::t_311ac978d47ba2 55,135,137,221,254,275,335,375,377,453
+packages/harness-adapter/observability/README.md
+  s_d040bfccbcf61d::t_e586bed4b885c6 70,72-76
+packages/harness-adapter/control/README.md
+  s_d040bfccbcf61d::t_e586bed4b885c6 58,62,101,109,111,113-116,118
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.6.24",
+  "base_commit_sha": "a6e7570775a1cd5844dd88850be70e50d7795e34",
+  "prompts": {},
+  "sessions": {
+    "s_d040bfccbcf61d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a267a4-de0c-7433-82a2-dea48724422e",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Juntao <jijuntao@xiaohongshu.com>"
+    }
+  }
+}
