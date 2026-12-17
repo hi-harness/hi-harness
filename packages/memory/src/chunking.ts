@@ -48,37 +48,6 @@ export function tokenizeMemoryText(text: string): string[] {
   return [...terms];
 }
 
-/** Use the longest run of overlapping query bigrams when a preview has no literal hits. */
-export function findHanPreviewAnchor(content: string, query: string): number {
-  if (!/\p{Script=Han}{2}/u.test(query)) return 0;
-  const pairs = new Set(
-    tokenizeMemoryText(query).filter((term) => /^\p{Script=Han}{2}$/u.test(term)),
-  );
-
-  // Scan the original text so the offset is directly usable by String.slice, even after emoji.
-  let offset = 0;
-  let previous = '';
-  let start = 0;
-  let run = 0;
-  let longest = 0;
-  let anchor = 0;
-  for (const char of content) {
-    if (pairs.has(previous + char)) {
-      if (run === 0) start = offset - previous.length;
-      run++;
-      if (run > longest) {
-        longest = run;
-        anchor = start;
-      }
-    } else {
-      run = 0;
-    }
-    previous = char;
-    offset += char.length;
-  }
-  return anchor;
-}
-
 function windows(
   content: string,
   range: Range,

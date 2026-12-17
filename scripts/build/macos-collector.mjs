@@ -106,6 +106,7 @@ const sources = [
   'apps/desktop/native/DesktopLanguage.swift',
   'apps/desktop/native/DesktopAttachments.swift',
   'apps/desktop/native/CompanionState.swift',
+  'apps/desktop/native/CompanionUsage.swift',
   'apps/desktop/native/DesktopCompanion.swift',
   'apps/desktop/native/CompanionView.swift',
   'apps/desktop/native/CompanionSprite.swift',

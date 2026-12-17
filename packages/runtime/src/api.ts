@@ -288,6 +288,13 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
   /** Register a trusted host-owned profile without restarting conversations. */
   registerProfile(profile: RuntimeProfileConfiguration): void;
   list(context: RequestContext): RuntimeProfile[];
+  quotas(context: RequestContext): Promise<
+    {
+      profileId: string;
+      kind: RuntimeKind;
+      limits: readonly import('@hi-harness/harness-adapter').HarnessRateLimit[];
+    }[]
+  >;
   /** Cached desktop status. Undefined means the profile follows ordinary readiness checks. */
   desktopDefaultStatus?(
     context: RequestContext,

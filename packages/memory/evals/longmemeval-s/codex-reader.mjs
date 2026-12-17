@@ -5,8 +5,8 @@ import { homedir } from 'node:os';
 import path, { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { findHanPreviewAnchor } from '../../dist/index.js';
 import { withPrivateTempDirectory, writePrivateTextFile, readTextFile } from '@hi-harness/fs';
+import { clipMemoryPreview, findHanPreviewAnchor } from '../../dist/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MCP_SERVER_PATH = join(__dirname, 'memory-mcp-server.mjs');
@@ -103,29 +103,7 @@ function centerExcerpt(content, query, maxBytes = 1024) {
     }
     center = bestPos;
   }
-  const chars = Array.from(content);
-  let charCenter = 0;
-  let utf16 = 0;
-  while (charCenter < chars.length && utf16 < center) {
-    utf16 += chars[charCenter].length;
-    charCenter++;
-  }
-  let start = Math.max(0, charCenter - Math.floor(maxBytes / 3));
-  let end = start;
-  let bytes = 0;
-  while (end < chars.length) {
-    const b = Buffer.byteLength(chars[end], 'utf8');
-    if (bytes + b > maxBytes) break;
-    bytes += b;
-    end++;
-  }
-  while (start > 0 && bytes < maxBytes - 32) {
-    const b = Buffer.byteLength(chars[start - 1], 'utf8');
-    if (bytes + b > maxBytes) break;
-    start--;
-    bytes += b;
-  }
-  return (start > 0 ? '…' : '') + chars.slice(start, end).join('') + '…（全文见路径）';
+  return clipMemoryPreview(content, center, maxBytes);
 }
 
 /** Format recalled items matching runtime-service memory-context.ts (<system-reminder><memory source="recall">). */

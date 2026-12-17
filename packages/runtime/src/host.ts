@@ -1207,6 +1207,29 @@ export function createRuntimeHost(
       if (closed) throw new Error('runtime_host_closed');
       return [...profiles.values()].filter((p) => permitted(context, p)).map(publicProfile);
     },
+    async quotas(context) {
+      // A preview must never start a CLI, reconnect a failed profile or open a chat.
+      return Promise.all(
+        this.list(context).map(async ({ profileId, kind }) => {
+          const key = defaultKey(context, profileId);
+          const current = connections.get(key);
+          const unavailable = { profileId, kind, limits: [] };
+          if (!current) return unavailable;
+          try {
+            // Only use a connection whose startup promise has already settled.
+            const connection = await Promise.race([current, undefined]);
+            if (!connection || connection.closing || !connection.isCurrent()) return unavailable;
+            const limits = await connection.harness.readRateLimits();
+            if (connections.get(key) !== current || connection.closing || !connection.isCurrent())
+              return unavailable;
+            return { profileId, kind, limits };
+          } catch {
+            // One unavailable provider must not hide other runtimes' balances.
+            return unavailable;
+          }
+        }),
+      );
+    },
     async computerUseApps(context) {
       assertDataScope(context.scope);
       if (closed) throw new Error('runtime_host_closed');

@@ -354,6 +354,10 @@ export function planOperation(
       global: promoted.has(docs.get(op.edit_target)!.memoryId),
     });
   const hasMerge = targets.some((t) => t.type === 'merge');
+  const editTargetConflicted = Boolean(
+    op.edit_target &&
+      targets.some((t) => t.memory_path === op.edit_target && t.type === 'conflict'),
+  );
   let obsolete = false;
   for (const t of targets) {
     const old = docs.get(t.memory_path)!;
@@ -403,7 +407,7 @@ export function planOperation(
       isNewer: true,
       obsolete: false,
     });
-    const edit = t.memory_path === op.edit_target;
+    const edit = merge && t.memory_path === op.edit_target;
     const change: MemoryDocument = {
       ...old,
       ...(edit
@@ -440,7 +444,7 @@ export function planOperation(
   return {
     changes,
     removals,
-    addition: op.type === 'add' && !hasMerge ? result : undefined,
+    addition: (op.type === 'add' || editTargetConflicted) && !hasMerge ? result : undefined,
     targetDetails,
   };
 }

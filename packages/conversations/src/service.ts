@@ -57,9 +57,8 @@ import {
 } from './artifacts.js';
 import {
   deleteGoalModelSelection,
-  readAgentRuntimeSelection,
+  readRuntimeSelection,
   readGoalModelSelection,
-  seedGoalModelSelection,
   selectRuntimePermission,
   initialSidechatPermission,
   withRuntimeSelection as readSelectedRuntime,
@@ -259,6 +258,18 @@ async function matchesLegacyTranscriptReceipt(
 }
 
 export function createConversationService(deps: ConversationDependencies): ConversationService {
+  return createManagedConversationService(deps);
+}
+
+export function createManagedConversationService(
+  deps: ConversationDependencies,
+  runtime?: {
+    permissionModes(
+      context: RequestContext,
+      profileId: string,
+    ): readonly import('@hi-harness/contracts').RuntimePermission[];
+  },
+): ConversationService {
   const contexts = new Map<string, RequestContext>();
   const lanes = new Map<string, Promise<void>>();
   // Per-turn signal that stops awaiting known-unsubmitted preparation (authorize/compile).
@@ -1873,7 +1884,6 @@ export function createConversationService(deps: ConversationDependencies): Conve
         };
         await state.insert('conversation-views', conversation.conversationId, conversation);
         const main = (await state.views({ main: true, limit: 1 }))[0];
-        await seedGoalModelSelection(state.tx, conversation.conversationId, main);
         const selected = await readSelectedRuntime(state.tx, conversation, main);
         await change(state, { type: 'conversation.created', conversation: selected });
         return selected;
@@ -1881,135 +1891,63 @@ export function createConversationService(deps: ConversationDependencies): Conve
     },
     async selectProfile(context, id, profileId, model, permission, sidechatDefault) {
       identifier(profileId);
-      await transaction(context, async (state) => {
+      const affected = await transaction(context, async (state) => {
         const stored = await requireConversation(state, id);
         const main = (await state.views({ main: true, limit: 1 }))[0];
         const view = await readSelectedRuntime(state.tx, stored, main);
-        const sidechat = view.purpose === 'history';
-        if (sidechat && view.runtimeProfileId !== profileId)
-          throw new ApplicationError('conflict', 'History session Runtime cannot be changed');
-        if (sidechat) {
-          const selected =
-            model === undefined && view.runtimeProfileId === profileId
-              ? (view.runtimeModel ?? sidechatDefault)
-              : (model ?? undefined);
-          const level = await selectRuntimePermission(state.tx, view, profileId, permission);
-          if (
-            view.runtimeProfileId === profileId &&
-            JSON.stringify(view.runtimeModel) === JSON.stringify(selected) &&
-            view.runtimePermission === level
-          )
-            return;
-          await writeRuntimeSelection(
-            state.tx,
-            {
-              profileId,
-              ...(selected ? { model: structuredClone(selected) } : {}),
-              ...(level ? { permission: level } : {}),
-            },
-            id,
-          );
-          await change(state, {
-            type: 'conversation.created',
-            conversation: await readSelectedRuntime(state.tx, stored, main),
-          });
-          return;
-        }
-        const paSource = main ?? stored;
-        const pa = await readAgentRuntimeSelection(state.tx, paSource);
-        const {
-          runtimeProfileId: _p,
-          runtimeModel: _m,
-          runtimePermission: _l,
-          ...paBase
-        } = paSource;
-        const paView: ConversationView = {
-          ...paBase,
-          ...(pa?.profileId ? { runtimeProfileId: pa.profileId } : {}),
-          ...(pa?.model ? { runtimeModel: pa.model } : {}),
-          ...(pa?.permission ? { runtimePermission: pa.permission } : {}),
-        };
-        const profileChanged = pa?.profileId !== profileId;
-        const level = await selectRuntimePermission(state.tx, paView, profileId, permission);
-        const permissionChanged = pa?.permission !== level;
+        const history = view.purpose === 'history';
         const goal = view.purpose === 'goal';
-        // Main owns PA runtime, main/default model and PA permission; Goals keep independent models
-        // under the same profile and reset to the new profile's model when the PA profile changes.
-        const paModel = goal
-          ? profileChanged
-            ? (model ?? undefined)
-            : pa?.model
-          : model === undefined && !profileChanged
-            ? pa?.model
+        const profileChanged = view.runtimeProfileId !== profileId;
+        if (history && profileChanged)
+          throw new ApplicationError('conflict', 'History session Runtime cannot be changed');
+        const selected =
+          model === undefined && !profileChanged
+            ? (view.runtimeModel ?? (history ? sidechatDefault : undefined))
             : (model ?? undefined);
-        const paChanged =
+        const modes = runtime?.permissionModes(context, profileId);
+        const requested = await selectRuntimePermission(state.tx, view, profileId, permission);
+        const level = !modes || (requested && modes.includes(requested)) ? requested : undefined;
+        const changed =
           profileChanged ||
-          permissionChanged ||
-          JSON.stringify(pa?.model) !== JSON.stringify(paModel);
-        const selectedGoalModel = goal ? (model ?? undefined) : undefined;
-        const existingGoalModel =
-          goal && !profileChanged && model !== undefined
-            ? await readGoalModelSelection(state.tx, id)
-            : undefined;
-        const shouldWriteGoalModel =
-          goal &&
-          !profileChanged &&
-          model !== undefined &&
-          (existingGoalModel?.profileId !== profileId ||
-            JSON.stringify(existingGoalModel.model) !== JSON.stringify(selectedGoalModel));
-        if (!paChanged && !shouldWriteGoalModel) return;
+          view.runtimePermission !== level ||
+          JSON.stringify(view.runtimeModel) !== JSON.stringify(selected);
+        if (!changed && (!goal || (await readRuntimeSelection(state.tx, id)))) return [];
 
-        const views = paChanged ? await state.views() : [];
-        if (paChanged) {
-          await writeRuntimeSelection(state.tx, {
+        await writeRuntimeSelection(
+          state.tx,
+          {
             profileId,
-            ...(paModel ? { model: structuredClone(paModel) } : {}),
+            ...(selected ? { model: structuredClone(selected) } : {}),
             ...(level ? { permission: level } : {}),
-          });
-          if (profileChanged) {
-            for (const conversation of views) {
-              if (conversation.purpose === 'goal')
-                await deleteGoalModelSelection(state.tx, conversation.conversationId);
-            }
+          },
+          goal || history ? id : undefined,
+        );
+        if (goal) await deleteGoalModelSelection(state.tx, id);
+        if (!changed) return [];
+
+        const affected: string[] = [];
+        for (const conversation of goal || history ? [stored] : await state.views()) {
+          const peer = conversation.conversationId !== id;
+          if (peer) {
+            if (
+              conversation.purpose !== 'goal' ||
+              (await readRuntimeSelection(state.tx, conversation.conversationId))
+            )
+              continue;
+            const legacy = await readGoalModelSelection(state.tx, conversation.conversationId);
+            if (legacy && profileChanged)
+              await deleteGoalModelSelection(state.tx, conversation.conversationId);
+            else if (legacy?.profileId === profileId && view.runtimePermission === level) continue;
           }
-        }
-        if (shouldWriteGoalModel) {
-          await writeGoalModelSelection(state.tx, id, {
-            profileId,
-            ...(selectedGoalModel ? { model: structuredClone(selectedGoalModel) } : {}),
-          });
-        }
-        if (!paChanged) {
-          const modelViewChanged =
-            JSON.stringify(view.runtimeModel) !== JSON.stringify(selectedGoalModel);
-          delete stored.runtimeProfileId;
-          delete stored.runtimeModel;
-          delete stored.runtimePermission;
-          if (modelViewChanged) {
-            await change(state, {
-              type: 'conversation.created',
-              conversation: await readSelectedRuntime(state.tx, stored, main),
-            });
-          }
-          return;
-        }
-        for (const conversation of views) {
-          if (conversation.purpose === 'history') continue;
-          const goalSelection =
-            conversation.purpose === 'goal' && !profileChanged && !permissionChanged
-              ? await readGoalModelSelection(state.tx, conversation.conversationId)
-              : undefined;
-          const unchangedGoal = goalSelection?.profileId === profileId;
-          delete conversation.runtimeProfileId;
-          delete conversation.runtimeModel;
-          delete conversation.runtimePermission;
-          if (unchangedGoal) continue;
+          affected.push(conversation.conversationId);
           await change(state, {
             type: 'conversation.created',
             conversation: await readSelectedRuntime(state.tx, conversation, main),
           });
         }
+        return affected;
       });
+      void affected;
     },
     async main(context) {
       const existing = await read(context, async (state) => {
@@ -2257,7 +2195,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
           });
         }
         for (const { view, profileId, model, permission } of changed) {
-          if (view.purpose === 'goal') {
+          if (
+            view.purpose === 'goal' &&
+            !(await readRuntimeSelection(state.tx, view.conversationId))
+          ) {
             const saved = await readGoalModelSelection(state.tx, view.conversationId);
             if (saved?.profileId === profileId)
               await writeGoalModelSelection(state.tx, view.conversationId, { profileId, model });
@@ -2266,7 +2207,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           await writeRuntimeSelection(
             state.tx,
             { profileId, model, ...(permission ? { permission } : {}) },
-            view.purpose === 'history' ? view.conversationId : undefined,
+            view.purpose === 'history' || view.purpose === 'goal' ? view.conversationId : undefined,
           );
         }
         for (const { view, previous } of changed) {

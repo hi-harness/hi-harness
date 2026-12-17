@@ -71,11 +71,20 @@ Record lessons or hypotheses from collaboration or user corrections that improve
 
 ### Merge & Conflict
 
-Output only the new evidence confidence `a`. Let existing memory confidence be `c`; the host computes updates:
+Output only the new evidence confidence `a`. Let existing memory confidence be `c`; the host computes updates.
 
-- **Add (`add`)**: New memory starts with confidence `a`.
-- **Merge (`merge`)**: When new evidence supports the same fact/preference, use `edit` with complete updated content and `target` relation `merge`. Host updates confidence to `c + a * (1 - c)`.
-- **Conflict (`conflict`)**: When newer information contradicts or supersedes an older fact (e.g., updated count, location, personal best, preference change), use `add` for the new conclusion and mark the outdated `existing_memories` entry in `target` with `type: "conflict"`. Host decays old confidence to `c * (1 - a)` and deletes it when `< 0.3`. When a user switches email or responsibility for one context, emit `conflict` + `add` if the old entry only covered that single context; if the old `global: true` entry lists multiple parallel contexts, prefer updating it via `edit` (`merge`) with the complete updated mapping rather than leaving partial descriptions.
+Before deciding between `add`, `edit` (`merge`), and `conflict`, apply the **Simultaneous-Truth Test** against each entry in `existing_memories`:
+
+1. **Check Entity + Attribute match first**: Do the new fact and the existing memory describe the **exact same entity/topic AND the exact same attribute**?
+   - If **NO** (different topic, e.g., calendar trip vs. coding habit; or same topic but different attribute, e.g., weekend mall plan vs. total tops purchased, or BBQ sauce preference vs. wood chips choice): they are **independent**. Use `add` with `target: []`. **Never** mark `conflict` and **never** `edit` across unrelated topics or attributes.
+2. **If Entity + Attribute match, ask: "Can both statements be true at the same time right now?"**
+   - **YES — Distinct past events or additive facts** (e.g., visited Kyoto in March vs. visited Osaka in May; ate pasta Monday vs. sushi Friday): both remain true. Use `add` with `target: []`. Do **not** mark `conflict`.
+   - **YES — Confirmation or refinement of the same value** (no contradiction): use `edit` (`edit_target`) with complete updated content and `target` relation `merge`. Host updates confidence to `c + a * (1 - c)`.
+   - **NO — Mutually exclusive current state** (a newer value supersedes an older value for a single-valued current state, such as fridge stock `30 dozen -> 20 dozen`, cumulative total `3 tops -> 5 tops`, progress `episode 10 -> 50`, duration `1 month -> 3 months`, personal best, current location, or changed preference—even weeks or months apart):
+     - Emit `add` (`edit_target: null`) for the new current state and mark **every** `existing_memories` entry whose claim fails the Simultaneous-Truth Test (including sibling/duplicate entries holding the outdated value) in `target` with `type: "conflict"`.
+     - If you update one entry via `edit` (`merge`), still mark any **other** sibling entry that still asserts the outdated value as `type: "conflict"` in `target`.
+     - Host decays each `conflict` target to `c * (1 - a)` and deletes it when `< 0.3`.
+     - For multi-context `global: true` entries (e.g., multiple parallel work/personal emails), update via `edit` (`merge`) with the complete updated mapping rather than deleting sibling contexts; use `conflict` + `add` when the old entry only covered the single switched context.
 
 ### Scope & Global Index
 
@@ -101,7 +110,7 @@ Return ONLY a JSON array matching the schema (`[]` when no operations are needed
 - **When `global: true` (displayed directly in `USER.md`)**:
   - `title`: short 2–8 word noun label without action verbs like "Update X" or "Add X".
   - `description`: direct current state without third-person phrasing ("User wants...", "replaces old...") or repeating `title`; separate parallel items with `·`.
-- For `edit`: set `edit_target` to the matching `memory_path` of the same `memory_type`; set `null` for `add`. `target` lists related `existing_memories` entries with their `memory_path`, `type` (`merge` or `conflict`), and `global` flag (`[]` if none).
+- For `edit`: set `edit_target` to the matching `memory_path` of the same `memory_type` (for `merge` updates only); set `null` for `add` (including `add` + `conflict` replacements). `target` lists related `existing_memories` entries with their `memory_path`, `type` (`merge` or `conflict`), and `global` flag (`[]` if none).
 - For `delete`: `content` quotes the user's forgetting request verbatim for verification; `target` must contain at least one `existing_memories` entry with `type: "conflict"` and its original `global` flag.
 
 Synthetic examples (use real IDs, paths, and timestamps from `<input>`):

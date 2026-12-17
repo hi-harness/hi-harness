@@ -10,6 +10,7 @@ import {
 import type { ConversationContextPort } from '@hi-harness/conversations';
 import type { PluginHost } from '@hi-harness/plugin-sdk';
 import { compileMemoryInjection, type MemoryContextAssessor } from '../memory/memory-context.js';
+import type { RecalledMemoryTags } from '../memory/recalled-tags.js';
 import { createPromptService } from '@hi-harness/prompts';
 
 type ReadBudgetPolicy = (
@@ -50,6 +51,7 @@ export async function transformConversationPrompt(
     followup?: { query: string; reminder: string } | undefined;
     local?: PromptMemoryRecall | Promise<PromptMemoryRecall | undefined> | undefined;
     assessor?: MemoryContextAssessor | undefined;
+    recalledTags?: RecalledMemoryTags | undefined;
   } = {},
   readBudgetPolicy?: ReadBudgetPolicy,
   currentTime?: string,
@@ -68,14 +70,30 @@ export async function transformConversationPrompt(
     : input.trigger.text;
   const injectMemory = async (pluginRecalls: readonly PromptMemoryRecall[] = []) => {
     const local = await memory.local;
+    const effectiveQuery = memory.followup?.query ?? recallQuery;
+    if (memory.recalledTags) {
+      memory.recalledTags.setTurnQuery(context, input.conversation.conversationId, effectiveQuery);
+    }
+    const previousMemory = input.previousMemoryContextWindow ?? input.previousMemoryContext;
     return observePreparation('context.inject_memory', () =>
       compileMemoryInjection(context, {
-        query: memory.followup?.query ?? recallQuery,
+        query: effectiveQuery,
         now: input.trigger.createdAt,
         recalls: [...(local ? [local] : []), ...pluginRecalls],
         ...(recent ? { context: recent } : {}),
-        ...(input.previousMemoryContext ? { previous: input.previousMemoryContext } : {}),
+        ...(previousMemory ? { previous: previousMemory } : {}),
         ...(memory.assessor ? { assessor: memory.assessor } : {}),
+        ...(memory.recalledTags
+          ? {
+              assignTag: (readPath: string) =>
+                memory.recalledTags!.register(
+                  context,
+                  input.conversation.conversationId,
+                  readPath,
+                  effectiveQuery,
+                ),
+            }
+          : {}),
         useLocalRrfFallback: !!local,
       }),
     );
@@ -114,9 +132,20 @@ export async function transformConversationPrompt(
         .join('\n\n'),
     );
     const injection = await injectMemory(native.memoryRecalls);
+    const keepSilentBackgroundWindow = Boolean(
+      input.background && !injection.recalledMemories.length,
+    );
+    const nextWindow = keepSilentBackgroundWindow
+      ? input.previousMemoryContextWindow
+      : injection.window;
+    const nextHashes = keepSilentBackgroundWindow
+      ? (input.previousMemoryContextWindow?.entries.map((entry) => entry.hash) ??
+        input.previousMemoryContext)
+      : injection.hashes;
     return {
       ...pack,
-      memoryContext: injection.hashes,
+      ...(nextHashes ? { memoryContext: nextHashes, initialMemoryContext: nextHashes } : {}),
+      ...(nextWindow ? { memoryContextWindow: nextWindow } : {}),
       ...(injection.recalledMemories.length
         ? {
             recalledMemories: injection.recalledMemories,
@@ -149,10 +178,20 @@ export async function transformConversationPrompt(
         ),
     injectMemory(prompt.memoryRecalls),
   ]);
+  const keepSilentBackgroundWindow = Boolean(
+    input.background && !injection.recalledMemories.length,
+  );
+  const nextWindow = keepSilentBackgroundWindow
+    ? input.previousMemoryContextWindow
+    : injection.window;
+  const nextHashes = keepSilentBackgroundWindow
+    ? (input.previousMemoryContextWindow?.entries.map((entry) => entry.hash) ??
+      input.previousMemoryContext)
+    : injection.hashes;
   return {
     ...pack,
-    memoryContext: injection.hashes,
-    initialMemoryContext: injection.initialHashes,
+    ...(nextHashes ? { memoryContext: nextHashes, initialMemoryContext: nextHashes } : {}),
+    ...(nextWindow ? { memoryContextWindow: nextWindow } : {}),
     ...(injection.recalledMemories.length ? { recalledMemories: injection.recalledMemories } : {}),
     ...(injection.initialRecalledMemories.length
       ? { initialRecalledMemories: injection.initialRecalledMemories }

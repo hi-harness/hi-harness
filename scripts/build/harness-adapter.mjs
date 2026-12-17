@@ -83,7 +83,6 @@ if (isolated) {
     'README.md',
     'api.html',
     'driver-api.html',
-    'TODO.md',
     'extension-adapter/README.md',
     'control/README.md',
     'adapters/README.md',

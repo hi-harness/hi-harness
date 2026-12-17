@@ -187,6 +187,10 @@ export async function recallMemory(
     ...(input.filter?.excludeSourceKinds === undefined
       ? {}
       : { excludeSourceKinds: input.filter.excludeSourceKinds }),
+    ...(input.filter?.sourceIds === undefined ? {} : { sourceIds: input.filter.sourceIds }),
+    ...(input.filter?.conversationIds === undefined
+      ? {}
+      : { conversationIds: input.filter.conversationIds }),
     ...(input.filter?.tags === undefined ? {} : { tags: input.filter.tags }),
   };
   const candidateLimit = Math.min(

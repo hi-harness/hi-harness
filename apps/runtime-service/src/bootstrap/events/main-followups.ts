@@ -88,18 +88,20 @@ export async function relatedMainInputs(
       const { sourceId, memoryId, checkScope, text, createdAt } = input;
       const { identifiers, words, pairs } = input;
       if (Date.parse(createdAt) >= before) continue;
-      if (checkScope) {
-        const scope = checkScope.normalize('NFKC').toLowerCase();
-        if (/^[a-z0-9]+$/.test(scope) ? !terms.has(scope) : !normalized.includes(scope)) continue;
-      }
+      const scope = checkScope?.normalize('NFKC').toLowerCase();
+      if (scope && (/^[a-z0-9]+$/.test(scope) ? !terms.has(scope) : !normalized.includes(scope)))
+        continue;
       const matchedCode = [...identifiers].some((id) => terms.has(id));
       if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
       const score =
         (matchedCode ? 6 : 0) +
         3 * words.filter((term) => terms.has(term)).length +
         2 * pairs.filter((term) => terms.has(term)).length;
-      if (score < 6 || score <= (best.get(text)?.score ?? 0)) continue;
-      best.set(text, {
+      if (score < 6) continue;
+      // An identical criterion can apply to two different subjects in the same update.
+      const key = JSON.stringify([scope, text]);
+      if (score <= (best.get(key)?.score ?? 0)) continue;
+      best.set(key, {
         score,
         input: {
           request_id: event.request_id,

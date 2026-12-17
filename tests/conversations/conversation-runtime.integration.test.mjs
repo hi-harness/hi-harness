@@ -1316,3 +1316,82 @@ test('rejects a model switch on an OpenClaw side chat bound by its first turn', 
     },
   );
 });
+
+test('picker probes only the target through the Gateway and gets HTTP 409 for a History switch', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const probes = [];
+  runtimes.list = () => [
+    profile,
+    { profileId: 'pi', kind: 'pi', hostId: 'local', defaultPermission: 'ask' },
+  ];
+  runtimes.capabilities = async (_context, id) => {
+    probes.push(id);
+    return { kind: id };
+  };
+  runtimes.models = async (_context, id) => [
+    {
+      id: 'model',
+      name: 'Model',
+      source: 'native',
+      ...(id === 'codex' ? { reasoningEfforts: ['high'] } : {}),
+    },
+  ];
+  const bundle = createRuntimeConversationService({ storage, runtimes, runtimeProfileId: 'codex' });
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    {
+      conversations: bundle.conversations,
+      services: { conversations: bundle.chat, runtimes },
+      authenticate: async () => owner,
+      status: { protocolVersion: 1, persistence: 'sqlite', execution: 'external' },
+    },
+  );
+  t.after(async () => {
+    await gateway.close();
+    await bundle.close();
+    await storage.close();
+  });
+  const headers = { authorization: 'Bearer picker', 'content-type': 'application/json' };
+  const desktop = createChatClient({
+    request: async (path, method = 'GET', body) => {
+      const response = await fetch(gateway.url + path, {
+        method,
+        headers,
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 200, path);
+      return response.json();
+    },
+  });
+  t.after(() => desktop.close());
+  const directoryEntries = await desktop.profiles(undefined, 'selection');
+  assert.equal(directoryEntries.length, 2);
+  assert.deepEqual(probes, []);
+  const target = directoryEntries.find((p) => p.kind === 'pi');
+  assert.equal(
+    (await desktop.profiles(target.kind, true, target.profileId))[0].availability,
+    'ready',
+  );
+  assert.deepEqual(probes, ['pi']);
+  const main = await desktop.mainConversation();
+  const initial = await desktop.selectRuntime(main.conversationId, {
+    profileId: 'codex',
+    model: { id: 'model', reasoningEffort: 'high' },
+    permission: 'auto',
+  });
+  assert.equal(initial.model.reasoningEffort, 'high');
+  const switched = await desktop.selectRuntime(main.conversationId, {
+    profileId: 'pi',
+    model: { id: 'model' },
+    permission: 'auto',
+  });
+  assert.equal(switched.permission, 'ask');
+  assert.deepEqual(switched.model, { id: 'model' });
+  const history = await bundle.chat.createHistoryDraft(owner, 'codex', randomUUID());
+  const conflict = await fetch(
+    gateway.url + '/v1/chat/conversations/' + history.conversationId + '/runtime',
+    { method: 'POST', headers, body: JSON.stringify({ profileId: 'pi' }) },
+  );
+  assert.equal(conflict.status, 409);
+});

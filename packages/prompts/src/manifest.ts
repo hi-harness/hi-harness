@@ -115,9 +115,9 @@ export const promptManifest = [
   },
   {
     id: 'memory.organize',
-    version: '1.21.0',
+    version: '1.22.0',
     status: 'draft',
-    templatePath: 'templates/memory/organize.v1.21.md',
+    templatePath: 'templates/memory/organize.v1.22.md',
     variables: [],
   },
   {
@@ -1126,9 +1126,9 @@ export const promptManifest = [
   },
   {
     id: 'conversation.system',
-    version: '1.27.0',
+    version: '1.28.0',
     status: 'draft',
-    templatePath: 'templates/conversation/system.v1.27.0.md',
+    templatePath: 'templates/conversation/system.v1.28.0.md',
     variables: [],
   },
   {

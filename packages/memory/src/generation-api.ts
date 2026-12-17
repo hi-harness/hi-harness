@@ -36,6 +36,8 @@ export const inputSchema = z.strictObject({
     z.strictObject({
       conversationId: z.string().min(1),
       messages: z.array(sourceSchema),
+      /** Optional read-only prior turns before this incremental batch for disambiguation only. */
+      contextMessages: z.array(sourceSchema).optional(),
     }),
   ),
 });
@@ -144,6 +146,8 @@ export interface MemoryRequest {
   environment: MemoryInput['environment'];
   events: MemorySource[];
   sessions: MemorySource[];
+  /** Read-only prior turns before this incremental session batch (background only, never citable as evidence). */
+  sessionContext?: MemorySource[];
   outputSchema: Record<string, unknown>;
   existingContext?: MemoryExistingContext;
   globalMemories?: {

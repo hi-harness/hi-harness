@@ -367,6 +367,105 @@ test('action windows reserve default cooldown early but honor an explicit interv
   );
 });
 
+for (const { label, timezone, now, endHour, endMinute, expected, claim = false } of [
+  {
+    label: 'the first occurrence of a repeated hour',
+    timezone: 'America/New_York',
+    now: '2026-11-01T05:30:00Z',
+    endHour: 1,
+    endMinute: 45,
+    expected: '2026-11-01T05:45:00.000Z',
+  },
+  {
+    label: 'the second occurrence of a repeated hour',
+    timezone: 'America/New_York',
+    now: '2026-11-01T06:30:00Z',
+    endHour: 1,
+    endMinute: 45,
+    expected: '2026-11-01T06:45:00.000Z',
+  },
+  {
+    label: 'a desktop claim in the second occurrence of a repeated hour',
+    timezone: 'America/New_York',
+    now: '2026-11-01T06:30:00Z',
+    endHour: 1,
+    endMinute: 45,
+    expected: '2026-11-01T06:45:00.000Z',
+    claim: true,
+  },
+  {
+    label: 'a repeated half hour',
+    timezone: 'Australia/Lord_Howe',
+    now: '2026-04-04T15:10:00Z',
+    endHour: 1,
+    endMinute: 45,
+    expected: '2026-04-04T15:15:00.000Z',
+  },
+  {
+    label: 'an ordinary overnight quiet period',
+    timezone: 'America/New_York',
+    now: '2026-11-02T04:30:00Z',
+    endHour: 1,
+    endMinute: 45,
+    expected: '2026-11-02T06:45:00.000Z',
+  },
+  {
+    label: 'an end time in a spring-forward gap',
+    timezone: 'America/New_York',
+    now: '2026-03-08T06:30:00Z',
+    endHour: 2,
+    endMinute: 30,
+    expected: '2026-03-08T07:30:00.000Z',
+  },
+]) {
+  test(`quiet hours recover at their local end during ${label}`, async (t) => {
+    const previousTimezone = process.env.TZ;
+    process.env.TZ = timezone;
+    t.after(() => {
+      if (previousTimezone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTimezone;
+    });
+    const f = await fixture(t);
+    f.state.time = new Date(now);
+    await f.service.settings(context, {
+      quietEnabled: !claim,
+      quietStart: 22,
+      quietStartMinute: 0,
+      quietEnd: endHour,
+      quietEndMinute: endMinute,
+      cooldownMinutes: 0,
+    });
+    let deferred = await settled(f.service, (await f.request()).requestId);
+    if (claim) {
+      assert.equal(deferred.status, 'written');
+      await f.service.settings(context, { quietEnabled: true });
+      assert.deepEqual(
+        await f.service.claim(context, deferred.requestId, 'desktop_notification'),
+        {},
+      );
+      deferred = await f.service.get(context, deferred.requestId);
+    }
+    assert.equal(deferred.status, 'deferred');
+    assert.equal(deferred.deferReason, 'quiet_hours');
+    assert.equal(deferred.nextReviewAt, expected);
+    assert.deepEqual(
+      await f.service.claim(context, deferred.requestId, 'desktop_notification'),
+      {},
+    );
+
+    await f.service.close();
+    f.state.time = new Date(expected);
+    const restarted = f.create();
+    await restarted.resume(context);
+    const awake = await settled(restarted, deferred.requestId);
+    assert.equal(awake.status, 'written');
+    assert.equal(f.state.delivered.length, 1, 'recovery must not duplicate the conversation copy');
+    assert.ok(
+      (await restarted.claim(context, deferred.requestId, 'desktop_notification')).deliveryId,
+    );
+  });
+}
+
 test('source-based urgency is bounded by explicit preferences, quiet hours and daily quota', async (t) => {
   const f = await fixture(t);
   f.deps.verifyCooldownException = async () => true;

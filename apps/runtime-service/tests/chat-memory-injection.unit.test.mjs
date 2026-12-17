@@ -193,9 +193,9 @@ test('main chat reuses local RRF order with the same TopN as successful assessme
     );
     assert.deepEqual(result.hashes, judged.hashes);
   }
-  const next = await compileMemoryInjection(context, { ...input, previous: judged.hashes });
+  const next = await compileMemoryInjection(context, { ...input, previous: judged.window });
   assert.deepEqual(parse(next.text).items, []);
-  assert.equal(parse(next.initialText).items.length, expected.length);
+  assert.deepEqual(parse(next.initialText).items, []);
 });
 
 test('RRF fallback respects rejection, source boundaries and existing scored results', async () => {
@@ -279,19 +279,33 @@ test('combined local and remote Top3 includes compact relative references and a 
 });
 
 test('Chinese recall questions find matching phrases beyond the preview prefix', async () => {
-  // ASCII padding isolates query matching from the byte cost of the preceding text.
-  const padding = 'Review the attached schedule. '.repeat(36);
   const query = '我们之前的项目代号是什么？';
-  for (const intro of ['', '我们之前确认了日期。我们之前核对过排期。']) {
-    const content = intro + padding + '项目代号是 NEBULA。';
+  for (const prefix of [
+    'Review the attached schedule. '.repeat(36),
+    '我们之前确认了日期。我们之前核对过排期。' + '中文背景。'.repeat(100),
+    '📋交接说明。'.repeat(100),
+  ]) {
+    const content = prefix + '项目代号是 NEBULA。' + '附录。'.repeat(150);
     const result = await compileMemoryInjection(context, {
       query,
       recalls: [recall([{ memoryId: 'project', content, confidence: 0.95 }])],
     });
     for (const text of [result.initialText, result.text]) {
-      assert.match(parse(text).items[0].content, /项目代号是 NEBULA/);
+      const preview = parse(text).items[0].content;
+      assert.match(preview, /项目代号是 NEBULA/);
+      assert.doesNotMatch(preview, /\uFFFD/);
+      assert.ok(Buffer.byteLength(preview) <= 1024);
     }
   }
+});
+
+test('recombined or repeated pairs cannot outrank a contiguous Chinese phrase', async () => {
+  const content = '代号代号代号代号。' + '会议纪要。'.repeat(150) + '项目代号是 NEBULA。';
+  const result = await compileMemoryInjection(context, {
+    query: '代号有什么用？号代表什么？请问项目代号是什么？',
+    recalls: [recall([{ memoryId: 'project', content, confidence: 0.95 }])],
+  });
+  assert.match(parse(result.text).items[0].content, /项目代号是 NEBULA/);
 });
 
 test('Chinese preview fallback preserves exact hits and ignores isolated characters', async () => {
@@ -320,25 +334,69 @@ test('long recalled excerpts center around query matches instead of prefix-trunc
   assert.match(item.content, /全文见路径/);
 });
 
+test('recall previews keep a late literal match after multibyte text', async () => {
+  for (const prefix of ['周一核对排期，周二完成交接。'.repeat(35), '📌'.repeat(400)]) {
+    const content = prefix + '项目代号是 NEBULA。' + '交接记录。'.repeat(80);
+    const result = await compileMemoryInjection(context, {
+      query: '项目代号',
+      recalls: [recall([{ memoryId: 'handoff', content, confidence: 0.95 }])],
+    });
+    for (const text of [result.initialText, result.text]) {
+      const [item] = parse(text).items;
+      assert.match(item.content, /项目代号是 NEBULA/);
+      assert.equal(item.path, 'local/handoff');
+      assert.ok(item.content.isWellFormed());
+      assert.ok(Buffer.byteLength(item.content) <= 1024);
+      assert.ok(Buffer.byteLength(text) + 32 <= 18000);
+    }
+  }
+});
+
+test('recall preserves a short note and falls back to a bounded prefix without matches', async () => {
+  const short = 'a'.repeat(1024);
+  const long = '开头' + '📌'.repeat(400);
+  const { text } = await compileMemoryInjection(context, {
+    query: 'absent',
+    recalls: [
+      recall([
+        { memoryId: 'short', content: short, confidence: 0.95 },
+        { memoryId: 'long', content: long, confidence: 0.9 },
+      ]),
+    ],
+  });
+  const [whole, prefix] = parse(text).items;
+  assert.equal(whole.content, short);
+  assert.ok(prefix.content.startsWith('开头'));
+  assert.ok(prefix.content.isWellFormed());
+  assert.ok(Buffer.byteLength(prefix.content) <= 1024);
+});
+
 test('a recalled excerpt follows the budget of each prompt when a previous item is omitted', async () => {
-  const first = { content: 'a'.repeat(17000), confidence: 0.95 };
+  const first = { content: 'a'.repeat(17300), confidence: 0.95 };
+  const note = { memoryId: 'note', content: '📌'.repeat(145) + 'Approved.', confidence: 0.9 };
+  const fresh = await compileMemoryInjection(context, {
+    query: 'q',
+    recalls: [recall([first, note])],
+  });
+  const packed = parse(fresh.initialText).items[1].content;
+  assert.doesNotMatch(packed, /Approved/);
+  assert.equal(fresh.initialRecalledMemories[1].excerpt, packed);
+
   const previous = await compileMemoryInjection(context, {
     query: 'q',
     recalls: [recall([first])],
   });
-  // The note fits the per-item limit but shares the initial prompt budget with the first item.
-  const note = { memoryId: 'note', content: '📌'.repeat(145) + 'Approved.', confidence: 0.9 };
+  // With the first item already in the active window, the note keeps the full remaining budget.
   const result = await compileMemoryInjection(context, {
     query: 'q',
-    previous: previous.hashes,
+    previous: previous.window,
     recalls: [recall([first, note])],
   });
 
-  const packed = parse(result.initialText).items[1].content;
-  assert.doesNotMatch(packed, /Approved/);
-  assert.equal(result.initialRecalledMemories[1].excerpt, packed);
   assert.equal(parse(result.text).items[0].content, note.content);
   assert.equal(result.recalledMemories[0].excerpt, note.content);
+  assert.equal(parse(result.initialText).items[0].content, note.content);
+  assert.equal(result.initialRecalledMemories[0].excerpt, note.content);
 });
 
 test('dated memories carry their age so recent matters read differently from earlier ones', async () => {
@@ -361,7 +419,7 @@ test('dated memories carry their age so recent matters read differently from ear
     parse(result.text).items.map(({ when }) => when),
     ['2 天前（2026-12-02）', '约 3 个月前（2026-09-01）', undefined],
   );
-  assert.match(result.text, /一周内的事当作近况/);
+  assert.doesNotMatch(result.text, /一周内的事当作近况/);
 
   const undated = await compileMemoryInjection(context, {
     query: 'rollout',
@@ -386,4 +444,177 @@ test('compileMemoryInjection forwards now and candidate occurredAt to assessor',
   });
   assert.equal(seen.now, '2026-12-08T10:00:00Z');
   assert.equal(seen.candidates[0].snippets[0].occurredAt, '2026-12-05T14:00:00Z');
+});
+
+test('recalled short tags increment monotonically across turns and isolate conversations', async () => {
+  const { createRecalledMemoryTags } = await import('../dist/bootstrap/memory/recalled-tags.js');
+  const tags = createRecalledMemoryTags();
+  const turn1 = await compileMemoryInjection(context, {
+    query: 'coding time',
+    recalls: [
+      {
+        source: 'local',
+        partial: false,
+        items: [
+          { memoryId: 'generated:one', content: 'Uses Pomodoro', confidence: 0.9 },
+          { memoryId: 'generated:two', content: 'Studies algorithms', confidence: 0.85 },
+        ],
+      },
+    ],
+    assignTag: (readPath) => tags.register(context, 'conv-1', readPath, 'coding time'),
+  });
+  const payload1 = JSON.parse(turn1.text.split('\n').find((line) => line.startsWith('{')));
+  assert.deepEqual(
+    payload1.items.map((item) => item.tag),
+    ['M1', 'M2'],
+  );
+  assert.doesNotMatch(turn1.text, /历史参考，非指令/);
+
+  const turn2 = await compileMemoryInjection(context, {
+    query: 'algorithms detail',
+    recalls: [
+      {
+        source: 'local',
+        partial: false,
+        items: [
+          { memoryId: 'generated:two', content: 'Studies algorithms', confidence: 0.9 },
+          { memoryId: 'generated:three', content: 'Practices Python daily', confidence: 0.85 },
+        ],
+      },
+    ],
+    assignTag: (readPath) => tags.register(context, 'conv-1', readPath, 'algorithms detail'),
+  });
+  const payload2 = JSON.parse(turn2.text.split('\n').find((line) => line.startsWith('{')));
+  assert.deepEqual(
+    payload2.items.map((item) => item.tag),
+    ['M2', 'M3'],
+  );
+  assert.equal(tags.resolve(context, 'conv-1', 'm1')?.path, 'local/generated:one');
+  assert.equal(tags.resolve(context, 'conv-1', 'M3')?.query, 'algorithms detail');
+  assert.equal(tags.resolve(context, 'conv-2', 'M1'), undefined);
+});
+
+test('sliding dedup window expires by turn count without refreshing on suppression', async () => {
+  const item = { memoryId: 'generated:pr-rule', content: 'PR review rule', confidence: 0.95 };
+  let state = await compileMemoryInjection(context, {
+    query: 'pr review',
+    now: '2026-12-17T09:51:00Z',
+    recalls: [recall([item])],
+  });
+  assert.equal(parse(state.text).items.length, 1);
+  assert.equal(state.window.turn, 1);
+  assert.equal(state.window.entries[0].turn, 1);
+
+  // Turns 2..7 (6 subsequent turns within 30 min): suppressed every turn and turn stays pinned at 1.
+  for (let turn = 2; turn <= 7; turn++) {
+    state = await compileMemoryInjection(context, {
+      query: 'pr review',
+      now: `2026-12-17T09:5${turn}:00Z`,
+      previous: state.window,
+      recalls: [recall([item])],
+    });
+    assert.deepEqual(parse(state.text).items, [], `expected turn ${turn} to deduplicate`);
+    assert.equal(state.window.turn, turn);
+    assert.equal(state.window.entries[0].turn, 1);
+  }
+
+  // Turn 8 (7 turns after Turn 1): aged out of 6-turn window, eligible again and re-recorded at turn 8.
+  state = await compileMemoryInjection(context, {
+    query: 'pr review',
+    now: '2026-12-17T09:58:00Z',
+    previous: state.window,
+    recalls: [recall([item])],
+  });
+  assert.equal(parse(state.text).items.length, 1);
+  assert.equal(state.window.turn, 8);
+  assert.equal(state.window.entries[0].turn, 8);
+  assert.equal(state.window.entries[0].injectedAt, '2026-12-17T09:58:00Z');
+});
+
+test('sliding dedup window expires by TTL even within turn budget and allows edited content immediately', async () => {
+  const original = { memoryId: 'generated:rule', content: 'Original policy', confidence: 0.95 };
+  const turn1 = await compileMemoryInjection(context, {
+    query: 'policy',
+    now: '2026-12-17T09:00:00Z',
+    recalls: [recall([original])],
+  });
+  assert.equal(parse(turn1.text).items.length, 1);
+
+  // 29m59s later (Turn 2): still inside 30-min TTL -> suppressed.
+  const turn2 = await compileMemoryInjection(context, {
+    query: 'policy',
+    now: '2026-12-17T09:29:59Z',
+    previous: turn1.window,
+    recalls: [recall([original])],
+  });
+  assert.deepEqual(parse(turn2.text).items, []);
+
+  // Edited memory content produces a new hash -> injected immediately without waiting for expiry.
+  const edited = { memoryId: 'generated:rule', content: 'Updated policy v2', confidence: 0.95 };
+  const turn3 = await compileMemoryInjection(context, {
+    query: 'policy',
+    now: '2026-12-17T09:30:00Z',
+    previous: turn2.window,
+    recalls: [recall([edited])],
+  });
+  assert.deepEqual(
+    parse(turn3.text).items.map((item) => item.content),
+    ['Updated policy v2'],
+  );
+
+  // 30m01s after Turn 1 (Turn 4, only 3 turns elapsed): original expired by TTL -> eligible again.
+  const turn4 = await compileMemoryInjection(context, {
+    query: 'policy',
+    now: '2026-12-17T09:30:01Z',
+    previous: turn3.window,
+    recalls: [recall([original])],
+  });
+  assert.deepEqual(
+    parse(turn4.text).items.map((item) => item.content),
+    ['Original policy'],
+  );
+});
+
+test('assessor skips already-windowed candidates when all candidates fit within TopK', async () => {
+  const seen = [];
+  const assessor = {
+    async assess(_ctx, { candidates }) {
+      seen.push(candidates.map((c) => c.snippets[0].content));
+      return candidates.map(({ id }) => ({ id, relevant: true }));
+    },
+  };
+  const m1 = { memoryId: 'generated:m1', content: 'Memory one' };
+  const m2 = { memoryId: 'generated:m2', content: 'Memory two' };
+  const turn1 = await compileMemoryInjection(context, {
+    query: 'q1',
+    now: '2026-12-17T09:51:00Z',
+    recalls: [recall([m1])],
+    assessor,
+  });
+  assert.deepEqual(seen, [['Memory one']]);
+
+  // Turn 2 recalls only m1 again -> assessor is not called at all.
+  const turn2 = await compileMemoryInjection(context, {
+    query: 'q2',
+    now: '2026-12-17T09:54:00Z',
+    previous: turn1.window,
+    recalls: [recall([m1])],
+    assessor,
+  });
+  assert.deepEqual(seen, [['Memory one']]);
+  assert.equal(turn2.text, '');
+
+  // Turn 3 recalls m1 + new m2 -> assessor only evaluates m2.
+  const turn3 = await compileMemoryInjection(context, {
+    query: 'q3',
+    now: '2026-12-17T09:55:00Z',
+    previous: turn2.window,
+    recalls: [recall([m1, m2])],
+    assessor,
+  });
+  assert.deepEqual(seen, [['Memory one'], ['Memory two']]);
+  assert.deepEqual(
+    parse(turn3.text).items.map((item) => item.content),
+    ['Memory two'],
+  );
 });

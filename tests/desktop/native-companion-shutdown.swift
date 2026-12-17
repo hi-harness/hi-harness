@@ -57,6 +57,16 @@ enum CollectorApp {
                 // Exercise the actual transport without ever creating a visible pet or window.
                 model.resetIdentity()
                 try await until { model.items.count == 1 }
+                let usage = model.usage
+                precondition(usage.mode == .closed && usage.profiles == nil)
+                usage.hover(true)
+                try await until { usage.updatedAt != nil }
+                precondition(usage.mode == .preview && usage.profiles?.first?.limits.first?.remainingPercent == 0)
+                usage.hover(false)
+                try await until { usage.mode == .closed }
+                usage.toggle()
+                try await until { usage.updatedAt != nil }
+                precondition(usage.mode == .pinned)
                 _ = try await accounts.request("/test/invalidate", post: true)
                 for _ in 0..<100 {
                     let status = try await accounts.request("/test/status") as! [String: Any]
@@ -66,6 +76,7 @@ enum CollectorApp {
                 let status = try await accounts.request("/test/status") as! [String: Any]
                 guard status["waiting"] as? Bool == true else { throw NSError(domain: "shutdown-request-not-started", code: 1) }
                 model.close()
+                precondition(usage.mode == .closed && usage.profiles == nil && usage.updatedAt == nil)
                 guard model.items.isEmpty && model.activeWork.isEmpty && model.speech == nil else { throw NSError(domain: "shutdown-left-visible-state", code: 2) }
                 guard model.unreadCount == 0 && model.runningCount == 0 && model.queuedCount == 0 else { throw NSError(domain: "shutdown-left-work-state", code: 3) }
                 _ = try await accounts.request("/test/release", post: true)
