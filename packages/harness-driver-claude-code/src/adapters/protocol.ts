@@ -105,7 +105,8 @@ export class ClaudeCodeClient {
     requestId: string,
     request: Record<string, unknown>,
   ) => Promise<Record<string, unknown>>;
-  onExit?: (error: ClaudeTransportError) => void;
+  onProcessExit?: () => void;
+  onDisconnect?: (error: ClaudeTransportError) => void;
 
   private readonly pending = new Map<string, PendingControlRequest>();
   private buffer = '';
@@ -122,10 +123,15 @@ export class ClaudeCodeClient {
 
     // Process exit stops writes, but stdout may still contain a complete result.
     this.exitPromise = new Promise<void>((resolve) => {
-      child.once('exit', () => resolve());
+      child.once('exit', () => {
+        resolve();
+        if (this.shutdown) return;
+        if (this.pending.size) this.rejectAll(this.transportError('runtime_connection_lost'));
+        this.onProcessExit?.();
+      });
       child.once('close', () => {
         resolve();
-        this.finishOutput();
+        this.finish('runtime_connection_lost');
       });
       child.once('error', (error) => {
         resolve();
@@ -145,7 +151,7 @@ export class ClaudeCodeClient {
     child.stdout.on('data', (chunk: string) => {
       if (!this.shutdown) this.consume(chunk);
     });
-    child.stdout.once('end', () => this.finishOutput());
+    child.stdout.once('end', () => this.finish('runtime_connection_lost'));
     child.stdout.on('error', (error) => {
       this.finish('runtime_connection_lost', `Claude Code stdout error: ${error.message}`);
     });
@@ -165,22 +171,22 @@ export class ClaudeCodeClient {
     return !this.shutdown && this.processRunning && !this.child.killed && this.child.stdin.writable;
   }
 
-  private finishOutput(): void {
+  private transportError(reason: RunFailureReason, detail?: string): ClaudeTransportError {
     const status = this.child.exitCode ?? this.child.signalCode;
-    this.finish(
-      'runtime_connection_lost',
-      status === null ? 'Claude Code stdout ended' : `Claude Code CLI exited (${status})`,
-    );
+    const stderr = this.stderrText.trim();
+    const message =
+      this.startupError ||
+      detail ||
+      (status === null ? 'Claude Code stdout ended' : `Claude Code CLI exited (${status})`);
+    return new ClaudeTransportError(reason, stderr ? `${message}: ${stderr}` : message);
   }
 
-  private finish(reason: RunFailureReason, detail: string): void {
+  private finish(reason: RunFailureReason, detail?: string): void {
     if (this.shutdown) return;
     this.shutdown = Promise.resolve().then(() => this.terminate());
-    const stderr = this.stderrText.trim();
-    const message = this.startupError || detail;
-    const error = new ClaudeTransportError(reason, stderr ? `${message}: ${stderr}` : message);
+    const error = this.transportError(reason, detail);
     this.rejectAll(error);
-    this.onExit?.(error);
+    this.onDisconnect?.(error);
   }
 
   static async start(
@@ -227,6 +233,7 @@ export class ClaudeCodeClient {
   }
 
   private handleMessage(message: ClaudeStreamMessage): void {
+    if (message.type === 'control_request' && !this.alive) return;
     if (message.type === 'control_response' && message.response) {
       const response = message.response;
       const requestId = typeof response.request_id === 'string' ? response.request_id : '';
@@ -421,6 +428,7 @@ export class ClaudeCodeClient {
         // Process already exited.
       }
     }
+    await this.waitForExit();
     // Descendants can keep the pipes open even after the CLI has exited.
     stdin.destroy();
     stdout.destroy();

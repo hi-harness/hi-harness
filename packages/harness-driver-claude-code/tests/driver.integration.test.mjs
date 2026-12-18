@@ -30,7 +30,7 @@ function makeHarness(cwd, extra = {}) {
   });
 }
 
-async function startTurn(t, timeoutMs = 10_000) {
+async function openSession(t, timeoutMs = 10_000) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
@@ -44,15 +44,23 @@ async function startTurn(t, timeoutMs = 10_000) {
     child.emit('exit', child.exitCode, signal);
   }
   const client = new ClaudeCodeClient(child);
-  t.mock.method(ClaudeCodeClient, 'start', async () => ({ client, info: {} }));
+  t.mock.method(ClaudeCodeClient, 'start', async ({ onControlRequest }) => {
+    client.onControlRequest = onControlRequest;
+    return { client, info: {} };
+  });
   const driver = new ClaudeCodeDriver({ cwd: process.cwd(), timeoutMs });
   t.after(() => driver.dispose());
-  const id = await driver.create({ tools: [] });
+  const id = await driver.create({ tools: [{ name: 'edit', inputSchema: {} }] });
+  return { child, client, driver, id, exit };
+}
+
+async function startTurn(t, timeoutMs, execution, callTool = async () => null) {
+  const session = await openSession(t, timeoutMs);
   const controller = new AbortController();
-  const sent = once(child.stdin, 'data');
-  const turn = driver.run(id, 'Hello', async () => null, controller.signal);
+  const sent = once(session.child.stdin, 'data');
+  const turn = session.driver.run(session.id, 'Hello', callTool, controller.signal, execution);
   await sent;
-  return { child, client, driver, turn, controller, exit };
+  return { ...session, turn, controller };
 }
 
 const reply = JSON.stringify({ type: 'result', subtype: 'success', result: '中文答复' }) + '\n';
@@ -108,17 +116,155 @@ for (const boundary of ['stdout end', 'child close']) {
   });
 }
 
-for (const action of ['idle timeout', 'cancel', 'dispose']) {
-  test('Claude Code with stdout held open after exit: ' + action, { timeout: 1000 }, async (t) => {
-    const { turn, exit, driver, controller } = await startTurn(
+const requests = [
+  { subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 'bash' },
+  {
+    subtype: 'can_use_tool',
+    tool_name: 'AskUserQuestion',
+    input: { questions: [{ question: 'Color?' }] },
+  },
+  {
+    subtype: 'mcp_message',
+    server_name: 'hh',
+    message: { id: 1, method: 'tools/call', params: { name: 'edit' } },
+  },
+]
+  .map(
+    (request, i) =>
+      JSON.stringify({ type: 'control_request', request_id: 'r' + i, request }) + '\n',
+  )
+  .join('');
+
+for (const timing of ['before exit', 'after exit']) {
+  test('Claude Code handles control requests read ' + timing, { timeout: 1000 }, async (t) => {
+    const calls = [];
+    const expired = [];
+    const pending = new Promise(() => {});
+    let beforeExecute;
+    const execution = {
+      admitted() {},
+      started() {},
+      emit() {},
+      async approve({ id }) {
+        calls.push(id);
+        return pending;
+      },
+      async requestUserInput({ id }) {
+        calls.push(id);
+        return pending;
+      },
+      expireApproval(id) {
+        expired.push(id);
+      },
+      expireUserInput(id) {
+        expired.push(id);
+      },
+    };
+    const { child, turn, exit } = await startTurn(
       t,
-      action === 'dispose' ? 10_000 : 100,
+      100,
+      execution,
+      async (name, args, id, check) => {
+        calls.push(name);
+        beforeExecute = check;
+        return pending;
+      },
     );
+    if (timing === 'before exit') {
+      child.stdout.write(requests);
+      assert.deepEqual(calls, ['bash', 'r1', 'edit']);
+      exit();
+      assert.deepEqual([...expired], ['bash', 'r1']);
+      assert.throws(() => beforeExecute(), /closed/);
+      const result = await turn;
+      assert.equal(result.status, 'unknown');
+      assert.equal(result.failureReason, 'runtime_timeout');
+      assert.deepEqual(expired, ['bash', 'r1']);
+    } else {
+      exit();
+      child.stdout.write(requests + reply);
+      const result = await turn;
+      assert.deepEqual(calls, []);
+      assert.equal(result.status, 'completed');
+      assert.equal(result.text, '中文答复');
+    }
+  });
+}
+
+for (const timing of ['before response', 'after response', 'without response']) {
+  test(
+    'Claude Code never starts an unsent turn on setup exit ' + timing,
+    { timeout: 1000 },
+    async (t) => {
+      const { child, driver, id, exit } = await openSession(t);
+      driver.setModel(id, { id: 'opus' });
+      const events = [];
+      const writes = [];
+      child.stdin.on('data', (chunk) => writes.push(JSON.parse(chunk)));
+      const turn = driver.run(id, 'Hello', async () => null, undefined, {
+        admitted() {
+          events.push('admitted');
+        },
+        started() {
+          events.push('started');
+        },
+      });
+      assert.equal(writes[0].request.subtype, 'set_model');
+      const response =
+        JSON.stringify({
+          type: 'control_response',
+          response: { request_id: writes[0].request_id, subtype: 'success', response: {} },
+        }) + '\n';
+      if (timing === 'after response') child.stdout.write(response);
+      exit();
+      if (timing === 'before response') child.stdout.write(response);
+      const result = await turn;
+      assert.deepEqual(events, []);
+      assert.equal(writes.length, 1);
+      assert.equal(result.status, 'failed');
+      assert.equal(result.failureReason, 'runtime_connection_lost');
+    },
+  );
+}
+
+test('Claude Code waits for exit after SIGKILL before releasing pipes', async (t) => {
+  const { child, driver, exit } = await openSession(t);
+  const signals = [];
+  child.kill = (signal) => signals.push(signal);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const disposed = driver.dispose();
+  await new Promise(setImmediate);
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    t.mock.timers.tick(1500);
+    await new Promise(setImmediate);
+    assert.equal(signals.at(-1), signal);
+  }
+  assert.equal(child.stdout.destroyed, false);
+  exit('SIGKILL');
+  await disposed;
+  assert.equal(child.stdout.destroyed, true);
+});
+
+for (const action of ['idle timeout', 'cancel', 'interrupt', 'dispose', 'exit during cancel']) {
+  test('Claude Code with stdout held open after exit: ' + action, { timeout: 1000 }, async (t) => {
+    let runId;
+    const { turn, exit, driver, controller, id } = await startTurn(
+      t,
+      action === 'idle timeout' ? 100 : 10_000,
+      {
+        admitted() {},
+        started(value) {
+          runId = value;
+        },
+      },
+    );
+    if (action === 'exit during cancel') controller.abort();
     exit();
     if (action === 'cancel') controller.abort();
+    if (action === 'interrupt') await driver.interrupt(id, runId);
     if (action === 'dispose') await driver.dispose();
     const result = await turn;
-    if (action === 'cancel') {
+    if (action === 'cancel' || action === 'interrupt' || action === 'exit during cancel') {
       assert.equal(result.status, 'cancelled');
     } else {
       assert.equal(result.status, 'unknown');
