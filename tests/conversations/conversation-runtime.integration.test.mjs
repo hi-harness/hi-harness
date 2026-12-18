@@ -1058,6 +1058,140 @@ test('selectRuntime session initialization does not compile historical non-user 
   assert.equal(runtimes.sessions.at(-1)?.context.runtime?.model?.id, 'model-b');
 });
 
+for (const change of [
+  'model',
+  'deferred model',
+  'queued model',
+  'queued reasoning effort',
+  'system prompt',
+  'provider',
+]) {
+  test(`a ${change} change restores history only when a new native session is needed`, async (t) => {
+    const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+    const queued = change.startsWith('queued');
+    const runtimes = fakeRuntimes({ approvals: queued });
+    if (change === 'deferred model' || change === 'provider')
+      runtimes.list = () => [{ ...profile, deferSessionCreation: true }];
+    const first = { id: 'a', provider: 'initial' };
+    const next =
+      change === 'provider'
+        ? { id: 'b', provider: 'other' }
+        : change === 'queued reasoning effort'
+          ? { ...first, reasoningEffort: 'high' }
+          : { id: 'b', provider: 'initial' };
+    runtimes.models = async () => [{ ...first, reasoningEfforts: ['high'] }, next];
+    const adapter = await runtimes.acquire(owner, profile);
+    const updates = [];
+    // This adapter supports next-turn model changes without an eager capability probe.
+    adapter.updateSessionModel = async (session, pack) => {
+      updates.push([session.nativeSessionId, pack.runtime.model]);
+    };
+    adapter.updateSessionSystemPrompt = async (session, pack) => {
+      updates.push([session.nativeSessionId, pack.runtime.systemPrompt]);
+    };
+    let prompt = 'initial instructions';
+    const compiles = [];
+    const bundle = createRuntimeConversationService({
+      storage,
+      runtimes,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+      defaultModel: async () => first,
+      prepareSessionInstructions(_context, _input, pack) {
+        pack.runtime = { ...pack.runtime, systemPrompt: prompt };
+      },
+      context: {
+        supportsIncrementalHistory: true,
+        async compile(context, input) {
+          const pack = await compileConversationContext(context, input);
+          if (input.trigger.text === 'next turn') compiles.push(!!input.continuationOnly);
+          return pack;
+        },
+      },
+    });
+    t.after(async () => {
+      runtimes.approval.resolve();
+      await bundle.close();
+      await storage.close();
+    });
+    const { conversationId } = await bundle.chat.main(owner, 'codex');
+    const send = (text) =>
+      bundle.conversations.send(owner, {
+        conversationId,
+        clientMessageId: randomUUID(),
+        text,
+      });
+    const finished = async () =>
+      (await bundle.conversations.snapshot(owner)).turns.at(-1)?.state === 'succeeded';
+    await send('remember ALPHA-7788');
+    await eventually(queued ? () => runtimes.calls.length === 1 : finished);
+    const { nativeSessionId } = await bundle.chat.get(owner, conversationId);
+    assert.ok(nativeSessionId);
+    if (change === 'system prompt') prompt = 'updated instructions';
+    else
+      await bundle.chat.selectRuntime(owner, conversationId, { profileId: 'codex', model: next });
+    if (queued) {
+      assert.deepEqual(updates, []);
+      runtimes.approval.resolve();
+      await eventually(finished);
+    }
+    await send('next turn');
+    await eventually(() => runtimes.calls.length === 2);
+    await eventually(finished);
+    const latest = await bundle.chat.get(owner, conversationId);
+    const instruction = runtimes.calls[1].context.instruction;
+    assert.match(instruction, /next turn/);
+    if (change === 'provider') {
+      assert.notEqual(latest.nativeSessionId, nativeSessionId);
+      assert.deepEqual(updates, []);
+      assert.match(instruction, /ALPHA-7788/);
+    } else {
+      assert.equal(latest.nativeSessionId, nativeSessionId);
+      assert.deepEqual(updates, [[nativeSessionId, change === 'system prompt' ? prompt : next]]);
+      assert.doesNotMatch(instruction, /ALPHA-7788/);
+      assert.deepEqual(compiles, [true]);
+    }
+  });
+}
+
+test('a full retry can only use a continuation for the same live context baseline', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const attempts = [];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: {
+      supportsIncrementalHistory: true,
+      async compile(context, input) {
+        const pack = await compileConversationContext(context, input);
+        attempts.push(!!input.continuationOnly);
+        // Force a full retry once with an intact baseline, then with a different one.
+        if (input.trigger.text === 'retry' && input.continuationOnly) delete pack.continuation;
+        if (input.trigger.text === 'changed') pack.continuationKey = 'different';
+        return pack;
+      },
+    },
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.conversations.main(owner);
+  for (const text of ['remember BETA-9900', 'retry', 'changed']) {
+    await bundle.conversations.send(owner, { conversationId, clientMessageId: randomUUID(), text });
+    await eventually(
+      async () => (await bundle.conversations.snapshot(owner)).turns.at(-1)?.state === 'succeeded',
+    );
+  }
+  assert.deepEqual(attempts, [false, true, false, true, false]);
+  assert.equal(runtimes.sessions.length, 1);
+  assert.doesNotMatch(runtimes.calls[1].context.instruction, /BETA-9900/);
+  assert.match(runtimes.calls[2].context.instruction, /BETA-9900/);
+});
+
 test('the live session decides which target models can switch before saving the selection', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();
