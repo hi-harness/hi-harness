@@ -1075,10 +1075,12 @@ export class ClaudeCodeDriver implements DriverPort {
       },
       settle(message: ClaudeStreamMessage) {
         if (run.finished) return;
+        run.finished = true;
         resolveResult(message);
       },
       fail(error: Error) {
         if (run.finished) return;
+        run.finished = true;
         rejectResult(error);
       },
     };
