@@ -422,7 +422,8 @@ export function createSchedulerService(deps: {
         value.nextFireAt = null;
       } else if (value.nextFireAt === pending.delivery.plannedAt) {
         value.nextFireAt = pending.nextFireAt;
-        if (!value.nextFireAt && value.state !== 'cancelled') value.state = 'completed';
+        if (!value.nextFireAt && value.state !== 'cancelled')
+          value.state = cancelled ? 'cancelled' : 'completed';
       }
       if (fired) value.lastFiredAt = pending.delivery.plannedAt;
       value.updatedAt = new Date(now()).toISOString();

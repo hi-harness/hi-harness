@@ -179,6 +179,34 @@ for (const edit of ['target', 'time', 'none']) {
   });
 }
 
+test('cancelled retry leaves an edited one-time schedule cancelled, not completed', async (t) => {
+  let attempts = 0;
+  const f = await fixture(t, {
+    dispatch: async () => {
+      if (++attempts === 1) throw Error('lost receipt');
+      return 'cancelled';
+    },
+  });
+  const plan = await f.scheduler.create(context, {
+    ...fields,
+    operationId: 'once',
+    rule: { kind: 'once', at: new Date(f.now() + 10_000).toISOString() },
+    target: { type: 'goal_session', id: 'old' },
+  });
+  f.advance(10_000);
+  await assert.rejects(f.scheduler.processDue(context), /lost receipt/);
+  await f.scheduler.update(context, plan.scheduleId, plan.version, {
+    target: { type: 'main_session', id: 'main' },
+  });
+  f.advance(1000);
+  await f.scheduler.processDue(context);
+  const current = await f.scheduler.get(context, plan.scheduleId);
+  assert.equal(attempts, 2);
+  assert.equal(current.state, 'cancelled');
+  assert.equal(current.nextFireAt, null);
+  assert.equal(current.lastFiredAt, null);
+});
+
 test('deferred Goal parks without reads and only matching wake resumes it; expiry skips one occurrence', async (t) => {
   let paused = true;
   let calls = 0;
