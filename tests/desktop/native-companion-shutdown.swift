@@ -35,20 +35,25 @@ enum CollectorApp {
         publisher.finishPublish(generation: retry.generation, id: retry.id, succeeded: true)
         precondition(publisher.beginPublish(identity: "first", unread: mainOnly) == nil)
 
-        // A -> B -> A while B is in flight does not suppress A and ignores stale B completion.
+        // A -> B -> A while B is in flight: if B succeeds in JS and A fails, A must retry.
         let inFlightB = publisher.beginPublish(identity: "first", unread: goals)!
         let backToA = publisher.beginPublish(identity: "first", unread: mainOnly)!
         publisher.finishPublish(generation: inFlightB.generation, id: inFlightB.id, succeeded: true)
-        publisher.finishPublish(generation: backToA.generation, id: backToA.id, succeeded: true)
+        publisher.finishPublish(generation: backToA.generation, id: backToA.id, succeeded: false)
+        let retryA = publisher.beginPublish(identity: "first", unread: mainOnly)!
+        publisher.finishPublish(generation: retryA.generation, id: retryA.id, succeeded: true)
         precondition(publisher.beginPublish(identity: "first", unread: mainOnly) == nil)
         precondition(publisher.beginPublish(identity: "first", unread: goals) != nil)
 
-        // Forced replay on companionReady still publishes even after identical delivery.
+        // Forced replay on companionReady still publishes, and retries if forced delivery fails.
         let ready = publisher.beginPublish(identity: "second", unread: goals)!
         publisher.finishPublish(generation: ready.generation, id: ready.id, succeeded: true)
         precondition(publisher.beginPublish(identity: "second", unread: goals) == nil)
-        let forced = publisher.beginPublish(identity: "second", unread: goals, force: true)!
-        publisher.finishPublish(generation: forced.generation, id: forced.id, succeeded: true)
+        let forcedFail = publisher.beginPublish(identity: "second", unread: goals, force: true)!
+        publisher.finishPublish(generation: forcedFail.generation, id: forcedFail.id, succeeded: false)
+        let forcedRetry = publisher.beginPublish(identity: "second", unread: goals)!
+        publisher.finishPublish(generation: forcedRetry.generation, id: forcedRetry.id, succeeded: true)
+        precondition(publisher.beginPublish(identity: "second", unread: goals) == nil)
 
         // Reset invalidates prior-generation callbacks and clears delivered cache.
         let stale = publisher.beginPublish(identity: "second", unread: empty)!

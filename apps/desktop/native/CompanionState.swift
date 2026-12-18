@@ -166,6 +166,7 @@ struct CompanionUnreadPublisher {
             if inFlight == nil, let delivered, delivered.identity == identity, delivered.unread == unread { return nil }
         }
         let id = UUID()
+        delivered = nil
         inFlight = (id, identity, unread)
         return (generation, id)
     }
