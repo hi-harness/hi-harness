@@ -4,7 +4,10 @@ const tailSize = 100;
 const previewLimit = 512;
 
 function preview(text: string) {
-  return text.slice(0, previewLimit - 1) + '…';
+  let end = previewLimit - 1;
+  const last = text.charCodeAt(end - 1);
+  if (last >= 0xd800 && last <= 0xdbff) end--;
+  return text.slice(0, end) + '…';
 }
 
 function parseTrace(text: string) {
@@ -18,6 +21,7 @@ function parseTrace(text: string) {
 
 function projectEvent(event: RuntimeEvent): RuntimeEvent {
   if (event.type === 'tool_started' && event.input && event.input.length > previewLimit) {
+    // Compatibility shim: preserve desktop skill-name diagnostics when truncating large inputs.
     const name = event.name === 'skill' && parseTrace(event.input)?.name;
     const input =
       typeof name === 'string' && /^[a-zA-Z0-9._-]{1,128}$/.test(name)
@@ -29,6 +33,7 @@ function projectEvent(event: RuntimeEvent): RuntimeEvent {
   const { result, output, ...step } = event;
   if (output === undefined) return step;
   if (output.length <= previewLimit) return { ...step, output };
+  // Compatibility shim: preserve legacy E_EXTENSION_BUSY hints embedded in tool error outputs.
   if (event.failed && parseTrace(output)?.details?.error === 'E_EXTENSION_BUSY')
     return { ...step, output: JSON.stringify({ details: { error: 'E_EXTENSION_BUSY' } }) };
   return { ...step, output: preview(output) };

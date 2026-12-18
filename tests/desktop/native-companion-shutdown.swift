@@ -19,14 +19,43 @@ enum CollectorApp {
     @MainActor static func main() {
         var publisher = CompanionUnreadPublisher()
         let empty = CompanionUnread(main: false, goalIds: [])
-        precondition(publisher.shouldPublish(identity: "first", unread: empty))
-        precondition(!publisher.shouldPublish(identity: "first", unread: empty))
-        precondition(publisher.shouldPublish(identity: "first", unread: CompanionUnread(main: true, goalIds: [])))
+        let mainOnly = CompanionUnread(main: true, goalIds: [])
         let goals = CompanionUnread(main: true, goalIds: ["goal"])
-        precondition(publisher.shouldPublish(identity: "first", unread: goals))
-        precondition(publisher.shouldPublish(identity: "second", unread: goals))
-        publisher = CompanionUnreadPublisher()
-        precondition(publisher.shouldPublish(identity: "second", unread: goals))
+
+        // Deduplicates in-flight and delivered payloads for the same (identity, unread).
+        let first = publisher.beginPublish(identity: "first", unread: empty)!
+        precondition(publisher.beginPublish(identity: "first", unread: empty) == nil)
+        publisher.finishPublish(generation: first.generation, id: first.id, succeeded: true)
+        precondition(publisher.beginPublish(identity: "first", unread: empty) == nil)
+
+        // Failed delivery does not cache and allows immediate retry.
+        let failed = publisher.beginPublish(identity: "first", unread: mainOnly)!
+        publisher.finishPublish(generation: failed.generation, id: failed.id, succeeded: false)
+        let retry = publisher.beginPublish(identity: "first", unread: mainOnly)!
+        publisher.finishPublish(generation: retry.generation, id: retry.id, succeeded: true)
+        precondition(publisher.beginPublish(identity: "first", unread: mainOnly) == nil)
+
+        // A -> B -> A while B is in flight does not suppress A and ignores stale B completion.
+        let inFlightB = publisher.beginPublish(identity: "first", unread: goals)!
+        let backToA = publisher.beginPublish(identity: "first", unread: mainOnly)!
+        publisher.finishPublish(generation: inFlightB.generation, id: inFlightB.id, succeeded: true)
+        publisher.finishPublish(generation: backToA.generation, id: backToA.id, succeeded: true)
+        precondition(publisher.beginPublish(identity: "first", unread: mainOnly) == nil)
+        precondition(publisher.beginPublish(identity: "first", unread: goals) != nil)
+
+        // Forced replay on companionReady still publishes even after identical delivery.
+        let ready = publisher.beginPublish(identity: "second", unread: goals)!
+        publisher.finishPublish(generation: ready.generation, id: ready.id, succeeded: true)
+        precondition(publisher.beginPublish(identity: "second", unread: goals) == nil)
+        let forced = publisher.beginPublish(identity: "second", unread: goals, force: true)!
+        publisher.finishPublish(generation: forced.generation, id: forced.id, succeeded: true)
+
+        // Reset invalidates prior-generation callbacks and clears delivered cache.
+        let stale = publisher.beginPublish(identity: "second", unread: empty)!
+        publisher.reset()
+        publisher.finishPublish(generation: stale.generation, id: stale.id, succeeded: true)
+        precondition(publisher.beginPublish(identity: "second", unread: empty) != nil)
+        precondition(publisher.beginPublish(identity: "second", unread: goals) != nil)
 
         var dock = CompanionPetDock()
         let pet = CGRect(x: 10, y: 10, width: 100, height: 100)
