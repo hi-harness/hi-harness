@@ -1239,11 +1239,17 @@ export class ThemeController extends AssetPackageController {
   @HttpCode(200)
   async apply(@Req() request: GatewayRequest) {
     const input = await body(request);
+    let failedDigest: string | undefined;
+    if (input.failedDigest !== undefined) {
+      if (typeof input.failedDigest !== 'string' || !/^[a-f0-9]{64}$/.test(input.failedDigest))
+        throw new ApplicationError('invalid_request', 'Invalid failedDigest');
+      failedDigest = input.failedDigest;
+    }
     await this.host().apply(
       request.context,
       string(input, 'id'),
       string(input, 'contentDigest'),
-      typeof input.failedDigest === 'string' ? input.failedDigest : undefined,
+      failedDigest,
     );
     return { ok: true };
   }

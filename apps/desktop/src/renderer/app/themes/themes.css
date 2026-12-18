@@ -48,8 +48,8 @@
 }
 [data-custom-theme] :is(.chat-view, .skin-sample) .bubble {
   font-family: var(--skin-font, inherit);
-  font-size: var(--skin-size, 14px);
-  line-height: var(--skin-leading, 21px);
+  font-size: var(--skin-size, var(--hh-font-size-base));
+  line-height: var(--skin-leading, var(--hh-message-line-height));
   box-shadow: var(--skin-shadow, none);
   border: var(--skin-border, none);
   backdrop-filter: var(--skin-glass, none);

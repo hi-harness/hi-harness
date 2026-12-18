@@ -18,19 +18,20 @@ const presets = [
 ] as const;
 
 export function mainChatColorStyle(color: string): CSSProperties {
-  if (color === defaultMainChatColor) {
+  const normalized = color.toLowerCase();
+  if (normalized === defaultMainChatColor) {
     return {};
   }
   const channels = [1, 3, 5].map((offset) => {
-    const channel = parseInt(color.slice(offset, offset + 2), 16) / 255;
+    const channel = parseInt(normalized.slice(offset, offset + 2), 16) / 255;
     return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
   });
   const luminance = channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
   const darkColor =
-    presets.find((preset) => preset.color === color)?.darkColor ??
-    `color-mix(in srgb, ${color} 19%, var(--navigation))`;
+    presets.find((preset) => preset.color === normalized)?.darkColor ??
+    `color-mix(in srgb, ${normalized} 19%, var(--navigation))`;
   return {
-    '--main-chat-color-light': color,
+    '--main-chat-color-light': normalized,
     '--main-chat-color-dark': darkColor,
     '--main-chat-ink-light': luminance > 0.179 ? '#000000' : '#ffffff',
     '--main-chat-ink-dark': 'var(--white)',
@@ -70,8 +71,9 @@ export function MainChatAppearanceSettings({
   onChange(color: string): void;
 }) {
   const titleId = useId();
-  const inputColor = color === defaultMainChatColor ? defaultColorInput : color;
-  const presetColor = color;
+  const normalizedColor = color.toLowerCase();
+  const inputColor = normalizedColor === defaultMainChatColor ? defaultColorInput : normalizedColor;
+  const presetColor = normalizedColor;
   const [draft, setDraft] = useState(inputColor.toUpperCase());
   const [error, setError] = useState('');
   useEffect(() => setDraft(inputColor.toUpperCase()), [inputColor]);

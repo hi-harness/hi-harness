@@ -6,7 +6,7 @@ export function themeImageType(bytes: Uint8Array) {
   const tag = String.fromCharCode(...bytes.subarray(0, 12));
   if (tag.startsWith('\x89PNG\r\n\x1a\n')) return 'png';
   if (tag.startsWith('\xff\xd8\xff')) return 'jpeg';
-  if (tag.startsWith('RIFF') && tag.endsWith('WEBP')) return 'webp';
+  if (bytes.length >= 12 && tag.startsWith('RIFF') && tag.endsWith('WEBP')) return 'webp';
   if (/^GIF8[79]a/.test(tag)) return 'gif';
   return undefined;
 }

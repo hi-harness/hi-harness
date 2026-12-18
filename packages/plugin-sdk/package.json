@@ -38,7 +38,6 @@
     "zod": "4.1.12",
     "@hi-harness/fs": "workspace:*",
     "fflate": "0.8.2",
-    "image-size": "1.2.1",
     "sax": "1.6.1",
     "semver": "7.8.6",
     "ws": "8.22.0",

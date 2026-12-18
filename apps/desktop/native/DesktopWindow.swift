@@ -663,6 +663,7 @@ private final class DesktopTitlebarDragView: NSView {
     }
     /// WKWebView only opens a file picker for `<input type="file">` through this delegate.
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        guard frame.isMainFrame, location.allows(frame.request.url) else { completionHandler(nil); return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = parameters.allowsDirectories
         panel.canChooseFiles = true
@@ -808,9 +809,15 @@ private final class DesktopTitlebarDragView: NSView {
             return
         }
         let archive = request.httpBody
-        guard request.httpMethod == "POST",
-              request.value(forHTTPHeaderField: "X-HH-Identity") == identity.revision,
-              linked || (request.value(forHTTPHeaderField: "Content-Type") == (exporting ? "application/json" : "application/zip") &&
+        guard request.httpMethod == "POST" else {
+            reply(400, type: "application/json", data: Data(#"{"error":"invalid_request"}"#.utf8))
+            return
+        }
+        guard request.value(forHTTPHeaderField: "X-HH-Identity") == identity.revision else {
+            reply(409, type: "application/json", data: Data(#"{"error":"identity_changed"}"#.utf8))
+            return
+        }
+        guard linked || (request.value(forHTTPHeaderField: "Content-Type") == (exporting ? "application/json" : "application/zip") &&
                          archive.map { $0.count <= (exporting ? 1024 : PetFileLimits.archiveBytes) } == true) else {
             reply(400, type: "application/json", data: Data(#"{"error":"invalid_request"}"#.utf8))
             return

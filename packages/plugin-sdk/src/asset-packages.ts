@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { crc32 } from 'node:zlib';
-import { unzipSync } from 'fflate';
+import { crc32, inflateRawSync } from 'node:zlib';
 import {
   ApplicationError,
+  assertAccountScope,
   petAssetsMaxBytes,
   petZipMaxBytes,
   themeImagePath,
@@ -16,6 +16,7 @@ import {
 import type { readPrivateBytesFile } from '@hi-harness/fs';
 export function assetDirectory(root: string, context?: RequestContext) {
   if (!context) throw new ApplicationError('unauthenticated', 'Account required');
+  assertAccountScope(context.scope);
   const key = createHash('sha256')
     .update(JSON.stringify([context.scope.tenantId, context.scope.accountId]))
     .digest('hex');
@@ -72,42 +73,101 @@ export function readAssetArchive(archive: Uint8Array, kind: 'theme' | 'pet' | 'p
       invalid();
     const count = bytes.readUInt16LE(end + 10);
     let imageBytes = 0;
-    let offset = bytes.readUInt32LE(end + 16);
+    const cdStart = bytes.readUInt32LE(end + 16);
+    let offset = cdStart;
     if (offset + bytes.readUInt32LE(end + 12) !== end) invalid();
-    const checks = new Map<string, number>();
+    type Entry = {
+      name: string;
+      method: number;
+      checksum: number;
+      compressedSize: number;
+      uncompressedSize: number;
+      max: number;
+      localHeaderOffset: number;
+      dataStart: number;
+      dataEnd: number;
+    };
+    const entries: Entry[] = [];
+    const seen = new Set<string>();
     for (let i = 0; i < count; i++) {
       if (offset + 46 > end || bytes.readUInt32LE(offset) !== 0x02014b50) invalid();
+      const flags = bytes.readUInt16LE(offset + 8);
+      const method = bytes.readUInt16LE(offset + 10);
+      const checksum = bytes.readUInt32LE(offset + 16);
+      const compressedSize = bytes.readUInt32LE(offset + 20);
+      const uncompressedSize = bytes.readUInt32LE(offset + 24);
       const length = bytes.readUInt16LE(offset + 28);
-      const name = bytes.toString('utf8', offset + 46, offset + 46 + length);
+      const extraLength = bytes.readUInt16LE(offset + 30);
+      const commentLength = bytes.readUInt16LE(offset + 32);
+      const disk = bytes.readUInt16LE(offset + 34);
       const mode = bytes.readUInt32LE(offset + 38) >>> 16;
+      const localHeaderOffset = bytes.readUInt32LE(offset + 42);
+      if (offset + 46 + length + extraLength + commentLength > end) invalid();
+      const name = bytes.toString('utf8', offset + 46, offset + 46 + length);
       if ((mode & 0xf000) !== 0 && (mode & 0xf000) !== 0x8000) invalid();
-      if (
-        checks.has(name) ||
-        bytes.readUInt16LE(offset + 8) & 1 ||
-        bytes.readUInt16LE(offset + 34) !== 0
-      )
-        invalid();
+      if (seen.has(name) || flags & 1 || disk !== 0 || (method !== 0 && method !== 8)) invalid();
       if (name !== manifestName && !assetPattern.test(name)) invalid();
       const max = name === manifestName ? 64 * 1024 : assetLimit;
-      if (kind !== 'pet' || name !== manifestName) imageBytes += bytes.readUInt32LE(offset + 24);
-      if (imageBytes > assetLimit || bytes.readUInt32LE(offset + 24) > max) invalid();
-      checks.set(name, bytes.readUInt32LE(offset + 16));
-      offset += 46 + length + bytes.readUInt16LE(offset + 30) + bytes.readUInt16LE(offset + 32);
-    }
-    if (offset !== end || !checks.has(manifestName)) invalid();
-    const files = unzipSync(bytes, {
-      filter: (file) => {
+      if (method === 0 && compressedSize !== uncompressedSize) invalid();
+      if (compressedSize > maxBytes || uncompressedSize > max) invalid();
+      if (kind !== 'pet' || name !== manifestName) imageBytes += uncompressedSize;
+      if (imageBytes > assetLimit) invalid();
+      if (localHeaderOffset + 30 > cdStart || bytes.readUInt32LE(localHeaderOffset) !== 0x04034b50)
+        invalid();
+      const localFlags = bytes.readUInt16LE(localHeaderOffset + 6);
+      const localMethod = bytes.readUInt16LE(localHeaderOffset + 8);
+      const localNameLen = bytes.readUInt16LE(localHeaderOffset + 26);
+      const localExtraLen = bytes.readUInt16LE(localHeaderOffset + 28);
+      const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const dataEnd = dataStart + compressedSize;
+      if (
+        localFlags & 1 ||
+        localMethod !== method ||
+        localNameLen !== length ||
+        dataEnd > cdStart ||
+        bytes.toString('utf8', localHeaderOffset + 30, localHeaderOffset + 30 + localNameLen) !==
+          name
+      )
+        invalid();
+      if ((localFlags & 8) === 0) {
         if (
-          !checks.has(file.name) ||
-          file.originalSize > (file.name === manifestName ? 65536 : assetLimit)
+          bytes.readUInt32LE(localHeaderOffset + 18) !== compressedSize ||
+          bytes.readUInt32LE(localHeaderOffset + 22) !== uncompressedSize
         )
           invalid();
-        return true;
-      },
-    });
-    for (const [name, checksum] of checks)
-      if (!files[name] || crc32(files[name]!) !== checksum) invalid();
-
+      }
+      seen.add(name);
+      entries.push({
+        name,
+        method,
+        checksum,
+        compressedSize,
+        uncompressedSize,
+        max,
+        localHeaderOffset,
+        dataStart,
+        dataEnd,
+      });
+      offset += 46 + length + extraLength + commentLength;
+    }
+    if (offset !== end || !seen.has(manifestName)) invalid();
+    const ordered = [...entries].sort((a, b) => a.localHeaderOffset - b.localHeaderOffset);
+    for (let i = 1; i < ordered.length; i++) {
+      if (ordered[i - 1]!.dataEnd > ordered[i]!.localHeaderOffset) invalid();
+    }
+    const files: Record<string, Uint8Array> = Object.create(null) as Record<string, Uint8Array>;
+    let extractedBytes = 0;
+    for (const entry of entries) {
+      const slice = bytes.subarray(entry.dataStart, entry.dataEnd);
+      const data =
+        entry.method === 0
+          ? Uint8Array.from(slice)
+          : new Uint8Array(inflateRawSync(slice, { maxOutputLength: entry.max }));
+      if (data.length !== entry.uncompressedSize || crc32(data) !== entry.checksum) invalid();
+      if (kind !== 'pet' || entry.name !== manifestName) extractedBytes += data.length;
+      if (extractedBytes > assetLimit) invalid();
+      files[entry.name] = data;
+    }
     return files;
   } catch {
     invalid();

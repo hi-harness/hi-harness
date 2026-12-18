@@ -147,7 +147,13 @@ export function connectThemes({
           () => false,
         );
         if (!valid()) return;
-        if (saved) updateAppearance({ legacyColors: undefined });
+        if (saved) {
+          try {
+            updateAppearance({ legacyColors: undefined });
+          } catch {
+            // Keep applying the migrated theme even if localStorage is read-only.
+          }
+        }
       }
       revision++;
       active = next;

@@ -22,10 +22,13 @@ export async function transferArchive(
     signal: AbortSignal.timeout(120_000),
   });
   if (!response.ok) {
-    const error = await response.json();
-    if (['unauthenticated', 'identity_changed'].includes(error.error))
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string | { code?: string };
+    };
+    const code = typeof body.error === 'string' ? body.error : body.error?.code;
+    if (code === 'unauthenticated' || code === 'identity_changed')
       window.dispatchEvent(new Event('hh-session-expired'));
-    throw new Error(error.error || 'gateway_http_' + response.status);
+    throw new Error(code || 'gateway_http_' + response.status);
   }
   return response;
 }

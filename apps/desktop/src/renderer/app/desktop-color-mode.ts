@@ -40,13 +40,14 @@ export function applyDesktopColorMode(
   root.style.colorScheme = mode;
   applyDesktopTheme(theme, target);
   applyThemeAssets(mode, selected(), target);
-  if (root.dataset.desktopAccent === 'theme') {
+  if (!root.dataset.desktopAccent || root.dataset.desktopAccent === 'theme') {
     if (theme.colors.blue.startsWith('#'))
       root.style.setProperty('--accent-foreground', theme.colors['hh-primary-foreground']);
     else root.style.removeProperty('--accent-foreground');
   }
   const themeAccent = root.style.getPropertyValue('--accent') || 'var(--desktop-preset-blue)';
   root.style.setProperty('--accent', `var(--desktop-accent-color, ${themeAccent})`);
+  root.style.setProperty('--blue', 'var(--accent)');
   for (const [property, override] of [
     ['hh-primary-background', 'color'],
     ['hh-primary-border', 'color'],

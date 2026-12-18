@@ -1,5 +1,4 @@
 import { crc32 } from 'node:zlib';
-import { imageSize } from 'image-size';
 import { createHash } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { zipSync, strToU8 } from 'fflate';
@@ -21,6 +20,7 @@ import {
   type ThemePluginManifest,
 } from '@hi-harness/contracts';
 import {
+  inspectSafeImage,
   listDirectories,
   localFileRevision,
   readPackageAsset,
@@ -62,40 +62,32 @@ function preview(bytes?: Uint8Array) {
 function validateImage(bytes: Uint8Array) {
   const type = themeImageType(bytes);
   if (!type) invalid();
-  // A valid dimension header alone does not make a complete image.
-  const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (type === 'gif') {
-    // Skip the global color table. A frame needs a descriptor, image data and terminator.
-    const flags = data[10] ?? 0;
-    const frame = data.indexOf(0x2c, 13 + (flags & 128 ? 6 << (flags & 7) : 0));
-    if (frame < 0 || frame + 15 > data.length || data.at(-2) !== 0 || data.at(-1) !== 0x3b)
-      invalid();
-  }
+  const image = inspectSafeImage(bytes);
+  if (!image || image.mime !== 'image/' + type || !validThemeDimensions(image.width, image.height))
+    invalid();
   if (type === 'png') {
+    const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let pixels = false,
       end = false;
     for (let offset = 8; offset + 12 <= data.length; ) {
-      const next = offset + 12 + data.readUInt32BE(offset);
+      const length = data.readUInt32BE(offset);
+      const next = offset + 12 + length;
       if (
         next > data.length ||
         crc32(data.subarray(offset + 4, next - 4)) !== data.readUInt32BE(next - 4)
       )
         invalid();
       const tag = data.toString('ascii', offset + 4, offset + 8);
-      if (offset === 8 && tag !== 'IHDR') invalid();
-      if (tag === 'IDAT' && next > offset + 12) pixels = true;
+      if (offset === 8 && (tag !== 'IHDR' || length !== 13)) invalid();
+      if (tag === 'IDAT' && length > 0) pixels = true;
       if (tag === 'IEND') {
-        end = next === data.length && next === offset + 12;
+        end = next === data.length && length === 0;
         break;
       }
       offset = next;
     }
     if (!pixels || !end) invalid();
   }
-  if (type === 'jpeg' && data.lastIndexOf(Buffer.from([0xff, 0xd9])) < 4) invalid();
-  if (type === 'webp' && (data.length < 30 || data.readUInt32LE(4) + 8 !== data.length)) invalid();
-  const { width, height } = imageSize(bytes);
-  if (!width || !height || !validThemeDimensions(width, height)) invalid();
 }
 function describe(
   manifest: ThemePluginManifest,
@@ -123,7 +115,7 @@ function readPreferences(bytes: Uint8Array) {
   const files = readAssetArchive(bytes, 'preferences');
   try {
     const settings = themePreferencesSchema.parse(
-      JSON.parse(new TextDecoder().decode(files['preferences.json'])),
+      JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(files['preferences.json'])),
     );
     return { files, settings };
   } catch {
@@ -163,6 +155,8 @@ export function prepareInstalledThemes(entries: InstalledTheme[], directory: str
         });
     },
     port(registry: PluginRegistry) {
+      if (installed.has(defaultThemeId) && registry.policy(defaultThemeId)?.enabled === false)
+        throw new Error('Distribution default Theme cannot be disabled');
       const enabled = (id: string) => registry.policy(id)?.enabled !== false;
       return {
         reserved: (id: string) => installed.has(id),
@@ -222,7 +216,14 @@ export function createManagedThemes(builtin: InstalledThemes, root: string) {
   const listeners = new Map<(event: ThemeCatalogEvent) => void, string>();
   function changed(ctx: RequestContext) {
     const owner = directory(ctx);
-    for (const [send, key] of listeners) if (key === owner) send({ type: 'theme.catalog' });
+    for (const [send, key] of listeners) {
+      if (key !== owner) continue;
+      try {
+        send({ type: 'theme.catalog' });
+      } catch {
+        // A failing subscriber must not skip other listeners or reject a committed write.
+      }
+    }
   }
   // Invalid archives are still installed. Keep their exact byte digest for explicit removal.
   const { catalogCache, remember, archiveItem } = createArchiveCache<ThemeCatalogItem>(

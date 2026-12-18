@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { z } from 'zod';
 import {
   ApplicationError,
@@ -7,7 +8,12 @@ import {
   type ToolService,
 } from '@hi-harness/contracts';
 import type { ConversationService } from '@hi-harness/conversations';
-import { readWorkspaceBytes, toAuthorizedRelativePath } from '@hi-harness/fs';
+import {
+  canonicalWorkspaceRoot,
+  readWorkspaceBytes,
+  toAuthorizedRelativePath,
+  WorkspaceReadError,
+} from '@hi-harness/fs';
 import { themeManifestArchive, type ThemeCatalogPort } from '@hi-harness/plugin-sdk';
 
 const userText = z.string().trim().min(1).max(4096);
@@ -84,6 +90,9 @@ export function createThemeTools(
               ...(invalid ? { invalid: true } : {}),
               id: manifest.id,
               name: manifest.name,
+              ...(manifest.localization
+                ? { localization: manifest.localization as unknown as JsonValue }
+                : {}),
               builtin,
               contentDigest,
             })),
@@ -99,17 +108,42 @@ export function createThemeTools(
         if (!instruction) return result({ error: 'direct_user_instruction_required' }, true);
         let item;
         if (args.action === 'import') {
-          const roots = [origin.artifactRoot, await workspace(ctx)];
-          const root = roots.find((root) => root && toAuthorizedRelativePath(root, args.path));
-          const relative = root && toAuthorizedRelativePath(root, args.path);
-          if (!root || !relative || !/[.](json|zip)$/i.test(relative))
-            return result({ error: 'use_workspace_zip_or_json' }, true);
-          const json = /[.]json$/i.test(relative);
-          const bytes = await readWorkspaceBytes(
-            root,
-            relative,
-            json ? 65536 : themeZipMaxBytes,
-          ).catch(() => null);
+          const workspaceRoot = await workspace(ctx);
+          const rawRoots = path.isAbsolute(args.path)
+            ? [origin.artifactRoot, workspaceRoot]
+            : [workspaceRoot, origin.artifactRoot];
+          const candidates: { root: string; relative: string }[] = [];
+          const seen = new Set<string>();
+          for (const base of rawRoots) {
+            if (!base) continue;
+            const variants = [base];
+            const canonical = await canonicalWorkspaceRoot(base).catch(() => undefined);
+            if (canonical && canonical !== base) variants.push(canonical);
+            for (const root of variants) {
+              const relative = toAuthorizedRelativePath(root, args.path);
+              if (!relative) continue;
+              const key = root + '\0' + relative;
+              if (seen.has(key)) continue;
+              seen.add(key);
+              candidates.push({ root, relative });
+            }
+          }
+          const allowed = candidates.filter(({ relative }) => /[.](json|zip)$/i.test(relative));
+          if (!allowed.length) return result({ error: 'use_workspace_zip_or_json' }, true);
+          let bytes: Uint8Array | null = null;
+          let json = false;
+          for (const { root, relative } of allowed) {
+            const isJson = /[.]json$/i.test(relative);
+            try {
+              bytes = await readWorkspaceBytes(root, relative, isJson ? 65536 : themeZipMaxBytes);
+              json = isJson;
+              break;
+            } catch (error) {
+              if (error instanceof WorkspaceReadError && error.code === 'not_found') continue;
+              bytes = null;
+              break;
+            }
+          }
           if (!bytes) return result({ error: 'cannot_read_workspace_theme' }, true);
           item = await themes.importArchive(ctx, json ? themeManifestArchive(bytes) : bytes, null);
           if (!args.apply)

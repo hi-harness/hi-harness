@@ -20,17 +20,24 @@ def images(theme):
 
 
 def pack(root):
+    root = Path(root).resolve()
     manifest = root / "theme.json"
     if manifest.is_symlink() or not manifest.is_file() or manifest.stat().st_size > 65536:
         raise ValueError("Expected a regular theme.json up to 64 KiB")
     data = manifest.read_bytes()
     theme = json.loads(data.decode("utf-8"))
-    if theme.get("kind", "theme") != "theme" or theme.get("contractVersion") != 1:
+    contract_version = theme.get("contractVersion")
+    if (
+        theme.get("kind", "theme") != "theme"
+        or type(contract_version) is not int
+        or contract_version != 1
+    ):
         raise ValueError("Expected an HH theme with contractVersion 1")
     if not re.fullmatch("[a-z][a-z0-9-]{0,63}", theme["id"]):
         raise ValueError("Invalid theme ID")
-    if not theme["name"].strip() or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", theme["version"]):
-        raise ValueError("Expected a name and numeric x.y.z version")
+    name = theme["name"].strip()
+    if not 1 <= len(name) <= 64 or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", theme["version"]):
+        raise ValueError("Expected a name (1-64 chars) and numeric x.y.z version")
 
     paths = sorted(set(images(theme)))
     if len(paths) > 8:

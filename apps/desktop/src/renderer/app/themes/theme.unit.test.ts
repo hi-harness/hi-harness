@@ -187,3 +187,54 @@ test('catalog notifications do not reapply colors and local writes refresh once'
     else Reflect.deleteProperty(globalThis, 'document');
   }
 });
+
+test('themeImageType rejects short RIFFWEBP buffers and mainChatColorStyle handles uppercase hex', async () => {
+  const { themeImageType } = await import('@hi-harness/contracts');
+  const { mainChatColorStyle } = await import('../../pages/settings/main-chat-appearance.js');
+  assert.equal(themeImageType(new TextEncoder().encode('RIFFWEBP')), undefined);
+  const style = mainChatColorStyle('#EDF4FC') as Record<string, string>;
+  assert.equal(style['--main-chat-color-light'], '#edf4fc');
+  assert.equal(style['--main-chat-color-dark'], '#27364a');
+});
+
+test('transferArchive extracts Gateway ApiErrorFilter codes and dispatches session expiration', async () => {
+  const { transferArchive } = await import('../../host/asset-archive.js');
+  const old = Object.getOwnPropertyDescriptors(globalThis);
+  const win = new EventTarget();
+  let expired = 0;
+  win.addEventListener('hh-session-expired', () => expired++);
+  try {
+    Object.defineProperty(globalThis, 'window', { value: win, configurable: true });
+    Object.defineProperty(globalThis, 'fetch', {
+      value: async () =>
+        new Response(JSON.stringify({ error: { code: 'unauthenticated', message: 'Expired' } }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }),
+      configurable: true,
+    });
+    await assert.rejects(transferArchive('theme', 'import', new Uint8Array([1]), 'none'), {
+      message: 'unauthenticated',
+    });
+    assert.equal(expired, 1);
+
+    Object.defineProperty(globalThis, 'fetch', {
+      value: async () =>
+        new Response(JSON.stringify({ error: { code: 'too_large', message: 'Too large' } }), {
+          status: 413,
+          headers: { 'content-type': 'application/json' },
+        }),
+      configurable: true,
+    });
+    await assert.rejects(transferArchive('theme', 'import', new Uint8Array([1]), 'none'), {
+      message: 'too_large',
+    });
+    assert.equal(expired, 1);
+  } finally {
+    for (const key of ['window', 'fetch']) {
+      const descriptor = old[key];
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
