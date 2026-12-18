@@ -314,8 +314,17 @@ test('forgetting retires the previous document, its sources, wiki, recall and gl
   assert.deepEqual(state.value.attentionSources, []);
 });
 
-for (const clarified of [false, true]) {
-  test(`forgetting a shared title ${clarified ? 'respects the clarified target' : 'leaves ambiguous matches alone'}`, async (t) => {
+for (const { name, clarification, targets, kept } of [
+  {
+    name: 'respects the clarified target',
+    clarification: 'Only remove Pine. Keep Yew.',
+    targets: ['Pine'],
+    kept: ['Yew'],
+  },
+  { name: 'removes both selected records', targets: ['Pine', 'Yew'], kept: [] },
+  { name: 'removes all direct matches without suggestions', targets: [], kept: [] },
+]) {
+  test(`forgetting a shared title ${name}`, async (t) => {
     let now = Date.parse(stamp);
     t.mock.method(Date, 'now', () => now);
     const { send, svc, setReply, list, user, store } = await setup(t);
@@ -324,10 +333,21 @@ for (const clarified of [false, true]) {
     // Let both preferences enter the resident index before the request.
     now += 24 * 60 * 60 * 1000;
     await send('yew', 'Yew uses lists.', [preference]);
-    assert.match(await user(), /Yew/);
-    const pine = (await list()).find((m) => m.content.includes('Pine'));
+    async function assertVisible(expected) {
+      const records = await list();
+      const profile = await user();
+      assert.deepEqual(records.map((m) => m.content.split(' ')[0]).sort(), expected);
+      for (const query of ['Pine', 'Yew']) {
+        const visible = expected.includes(query);
+        assert.equal(profile.includes(query), visible, profile);
+        const hits = await store.recall(ctx, { query, mode: 'keyword', rerank: false });
+        assert.equal(hits.items.length, visible ? 1 : 0);
+      }
+      return records;
+    }
+    const records = await assertVisible(['Pine', 'Yew']);
     const request = 'Forget weekly report.';
-    const texts = clarified ? [request, 'Only remove Pine. Keep Yew.'] : [request];
+    const texts = clarification ? [request, clarification] : [request];
     const messages = texts.map((text, i) => ({
       sourceId: 'request-' + i,
       role: 'user',
@@ -339,7 +359,7 @@ for (const clarified of [false, true]) {
       text,
     }));
     setReply(
-      clarified
+      targets.length
         ? [
             {
               type: 'delete',
@@ -347,13 +367,14 @@ for (const clarified of [false, true]) {
               confidence: 0.9,
               global: true,
               update_time: '2026-12-07 17:00:00',
-              target: [
-                {
+              target: targets.map((project) => {
+                const doc = records.find((m) => m.content.includes(project));
+                return {
                   type: 'conflict',
-                  memory_path: pine.memoryId.replaceAll(':', '-') + '.md',
+                  memory_path: doc.memoryId.replaceAll(':', '-') + '.md',
                   global: true,
-                },
-              ],
+                };
+              }),
             },
           ]
         : [],
@@ -363,20 +384,7 @@ for (const clarified of [false, true]) {
       events: [],
       sessions: [{ conversationId: 'one', messages }],
     });
-    const remaining = await list();
-    const profile = await user();
-    for (const [query, expected] of [
-      ['Pine', !clarified],
-      ['Yew', true],
-    ]) {
-      assert.equal(
-        remaining.some((m) => m.content.includes(query)),
-        expected,
-      );
-      assert.equal(profile.includes(query), expected, profile);
-      const hits = await store.recall(ctx, { query, mode: 'keyword', rerank: false });
-      assert.equal(hits.items.length, expected ? 1 : 0);
-    }
+    await assertVisible(kept);
   });
 }
 

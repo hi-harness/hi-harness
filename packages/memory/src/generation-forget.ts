@@ -100,12 +100,11 @@ export function planForgetting(
       if (targets?.has(doc.memoryId) && (direct || groundedTarget(doc, subject)))
         selected.push(doc);
     }
-    // A shared title alone cannot identify which memory the user meant.
-    const resolved = selected.length ? selected : exact;
-    if (resolved.length !== 1) continue;
-    const doc = resolved[0]!;
-    forgottenIds.add(doc.memoryId);
-    for (const old of doc.sources) excluded.add(old.sourceId);
+    // Grounded suggestions narrow the request. Otherwise keep all direct matches.
+    for (const doc of selected.length ? selected : exact) {
+      forgottenIds.add(doc.memoryId);
+      for (const old of doc.sources) excluded.add(old.sourceId);
+    }
   }
   // An acknowledgement can repeat the very detail the user asked us to forget.
   const replying = new Set<string>();
