@@ -152,6 +152,68 @@ function fakeRuntimes({
   return runtimes;
 }
 
+test('live chat shows only the active run while stored tool traces remain complete', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const adapter = await runtimes.acquire();
+  const output = 'x'.repeat(16384);
+  const result = { rows: [output] };
+  const finish = Promise.withResolvers();
+  adapter.observe = async function* ({ nativeRunId }) {
+    yield { nativeRunId, sequence: 1, type: 'started' };
+    const tool = { nativeRunId, callId: 'list', name: 'goals_list' };
+    yield { ...tool, sequence: 2, type: 'tool_started' };
+    yield { ...tool, sequence: 3, type: 'tool_completed', failed: false, output, result };
+    if (runtimes.calls.length === 2) await finish.promise;
+    yield { nativeRunId, sequence: 4, type: 'terminal', state: 'succeeded' };
+  };
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+  });
+  t.after(async () => {
+    finish.resolve();
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId } = await bundle.chat.main(owner, 'codex');
+  const send = (text) => bundle.chat.append(owner, { conversationId, text, clientMessageId: text });
+  await send('first');
+  const first = await eventually(async () => {
+    const chat = await bundle.chat.get(owner, conversationId);
+    return chat.status === 'succeeded' && chat;
+  });
+  await send('second');
+  const active = await eventually(async () => {
+    const chat = await bundle.chat.get(owner, conversationId);
+    return (
+      chat.status === 'running' &&
+      chat.events.some(
+        ({ runId, event }) => runId === chat.runId && event.type === 'tool_completed',
+      ) &&
+      chat
+    );
+  });
+  assert.notEqual(active.runId, first.runId);
+  assert.ok(active.events.every(({ runId }) => runId === active.runId));
+  const step = active.events.find(({ event }) => event.type === 'tool_completed').event;
+  assert.ok(!('result' in step));
+  assert.ok(step.output.length <= 512);
+  const stored = await bundle.conversations.snapshot(owner, conversationId);
+  assert.equal(stored.runtimeRuns.length, 2);
+  for (const detail of stored.runtimeRuns) {
+    const event = detail.events.find((e) => e.type === 'tool_completed');
+    assert.equal(event.output, output);
+    assert.deepEqual(event.result, result);
+    const trace = await bundle.chat.run(owner, conversationId, detail.run.runId);
+    const part = trace.messages.flatMap((m) => m.content).find((c) => c.type === 'tool_result');
+    assert.equal(part.content, output);
+    assert.deepEqual(part.result, result);
+  }
+});
+
 test('inline images are bound to the visible assistant message and its original run', async (t) => {
   const dataRoot = await directory(t);
   const workspace = join(dataRoot, 'workspace');

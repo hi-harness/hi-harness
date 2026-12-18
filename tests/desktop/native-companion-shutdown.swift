@@ -17,6 +17,17 @@ enum CollectorApp {
 
 @main struct CompanionShutdownTest {
     @MainActor static func main() {
+        var publisher = CompanionUnreadPublisher()
+        let empty = CompanionUnread(main: false, goalIds: [])
+        precondition(publisher.shouldPublish(identity: "first", unread: empty))
+        precondition(!publisher.shouldPublish(identity: "first", unread: empty))
+        precondition(publisher.shouldPublish(identity: "first", unread: CompanionUnread(main: true, goalIds: [])))
+        let goals = CompanionUnread(main: true, goalIds: ["goal"])
+        precondition(publisher.shouldPublish(identity: "first", unread: goals))
+        precondition(publisher.shouldPublish(identity: "second", unread: goals))
+        publisher = CompanionUnreadPublisher()
+        precondition(publisher.shouldPublish(identity: "second", unread: goals))
+
         var dock = CompanionPetDock()
         let pet = CGRect(x: 10, y: 10, width: 100, height: 100)
         let message = CGRect(x: 100, y: 100, width: 160, height: 60)

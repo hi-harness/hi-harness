@@ -53,6 +53,7 @@ import {
 import { messageReferenceMetadata } from './message-references.js';
 import { applyEvent, summarize } from './record.js';
 import { initialSidechatPermission } from './runtime-selection.js';
+import { snapshotEvents } from './snapshot-events.js';
 import { getRunDetail, putRunDetail } from './run-details.js';
 import {
   bindTranscript,
@@ -2025,9 +2026,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ...request,
         runId: latestRun!.run.runId,
       })),
-      events: details
-        .flatMap((d) => d.events.map((event) => ({ runId: d.run.runId, event })))
-        .slice(-100),
+      events: snapshotEvents(latestRun),
       ...(backgroundPause ? { backgroundPause } : {}),
       ...(backgroundPause?.reason === 'background_budget_exhausted'
         ? { backgroundPauseReason: backgroundPause.reason }

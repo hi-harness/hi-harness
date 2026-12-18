@@ -174,7 +174,12 @@ private final class DesktopTitlebarDragView: NSView {
     private var pendingPetSettings = false
     private var pendingPetImport: URL?
     private var petLinkBusy = false
-    private var companionPageReady = false
+    private var unreadPublisher = CompanionUnreadPublisher()
+    private var companionPageReady = false {
+        didSet {
+            if !companionPageReady { unreadPublisher = CompanionUnreadPublisher() }
+        }
+    }
     private var pendingCompanionTarget: UUID?
     private var pendingBudgetPage = false
     private var assetTasks: [ObjectIdentifier: Task<Void, Never>] = [:]
@@ -1567,6 +1572,7 @@ private final class DesktopTitlebarDragView: NSView {
     private func publishUnread() {
         guard companionPageReady, let web = webView, location.allows(web.url) else { return }
         let unread = companion.unread
+        guard unreadPublisher.shouldPublish(identity: identity.revision, unread: unread) else { return }
         let state: [String: Any] = ["identity": identity.revision, "main": unread.main, "goalIds": unread.goalIds]
         web.callAsyncJavaScript("window.dispatchEvent(new CustomEvent('hh-unread-changed', {detail: state}));", arguments: ["state": state], in: nil, in: .page, completionHandler: nil)
     }

@@ -149,6 +149,16 @@ struct CompanionUnread: Codable, Equatable {
     let goalIds: [String]
 }
 
+struct CompanionUnreadPublisher {
+    private var last: (identity: String, unread: CompanionUnread)?
+
+    mutating func shouldPublish(identity: String, unread: CompanionUnread) -> Bool {
+        if last?.identity == identity && last?.unread == unread { return false }
+        last = (identity, unread)
+        return true
+    }
+}
+
 struct CompanionSpeech: Equatable {
     let items: [CompanionItem]
     init?(_ candidates: [CompanionItem]) {
