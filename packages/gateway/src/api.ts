@@ -49,6 +49,7 @@ export interface DirectAccessGatewayPort {
 
 export interface GatewayDependencies {
   outputs?: import('@hi-harness/contracts').OutputService;
+  voiceCalls?: import('@hi-harness/contracts').VoiceCallService;
   attentionReads?: Pick<
     ReturnType<typeof import('@hi-harness/notifications').createAttentionReadReceipts>,
     'annotate' | 'subscribe' | 'mark'

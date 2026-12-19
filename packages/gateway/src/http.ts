@@ -4,7 +4,14 @@ import {
   OutputSettingsUpdateSchema,
   OutputPresenceSchema,
   OutputReceiptSchema,
+  VoiceCallSettingsUpdateSchema,
+  VoiceCallVerificationConfirmSchema,
+  VoiceCallScheduleInputSchema,
+  VoiceCallWatchInputSchema,
+  voiceCallRecordStates,
   type OutputSettings,
+  type VoiceCallListQuery,
+  type VoiceCallRecordState,
 } from '@hi-harness/contracts';
 import { randomUUID } from 'node:crypto';
 import { dispatchPluginCommand } from './plugin-commands.js';
@@ -573,6 +580,124 @@ export class ConversationController {
   private outputs() {
     if (!this.deps.outputs) throw new ApplicationError('unavailable', 'Output service unavailable');
     return this.deps.outputs;
+  }
+  private voiceCalls() {
+    if (!this.deps.voiceCalls)
+      throw new ApplicationError('unavailable', 'Voice call notification service unavailable');
+    return this.deps.voiceCalls;
+  }
+  @Get('notifications/voice-call/providers') voiceCallProviders() {
+    return this.voiceCalls().listProviders();
+  }
+  @Get('notifications/voice-call/settings') voiceCallSettings(@Req() request: GatewayRequest) {
+    return this.voiceCalls().settings(request.context);
+  }
+  @Post('notifications/voice-call/settings')
+  @HttpCode(200)
+  async updateVoiceCallSettings(@Req() request: GatewayRequest) {
+    const parsed = VoiceCallSettingsUpdateSchema.safeParse(await body(request));
+    if (!parsed.success)
+      throw new ApplicationError('invalid_request', 'Invalid voice call settings');
+    return this.voiceCalls().settings(request.context, parsed.data);
+  }
+  @Post('notifications/voice-call/verify/start')
+  @HttpCode(200)
+  startVoiceCallVerification(@Req() request: GatewayRequest) {
+    return this.voiceCalls().startVerification(request.context);
+  }
+  @Post('notifications/voice-call/verify/confirm')
+  @HttpCode(200)
+  async confirmVoiceCallVerification(@Req() request: GatewayRequest) {
+    const parsed = VoiceCallVerificationConfirmSchema.safeParse(await body(request));
+    if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid verification code');
+    return this.voiceCalls().confirmVerification(request.context, parsed.data);
+  }
+  @Post('notifications/voice-call/test')
+  @HttpCode(200)
+  sendVoiceCallTest(@Req() request: GatewayRequest) {
+    return this.voiceCalls().sendTestCall(request.context);
+  }
+  @Get('notifications/voice-call/records') voiceCallRecords(@Req() request: GatewayRequest) {
+    const search = new URL(request.url!, 'http://localhost').searchParams;
+    const rawState = search.get('state');
+    let state: VoiceCallListQuery['state'];
+    if (rawState === 'active') {
+      state = 'active';
+    } else if (rawState && (voiceCallRecordStates as readonly string[]).includes(rawState)) {
+      state = rawState as VoiceCallRecordState;
+    } else if (rawState) {
+      throw new ApplicationError('invalid_request', 'Invalid voice call state filter');
+    }
+    const rawLimit = search.get('limit');
+    const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+    if (rawLimit && (!Number.isFinite(limit) || limit! < 1 || limit! > 100)) {
+      throw new ApplicationError('invalid_request', 'Invalid limit');
+    }
+    const conversationId = search.get('conversationId') || undefined;
+    const cursor = search.get('cursor') || undefined;
+    return this.voiceCalls().listCalls(request.context, {
+      ...(state ? { state } : {}),
+      ...(conversationId ? { conversationId } : {}),
+      ...(limit ? { limit } : {}),
+      ...(cursor ? { cursor } : {}),
+    });
+  }
+  @Post('notifications/voice-call/records')
+  async scheduleVoiceCall(@Req() request: GatewayRequest) {
+    const parsed = VoiceCallScheduleInputSchema.safeParse(await body(request));
+    if (!parsed.success)
+      throw new ApplicationError('invalid_request', 'Invalid voice call request');
+    return this.voiceCalls().scheduleCall(request.context, {
+      ...parsed.data,
+      triggerSource: 'policy',
+    });
+  }
+  @Get('notifications/voice-call/records/:callId') voiceCallRecord(
+    @Req() request: GatewayRequest,
+    @Param('callId') callId: string,
+  ) {
+    return this.voiceCalls().getCall(request.context, callId);
+  }
+  @Post('notifications/voice-call/records/:callId/cancel')
+  @HttpCode(200)
+  cancelVoiceCall(@Req() request: GatewayRequest, @Param('callId') callId: string) {
+    return this.voiceCalls().cancelCall(request.context, callId, 'user_cancelled');
+  }
+  @Post('notifications/voice-call/watches')
+  @HttpCode(200)
+  async setVoiceCallWatch(@Req() request: GatewayRequest) {
+    const parsed = VoiceCallWatchInputSchema.safeParse(await body(request));
+    if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid voice call watch');
+    return this.voiceCalls().setWatch(request.context, parsed.data);
+  }
+  @Post('notifications/voice-call/watches/:conversationId/cancel')
+  @HttpCode(200)
+  async cancelVoiceCallWatch(
+    @Req() request: GatewayRequest,
+    @Param('conversationId') conversationId: string,
+  ) {
+    const raw = await body(request);
+    const scope =
+      raw &&
+      typeof raw === 'object' &&
+      'scope' in raw &&
+      (raw.scope === 'run' || raw.scope === 'conversation')
+        ? raw.scope
+        : undefined;
+    const runId =
+      raw &&
+      typeof raw === 'object' &&
+      'runId' in raw &&
+      typeof raw.runId === 'string' &&
+      raw.runId.trim()
+        ? raw.runId.trim()
+        : undefined;
+    await this.voiceCalls().cancelWatch(
+      request.context,
+      conversationId,
+      scope || runId ? { ...(scope ? { scope } : {}), ...(runId ? { runId } : {}) } : undefined,
+    );
+    return { ok: true };
   }
   @Get('outputs/channels') outputChannels(@Req() request: GatewayRequest) {
     return this.outputs().channels(request.context);

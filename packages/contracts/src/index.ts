@@ -77,6 +77,7 @@ export * from './model-usage.js';
 export * from './background-budget.js';
 
 export * from './output.js';
+export * from './voice-call.js';
 
 export { isHhHistory } from './harness-history.js';
 export * from './goal-followup.js';
