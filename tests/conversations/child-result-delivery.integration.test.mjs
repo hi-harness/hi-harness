@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ApplicationError } from '@hi-harness/contracts';
@@ -548,4 +548,365 @@ test('transient recovery errors back off after one immediate retry and do not mu
   await bridge.resume({ ...context, delegationRef: 'poll-3' });
   assert.equal(calls, 2);
   assert.equal(errors.length, 2);
+});
+
+const completed = (f, id) => ({ ...f.activity, kind: 'completed', activityId: id });
+const childAnswer = (id) => ({ nativeId: id, status: 'completed', text: 'Evidence ' + id });
+
+async function recoverChild(f) {
+  await f.restart();
+  await f.bridge.resume(context);
+}
+
+for (const [name, reuseId] of [
+  ['a newer completion during an earlier native read survives recovery', false],
+  ['a late read cannot retire a second turn when OpenCode reuses a completion ID', true],
+]) {
+  test(name, async (t) => {
+    const f = await fixture(t);
+    const read = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const deliver = t.mock.method(f.queue, 'deliver');
+    t.mock.method(
+      f.options.runtimes,
+      'readSubagentResult',
+      async () => {
+        started.resolve();
+        return read.promise;
+      },
+      { times: 1 },
+    );
+    // OpenCode identifies a status notification by parent, child and status, not turn.
+    const terminal = (id) =>
+      reuseId
+        ? {
+            ...completed(f, JSON.stringify(['parent', 'child', 'completed'])),
+            profileId: 'opencode',
+          }
+        : completed(f, id);
+    const first = f.bridge.observe(context, terminal('activity-1'));
+    await started.promise;
+    await f.bridge.observe(
+      context,
+      reuseId
+        ? {
+            ...f.activity,
+            profileId: 'opencode',
+            kind: 'started',
+            activityId: JSON.stringify(['parent', 'child', 'running']),
+          }
+        : { ...f.activity, kind: 'interacted', activityId: 'follow-up' },
+    );
+    f.setResult(childAnswer('two'));
+    const next = terminal('activity-2');
+    const second = f.bridge.observe(context, next);
+    try {
+      // observe persists before joining the in-flight drain. Wait for that write.
+      await t.waitFor(async () => {
+        const rows = await f.storage.transaction(context, (tx) =>
+          tx.list('runtime-subagent-results', { limit: 1 }),
+        );
+        assert.equal(rows.items[0].value.activity.activityId, next.activityId);
+      });
+    } finally {
+      read.resolve(childAnswer('one'));
+      await Promise.all([first, second]);
+    }
+    await recoverChild(f);
+    assert.deepEqual(
+      deliver.mock.calls.map((c) => c.arguments[1].sourceRef),
+      ['subagent:child:one', 'subagent:child:two'],
+    );
+    assert.equal((await f.queue.snapshot(context)).turns.length, 2);
+    assert.equal(f.bridge.isIdle(), true);
+  });
+}
+
+test('a newer completion cannot evict an older persisted result awaiting admission', async (t) => {
+  const f = await fixture(t);
+  const original = f.queue.deliver.bind(f.queue);
+  const delivered = [];
+  let unavailable = true;
+  t.mock.method(f.queue, 'deliver', async (ctx, input) => {
+    if (unavailable) throw new Error('queue offline');
+    const receipt = await original(ctx, input);
+    delivered.push(input.sourceRef);
+    return receipt;
+  });
+  f.setResult(childAnswer('one'));
+  await f.bridge.observe(context, completed(f, 'activity-1'));
+  await f.restart();
+  f.setResult(childAnswer('two'));
+  unavailable = false;
+  await f.bridge.observe(context, completed(f, 'activity-2'));
+  await recoverChild(f);
+  assert.deepEqual(delivered, ['subagent:child:one', 'subagent:child:two']);
+  assert.equal((await f.queue.snapshot(context)).turns.length, 2);
+  assert.equal(f.bridge.isIdle(), true);
+});
+
+test('a lost acknowledgement and a new activity retry one key without losing the follow-up', async (t) => {
+  const f = await fixture(t);
+  const original = f.queue.deliver.bind(f.queue);
+  const attempts = [];
+  t.mock.method(f.queue, 'deliver', async (ctx, input) => {
+    attempts.push(input);
+    const receipt = await original(ctx, input);
+    if (attempts.length === 1) throw new Error('lost acknowledgement');
+    return receipt;
+  });
+  f.setResult(childAnswer('one'));
+  await f.bridge.observe(context, { ...completed(f, 'activity-1'), userRequested: true });
+  await f.bridge.observe(context, {
+    ...f.activity,
+    kind: 'interacted',
+    activityId: 'follow-up',
+    userRequested: false,
+  });
+  f.setResult(childAnswer('two'));
+  await f.bridge.observe(context, completed(f, 'activity-2'));
+  await recoverChild(f);
+  assert.deepEqual(
+    attempts.map((a) => a.sourceRef),
+    ['subagent:child:one', 'subagent:child:one', 'subagent:child:two'],
+  );
+  assert.deepEqual(attempts[0], attempts[1]);
+  assert.notEqual(attempts[0].clientMessageId, attempts[2].clientMessageId);
+  assert.equal((await f.queue.snapshot(context)).turns.length, 2);
+  assert.equal(f.bridge.isIdle(), true);
+});
+
+test('an unavailable sibling does not swallow another child; recheck cancellation on recovery', async (t) => {
+  const f = await fixture(t);
+  let cancelled = false;
+  t.mock.method(f.queue, 'getRun', async () => ({ state: cancelled ? 'cancelled' : 'running' }));
+  const real = f.queue.deliver.bind(f.queue);
+  const delivered = [];
+  t.mock.method(f.queue, 'deliver', async (ctx, input) => {
+    if (input.sourceRef.includes(':blocked:')) throw Error('offline');
+    delivered.push(input.sourceRef);
+    return real(ctx, input);
+  });
+  f.options.runtimes.readSubagentResult = async (_ctx, _profile, id) => childAnswer(id + '-result');
+  await f.bridge.observe(context, {
+    ...completed(f, 'first'),
+    childThreadId: 'blocked',
+    parentRunId: 'parent-cancel',
+  });
+  await f.bridge.observe(context, { ...completed(f, 'second'), childThreadId: 'healthy' });
+  assert.deepEqual(delivered, ['subagent:healthy:healthy-result']);
+  assert.equal(f.bridge.isIdle(), false);
+  cancelled = true;
+  await f.restart();
+  await f.bridge.resume(context);
+  assert.equal(f.bridge.isIdle(), true);
+  assert.equal((await f.queue.snapshot(context)).turns.length, 1);
+  const retired = await f.storage.transaction(context, (tx) =>
+    tx.list('runtime-subagent-results', { limit: 20 }),
+  );
+  assert.equal(
+    retired.items.find((i) => i.value.activity.childThreadId === 'blocked').value.suppressed,
+    'parent_cancelled',
+  );
+});
+
+test('a paused Goal accumulates multiple results and replays them in order after restart', async (t) => {
+  const f = await fixture(t);
+  const parent = await f.queue.main(context);
+  t.mock.method(f.queue, 'get', async () => ({
+    ...parent,
+    goalId: 'goal-for-probe',
+    purpose: 'goal',
+  }));
+  let state = 'paused';
+  t.mock.method(f.storage.goals, 'get', async () => ({ state }));
+  const deliver = t.mock.method(f.queue, 'deliver');
+  for (const n of [1, 2, 3]) {
+    f.setResult(childAnswer(String(n)));
+    await f.bridge.observe(context, completed(f, 'activity-' + n));
+  }
+  assert.equal(deliver.mock.calls.length, 0);
+  await f.restart();
+  state = 'active';
+  await f.bridge.resume(context);
+  assert.deepEqual(
+    deliver.mock.calls.map((c) => c.arguments[1].sourceRef),
+    ['subagent:child:1', 'subagent:child:2', 'subagent:child:3'],
+  );
+  assert.equal((await f.queue.snapshot(context)).turns.length, 3);
+});
+
+test('a pending legacy receipt survives the first new activity after upgrade', async (t) => {
+  const f = await fixture(t);
+  await f.bridge.observe(context, f.activity);
+  await f.storage.transaction(context, async (tx) => {
+    const [row] = (await tx.list('runtime-subagent-results', { limit: 1 })).items;
+    await tx.put('runtime-subagent-results', {
+      id: row.id,
+      expectedRevision: row.revision,
+      value: {
+        ...row.value,
+        result: childAnswer('legacy'),
+        resultPath: join(f.options.directory, 'old.md'),
+      },
+    });
+  });
+  const deliver = t.mock.method(f.queue, 'deliver');
+  f.setResult(childAnswer('new'));
+  await f.bridge.observe(context, completed(f, 'after-upgrade'));
+  assert.deepEqual(
+    deliver.mock.calls.map((c) => c.arguments[1].sourceRef),
+    ['subagent:child:legacy', 'subagent:child:new'],
+  );
+  assert.equal(await readFile(join(f.options.directory, 'old.md'), 'utf8'), 'Evidence legacy');
+});
+
+test('a queue outage across a page boundary preserves every result in capture order', async (t) => {
+  const f = await fixture(t);
+  const original = f.queue.deliver.bind(f.queue);
+  const refs = [];
+  let offline = true;
+  t.mock.method(f.queue, 'deliver', async (ctx, input) => {
+    if (offline) throw Error('offline');
+    const receipt = await original(ctx, input);
+    refs.push(input.sourceRef);
+    return receipt;
+  });
+  const ids = Array.from({ length: 101 }, (_, i) => String(101 - i));
+  for (const id of ids) {
+    f.setResult(childAnswer(id));
+    await f.bridge.observe(context, completed(f, 'activity-' + id));
+  }
+  offline = false;
+  await recoverChild(f);
+  assert.deepEqual(
+    refs,
+    ids.map((id) => 'subagent:child:' + id),
+  );
+  assert.equal((await f.queue.snapshot(context)).turns.length, ids.length);
+  assert.equal(f.bridge.isIdle(), true);
+});
+
+test('native catch-up must prove the whole range before advancing a child checkpoint', async (t) => {
+  const f = await fixture(t);
+  const seen = [];
+  const deliver = t.mock.method(f.queue, 'deliver');
+  f.options.runtimes.readSubagentResultsSince = async (_ctx, _profile, _child, anchor) => {
+    seen.push(anchor);
+    if (seen.length === 1) return [childAnswer('two')];
+    return [childAnswer('two'), childAnswer('three')];
+  };
+  f.setResult(childAnswer('one'));
+  await f.bridge.observe(context, completed(f, 'first'));
+  f.setResult(childAnswer('three'));
+  await f.bridge.observe(context, completed(f, 'last'));
+  assert.equal(f.bridge.isIdle(), false);
+  assert.equal(deliver.mock.callCount(), 1);
+  await recoverChild(f);
+  assert.deepEqual(seen, ['one', 'one']);
+  assert.deepEqual(
+    deliver.mock.calls.map((c) => c.arguments[1].sourceRef),
+    ['subagent:child:one', 'subagent:child:two', 'subagent:child:three'],
+  );
+  assert.equal(f.bridge.isIdle(), true);
+});
+
+test('recovery admits committed receipts before waiting for unrelated history', async (t) => {
+  const f = await fixture(t);
+  const gate = Promise.withResolvers();
+  const reading = Promise.withResolvers();
+  const original = f.queue.deliver.bind(f.queue);
+  const attempts = [];
+  t.mock.method(f.queue, 'deliver', async (ctx, input) => {
+    attempts.push(input.sourceRef);
+    if (attempts.length === 1) throw Error('offline');
+    return original(ctx, input);
+  });
+  f.setResult(childAnswer('saved'));
+  await f.bridge.observe(context, completed(f, 'first'));
+  await f.bridge.observe(context, { ...f.activity, childThreadId: 'slow' });
+  await f.restart();
+  f.options.runtimes.readSubagentResult = async () => {
+    reading.resolve();
+    return gate.promise;
+  };
+  const work = f.bridge.resume(context);
+  try {
+    await reading.promise;
+    assert.equal((await f.queue.snapshot(context)).turns.length, 1);
+    assert.deepEqual(attempts, ['subagent:child:saved', 'subagent:child:saved']);
+  } finally {
+    gate.resolve(childAnswer('next'));
+    await work;
+  }
+  assert.equal((await f.queue.snapshot(context)).turns.length, 2);
+  assert.equal(f.bridge.isIdle(), true);
+});
+
+test('new notifications for one native idle record do not enqueue it again', async (t) => {
+  const f = await fixture(t);
+  f.setResult(childAnswer('one'));
+  await f.bridge.observe(context, completed(f, 'first'));
+  await f.restart();
+  await f.bridge.observe(context, completed(f, 'again'));
+  assert.equal((await f.queue.snapshot(context)).turns.length, 1);
+  f.setResult(childAnswer('two'));
+  await f.bridge.observe(context, completed(f, 'next'));
+  assert.equal((await f.queue.snapshot(context)).turns.length, 2);
+});
+
+test('a latest-only driver behind a range-capable host delivers subsequent completions', async (t) => {
+  const f = await fixture(t);
+  const deliver = t.mock.method(f.queue, 'deliver');
+  const anchors = [];
+  f.options.runtimes.readSubagentResultsSince = async (_ctx, _profile, _child, anchor) => {
+    anchors.push(anchor);
+    return undefined;
+  };
+  for (const id of ['one', 'two', 'three']) {
+    f.setResult(childAnswer(id));
+    await f.bridge.observe(context, completed(f, id));
+    await recoverChild(f);
+  }
+  assert.deepEqual(anchors, ['one', 'two']);
+  assert.deepEqual(
+    deliver.mock.calls.map((c) => c.arguments[1].sourceRef),
+    ['subagent:child:one', 'subagent:child:two', 'subagent:child:three'],
+  );
+  assert.equal(f.bridge.isIdle(), true);
+});
+
+test('only a stable gap at the observed tip permits a fresh child checkpoint', async (t) => {
+  const f = await fixture(t);
+  t.mock.method(f.queue, 'getRun', async () => ({ state: 'running' }));
+  const errors = t.mock.method(f.options, 'onError');
+  const deliver = t.mock.method(f.queue, 'deliver');
+  const anchors = [];
+  f.options.runtimes.readSubagentResultsSince = async (_ctx, _profile, _child, anchor) => {
+    anchors.push(anchor);
+    if (anchors.length === 1) return null;
+    if (anchors.length === 2) return { status: 'gap', latestNativeId: 'other' };
+    if (anchors.length === 3) return { status: 'gap', latestNativeId: 'three' };
+    return [childAnswer('four'), childAnswer('five')];
+  };
+  const observe = async (id) => {
+    f.setResult(childAnswer(id));
+    await f.bridge.observe(context, { ...completed(f, id), parentRunId: 'same-parent' });
+  };
+  await observe('one');
+  await observe('three');
+  await recoverChild(f);
+  assert.equal(deliver.mock.callCount(), 1);
+  assert.equal(f.bridge.isIdle(), false);
+  await recoverChild(f);
+  assert.equal(deliver.mock.callCount(), 2);
+  assert.match(errors.mock.calls.at(-1).arguments[0].message, /history gap/);
+  await observe('five');
+  await recoverChild(f);
+  assert.deepEqual(anchors, ['one', 'one', 'one', 'three']);
+  assert.deepEqual(
+    deliver.mock.calls.map((c) => c.arguments[1].sourceRef),
+    ['subagent:child:one', 'subagent:child:three', 'subagent:child:four', 'subagent:child:five'],
+  );
+  assert.equal(f.bridge.isIdle(), true);
 });
