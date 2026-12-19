@@ -422,7 +422,11 @@ export function createSchedulerService(deps: {
         value.nextFireAt = null;
       } else if (value.nextFireAt === pending.delivery.plannedAt) {
         value.nextFireAt = pending.nextFireAt;
-        if (!value.nextFireAt && value.state !== 'cancelled')
+        if (
+          !value.nextFireAt &&
+          value.state !== 'cancelled' &&
+          !(cancelled && value.state === 'paused')
+        )
           value.state = cancelled ? 'cancelled' : 'completed';
       }
       if (fired) value.lastFiredAt = pending.delivery.plannedAt;
