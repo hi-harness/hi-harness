@@ -74,7 +74,7 @@ import { GoalTaskDetailPanel } from '../pages/goals/task-progress-timeline.js';
 import { dataScopeKey } from '@hi-harness/contracts';
 import { GoalRules, GoalTaskPreviewList, GoalTasks } from '../pages/goals/goal-detail.js';
 import { ItemsPage } from '../pages/goals/items-page.js';
-import { GoalActions, GoalPage } from '../pages/goals/goal-page.js';
+import { GoalActions, GoalDetailFrame, GoalPage } from '../pages/goals/goal-page.js';
 import { GoalStatusChip } from '../pages/goals/goal-status-chip.js';
 import { PartnerArchive } from '../pages/archive/partner-archive.js';
 import { OutputRulesSettings } from '../pages/settings/output-rules-settings.js';
@@ -1532,7 +1532,7 @@ function PersonalAgentApp({
     if (next === 'todo') setItemsOpened(true);
     history.replaceState(null, '', '#' + next);
     setDrawerOverride(undefined);
-    setSelectedId('');
+    selectGoal('');
   }
   function navigate(next: Page, message?: string, submit = true, contextText?: string) {
     if (!/^[a-z][a-z0-9-]*(?::[a-z][a-z0-9-]*)?$/.test(next)) return;
@@ -2036,6 +2036,93 @@ function PersonalAgentApp({
       }
     />
   );
+  function selectGoal(id: string) {
+    setSelectedGoalTask(undefined);
+    setRestoreGoalTask(undefined);
+    setSelectedId(id);
+  }
+  const goalDetail = selectedGoal && (
+    <GoalDetailFrame
+      inline={page === 'goals'}
+      key={selectedGoal.goalId}
+      title={selectedGoalTask ? selectedGoalTask.title : selectedGoal.title}
+      className="prd-dialog goal-detail-dialog"
+      focusTitleOnOpen
+      onBack={
+        selectedGoalTask
+          ? () => {
+              const prevTask = selectedGoalTask;
+              setSelectedGoalTask(undefined);
+              setRestoreGoalTask((prev) => ({
+                taskId: prevTask.taskId,
+                scrollTop: prevTask.scrollTop,
+                seq: (prev?.seq ?? 0) + 1,
+              }));
+            }
+          : undefined
+      }
+      backLabel={t('desktop.task.backToGoal')}
+      onClose={() => {
+        setSelectedGoalTask(undefined);
+        setRestoreGoalTask(undefined);
+        setSelectedId('');
+      }}
+      actions={selectedGoalTask ? undefined : goalActions(selectedGoal, true)}
+    >
+      {!selectedGoalTask && (
+        <>
+          <p className="goal-modal-description">{selectedGoal.description}</p>
+          {goalActionError && <FeedbackToast tone="danger">{goalActionError}</FeedbackToast>}
+          {goalsError && <FeedbackToast tone="danger">{goalsError}</FeedbackToast>}
+          <button
+            type="button"
+            className="pill goal-modal-continue"
+            onClick={() => openGoalChat(selectedGoal)}
+          >
+            {t('settings.App.openSession')}
+          </button>
+        </>
+      )}
+      <GoalRuntimeDetail
+        key={selectedGoal.goalId}
+        goalId={selectedGoal.goalId}
+        goalTitle={selectedGoal.title}
+        state={selectedGoal.state}
+        versions={versions}
+        latestDelta={goalUpdates.latestDelta}
+        managing={goalManaging}
+        onCloseManagement={() => setGoalManaging(false)}
+        activeTaskId={selectedGoalTask?.taskId ?? ''}
+        selectedTaskSnapshot={selectedGoalTask?.snapshot}
+        restoreTask={restoreGoalTask}
+        onSelectTask={(task, scrollTop) => {
+          setSelectedGoalTask({
+            taskId: task.taskId,
+            title: task.title,
+            scrollTop,
+            snapshot: task,
+          });
+        }}
+        onBackToGoal={(deleted) => {
+          const prevTask = selectedGoalTask;
+          setSelectedGoalTask(undefined);
+          if (prevTask && !deleted) {
+            setRestoreGoalTask((prev) => ({
+              taskId: prevTask.taskId,
+              scrollTop: prevTask.scrollTop,
+              seq: (prev?.seq ?? 0) + 1,
+            }));
+          }
+        }}
+        onActiveTaskTitleChange={(title) => {
+          setSelectedGoalTask((current) =>
+            current && current.title !== title ? { ...current, title } : current,
+          );
+        }}
+      />
+    </GoalDetailFrame>
+  );
+
   const corePage = (
     <>
       {page === 'chat' && chatTarget.kind === 'goal' && (
@@ -2170,8 +2257,17 @@ function PersonalAgentApp({
           error={
             goalsError || ideaStartError || (!endingGoalId && !selectedId ? goalActionError : '')
           }
-          onCreate={manualGoal ? () => setSelectedIdea(manualGoal) : undefined}
-          onOpen={setSelectedId}
+          onCreate={
+            manualGoal
+              ? () => {
+                  selectGoal('');
+                  setSelectedIdea(manualGoal);
+                }
+              : undefined
+          }
+          onOpen={selectGoal}
+          selectedId={selectedId}
+          detail={goalDetail}
           actions={goalActions}
           onIdeas={() => navigate('ideas')}
           starters={ideaChoices('starters')}
@@ -2635,87 +2731,7 @@ function PersonalAgentApp({
           />
         )}
       </OverlayPresence>
-      <OverlayPresence>
-        {selectedGoal && (
-          <Drawer
-            title={selectedGoalTask ? selectedGoalTask.title : selectedGoal.title}
-            className="prd-dialog goal-detail-dialog"
-            focusTitleOnOpen
-            onBack={
-              selectedGoalTask
-                ? () => {
-                    const prevTask = selectedGoalTask;
-                    setSelectedGoalTask(undefined);
-                    setRestoreGoalTask((prev) => ({
-                      taskId: prevTask.taskId,
-                      scrollTop: prevTask.scrollTop,
-                      seq: (prev?.seq ?? 0) + 1,
-                    }));
-                  }
-                : undefined
-            }
-            backLabel={t('desktop.task.backToGoal')}
-            onClose={() => {
-              setSelectedGoalTask(undefined);
-              setRestoreGoalTask(undefined);
-              setSelectedId('');
-            }}
-            actions={selectedGoalTask ? undefined : goalActions(selectedGoal, true)}
-          >
-            {!selectedGoalTask && (
-              <>
-                <p className="goal-modal-description">{selectedGoal.description}</p>
-                {goalActionError && <FeedbackToast tone="danger">{goalActionError}</FeedbackToast>}
-                {goalsError && <FeedbackToast tone="danger">{goalsError}</FeedbackToast>}
-                <button
-                  type="button"
-                  className="pill goal-modal-continue"
-                  onClick={() => openGoalChat(selectedGoal)}
-                >
-                  {t('settings.App.openSession')}
-                </button>
-              </>
-            )}
-            <GoalRuntimeDetail
-              key={selectedGoal.goalId}
-              goalId={selectedGoal.goalId}
-              goalTitle={selectedGoal.title}
-              state={selectedGoal.state}
-              versions={versions}
-              latestDelta={goalUpdates.latestDelta}
-              managing={goalManaging}
-              onCloseManagement={() => setGoalManaging(false)}
-              activeTaskId={selectedGoalTask?.taskId ?? ''}
-              selectedTaskSnapshot={selectedGoalTask?.snapshot}
-              restoreTask={restoreGoalTask}
-              onSelectTask={(task, scrollTop) => {
-                setSelectedGoalTask({
-                  taskId: task.taskId,
-                  title: task.title,
-                  scrollTop,
-                  snapshot: task,
-                });
-              }}
-              onBackToGoal={(deleted) => {
-                const prevTask = selectedGoalTask;
-                setSelectedGoalTask(undefined);
-                if (prevTask && !deleted) {
-                  setRestoreGoalTask((prev) => ({
-                    taskId: prevTask.taskId,
-                    scrollTop: prevTask.scrollTop,
-                    seq: (prev?.seq ?? 0) + 1,
-                  }));
-                }
-              }}
-              onActiveTaskTitleChange={(title) => {
-                setSelectedGoalTask((current) =>
-                  current && current.title !== title ? { ...current, title } : current,
-                );
-              }}
-            />
-          </Drawer>
-        )}
-      </OverlayPresence>
+      <OverlayPresence>{page !== 'goals' && goalDetail}</OverlayPresence>
       <OverlayPresence>
         {endingGoal && (
           <Drawer
