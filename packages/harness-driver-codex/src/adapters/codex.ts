@@ -1333,9 +1333,15 @@ export class CodexDriver implements DriverPort {
       ...(this.options.threadSource ? { threadSource: this.options.threadSource } : {}),
     };
     return async () => {
-      const result = await rpc.request<
-        { thread: { id: string; turns?: { id: string }[] } } & NativeThreadSettings
-      >('thread/fork', params);
+      const result = await rpc
+        .request<
+          { thread: { id: string; turns?: { id: string }[] } } & NativeThreadSettings
+        >('thread/fork', params)
+        .catch((error: unknown) => {
+          if (error instanceof NativeRpcError && error.rejectedBeforeExecution)
+            throw new WorkspaceError('rejected');
+          throw error;
+        });
       if (!result.thread.id || result.thread.id === nativeId)
         throw new Error('Native fork did not return an independent session');
       // Older servers may silently ignore lastTurnId. Never bind a full copy in its place.

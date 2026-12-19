@@ -1,4 +1,5 @@
 import { UiTooltip } from '../../ui/ui-tooltip.js';
+import type { NavigationIntentGuard } from './conversation-search.js';
 import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
@@ -887,6 +888,7 @@ export function ChatView({
   goal,
   onOpenGoal,
   onOpenSidechat,
+  navigationGuard,
   goalState,
   initialChat,
   openingMessage,
@@ -923,6 +925,7 @@ export function ChatView({
   goal?: { goalId: string; title: string };
   onOpenGoal?(): void;
   onOpenSidechat?(snapshot: ChatSnapshot): void;
+  navigationGuard?: NavigationIntentGuard;
   goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
   composerDrafts?: ConversationDrafts;
@@ -1565,7 +1568,9 @@ export function ChatView({
           if (
             next.purpose === 'history' &&
             (chatRef.current?.title !== next.title ||
-              (!chatRef.current?.nativeSessionId && next.nativeSessionId))
+              (!chatRef.current?.nativeSessionId && next.nativeSessionId) ||
+              (chatRef.current?.status !== next.status &&
+                ['failed', 'cancelled', 'unknown_outcome', 'succeeded'].includes(next.status)))
           )
             window.dispatchEvent(new Event('hh-sidechats-changed'));
           const profileChanged = chatRef.current?.profileId !== next.profileId;
@@ -1921,7 +1926,7 @@ export function ChatView({
       }
     }
   }
-  const fork = useSidechatFork(client, onOpenSidechat, scopeKey);
+  const fork = useSidechatFork(client, onOpenSidechat, scopeKey, navigationGuard);
   const sidechatRunRows = new Map<string, ChatSnapshot['messages'][number]>();
   if (historyKind) {
     const runIds = new Set(chat?.runs?.map((run) => run.runId));

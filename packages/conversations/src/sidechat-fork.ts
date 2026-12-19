@@ -5,6 +5,7 @@ import {
   type MessageView,
   type RequestContext,
 } from '@hi-harness/contracts';
+import { WorkspaceError } from '@hi-harness/harness-adapter';
 import type { StorageTransaction } from '@hi-harness/storage';
 import type { Work } from './conversation-rows.js';
 import { getRunDetail, getRunDetails } from './run-details.js';
@@ -56,14 +57,14 @@ export async function forkTranscript(
     conversationId: end.conversationId,
     throughSeq: end.seq,
   });
-  const visible = rows
+  const messages = rows
     .map(({ value }) => value)
-    .filter((m) => m.role !== 'system' && (m.displayText !== '' || m.quote));
+    .filter((m) => m.role === 'system' || m.displayText !== '' || m.quote);
   const included = new Set<string>();
   const questions: string[] = [];
   const possiblyStopped = new Set<string>();
-  for (const row of visible) {
-    if (row.role === 'user') {
+  for (const row of messages) {
+    if (row.role === 'user' || row.role === 'system') {
       if (row.forkSourceRunId) possiblyStopped.add(row.forkSourceRunId);
       else questions.push(row.messageId);
     } else if (!row.userInputRequest) {
@@ -116,12 +117,32 @@ export async function forkTranscript(
   }
 
   const transcript: { message: MessageView; runId: string | undefined }[] = [];
-  for (const message of visible) {
+  for (const message of messages) {
     let runId: string | undefined;
-    if (message.role === 'user') {
+    if (message.role === 'user' || message.role === 'system') {
       runId = message.forkSourceRunId ?? questionRuns.get(message.messageId);
       if (!runId && questionRuns.has(message.messageId)) continue;
       if (runId && !included.has(runId)) continue;
+      if (message.role === 'system') {
+        // A stopped background turn has no reply. Preserve only its position
+        // and run ID for later forks, never the instruction or its attachments.
+        if (runId && possiblyStopped.has(runId)) {
+          const { conversationId, messageId, seq, createdAt } = message;
+          transcript.push({
+            runId,
+            message: {
+              conversationId,
+              messageId,
+              seq,
+              createdAt,
+              role: 'system',
+              text: '',
+              displayText: '',
+            },
+          });
+        }
+        continue;
+      }
     } else if (!message.userInputRequest) {
       runId = message.forkSourceRunId ?? message.originRunId;
     }
@@ -240,6 +261,15 @@ export async function forkOnce(
     return result;
   } catch (error) {
     if (revision === undefined) throw error;
+    if (error instanceof WorkspaceError && error.code === 'rejected') {
+      // Only a definitive refusal can release this dispatch for a retry.
+      await storage.transaction(context, async (tx) => {
+        const intent = await tx.get<Partial<ConfirmedFork>>('sidechat-fork-intents', key);
+        if (!intent || intent.revision !== revision || intent.value.nativeId) throw unconfirmed;
+        await tx.delete('sidechat-fork-intents', key);
+      });
+      throw new ApplicationError('invalid_request', 'The runtime rejected the side chat fork');
+    }
     throw unconfirmed;
   }
 }

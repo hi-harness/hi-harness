@@ -1,4 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
+import type { NavigationIntentGuard } from './conversation-search.js';
 import { useSidechatFork } from './sidechat-fork.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
@@ -122,6 +123,7 @@ export function SidechatRuntimePlaceholder({ onConfigure }: { onConfigure?: () =
 export function Sidechats({
   client,
   scopeKey,
+  navigationGuard,
   visible,
   query,
   onQueryChange,
@@ -135,6 +137,7 @@ export function Sidechats({
 }: {
   client: Client;
   scopeKey?: string;
+  navigationGuard?: NavigationIntentGuard;
   visible: boolean;
   query: string;
   onQueryChange(value: string): void;
@@ -182,6 +185,7 @@ export function Sidechats({
       onOpen(chat);
     },
     scopeKey,
+    navigationGuard,
   );
   useEffect(() => {
     if (!visible) setMenu(undefined);
@@ -401,6 +405,7 @@ export function Sidechats({
       // T3-style instant switch for already-read chats: show cached snapshot
       // immediately (0ms), then silently sync in background if messages changed.
       onOpen(cached);
+      const refreshIntent = navigationGuard?.advance();
       void client
         .get(id)
         .then((fresh) => {
@@ -413,6 +418,7 @@ export function Sidechats({
             changed &&
             mounted.current &&
             seq === openVersion.current &&
+            (refreshIntent === undefined || navigationGuard?.isCurrent(refreshIntent)) &&
             selected.current === id
           ) {
             onOpen(fresh);
@@ -421,16 +427,21 @@ export function Sidechats({
         .catch(() => {});
       return;
     }
+    const intent = navigationGuard?.advance();
+    const current = () =>
+      mounted.current &&
+      seq === openVersion.current &&
+      (intent === undefined || navigationGuard?.isCurrent(intent));
     setOpening(true);
     try {
       const chat = await client.get(id);
       snapshotCache.current.set(id, chat);
-      if (mounted.current && seq === openVersion.current) {
+      if (current()) {
         onOpen(chat);
         markSeen(id);
       }
     } catch {
-      if (mounted.current && seq === openVersion.current) {
+      if (current()) {
         setError({ kind: 'open', message: t('desktop.sidechats.openFailed') });
       }
     } finally {
@@ -924,7 +935,7 @@ export function Sidechats({
                 ? `${sidechatDisplayTitle(session.title)}\n${session.summaryLine}`
                 : sidechatDisplayTitle(session.title)
             }
-            disabled={opening || fork.busy}
+            disabled={opening}
             onContextMenu={(event) => {
               if (session.external || !canDrag) return;
               event.preventDefault();

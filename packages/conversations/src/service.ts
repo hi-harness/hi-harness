@@ -164,6 +164,7 @@ async function copyForkTranscript(
       seq: ++seq,
       role: row.role,
       text: row.displayText ?? row.text,
+      ...(row.role === 'system' && { displayText: '' }),
       ...(row.messageId === end.messageId && { forkedFromConversationId: end.conversationId }),
       createdAt: row.createdAt,
       ...(forkSourceRunId && { forkSourceRunId }),

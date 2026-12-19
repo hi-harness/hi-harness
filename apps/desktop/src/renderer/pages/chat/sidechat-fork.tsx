@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { createChatClient } from '@hi-harness/client-sdk';
+import type { NavigationIntentGuard } from './conversation-search.js';
 import type { ChatSnapshot } from '@hi-harness/contracts';
 import { t } from '../../i18n/locale.js';
 import type { MessageKey } from '../../i18n/locale-messages.js';
@@ -69,6 +70,7 @@ export function useSidechatFork(
   client: ReturnType<typeof createChatClient>,
   onOpen?: (snapshot: ChatSnapshot) => void,
   scopeKey = '',
+  navigationGuard?: NavigationIntentGuard,
 ) {
   const mounted = useRef(true);
   const [busy, setBusy] = useState(false);
@@ -81,6 +83,9 @@ export function useSidechatFork(
   }, []);
   async function open(target: string | ForkTarget, startNew = false) {
     if (!onOpen || busy || !mounted.current) return;
+    const intent = navigationGuard?.advance();
+    const current = () =>
+      mounted.current && (intent === undefined || navigationGuard?.isCurrent(intent));
     setBusy(true);
     setError(undefined);
     try {
@@ -93,12 +98,14 @@ export function useSidechatFork(
           'hh.pendingFork:' + JSON.stringify([scopeKey, target.conversationId, target.messageId]);
         const request = pendingRequest(client, key, startNew);
         result = await client.forkSidechat({ ...target, requestId: request.requestId });
-        if (mounted.current) request.confirm();
+        // Navigation changes where to show the result, not whether the
+        // operation completed. A future click must get a fresh request ID.
+        request.confirm();
         window.dispatchEvent(new Event('hh-sidechats-changed'));
       }
-      if (mounted.current) onOpen(result);
+      if (current()) onOpen(result);
     } catch (cause) {
-      if (!mounted.current) return;
+      if (!current()) return;
       const code =
         cause instanceof Error ? ('code' in cause ? cause.code : cause.message) : undefined;
       if (typeof target === 'string') setError({ message: 'desktop.sidechats.openFailed' });

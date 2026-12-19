@@ -163,8 +163,9 @@ const sidechatReviewWindowMs = 24 * 60 * 60_000;
 
 async function sidechatActivity(
   tx: StorageTransaction,
-  conversationId: string,
+  session: SidechatSummary,
 ): Promise<Pick<SidechatSummary, 'status' | 'updatedAt'>> {
+  const { conversationId } = session;
   // The empty message window selects just nonterminal turns and the latest turn by index.
   // A native session may stay open between turns, or not exist yet for an accepted message.
   const work = await tx.conversationRows<Work>({
@@ -191,6 +192,20 @@ async function sidechatActivity(
       state = run.status;
       updatedAt = run.endedAt ?? updatedAt;
     }
+  }
+  // A stopped turn may leave a question without a reply. An earlier
+  // completed reply can still be forked, but cannot stand in for a full copy.
+  if (
+    session.canCopy &&
+    (state === 'failed' || state === 'cancelled' || state === 'unknown_outcome')
+  ) {
+    const [last] = await tx.conversationRows<MessageView>({
+      kind: 'messages',
+      conversationId,
+      latest: true,
+      limit: 1,
+    });
+    if (last?.value.role !== 'assistant' || last.value.userInputRequest) delete session.canCopy;
   }
   switch (state) {
     case 'awaiting_approval':
@@ -2712,10 +2727,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         (!end.forkSourceRunId && detail.run.conversationId !== input.conversationId)
       )
         throw new ApplicationError('conflict', 'Side chat turn is not available');
-      // A branch with only inherited messages has its own native session.
-      // Copy that session, even if its parent has since received more turns.
+      // An inherited reply identifies the original turn, but both kinds of
+      // fork must read it from the selected branch's own native session.
       const session =
-        whole && end.forkSourceRunId && view.historySession
+        end.forkSourceRunId && view.historySession?.localTranscript
           ? { ...view.historySession, kind: detail.session.kind }
           : detail.session;
       const nativeId = await options.runtimes.forkSidechat(
@@ -2836,7 +2851,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       if (sessions.length) {
         await options.storage.transaction(context, async (tx) => {
           for (const session of sessions) {
-            Object.assign(session, await sidechatActivity(tx, session.conversationId));
+            Object.assign(session, await sidechatActivity(tx, session));
           }
         });
         // Auto-settle completed sidechats whose outcome was already spoken back to Main Chat.
