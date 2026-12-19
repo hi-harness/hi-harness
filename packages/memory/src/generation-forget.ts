@@ -81,6 +81,7 @@ export function planForgetting(
   sources: MemorySource[],
   documents: MemoryDocument[],
   suggested: ReadonlyMap<string, Set<string>>,
+  visibleIds: ReadonlySet<string> | undefined,
 ) {
   const requests = sources.flatMap((source) => {
     const subject = forgetSubject(source);
@@ -95,13 +96,16 @@ export function planForgetting(
     const selected: MemoryDocument[] = [];
     for (const doc of documents) {
       if (!inScope(doc, source)) continue;
-      const direct = matches(doc, subject);
-      if (direct) exact.push(doc);
-      if (targets?.has(doc.memoryId) && (direct || groundedTarget(doc, subject)))
+      if (matches(doc, subject)) exact.push(doc);
+      else if (targets?.has(doc.memoryId) && groundedTarget(doc, subject)) selected.push(doc);
+    }
+    // Only a direct selection can disambiguate the matches shown to the organizer.
+    const narrow = exact.some((doc) => visibleIds?.has(doc.memoryId) && targets?.has(doc.memoryId));
+    for (const doc of exact) {
+      if (!narrow || !visibleIds?.has(doc.memoryId) || targets?.has(doc.memoryId))
         selected.push(doc);
     }
-    // Grounded suggestions narrow the request. Otherwise keep all direct matches.
-    for (const doc of selected.length ? selected : exact) {
+    for (const doc of selected) {
       forgottenIds.add(doc.memoryId);
       for (const old of doc.sources) excluded.add(old.sourceId);
     }
